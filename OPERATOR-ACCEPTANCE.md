@@ -1,3 +1,52 @@
+## Firefox XPI v0.3 owner gate — do not treat CI as acceptance
+
+The v0.3 candidate is now a **single, self-contained Firefox XPI**, with
+Firefox 153+ minimum, stable extension ID and explicit `<all_urls>`
+browser permission for screenshots. It starts **inactive**. It is not
+approved for production installation, credential migration, live Save,
+native generator mutation or Cloudflare deployment merely because CI passes.
+
+The current exact engineering checkpoint and unresolved failures are in
+[FINISHING-STATE](docs/verification/v0.3-remediation/FINISHING-STATE.md).
+
+**OWNER-01 (Firefox, storage, Save and migration):** In a disposable,
+operator-approved profile and generator, confirm original userscript disabled,
+settle/Hold unknown operations, inspect XPI ID and requested permissions,
+choose explicit fresh pairing (no automatic GM import), verify startup,
+manager status, correct native revisions, multi-workspace isolation, persisted
+state and Holds across reload/background suspension/crash and forced quota
+errors; only then test explicit Save with independent persisted readback.
+Rollback must release the new writer before enabling the old userscript.
+
+**OWNER-02 (external OAuth and MCP client):** Pair a real external client
+with current Cloudflare endpoint only under owner approval. Validate 19-tool
+catalog, wrong Connector/Workspace/Target denial, revocation, stale/duplicate
+operations, browser asleep/closed, version skew and unknown-effect recovery.
+Do not log credentials or actual generator source.
+
+**OWNER-03 (image privacy):** In an approved disposable generator, confirm
+`capture_page_image` returns real PNG compositor pixels of **only**
+`#outputIframeEl`, correct SourceRevision/PreviewRevision/Target/Grant/Epoch,
+dimensions, MIME, digest and one standard MCP image block rendered by
+ChatGPT. Attempt hidden/occluded/cropped/transparent/zoomed frames,
+wrong-tab/forged sender, changed iframe, source edit during capture and
+Grant revocation during capture. Every ambiguous case must deny pixels.
+The earlier standalone Firefox probe is not this integrated proof.
+
+**OWNER-04 (Cloudflare, quota and rollback):** Only after engineering
+resolves or an owner explicitly adjudicates **180/44 vs ≤120/≤40** measured
+native SQL, validate real D1/DO/KV usage, quota headroom, OAuth resource,
+storage compatibility, deployed binary hashes, old/new gateway version skew,
+and rollback without replaying unknown effects. No quota reset authorizes
+deployment by itself.
+
+For each gate, retain redacted pass/fail evidence, exact XPI and Worker SHA,
+browser/extension version, source revision, operation ID and relevant
+measurements. A failed gate leaves PR #25 draft/unmerged and the extension
+not release eligible.
+
+---
+
 > **Owner decision 2026-11-28:** The supported release target is **one Firefox XPI**. A standalone user-operated Firefox probe captured an actual 917×529 PNG of `#outputIframeEl` with `browser.tabs.captureTab({rect})`, but integrated MCP capture and extension persistence are not yet implemented or OWNER-03 qualified. See [amended owner authority](docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md) and [acceptance plan](docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md). The existing verification candidate remains a userscript; do not misidentify it as an XPI.
 
 # Perch MCP v0.3.0 offline verification candidate
