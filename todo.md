@@ -1,3 +1,13 @@
+## Current v0.3 XPI checkpoint — OFFLINE VERIFIED, NOT RELEASE ELIGIBLE
+
+- Remediation branch exact merge `c01a1f795ae191b31ae5cb478dabc389ec4f4341`, [PR #32](https://github.com/Neb963/perch-mcp-userscript/pull/32). Exact tested EX5 source `16b379b620d2edeed52b6ec4282902bff59850e4`, [CI 46170563412](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46170563412): 780 PASS / 0 FAIL / 1 SKIP; artifact bundle SHA-256 `9cd14ea710cf38fe165f4fcb13132c686bea4aecf13e887db26a5c8f4d0e1969`.
+- Single Firefox XPI candidate with explicit fresh-pairing activation, extension IndexedDB, shared 19-tool core, static QuickJS worker, documented broad capture permission and Firefox `captureTab` preview-only geometry/image path. Operator activation remains OFF by default and **no live browser/platform/API access was exercised**.
+- Hard FAIL: Native five-stage lifecycle **180 SQL rows read / 44 written**, objective ≤120/≤40; do not waive. Legacy benchmark remains separately tracked.
+- Unqualified: EXT actual browser/privacy/Grant/SourceRevision/PreviewRevision evidence, actual external MCP OAuth/client image rendering, independent native Save, GM cutover/double-writer fence, durable IDB crash/partial store tests and physical 64 MiB bound, current Cloudflare quota. Do not mark any EXT PASS based on source-only tests.
+- Next: measured SQL query profile and narrow safe reduction; prioritize cross-Connector store ACL and restart fault injection; exact-head offline revalidation; prepare owner-operated OWNER-01..04 with rollback, never self-execute. Leave main and PR #25 unmerged.
+
+---
+
 - EX5 previous exact-head [CI 46170102493](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46170102493) succeeded at `8737629eb598b6016e78b858fc2917504f98a791`: **777 PASS / 0 FAIL / 1 SKIP**; package hash 697e189eddfa473771aef5750abd436e11d5a6899dfd76deb727a95795fc329c. This hash is superseded by pending security patch.
 - Security hardening: block content writes/deletes of stable extension installation ID; never enumerate it or `perch:extension:*` keys through storage RPC. Add direct synthetic privileged manager/authorization/tab-document/capture/pause integration tests. Verify current patch at exact HEAD before merge.
 ## EX5 runtime XPI integration checkpoint (candidate, offline verification pending)
