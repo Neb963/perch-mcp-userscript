@@ -4,7 +4,8 @@ import { MemoryStore } from "../../apps/userscript/src/storage.js";
 import { FirefoxStorageLeaseAuthority,APPROVED_PAIRING_KEY,
   type ClaimedLease, type StorageScopeRefreshOptions }
   from "../../apps/extension/src/storage-lease-authority.js";
-import type { ExtensionSender } from "../../apps/extension/src/state-broker.js";
+import {installExtensionStateBroker, type ExtensionRuntime,
+  type ExtensionSender} from "../../apps/extension/src/state-broker.js";
 
 const install="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const instance="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
@@ -244,4 +245,46 @@ test("capped cached authority rejects unsupported durations and invalidates pend
   for(const duration of [-1,1001,NaN,1.5])
     assert.throws(()=>new FirefoxStorageLeaseAuthority(
       sender.id!,h.store,h.fetcher,{refreshMs:duration}),/duration/);
+});
+
+test("actual state broker pre/post validation uses one remote proof for 60 local IDB reads",async()=>{
+  let clock=Date.now();
+  const h=await setup({refreshMs:1000,now:()=>clock});
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  const established=await h.authority.bind(sender,lease);
+  const physical="perch:binding-v2:"+install+":workspaceA:3:5:"+
+    established.nativeIdentityDigest+":epoch:7:root:local";
+  const foreign="perch:binding-v2:"+install+":foreign:3:5:"+
+    established.nativeIdentityDigest+":epoch:7:root:local";
+  await h.store.set(physical,"current content");
+  await h.store.set(foreign,"other connector secret");
+  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  const runtime:ExtensionRuntime={
+    id:sender.id!,
+    onMessage:{addListener:handler=>{listeners.push(handler);}},
+    sendMessage:async message=>{
+      for(const handler of listeners){
+        const result=handler(message,sender);
+        if(result!==undefined)return result;
+      }
+      throw new Error("missing broker handler");
+    },
+  };
+  installExtensionStateBroker(runtime,h.store,async()=>true,
+    s=>h.authority.current(s));
+  const request=(op:"get"|"list",key?:string)=>runtime.sendMessage({
+    type:"PERCH_EXTENSION_STORE_V1",op,requestId:crypto.randomUUID(),
+    ...(key===undefined?{}:{key}),
+  }) as Promise<{ok:boolean;value?:unknown;keys?:string[];code?:string}>;
+  const reads=await Promise.all(Array.from({length:60},()=>request("get",physical)));
+  assert.ok(reads.every(r=>r.ok===true&&r.value==="current content"));
+  assert.equal(h.requests(),1,
+    "the broker's preflight/postflight must not multiply gateway heartbeats");
+  const forbidden=await request("get",foreign);
+  assert.equal(forbidden.ok,false,"cached authority cannot access another Workspace");
+  assert.equal(h.requests(),1);
+  clock+=1001;
+  const expired=await request("get",physical);
+  assert.equal(expired.ok,true);
+  assert.equal(h.requests(),2,"expiry requires another independently verified proof");
 });
