@@ -1,3 +1,4 @@
+export {};
 /**
  * EX1 isolated content-script wiring. Exposes no page-world bridge or secrets;
  * it advertises the inactive state only to the same extension. EX2 adds the

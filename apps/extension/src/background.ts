@@ -1,3 +1,4 @@
+export {};
 /**
  * EX1 inert Firefox event page. No screenshot, credential access, provider
  * writes or generic message handling may be added without EX4 verification.
