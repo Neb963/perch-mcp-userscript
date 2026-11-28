@@ -1,11 +1,38 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { deflateSync } from "node:zlib";
 import { JSDOM } from "jsdom";
 import { createFirefoxPreviewCapturePort } from "../../apps/extension/src/capture-client.js";
 import type { BrowserEnvelopeV2 } from "../../packages/contracts/src/operations-v2.js";
 import type { NativeIdentity } from "../../apps/userscript/src/native-types.js";
 
+/** Synthetic, CRC-valid and deflated RGBA PNG; no browser compositor is mocked
+ * as a successful real Firefox proof by this fixture. */
+function syntheticPng(width:number,height:number):Uint8Array {
+  const u32=(value:number)=>[(value>>>24)&255,(value>>>16)&255,
+    (value>>>8)&255,value&255];
+  const crc=(data:Uint8Array)=>{
+    let value=0xffffffff;
+    for(const byte of data){
+      value^=byte;
+      for(let bit=0;bit<8;bit++)
+        value=value&1 ? (value>>>1)^0xedb88320 : value>>>1;
+    }
+    return (value^0xffffffff)>>>0;
+  };
+  const chunk=(name:string,payload:Uint8Array)=>{
+    const body=Uint8Array.from([...name].map(x=>x.charCodeAt(0))
+      .concat(Array.from(payload)));
+    return [...u32(payload.length),...body,...u32(crc(body))];
+  };
+  const scanlines=Buffer.alloc(height*(width*4+1));
+  return Uint8Array.from([
+    137,80,78,71,13,10,26,10,
+    ...chunk("IHDR",Uint8Array.from([...u32(width),...u32(height),8,6,0,0,0])),
+    ...chunk("IDAT",deflateSync(scanlines)),...chunk("IEND",new Uint8Array()),
+  ]);
+}
 function fixture(){
   const dom=new JSDOM("<!doctype html><html><body><iframe id='outputIframeEl' style='background-color:white;transform:none'></iframe></body></html>",{
     pretendToBeVisual:true,url:"https://perchance.org/sample-generator",
@@ -32,7 +59,7 @@ function fixture(){
 }
 test("extension capture port binds exact current Grant, revision and iframe rectangle",async()=>{
   const v=fixture();
-  const raw=Uint8Array.from([3,4,5]);
+  const raw=syntheticPng(640,480);
   const data=Buffer.from(raw).toString("base64");
   const sha256=createHash("sha256").update(raw).digest("hex");
   let calls=0;
@@ -55,7 +82,7 @@ test("extension capture port binds exact current Grant, revision and iframe rect
     return {ok:true,requestId:request.requestId,
       content:[{type:"image",mimeType:"image/png",data}],
       sha256,byteLength:raw.length,width:640,height:480};
-  }});
+  }},async()=>({width:640,height:480}));
   const result=await port.capture({
     envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
     sourceRevision:"r",previewRevision:"r",previewEpoch:2,
@@ -126,5 +153,87 @@ test("document proof challenge verifies current revision and denies spoofed back
     type:"PERCH_PREVIEW_CAPTURE_PROOF_V1",
     requestId:"unknown",
   },{id:"perch-mcp@neb963.local"}),undefined);
+  v.dom.window.close();
+});
+
+test("capture boundary rejects correctly hashed non-PNG bytes and mismatched dimensions",async()=>{
+  const v=fixture();
+  const invalid=Uint8Array.from([3,4,5]);
+  const invalidData=Buffer.from(invalid).toString("base64");
+  const invalidSha=createHash("sha256").update(invalid).digest("hex");
+  const invalidPort=createFirefoxPreviewCapturePort({
+    id:"perch-mcp@neb963.local",
+    getURL:()=> "moz-extension://test/",
+    onMessage:{addListener:()=>{}},
+    sendMessage:async raw=>{
+      const request=raw as {requestId:string};
+      return {ok:true,requestId:request.requestId,
+        content:[{type:"image",mimeType:"image/png",data:invalidData}],
+        sha256:invalidSha,byteLength:invalid.length,width:640,height:480};
+    },
+  },async()=>({width:640,height:480}));
+  const input={
+    envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
+    sourceRevision:"r",previewRevision:"r",previewEpoch:2,
+    maxDimension:1024 as const,signal:new AbortController().signal,
+    verifyCurrent:async()=>{},
+  };
+  await assert.rejects(()=>invalidPort.capture(input),/PNG signature/);
+  const png=syntheticPng(640,480);
+  const data=Buffer.from(png).toString("base64");
+  const sha256=createHash("sha256").update(png).digest("hex");
+  const mismatched=createFirefoxPreviewCapturePort({
+    id:"perch-mcp@neb963.local",
+    getURL:()=> "moz-extension://test/",
+    onMessage:{addListener:()=>{}},
+    sendMessage:async raw=>{
+      const request=raw as {requestId:string};
+      return {ok:true,requestId:request.requestId,
+        content:[{type:"image",mimeType:"image/png",data}],
+        sha256,byteLength:png.length,width:639,height:480};
+    },
+  },async()=>({width:640,height:480}));
+  await assert.rejects(()=>mismatched.capture(input),/metadata differs/);
+  v.dom.window.close();
+});
+
+test("capture response is discarded when native revision or frame changes after background reply",async()=>{
+  const v=fixture();
+  const png=syntheticPng(640,480);
+  const data=Buffer.from(png).toString("base64");
+  const sha256=createHash("sha256").update(png).digest("hex");
+  let checks=0;
+  let changeAfterBackground=false;
+  const port=createFirefoxPreviewCapturePort({
+    id:"perch-mcp@neb963.local",
+    getURL:()=> "moz-extension://test/",
+    onMessage:{addListener:()=>{}},
+    sendMessage:async raw=>{
+      const request=raw as {requestId:string};
+      if(changeAfterBackground) {
+        // Mutation happens after initial content rectangle admission but
+        // before the simulated background response reaches the caller.
+        Object.defineProperty(v.frame,"getBoundingClientRect",{
+          configurable:true,value:()=>new v.dom.window.DOMRect(11,23,641,480),
+        });
+      }
+      return {ok:true,requestId:request.requestId,
+        content:[{type:"image",mimeType:"image/png",data}],
+        sha256,byteLength:png.length,width:640,height:480};
+    },
+  },async()=>({width:640,height:480}));
+  const input={
+    envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
+    sourceRevision:"r",previewRevision:"r",previewEpoch:2,
+    maxDimension:1024 as const,signal:new AbortController().signal,
+    verifyCurrent:async()=>{ checks++;throw new Error("STALE_REVISION"); },
+  };
+  await assert.rejects(()=>port.capture(input),/STALE_REVISION/);
+  assert.equal(checks,1,"final native proof must run after response was decoded");
+  // The parent iframe's geometry can change after background capture even
+  // when the native revision remains stable.
+  changeAfterBackground=true;
+  await assert.rejects(()=>port.capture({...input,verifyCurrent:async()=>{}}),
+    /geometry changed/);
   v.dom.window.close();
 });

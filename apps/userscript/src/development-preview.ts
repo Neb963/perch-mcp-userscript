@@ -172,6 +172,24 @@ export class DevelopmentPreview {
           requireExactPreviewForCapture(after)!==previewRevision)
         throw new BrowserError('STALE_EPOCH',
           'Preview or native generator changed during screenshot; pixels discarded.');
+      // The first capture segment authorizes admission; it is not evidence
+      // that the same Grant still exists after asynchronous Firefox pixel
+      // acquisition. Obtain a NEW scoped segment against the Registry before
+      // any image is returned for upload, and recheck native state after that
+      // external await. A revoked or rebound operation discards the pixels.
+      await context.permit('capture',proofDigest);
+      await context.assertCurrent();
+      const publication=await this.preview.freshness();
+      if (this.preview.currentEpoch()!==previewEpoch ||
+          this.document.querySelector('#outputIframeEl')!==frame ||
+          (await context.vfs.adapter.snapshot()).revision!==sourceRevision ||
+          (await context.vfs.adapter.identity()).generatorId!==identity.generatorId ||
+          (await context.vfs.adapter.identity()).draftId!==identity.draftId ||
+          requireExactPreviewForCapture(publication)!==previewRevision)
+        throw new BrowserError('STALE_REVISION',
+          'Source or preview changed during post-capture Grant validation; pixels discarded.');
+      if (context.signal.aborted)
+        throw new BrowserError('CANCELLED','Screenshot was cancelled during Grant validation.');
       if (!pixels || pixels.content?.length!==1 ||
           pixels.content[0]?.type!=='image' ||
           pixels.content[0].mimeType!=='image/png' ||
