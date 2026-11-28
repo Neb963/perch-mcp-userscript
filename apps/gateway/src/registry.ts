@@ -1738,7 +1738,7 @@ export class Registry {
         .filter(w => w.contractVersion !== 2);
       const agents = this.db.keys('agent/').map(key => this.db.get<AgentRecord>(key))
         .filter(a => a.contractVersion !== 2);
-      const blocked = old.filter(w => !!w.transition || !!w.inFlightOperation ||
+      const blocked = old.filter(w => !!w.transition ||
         this.catalog.bindingBlocked(w.id) ||
         (!!w.binding && !!this.db.get('reservation/' + w.binding.generatorId)));
       return json({ schemaVersion: 1, expectedRevision: c.revision,
@@ -1828,7 +1828,7 @@ export class Registry {
           throw new ApiError('TRANSITION_BLOCKED', 'Legacy Connector references an unexpected Workspace.', 409);
       }
       for (const w of old) {
-        if (w.transition || w.inFlightOperation || this.catalog.bindingBlocked(w.id) ||
+        if (w.transition || this.catalog.bindingBlocked(w.id) ||
             (w.binding && this.db.get('reservation/' + w.binding.generatorId)))
           throw new ApiError('TRANSITION_BLOCKED',
             'A legacy Workspace has an active or uncertain effect. Reconcile it before deletion.', 409);
