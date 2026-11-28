@@ -11,8 +11,8 @@ function includes(file: string, clauses: readonly string[]): void {
 
 test('S00-003 architecture authority and boundaries',()=>{
   includes('docs/DESIGN.md',[
-    'v0.3 implementation specification','| Worker ingress |','| Registry |',
-    '| Workspace Durable Object |','| Trusted userscript controller |',
+    'v0.3 implementation specification','FIREFOX-EXTENSION-AUTHORITY.md','| Worker ingress |','| Registry |',
+    '| Workspace Durable Object |','| Trusted extension content controller (target; current code still uses userscript) |',
     '| Native editor / saved source |','| Operator manager |','| Client |',
     'Only the Registry can grant authority.',
     'SourceRevision, LocalRevision, PreviewRevision and SavedRevision',
@@ -54,8 +54,9 @@ test('S00-012 explicitly preserves original non-superseded authority',()=>{
     'Audit findings F01–F27 and original acceptance A01–A34 remain in scope.',
   ]);
   includes('docs/verification/v0.3-remediation/REQUIREMENT-TRACEABILITY.md',[
-    '[Specification §§0–5](SPEC-00-05.md)','[Specification §§6–11, 13](SPEC-06-13.md)',
+    '[Specification §§0–5](SPEC-00-05.md)','[Specification §§6–11, 13 + EXT-001..020](SPEC-06-13.md)',
     '[Acceptance A01–A34](ACCEPTANCE-TRACEABILITY.md)','[Findings and amendments](AUDIT-TRACEABILITY.md)',
+    'EXT-001..020',
   ]);
 });
 
