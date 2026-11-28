@@ -10,6 +10,7 @@ import { decodePngInFirefox } from "./capture-png.js";
 import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE } from "./protocol.js";
 import { FirefoxStorageLeaseAuthority, SCOPE_CHANNEL,
   PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
+import { installExtensionRecoveryReader } from "./recovery-handler.js";
 
 export interface PrivilegedBrowser {
   runtime: ExtensionRuntime & OperatorRuntime;
@@ -69,6 +70,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   decoder:typeof decodePngInFirefox=decodePngInFirefox):ExtensionActivation{
   const activation=new ExtensionActivation(store);
   const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store);
+  installExtensionRecoveryReader(api.runtime,store);
   installExtensionActivationHandler(api.runtime,activation,async()=>{
     leaseAuthority.clearAll();
     let pages:Array<{id?:number;url?:string}>;
