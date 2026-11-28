@@ -1,10 +1,13 @@
 # Perch MCP
 
-Perch MCP connects external AI web clients to independent Perchance editor tabs through remote MCP. One Firefox userscript, one Cloudflare Worker deployment; no daemon, extension development, VPN or Tailscale.
+Perch MCP connects external AI web clients to independent Perchance editor tabs through remote MCP. Target: **one self-contained Firefox WebExtension XPI and one Cloudflare Worker deployment**; no Violentmonkey, companion extension, daemon, VPN or tunnel.
 
-**Status: v0.3.0 offline development verification candidate.** The 19-tool v2 contract is staged behind explicit assignment and execution settings. Review [offline evidence](docs/verification/v0.3/ACCEPTANCE.md) and the [operator acceptance gates](OPERATOR-ACCEPTANCE.md).
+**Status: Firefox extension transition accepted, but NOT IMPLEMENTED.** The present v0.3.0 runtime remains a userscript-only offline verification candidate. The 19-tool v2 contract is staged behind explicit assignment and execution settings. Review [offline evidence](docs/verification/v0.3/ACCEPTANCE.md) and the [operator acceptance gates](OPERATOR-ACCEPTANCE.md).
 
 ## Authority
+- **[Accepted single Firefox extension amendment](docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md)** — current browser, screenshot and packaging requirements; supersedes contradictory historical guidance.
+- [Extension implementation/rollback verification plan](docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md).
+- [Current autonomous agent prompt](docs/v0.3/PERCH-MCP-V0.3-AUTONOMOUS-COMPLETION-PROMPT.md).
 - [Client specification](CLIENT_SPEC.md) — product contract.
 - [Architecture](docs/DESIGN.md) — implementation design.
 - [Tool contract](docs/TOOLS.md) — current v2 tools and compatibility inventory.
@@ -17,10 +20,10 @@ Perch MCP connects external AI web clients to independent Perchance editor tabs 
 - [Implementation phases](todo.md) — current execution ledger.
 - [Agent governance](AGENTS.md).
 
-The repository is the complete coding handoff. Start with [HANDOFF.md](docs/HANDOFF.md), [Perchance adapter reference](docs/PERCHANCE_ADAPTER.md), and [Violentmonkey contract](docs/VIOLENTMONKEY.md). The release builds the agent-local knowledge package from the eleven independently authored [default skills](packages/resources/skills/) and generated tool schemas. Existing Resource archives remain available for operator recovery during compatibility rollout. Historical raw captures and original third-party skill texts are not redistributed.
+The repository is the complete coding handoff. Start with [HANDOFF.md](docs/HANDOFF.md), [Perchance adapter reference](docs/PERCHANCE_ADAPTER.md), and [historical Violentmonkey implementation notes](docs/VIOLENTMONKEY.md). The release builds the agent-local knowledge package from the eleven independently authored [default skills](packages/resources/skills/) and generated tool schemas. Existing Resource archives remain available for operator recovery during compatibility rollout. Historical raw captures and original third-party skill texts are not redistributed.
 
 ## Candidate installation
-Deploy a released gateway using the Cloudflare dashboard/Deploy to Cloudflare workflow; install the single released userscript in Firefox; pair using the gateway URL and one-time bootstrap secret; attach a workspace; copy its MCP URL into the AI client's connector configuration; approve OAuth from the manager. See the setup contract for exact intended behavior. The candidate can be built and packaged locally. The clean-account dashboard path and real client authorization still require external qualification; follow [installation](docs/INSTALLATION.md), [connector configuration](docs/CONNECTORS.md) and [recovery](docs/RECOVERY.md).
+**After an XPI is implemented and accepted**, the operator installs that **single XPI** in Firefox Developer Edition, migrates verified data or explicitly re-pairs, and uses the unchanged Cloudflare gateway and MCP Connector workflow. The present release does NOT include a production XPI; do not substitute the standalone screenshot probe. Never run old userscript and new extension controllers concurrently. See the setup contract for exact intended behavior. The candidate can be built and packaged locally. The clean-account dashboard path and real client authorization still require external qualification; follow [installation](docs/INSTALLATION.md), [connector configuration](docs/CONNECTORS.md) and [recovery](docs/RECOVERY.md).
 
 ## Scope
 No native AI Helper inference or session automation, PCMS account orchestration, platform bug-report submission, or OpenCode runtime dependency. External agents run in their own clients. The v0.3 development contract supersedes historical full Helper parity. The local agent knowledge package includes all eleven original skills.
@@ -34,6 +37,6 @@ npm test
 npm run build
 ```
 
-The build creates `dist/perch-mcp.user.js`, its identical `.txt` mirror, `perch-mcp-cloudflare.zip`, and `perch-mcp-candidate.zip`. Do not call these a full-parity release. Current native source, preview, Save/lifecycle and media availability is explicit; unverified external effects fail closed. The operator can always close the manager and continue ordinary Perchance editing.
+**Legacy build today:** `dist/perch-mcp.user.js`, identical `.txt` mirror, `perch-mcp-cloudflare.zip`, `perch-mcp-candidate.zip`. **Required target:** add a reproducible single XPI with stable Firefox extension ID, exact manifest and checksums; it is **not yet built**. Do not call these a full-parity release. Current native source, preview, Save/lifecycle and media availability is explicit; unverified external effects fail closed. The operator can always close the manager and continue ordinary Perchance editing.
 
 Generated tool reference: [human-readable contracts](docs/GENERATED_TOOL_REFERENCE.md) and [machine schemas](docs/TOOL_SCHEMAS.json). Runtime records: [gateway](docs/GATEWAY_IMPLEMENTATION.md), [browser](docs/BROWSER_IMPLEMENTATION.md), [execution](docs/EXECUTION_IMPLEMENTATION.md), [Resources](docs/RESOURCE_IMPLEMENTATION.md), [manager](docs/MANAGER_IMPLEMENTATION.md), [parity](docs/PARITY_IMPLEMENTATION.md).
