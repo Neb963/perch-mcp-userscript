@@ -216,8 +216,9 @@ export class BackgroundStateClient implements KeyValueStore {
   async unbindLease():Promise<void>{
     this.lastLease=undefined;
     const requestId=crypto.randomUUID();
-    const raw=await this.runtime.sendMessage({type:SCOPE_CHANNEL,action:"unbind",requestId})
-      as {ok?:unknown;requestId?:unknown}|undefined;
+    const raw=(await this.runtime.sendMessage({
+      type:SCOPE_CHANNEL,action:"unbind",requestId,
+    })) as {ok?:unknown;requestId?:unknown}|undefined;
     if(!raw||raw.ok!==true||raw.requestId!==requestId)
       throw new BrowserError("SCOPE_UNAVAILABLE","Background lease release unconfirmed.");
   }
