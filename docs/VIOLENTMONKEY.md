@@ -1,4 +1,6 @@
-# Primary browser integration — Firefox + Violentmonkey
+> **SUPERSEDED FOR NEW RELEASES (2026-11-28).** The [single Firefox WebExtension owner amendment](v0.3/FIREFOX-EXTENSION-AUTHORITY.md) replaces Violentmonkey as Perch MCP's supported client. This document is retained for the pre-cutover userscript and rollback only. Do not implement its GM/Violentmonkey requirements as the extension's platform contract.
+
+# Historical browser integration — Firefox + Violentmonkey (legacy only)
 
 Owner decision supersedes earlier manager choice. Use current supported Violentmonkey and record exact Firefox, manager and script versions in P01. Pin @violentmonkey/types if needed; no manager-specific runtime library necessary.
 

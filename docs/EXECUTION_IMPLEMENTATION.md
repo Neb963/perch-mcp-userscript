@@ -1,3 +1,5 @@
+> **Pre-extension implementation evidence only.** The accepted one-XPI [owner amendment](v0.3/FIREFOX-EXTENSION-AUTHORITY.md) retains the v0.3 preview/compute/retrieval behavior below, but requires extension context/permission/persistence tests and real `#outputIframeEl` compositor pixel capture. Historical T1/T2 tests and unsupported userscript capture do not satisfy EXT-001..020 or OWNER-03.
+
 # Preview, compute and public retrieval implementation
 
 Implemented 2026-11-26. Evidence below is T1/T2; no Firefox or provider verification is implied.

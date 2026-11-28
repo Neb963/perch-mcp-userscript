@@ -1,3 +1,5 @@
+> **Current owner amendment (2026-11-28):** [one Firefox extension is the canonical browser client](v0.3/FIREFOX-EXTENSION-AUTHORITY.md), with [staged migration](v0.3/FIREFOX-EXTENSION-VERIFICATION.md). The existing userscript code below is historical/current implementation, not the release target. No separate companion extension is required. Cloudflare, 19 MCP tools and operation fences remain unchanged.
+
 # Perch MCP architecture
 
 The [v0.3 implementation specification](v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md) defines the required architecture and the [design proposal](v0.3/PERCH-MCP-V0.3-DESIGN-PROPOSAL.md) documents alternatives and risks. The retained v0.1 and v0.2 material below describes the baseline and the compatibility behavior that remains relevant.
@@ -7,7 +9,7 @@ The [v0.3 implementation specification](v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.
 | Worker ingress | Pinned OAuth and MCP SDK validation, exact resource audience, contract selection, canonical input validation, bounded result projection |
 | Registry | Connector and Grant authentication, exclusive Assignment index, Binding generations, management CAS and receipts, current writer authority, scoped DispatchPermits |
 | Workspace Durable Object | Independent queue and lease, durable Operation lifecycle, exact terminal receipt, bounded result bytes and HTTP fetch/reply with advisory push |
-| Trusted userscript controller | Fresh native identity and lease checks, Binding-scoped local data, bounded native/readback algorithms, preview isolation and staged computation |
+| Trusted extension content controller (target; current code still uses userscript) | Fresh native identity and lease checks, Binding-scoped local data, bounded native/readback algorithms, preview isolation and staged computation |
 | Native editor / saved source | Unsaved native draft and independently verified persisted generator source |
 | Operator manager | Pairing, consent, Assignment and rebind, recovery, policy and explicit activation |
 | Client | Explicit Target, agent-local knowledge and result interpretation |
@@ -97,7 +99,7 @@ Use structured redacted events {traceId,operationId,workspaceId,epoch,tool,phase
 Protocol/schema version independent of app version. Backward-compatible additions first, explicit migration transactions in Registry/Workspace, backup before destructive migration, test rollback and version skew. Do not downgrade persisted schema without compatible reader. Cloudflare version rollback does not roll back data. Userscript update stops admissions, settles/holds in-flight effects, preserves native drafts and local stores. Deployment via released immutable tag and dashboard-guided bindings; no auto-deploy main by default. No runtime implementation in this design commit.
 
 ## Handoff amendments
-The Violentmonkey integration contract in VIOLENTMONKEY.md governs injection and grants. Default Resources are seeded from checked-in packages/resources, on first boot only, with stable IDs and provenance. Updates add immutable upstream revisions without overriding Operator forks. execute_js must additionally provide the helper-equivalent fs and typed tools broker and controlled dependency import mechanism per TOOL_PARITY_DETAILS.md; no unrestricted eval, ambient credentials, recursive execute_js, or self-deadlock. Design budgets are not equivalent to original helper limits; report measured capability differences, support streaming/chunking where necessary, and obtain product approval before reducing mandatory outcomes.
+The accepted Firefox XPI owner amendment in v0.3/FIREFOX-EXTENSION-AUTHORITY.md governs target injection, permissions, capture and storage. VIOLENTMONKEY.md is a historical compatibility reference. Default Resources are seeded from checked-in packages/resources, on first boot only, with stable IDs and provenance. Updates add immutable upstream revisions without overriding Operator forks. execute_js must additionally provide the helper-equivalent fs and typed tools broker and controlled dependency import mechanism per TOOL_PARITY_DETAILS.md; no unrestricted eval, ambient credentials, recursive execute_js, or self-deadlock. Design budgets are not equivalent to original helper limits; report measured capability differences, support streaming/chunking where necessary, and obtain product approval before reducing mandatory outcomes.
 
 ## Gateway optimization implementation — 0.2.0
 

@@ -1,3 +1,9 @@
+## Owner-approved browser architecture transition — 2026-11-28 (NOT IMPLEMENTED)
+
+New goal: **one Firefox WebExtension XPI**, replacing Violentmonkey and incorporating trusted `browser.tabs.captureTab({rect})` pixel capture of `#outputIframeEl`. The owner's standalone screenshot proof produced 917×529 PNG, 15,424 bytes, SHA-256 documented in [CAPTURE](docs/v0.3/CAPTURE.md). This proves platform feasibility only; the current Perch MCP `capture_page_image` still reports unsupported, XPI storage/network adapters do not yet exist, and real client integration remains unverified. [Effective authority](docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md) · [EX0–EX7 plan](docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md) · [updated autonomous agent prompt](docs/v0.3/PERCH-MCP-V0.3-AUTONOMOUS-COMPLETION-PROMPT.md). Preserve exact Grant/Binding/Epoch/operation/Hold contracts, SQL target and owner-only gates. Keep old userscript build as temporary rollback, and never run two controllers simultaneously. Older V00–V10 and Violentmonkey instructions below are historical wherever superseded.
+
+---
+
 # Implementation ledger
 
 ## R14 — result redaction, bounded wait and selected source access (VERIFIED OFFLINE)

@@ -1,3 +1,5 @@
+> **2026-11-28 CURRENT RELEASE TARGET:** one Firefox WebExtension XPI; see [owner authority](v0.3/FIREFOX-EXTENSION-AUTHORITY.md), [current atomic requirements](verification/v0.3-remediation/REQUIREMENT-TRACEABILITY.md), and [owner gates](../OPERATOR-ACCEPTANCE.md). The historical v0.1–v0.2 userscript package/Violentmonkey verification below must not be taken as validation of an XPI, actual integrated capture, or a production release.
+
 # Release verification record
 
 For v0.3.0 use the [offline acceptance matrix](verification/v0.3/ACCEPTANCE.md) and the [operator checklist](../OPERATOR-ACCEPTANCE.md). The evidence below records the earlier v0.1 qualification and its historical parity contract.

@@ -1,3 +1,5 @@
+> **Current owner decision:** one Firefox WebExtension XPI is the target client. [Extension authority](v0.3/FIREFOX-EXTENSION-AUTHORITY.md) and [migration/acceptance](v0.3/FIREFOX-EXTENSION-VERIFICATION.md) override older userscript installation steps. The current repository does NOT produce a complete Perch MCP XPI; the standalone screenshot probe is not the client. Instructions under the historical v0.1–v0.2 section are not current product requirements.
+
 # Setup and operator experience
 
 This describes the v0.3 operator rollout contract. The working branch and draft review stay offline. Only the Operator can deploy, exercise real provider/browser gates and authorize migration or rollout. Follow [the implementation specification](v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#13-rollout-release-and-final-evidence) and the acceptance checklist packaged with the exact eventual candidate.
@@ -5,7 +7,7 @@ This describes the v0.3 operator rollout contract. The working branch and draft 
 | Stage | Operator check |
 |---|---|
 | Prepare | Verify release bytes against the manifest. Back up native drafts, local recovery and customized Resource exports. Resolve or preserve every Hold. Keep the existing bindings, names, pairing and OAuth KV. |
-| Establish matching readers | Use the matching Worker and userscript with v2 disabled. Verify legacy compatibility and the four Operator gates as applicable. |
+| Establish matching readers | Use the matching Worker and, after implementation, Firefox extension with v2 disabled; legacy userscript remains only for controlled compatibility. Verify legacy compatibility and the four Operator gates as applicable. |
 | Prepare authority | Verify bounded assignment/storage migration before cutover. Keep independent native storage and v2 activation controls. Preserve any existing native markers. |
 | Pilot | Reauthorize one Connector with the new consent screen. Verify two explicit owned Targets, old-target denial, preview behavior and exact operation recovery. |
 | Expand | Add Workspaces incrementally. Review actual scoped diagnostics and account measurements before opting into quota tuning. |

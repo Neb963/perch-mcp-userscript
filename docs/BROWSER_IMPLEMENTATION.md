@@ -1,3 +1,5 @@
+> **HISTORICAL USERSCRIPT EVIDENCE, NOT THE NEW XPI IMPLEMENTATION.** The [owner-approved Firefox XPI](v0.3/FIREFOX-EXTENSION-AUTHORITY.md) requires distinct storage, page-realm/privileged-background seams, screenshot and lifecycle tests. The standalone real Firefox screenshot probe proves only rectangular pixels; no complete Perch MCP extension has been built yet. Legacy GMStore and T1 fixture results below must not be misrepresented as XPI acceptance.
+
 # Browser implementation and evidence
 
 2026-11-26; implementation evidence T1 only. No Firefox, Violentmonkey installation, real Perchance generator mutation, native Save, uploader or lifecycle operation was performed by these tests. This is an executable candidate adapter, not a live provider certification.

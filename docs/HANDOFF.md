@@ -1,3 +1,5 @@
+> **START HERE — current owner amendment (2026-11-28):** The single Firefox WebExtension XPI is the current product target; see [accepted authority](v0.3/FIREFOX-EXTENSION-AUTHORITY.md), [staged implementation](v0.3/FIREFOX-EXTENSION-VERIFICATION.md), [updated autonomous completion prompt](v0.3/PERCH-MCP-V0.3-AUTONOMOUS-COMPLETION-PROMPT.md) and [finishing state](verification/v0.3-remediation/FINISHING-STATE.md). The old V00–V10/startup instructions below are historical (PR #24 already merged and PR #25 is the active draft remediation). Do not restart the v0.3 implementation from v0.2.0 or pursue the Violentmonkey-only screenshot path.
+
 # Perch MCP implementation handoff
 
 Start with [AGENTS.md](../AGENTS.md) and the [v0.3 implementation specification](v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md). Follow the [coding prompt](v0.3/PERCH-MCP-V0.3-CODING-AGENT-PROMPT.md) and the dependency ledger in [todo.md](../todo.md). The [design proposal](v0.3/PERCH-MCP-V0.3-DESIGN-PROPOSAL.md) supplies rationale and risks. The repository includes the eleven existing knowledge sources and the complete v0.2.0 evidence. Prior archive references are provenance.

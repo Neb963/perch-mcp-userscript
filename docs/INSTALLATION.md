@@ -1,3 +1,11 @@
+# Current Firefox XPI installation authority — not yet implemented
+
+The release target is **one Firefox WebExtension XPI**, not a userscript plus companion. Read [owner amendment](v0.3/FIREFOX-EXTENSION-AUTHORITY.md), [incremental migration/rollback](v0.3/FIREFOX-EXTENSION-VERIFICATION.md) and [OWNER-01–04 gates](../OPERATOR-ACCEPTANCE.md). **No accepted Perch MCP XPI exists in the current repository.** The successfully tested preview-only screenshot probe was standalone feasibility evidence, not the MCP client. The operator must authorize actual installation, settle Holds, stop the legacy userscript writer before enabling the XPI, and verify import or fresh pairing. Preserve Worker/DO/KV IDs and credentials. Do not deploy or claim screenshot integration complete.
+
+---
+
+## Archived userscript installation instructions (historical; not the XPI rollout)
+
 # Candidate installation
 
 This package is a verification candidate. It is not a full-parity release. Read RELEASE_VERIFICATION.md and the per-capability implementation records before using a real generator. No production deployment or provider mutation was performed to prepare it.

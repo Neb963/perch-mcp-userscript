@@ -1,3 +1,5 @@
+> **Owner amendment 2026-11-28 — browser client cutover:** The supported new client is one Firefox WebExtension XPI, not a replacement userscript and not a companion. Existing GM storage, pairing identity and open Holds **do not automatically appear** inside extension storage. [Authority](FIREFOX-EXTENSION-AUTHORITY.md) and [stepwise migration/rollback](FIREFOX-EXTENSION-VERIFICATION.md) supersede any old browser-install instructions below: operator must settle/retain unknown effects, stop legacy writer, verify export/import or explicitly re-pair, and prevent two clients from writing simultaneously. The original gateway/Connector migration safety clauses still apply; no production migration is authorized merely by this amendment.
+
 # v0.3 operator migration and rollback
 
 The default packaged Worker leaves v2 assignment and execution disabled. Existing Connector URLs, DO names, OAuth KV, installation credentials and native draft storage remain in place.

@@ -1,3 +1,5 @@
+> **2026-11-28 current client target:** a single Firefox WebExtension XPI, as defined by [owner amendment](v0.3/FIREFOX-EXTENSION-AUTHORITY.md). Connector OAuth grants, explicit Targets, audience and gateway wire contracts remain unchanged. Current code still uses the legacy userscript; a successful standalone screenshot probe is not an integrated MCP client.
+
 # OAuth Connectors
 
 A Connector is the OAuth principal at the exact resource URL `https://<gateway>/mcp/<connectorId>`. The v2 Grant authorizes only Workspaces assigned to that Connector under current policy. Multiple conversations using one Connector share its authority. Isolate tasks with separate Connectors when necessary.

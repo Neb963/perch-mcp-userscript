@@ -1,3 +1,5 @@
+> **Agent-side example only.** v0.3 does **not** expose an active MCP Workflow engine or Resource library; the knowledge package and example workflows belong to the external agent. Current browser client target: [one Firefox XPI](v0.3/FIREFOX-EXTENSION-AUTHORITY.md). This document is not runtime authority or a request to restore retired tools.
+
 # Default provider-neutral agent workflow (original)
 
 This is a user-editable Workflow seed, not security authority. No OpenCode or reporting tool dependency.
