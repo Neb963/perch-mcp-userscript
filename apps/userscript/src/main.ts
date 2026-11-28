@@ -469,7 +469,8 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       await store.set("perch:fetch-approved-hosts", hosts);
     },
   };
-  manager = mountManager({ version: APP_VERSION, client });
+  manager = mountManager({ version: APP_VERSION, client,
+    ...(platform ? {operatorUi:true as const} : {}) });
   if (initializationError)
     manager.setStatus({
       connection: "blocked",
