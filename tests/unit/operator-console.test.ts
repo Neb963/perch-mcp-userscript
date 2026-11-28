@@ -199,3 +199,17 @@ test("cancelled destructive changes do not mutate or claim success",async()=>{
     assert.doesNotMatch(f.root.querySelector(".footer")?.textContent??"",/Completed./);
   }finally{f.close();}
 });
+
+test("advanced Recovery opens without creating a second visible Perch MCP launcher",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    f.click("Recovery");
+    f.click("Open recovery tools");
+    const other=f.dom.window.document.querySelector<HTMLElement>("[data-perch-mcp-manager]");
+    assert.ok(other,"Advanced recovery manager must remain available.");
+    const second=other.shadowRoot?.querySelector<HTMLButtonElement>(".launcher");
+    assert.ok(second);
+    assert.equal(second.hidden,true,"Only one launcher may be visible.");
+  }finally{f.close();}
+});
