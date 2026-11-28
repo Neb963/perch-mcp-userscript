@@ -39,7 +39,7 @@ async function setup(){
   let hold:Promise<void>|undefined;
   const fetcher=async (url:string,init:RequestInit)=>{
     requests++;
-    assert.equal(url,"https://gateway.example/api/v1/tab/heartbeat");
+    assert.equal(url,"https://gateway.example/api/v1/tab/storage-scope");
     assert.equal(init.method,"POST");
     assert.equal(init.redirect,"error");
     assert.equal(init.credentials,"omit");
