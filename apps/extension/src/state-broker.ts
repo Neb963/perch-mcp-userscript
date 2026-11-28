@@ -157,10 +157,13 @@ export class BackgroundStateClient implements KeyValueStore {
     const response=raw as Partial<StateResponse>;
     if (response.requestId!==requestId || typeof response.ok!=="boolean")
       throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Extension storage response was stale or invalid.");
-    if (!response.ok) throw new BrowserError(
-      typeof response.code==="string" && /^[A-Z][A-Z0-9_]{1,47}$/.test(response.code)
-        ? response.code : "STORAGE_EFFECT_UNKNOWN",
-      "Extension storage operation was denied or unconfirmed.");
+    if (!response.ok) {
+      const code = "code" in response ? response.code : undefined;
+      throw new BrowserError(
+        typeof code==="string" && /^[A-Z][A-Z0-9_]{1,47}$/.test(code)
+          ? code : "STORAGE_EFFECT_UNKNOWN",
+        "Extension storage operation was denied or unconfirmed.");
+    }
     return response as StateResponse;
   }
   async get<T>(key:string):Promise<T|undefined> {
