@@ -161,3 +161,47 @@ test("missing or corrupt extension installation identity never exposes historica
     (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code==="STORAGE_CORRUPT");
   assert.deepEqual(await store.get(scoped),{old:true});
 });
+
+test("pre-Binding operator receipts use the approved pairing namespace, never arbitrary scoped storage",async()=>{
+  const store=new MemoryStore();
+  await store.set("perch:installation-id",currentScope.installationId);
+  const prefix="perch:manager-transition:"+("c".repeat(64))+":";
+  const key=prefix+"a4567890-1111-4111-8111-111111111111";
+  const foreign="perch:manager-transition:"+("d".repeat(64))+":a4567890-1111-4111-8111-111111111111";
+  let approved=true,activeSender={...sender};
+  let handler:((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
+  const runtime:ExtensionRuntime={
+    id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
+    sendMessage:async message=>handler?.(message,activeSender),
+  };
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>null,
+    async()=>approved?prefix:null);
+  const client=new BackgroundStateClient(runtime);
+  assert.deepEqual(await client.list(),[]);
+  await client.set(key,{workspaceId:"w1",action:"assign",key:key.slice(prefix.length)});
+  assert.equal((await client.get<{workspaceId:string}>(key))?.workspaceId,"w1");
+  assert.ok((await client.list()).includes(key));
+  for(const op of [
+    ()=>client.get(foreign),()=>client.set(foreign,"foreign"),
+    ()=>client.delete(foreign),
+    ()=>client.set("perch:manager-transition:"+("c".repeat(64))+":evil","forged"),
+    ()=>client.get("perch:operation:w1:journal"),
+  ])await assert.rejects(op,(e:unknown)=>!!e&&typeof e==="object"&&"code" in e);
+  assert.equal(await store.get(foreign),undefined);
+  activeSender={...sender,documentId:"different-document"};
+  await assert.rejects(()=>client.get(key),
+    (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="SENDER_DENIED");
+  activeSender={...sender};approved=false;
+  assert.ok(!(await client.list()).includes(key));
+  await assert.rejects(()=>client.get(key),
+    (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="SCOPE_DENIED");
+  await assert.rejects(()=>client.delete(key),
+    (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="SCOPE_DENIED");
+  assert.ok(await store.get(key),"revoking authority must not erase held receipts");
+  // A new background event page retains only the independently revalidated
+  // approved pairing, never a cached content-script lease.
+  approved=true;
+  assert.equal((await new BackgroundStateClient(runtime).get<{workspaceId:string}>(key))?.workspaceId,"w1");
+  await client.delete(key);
+  assert.equal(await client.get(key),undefined);
+});
