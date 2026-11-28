@@ -1,3 +1,11 @@
+## V2 image transport and standard MCP result (IN PROGRESS)
+
+- Original scoped `capture_page_image` in v2 controller must publish one actual PNG through the existing 192 KiB lease-bound image transfer, **before** its 240 KiB terminal limit; not silently return `resultAvailability:TOO_LARGE`.
+- Add narrow `uploadCaptureImageResult` requiring exactly one PNG block, preserve the existing image handler's original operation/Grant/Target authorization and retained result reference.
+- Verify current v2 source path under synthetic direct gateway image upload and result projection. No real Firefox or Perchance execution. Existing EX4 adapter is still inactive; S07-023/EXT remain unqualified. [Image transfer code](apps/userscript/src/image-transfer.ts).
+
+---
+
 - EX4 original MCP capture branch staged: optional `BrowserPlatform.capture` injected through existing RuntimeTools/DevelopmentPreview, verifies native PreviewRevision/SourceRevision/iframe Epoch and scope both sides, obtains gateway `capture` segment permit, returns one image block; extension client uses strict request, rectangle, nonce and digest checks. **No active XPI or real result, runtime authorization provider still absent**. [EX4 integration seam](docs/verification/v0.3-remediation/ex4/EX4-INTEGRATION-SEAM.md).
 - EX4 bounded Firefox capture service now staged: **real `tabs.captureTab` call** scoped to exact requested rectangle and sender tab/document, required independent pre/post authorization callback, 30-second deadline, no whole-tab fallback, per-tab fencing and one decoded image content block. It is **not wired or live-qualified**; mandatory authorization callback and tool pipeline still open. Synthetic negative tests added. [EX4 evidence](docs/verification/v0.3-remediation/ex4/EX4-PIXEL-ADMISSION.md).
 ## EX4 — capture privacy and PNG-boundary primitives (OFFLINE IMPLEMENTATION STAGED)

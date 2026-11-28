@@ -72,3 +72,20 @@ export async function uploadImageResult(result: unknown, options: ImageUploadOpt
   }
   return { ...result, content };
 }
+
+
+/** V2 screenshot success is only one real MCP image, never inline base64 in
+ * an operation terminal. A malformed success must not be silently marked
+ * SUCCEEDED with resultAvailability=TOO_LARGE.
+ */
+export async function uploadCaptureImageResult(
+  result: unknown, options: ImageUploadOptions,
+): Promise<unknown> {
+  if (!object(result) || !Array.isArray(result.content) ||
+      result.content.length !== 1 ||
+      !object(result.content[0]) || result.content[0].type !== "image" ||
+      result.content[0].mimeType !== "image/png" ||
+      typeof result.content[0].data !== "string")
+    fail("A successful screenshot must contain exactly one PNG image block.");
+  return uploadImageResult(result, options);
+}
