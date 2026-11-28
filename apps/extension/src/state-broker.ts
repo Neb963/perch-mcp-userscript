@@ -9,6 +9,21 @@ const REQUEST_TYPE = "PERCH_EXTENSION_STORE_V1";
 /** Operator identity and activation metadata must never enter content lists. */
 const PRIVATE_KEY_PREFIX = "perch:extension:";
 const PRIVATE_INSTALLATION_ID = "perch:installation-id";
+const BINDING_DATA_PREFIX = "perch:binding-v2:";
+const BACKUP_SIGNING_PREFIX = "perch:backup-signing-key:";
+const INSTALLATION_ID = /^[a-f0-9-]{36}$/;
+/** A privileged active-document proof alone cannot grant access to state
+ * explicitly stamped with a DIFFERENT extension installation identity.
+ * This is a narrower fence, not a substitute for Connector/Workspace/Grant
+ * ACLs still required by EX3.
+ */
+export function ownedInstallationKey(key:string,installationId:string|undefined):boolean {
+  if(key.startsWith(BINDING_DATA_PREFIX))
+    return !!installationId && key.startsWith(BINDING_DATA_PREFIX+installationId+":");
+  if(key.startsWith(BACKUP_SIGNING_PREFIX))
+    return !!installationId && key===BACKUP_SIGNING_PREFIX+installationId;
+  return true; // Other keys still require independent app scope authorization.
+}
 const MAX_MESSAGE_BYTES = 384 * 1024;
 const MAX_RESULT_BYTES = 384 * 1024;
 const REQUEST_ID = /^[a-f0-9-]{36}$/;
@@ -117,14 +132,26 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const req=parseStateRequest(message);
         if (!(await authorize(sender,req)))
           return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
+        // Read the authoritative extension-owned identity, never an identity
+        // claimed inside a page-origin or content message. Missing/corrupt
+        // identity must not expose historical foreign-installation data.
+        const rawInstallation=await store.get<unknown>(PRIVATE_INSTALLATION_ID);
+        if(rawInstallation!==undefined &&
+          (typeof rawInstallation!=="string"||!INSTALLATION_ID.test(rawInstallation)))
+          throw new BrowserError("STORAGE_CORRUPT",
+            "Extension-owned installation identity is invalid.");
+        const installationId=rawInstallation as string|undefined;
         if (req.op==="list") {
           const keys=(await store.list()).filter(key=>
-            key!==PRIVATE_INSTALLATION_ID && !key.startsWith(PRIVATE_KEY_PREFIX));
+            key!==PRIVATE_INSTALLATION_ID && !key.startsWith(PRIVATE_KEY_PREFIX) &&
+            ownedInstallationKey(key,installationId));
           if (new TextEncoder().encode(JSON.stringify(keys)).byteLength>MAX_RESULT_BYTES)
             throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded transfer cap.");
           return {ok:true,requestId:req.requestId,keys};
         }
         const key=req.key!;
+        if (!ownedInstallationKey(key,installationId))
+          return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
         if (req.op==="get") {
           const value=await store.get<unknown>(key);
           if (value!==undefined && new TextEncoder().encode(JSON.stringify(value)).byteLength>MAX_RESULT_BYTES)
