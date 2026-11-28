@@ -1,3 +1,13 @@
+## EX3 — extension-origin transactional IndexedDB storage (PARTIAL, CI PENDING)
+
+- Stage `FirefoxIndexedDbStore` behind the existing `KeyValueStore` contract, exclusively for the **extension background origin**, not page/content IndexedDB.
+- One IDB `readwrite` transaction publishes a value and its quota-ledger delta. Reject missing/corrupt ledger, noncanonical key, quota overrun, unsupported schema and unknown publication acknowledgement.
+- 4,096 keys, 16 MiB per value, 48 MiB logical payload cap (conservative headroom for 64 MiB physical ceiling; **not a measured physical quota guarantee**).
+- Offline tests for accounting, replacement, deletion, UTF-8, upper bounds, invalid entry and corrupt ledger. Exact-head CI pending. [EX3 scaffold](docs/verification/v0.3-remediation/ex3/EX3-INDEXEDDB-SCAFFOLD.md).
+- No extension controller activation, no background broker, no migration or legacy writer cutover. EXT statuses unchanged; SQL 180/44 still FAIL. **Next:** bound privileged broker, IDB browser transaction/failure tests, explicit fresh pairing and dual-writer fencing; only then EX4 integration.
+
+---
+
 - EX2 pre-version-compatibility correction exact-head [CI 46167024876](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46167024876) succeeded. Correct Firefox minimum to 144 because `browser.storage.local.getKeys` is unsupported below 144; redo offline verification at corrected head before merging. The inactive EX1 XPI remains nonreleasable.
 ## EX2 — shared-core platform injection and extension storage primitive (IN PROGRESS)
 
