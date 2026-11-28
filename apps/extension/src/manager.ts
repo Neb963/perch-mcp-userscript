@@ -62,7 +62,7 @@ function render():void{
       pairingView.pairingInstanceId+"\nApproved: "+(pairingView.approved?"YES":"NO"):
     "Pairing has not been inspected.";
   if(!current)state.textContent="Unavailable — runtime not verified";
-  else state.textContent=current.enabled?"Active — fresh pairing required":
+  else state.textContent=current.enabled?"Active — open Perchance and inspect gateway pairing":
     "Inactive (EX1) — activation requires owner consent";
   details.textContent=current?[
     "Revision: "+current.revision,
@@ -159,7 +159,7 @@ async function inspectRecovery():Promise<void>{
     const sum=(key:"journalCount"|"stageCount"|"checkpointCount")=>
       inspected.reduce((total,scope)=>total+(Number.isSafeInteger(scope[key]) &&
         scope[key]>=0 && scope[key]<=1_000_000?scope[key]:0),0);
-    recoverySummary={inspected:true,scopes:response.scopes.length,
+    recoverySummary={inspected:true,scopes:inspected.length,
       holds:sum("journalCount"),stagedWrites:sum("stageCount"),
       checkpoints:sum("checkpointCount")};
     const lines=inspected.map(scope=>
@@ -225,7 +225,8 @@ debugSave.addEventListener("click",()=>{
     const link=document.createElement("a");
     link.href=url;link.download="perch-mcp-xpi-debug.json";
     document.body.append(link);link.click();link.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),0);
+    // Firefox may start a download asynchronously after the synthetic click.
+    setTimeout(()=>URL.revokeObjectURL(url),60_000);
     debugStatus.textContent="Saved sanitized options diagnostics.";
   }catch{
     debugStatus.textContent="Download unavailable. Select the JSON below and copy it.";
