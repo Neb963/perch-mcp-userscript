@@ -54,6 +54,14 @@ Replacing or recovering pairing requires renewed approval.</p>
 </div>
 <p id="pairing-error" role="alert"></p>
 </section>
+<section class="panel" aria-labelledby="recovery-heading">
+<h2 id="recovery-heading">Historical Holds and checkpoints (read-only)</h2>
+<p>Inspect preserved recovery records from previous Bindings or Epochs.
+This does not resolve, discard, replay, save or restore an operation.</p>
+<button id="recovery-inspect" type="button">Inspect retained recovery</button>
+<pre id="recovery-details" aria-live="polite" class="muted"></pre>
+<p id="recovery-error" role="alert"></p>
+</section>
 <p class="muted">Do not activate a second writer. This development XPI remains
 offline-unqualified until all EX2–EX7 gates and authorized owner tests pass.
 Activation never deploys or modifies the Cloudflare Worker.</p>

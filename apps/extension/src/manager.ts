@@ -1,6 +1,7 @@
 import { BrowserError } from "../../userscript/src/native-types.js";
 import { MANAGER_CHANNEL } from "./activation-handler.js";
 import { PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
+import { RECOVERY_CHANNEL } from "./recovery-handler.js";
 
 declare const browser: {
   runtime: { sendMessage(message:unknown):Promise<unknown> };
@@ -25,6 +26,9 @@ const pairingError=element<HTMLElement>("pairing-error");
 const pairingRefresh=element<HTMLButtonElement>("pairing-refresh");
 const pairingApprove=element<HTMLButtonElement>("pairing-approve");
 const pairingCheck=element<HTMLInputElement>("ack-pairing");
+const recoveryInspect=element<HTMLButtonElement>("recovery-inspect");
+const recoveryDetails=element<HTMLElement>("recovery-details");
+const recoveryError=element<HTMLElement>("recovery-error");
 type PairingView={origin:string;pairingInstanceId:string;approved:boolean};
 let pairingView:PairingView|undefined;
 let pairingPending=false;
@@ -126,6 +130,35 @@ async function pairingAction(action:"status"|"approve"):Promise<void>{
 pairingCheck.addEventListener("change",render);
 pairingRefresh.addEventListener("click",()=>{void pairingAction("status");});
 pairingApprove.addEventListener("click",()=>{void pairingAction("approve");});
+async function inspectRecovery():Promise<void>{
+  recoveryInspect.disabled=true;recoveryError.textContent="";
+  try{
+    const requestId=crypto.randomUUID();
+    const response=await browser.runtime.sendMessage({
+      type:RECOVERY_CHANNEL,action:"list",requestId,
+    }) as {ok?:boolean;requestId?:string;code?:string;
+      scopes?:Array<{id:string;workspaceId:string;epoch:number;
+        journalCount:number;stageCount:number;checkpointCount:number}>}|undefined;
+    if(!response||response.ok!==true||response.requestId!==requestId||
+       !Array.isArray(response.scopes))
+      throw new BrowserError(response?.code??"STORAGE_UNAVAILABLE",
+        "Recovery scope index unavailable.");
+    const lines=response.scopes.slice(0,128).map(scope=>
+      "Workspace: "+scope.workspaceId+
+      " | Epoch: "+scope.epoch+
+      " | Holds: "+scope.journalCount+
+      " | Stages: "+scope.stageCount+
+      " | Checkpoints: "+scope.checkpointCount+
+      " | Scope digest: "+scope.id);
+    recoveryDetails.textContent=lines.length?lines.join("\n"):"No retained historical scopes found.";
+  }catch(error){
+    recoveryDetails.textContent="";
+    recoveryError.textContent="Historical inspection unavailable ("+
+      (error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE")+
+      "); data was not modified.";
+  }finally{recoveryInspect.disabled=false;}
+}
+recoveryInspect.addEventListener("click",()=>{void inspectRecovery();});
 for(const choice of choices)choice.addEventListener("change",render);
 refresh.addEventListener("click",()=>{void command("status");});
 activate.addEventListener("click",()=>{void command("activate");});
