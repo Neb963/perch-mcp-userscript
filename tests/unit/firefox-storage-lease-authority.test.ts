@@ -165,3 +165,18 @@ test("unbind during a pending bind cannot resurrect a stale Connector writer",as
   await assert.rejects(()=>attempt,/authority/);
   assert.equal(await h.authority.current(sender),null);
 });
+test("two Firefox documents cannot bind the same live Workspace concurrently",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  await h.authority.bind(sender,lease);
+  const other:ExtensionSender={
+    ...sender,documentId:"eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+    tab:{id:33,url:sender.tab!.url},
+  };
+  await assert.rejects(()=>h.authority.bind(other,lease),(error:unknown)=>
+    !!error&&typeof error==="object"&&"code" in error&&error.code==="TAB_BUSY");
+  assert.equal((await h.authority.current(sender))?.workspaceId,"workspaceA");
+  h.authority.unbind(sender);
+  await h.authority.bind(other,lease);
+  assert.equal((await h.authority.current(other))?.tabId,33);
+});

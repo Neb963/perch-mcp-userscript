@@ -21,6 +21,8 @@ import {
 } from "./common.js";
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest } from "./operation-store.js";
+import {writerKind,canSupersedeLiveBrowserLease,
+  type BrowserWriterKind} from "./writer-exclusion.js";
 import { MaintenanceIndex } from "./maintenance-index.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
@@ -51,6 +53,7 @@ interface Lease {
   expiresAt: number;
   credentialEpoch: number;
   permissions: string[];
+  clientKind?: "firefox-xpi";
 }
 interface Operation {
   operationId: string;
@@ -1021,6 +1024,12 @@ export class Workspace {
         credential = bearer(request);
       if (b.adapterVersion !== "1" && b.adapterVersion !== "2")
         throw new ApiError("INCOMPATIBLE_VERSION", "Unsupported adapter protocol version.", 409);
+      let incomingKind:BrowserWriterKind;
+      try { incomingKind=writerKind(b.clientKind); }
+      catch { throw new ApiError("INVALID_INPUT","Unknown browser writer kind.",400); }
+      if(incomingKind==="firefox-xpi"&&b.adapterVersion!=="2")
+        throw new ApiError("INCOMPATIBLE_VERSION",
+          "Firefox XPI requires v2 lease and storage fencing.",409);
       // Authenticate installation and binding before writing a claim guard or
       // running expiry. Recheck local ownership after the asynchronous RPC.
       const approved = await rpc<{
@@ -1039,7 +1048,9 @@ export class Workspace {
         if(this.journal.leaseBlocked())
           throw new ApiError("EFFECT_UNKNOWN","Previous document has an unresolved operation. Reconciliation required before reconnect.",409);
         if (current && current.expiresAt > Date.now()) {
-          if (approved.workspace.contractVersion !== 2 || current.bindingRevision >= approved.workspace.bindingRevision)
+          if(!canSupersedeLiveBrowserLease(incomingKind,
+              current.clientKind??"legacy",approved.workspace.contractVersion===2,
+              current.bindingRevision,approved.workspace.bindingRevision))
             throw new ApiError("TAB_BUSY","Another document has an active lease.",409);
           this.db.put('retired/' + current.epoch + '/' + current.tabInstanceId, current);
           this.db.delete('lease');
@@ -1068,6 +1079,7 @@ export class Workspace {
           bindingRevision: approved.workspace.bindingRevision,
           tabInstanceId,
           secretHash,
+          ...(incomingKind==="firefox-xpi"?{clientKind:"firefox-xpi" as const}:{}),
           claimedAt: Date.now(),
           expiresAt: Date.now() + 180000,
           credentialEpoch: approved.credentialEpoch,

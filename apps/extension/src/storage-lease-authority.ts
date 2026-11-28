@@ -178,6 +178,16 @@ export class FirefoxStorageLeaseAuthority {
     if(this.bindIntents.get(key)!==intent||
        scope.workspaceId!==raw.workspaceId||scope.epoch!==raw.epoch ||
        scope.bindingRevision!==raw.bindingRevision)denied("STALE_EPOCH");
+    // Even a stolen copy of the same browser lease cannot run concurrent
+    // live XPI controllers in two distinct top-level documents.
+    for(const [otherKey,other] of this.sessions){
+      if(otherKey===key)continue;
+      if(other.established.expiresAt<=Date.now()){
+        this.sessions.delete(otherKey);
+        this.bindIntents.delete(otherKey);
+      }else if(other.established.workspaceId===scope.workspaceId)
+        denied("TAB_BUSY");
+    }
     this.sessions.set(key,{claim:{...raw},established:scope});
     return scope;
   }

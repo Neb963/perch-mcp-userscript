@@ -240,6 +240,7 @@ export class BrowserController {
       const claim = (await this.transport.tab("/api/v1/tab/claim", {
         workspaceId, binding: claimBinding, tabInstanceId: this.tabInstanceId,
         adapterVersion: scoped ? "2" : "1",
+        ...(this.storageLease?{clientKind:"firefox-xpi"}:{}),
       })) as Lease;
       if (!claim || claim.workspaceId !== workspaceId ||
           claim.tabInstanceId !== this.tabInstanceId ||
