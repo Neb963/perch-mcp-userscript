@@ -41,3 +41,24 @@ image transfer, external-client image rendering and owner browser proof
 remain absent. Do not qualify EXT rows or OWNER-03 from
 these offline parsers. Native Firefox owner test is required. No userscript
 runtime behavior changes, Cloudflare budget unchanged.
+
+## Existing MCP tool execution seam (new offline code)
+
+`RuntimeTools` now injects an optional `PreviewCapturePort` into the
+existing `DevelopmentPreview`; `main.ts` makes that a Firefox-specific
+`BrowserPlatform.capture` capability. The **legacy userscript still rejects
+capture**; no implicit activation occurs. The preview handler requires the
+original `CAPTURE_PREVIEW` permission, current native SourceRevision and
+verified matching PreviewRevision, optional requested revision, stable iframe
+Epoch, new scoped `capture` segment authorization, and independent post-capture
+SourceRevision/identity/PreviewRevision checks. Result is one standard image
+block (existing gateway image-transfer code still needs integrated proof).
+
+`capture-client.ts` maps those values to an exact bounded Firefox background
+request, rejects resizing it cannot safely perform, and independently checks
+message nonce, MIME, dimensions, byte length and SHA-256 before returning.
+See [EX4 integration seam](EX4-INTEGRATION-SEAM.md).
+
+**Still unqualified:** actual XPI content/background listener wiring, independent
+browser-side fresh Grant verifier and dual-writer gate, broad browser privacy
+negative cases, real visual proof, Worker image projection and owner approval.
