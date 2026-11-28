@@ -170,3 +170,32 @@ test("single-scroll layout and no raw source leak",async()=>{
     assert.doesNotMatch(f.root.textContent??"",/Original/);
   }finally{f.close();}
 });
+
+test("first load uses neutral loading state and does not flash an unavailable error",async()=>{
+  const f=setup();
+  try{
+    const opening=f.manager.open("Workspaces");
+    assert.match(f.root.textContent??"",/Loading your Workspace/);
+    assert.doesNotMatch(f.root.textContent??"",/Could not load|unavailable|failure/i);
+    await opening;
+    assert.match(f.root.textContent??"",/Workspaces/);
+  }finally{f.close();}
+});
+test("cancelled destructive changes do not mutate or claim success",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    f.input("Workspace name").value="Keep me";
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1);
+    f.click("Link this editor");
+    await until(()=>!!f.ws[0]?.binding);
+    (f.dom.window as any).confirm=()=>false;
+    const before=f.calls.filter(c=>c.path.endsWith("/detach")).length;
+    f.click("Detach editor");
+    await until(()=>f.root.textContent?.includes("Cancelled.")??false);
+    assert.equal(f.calls.filter(c=>c.path.endsWith("/detach")).length,before);
+    assert.ok(f.ws[0]?.binding);
+    assert.doesNotMatch(f.root.querySelector(".footer")?.textContent??"",/Completed./);
+  }finally{f.close();}
+});
