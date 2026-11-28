@@ -233,7 +233,7 @@ export class FirefoxStorageLeaseAuthority {
     const timeout=setTimeout(()=>abort.abort(),10000);
     let result:Heartbeat;
     try {
-      const response=await this.fetcher(pairing.origin+"/api/v1/tab/heartbeat",{
+      const response=await this.fetcher(pairing.origin+"/api/v1/tab/storage-scope",{
         method:"POST",credentials:"omit",redirect:"error",cache:"no-store",
         signal:abort.signal,
         headers:{"Authorization":"Bearer "+claim.leaseCredential,

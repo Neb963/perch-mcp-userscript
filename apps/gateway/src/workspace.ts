@@ -1153,6 +1153,45 @@ export class Workspace {
       b,
       path === "/api/v1/tab/reply" && b.phase !== "RUNNING",
     );
+    if(path==="/api/v1/tab/storage-scope"){
+      // Privileged extension IDB authorization only. Do NOT renew the lease,
+      // run expiration/cleanup, read unrelated operation history, or dispatch
+      // work. The browser client repeats this fresh Registry proof after
+      // every asynchronous local storage effect.
+      maintenance.settled=true;
+      if(l.contractVersion!==2 || l.clientKind!=="firefox-xpi")
+        throw new ApiError("UPGRADE_REQUIRED",
+          "Only the exact single-XPI v2 writer may request scoped storage authority.",409);
+      const valid=await rpc<{
+        permissions:string[];
+        storageScope?:{
+          workspaceId:string;connectorId:string|null;
+          assignmentGeneration:number;bindingGeneration:number;bindingRevision:number;
+          epoch:number;installationId:string;generatorId:string;draftId:string;
+        };
+      }>(registry(this.env),"/internal/lease-check",{
+        workspaceId:l.workspaceId,epoch:l.epoch,
+        bindingRevision:l.bindingRevision,credentialEpoch:l.credentialEpoch,
+        adapterVersion:"2",
+      });
+      const current=this.db.get<Lease>("lease");
+      if(!current||current.contractVersion!==2||
+         current.clientKind!=="firefox-xpi" ||
+         current.workspaceId!==l.workspaceId||current.epoch!==l.epoch||
+         current.bindingRevision!==l.bindingRevision||
+         current.tabInstanceId!==l.tabInstanceId||
+         current.secretHash!==l.secretHash||current.expiresAt<=Date.now() ||
+         !valid.storageScope ||
+         valid.storageScope.workspaceId!==current.workspaceId||
+         valid.storageScope.epoch!==current.epoch||
+         valid.storageScope.bindingRevision!==current.bindingRevision||
+         valid.storageScope.assignmentGeneration!==current.assignmentGeneration||
+         valid.storageScope.bindingGeneration!==current.bindingGeneration)
+        throw new ApiError("REVOKED",
+          "Current XPI writer or Registry Binding changed during storage authorization.",403);
+      return json({expiresAt:Math.min(current.expiresAt,Date.now()+10000),
+        permissions:valid.permissions,storageScope:valid.storageScope});
+    }
     if(path==="/api/v1/tab/ticket"){maintenance.settled=true;return json(await this.push.issue(l));}
     // V2 browser receipts are bound to exactly one operation. Global
     // expiration/GC is handled by the durable alarm, polling and heartbeat.

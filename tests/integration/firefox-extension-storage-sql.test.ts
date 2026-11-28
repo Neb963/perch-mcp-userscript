@@ -42,7 +42,7 @@ test("XPI cutover rejects active legacy lease and measured current Registry scop
   assert.equal(fixture.lease.clientKind,undefined,
     "Public lease response must not delegate browser writer classification.");
   const start=await fixtureSnapshot(h,fixture);
-  const response=await h.browser(fixture,"heartbeat");
+  const response=await h.browser(fixture,"storage-scope");
   const afterOne=await fixtureSnapshot(h,fixture);
   const scope=response.storageScope as Record<string,unknown>;
   assert.ok(scope,"Registry must supply authoritative v2 storage scope");
@@ -53,14 +53,14 @@ test("XPI cutover rejects active legacy lease and measured current Registry scop
   assert.equal(scope.draftId,fixture.binding.draftId);
   const single=metricDelta(start,afterOne);
   for(let index=0;index<8;index++){
-    const current=await h.browser(fixture,"heartbeat");
+    const current=await h.browser(fixture,"storage-scope");
     assert.equal((current.storageScope as {connectorId?:string}).connectorId,
       fixture.agentId);
   }
   const afterNine=await fixtureSnapshot(h,fixture);
   const eight=metricDelta(afterOne,afterNine);
   console.log("PERCH_EXTENSION_SCOPE_SQL_COST "+
-    JSON.stringify({denominator:"1 authenticated heartbeat vs 8 repeated",
+    JSON.stringify({denominator:"1 authenticated scope request vs 8 repeated",
       single,eight,source:"local Miniflare/SDK, no production call"}));
  }finally{
   await h.close();
