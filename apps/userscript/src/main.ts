@@ -6,7 +6,7 @@ import { resolveNativePageRealm } from "./page-context.js";
 import { reconnectCandidate } from "./autoconnect.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { GMStore } from "./storage.js";
-import { digest } from "./native-types.js";
+import { digest, type KeyValueStore } from "./native-types.js";
 import { GatewayTransport, TransportError, gatewayOrigin } from "./transport.js";
 import { BrowserController } from "./controller.js";
 import { DocumentDraftStore } from "./resource-drafts.js";
@@ -37,14 +37,27 @@ declare function GM_registerMenuCommand(
 ): unknown;
 declare function GM_setClipboard(text: string): void;
 
-async function start(): Promise<void> {
+/** Only isolated browser-platform entrypoints may supply this contract. */
+export interface BrowserPlatform {
+  readonly store: KeyValueStore;
+  readonly page: unknown;
+  readonly cloneInto?: (value: unknown, target: unknown) => unknown;
+  readonly environment: {
+    readonly injectInto: "content";
+    readonly name: string;
+    readonly version: string;
+  };
+  readonly copy: (text: string) => Promise<void>;
+  readonly registerMenu: (label: string, open: () => void) => void;
+}
+async function start(platform?: BrowserPlatform): Promise<void> {
   if (
     window.top !== window.self ||
     location.origin !== "https://perchance.org" ||
     /^\/(?:ai-agent|upload|login|signup)(?:\/|$)/.test(location.pathname)
   )
     return;
-  const store = new GMStore({
+  const store: KeyValueStore = platform?.store ?? new GMStore({
     getValue: GM_getValue,
     setValue: GM_setValue,
     deleteValue: GM_deleteValue,
@@ -70,13 +83,14 @@ async function start(): Promise<void> {
   } catch {
     initializationError = true;
   }
-  const page = resolveNativePageRealm(
+  const page = platform?.page ?? resolveNativePageRealm(
     window,
     typeof unsafeWindow !== "undefined" ? unsafeWindow : undefined,
   );
   const adapter = new NativeAdapter(page, {
-    cloneInto:
-      typeof cloneInto === "function" ? (v) => cloneInto(v, page) : undefined,
+    cloneInto: platform?.cloneInto
+      ? (v) => platform.cloneInto!(v, page)
+      : typeof cloneInto === "function" ? (v) => cloneInto(v, page) : undefined,
     // The owner supplied native HAR evidence for Save, Rename and Listing.
     // Gateway policy, Grant, owner/lease and exact readback remain independent.
     externalWritesVerified: true,
@@ -161,7 +175,7 @@ async function start(): Promise<void> {
           (workspace.contractVersion !== 2 ||
             held.bindingGeneration === workspace.bindingGeneration &&
             held.assignmentGeneration === workspace.assignmentGeneration)) return;
-      if (typeof GM_info === "undefined" || GM_info.injectInto !== "content")
+      if (!platform && (typeof GM_info === "undefined" || GM_info.injectInto !== "content"))
         throw new Error("Verified isolated Violentmonkey content injection is required.");
       const health = await transport.health() as { schemaVersion?: number };
       if (health.schemaVersion !== 1)
@@ -251,7 +265,7 @@ async function start(): Promise<void> {
       preview: runtime.diagnostics(),
     }),
     promptSecret: async (purpose) => {
-      if (typeof GM_info === "undefined" || GM_info.injectInto !== "content")
+      if (!platform && (typeof GM_info === "undefined" || GM_info.injectInto !== "content"))
         throw new Error(
           "Verified isolated Violentmonkey content context is required for credential entry.",
         );
@@ -343,7 +357,10 @@ async function start(): Promise<void> {
           reason: "Stopped locally, but automatic-restart suppression could not be saved. Repair userscript storage before reloading.",
         });
     },
-    copy: async (text) => GM_setClipboard(text),
+    copy: async (text) => {
+      if (platform) return platform.copy(text);
+      GM_setClipboard(text);
+    },
     download,
     drafts: new DocumentDraftStore(store, controller.tabInstanceId),
     localDrafts: () =>
@@ -351,11 +368,12 @@ async function start(): Promise<void> {
     probe: async () => ({
       ...(await adapter.probe()),
       manager: {
-        name:
-          typeof GM_info === "undefined" ? "unknown" : GM_info.scriptHandler,
-        version: typeof GM_info === "undefined" ? "unknown" : GM_info.version,
-        injectInto:
-          typeof GM_info === "undefined" ? "unknown" : GM_info.injectInto,
+        name: platform?.environment.name ??
+          (typeof GM_info === "undefined" ? "unknown" : GM_info.scriptHandler),
+        version: platform?.environment.version ??
+          (typeof GM_info === "undefined" ? "unknown" : GM_info.version),
+        injectInto: platform?.environment.injectInto ??
+          (typeof GM_info === "undefined" ? "unknown" : GM_info.injectInto),
       },
       externalVerification: "HAR-confirmed native Save/Rename/Listing enabled by operator; gateway native-actions policy, owner, Grant and exact post-effect readback remain required.",
     }),
@@ -415,9 +433,9 @@ async function start(): Promise<void> {
       reason:
         "Stored pairing incompatible. Export local data and recover pairing.",
     });
-  GM_registerMenuCommand("Open Perch MCP", () => {
-    void manager?.open();
-  });
+  const openManager = () => { void manager?.open(); };
+  if (platform) platform.registerMenu("Open Perch MCP", openManager);
+  else GM_registerMenuCommand("Open Perch MCP", openManager);
   async function resumeBoundEditor(): Promise<void> {
     if (initializationError || !transport.configuration().paired || closing ||
         bootstrapRunning || controller.diagnostics().leasePresent)return;
@@ -535,25 +553,24 @@ async function start(): Promise<void> {
     }
   });
 }
-if (document.readyState === "loading")
-  document.addEventListener(
-    "DOMContentLoaded",
-    () => {
-      void start().catch(() => {
-        console.warn("Perch MCP", {
-          code: "INITIALIZATION_FAILED",
-          recovery:
-            "Verify Violentmonkey content injection and reload. Native editing remains available.",
-        });
-      });
-    },
-    { once: true },
-  );
-else
-  void start().catch(() => {
+/** EX2 shared controller entrypoint. The EX1 XPI must remain inactive until
+ * EX3 migration/dual-writer authority is implemented and verified. */
+export function startPerchMcpExtension(platform: BrowserPlatform): void {
+  scheduleStart(platform);
+}
+function scheduleStart(platform?: BrowserPlatform): void {
+  const run = () => { void start(platform).catch(() => {
     console.warn("Perch MCP", {
       code: "INITIALIZATION_FAILED",
-      recovery:
-        "Verify Violentmonkey content injection and reload. Native editing remains available.",
+      recovery: platform
+        ? "Extension controller halted; preserve local state and inspect Recovery."
+        : "Verify Violentmonkey content injection and reload. Native editing remains available.",
     });
-  });
+  }); };
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", run, { once: true });
+  else run();
+}
+declare const __PERCH_EXTENSION_BUILD__: boolean;
+if (typeof __PERCH_EXTENSION_BUILD__ === "undefined" || !__PERCH_EXTENSION_BUILD__)
+  scheduleStart();

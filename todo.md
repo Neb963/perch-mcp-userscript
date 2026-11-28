@@ -1,3 +1,13 @@
+- EX2 pre-version-compatibility correction exact-head [CI 46167024876](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46167024876) succeeded. Correct Firefox minimum to 144 because `browser.storage.local.getKeys` is unsupported below 144; redo offline verification at corrected head before merging. The inactive EX1 XPI remains nonreleasable.
+## EX2 — shared-core platform injection and extension storage primitive (IN PROGRESS)
+
+- EX1 source `218837422d8768086d1487f76c3347eeaa8908be` passed [offline CI 46166722199](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46166722199): **743 PASS, 0 FAIL, 1 SKIP**, typecheck, native/legacy benchmark, hash/asset verification and nondeploying Worker dry-run. EX1 PR #27 merged into remediation as `0ab78a14d6fb62af9de760179dc6b70263a4989f`. Only inactive packaging verified.
+- EX2 branch `feat/v03-firefox-extension-ex2` isolates the original `main.ts` startup behind an injected `BrowserPlatform` seam while preserving legacy behavior; adds a Firefox extension-owned `KeyValueStore` adapter with metadata-only enumeration and error propagation.
+- EX2 is **not activated**. No GM-to-XPI migration, dual-writer fence, 64 MiB cap or screenshot is claimed. `EXT-001..020` remain NOT_STARTED. No change to SQL 180/44 failure or owner gates.
+- Next: exact-head offline typecheck and tests; then EX3 durable state/provenance and EX4 capture integration. [EX2 adapter evidence](docs/verification/v0.3-remediation/ex2/EX2-ADAPTER.md).
+
+---
+
 ## EX1 — Firefox XPI packaging shell (IN PROGRESS, offline only)
 
 - Branch `feat/v03-firefox-extension-ex1` from `9b5e0104a936bfc169879a592c7da9ed4dec6098`; draft PR targets `repair/v0.3-conformance`, never `main`.
