@@ -7,7 +7,7 @@ import { createFirefoxManifest } from "../apps/extension/src/manifest.js";
 export async function buildFirefoxShell(version: string): Promise<void> {
   const directory = "dist/firefox";
   await mkdir(directory, { recursive: true });
-  for (const entry of ["background", "content"] as const) {
+  for (const entry of ["background", "content", "manager"] as const) {
     await build({
       entryPoints: ["apps/extension/src/" + entry + ".ts"],
       bundle: true,
@@ -25,7 +25,7 @@ export async function buildFirefoxShell(version: string): Promise<void> {
   await writeFile(directory + "/manager.html",
     await readFile("apps/extension/manager.html"));
   const entries: Record<string, Uint8Array> = {};
-  for (const name of ["background.js", "content.js", "manager.html", "manifest.json"]) {
+  for (const name of ["background.js", "content.js", "manager.js", "manager.html", "manifest.json"]) {
     entries[name] = await readFile(directory + "/" + name);
   }
   await writeFile("dist/perch-mcp-firefox.xpi",

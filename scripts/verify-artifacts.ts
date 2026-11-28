@@ -35,7 +35,7 @@ assert.ok(firefoxXpi, "Missing Firefox EX1 package");
 assert.deepEqual(firefoxXpi, new Uint8Array(await readFile("dist/perch-mcp-firefox.xpi")));
 const extensionFiles = unzipSync(firefoxXpi);
 assert.deepEqual(Object.keys(extensionFiles).sort(),
-  ["background.js", "content.js", "manager.html", "manifest.json"]);
+  ["background.js", "content.js", "manager.html", "manager.js", "manifest.json"]);
 for (const [path, contents] of Object.entries(extensionFiles))
   assert.deepEqual(contents, files["firefox/" + path]);
 const extensionManifest = JSON.parse(new TextDecoder().decode(extensionFiles["manifest.json"]!));

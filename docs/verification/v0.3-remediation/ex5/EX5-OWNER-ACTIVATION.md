@@ -31,3 +31,12 @@ own extension ID and top frame on every transition. A Perchance content
 script can retrieve **only** activation status, never stored installation ID.
 The handler is deliberately uninstalled in the current XPI and no operator
 activation has been performed.
+
+## Minimal operator UI (staged)
+
+`apps/extension/manager.html` and bundled `manager.js` show activation
+state and require three explicit acknowledgements. All requests include a
+unique idempotency key and exact current revision; an unknown response is
+rendered as `ACTIVATION_UNAVAILABLE`, never success. The controls have no
+runtime effect until the privileged background handler is installed and
+verified. No automatic tab reload or unsaved-source mutation is performed.

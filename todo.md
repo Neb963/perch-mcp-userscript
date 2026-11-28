@@ -1,3 +1,4 @@
+- EX5 staged operator manager now renders explicit fresh-pairing/legacy-writer acknowledgements, activation/pause controls, revision-aware requests and fail-closed errors. `manager.js` is a separate bundled self-contained XPI asset with hash verification. Until background handler and runtime gating are installed, these controls **cannot activate the XPI**; no provider/live actions. [EX5 evidence](docs/verification/v0.3-remediation/ex5/EX5-OWNER-ACTIVATION.md).
 ## EX5 — operator-controlled Firefox activation and fresh pairing (STAGED, INACTIVE)
 
 - Extension-owned `ExtensionActivation` persists an installation identity **only on explicit owner activation**, monotonically revisioned and idempotent; exact readback, no silent GM import/reset.

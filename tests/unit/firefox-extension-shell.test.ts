@@ -26,5 +26,7 @@ test("EX1 shell cannot activate writes, browser capture or privileged page RPC",
   assert.doesNotMatch(background + content, /captureTab\s*\(|eval\s*\(|wrappedJSObject|GM_setValue|GatewayTransport/);
   assert.match(content, /sender\.id !== browser\.runtime\.id/);
   assert.match(manager, /Inactive \(EX1\)/);
-  assert.match(manager, /all_urls/);
+  assert.match(manager, /fresh installation identity/i);
+  assert.match(manager, /ack-legacy/);
+  assert.match(manager, /activate extension/i);
 });
