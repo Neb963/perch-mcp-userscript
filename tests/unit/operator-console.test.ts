@@ -1,0 +1,261 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {JSDOM} from "jsdom";
+import {mountManager, type ManagerClient} from "../../apps/userscript/src/manager.js";
+import {operatorGate} from "../../apps/userscript/src/operator-console.js";
+import {operatorConsoleStyles} from "../../apps/userscript/src/operator-console.css.js";
+
+const tick=()=>new Promise<void>(r=>setTimeout(r,10));
+async function until(predicate:()=>boolean,tries=150):Promise<void>{
+  for(let i=0;i<tries;i++){if(predicate())return;await tick();}
+  assert.fail("Operator action did not settle");
+}
+function setup(overrides:Partial<ManagerClient>={},flags=true){
+  const dom=new JSDOM("<!doctype html><html><body><textarea id='draft'>Original</textarea></body></html>",
+    {url:"https://perchance.org/generator#edit",pretendToBeVisual:true});
+  const calls:Array<{method:string;path:string;body:unknown;idempotency?:string}>=[];
+  const ws:Record<string,unknown>[]=[], connectors:Record<string,unknown>[]=[];
+  let revision=1,attached=0,oldCount=3,legacyAgents=2;
+  (dom.window as any).confirm=()=>true;
+  const id={generatorId:"gen",slug:"generator",draftId:"",browserInstallationId:"install"};
+  const client:ManagerClient={
+    configuration:()=>({origin:"https://gateway.test",paired:true,browserInstallationId:"install"}),
+    currentIdentity:async()=>id,
+    bindingProof:async()=>({proof:"a".repeat(64)}),
+    probe:async()=>({ready:true,identity:id}),
+    attach:async()=>{attached++;},
+    pair:async()=>{},health:async()=>({ok:true}),copy:async()=>{},
+    download:()=>{},
+    transitionReceipts:{list:async()=>[],retain:async()=>{},retire:async()=>{}},
+    request:async(method,path,body,options)=>{
+      calls.push({method,path,body,idempotency:options?.idempotencyKey});
+      if(method==="GET"&&path.endsWith("/state"))return {
+        revision,policyRevision:1,paused:false,version:"0.3.0",assignmentContractVersion:2,
+        rollout:{developmentContractV2Enabled:flags,
+          developmentContractV2ExecutionEnabled:flags,binaryPayloadsEnabled:flags}
+      };
+      if(method==="GET"&&path.endsWith("/workspaces"))return {items:[...ws],revision};
+      if(method==="GET"&&path.endsWith("/connectors"))return {items:[...connectors],revision};
+      if(method==="GET"&&path.endsWith("/legacy"))return {
+        expectedRevision:revision,legacyWorkspaces:oldCount,legacyConnectors:legacyAgents,
+        blockedWorkspaces:0,canDelete:true};
+      if(method==="GET"&&path.includes("/workspaces/")){
+        const w=ws.find(w=>path.endsWith(String(w.id)));
+        if(!w)throw Object.assign(new Error("Not found"),{code:"NOT_FOUND"});
+        return {...w};
+      }
+      if(method==="GET"&&path.includes("/receipts/"))return {result:{id:ws[0]?.id}};
+      if(method==="GET"&&path.endsWith("/approvals"))return {items:[],revision};
+      if(method==="GET"&&path.endsWith("/activity"))return {items:[],revision};
+      if(method==="POST"&&path.endsWith("/legacy/reset")){
+        assert.equal((body as any).confirm,"DELETE_LEGACY_CONFIGURATION");
+        assert.equal((body as any).expectedRevision,revision);
+        oldCount=0;legacyAgents=0;revision++;
+        return {deletedWorkspaces:3,deletedConnectors:2,assignmentContractVersion:2};
+      }
+      if(method==="POST"&&path.endsWith("/workspaces")){
+        const w={id:"w1",label:(body as any).label,revision:1,contractVersion:2,
+          binding:null,connectorId:null,permissions:["READ_SOURCE"],paused:false};
+        ws.push(w);revision++;return w;
+      }
+      if(method==="POST"&&path.endsWith("/connectors")){
+        const c={id:"c1",label:(body as any).label,revision:1,contractVersion:2,
+          endpoint:"https://gateway.test/mcp/c1",suspended:false,assignmentCount:0};
+        connectors.push(c);revision++;return c;
+      }
+      const move=/\/workspaces\/w1\/(assign|rebind|unassign|detach)$/.exec(path);
+      if(method==="POST"&&move){
+        assert.match(options?.idempotencyKey??"",/^[\da-f-]{36}$/);
+        const w=ws[0]!;
+        assert.equal((body as any).expectedRevision,w.revision);
+        if(move[1]==="assign")w.connectorId=(body as any).connectorId;
+        if(move[1]==="unassign")w.connectorId=null;
+        if(move[1]==="detach")w.binding=null;
+        if(move[1]==="rebind"){assert.equal((body as any).bindingProof,"a".repeat(64));
+          w.binding=(body as any).binding;}
+        w.revision=Number(w.revision)+1;revision++;
+        return {...w};
+      }
+      if(method==="PATCH"&&path.endsWith("/workspaces/w1")){
+        Object.assign(ws[0]!,body);ws[0]!.revision=Number(ws[0]!.revision)+1;revision++;return {...ws[0]};
+      }
+      if(method==="POST"&&path.endsWith("/workspaces/w1/delete")){
+        assert.equal((body as any).confirm,"DELETE_WORKSPACE");ws.splice(0,1);revision++;
+        return {deleted:true};
+      }
+      if(method==="POST"&&path.endsWith("/connectors/c1/delete")){
+        assert.equal((body as any).confirm,"DELETE_CONNECTOR");connectors.splice(0,1);revision++;
+        return {deleted:true};
+      }
+      if(method==="PATCH"&&path.endsWith("/connectors/c1")){
+        Object.assign(connectors[0]!,body);connectors[0]!.revision=Number(connectors[0]!.revision)+1;revision++;
+        return {...connectors[0]};
+      }
+      throw new Error("Unexpected request: "+method+" "+path);
+    },...overrides
+  };
+  const manager=mountManager({client,version:"0.3.0",operatorUi:true,synthetic:true,
+    document:dom.window.document});
+  const root=dom.window.document.querySelector<HTMLElement>("[data-perch-mcp-operator]")!.shadowRoot!;
+  const click=(label:string)=>{
+    const b=[...root.querySelectorAll("button")].find(b=>b.textContent?.trim()===label);
+    assert.ok(b,"Missing action: "+label);assert.equal(b.disabled,false);b.click();
+  };
+  const input=(name:string)=>{const e=root.querySelector<HTMLInputElement>('[aria-label="'+name+'"]');
+    assert.ok(e,"Missing input "+name);return e;};
+  return {dom,client,manager,root,ws,connectors,calls,click,input,
+    attached:()=>attached,oldCount:()=>oldCount,
+    close:()=>{manager.destroy();dom.window.close();}};
+}
+test("operator gate distinguishes deploy mismatch from pairing and actual v2 readiness",()=>{
+  assert.equal(operatorGate({},false),"PAIR");
+  assert.equal(operatorGate({rollout:{}},true),"DEPLOY_V2");
+  assert.equal(operatorGate({rollout:{developmentContractV2Enabled:true,
+    developmentContractV2ExecutionEnabled:true}},true),"READY");
+});
+test("Firefox operator UI creates Workspace, Connector, assignment and editor link without legacy flow",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    assert.match(f.root.textContent??"",/Workspaces/);
+    assert.doesNotMatch(f.root.textContent??"",/Reconnect legacy Workspace|Userscript 0.3/);
+    f.input("Workspace name").value="Personal generator";
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1&&!!f.root.textContent?.includes("Personal generator"));
+    assert.equal((f.calls.find(c=>c.method==="POST"&&c.path.endsWith("/workspaces"))!.body as any).contractVersion,2);
+    f.click("Connectors");
+    await until(()=>!!f.root.querySelector('[aria-label="Connector name"]'));
+    f.input("Connector name").value="ChatGPT";
+    f.click("Create Connector");
+    await until(()=>f.connectors.length===1&&!!f.root.textContent?.includes("ChatGPT"));
+    f.click("Workspaces");
+    await until(()=>!!f.root.querySelector('[aria-label="Connect to"]'));
+    f.click("Assign");
+    await until(()=>f.ws[0]?.connectorId==="c1");
+    f.click("Link this editor");
+    await until(()=>!!f.ws[0]?.binding&&f.attached()===1);
+    assert.equal((f.ws[0]!.binding as any).generatorId,"gen");
+    assert.equal(f.dom.window.document.querySelector<HTMLTextAreaElement>("#draft")!.value,"Original");
+    f.click("Connectors");
+    await until(()=>f.root.textContent?.includes("ChatGPT")??false);
+    assert.match(f.root.textContent??"",/Copy MCP URL/);
+  }finally{f.close();}
+});
+test("old records have a visible, independently confirmed delete path",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Settings");
+    assert.match(f.root.textContent??"",/Delete previous configuration/);
+    f.input("Type DELETE to confirm").value="DELETE";
+    f.click("Delete old configuration");
+    await until(()=>f.oldCount()===0);
+    assert.ok(f.calls.some(c=>c.path.endsWith("/legacy/reset")&&c.method==="POST"));
+    assert.doesNotMatch(f.root.textContent??"",/Delete previous configuration/);
+  }finally{f.close();}
+});
+test("disabled v2 shows actionable deployment instruction, not confusing legacy Workspace controls",async()=>{
+  const f=setup({},false);
+  try{
+    await f.manager.open("Home" as "Workspaces");
+    assert.match(f.root.textContent??"",/Gateway needs the current v2 configuration/);
+    assert.doesNotMatch(f.root.textContent??"",/Reconnect legacy Workspace|Attach current editor/);
+  }finally{f.close();}
+});
+test("single-scroll layout and no raw source leak",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    assert.match(operatorConsoleStyles,/\.content\{[^}]*overflow:auto/);
+    assert.match(operatorConsoleStyles,/dialog\{[^}]*overflow:hidden/);
+    assert.doesNotMatch(f.root.textContent??"",/Original/);
+  }finally{f.close();}
+});
+
+test("first load uses neutral loading state and does not flash an unavailable error",async()=>{
+  const f=setup();
+  try{
+    const opening=f.manager.open("Workspaces");
+    assert.match(f.root.textContent??"",/Loading your Workspace/);
+    assert.doesNotMatch(f.root.textContent??"",/Could not load|unavailable|failure/i);
+    await opening;
+    assert.match(f.root.textContent??"",/Workspaces/);
+  }finally{f.close();}
+});
+test("cancelled destructive changes do not mutate or claim success",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    f.input("Workspace name").value="Keep me";
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Link this editor"&&!b.disabled));
+    f.click("Link this editor");
+    await until(()=>!!f.ws[0]?.binding&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Detach editor"&&!b.disabled));
+    (f.dom.window as any).confirm=()=>false;
+    const before=f.calls.filter(c=>c.path.endsWith("/detach")).length;
+    f.click("Detach editor");
+    await until(()=>!![...f.root.querySelectorAll("button")].find(b=>b.textContent==="Confirm change"));
+    f.click("Cancel");
+    await until(()=>f.root.textContent?.includes("Cancelled.")??false);
+    assert.equal(f.calls.filter(c=>c.path.endsWith("/detach")).length,before);
+    assert.ok(f.ws[0]?.binding);
+    assert.doesNotMatch(f.root.querySelector(".footer")?.textContent??"",/Completed./);
+  }finally{f.close();}
+});
+
+test("advanced Recovery opens without creating a second visible Perch MCP launcher",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    f.click("Recovery");
+    f.click("Open recovery tools");
+    const other=f.dom.window.document.querySelector<HTMLElement>("[data-perch-mcp-manager]");
+    assert.ok(other,"Advanced recovery manager must remain available.");
+    const second=other.shadowRoot?.querySelector<HTMLButtonElement>(".launcher");
+    assert.ok(second);
+    assert.equal(second.hidden,true,"Only one launcher may be visible.");
+  }finally{f.close();}
+});
+
+test("in-panel approval allows only deliberate destructive actions",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    f.input("Workspace name").value="Bound";
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Link this editor"&&!b.disabled));
+    f.click("Link this editor");
+    await until(()=>!!f.ws[0]?.binding&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Detach editor"&&!b.disabled));
+    const prior=f.calls.filter(c=>c.path.endsWith("/detach")).length;
+    f.click("Detach editor");
+    await until(()=>f.root.textContent?.includes("Confirm change")??false);
+    assert.equal(f.calls.filter(c=>c.path.endsWith("/detach")).length,prior,
+      "Confirmation must precede the backend mutation");
+    f.click("Confirm change");
+    await until(()=>f.ws[0]?.binding===null);
+    assert.equal(f.calls.filter(c=>c.path.endsWith("/detach")).length,prior+1);
+  }finally{f.close();}
+});
+test("navigating away cancels pending confirmation and cannot mutate a Workspace",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    f.input("Workspace name").value="Retained";
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Link this editor"&&!b.disabled));
+    f.click("Link this editor");
+    await until(()=>!!f.ws[0]?.binding&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Detach editor"&&!b.disabled));
+    f.click("Detach editor");
+    await until(()=>f.root.textContent?.includes("Confirm change")??false);
+    f.click("Settings");
+    await until(()=>f.root.textContent?.includes("Connection settings")??false);
+    await tick();
+    assert.ok(f.ws[0]?.binding,"View switch must cancel the pending destructive action");
+    assert.equal(f.calls.filter(c=>c.path.endsWith("/detach")).length,0);
+  }finally{f.close();}
+});

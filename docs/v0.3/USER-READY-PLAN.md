@@ -1,3 +1,5 @@
+> **PR #39 update (2026-11-28):** The old gateway flags were the actual operator blocker after pairing. Fix uses v2-enabled Worker config and the [new operator console](../../apps/userscript/src/operator-console.ts) with [short quickstart](OPERATOR-QUICKSTART.md). User explicitly declined legacy v1 compatibility; the new UI exposes typed deletion of old Workspace/Connector configuration and never auto-purges unsafe native operation evidence. The old 1,337-row register is historical, not the development workflow. Exact-head offline CI/merge and live Firefox testing follow.
+
 # Perch MCP v0.3 — personal-use execution map (2026-11-28)
 
 **Purpose:** Make the existing single Firefox XPI + compatible Cloudflare MCP gateway practically usable by its owner. This is a short implementation/checklist handoff, **not** a replacement security specification or a release-certification program. Historical atomic requirements and audits remain archived in place until a separately requested cleanup. This plan does **not** change the security, data-integrity or consent contracts.

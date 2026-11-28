@@ -1730,6 +1730,23 @@ export class Registry {
         workspaces: this.catalog.count("workspace"),
         agents: this.catalog.count("agent"),
       });
+    if (path === prefix + 'legacy') {
+      // Read-only reset preview: never return raw bindings, credentials,
+      // OAuth client details or source. All counts are computed from current
+      // Registry records rather than a cached list from an earlier UI view.
+      const old = this.db.keys('workspace/').map(key => this.db.get<WorkspaceRecord>(key))
+        .filter(w => w.contractVersion !== 2);
+      const agents = this.db.keys('agent/').map(key => this.db.get<AgentRecord>(key))
+        .filter(a => a.contractVersion !== 2);
+      const blocked = old.filter(w => !!w.transition ||
+        this.catalog.bindingBlocked(w.id) ||
+        (!!w.binding && !!this.db.get('reservation/' + w.binding.generatorId)));
+      return json({ schemaVersion: 1, expectedRevision: c.revision,
+        legacyWorkspaces: old.length, legacyConnectors: agents.length,
+        blockedWorkspaces: blocked.length, canDelete: blocked.length === 0,
+        currentAssignmentContract: c.assignmentContractVersion ?? 1,
+      });
+    }
     if (path === prefix + 'connectors') {
       if (this.env.DEVELOPMENT_CONTRACT_V2_ENABLED !== 'true')
         throw new ApiError('UPGRADE_REQUIRED', 'The v2 assignment contract is disabled.', 409);
@@ -1793,6 +1810,102 @@ export class Registry {
     c: Core,
   ): unknown {
     const prefix = "/api/v1/admin/";
+    if (path === prefix + 'legacy/reset') {
+      if (this.env.DEVELOPMENT_CONTRACT_V2_ENABLED !== 'true')
+        throw new ApiError('UPGRADE_REQUIRED', 'Enable the v2 contract before resetting old configuration.', 409);
+      fields(b, ['expectedRevision','confirm']);
+      revision(b.expectedRevision, c.revision);
+      if (b.confirm !== 'DELETE_LEGACY_CONFIGURATION')
+        throw new ApiError('APPROVAL_REQUIRED', 'Explicit legacy configuration deletion confirmation required.', 409);
+      const old = this.db.keys('workspace/').map(key => this.db.get<WorkspaceRecord>(key))
+        .filter(w => w.contractVersion !== 2);
+      const oldIds = new Set(old.map(w => w.id));
+      const agents = this.db.keys('agent/').map(key => this.db.get<AgentRecord>(key))
+        .filter(a => a.contractVersion !== 2);
+      // Never destroy a v2 reference or an unresolved native effect.
+      for (const a of agents) {
+        if (a.workspaceId && !oldIds.has(a.workspaceId))
+          throw new ApiError('TRANSITION_BLOCKED', 'Legacy Connector references an unexpected Workspace.', 409);
+      }
+      for (const w of old) {
+        if (w.transition || this.catalog.bindingBlocked(w.id) ||
+            (w.binding && this.db.get('reservation/' + w.binding.generatorId)))
+          throw new ApiError('TRANSITION_BLOCKED',
+            'A legacy Workspace has an active or uncertain effect. Reconcile it before deletion.', 409);
+      }
+      for (const w of old) {
+        this.revokeWorkspace(w.id);
+        if (w.binding) {
+          const owner = this.db.get<{workspaceId:string}|undefined>(bindingOwnerKey(w.binding.generatorId));
+          if (owner?.workspaceId === w.id) this.db.delete(bindingOwnerKey(w.binding.generatorId));
+        }
+      }
+      const oldAgentIds = new Set(agents.map(a => a.id));
+      let deletedGrants = 0, deletedApprovals = 0;
+      for (const key of this.db.keys('grant/')) {
+        const grant = this.db.get<GrantRecord>(key);
+        if (oldIds.has(grant.workspaceId) || oldAgentIds.has(grant.agentId)) {
+          this.db.delete(key); deletedGrants++;
+        }
+      }
+      for (const key of this.db.keys('approval/')) {
+        const approval = this.db.get<Approval>(key);
+        if (oldIds.has(approval.workspaceId) || oldAgentIds.has(approval.agentId)) {
+          this.db.delete(key); deletedApprovals++;
+        }
+      }
+      for (const w of old) this.db.delete('workspace/' + w.id);
+      for (const a of agents) this.db.delete('agent/' + a.id);
+      // The owner explicitly retired v1. Preserve sealed historical
+      // operation evidence/Workspace DO bytes rather than risking a partial
+      // cross-DO deletion; they no longer confer an active authorization.
+      c.schemaVersion = 3;
+      c.assignmentContractVersion = 2;
+      return {schemaVersion:1, deletedWorkspaces:old.length,
+        deletedConnectors:agents.length, deletedGrants, deletedApprovals,
+        assignmentContractVersion:2, historicalOperationEvidenceRetained:true};
+    }
+    // Operator removes accidental empty v2 records without leaving ghost
+    // assignments or destroying unexamined native effects. This is not a
+    // generic destructive workspace-data RPC.
+    const removeWorkspace = /^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]+)\/delete$/.exec(path);
+    if (removeWorkspace) {
+      this.requireDevelopmentContract(c);
+      fields(b, ['expectedRevision','confirm']);
+      if (b.confirm !== 'DELETE_WORKSPACE')
+        throw new ApiError('APPROVAL_REQUIRED', 'Confirm removing this Workspace.', 409);
+      const w = requireAssignment(this.getWorkspace(removeWorkspace[1]!));
+      revision(b.expectedRevision, w.revision);
+      if (w.binding || w.connectorId || w.transition || this.catalog.bindingBlocked(w.id))
+        throw new ApiError('TRANSITION_BLOCKED',
+          'Disconnect, unassign and reconcile any uncertain operation before deleting this Workspace.', 409);
+      this.revokeWorkspace(w.id);
+      this.db.delete('workspace/' + w.id);
+      return {deleted:true, workspaceId:w.id};
+    }
+    const removeConnector = /^\/api\/v1\/admin\/connectors\/([A-Za-z0-9_-]+)\/delete$/.exec(path);
+    if (removeConnector) {
+      this.requireDevelopmentContract(c);
+      fields(b, ['expectedRevision','confirm']);
+      if (b.confirm !== 'DELETE_CONNECTOR')
+        throw new ApiError('APPROVAL_REQUIRED', 'Confirm removing this Connector.', 409);
+      const a = this.getAgent(removeConnector[1]!);
+      if (a.contractVersion !== 2)
+        throw new ApiError('UPGRADE_REQUIRED', 'Use the legacy reset for previous-version records.', 409);
+      revision(b.expectedRevision, a.revision);
+      if (assignmentCount(this.db,a.id)>0)
+        throw new ApiError('TRANSITION_BLOCKED','Unassign all Workspaces before removing the Connector.',409);
+      for (const key of this.db.keys('grant/')) {
+        const g = this.db.get<GrantRecord>(key);
+        if (g.agentId===a.id) this.db.delete(key);
+      }
+      for (const key of this.db.keys('approval/')) {
+        const request = this.db.get<Approval>(key);
+        if (request.agentId===a.id) this.db.delete(key);
+      }
+      this.db.delete('agent/'+a.id);
+      return {deleted:true,connectorId:a.id};
+    }
     if(path===prefix+"storage/restart-activity") {
       fields(b,["expectedRevision"]);revision(b.expectedRevision,c.revision);
       return this.catalog.restartActivityMigration();

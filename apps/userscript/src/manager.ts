@@ -1,5 +1,6 @@
 import { v2Permissions, v2DefaultPermissions } from '../../../packages/contracts/src/target.js';
 import { managerStyles } from "./manager.css";
+import { mountOperatorConsole } from "./operator-console.js";
 /** The visible Connector view watches briefly for user-initiated consent,
  * never polls an idle Gateway indefinitely or retries a failed quota forever. */
 export function approvalPollingDelay(pending: number, elapsedMs: number,
@@ -133,6 +134,10 @@ export interface ManagerOptions {
   onError?(error: unknown): void;
   /** Fixture-only: opens the ShadowRoot and accepts synthetic DOM events. Never set by the production entry point. */
   synthetic?: true;
+  /** Use the task-first manager in the single Firefox extension. */
+  operatorUi?: true;
+  /** Advanced recovery dialog can be opened programmatically without a duplicate page launcher. */
+  advancedOnly?: true;
 }
 export interface ManagerStatus {
   connection: "unpaired" | "connecting" | "connected" | "degraded" | "paused" | "offline" | "blocked";
@@ -474,6 +479,13 @@ export async function buildDiagnosticReport(
   };
 }
 export function mountManager(options: ManagerOptions): ManagerHandle {
+  return options.operatorUi === true ? mountOperatorConsole(options) : mountLegacyManager(options);
+}
+
+/** Retained, explicit recovery and advanced-maintenance tool surface.
+ * New browser installations enter the task-first operator console instead.
+ */
+export function mountLegacyManager(options: ManagerOptions): ManagerHandle {
   const doc = options.document ?? document,
     client = options.client;
   const host = doc.createElement("div");
@@ -496,6 +508,7 @@ export function mountManager(options: ManagerOptions): ManagerHandle {
   };
   const launcher = el("button", "Perch MCP", "launcher");
   launcher.type = "button";
+  if(options.advancedOnly===true)launcher.hidden=true;
   launcher.setAttribute("aria-label", "Open Perch MCP manager");
   launcher.setAttribute("aria-haspopup", "dialog");
   const dialog = el("dialog");
@@ -3005,7 +3018,7 @@ export function mountManager(options: ManagerOptions): ManagerHandle {
     }
     if (previousFocus && previousFocus.isConnected && "focus" in previousFocus)
       (previousFocus as HTMLElement).focus();
-    else launcher.focus();
+    else if(options.advancedOnly!==true)launcher.focus();
   }
   async function open(next?: Tab) {
     if (destroyed) return;

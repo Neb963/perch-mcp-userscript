@@ -1,0 +1,637 @@
+import type {ManagerClient, ManagerHandle, ManagerIdentity, ManagerOptions, ManagerStatus, WorkspaceTransitionReceipt} from "./manager.js";
+import {buildDiagnosticReport, mountLegacyManager} from "./manager.js";
+import {operatorConsoleStyles} from "./operator-console.css.js";
+
+type Row=Record<string,unknown>;
+type Tab="Home"|"Workspaces"|"Agents"|"Activity"|"Recovery"|"Settings";
+const ADMIN="/api/v1/admin";
+const asRow=(v:unknown):Row=>v&&typeof v==="object"&&!Array.isArray(v)?v as Row:{};
+const str=(v:unknown):string=>typeof v==="string"?v:"";
+const count=(v:unknown):number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0?v:0;
+const codeOf=(v:unknown):string=>v&&typeof v==="object"&&"code" in v?str((v as Row).code):"";
+const errorOf=(v:unknown):string=>v instanceof Error?v.message:"The operation could not be verified.";
+const isV2=(w:Row):boolean=>w.contractVersion===2;
+export function operatorGate(state:Row,paired:boolean):"PAIR"|"DEPLOY_V2"|"READY" {
+  if(!paired)return "PAIR";
+  const rollout=asRow(state.rollout);
+  return rollout.developmentContractV2Enabled===true&&
+    rollout.developmentContractV2ExecutionEnabled===true?"READY":"DEPLOY_V2";
+}
+interface Snapshot {
+  state:Row;
+  workspaces:Row[];
+  connectors:Row[];
+  legacy:Row;
+  approvals:Row[];
+  activity:Row[];
+  identity?:ManagerIdentity;
+  pending:WorkspaceTransitionReceipt[];
+}
+function arr(v:unknown):Row[]{return Array.isArray(v)?v.map(asRow):[];}
+function exactEditor(w:Row,id:ManagerIdentity|undefined):boolean{
+  if(!id)return false;
+  const b=asRow(w.binding);
+  return !!w.binding && b.generatorId===id.generatorId&&
+    b.draftId===id.draftId&&b.browserInstallationId===id.browserInstallationId;
+}
+/**
+ * A task-oriented operator surface. No direct browser privilege or page-realm
+ * access: every remote action goes through the existing scoped ManagerClient.
+ * It is visually independent from the historical, retained recovery manager.
+ */
+export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
+  const doc=options.document??document,client=options.client;
+  const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,cls?:string):HTMLElementTagNameMap[K]=>{
+    const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;
+  };
+  const host=node("div");host.dataset.perchMcpOperator="1";
+  const shadow=host.attachShadow({mode:options.synthetic===true?"open":"closed"});
+  const style=node("style");style.textContent=operatorConsoleStyles;shadow.append(style);
+  const launcher=node("button","Perch MCP","launcher");launcher.type="button";
+  const dialog=node("dialog");dialog.setAttribute("aria-label","Perch MCP");
+  const head=node("header",undefined,"header"),brand=node("strong","Perch MCP","brand");
+  const subtitle=node("span","Setup and connections","subtitle");
+  const spacer=node("span",undefined,"spacer"),closeButton=node("button","Close");
+  head.append(brand,subtitle,spacer,closeButton);
+  const nav=node("nav");nav.setAttribute("aria-label","Sections");
+  const main=node("main",undefined,"content");main.tabIndex=-1;
+  const footer=node("footer",undefined,"footer");
+  const notice=node("span","Ready","notice"),refreshButton=node("button","Refresh");
+  notice.setAttribute("role","status");notice.setAttribute("aria-live","polite");
+  footer.append(notice,refreshButton);
+  dialog.append(head,nav,main,footer);shadow.append(launcher,dialog);
+  (options.root??doc.body??doc.documentElement).append(host);
+  let opened=false,destroyed=false,busy=false,requestSerial=0,abort:AbortController|undefined;
+  let lastRefreshSucceeded=false;
+  let current:Snapshot|undefined,selected:Tab=client.configuration().paired?"Home":"Settings";
+  let status:ManagerStatus={connection:client.configuration().paired?"offline":"unpaired"};
+  let legacyManager:ManagerHandle|undefined;
+  let pendingConfirm:{cancel:()=>void}|undefined;
+  const tabs:Tab[]=["Home","Workspaces","Agents","Activity","Recovery","Settings"];
+  const tabButtons=new Map<Tab,HTMLButtonElement>();
+  function feedback(message:string,failed=false):void {
+    notice.textContent=message;notice.className="notice"+(failed?" error":" success");
+    options.onError?.(failed?new Error(message):undefined);
+  }
+  function actionButton(label:string,callback:()=>Promise<void|boolean>,kind="" ):HTMLButtonElement{
+    const b=node("button",label,kind);
+    b.type="button";b.disabled=busy;
+    b.addEventListener("click",()=>{void execute(callback);});
+    return b;
+  }
+  function button(label:string,callback:()=>void,kind=""):HTMLButtonElement{
+    const b=node("button",label,kind);b.type="button";
+    b.addEventListener("click",callback);return b;
+  }
+  function text(parent:HTMLElement,message:string,cls=""):HTMLElement{
+    const p=node("p",message,cls);parent.append(p);return p;
+  }
+  function section(parent:HTMLElement,title:string,cls="card"):HTMLElement{
+    const box=node("section",undefined,cls);box.append(node("h3",title));parent.append(box);return box;
+  }
+  function field(label:string,value="",type="text"): {label:HTMLLabelElement;input:HTMLInputElement} {
+    const l=node("label",undefined,"field"),input=node("input");
+    l.append(node("span",label),input);input.type=type;input.value=value;
+    input.setAttribute("aria-label",label);
+    return {label:l,input};
+  }
+  function select(label:string,items:Array<{value:string;label:string}>) {
+    const l=node("label",undefined,"field"),input=node("select");
+    input.setAttribute("aria-label",label);l.append(node("span",label),input);
+    for(const item of items){const o=node("option",item.label);o.value=item.value;input.append(o);}
+    return {label:l,input};
+  }
+  function actions(parent:HTMLElement,...items:HTMLElement[]):void{
+    const row=node("div",undefined,"actions");row.append(...items);parent.append(row);
+  }
+  /** Confirmation stays inside the extension-owned dialog. Browser window
+   * confirm() is unreliable after network awaits and may be suppressed.
+   * Any view transition or document hide cancels pending authorization.
+   */
+  function confirmOperator(message:string):Promise<boolean>{
+    pendingConfirm?.cancel();
+    if(!opened||destroyed)return Promise.resolve(false);
+    return new Promise<boolean>(resolve=>{
+      const panel=node("section",undefined,"confirm");
+      panel.setAttribute("role","group");panel.setAttribute("aria-label","Confirm operation");
+      panel.append(node("strong","Confirm change"));
+      text(panel,message,"small");
+      let settled=false;
+      function finish(yes:boolean){
+        if(settled)return;settled=true;
+        panel.remove();pendingConfirm=undefined;resolve(yes);
+      }
+      const cancel=button("Cancel",()=>finish(false));
+      const allow=button("Confirm change",()=>finish(true),"danger");
+      actions(panel,cancel,allow);
+      main.prepend(panel);pendingConfirm={cancel:()=>finish(false)};
+      allow.focus();
+    });
+  }
+  function item(parent:HTMLElement,title:string,details:string):HTMLElement{
+    const box=node("section",undefined,"item");
+    box.append(node("div",title,"item-name"));if(details)text(box,details,"meta");
+    parent.append(box);return box;
+  }
+  function statusMessage():string {
+    if(status.connection==="connected")return "Editor connected";
+    if(status.connection==="unpaired")return "Pair a gateway to begin";
+    if(status.reason?.includes("BINDING_MISMATCH"))return "This editor needs a Workspace link";
+    if(status.reason?.includes("INCOMPATIBLE_VERSION"))return "Gateway configuration needs updating";
+    if(status.connection==="blocked")return "Connection needs attention";
+    if(status.connection==="connecting")return "Connecting editor";
+    return "Not connected";
+  }
+  async function loadList(path:string,signal:AbortSignal):Promise<Row[]> {
+    let result=asRow(await client.request("GET",path,undefined,{signal}));
+    const resultRevision=result.revision;const items=arr(result.items),seen=new Set<string>();
+    while(typeof result.cursor==="string"&&result.cursor.length){
+      if(seen.has(result.cursor)||items.length>=2000)throw new Error("List changed or exceeded the safe page limit.");
+      seen.add(result.cursor);
+      result=asRow(await client.request("GET",path+"?cursor="+encodeURIComponent(result.cursor),undefined,{signal}));
+      if(result.revision!==resultRevision)throw new Error("Registry changed during pagination. Refresh the view.");
+      items.push(...arr(result.items));
+    }
+    return items;
+  }
+  function setting<T>(fn:()=>Promise<T>,fallback:T):Promise<T>{
+    return fn().catch(()=>fallback);
+  }
+  async function refresh():Promise<void> {
+    if(destroyed||!opened)return;
+    lastRefreshSucceeded=false;
+    pendingConfirm?.cancel();abort?.abort();const serial=++requestSerial;
+    const signal=(abort=new AbortController()).signal,scope=client.configuration();
+    refreshButton.disabled=true;
+    feedback("Checking current state…");
+    try{
+      if(!scope.paired){
+        if(serial!==requestSerial)return;
+        current=undefined;selected="Settings";render();
+        lastRefreshSucceeded=true;feedback("Pair your gateway to continue.");
+        return;
+      }
+      const state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
+      const [workspaces,connectors,legacy,identity,pending]=await Promise.all([
+        loadList(ADMIN+"/workspaces",signal),
+        asRow(state.rollout).developmentContractV2Enabled===true?
+          loadList(ADMIN+"/connectors",signal):Promise.resolve([]),
+        setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),{}),
+        setting(()=>client.currentIdentity(),undefined),
+        setting(()=>client.transitionReceipts?.list()??Promise.resolve([]),[]),
+      ]);
+      if(serial!==requestSerial||destroyed||!opened||
+        client.configuration().origin!==scope.origin)return;
+      const [approvals,activity]=await Promise.all([
+        selected==="Agents"&&operatorGate(state,true)==="READY"?
+          setting(()=>loadList(ADMIN+"/approvals",signal),[]):Promise.resolve([]),
+        selected==="Activity"?
+          setting(async()=>arr(asRow(await client.request("GET",ADMIN+"/activity",undefined,{signal})).items),[]):Promise.resolve([]),
+      ]);
+      if(serial!==requestSerial||destroyed||!opened)return;
+      current={state,workspaces,connectors,legacy,identity,pending,approvals,activity};
+      render();lastRefreshSucceeded=true;feedback("Up to date.");
+    }catch(e){
+      if(serial!==requestSerial||!opened||destroyed)return;
+      if(!current)renderEmpty("Could not load gateway status.");
+      feedback(errorOf(e),true);
+    }finally{
+      if(serial===requestSerial)refreshButton.disabled=false;
+    }
+  }
+  async function execute(work:()=>Promise<void|boolean>):Promise<void>{
+    if(busy||destroyed||!opened)return;
+    busy=true;for(const b of main.querySelectorAll("button"))b.disabled=true;
+    try{
+      const outcome=await work();
+      if(outcome===false){feedback("Cancelled.");return;}
+      if(opened&&!destroyed){
+        await refresh();
+        if(lastRefreshSucceeded)feedback("Completed.");
+      }
+    }catch(e){
+      // A remote mutation can commit before a response fails. Re-read current
+      // authoritative state, then retain the real error without inventing
+      // a successful action or replaying an uncertain write.
+      if(opened&&!destroyed)await refresh().catch(()=>{});
+      const code=codeOf(e);feedback(code?code+": "+errorOf(e):errorOf(e),true);
+    }finally{busy=false;for(const b of main.querySelectorAll("button"))b.disabled=false;}
+  }
+  async function pendingTransition(w:Row,action:string,args:Row):Promise<void>{
+    const id=str(w.id),receipts=client.transitionReceipts;
+    if(!id)throw new Error("Workspace identity unavailable.");
+    const previous=(await receipts?.list()??[]).find(x=>x.workspaceId===id);
+    if(previous)throw new Error("An earlier Workspace change is unresolved. Open Recovery before retrying.");
+    const live=asRow(await client.request("GET",ADMIN+"/workspaces/"+encodeURIComponent(id)));
+    if(live.revision!==w.revision)throw new Error("Workspace changed. Refresh before making changes.");
+    const connector=current?.connectors.find(a=>a.id===live.connectorId);
+    const request:WorkspaceTransitionReceipt={workspaceId:id,action,key:crypto.randomUUID()};
+    await receipts?.retain(request);
+    const body={expectedRevision:live.revision,
+      ...(connector?{expectedConnectorRevision:connector.revision}:{}),...args};
+    try{
+      const result=asRow(await client.request("POST",
+        ADMIN+"/workspaces/"+encodeURIComponent(id)+"/"+action,body,
+        {idempotencyKey:request.key}));
+      if(result.id!==id)throw new Error("Response did not identify the modified Workspace.");
+    }catch(e){
+      if(["STALE_REVISION","APPROVAL_REQUIRED","SCOPE_DENIED","BINDING_MISMATCH","TAB_BUSY",
+          "INVALID_INPUT","CONFLICT","TRANSITION_BLOCKED"].includes(codeOf(e))){
+        await receipts?.retire(request.key);throw e;
+      }
+      try{
+        const verified=asRow(await client.request("GET",ADMIN+"/receipts/"+request.key));
+        if(asRow(verified.result).id!==id)throw new Error("Receipt mismatch.");
+      }catch{
+        throw new Error("Workspace change outcome is unknown. Do not retry; use Recovery to inspect the original operation.");
+      }
+    }
+    await receipts?.retire(request.key);
+  }
+  async function bindEditor(w:Row,replace:boolean):Promise<void|boolean>{
+    if(!client.bindingProof)throw new Error("Editor identity proof is unavailable.");
+    const probe=client.probe?asRow(await client.probe()):undefined;
+    if(probe&&probe.ready!==true)throw new Error("Open this generator in Edit mode first.");
+    const initial=await client.currentIdentity();
+    const installation=initial.browserInstallationId??client.configuration().browserInstallationId;
+    if(!installation)throw new Error("Browser installation identity unavailable.");
+    const binding={...initial,browserInstallationId:installation};
+    const latest=await client.currentIdentity();
+    if(latest.generatorId!==initial.generatorId||latest.draftId!==initial.draftId||
+      latest.browserInstallationId!==initial.browserInstallationId)
+      throw new Error("Editor changed during binding; retry after refreshing.");
+    if(replace&&!exactEditor(w,initial)) {
+      // The operator may replace the Binding only after a visible confirmation.
+      // No implicit Save or old-draft write is performed.
+      if(!await confirmOperator("Replace the old editor link? Old drafts stay unchanged; existing Grants may be revoked."))
+        return false;
+      const confirmed=await client.currentIdentity();
+      if(confirmed.generatorId!==initial.generatorId||confirmed.draftId!==initial.draftId||
+         confirmed.browserInstallationId!==initial.browserInstallationId)
+        throw new Error("The editor changed while confirming. Refresh before binding.");
+    }
+    const proof=asRow(await client.bindingProof(w,binding));
+    if(!/^[a-f0-9]{64}$/.test(str(proof.proof)))
+      throw new Error("Native editor did not return a valid binding proof.");
+    await pendingTransition(w,"rebind",
+      {binding,bindingProof:proof.proof,acknowledgeDirty:replace});
+    // The transition is committed before trying to connect. A failed attach
+    // does not claim the binding failed or replay the mutation.
+    if(client.attach){
+      const updated=asRow(await client.request("GET",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))));
+      try{await client.attach(updated);}catch(e){
+        throw new Error("Workspace linked, but editor connection failed: "+errorOf(e));
+      }
+    }
+  }
+  async function connect(w:Row):Promise<void>{
+    if(!client.attach)throw new Error("Editor connection is unavailable.");
+    const live=asRow(await client.request("GET",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))));
+    if(live.id!==w.id)throw new Error("Workspace changed.");
+    if(!exactEditor(live,await client.currentIdentity()))
+      throw new Error("This Workspace belongs to a different editor. Use Link current editor.");
+    if(current?.state.paused===true)
+      throw new Error("All Workspaces are paused. Resume them from Settings first.");
+    if(live.paused===true)throw new Error("Resume this Workspace before connecting.");
+    await client.attach(live);
+  }
+  function renderEmpty(message:string):void{
+    main.replaceChildren();
+    const box=section(main,"Connection unavailable","card error");
+    text(box,message);
+    actions(box,button("Settings",()=>navigate("Settings")),button("Retry",()=>{void refresh();},"primary"));
+  }
+  function headline(title:string,subtitleText:string):void{
+    const top=node("div",undefined,"section-head");
+    const h=node("div");h.append(node("h2",title));if(subtitleText)text(h,subtitleText,"lead");
+    top.append(h);main.append(top);
+  }
+  function createWorkspace(parent:HTMLElement):void{
+    const form=node("form",undefined,"inline-form");
+    const name=field("Workspace name");name.input.maxLength=80;name.input.required=true;
+    const create=actionButton("Create Workspace",async()=>{
+      if(!name.input.value.trim())throw new Error("Enter a Workspace name.");
+      await client.request("POST",ADMIN+"/workspaces",{contractVersion:2,label:name.input.value.trim()});
+    },"primary");
+    form.append(name.label,create);
+    form.addEventListener("submit",e=>{e.preventDefault();create.click();});
+    parent.append(form);
+  }
+  function createConnector(parent:HTMLElement):void{
+    const form=node("form",undefined,"inline-form");
+    const name=field("Connector name");name.input.maxLength=80;name.input.required=true;
+    const create=actionButton("Create Connector",async()=>{
+      if(!name.input.value.trim())throw new Error("Enter a Connector name.");
+      const state=asRow(await client.request("GET",ADMIN+"/state"));
+      await client.request("POST",ADMIN+"/connectors",
+        {expectedRevision:state.revision,label:name.input.value.trim()});
+    },"primary");
+    form.append(name.label,create);form.addEventListener("submit",e=>{e.preventDefault();create.click();});
+    parent.append(form);
+  }
+  function navigate(target:Tab):void{
+    pendingConfirm?.cancel();selected=target;render();
+    if(target==="Agents"||target==="Activity")void refresh();
+  }
+  function renderHome(s:Snapshot):void{
+    headline("Your workspace","Connect an editor, choose a Connector, and start using the MCP.");
+    const gate=operatorGate(s.state,true);
+    if(gate==="DEPLOY_V2"){
+      const warn=section(main,"Gateway needs the current v2 configuration","card error");
+      text(warn,"This Worker is running the old assignment mode. Update the Cloudflare deployment; pairing alone cannot enable MCP tools.");
+      const details=node("details",undefined,"advanced");
+      details.append(node("summary","Required Worker settings"),
+        node("pre","DEVELOPMENT_CONTRACT_V2_ENABLED=true\nDEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED=true\nBINARY_PAYLOADS_ENABLED=true"));
+      warn.append(details);
+      return;
+    }
+    const legacyW=count(s.legacy.legacyWorkspaces),legacyC=count(s.legacy.legacyConnectors);
+    if(legacyW+legacyC>0){
+      const old=section(main,"Old configuration found","card warning");
+      text(old,legacyW+" previous Workspaces and "+legacyC+" previous Connectors are not used by the new MCP.");
+      actions(old,button("Remove old setup",()=>navigate("Settings")));
+    }
+    const ws=s.workspaces.filter(isV2),cs=s.connectors.filter(isV2);
+    const statusCard=section(main,"Current editor",status.connection==="connected"?"card good":"card emphasis");
+    const name=s.identity?s.identity.slug:"Editor not detected";
+    text(statusCard,name+" · "+statusMessage(),"muted");
+    if(status.reason) {
+      const explanation=status.reason.includes("BINDING_MISMATCH")?
+        "Choose a Workspace and select Link this editor below. Existing links are never overwritten automatically.":
+        status.reason.includes("INCOMPATIBLE_VERSION")?
+        "The deployed Worker still requires the v2 settings shown above.":
+        "If connection fails, inspect the connection and Recovery sections.";
+      text(statusCard,explanation,"small muted");
+    }
+    actions(statusCard,button("Manage Workspaces",()=>navigate("Workspaces"),"primary"),
+      button("Connectors",()=>navigate("Agents")));
+    const grid=node("div",undefined,"grid");main.append(grid);
+    const w=section(grid,"Workspaces","card");
+    text(w,ws.length+" configured","muted");
+    if(!ws.length){text(w,"Start by creating a Workspace for your generator.");
+      createWorkspace(w);
+    }else actions(w,button("Open Workspaces",()=>navigate("Workspaces")));
+    const c=section(grid,"Connectors","card");
+    text(c,cs.length+" configured","muted");
+    if(!cs.length){text(c,"Each Connector provides a separate OAuth URL for an agent.");
+      createConnector(c);
+    }else actions(c,button("Manage Connectors",()=>navigate("Agents")));
+    if(ws.length>0&&cs.length>0)text(main,
+      "Next: assign a Workspace to a Connector, link this editor, then copy the Connector URL into your MCP client.",
+      "small muted");
+  }
+  function renderWorkspaces(s:Snapshot):void{
+    headline("Workspaces","Each Workspace is one generator project. Connectors grant agents access to selected Workspaces.");
+    if(operatorGate(s.state,true)!=="READY"){
+      renderGate();return;
+    }
+    createWorkspace(main);
+    if(!s.identity)text(main,
+      "Open a generator in Edit mode before linking a Workspace to it.","small muted");
+    const ws=s.workspaces.filter(isV2),connectors=s.connectors.filter(isV2);
+    if(!ws.length){main.append(node("p","No Workspaces yet. Create one above.","empty"));return;}
+    for(const w of ws){
+      const connector=connectors.find(c=>c.id===w.connectorId),hasBinding=!!w.binding;
+      const b=asRow(w.binding),connected=status.connection==="connected"&&status.workspace===w.id;
+      const box=item(main,str(w.label),hasBinding?str(b.slug)+" · "+str(b.draftId||"default draft"):"No editor linked");
+      const pill=node("span",connected?"Connected":w.paused?"Paused":"Not connected",
+        "pill"+(connected?" success":""));box.append(pill);
+      if(w.transition)text(box,"A previous change is waiting for recovery. No new binding actions can start.","small muted");
+      const mainActions=node("div",undefined,"actions");box.append(mainActions);
+      if(s.identity){
+        mainActions.append(actionButton(hasBinding?"Link a different editor":"Link this editor",
+          async()=>bindEditor(w,hasBinding),"primary"));
+      }
+      if(hasBinding)mainActions.append(actionButton("Connect",async()=>connect(w)));
+      const options=connectors.filter(c=>!c.suspended);
+      if(!w.connectorId&&options.length){
+        const chosen=select("Connect to",options.map(a=>({value:str(a.id),label:str(a.label)})));
+        const row=node("div",undefined,"inline-form");row.append(chosen.label,actionButton("Assign",async()=>{
+          const target=options.find(a=>a.id===chosen.input.value);
+          if(!target)throw new Error("Select a Connector.");
+          await pendingTransition(w,"assign",
+            {connectorId:target.id,expectedDestinationConnectorRevision:target.revision});
+        }));box.append(row);
+      }else if(connector)text(box,"Connector: "+str(connector.label),"meta");
+      else if(!options.length)actions(box,button("Create a Connector",()=>navigate("Agents")));
+      const details=node("details",undefined,"advanced");details.append(node("summary","Manage Workspace"));
+      actions(details,actionButton(w.paused?"Resume":"Pause",async()=>{
+        await client.request("PATCH",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id)),
+          {expectedRevision:w.revision,paused:!w.paused});
+      }));
+      if(hasBinding)actions(details,actionButton("Detach editor",async()=>{
+        if(!await confirmOperator("Detach the editor? Existing drafts stay unchanged and Grants may be revoked."))
+          return false;
+        await pendingTransition(w,"detach",{acknowledgeDirty:true});
+      },"danger"));
+      if(w.connectorId)actions(details,actionButton("Unassign Connector",async()=>{
+        if(!await confirmOperator("Revoke this Workspace assignment?"))return false;
+        await pendingTransition(w,"unassign",{acknowledgeDirty:true});
+      }));
+      if(hasBinding||w.connectorId)text(details,
+        "To delete this Workspace, first detach its editor and unassign its Connector.","small muted");
+      if(!hasBinding&&!w.connectorId&&!w.transition)actions(details,actionButton("Delete Workspace",async()=>{
+        if(!await confirmOperator("Delete the empty Workspace "+str(w.label)+"?"))return false;
+        await client.request("POST",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))+"/delete",
+          {expectedRevision:w.revision,confirm:"DELETE_WORKSPACE"});
+      },"danger"));
+      box.append(details);
+    }
+  }
+  function renderGate():void {
+    const box=section(main,"Gateway v2 unavailable","card error");
+    text(box,"This Worker is still in the old mode. Update the deployment to enable the 19-tool contract.");
+    actions(box,button("View connection settings",()=>navigate("Settings"),"primary"));
+  }
+  function renderConnectors(s:Snapshot):void{
+    headline("Connectors","Give each MCP client its own Connector URL. Authorize requests here.");
+    if(operatorGate(s.state,true)!=="READY"){renderGate();return;}
+    const requests=s.approvals.filter(a=>a.state==="pending"&&count(a.expiresAt)>Date.now());
+    if(requests.length){
+      const box=section(main,"Requests awaiting approval","card emphasis");
+      for(const a of requests){
+        const connector=s.connectors.find(c=>c.id===a.agentId);
+        const exact=!!connector&&connector.contractVersion===2&&
+          a.audience===connector.endpoint&&typeof a.digest==="string"&&
+          /^[a-f0-9]{64}$/.test(a.digest)&&!!a.clientId&&!!a.redirectUri&&
+          Number.isSafeInteger(a.revision);
+        const card=item(box,"Request "+str(a.code),str(connector?.label)+" · "+str(a.clientId));
+        text(card,"Redirect: "+str(a.redirectUri),"small muted");
+        text(card,"Permissions: "+(Array.isArray(a.permissionSnapshot)?a.permissionSnapshot.join(", "):"Unknown"),"small muted");
+        if(!exact){text(card,"The request cannot be verified. Restart authorization.","small");continue;}
+        actions(card,
+          actionButton("Approve",async()=>client.request("POST",
+            ADMIN+"/approvals/"+encodeURIComponent(str(a.id))+"/decision",
+            {expectedRevision:a.revision,digest:a.digest,decision:"approve"}).then(()=>{}),"primary"),
+          actionButton("Deny",async()=>client.request("POST",
+            ADMIN+"/approvals/"+encodeURIComponent(str(a.id))+"/decision",
+            {expectedRevision:a.revision,digest:a.digest,decision:"deny"}).then(()=>{}),"danger"));
+      }
+    }
+    createConnector(main);
+    const connectors=s.connectors.filter(isV2);
+    if(!connectors.length){main.append(node("p","No Connectors. Create one above, then assign a Workspace.","empty"));return;}
+    for(const c of connectors){
+      const assignments=s.workspaces.filter(w=>w.connectorId===c.id);
+      const box=item(main,str(c.label),assignments.length+" Workspaces · "+(c.suspended?"Suspended":"Enabled"));
+      const url=str(c.endpoint)||client.configuration().origin+"/mcp/"+str(c.id);
+      actions(box,actionButton("Copy MCP URL",async()=>client.copy(url),"primary"),
+        actionButton(c.suspended?"Resume":"Suspend",async()=>{
+          await client.request("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
+            {expectedRevision:c.revision,suspended:!c.suspended});
+        }));
+      if(assignments.length)text(box,"Access: "+assignments.map(w=>str(w.label)).join(", "),"meta");
+      const details=node("details",undefined,"advanced");details.append(node("summary","Manage Connector"));
+      const rename=field("Name",str(c.label)),row=node("div",undefined,"inline-form");
+      row.append(rename.label,actionButton("Rename",async()=>{
+        if(!rename.input.value.trim())throw new Error("Name required.");
+        await client.request("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
+          {expectedRevision:c.revision,label:rename.input.value.trim()});
+      }));details.append(row);
+      if(assignments.length)text(details,
+        "Unassign all Workspaces before deleting this Connector.","small muted");
+      if(!assignments.length)actions(details,actionButton("Delete Connector",async()=>{
+        if(!await confirmOperator("Delete Connector "+str(c.label)+" and revoke its Grants?"))return false;
+        await client.request("POST",ADMIN+"/connectors/"+encodeURIComponent(str(c.id))+"/delete",
+          {expectedRevision:c.revision,confirm:"DELETE_CONNECTOR"});
+      },"danger"));
+      box.append(details);
+    }
+  }
+  function renderActivity(s:Snapshot):void{
+    headline("Activity","Recent agent operations. Open Recovery for uncertain effects.");
+    const entries=s.activity.slice(0,60);
+    if(!entries.length){main.append(node("p","No recorded operations yet.","empty"));return;}
+    for(const e of entries){
+      const b=item(main,str(e.tool)||"Operation",str(e.phase)+" · "+str(e.workspaceId));
+      if(e.errorCode)text(b,"Error: "+str(e.errorCode),"meta");
+      if(e.timestamp&&count(e.timestamp))text(b,new Date(count(e.timestamp)).toLocaleString(),"small muted");
+    }
+  }
+  function renderRecovery():void{
+    headline("Recovery","Use this only when an operation is uncertain or a connection is held.");
+    const box=section(main,"Preserve pending work","card emphasis");
+    text(box,"Do not retry an unknown Save or binding change. The recovery tools inspect the original operation.");
+    actions(box,button("Open recovery tools",()=>{
+      if(!legacyManager)legacyManager=mountLegacyManager({...options,advancedOnly:true});
+      close();void legacyManager.open("Recovery");
+    },"primary"));
+    const pending=current?.pending??[];
+    if(pending.length){
+      const sectionPending=section(main,"Unresolved Workspace changes","card warning");
+      for(const p of pending)text(sectionPending,p.action+" · "+p.workspaceId+" · "+p.key,"small");
+    }
+  }
+  function renderSettings(s:Snapshot|undefined):void{
+    headline("Connection settings","The extension and gateway must use compatible v2 versions.");
+    const config=client.configuration(),card=section(main,"Gateway","card");
+    const origin=field("HTTPS gateway",config.origin,"url");card.append(origin.label);
+    actions(card,actionButton("Check gateway",async()=>{
+      const result=asRow(await client.health(origin.input.value));
+      feedback(result.ok===true?"Gateway is responding.":"Gateway did not report healthy status.",result.ok!==true);
+    }));
+    if(!config.paired){
+      actions(card,actionButton("Pair",async()=>{
+        if(!client.promptSecret)throw new Error("Isolated secret prompt unavailable.");
+        const secret=await client.promptSecret("bootstrap");
+        if(secret===null)return;
+        await client.pair(origin.input.value,secret);
+        selected="Home";
+      },"primary"));
+    }else text(card,"Paired. Credentials are stored only in extension-owned storage.","small muted");
+    if(s){
+      const gate=operatorGate(s.state,true),rollout=asRow(s.state.rollout);
+      const stateCard=section(main,"MCP status",gate==="READY"?"card good":"card error");
+      text(stateCard,gate==="READY"?"19-tool v2 contract enabled":"Gateway v2 contract is disabled");
+      text(stateCard,"Execution: "+(rollout.developmentContractV2ExecutionEnabled===true?"Enabled":"Disabled")+
+        " · Binary screenshots: "+(rollout.binaryPayloadsEnabled===true?"Enabled":"Disabled"),"small muted");
+      if(gate!=="READY")text(stateCard,
+        "Update Cloudflare Worker variables and redeploy the current version. You do not need to pair again.","small");
+      const oldCount=count(s.legacy.legacyWorkspaces)+count(s.legacy.legacyConnectors);
+      if(oldCount>0){
+        const old=section(main,"Delete previous configuration","card warning");
+        text(old,count(s.legacy.legacyWorkspaces)+" old Workspaces and "+
+          count(s.legacy.legacyConnectors)+" old Connectors. Deletion revokes their Grants and removes their configuration; sealed operation evidence may remain for recovery.");
+        if(s.legacy.canDelete!==true)
+          text(old,"Deletion is blocked by an unresolved old operation. Use Recovery first.","small");
+        else{
+          const confirmation=field("Type DELETE to confirm");
+          old.append(confirmation.label);
+          actions(old,actionButton("Delete old configuration",async()=>{
+            if(confirmation.input.value!=="DELETE")throw new Error("Type DELETE first.");
+            const latest=asRow(await client.request("GET",ADMIN+"/legacy"));
+            if(latest.expectedRevision!==s.legacy.expectedRevision)
+              throw new Error("Gateway changed. Refresh this view before deletion.");
+            await client.request("POST",ADMIN+"/legacy/reset",
+              {expectedRevision:latest.expectedRevision,confirm:"DELETE_LEGACY_CONFIGURATION"});
+          },"danger"));
+        }
+      }
+    }
+    const diag=section(main,"Diagnostics","card");
+    text(diag,"Export sanitized connection and OAuth diagnostics. Source, screenshots and credentials are excluded.","small muted");
+    actions(diag,actionButton("Export debug report",async()=>{
+      const report=await buildDiagnosticReport(client,options.version,status,false);
+      client.download("perch-mcp-diagnostics.json",JSON.stringify(report,null,2),"application/json");
+    }));
+    const advanced=node("details",undefined,"advanced");advanced.append(node("summary","Advanced recovery and maintenance"));
+    actions(advanced,button("Open recovery",()=>navigate("Recovery")));
+    if(client.pauseLocal)actions(advanced,actionButton("Stop this tab",async()=>{
+      await client.pauseLocal?.();
+    },"danger"));
+    main.append(advanced);
+  }
+  function render():void{
+    if(!opened||destroyed)return;
+    main.replaceChildren();
+    for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
+    subtitle.textContent=statusMessage();
+    if(!client.configuration().paired){renderSettings(undefined);return;}
+    if(!current){renderEmpty("No current gateway snapshot is available.");return;}
+    const s=current;
+    switch(selected){
+      case "Home":renderHome(s);break;
+      case "Workspaces":renderWorkspaces(s);break;
+      case "Agents":renderConnectors(s);break;
+      case "Activity":renderActivity(s);break;
+      case "Recovery":renderRecovery();break;
+      case "Settings":renderSettings(s);break;
+    }
+  }
+  function close():void {
+    if(!opened)return;pendingConfirm?.cancel();opened=false;++requestSerial;abort?.abort();
+    try{dialog.close();}catch{dialog.removeAttribute("open");}
+    launcher.focus();
+  }
+  async function open(tab?:Exclude<Tab,"Home">):Promise<void>{
+    if(destroyed)return;
+    if(tab)selected=tab;
+    if(!opened){
+      opened=true;try{dialog.showModal();}catch{dialog.setAttribute("open","");}
+    }
+    for(const [name,b] of tabButtons)b.setAttribute("aria-selected",String(name===selected));
+    // Neutral first paint. Never flash an erroneous "unavailable" card
+    // before the very first authoritative fetch has had a chance to finish.
+    if(!current)main.replaceChildren(node("p","Loading your Workspace…","muted"));
+    else render();
+    await refresh();
+  }
+  for(const tab of tabs){
+    const title=tab==="Agents"?"Connectors":tab;
+    const b=button(title,()=>navigate(tab));b.setAttribute("role","tab");
+    b.setAttribute("aria-selected","false");tabButtons.set(tab,b);nav.append(b);
+  }
+  nav.setAttribute("role","tablist");
+  closeButton.addEventListener("click",close);
+  launcher.addEventListener("click",()=>{void open();});
+  refreshButton.addEventListener("click",()=>{void refresh();});
+  dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
+  const hidden=()=>{if(doc.visibilityState==="hidden")pendingConfirm?.cancel();};
+  doc.addEventListener("visibilitychange",hidden);
+  dialog.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();close();}});
+  return {open,close,refresh,
+    setStatus(value:ManagerStatus){status={...value};if(opened)subtitle.textContent=statusMessage();},
+    destroy(){destroyed=true;close();abort?.abort();doc.removeEventListener("visibilitychange",hidden);
+      legacyManager?.destroy();host.remove();}
+  };
+}

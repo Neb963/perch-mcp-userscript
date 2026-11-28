@@ -37,3 +37,15 @@ test("automatic reconnection never infers authority from a slug, wrong draft, or
   assert.equal(reconnectCandidate([{ ...workspace, paused: true }], identity, browserInstallationId), null);
   assert.equal(reconnectCandidate([{ ...workspace, binding: null }], identity, browserInstallationId), null);
 });
+
+test("Firefox v2-only reconnect ignores legacy bindings, including duplicate matching generator records",()=>{
+  const legacy={...workspace};
+  const scoped={...workspace,id:"new-v2-workspace",contractVersion:2};
+  assert.equal(reconnectCandidate([legacy],identity,browserInstallationId,2),null,
+    "A legacy-only Workspace must never hold the XPI lease");
+  assert.equal(reconnectCandidate([legacy,scoped],identity,browserInstallationId,2),scoped,
+    "The old Workspace may not make the v2 editor ambiguous");
+  assert.equal(reconnectCandidate([scoped],identity,browserInstallationId,2),scoped);
+  assert.equal(reconnectCandidate([scoped,{...scoped,id:"other-v2"}],identity,browserInstallationId,2),null,
+    "Two true v2 bindings must still fail closed");
+});
