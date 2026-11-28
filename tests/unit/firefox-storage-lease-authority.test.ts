@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryStore } from "../../apps/userscript/src/storage.js";
 import { FirefoxStorageLeaseAuthority,APPROVED_PAIRING_KEY,
-  type ClaimedLease } from "../../apps/extension/src/storage-lease-authority.js";
+  type ClaimedLease, type StorageScopeRefreshOptions }
+  from "../../apps/extension/src/storage-lease-authority.js";
 import type { ExtensionSender } from "../../apps/extension/src/state-broker.js";
 
 const install="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -26,7 +27,7 @@ const live={
     epoch:7,installationId:install,generatorId:"generatorA",draftId:"draftA",
   },
 };
-async function setup(){
+async function setup(options:StorageScopeRefreshOptions={refreshMs:0}){
   const store=new MemoryStore();
   await store.set("perch:installation-id",install);
   await store.set("perch:pairing",{
@@ -53,7 +54,7 @@ async function setup(){
       status:fail?403:200,headers:{"content-type":"application/json"},
     });
   };
-  const authority=new FirefoxStorageLeaseAuthority(sender.id!,store,fetcher);
+  const authority=new FirefoxStorageLeaseAuthority(sender.id!,store,fetcher,options);
   return {store,authority,setRemote:(scope:typeof response)=>{response=scope;},
     revoke:()=>{fail=true;},requests:()=>requests,
     delay:(promise:Promise<void>|undefined)=>{hold=promise;},fetcher};
@@ -124,7 +125,7 @@ test("browser event-page restart loses in-memory lease; exact current lease must
   const h=await setup();
   await h.authority.approveCurrentPairing("https://gateway.example",instance);
   await h.authority.bind(sender,lease);
-  const reopened=new FirefoxStorageLeaseAuthority(sender.id!,h.store,h.fetcher);
+  const reopened=new FirefoxStorageLeaseAuthority(sender.id!,h.store,h.fetcher,{refreshMs:0});
   assert.equal(await reopened.current(sender),null,"no implicit persistent session grant");
   await reopened.bind(sender,lease);
   assert.equal((await reopened.current(sender))?.workspaceId,"workspaceA");
@@ -189,4 +190,58 @@ test("empty native Draft ID is preserved exactly rather than inventing a new ide
   const expected=await crypto.subtle.digest("SHA-256",
     new TextEncoder().encode(JSON.stringify(["generatorA",""])));
   assert.equal(verified!.nativeIdentityDigest,Buffer.from(expected).toString("hex"));
+});
+
+test("bounded reuse makes 80 immediate scoped checks one HTTP proof; expiry singleflights concurrent refresh",async()=>{
+  let clock=Date.now();
+  const h=await setup({refreshMs:1000,now:()=>clock});
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  await h.authority.bind(sender,lease);
+  assert.equal(h.requests(),1,"bind needs one independent remote proof");
+  for(let index=0;index<80;index++)
+    assert.equal((await h.authority.current(sender))?.connectorId,"connectorA");
+  assert.equal(h.requests(),1,"storage operations inside one second use no extra Cloudflare calls");
+  clock+=1001;
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  h.delay(gate);
+  const concurrent=Array.from({length:30},()=>h.authority.current(sender));
+  await Promise.resolve(); await Promise.resolve();
+  release();
+  const values=await Promise.all(concurrent);
+  assert.ok(values.every(v=>v?.connectorId==="connectorA"));
+  assert.equal(h.requests(),2,"expired authority triggers exactly one shared remote refresh");
+  h.delay(undefined);
+  h.revoke();
+  // No promise of instantaneous *remote* revocation inside the one-second
+  // window. A real provider effect always reauthorizes independently.
+  assert.equal((await h.authority.current(sender))?.workspaceId,"workspaceA");
+  clock+=1001;
+  await assert.rejects(()=>h.authority.current(sender),/authority/);
+  assert.equal(await h.authority.current(sender),null,"revoked session is evicted");
+});
+
+test("changed local pairing is denied immediately, even inside cached remote proof window",async()=>{
+  let clock=Date.now();
+  const h=await setup({refreshMs:1000,now:()=>clock});
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  await h.authority.bind(sender,lease);
+  const old=await h.store.get<Record<string,unknown>>("perch:pairing");
+  await h.store.set("perch:pairing",{...old,pairingInstanceId:crypto.randomUUID()});
+  await assert.rejects(()=>h.authority.current(sender),/authority/);
+  assert.equal(h.requests(),1,"invalid local pairing must not contact Cloudflare");
+  assert.equal(await h.authority.current(sender),null);
+});
+
+test("capped cached authority rejects unsupported durations and invalidates pending refresh on unbind",async()=>{
+  const h=await setup({refreshMs:1000});
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  await h.authority.bind(sender,lease);
+  const pending=h.authority.current(sender);
+  h.authority.unbind(sender);
+  await assert.rejects(()=>pending,/authority/);
+  assert.equal(await h.authority.current(sender),null);
+  for(const duration of [-1,1001,NaN,1.5])
+    assert.throws(()=>new FirefoxStorageLeaseAuthority(
+      sender.id!,h.store,h.fetcher,{refreshMs:duration}),/duration/);
 });
