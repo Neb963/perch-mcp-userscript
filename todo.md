@@ -1,3 +1,11 @@
+## 2026-11-28 — PRACTICAL XPI INTEGRATED INTO REMEDIATION (NOT MAIN)
+
+- [PR #36](https://github.com/Neb963/perch-mcp-userscript/pull/36) merged into remediation branch at `5a6676c79b0ae0706647b644159faa85c4476850`, including [PR #38](https://github.com/Neb963/perch-mcp-userscript/pull/38) one-second monotonic scope refresh and [PR #37](https://github.com/Neb963/perch-mcp-userscript/pull/37) offline safe debug export. Feature source `ef5e928d18493f192db62adcff81c4fff9d2ffd5` [CI 46195224980](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46195224980) **SUCCESS 836 passed / 0 failed / 1 skipped**.
+- Current user-facing plan: [USER-READY-PLAN](docs/v0.3/USER-READY-PLAN.md) and [XPI-FIRST-RUN](docs/v0.3/XPI-FIRST-RUN.md). Finish exact **remediation branch HEAD** build/CI and publish matched XPI+Worker package/checksums. The 1,337 historical requirements are not a blocker to a disposable personal test.
+- Owner-only remaining: choose compatible Cloudflare gateway/pairing cutover (bootstrap already consumed; recovery rotates credentials and unbinds Workspaces), install XPI in Firefox Developer Edition, then test real OAuth, source, preview/capture, Save and reload. No credential rotation, production deploy, generator mutation, or main merge happened in this integration.
+
+---
+
 ## 2026-11-28 — PERSONAL-USE XPI INTEGRATION (latest checkpoint, no live actions)
 
 - **Goal:** Make one XPI usable with its matched Worker and transparent redacted diagnostics. Large historical requirement ledger and repo cleanup deferred. Start with [short execution map](docs/v0.3/USER-READY-PLAN.md) and [first-run guide](docs/v0.3/XPI-FIRST-RUN.md).
