@@ -7,6 +7,7 @@ const enabled={
   DEVELOPMENT_CONTRACT_V2_ENABLED:"true",
   DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:"true",
   BINARY_PAYLOADS_ENABLED:"true",
+  CANONICAL_STORAGE_MODE:"prepare",
 };
 test("explicit old-configuration deletion revokes v1 authority and permits fresh v2 projects", {timeout:60000},async()=>{
   const h=await createCapacityHarness(0,enabled);
