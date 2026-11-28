@@ -48,6 +48,7 @@ interface Lease {
   installationId?: string;
   generatorId?: string;
   draftId?: string;
+  xpiWriterExclusionVersion?: number;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -237,6 +238,7 @@ export class BrowserController {
       const claimBinding = {...identity,browserInstallationId:installationId};
       stage = "GATEWAY_CLAIM";
       this.lastAttachStage = stage;
+      if(this.storageLease)await this.transport.requireXpiWriterFence();
       const claim = (await this.transport.tab("/api/v1/tab/claim", {
         workspaceId, binding: claimBinding, tabInstanceId: this.tabInstanceId,
         adapterVersion: scoped ? "2" : "1",
@@ -246,6 +248,7 @@ export class BrowserController {
           claim.tabInstanceId !== this.tabInstanceId ||
           !Number.isInteger(claim.epoch) || claim.epoch < 1 ||
           !claim.leaseCredential || !Array.isArray(claim.permissions) ||
+          (this.storageLease && claim.xpiWriterExclusionVersion!==1) ||
           (scoped ? claim.contractVersion !== 2 || claim.installationId !== installationId ||
             claim.generatorId !== identity.generatorId || claim.draftId !== identity.draftId ||
             claim.assignmentGeneration !== workspace.assignmentGeneration || claim.bindingGeneration !== workspace.bindingGeneration :

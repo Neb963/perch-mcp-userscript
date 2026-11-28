@@ -1105,6 +1105,7 @@ export class Workspace {
           bindingRevision: l.bindingRevision,
           tabInstanceId,
           leaseCredential: secret,
+          ...(incomingKind==="firefox-xpi"?{xpiWriterExclusionVersion:1}:{}),
           expiresAt: l.expiresAt,
           permissions: l.permissions,
         });
