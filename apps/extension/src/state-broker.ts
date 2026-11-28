@@ -135,7 +135,11 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // Read the authoritative extension-owned identity, never an identity
         // claimed inside a page-origin or content message. Missing/corrupt
         // identity must not expose historical foreign-installation data.
-        const rawInstallation=await store.get<unknown>(PRIVATE_INSTALLATION_ID);
+        const needsInstallationFence=req.op==="list" ||
+          req.key?.startsWith(BINDING_DATA_PREFIX) ||
+          req.key?.startsWith(BACKUP_SIGNING_PREFIX);
+        const rawInstallation=needsInstallationFence
+          ? await store.get<unknown>(PRIVATE_INSTALLATION_ID) : undefined;
         if(rawInstallation!==undefined &&
           (typeof rawInstallation!=="string"||!INSTALLATION_ID.test(rawInstallation)))
           throw new BrowserError("STORAGE_CORRUPT",
