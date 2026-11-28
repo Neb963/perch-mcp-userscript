@@ -1,5 +1,6 @@
 import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
+import { classifyScopedKey, filterScopedKeys, type VerifiedStorageScope } from "./storage-scope.js";
 
 /** Narrow extension-internal storage message contract. No arbitrary browser
  * or page API dispatch, no code execution, no screenshot and no external RPC.
@@ -117,8 +118,11 @@ export function parseStateRequest(value: unknown): StateRequest {
 export type StateAuthorization = (
   sender: ExtensionSender, request: StateRequest,
 ) => Promise<boolean>;
+export type CurrentStorageScope = (sender: ExtensionSender) =>
+  Promise<VerifiedStorageScope | null>;
 export function installExtensionStateBroker(runtime: ExtensionRuntime,
-    store: KeyValueStore, authorize: StateAuthorization): void {
+    store: KeyValueStore, authorize: StateAuthorization,
+    currentScope: CurrentStorageScope): void {
   runtime.onMessage.addListener((message,sender) => {
     if (!message || typeof message!=="object" || Array.isArray(message) ||
         (message as {type?:unknown}).type!==REQUEST_TYPE) return undefined;
@@ -145,16 +149,23 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           throw new BrowserError("STORAGE_CORRUPT",
             "Extension-owned installation identity is invalid.");
         const installationId=rawInstallation as string|undefined;
+        // This capability is refreshed by the privileged background from
+        // the authenticated gateway lease/Registry. A content message has
+        // no way to provide its own Connector/Workspace/Binding/Epoch.
+        const verified=await currentScope(sender);
+        if(verified && verified.installationId!==installationId)
+          throw new BrowserError("SCOPE_DENIED","Extension installation identity changed.");
         if (req.op==="list") {
-          const keys=(await store.list()).filter(key=>
+          const keys=filterScopedKeys((await store.list()).filter(key=>
             key!==PRIVATE_INSTALLATION_ID && !key.startsWith(PRIVATE_KEY_PREFIX) &&
-            ownedInstallationKey(key,installationId));
+            ownedInstallationKey(key,installationId)),verified);
           if (new TextEncoder().encode(JSON.stringify(keys)).byteLength>MAX_RESULT_BYTES)
             throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded transfer cap.");
           return {ok:true,requestId:req.requestId,keys};
         }
         const key=req.key!;
-        if (!ownedInstallationKey(key,installationId))
+        if (!ownedInstallationKey(key,installationId) ||
+            classifyScopedKey(key,req.op,verified)==="deny")
           return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
         if (req.op==="get") {
           const value=await store.get<unknown>(key);
@@ -224,6 +235,7 @@ export class BackgroundStateClient implements KeyValueStore {
  */
 export function prepareBackgroundStateBroker(
   runtime: ExtensionRuntime, factory: IDBFactory, authorize: StateAuthorization,
+  currentScope: CurrentStorageScope,
 ): void {
-  installExtensionStateBroker(runtime,new FirefoxIndexedDbStore(factory),authorize);
+  installExtensionStateBroker(runtime,new FirefoxIndexedDbStore(factory),authorize,currentScope);
 }
