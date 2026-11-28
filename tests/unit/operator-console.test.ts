@@ -187,9 +187,11 @@ test("cancelled destructive changes do not mutate or claim success",async()=>{
     await f.manager.open("Workspaces");
     f.input("Workspace name").value="Keep me";
     f.click("Create Workspace");
-    await until(()=>f.ws.length===1);
+    await until(()=>f.ws.length===1&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Link this editor"&&!b.disabled));
     f.click("Link this editor");
-    await until(()=>!!f.ws[0]?.binding);
+    await until(()=>!!f.ws[0]?.binding&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Detach editor"&&!b.disabled));
     (f.dom.window as any).confirm=()=>false;
     const before=f.calls.filter(c=>c.path.endsWith("/detach")).length;
     f.click("Detach editor");
@@ -222,9 +224,11 @@ test("in-panel approval allows only deliberate destructive actions",async()=>{
     await f.manager.open("Workspaces");
     f.input("Workspace name").value="Bound";
     f.click("Create Workspace");
-    await until(()=>f.ws.length===1);
+    await until(()=>f.ws.length===1&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Link this editor"&&!b.disabled));
     f.click("Link this editor");
-    await until(()=>!!f.ws[0]?.binding);
+    await until(()=>!!f.ws[0]?.binding&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Detach editor"&&!b.disabled));
     const prior=f.calls.filter(c=>c.path.endsWith("/detach")).length;
     f.click("Detach editor");
     await until(()=>f.root.textContent?.includes("Confirm change")??false);
@@ -241,9 +245,11 @@ test("navigating away cancels pending confirmation and cannot mutate a Workspace
     await f.manager.open("Workspaces");
     f.input("Workspace name").value="Retained";
     f.click("Create Workspace");
-    await until(()=>f.ws.length===1);
+    await until(()=>f.ws.length===1&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Link this editor"&&!b.disabled));
     f.click("Link this editor");
-    await until(()=>!!f.ws[0]?.binding);
+    await until(()=>!!f.ws[0]?.binding&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Detach editor"&&!b.disabled));
     f.click("Detach editor");
     await until(()=>f.root.textContent?.includes("Confirm change")??false);
     f.click("Settings");
