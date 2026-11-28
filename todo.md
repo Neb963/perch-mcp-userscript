@@ -1,3 +1,12 @@
+## EX4 — capture privacy and PNG-boundary primitives (OFFLINE IMPLEMENTATION STAGED)
+
+- `capture-geometry.ts`: side-effect-free conservative unique iframe/visible-rectangle/opaque-parent check, reject intersecting overlays (including pointer-events:none), CSS transforms, clipped/hidden frames, disallowed viewport scaling.
+- `capture-png.ts`: strict 1 MiB PNG/base64/chunk CRC, integer dimensions, 1024px default/2048px bounded, SHA-256 and MIME; unit fixtures. **Integrated Firefox image decode, captureTab call, sender/Grant/Binding/Epoch, PreviewRevision pre/post, MCP result and live operator validation remain open.**
+- No userscript `capture_page_image` runtime changes. No new permissions, production operations or EXT PASS claims. [EX4 evidence](docs/verification/v0.3-remediation/ex4/EX4-PIXEL-ADMISSION.md).
+- Next: complete EX3 broker/cutover and exact browser capture with verified one-block MCP image + negative overlay/occlusion/transparent cases. Keep PR #25 draft, SQL 180/44 FAIL.
+
+---
+
 - EX3 privileged-storage protocol draft: fixed `get/set/delete/list` only, browser sender tab/frame/document ID and origin checks, bounded payloads, no generic browser RPC. Firefox min raised to 153 for `MessageSender.documentId`. No live broker install or app Grant binding yet. [EX3 evidence](docs/verification/v0.3-remediation/ex3/EX3-INDEXEDDB-SCAFFOLD.md).
 ## EX3 — extension-origin transactional IndexedDB storage (PARTIAL, CI PENDING)
 
