@@ -474,7 +474,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     const box=section(main,"Preserve pending work","card emphasis");
     text(box,"Do not retry an unknown Save or binding change. The recovery tools inspect the original operation.");
     actions(box,button("Open recovery tools",()=>{
-      if(!legacyManager)legacyManager=mountLegacyManager(options);
+      if(!legacyManager)legacyManager=mountLegacyManager({...options,advancedOnly:true});
       close();void legacyManager.open("Recovery");
     },"primary"));
     const pending=current?.pending??[];

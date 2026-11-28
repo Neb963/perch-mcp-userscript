@@ -136,6 +136,8 @@ export interface ManagerOptions {
   synthetic?: true;
   /** Use the task-first manager in the single Firefox extension. */
   operatorUi?: true;
+  /** Advanced recovery dialog can be opened programmatically without a duplicate page launcher. */
+  advancedOnly?: true;
 }
 export interface ManagerStatus {
   connection: "unpaired" | "connecting" | "connected" | "degraded" | "paused" | "offline" | "blocked";
@@ -506,6 +508,7 @@ export function mountLegacyManager(options: ManagerOptions): ManagerHandle {
   };
   const launcher = el("button", "Perch MCP", "launcher");
   launcher.type = "button";
+  if(options.advancedOnly===true)launcher.hidden=true;
   launcher.setAttribute("aria-label", "Open Perch MCP manager");
   launcher.setAttribute("aria-haspopup", "dialog");
   const dialog = el("dialog");
@@ -3015,7 +3018,7 @@ export function mountLegacyManager(options: ManagerOptions): ManagerHandle {
     }
     if (previousFocus && previousFocus.isConnected && "focus" in previousFocus)
       (previousFocus as HTMLElement).focus();
-    else launcher.focus();
+    else if(options.advancedOnly!==true)launcher.focus();
   }
   async function open(next?: Tab) {
     if (destroyed) return;
