@@ -114,7 +114,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
       // versionchange. Do not cache a permanently closed connection, and
       // never let a delayed close event invalidate its newer replacement.
       const opening=openDatabase(this.factory);
-      const connection=opening.then(db=>{
+      const connection:Promise<IDBDatabase>=opening.then(db=>{
         const invalidate=()=>{
           if(this.connection===connection)this.connection=undefined;
         };
