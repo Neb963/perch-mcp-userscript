@@ -1,4 +1,6 @@
 import { BrowserError, base64ToBytes, digest } from "../../userscript/src/native-types.js";
+import { decodePngInFirefox, verifyCapturedPng,
+  type PngPixelDecoder } from "./capture-png.js";
 import type { PreviewCapturePort } from "../../userscript/src/development-preview.js";
 import { measurePreviewPixelRegion,
   samePreviewPixelRegion } from "./capture-geometry.js";
@@ -25,6 +27,7 @@ function denied(message:string,code="CAPTURE_DENIED"):never {
  */
 export function createFirefoxPreviewCapturePort(
   runtime: CaptureExtensionRuntime,
+  decodePixels: PngPixelDecoder = decodePngInFirefox,
 ): PreviewCapturePort {
   const flights = new Map<string,{
     request: ReturnType<typeof parseCaptureRequest>;
@@ -119,8 +122,26 @@ export function createFirefoxPreviewCapturePort(
     if(bytes.length!==result.byteLength ||
        await digest(bytes)!==result.sha256)
       denied("Screenshot digest or byte length changed during transport.","INVALID_IMAGE");
-    return {content:result.content as [{type:"image";mimeType:"image/png";data:string}],
-      sha256:result.sha256,byteLength:result.byteLength!,
-      width:result.width!,height:result.height!};
+    // Validate independently at the final content boundary, not just inside
+    // the privileged capture service. A correctly hashed arbitrary payload
+    // or mismatched background dimensions must never reach the MCP result.
+    const verified=await verifyCapturedPng("data:image/png;base64,"+encoded,{
+      width:region.width,height:region.height,maxDimension,
+    },decodePixels);
+    if(verified.sha256!==result.sha256 ||
+       verified.length!==result.byteLength ||
+       verified.width!==result.width ||
+       verified.height!==result.height)
+      denied("Screenshot metadata differs from decoded preview pixels.","INVALID_IMAGE");
+    // The background already checks before/after capture; this last content
+    // fence closes the race between its response and result publication.
+    await input.verifyCurrent();
+    if(signal.aborted)denied("Screenshot was cancelled.","CANCELLED");
+    const finalRegion=measurePreviewPixelRegion(frame,document,maxDimension);
+    if(!samePreviewPixelRegion(finalRegion,region))
+      denied("Preview geometry changed after screenshot response.","STALE_REVISION");
+    return {content:verified.content,
+      sha256:verified.sha256,byteLength:verified.length,
+      width:verified.width,height:verified.height};
   } };
 }
