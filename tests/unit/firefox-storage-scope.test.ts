@@ -55,6 +55,15 @@ test("READ_SOURCE-only scopes cannot modify current writes but preserve exact re
   assert.equal(classifyScopedKey(key(),"delete",reader),"deny");
 });
 
+test("revoked READ_SOURCE permission blocks current and historical data, including metadata",()=>{
+  const revoked={...scope,permissions:[]};
+  for(const input of [key(),key(own,"workspaceA",3,5,hash,6)])
+    for(const op of ["get","set","delete"] as const)
+      assert.equal(classifyScopedKey(input,op,revoked),"deny");
+  assert.deepEqual(filterScopedKeys([key(),key(own,"workspaceA",3,5,hash,6)],
+    revoked),[]);
+});
+
 test("no scope, expired authority, unknown future key namespace and invalid encodings deny by default",()=>{
   const keys=[key(),key(own,"workspaceB"),"perch:operation:workspaceA:1"];
   for(const input of keys)assert.equal(classifyScopedKey(input,"get",null),"deny");

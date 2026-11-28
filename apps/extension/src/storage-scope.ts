@@ -53,13 +53,18 @@ export function classifyScopedKey(
   // The backup signing key is a single installation-owned secret used by
   // the owner's export path. It is never cross-installation accessible.
   if(key.startsWith("perch:backup-signing-key:"))
-    return scope && key==="perch:backup-signing-key:"+scope.installationId
+    return scope && scope.permissions.includes("READ_SOURCE") &&
+      key==="perch:backup-signing-key:"+scope.installationId
       ? "global":"deny";
   if(!scope||!id.test(scope.installationId)||!id.test(scope.workspaceId)||
      !id.test(scope.connectorId)||!digest.test(scope.nativeIdentityDigest)||
      !Number.isSafeInteger(scope.epoch)||scope.epoch<1||
      !Number.isSafeInteger(scope.expiresAt)||scope.expiresAt<=now)
     return "deny";
+  // An active browser lease is not a perpetual read Grant. If Registry
+  // retracts the Workspace read ceiling, not even historical bound bytes
+  // or their key names remain accessible through the content broker.
+  if(!scope.permissions.includes("READ_SOURCE"))return "deny";
   const stop=stopKey.exec(key);
   if(stop)return stop[1]===scope.workspaceId?"current":"deny";
   if(key.startsWith("perch:autoconnect-stop:"))return "deny";
