@@ -70,6 +70,7 @@ async function bootstrap():Promise<void>{
   const clone=cloneInto;
   const platform:BrowserPlatform={
     store,page,
+    storageLease:store,
     cloneInto:(value,target)=>clone(value,target),
     environment:{injectInto:"content",name:"Firefox WebExtension",
       version:APP_VERSION},
