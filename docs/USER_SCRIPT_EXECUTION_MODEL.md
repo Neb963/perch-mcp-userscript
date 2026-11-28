@@ -1,6 +1,8 @@
+> **HISTORICAL USERSCRIPT-ONLY EXECUTION MODEL.** As of the 2026-11-28 owner decision the supported client target is [one Firefox XPI](v0.3/FIREFOX-EXTENSION-AUTHORITY.md) with exact page isolation, extension-owned storage and preview-region screenshot. The source path and userscript migration notes below are archived baseline behavior, **not** a release requirement to retain Violentmonkey or file-only updates. Preserve operation fences and recovery semantics during adapter conversion.
+
 # Userscript execution model — continuous Perchance development
 
-This is the authoritative boundary and recovery policy for local developer operations. It refines the generic failure-safety design in `DESIGN.md` without changing Gateway operation idempotency or permission enforcement.
+This records the historical userscript boundary and recovery policy for local developer operations; the current owner amendment overrides its packaging/storage assumptions. It refines the generic failure-safety design in `DESIGN.md` without changing Gateway operation idempotency or permission enforcement.
 
 ## Authorities
 

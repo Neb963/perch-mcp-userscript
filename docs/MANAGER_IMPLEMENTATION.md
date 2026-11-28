@@ -1,3 +1,5 @@
+> **Implementation baseline, not XPI acceptance.** The existing manager source at `apps/userscript` is intended to be reused within [one Firefox WebExtension](v0.3/FIREFOX-EXTENSION-AUTHORITY.md), not replaced with a new popup-only UI. Historical T0/T1 and synthetic browser screenshots below do not qualify the new extension's real Firefox storage, state, and screenshot tool. Its full Workspaces/Connectors/Activity/Recovery/Settings functions remain required.
+
 # Manager implementation evidence
 
 Implementation date: 2026-11-26. This document records T0/T1 evidence, not live Firefox or Cloudflare acceptance.
