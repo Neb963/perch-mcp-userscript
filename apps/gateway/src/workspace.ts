@@ -1163,7 +1163,11 @@ export class Workspace {
       return json({ ok: true });
     }
     if (path === "/api/v1/tab/heartbeat") {
-      let valid:{permissions:string[]};
+      let valid:{permissions:string[];storageScope?:{
+        workspaceId:string;connectorId:string|null;
+        assignmentGeneration:number;bindingGeneration:number;bindingRevision:number;
+        epoch:number;installationId:string;generatorId:string;draftId:string;
+      }};
       try {valid = await rpc<{ permissions: string[] }>(
         registry(this.env),
         "/internal/lease-check",
@@ -1204,6 +1208,9 @@ export class Workspace {
       return json({
         expiresAt: current.expiresAt,
         permissions: current.permissions,
+        // Only current exact Registry authority (not caller-supplied data).
+        ...(current.contractVersion===2 && valid.storageScope ?
+          {storageScope:valid.storageScope} : {}),
         ...(cancellation ? {cancelRequestedOperationId: controlled.operationId} : {}),
         ...(this.push.enabled?{workAvailable:this.journal.workAvailable()}:{}),
       });
