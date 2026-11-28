@@ -1,3 +1,4 @@
+- EX2 pre-version-compatibility correction exact-head [CI 46167024876](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46167024876) succeeded. Correct Firefox minimum to 144 because `browser.storage.local.getKeys` is unsupported below 144; redo offline verification at corrected head before merging. The inactive EX1 XPI remains nonreleasable.
 ## EX2 — shared-core platform injection and extension storage primitive (IN PROGRESS)
 
 - EX1 source `218837422d8768086d1487f76c3347eeaa8908be` passed [offline CI 46166722199](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46166722199): **743 PASS, 0 FAIL, 1 SKIP**, typecheck, native/legacy benchmark, hash/asset verification and nondeploying Worker dry-run. EX1 PR #27 merged into remediation as `0ab78a14d6fb62af9de760179dc6b70263a4989f`. Only inactive packaging verified.

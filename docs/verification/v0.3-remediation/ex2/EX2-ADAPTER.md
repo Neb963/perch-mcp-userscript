@@ -25,3 +25,11 @@ promotion from this source-only interface.
 Next: EX3 integration, verified explicit migration/fresh pairing, hard
 dual-writer fence and browser-specific negative-case fixtures. EX4 capture
 follows only after those boundaries exist.
+
+## Firefox compatibility correction
+
+MDN browser-compat-data records `storage.local.getKeys()` support starting
+with **Firefox 144**. The EX1 manifest initially declared Firefox 128,
+which would allow unsupported installations. Minimum is now Firefox 144;
+the operator's intended Firefox Developer Edition 157 exceeds this bound.
+Source: https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/storage/StorageArea/getKeys
