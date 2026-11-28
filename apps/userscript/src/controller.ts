@@ -148,6 +148,11 @@ export class BrowserController {
     readonly status: (state: ControllerStatus) => void = () => {},
     readonly lifecycle?: NativeLifecycle,
     readonly confirmNativeAction?: (message: string) => boolean,
+    private readonly storageLease?: {
+      bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;
+        leaseCredential:string;bindingRevision:number}):Promise<void>;
+      unbindLease():Promise<void>;
+    },
   ) {
     this.artifacts = new ArtifactStore(store);
   }
@@ -253,6 +258,24 @@ export class BrowserController {
           tabInstanceId:claim.tabInstanceId,
         },claim.leaseCredential); } catch { /* Expiration remains authoritative. */ }
         return;
+      }
+      // Never expose current-Binding IDB bytes before a distinct privileged
+      // background verifies this exact browser lease against the Registry.
+      // A rejected/unknown bind releases the newly obtained lease; no
+      // implicit local storage fallback or old-scope adoption.
+      if(scoped&&this.storageLease){
+        try{await this.storageLease.bindLease(claim);}
+        catch(error){
+          try{await this.transport.tab("/api/v1/tab/release",
+            this.ids(claim),claim.leaseCredential);}catch{/* Expiry remains authoritative. */}
+          throw error;
+        }
+        if(claimGeneration!==this.connectionGeneration){
+          await this.storageLease.unbindLease().catch(()=>{});
+          try{await this.transport.tab("/api/v1/tab/release",
+            this.ids(claim),claim.leaseCredential);}catch{}
+          return;
+        }
       }
       this.adapter.bind(identity);
       this.identity = identity;
@@ -386,6 +409,9 @@ export class BrowserController {
     this.clearScopedControl();
     const lease = this.lease;
     this.lease = undefined;
+    // Local scoped admission is removed before any asynchronous gateway
+    // release, so a partial network failure never preserves an active writer.
+    if(this.storageLease)await this.storageLease.unbindLease().catch(()=>{});
     // A transport abort never asserts cancellation of a dispatched effect.
     if (lease) {
       try {
