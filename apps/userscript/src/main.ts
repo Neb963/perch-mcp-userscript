@@ -7,6 +7,7 @@ import { reconnectCandidate } from "./autoconnect.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { GMStore } from "./storage.js";
 import { digest, type KeyValueStore } from "./native-types.js";
+import type { PreviewCapturePort } from "./development-preview.js";
 import { GatewayTransport, TransportError, gatewayOrigin } from "./transport.js";
 import { BrowserController } from "./controller.js";
 import { DocumentDraftStore } from "./resource-drafts.js";
@@ -49,6 +50,8 @@ export interface BrowserPlatform {
   };
   readonly copy: (text: string) => Promise<void>;
   readonly registerMenu: (label: string, open: () => void) => void;
+  /** Disabled in legacy userscript; Firefox injection must be separately authorized. */
+  readonly capture?: PreviewCapturePort;
 }
 async function start(platform?: BrowserPlatform): Promise<void> {
   if (
@@ -124,7 +127,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
     if(reconnectTimer)clearTimeout(reconnectTimer);
     reconnectTimer=undefined;
   };
-  const runtime = new RuntimeTools(page, store, document);
+  const runtime = new RuntimeTools(page, store, document, undefined, platform?.capture);
   const lifecycle = new NativeLifecycle(adapter,page,
     new LiveLifecycleReadback(adapter),store,{externalWritesVerified:true});
   const controller = new BrowserController(

@@ -1,10 +1,42 @@
 import type { BrowserToolV2 } from '../../../packages/contracts/src/development-v2.js';
+import type { BrowserEnvelopeV2 } from '../../../packages/contracts/src/operations-v2.js';
 import { ExecutionError } from './compute.js';
 import type { DevelopmentContext } from './development-v2.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
-import { BrowserError, bytesToBase64, digest, utf8 } from './native-types.js';
+import { BrowserError, bytesToBase64, digest, utf8, type NativeIdentity } from './native-types.js';
 import { createNativePreviewBridge, PreviewAdapter } from './preview.js';
 
+/** Inject only from a trusted Firefox extension isolated content entry.
+ * The existing userscript does not support capture; no privileged page RPC.
+ */
+export interface PreviewCapturePort {
+  capture(input: {
+    envelope: BrowserEnvelopeV2;
+    identity: NativeIdentity;
+    frame: HTMLIFrameElement;
+    document: Document;
+    sourceRevision: string;
+    previewRevision: string;
+    previewEpoch: number;
+    maxDimension: 1024 | 2048;
+    maxWidth?: number;
+    maxHeight?: number;
+    signal: AbortSignal;
+  }): Promise<{ content: [{type:'image'; mimeType:'image/png'; data:string}];
+    sha256:string; byteLength:number; width:number; height:number }>;
+}
+export function requireExactPreviewForCapture(current: {
+  sourceRevision:string; previewRevision?:string; pendingSrcChanges:boolean;
+  pageFreshnessUnknown:boolean;
+}, expectedPreviewRevision?:unknown): string {
+  if (current.pageFreshnessUnknown || !current.previewRevision ||
+      current.pendingSrcChanges || current.sourceRevision !== current.previewRevision)
+    throw new BrowserError('STALE_REVISION',
+      'PreviewRevision is not a verified match for the current native SourceRevision.');
+  if (expectedPreviewRevision!==undefined && expectedPreviewRevision!==current.previewRevision)
+    throw new BrowserError('STALE_REVISION','Requested PreviewRevision differs from the active preview.');
+  return current.previewRevision;
+}
 interface Diagnostic {
   sequence: number;
   channel: string;
@@ -21,7 +53,9 @@ export class DevelopmentPreview {
   private dropped = 0;
   private retainedBytes = 0;
   private readonly previousDiagnostics = new Map<string, string[]>();
-  constructor(page: unknown, document: Document, revision: () => Promise<string>) {
+  constructor(page: unknown, private readonly document: Document,
+    revision: () => Promise<string>,
+    private readonly capturePort?: PreviewCapturePort) {
     const frame = () => document.querySelector<HTMLIFrameElement>('#outputIframeEl');
     this.preview = new PreviewAdapter({frame,revision,
       bridge:createNativePreviewBridge(page,{host:document.defaultView!,frame,revision}),
@@ -69,8 +103,71 @@ export class DevelopmentPreview {
   async run(name: BrowserToolV2, args: Record<string,unknown>, context: DevelopmentContext, scope: FilesystemCallScope) {
     await context.assertCurrent();
     const initialEpoch = this.observeEpoch();
-    if (name==='capture_page_image')
-      throw new BrowserError('UNSUPPORTED_INTERFACE',CAPTURE_UNAVAILABLE);
+    if (name==='capture_page_image') {
+      if (!this.capturePort) throw new BrowserError('UNSUPPORTED_INTERFACE',CAPTURE_UNAVAILABLE);
+      if (!context.envelope.permissions.includes('CAPTURE_PREVIEW'))
+        throw new BrowserError('REVOKED','Preview screenshot Grant is unavailable.');
+      if (args.format !== undefined && args.format !== 'png')
+        throw new BrowserError('UNSUPPORTED_INTERFACE',
+          'Firefox preview capture currently supports verified PNG only.');
+      if (args.quality !== undefined)
+        throw new BrowserError('INVALID_INPUT',
+          'PNG capture has no quality parameter.');
+      const before = await this.preview.freshness();
+      const sourceRevision = (await context.vfs.adapter.snapshot()).revision;
+      if (sourceRevision !== before.sourceRevision)
+        throw new BrowserError('STALE_REVISION','Native source changed before screenshot admission.');
+      const previewRevision = requireExactPreviewForCapture(before,args.expectedPreviewRevision);
+      const previewEpoch = this.preview.currentEpoch();
+      if (previewEpoch !== initialEpoch)
+        throw new BrowserError('STALE_EPOCH','Preview iframe changed before screenshot admission.');
+      const frame = this.document.querySelector<HTMLIFrameElement>('#outputIframeEl');
+      if (!frame) throw new BrowserError('CAPTURE_DENIED','Current output iframe is missing.');
+      const identity = await context.vfs.adapter.identity();
+      const maxWidth = args.maxWidth as number | undefined;
+      const maxHeight = args.maxHeight as number | undefined;
+      const maxDimension: 1024 | 2048 =
+        Math.max(maxWidth??1024,maxHeight??1024)>1024 ? 2048 : 1024;
+      const proofDigest=await digest(JSON.stringify([
+        context.envelope.target,context.envelope.connectorId,
+        context.envelope.grantId,context.envelope.epoch,
+        context.envelope.bindingRevision,context.envelope.permissionRevision,
+        context.envelope.policyRevision,identity.generatorId,identity.draftId,
+        sourceRevision,previewRevision,previewEpoch,maxDimension,maxWidth,maxHeight,
+      ]));
+      await context.permit('capture',proofDigest);
+      await context.assertCurrent();
+      if (context.signal.aborted) throw new BrowserError('CANCELLED','Screenshot request was cancelled.');
+      const pixels=await this.capturePort.capture({
+        envelope:context.envelope,identity,frame,document:this.document,
+        sourceRevision,previewRevision,previewEpoch,
+        maxDimension,maxWidth,maxHeight,signal:context.signal,
+      });
+      // Retain no pixels if any external authorization, native identity,
+      // original frame or source/preview generation changed during capture.
+      await context.assertCurrent();
+      if (context.signal.aborted) throw new BrowserError('CANCELLED','Screenshot was cancelled.');
+      const after=await this.preview.freshness();
+      if (this.preview.currentEpoch()!==previewEpoch ||
+          this.document.querySelector('#outputIframeEl')!==frame ||
+          (await context.vfs.adapter.snapshot()).revision!==sourceRevision ||
+          (await context.vfs.adapter.identity()).generatorId!==identity.generatorId ||
+          (await context.vfs.adapter.identity()).draftId!==identity.draftId ||
+          requireExactPreviewForCapture(after)!==previewRevision)
+        throw new BrowserError('STALE_EPOCH',
+          'Preview or native generator changed during screenshot; pixels discarded.');
+      if (!pixels || pixels.content?.length!==1 ||
+          pixels.content[0]?.type!=='image' ||
+          pixels.content[0].mimeType!=='image/png' ||
+          typeof pixels.content[0].data!=='string' ||
+          typeof pixels.sha256!=='string' ||
+          !Number.isInteger(pixels.byteLength) || pixels.byteLength<1 ||
+          pixels.byteLength>1024*1024)
+        throw new BrowserError('INVALID_IMAGE','Extension screenshot result failed validation.');
+      return {content:pixels.content,sha256:pixels.sha256,
+        byteLength:pixels.byteLength,width:pixels.width,height:pixels.height,
+        sourceRevision,previewRevision,previewEpoch};
+    }
     if (name==='preview_diagnostics') {
       const cursor = args.cursor as {previewEpoch:number;lastSequence:number} | undefined;
       if ((args.previewEpoch !== undefined && args.previewEpoch !== initialEpoch) ||
