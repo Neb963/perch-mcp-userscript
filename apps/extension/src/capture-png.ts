@@ -1,4 +1,4 @@
-import { BrowserError, base64ToBytes, digest } from "../../userscript/src/native-types.js";
+import { BrowserError, base64ToBytes, bytesToBase64, digest } from "../../userscript/src/native-types.js";
 
 /** Only actual Firefox captureTab pixels are accepted. No DOM rendering,
  * arbitrary data URLs, image paths, editor screenshots or gallery storage.
@@ -22,13 +22,26 @@ function crc32(bytes: Uint8Array,start:number,end:number):number {
   return (crc^0xffffffff)>>>0;
 }
 export interface VerifiedPng {
-  mimeType: "image/png";
   width: number;
   height: number;
   length: number;
   sha256: string;
-  /** MCP's standard base64 image block; never include in diagnostics. */
-  data: string;
+  /** Exactly one standard MCP image block. Never include in diagnostics. */
+  content: [{ type: "image"; mimeType: "image/png"; data: string }];
+}
+/** A real browser decoder must validate PNG compressed pixels, not merely
+ * the PNG header and CRC. No default mock or decode bypass is permitted.
+ */
+export type PngPixelDecoder=(bytes:Uint8Array)=>Promise<{width:number;height:number}>;
+export async function decodePngInFirefox(bytes:Uint8Array):Promise<{width:number;height:number}>{
+  if(typeof createImageBitmap!=="function")
+    invalid("Firefox pixel decoder is not available.","UNSUPPORTED_INTERFACE");
+  let bitmap:ImageBitmap;
+  try {
+    bitmap=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:"image/png"}));
+  } catch { return invalid("Firefox could not decode PNG pixels."); }
+  try { return {width:bitmap.width,height:bitmap.height}; }
+  finally { bitmap.close(); }
 }
 export interface ExpectedPixelRectangle {
   width: number;
@@ -36,7 +49,8 @@ export interface ExpectedPixelRectangle {
   maxDimension?: 1024 | 2048;
 }
 export async function verifyCapturedPng(dataUrl: unknown,
-  expected: ExpectedPixelRectangle): Promise<VerifiedPng> {
+  expected: ExpectedPixelRectangle, decode:PngPixelDecoder): Promise<VerifiedPng> {
+  if(typeof decode!=="function")invalid("A trusted browser pixel decoder is required.","UNSUPPORTED_INTERFACE");
   if(typeof dataUrl!=="string" || !dataUrl.startsWith("data:image/png;base64,"))
     invalid("Firefox did not return a PNG pixel data URL.");
   const encoded=dataUrl.slice("data:image/png;base64,".length);
@@ -46,8 +60,9 @@ export async function verifyCapturedPng(dataUrl: unknown,
   let bytes:Uint8Array;
   try { bytes=base64ToBytes(encoded); }
   catch { return invalid("Malformed browser screenshot base64."); }
-  if(bytes.length<57 || bytes.length>MAX_BYTES || MAGIC.some((b,i)=>bytes[i]!==b))
-    invalid("PNG signature or byte length is invalid.");
+  if(bytes.length<57 || bytes.length>MAX_BYTES || MAGIC.some((b,i)=>bytes[i]!==b) ||
+      bytesToBase64(bytes)!==encoded)
+    invalid("PNG signature, byte length or canonical base64 is invalid.");
   let offset=8,first=true,sawData=false,sawEnd=false;
   let width=0,height=0;
   while(offset<bytes.length){
@@ -93,6 +108,11 @@ export async function verifyCapturedPng(dataUrl: unknown,
   // rounding by <=1 pixel is accepted; no silent scaling or wrong rectangle.
   if(Math.abs(width-expected.width)>1.01||Math.abs(height-expected.height)>1.01)
     invalid("PNG dimensions do not match the authorized CSS rectangle.");
-  return {mimeType:"image/png",width,height,length:bytes.length,
-    sha256:await digest(bytes),data:encoded};
+  let pixels:{width:number;height:number};
+  try { pixels=await decode(bytes); }
+  catch { return invalid("Firefox PNG pixel decoder rejected screenshot content."); }
+  if(!pixels || pixels.width!==width || pixels.height!==height)
+    invalid("Decoded pixels disagree with PNG dimensions.");
+  return {width,height,length:bytes.length,sha256:await digest(bytes),
+    content:[{type:"image",mimeType:"image/png",data:encoded}]};
 }

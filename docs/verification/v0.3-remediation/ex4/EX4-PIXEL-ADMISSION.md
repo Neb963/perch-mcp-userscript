@@ -16,7 +16,8 @@ or page secrets. Pre/post identical-rectangle and PreviewRevision checks
 remain mandatory at the actual capture boundary.
 
 `capture-png.ts` strictly validates a real `image/png` data URL, canonical
-base64, complete CRC-checked PNG chunks, dimensions, 1 MiB cap and 1024px
+base64, complete CRC-checked PNG chunks, **mandatory trusted Firefox pixel
+decode**, dimensions, 1 MiB cap and 1024px
 default/2048px requested size, and returns scoped SHA-256/length and one
 standard image block payload. Browser capture bytes cannot enter logs,
 source files, backup or diagnostic output.
