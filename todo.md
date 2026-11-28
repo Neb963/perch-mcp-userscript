@@ -1,3 +1,24 @@
+## EX5 runtime XPI integration checkpoint (candidate, offline verification pending)
+
+- Wire extension background + content to shared 19-tool core with no automatic
+  activation, explicit operator fresh-pairing checkbox gate and installation ID;
+  original userscript remains independent.
+- Use privileged extension-origin IndexedDB, fixed-method storage bridge,
+  sender document + activation checks, true Firefox rect capture, native
+  SourceRevision/PreviewRevision proof channel, and existing v2 192 KiB MCP
+  transfer.
+- Bundle static compute-worker.js; never rely on Blob-worker CSP permission.
+  Package manifest with FF153 minimum, <all_urls>, and reproducible source
+  hash. Add synthetic privileged runtime tests.
+- **P0 outstanding:** independent per-Connector/Workspace storage key scopes,
+  durable transaction/restart and physical 64 MiB tests, actual browser
+  compositor/privacy tests, lifecycle re-pair/dual-writer prevention, owner
+  OAuth+Cloudflare, native SQL budget 180/44 FAIL. No EXT PASS yet.
+- PR #32 source checkpoint must pass exact-head CI before considering merge;
+  PR #25 remains draft and main unmerged. [EX5 handoff](docs/verification/v0.3-remediation/ex5/EX5-OWNER-ACTIVATION.md).
+
+---
+
 - EX5 staged operator manager now renders explicit fresh-pairing/legacy-writer acknowledgements, activation/pause controls, revision-aware requests and fail-closed errors. `manager.js` is a separate bundled self-contained XPI asset with hash verification. Until background handler and runtime gating are installed, these controls **cannot activate the XPI**; no provider/live actions. [EX5 evidence](docs/verification/v0.3-remediation/ex5/EX5-OWNER-ACTIVATION.md).
 ## EX5 — operator-controlled Firefox activation and fresh pairing (STAGED, INACTIVE)
 

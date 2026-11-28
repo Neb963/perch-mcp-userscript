@@ -42,7 +42,7 @@ function managerSender(sender:ExtensionSender,runtime:OperatorRuntime):boolean {
   return sender.id===runtime.id&&sender.frameId===0 &&
     sender.url===runtime.getURL("manager.html") &&
     (sender.origin===undefined ||
-       sender.origin===new URL(runtime.getURL("manager.html")).origin);
+       sender.origin===runtime.getURL("").replace(/\/$/,""));
 }
 /** Install only in the privileged extension background event page. A
  * Perchance content script cannot invoke owner activation; the content
@@ -50,6 +50,7 @@ function managerSender(sender:ExtensionSender,runtime:OperatorRuntime):boolean {
  */
 export function installExtensionActivationHandler(
   runtime:OperatorRuntime,activation:ExtensionActivation,
+  onDeactivation:()=>Promise<boolean>,
 ):void {
   runtime.onMessage.addListener((message,sender)=>{
     if(!message||typeof message!=="object"||Array.isArray(message))
@@ -76,7 +77,10 @@ export function installExtensionActivationHandler(
           ?await activation.status()
           :await activation.transition(command.action,command.expectedRevision!,
             command.requestId,command.acknowledged);
-        return {ok:true,requestId,view};
+        const pauseConfirmed=command.action==="deactivate" ?
+          await onDeactivation().catch(()=>false) : undefined;
+        return {ok:true,requestId,view,
+          ...(pauseConfirmed===undefined?{}:{pauseConfirmed})};
       }catch(error){
         // Never expose a stored installation ID, local key/value, exception
         // stack or credential to an options-page response.

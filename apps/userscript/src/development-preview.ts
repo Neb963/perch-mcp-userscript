@@ -22,6 +22,7 @@ export interface PreviewCapturePort {
     maxWidth?: number;
     maxHeight?: number;
     signal: AbortSignal;
+    verifyCurrent: () => Promise<void>;
   }): Promise<{ content: [{type:'image'; mimeType:'image/png'; data:string}];
     sha256:string; byteLength:number; width:number; height:number }>;
 }
@@ -142,6 +143,21 @@ export class DevelopmentPreview {
         envelope:context.envelope,identity,frame,document:this.document,
         sourceRevision,previewRevision,previewEpoch,
         maxDimension,maxWidth,maxHeight,signal:context.signal,
+        verifyCurrent: async () => {
+          await context.assertCurrent();
+          if (context.signal.aborted)
+            throw new BrowserError('CANCELLED','Screenshot Grant revalidation was cancelled.');
+          const latest=await this.preview.freshness();
+          const native=await context.vfs.adapter.identity();
+          if (this.preview.currentEpoch()!==previewEpoch ||
+            this.document.querySelector('#outputIframeEl')!==frame ||
+            (await context.vfs.adapter.snapshot()).revision!==sourceRevision ||
+            native.generatorId!==identity.generatorId ||
+            native.draftId!==identity.draftId ||
+            requireExactPreviewForCapture(latest)!==previewRevision)
+            throw new BrowserError('STALE_REVISION',
+              'Native SourceRevision or PreviewRevision changed during screenshot.');
+        },
       });
       // Retain no pixels if any external authorization, native identity,
       // original frame or source/preview generation changed during capture.

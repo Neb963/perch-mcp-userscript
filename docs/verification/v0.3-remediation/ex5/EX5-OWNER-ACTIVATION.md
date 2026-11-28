@@ -40,3 +40,26 @@ unique idempotency key and exact current revision; an unknown response is
 rendered as `ACTIVATION_UNAVAILABLE`, never success. The controls have no
 runtime effect until the privileged background handler is installed and
 verified. No automatic tab reload or unsaved-source mutation is performed.
+
+## Privileged XPI integration checkpoint (offline, not owner-accepted)
+
+- Background event page installs fixed owner activation, namespace-scoped
+  storage RPC, document-bound preview service and exact-rectangle capture.
+- Only explicit opt-in exposes the shared controller. The operator page
+  carries the three required acknowledgements; no GM data is imported.
+- Every screenshot request is correlated to a live top-level browser document
+  and the active preview/source scope before and after Firefox capture. The
+  content side revalidates native revision, iframe, generator and draft.
+- Private compute uses a **packaged static QuickJS Worker** instead of a Blob
+  Worker; extension manifest pins Firefox >=153 and declares only the
+  dedicated worker file as web-accessible. No unsafe-eval is enabled.
+- Original userscript and Worker remain operational; installer defaults
+  inactive. Browser privacy proof, cross-Connector key-authorization hardening,
+  exact IDB crash/restart/physical quota and actual MCP-image OAuth integration
+  are still missing and **must not be marked PASS**.
+- Background pause acknowledgment is reported separately from durable
+  deactivation. An unanswered tab never silently counts as paused.
+
+**Release status: not eligible** until the operator completes all EX5–EX7
+offline and OWNER-01..04 live acceptance. GitHub offline CI alone cannot
+qualify screenshot pixel privacy, multi-writer cutover or physical storage.

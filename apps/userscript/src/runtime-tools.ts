@@ -37,8 +37,9 @@ export class RuntimeTools implements AdditionalTools {
     private doc: Document = document,
     workerSource = __COMPUTE_WORKER_SOURCE__,
     private readonly capturePort?: PreviewCapturePort,
+    createWorker?: (source:string) => Worker,
   ) {
-    this.compute = createComputeWorkerClient(workerSource);
+    this.compute = createComputeWorkerClient(workerSource,createWorker);
   }
   callDevelopment(context: DevelopmentContext): Promise<unknown> {
     return executeDevelopment({...context, additional: async (name,args,scope) => {

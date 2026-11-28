@@ -52,8 +52,20 @@ export interface BrowserPlatform {
   readonly registerMenu: (label: string, open: () => void) => void;
   /** Disabled in legacy userscript; Firefox injection must be separately authorized. */
   readonly capture?: PreviewCapturePort;
+  /** Extension-owned packaged worker, never a Blob/eval URL. */
+  readonly createComputeWorker?: (source:string) => Worker;
+}
+let extensionStopRequested=false;
+let extensionPause: (()=>Promise<void>)|undefined;
+/** Content-side pause is local first: no pending storage ack or network
+ * heartbeat may keep a deactivated extension writer running.
+ */
+export async function pausePerchMcpExtension():Promise<void>{
+  extensionStopRequested=true;
+  await extensionPause?.();
 }
 async function start(platform?: BrowserPlatform): Promise<void> {
+  if(platform && extensionStopRequested)return;
   if (
     window.top !== window.self ||
     location.origin !== "https://perchance.org" ||
@@ -127,7 +139,8 @@ async function start(platform?: BrowserPlatform): Promise<void> {
     if(reconnectTimer)clearTimeout(reconnectTimer);
     reconnectTimer=undefined;
   };
-  const runtime = new RuntimeTools(page, store, document, undefined, platform?.capture);
+  const runtime = new RuntimeTools(page, store, document,
+    platform ? "" : undefined, platform?.capture, platform?.createComputeWorker);
   const lifecycle = new NativeLifecycle(adapter,page,
     new LiveLifecycleReadback(adapter),store,{externalWritesVerified:true});
   const controller = new BrowserController(
@@ -153,6 +166,27 @@ async function start(platform?: BrowserPlatform): Promise<void> {
     lifecycle,
     (message) => window.confirm(message),
   );
+  if(platform){
+    extensionPause=async()=>{
+      if(closing)return;
+      closing=true;
+      manualConnectionEpoch++;
+      if(bootstrapTimer)clearTimeout(bootstrapTimer);
+      bootstrapTimer=undefined;
+      reconnectWorkspace=undefined;
+      clearReconnect();
+      reconnectAttempt=0;
+      // Pause locally before waiting for the server. This avoids any new
+      // native mutations after operator deactivation.
+      const stopped=controller.pause();
+      manager?.destroy();
+      await stopped;
+    };
+    if(extensionStopRequested){
+      await extensionPause();
+      return;
+    }
+  }
   const download = (name: string, data: string | Uint8Array, mime: string) => {
     const blob = new Blob(
       [typeof data === "string" ? data : (data.slice().buffer as ArrayBuffer)],
@@ -559,6 +593,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
 /** EX2 shared controller entrypoint. The EX1 XPI must remain inactive until
  * EX3 migration/dual-writer authority is implemented and verified. */
 export function startPerchMcpExtension(platform: BrowserPlatform): void {
+  extensionStopRequested=false;
   scheduleStart(platform);
 }
 function scheduleStart(platform?: BrowserPlatform): void {

@@ -19,11 +19,11 @@ const uuid="deadbeef-beef-4444-8888-111111111111";
 function setup(){
   let listener:((request:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
   const runtime:OperatorRuntime={
-    id:manager.id!,getURL:()=>manager.url!,
+    id:manager.id!,getURL:path=>"moz-extension://unique/"+path,
     onMessage:{addListener:handler=>{listener=handler;}},
   };
   const activation=new ExtensionActivation(new MemoryStore());
-  installExtensionActivationHandler(runtime,activation);
+  installExtensionActivationHandler(runtime,activation,async()=>true);
   return {activation,
     send:async(raw:unknown,sender:ExtensionSender=manager)=>{
       if(!listener)throw new Error("listener absent");

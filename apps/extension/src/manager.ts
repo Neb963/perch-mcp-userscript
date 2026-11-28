@@ -6,7 +6,8 @@ declare const browser: {
 };
 type View={revision:number;enabled:boolean;hasInstallationId:boolean;
   mode:"UNINITIALIZED"|"INACTIVE"|"ACTIVE"};
-type Reply={ok:boolean;requestId:string;view?:View;code?:string};
+type Reply={ok:boolean;requestId:string;view?:View;code?:string;
+  pauseConfirmed?:boolean};
 function element<T extends HTMLElement>(id:string):T{
   const target=document.getElementById(id);
   if(!target)throw new Error("Missing manager element: "+id);
@@ -62,6 +63,8 @@ async function command(action:"status"|"activate"|"deactivate"):Promise<void>{
         result.code:"ACTIVATION_UNAVAILABLE",
         "The extension runtime rejected or failed to verify activation.");
     current=result.view;
+    if(action==="deactivate" && result.pauseConfirmed===false)
+      errorText.textContent="Browser storage is paused. One or more editor tabs did not acknowledge local Stop; inspect Holds before resuming.";
     if(action!=="status")for(const check of choices)check.checked=false;
   }catch(error){
     // No provider calls or retries on uncertain manager state.
