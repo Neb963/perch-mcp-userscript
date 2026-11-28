@@ -1,6 +1,6 @@
 # Firefox extension migration — incremental implementation, verification and rollback
 
-**Authority:** [accepted EXT-2026-11-28 amendment](FIREFOX-EXTENSION-AUTHORITY.md); [revision-3 remediation](REMEDIATION-AUTHORITY.md); [capture evidence](CAPTURE.md); [single requirement register](../verification/v0.3-remediation/REQUIREMENT-TRACEABILITY.md). **Status: EX1 inactive packaging shell implemented on a feature branch, pending exact-head CI; EX2–EX7 not implemented.** This plan is for a single XPI replacing the userscript. The independent v0.2.0 extension preview-capture probe succeeded in real Firefox, but did not execute the MCP pipeline.
+**Authority:** [accepted EXT-2026-11-28 amendment](FIREFOX-EXTENSION-AUTHORITY.md); [revision-3 remediation](REMEDIATION-AUTHORITY.md); [capture evidence](CAPTURE.md); [single requirement register](../verification/v0.3-remediation/REQUIREMENT-TRACEABILITY.md). **Status: EX1 inactive packaging shell verified offline (CI 46166722199); EX2 shared-platform adapter staged without activation; EX3–EX7 not implemented.** This plan is for a single XPI replacing the userscript. The independent v0.2.0 extension preview-capture probe succeeded in real Firefox, but did not execute the MCP pipeline.
 
 ## Canonical state and non-goals
 
