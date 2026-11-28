@@ -139,7 +139,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // Read the authoritative extension-owned identity, never an identity
         // claimed inside a page-origin or content message. Missing/corrupt
         // identity must not expose historical foreign-installation data.
-        const needsInstallationFence=req.op==="list" ||
+        const verified=await currentScope(sender);
+        const needsInstallationFence=!!verified||req.op==="list" ||
           req.key?.startsWith(BINDING_DATA_PREFIX) ||
           req.key?.startsWith(BACKUP_SIGNING_PREFIX);
         const rawInstallation=needsInstallationFence
@@ -149,10 +150,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           throw new BrowserError("STORAGE_CORRUPT",
             "Extension-owned installation identity is invalid.");
         const installationId=rawInstallation as string|undefined;
-        // This capability is refreshed by the privileged background from
-        // the authenticated gateway lease/Registry. A content message has
-        // no way to provide its own Connector/Workspace/Binding/Epoch.
-        const verified=await currentScope(sender);
+        // The capability above is refreshed from authenticated Registry
+        // authority; caller-provided key strings never establish scope.
         if(verified && verified.installationId!==installationId)
           throw new BrowserError("SCOPE_DENIED","Extension installation identity changed.");
         if (req.op==="list") {
