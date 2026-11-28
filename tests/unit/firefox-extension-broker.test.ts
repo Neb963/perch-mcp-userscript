@@ -85,8 +85,11 @@ test("storage broker enforces independent app-level grant on trusted extension s
     id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
     sendMessage:async message=>handler?.(message,sender),
   };
-  installExtensionStateBroker(runtime,new MemoryStore(),async(_sender,request)=>
-    request.op==="get" && request.key==="perch:autoconnect-stop:workspace",async()=>currentScope);
+  const store=new MemoryStore();
+  await store.set("perch:installation-id",currentScope.installationId);
+  installExtensionStateBroker(runtime,store,async(_sender,request)=>
+    request.op==="get" && request.key==="perch:autoconnect-stop:workspace",
+    async()=>currentScope);
   await assert.rejects(()=>new BackgroundStateClient(runtime).set("perch:autoconnect-stop:workspace","not permitted"),
     (error:unknown)=>!!error && typeof error==="object" && "code" in error &&
       error.code==="SCOPE_DENIED");

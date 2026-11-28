@@ -886,13 +886,18 @@ export class Registry {
         throw new ApiError("REVOKED", "Lease binding or policy changed.", 403);
       if (w.contractVersion === 2) {
         this.requireDevelopmentContract(c);
+        // A clean, unassigned Workspace still needs browser lease validation
+        // for the owner's manager rebind. It has no Connector storage grant.
+        // Only a current, active assigned v2 Connector may receive the
+        // privileged storageScope projection below.
         const assignment=requireAssignment(w);
-        const connector=assignment.connectorId ?
-          this.getAgent(assignment.connectorId) : undefined;
-        if(!connector||connector.contractVersion!==2||connector.suspended||
-           assignment.transition)
-          throw new ApiError("REVOKED",
-            "Active Connector/Assignment authority is unavailable.",403);
+        if(assignment.connectorId){
+          const connector=this.getAgent(assignment.connectorId);
+          if(connector.contractVersion!==2||connector.suspended||
+             assignment.transition)
+            throw new ApiError("REVOKED",
+              "Active Connector/Assignment authority is unavailable.",403);
+        }
         if (b.adapterVersion !== '2') throw new ApiError('UPGRADE_REQUIRED', 'Adapter protocol version 2 required.', 409);
         if (b.dirty === null || typeof b.dirty === 'boolean') {
           const now = Date.now();
@@ -906,7 +911,7 @@ export class Registry {
       return json({ permissions: w.permissions,
         // Authoritative browser-lease storage scope. This is derived from the
         // Registry's current Binding/Assignment, not from a content message.
-        ...(w.contractVersion === 2 ? { storageScope: {
+        ...(w.contractVersion === 2 && w.connectorId ? { storageScope: {
           workspaceId: w.id, connectorId: w.connectorId,
           assignmentGeneration: w.assignmentGeneration,
           bindingGeneration: w.bindingGeneration,

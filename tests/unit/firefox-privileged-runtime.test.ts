@@ -85,14 +85,14 @@ function harness(){
 test("privileged broker denies before owner activation, reserved key writes and wrong navigation",async()=>{
   const h=harness();
   const request={type:"PERCH_EXTENSION_STORE_V1",requestId:id,
-    op:"set",key:"perch:workspace-data",value:"safe"};
+    op:"set",key:"perch:fetch-approved-hosts",value:"safe"};
   assert.equal((await h.send(request)).code,"SCOPE_DENIED");
   assert.equal(await verifyActiveEditorDocument(h.api,editor,h.activation),false);
   await h.activation.transition("activate",0,id,ack);
   assert.equal(await verifyActiveEditorDocument(h.api,editor,h.activation),true);
   assert.equal((await h.send(request)).ok,true);
   assert.equal((await h.send({type:request.type,requestId:crypto.randomUUID(),
-    op:"get",key:"perch:workspace-data"})).value,"safe");
+    op:"get",key:"perch:fetch-approved-hosts"})).value,"safe");
   assert.equal((await h.send({...request,key:"perch:extension:activation"})).code,
     "SCOPE_DENIED");
   assert.equal((await h.send({...request,key:"perch:installation-id"})).code,
@@ -103,7 +103,7 @@ test("privileged broker denies before owner activation, reserved key writes and 
     requestId:crypto.randomUUID(),op:"get",key:"perch:installation-id"})).value,
     "string");
   assert.deepEqual((await h.send({type:request.type,requestId:crypto.randomUUID(),
-    op:"list"})).keys,["perch:workspace-data"]);
+    op:"list"})).keys,["perch:fetch-approved-hosts"]);
   h.setUrl("https://perchance.org/other");
   assert.equal(await verifyActiveEditorDocument(h.api,editor,h.activation),false);
   assert.equal((await h.send(request)).code,"SCOPE_DENIED");
