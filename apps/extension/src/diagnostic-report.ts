@@ -12,9 +12,20 @@ const record = (value: unknown): RecordLike =>
 const safeCount = (value: unknown): number | null =>
   typeof value === "number" && Number.isSafeInteger(value) &&
     value >= 0 && value <= 1_000_000 ? value : null;
+/** Fixed diagnostic vocabulary prevents an attacker-controlled all-caps value
+ * from being mistaken for a harmless error code and exported as a secret.
+ */
+const knownCodes = new Set([
+  "ACTIVATION_DENIED","ACTIVATION_UNAVAILABLE","ACTIVATION_EFFECT_UNKNOWN",
+  "ACTIVATION_IDENTITY_MISMATCH","STORAGE_CORRUPT","STORAGE_UNAVAILABLE",
+  "STORAGE_UNSUPPORTED","STORAGE_EFFECT_UNKNOWN","QUOTA_EXCEEDED",
+  "NATIVE_CONFLICT","INVALID_INPUT","INVALID_RESPONSE","SCOPE_DENIED",
+  "SCOPE_UNAVAILABLE","SCOPE_UNBOUND","REVOKED","STALE_EPOCH",
+  "PAIRING_DENIED","PAIRING_UNAVAILABLE","PAIRING_APPROVAL_REQUIRED",
+  "AUTH_REQUIRED","CLIPBOARD_UNAVAILABLE",
+]);
 const safeCode = (value: unknown): string =>
-  typeof value === "string" && /^[A-Z][A-Z0-9_]{0,47}$/.test(value)
-    ? value : "UNKNOWN";
+  typeof value === "string" && knownCodes.has(value) ? value : "UNKNOWN";
 const stageNames = new Set(["activation", "pairing", "recovery", "clipboard"]);
 const modeNames = new Set(["UNINITIALIZED", "INACTIVE", "ACTIVE"]);
 const safeVersion = (value: unknown): string =>
