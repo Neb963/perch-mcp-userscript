@@ -54,6 +54,11 @@ export interface BrowserPlatform {
   readonly capture?: PreviewCapturePort;
   /** Extension-owned packaged worker, never a Blob/eval URL. */
   readonly createComputeWorker?: (source:string) => Worker;
+  readonly storageLease?: {
+    bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;
+      leaseCredential:string;bindingRevision:number}):Promise<void>;
+    unbindLease():Promise<void>;
+  };
 }
 let extensionStopRequested=false;
 let extensionPause: (()=>Promise<void>)|undefined;
@@ -165,6 +170,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
     },
     lifecycle,
     (message) => window.confirm(message),
+    platform?.storageLease,
   );
   if(platform){
     extensionPause=async()=>{

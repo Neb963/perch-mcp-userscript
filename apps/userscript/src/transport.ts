@@ -162,6 +162,20 @@ export class GatewayTransport {
     }
     return id;
   }
+  /** XPI cutover preflight: old Workers do not know the new writer kind.
+   * Do not send an XPI claim until this exact endpoint advertises support.
+   */
+  async requireXpiWriterFence():Promise<void>{
+    const origin=this.pairing?.origin;
+    if(!origin)throw new TransportError("AUTH_REQUIRED","Gateway pairing is unavailable.");
+    const raw=await this.send(gatewayOrigin(origin),"GET","/live");
+    if(!raw||typeof raw!=="object"||Array.isArray(raw)||
+       (raw as Record<string,unknown>).ok!==true||
+       (raw as Record<string,unknown>).xpiWriterExclusionVersion!==1||
+       (raw as Record<string,unknown>).xpiStorageScopeVersion!==1)
+      throw new TransportError("INCOMPATIBLE_VERSION",
+        "Gateway lacks safe XPI writer fencing; no lease claim was attempted.");
+  }
   async health(origin = this.pairing?.origin): Promise<unknown> {
     if (!origin)
       throw new TransportError("AUTH_REQUIRED", "Pair a gateway first.");

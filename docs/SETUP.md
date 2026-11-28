@@ -1,4 +1,4 @@
-> **Current owner decision:** one Firefox WebExtension XPI is the target client. [Extension authority](v0.3/FIREFOX-EXTENSION-AUTHORITY.md) and [migration/acceptance](v0.3/FIREFOX-EXTENSION-VERIFICATION.md) override older userscript installation steps. The current repository does NOT produce a complete Perch MCP XPI; the standalone screenshot probe is not the client. Instructions under the historical v0.1–v0.2 section are not current product requirements.
+> **Current owner decision:** one Firefox WebExtension XPI is the target client. [Extension authority](v0.3/FIREFOX-EXTENSION-AUTHORITY.md) and [migration/acceptance](v0.3/FIREFOX-EXTENSION-VERIFICATION.md) override older userscript installation steps. The current repository builds a self-contained XPI and matching Worker verified offline; live client OAuth/native Save/preview image and existing gateway transition remain owner-tested, not yet proven. For current installation use [XPI-FIRST-RUN](v0.3/XPI-FIRST-RUN.md). Instructions under the historical v0.1–v0.2 section are not current product requirements.
 
 # Setup and operator experience
 

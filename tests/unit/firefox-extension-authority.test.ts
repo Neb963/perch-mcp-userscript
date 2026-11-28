@@ -27,7 +27,8 @@ test('EXT authority supersedes old Firefox/userscript release platform', () => {
   assert.match(authority, /FIREFOX-EXTENSION-VERIFICATION\.md/);
   const readme = doc('README.md');
   assert.match(readme, /one self-contained Firefox WebExtension XPI/i);
-  assert.match(readme, /NOT IMPLEMENTED/);
+  assert.match(readme, /implemented and offline CI-tested/);
+  assert.match(readme, /XPI-FIRST-RUN\.md/);
   assert.doesNotMatch(readme, /One Firefox userscript, one Cloudflare Worker/);
   assert.match(doc('AGENTS.md'), /FIREFOX-EXTENSION-AUTHORITY\.md/);
   assert.match(doc('CLIENT_SPEC.md'), /one Firefox WebExtension XPI/);
@@ -58,7 +59,8 @@ test('probe is explicitly feasibility evidence, never product acceptance', () =>
   assert.match(capture, /f0e3d00337eb65b314f7086128f873bea4c5765683acd5d88037da61ffff62e8/);
   assert.match(capture, /Not yet proven/);
   assert.match(acceptance, /OWNER-03/);
-  assert.match(plan, /No production extension\/XPI build/);
+  assert.match(plan, /The one-file Firefox XPI exists/);
+  assert.match(plan, /real MCP image rendering and capture privacy are still unverified/);
   assert.match(plan, /No new MCP tools are introduced|all 19 tools/);
   assert.match(doc('docs/v0.3/PERCH-MCP-V0.3-AUTONOMOUS-COMPLETION-PROMPT.md'), /Do not redo the screenshot platform feasibility investigation/);
 });

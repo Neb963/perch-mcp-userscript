@@ -592,7 +592,8 @@ async function route(
     path = u.pathname;
   // Liveness must remain available when the Registry Durable Object is failing.
   if (path === "/live")
-    return json({ ok: true, version: VERSION, role: "worker-liveness" });
+    return json({ ok: true, version: VERSION, role: "worker-liveness",
+      xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1 });
   if (path === "/health") {
     const probe = await probeRegistryHealth(() => registry(env).fetch(
       new Request("https://internal/internal/health") as never,

@@ -8,6 +8,9 @@ import { FirefoxCaptureService, type CaptureRequest, type CaptureServiceResult,
 import { CAPTURE_PROOF_MESSAGE } from "./capture-client.js";
 import { decodePngInFirefox } from "./capture-png.js";
 import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE } from "./protocol.js";
+import { FirefoxStorageLeaseAuthority, SCOPE_CHANNEL,
+  PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
+import { installExtensionRecoveryReader } from "./recovery-handler.js";
 
 export interface PrivilegedBrowser {
   runtime: ExtensionRuntime & OperatorRuntime;
@@ -30,7 +33,7 @@ function sameCurrentNavigation(sender:ExtensionSender,
   try {
     const old=new URL(sender.url),now=new URL(tab.url);
     return old.origin===now.origin && old.pathname===now.pathname &&
-      old.search===now.search;
+      old.search===now.search && old.hash===now.hash;
   }catch{return false;}
 }
 /** Active extension page must prove it is still the same browser document
@@ -66,7 +69,10 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   store:KeyValueStore,
   decoder:typeof decodePngInFirefox=decodePngInFirefox):ExtensionActivation{
   const activation=new ExtensionActivation(store);
+  const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store);
+  installExtensionRecoveryReader(api.runtime,store);
   installExtensionActivationHandler(api.runtime,activation,async()=>{
+    leaseAuthority.clearAll();
     let pages:Array<{id?:number;url?:string}>;
     try { pages=await api.tabs.query({url:["https://perchance.org/*"]}); }
     catch{return false;}
@@ -91,7 +97,70 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
          request.key?.startsWith("perch:extension:") ||
          (request.key===INSTALLATION_KEY && request.op!=="get"))return false;
       return verifyActiveEditorDocument(api,sender,activation);
-    });
+    },sender=>leaseAuthority.current(sender));
+  // Fixed, internal-only session binding. Browser-supplied tab/document
+  // identity is checked independently; the gateway derives the scope.
+  api.runtime.onMessage.addListener((raw,sender)=>{
+    if(!raw||typeof raw!=="object"||Array.isArray(raw)||
+      (raw as {type?:unknown}).type!==SCOPE_CHANNEL)return undefined;
+    return (async()=>{
+      const row=raw as Record<string,unknown>;
+      const requestId=typeof row.requestId==="string"?row.requestId:"";
+      try{
+        if(!/^[a-f0-9-]{36}$/.test(requestId) ||
+           !["bind","unbind"].includes(String(row.action))||
+           Object.keys(row).some(key=>
+             !["type","requestId","action","lease"].includes(key))||
+           !await verifyActiveEditorDocument(api,sender,activation))
+          return {ok:false,requestId,code:"SENDER_DENIED"};
+        if(row.action==="unbind"){
+          if("lease" in row)return {ok:false,requestId,code:"INVALID_INPUT"};
+          leaseAuthority.unbind(sender);
+          return {ok:true,requestId};
+        }
+        const scope=await leaseAuthority.bind(sender,row.lease);
+        const epochPrefix=["perch","binding-v2",scope.installationId,
+          scope.workspaceId,scope.assignmentGeneration,scope.bindingGeneration,
+          scope.nativeIdentityDigest,"epoch",scope.epoch].join(":");
+        return {ok:true,requestId,epochPrefix,epoch:scope.epoch};
+      }catch(error){
+        return {ok:false,requestId,
+          code:error instanceof BrowserError?error.code:"SCOPE_UNAVAILABLE"};
+      }
+    })();
+  });
+  // A distinct manager-only approval pins the paired gateway identity in
+  // privileged storage. A content script cannot re-pin a hostile origin.
+  api.runtime.onMessage.addListener((raw,sender)=>{
+    if(!raw||typeof raw!=="object"||Array.isArray(raw)||
+      (raw as {type?:unknown}).type!==PAIRING_APPROVAL_CHANNEL)return undefined;
+    return (async()=>{
+      const row=raw as Record<string,unknown>;
+      const requestId=typeof row.requestId==="string"?row.requestId:"";
+      try{
+        if(!/^[a-f0-9-]{36}$/.test(requestId)||
+           !["status","approve"].includes(String(row.action))||
+           Object.keys(row).some(k=>!["type","requestId","action",
+             "expectedOrigin","expectedInstanceId"].includes(k))||
+           sender.id!==api.runtime.id||sender.frameId!==0||
+           sender.url!==api.runtime.getURL("manager.html"))
+          return {ok:false,requestId,code:"SENDER_DENIED"};
+        await activation.assertActive();
+        if(row.action==="status"){
+          if("expectedOrigin" in row||"expectedInstanceId" in row)
+            return {ok:false,requestId,code:"INVALID_INPUT"};
+          return {ok:true,requestId,view:await leaseAuthority.pairingSummary()};
+        }
+        if(typeof row.expectedOrigin!=="string"||
+           typeof row.expectedInstanceId!=="string")
+          return {ok:false,requestId,code:"INVALID_INPUT"};
+        const value=await leaseAuthority.approveCurrentPairing(
+          row.expectedOrigin,row.expectedInstanceId);
+        return {ok:true,requestId,origin:value.origin};
+      }catch(error){return {ok:false,requestId,
+        code:error instanceof BrowserError?error.code:"PAIRING_APPROVAL_REQUIRED"};}
+    })();
+  });
   const service=new FirefoxCaptureService(api.runtime.id,{
     captureTab:(tabId,options)=>api.tabs.captureTab(tabId,options),
   },{
