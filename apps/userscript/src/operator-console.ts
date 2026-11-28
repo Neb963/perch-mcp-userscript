@@ -65,6 +65,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   let current:Snapshot|undefined,selected:Tab=client.configuration().paired?"Home":"Settings";
   let status:ManagerStatus={connection:client.configuration().paired?"offline":"unpaired"};
   let legacyManager:ManagerHandle|undefined;
+  let pendingConfirm:{cancel:()=>void}|undefined;
   const tabs:Tab[]=["Home","Workspaces","Agents","Activity","Recovery","Settings"];
   const tabButtons=new Map<Tab,HTMLButtonElement>();
   function feedback(message:string,failed=false):void {
@@ -102,6 +103,30 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   function actions(parent:HTMLElement,...items:HTMLElement[]):void{
     const row=node("div",undefined,"actions");row.append(...items);parent.append(row);
   }
+  /** Confirmation stays inside the extension-owned dialog. Browser window
+   * confirm() is unreliable after network awaits and may be suppressed.
+   * Any view transition or document hide cancels pending authorization.
+   */
+  function confirmOperator(message:string):Promise<boolean>{
+    pendingConfirm?.cancel();
+    if(!opened||destroyed)return Promise.resolve(false);
+    return new Promise<boolean>(resolve=>{
+      const panel=node("section",undefined,"confirm");
+      panel.setAttribute("role","group");panel.setAttribute("aria-label","Confirm operation");
+      panel.append(node("strong","Confirm change"));
+      text(panel,message,"small");
+      let settled=false;
+      function finish(yes:boolean){
+        if(settled)return;settled=true;
+        panel.remove();pendingConfirm=undefined;resolve(yes);
+      }
+      const cancel=button("Cancel",()=>finish(false));
+      const allow=button("Confirm change",()=>finish(true),"danger");
+      actions(panel,cancel,allow);
+      main.prepend(panel);pendingConfirm={cancel:()=>finish(false)};
+      allow.focus();
+    });
+  }
   function item(parent:HTMLElement,title:string,details:string):HTMLElement{
     const box=node("section",undefined,"item");
     box.append(node("div",title,"item-name"));if(details)text(box,details,"meta");
@@ -133,7 +158,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   async function refresh():Promise<void> {
     if(destroyed||!opened)return;
-    abort?.abort();const serial=++requestSerial;
+    pendingConfirm?.cancel();abort?.abort();const serial=++requestSerial;
     const signal=(abort=new AbortController()).signal,scope=client.configuration();
     refreshButton.disabled=true;
     feedback("Checking current state…");
@@ -234,8 +259,12 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(replace&&!exactEditor(w,initial)) {
       // The operator may replace the Binding only after a visible confirmation.
       // No implicit Save or old-draft write is performed.
-      if(!doc.defaultView?.confirm("Replace the old editor link? Old drafts stay unchanged; existing Grants may be revoked."))
+      if(!await confirmOperator("Replace the old editor link? Old drafts stay unchanged; existing Grants may be revoked."))
         return false;
+      const confirmed=await client.currentIdentity();
+      if(confirmed.generatorId!==initial.generatorId||confirmed.draftId!==initial.draftId||
+         confirmed.browserInstallationId!==initial.browserInstallationId)
+        throw new Error("The editor changed while confirming. Refresh before binding.");
     }
     const proof=asRow(await client.bindingProof(w,binding));
     if(!/^[a-f0-9]{64}$/.test(str(proof.proof)))
@@ -297,7 +326,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     parent.append(form);
   }
   function navigate(target:Tab):void{
-    selected=target;render();
+    pendingConfirm?.cancel();selected=target;render();
     if(target==="Agents"||target==="Activity")void refresh();
   }
   function renderHome(s:Snapshot):void{
@@ -385,16 +414,16 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           {expectedRevision:w.revision,paused:!w.paused});
       }));
       if(hasBinding)actions(details,actionButton("Detach editor",async()=>{
-        if(!doc.defaultView?.confirm("Detach the editor? Existing drafts stay unchanged and Grants may be revoked."))
+        if(!await confirmOperator("Detach the editor? Existing drafts stay unchanged and Grants may be revoked."))
           return false;
         await pendingTransition(w,"detach",{acknowledgeDirty:true});
       },"danger"));
       if(w.connectorId)actions(details,actionButton("Unassign Connector",async()=>{
-        if(!doc.defaultView?.confirm("Revoke this Workspace assignment?"))return false;
+        if(!await confirmOperator("Revoke this Workspace assignment?"))return false;
         await pendingTransition(w,"unassign",{acknowledgeDirty:true});
       }));
       if(!hasBinding&&!w.connectorId&&!w.transition)actions(details,actionButton("Delete Workspace",async()=>{
-        if(!doc.defaultView?.confirm("Delete the empty Workspace "+str(w.label)+"?"))return false;
+        if(!await confirmOperator("Delete the empty Workspace "+str(w.label)+"?"))return false;
         await client.request("POST",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))+"/delete",
           {expectedRevision:w.revision,confirm:"DELETE_WORKSPACE"});
       },"danger"));
@@ -452,7 +481,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           {expectedRevision:c.revision,label:rename.input.value.trim()});
       }));details.append(row);
       if(!assignments.length)actions(details,actionButton("Delete Connector",async()=>{
-        if(!doc.defaultView?.confirm("Delete Connector "+str(c.label)+" and revoke its Grants?"))return false;
+        if(!await confirmOperator("Delete Connector "+str(c.label)+" and revoke its Grants?"))return false;
         await client.request("POST",ADMIN+"/connectors/"+encodeURIComponent(str(c.id))+"/delete",
           {expectedRevision:c.revision,confirm:"DELETE_CONNECTOR"});
       },"danger"));
@@ -560,7 +589,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     }
   }
   function close():void {
-    if(!opened)return;opened=false;++requestSerial;abort?.abort();
+    if(!opened)return;pendingConfirm?.cancel();opened=false;++requestSerial;abort?.abort();
     try{dialog.close();}catch{dialog.removeAttribute("open");}
     launcher.focus();
   }
@@ -587,9 +616,12 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   launcher.addEventListener("click",()=>{void open();});
   refreshButton.addEventListener("click",()=>{void refresh();});
   dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
+  const hidden=()=>{if(doc.visibilityState==="hidden")pendingConfirm?.cancel();};
+  doc.addEventListener("visibilitychange",hidden);
   dialog.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();close();}});
   return {open,close,refresh,
     setStatus(value:ManagerStatus){status={...value};if(opened)subtitle.textContent=statusMessage();},
-    destroy(){destroyed=true;close();abort?.abort();legacyManager?.destroy();host.remove();}
+    destroy(){destroyed=true;close();abort?.abort();doc.removeEventListener("visibilitychange",hidden);
+      legacyManager?.destroy();host.remove();}
   };
 }
