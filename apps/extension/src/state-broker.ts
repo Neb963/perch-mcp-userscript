@@ -1,7 +1,8 @@
 import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
 import { classifyScopedKey, filterScopedKeys, type VerifiedStorageScope } from "./storage-scope.js";
-import { SCOPE_CHANNEL, type ClaimedLease } from "./storage-lease-authority.js";
+import { SCOPE_CHANNEL } from "./protocol.js";
+import type { ClaimedLease } from "./storage-lease-authority.js";
 
 /** Narrow extension-internal storage message contract. No arbitrary browser
  * or page API dispatch, no code execution, no screenshot and no external RPC.

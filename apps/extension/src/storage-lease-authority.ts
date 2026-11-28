@@ -2,8 +2,8 @@ import { BrowserError, digest, type KeyValueStore } from "../../userscript/src/n
 import { type ExtensionSender, authorizeStorageSender } from "./state-broker.js";
 import type { VerifiedStorageScope } from "./storage-scope.js";
 
-export const SCOPE_CHANNEL="PERCH_EXTENSION_SCOPE_V1" as const;
-export const PAIRING_APPROVAL_CHANNEL="PERCH_EXTENSION_PAIRING_APPROVAL_V1" as const;
+import { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
+export { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
 export const APPROVED_PAIRING_KEY="perch:extension:approved-pairing-v1";
 const uuid=/^[a-f0-9-]{36}$/;
 const opaque=/^[A-Za-z0-9_-]{1,128}$/;
