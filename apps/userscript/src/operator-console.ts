@@ -1,5 +1,5 @@
 import type {ManagerClient, ManagerHandle, ManagerIdentity, ManagerOptions, ManagerStatus, WorkspaceTransitionReceipt} from "./manager.js";
-import {buildDiagnosticReport, mountLegacyManager} from "./manager.js";
+import {buildDiagnosticReport} from "./manager.js";
 import {operatorConsoleStyles} from "./operator-console.css.js";
 
 type Row=Record<string,unknown>;
@@ -65,7 +65,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   let lastRefreshSucceeded=false;
   let current:Snapshot|undefined,selected:Tab=client.configuration().paired?"Home":"Settings";
   let status:ManagerStatus={connection:client.configuration().paired?"offline":"unpaired"};
-  let legacyManager:ManagerHandle|undefined;
+  const recoveryDetails=new Map<string,{remote:Row;local?:Row;localError?:string}>();
   let pendingConfirm:{cancel:()=>void}|undefined;
   const tabs:Tab[]=["Home","Workspaces","Agents","Activity","Recovery","Settings"];
   const tabButtons=new Map<Tab,HTMLButtonElement>();
@@ -509,17 +509,113 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     }
   }
   function renderRecovery():void{
-    headline("Recovery","Use this only when an operation is uncertain or a connection is held.");
-    const box=section(main,"Preserve pending work","card emphasis");
-    text(box,"Do not retry an unknown Save or binding change. The recovery tools inspect the original operation.");
-    actions(box,button("Open recovery tools",()=>{
-      if(!legacyManager)legacyManager=mountLegacyManager({...options,advancedOnly:true});
-      close();void legacyManager.open("Recovery");
-    },"primary"));
+    headline("Recovery","Inspect and resolve the original operation without repeating its effect.");
     const pending=current?.pending??[];
     if(pending.length){
-      const sectionPending=section(main,"Unresolved Workspace changes","card warning");
-      for(const p of pending)text(sectionPending,p.action+" · "+p.workspaceId+" · "+p.key,"small");
+      const box=section(main,"Unresolved Workspace transitions","card warning");
+      text(box,"Only a verified original receipt can retire a pending transition. Missing receipts must remain held.","small muted");
+      for(const p of pending){
+        const itemBox=item(box,p.action+" · "+p.workspaceId,"Original request: "+p.key);
+        if(client.transitionReceipts)actions(itemBox,actionButton("Verify original receipt",async()=>{
+          const receipt=asRow(await client.request("GET",ADMIN+"/receipts/"+encodeURIComponent(p.key)));
+          if(asRow(receipt.result).id!==p.workspaceId)
+            throw new Error("Original transition receipt is absent or mismatched. Preserve the hold.");
+          await client.transitionReceipts!.retire(p.key);
+        }));
+      }
+    }
+    const s=current;
+    if(!s)return;
+    if(count(s.legacy.blockedWorkspaces)){
+      const warning=section(main,"Old configuration is still held","card warning");
+      text(warning,count(s.legacy.blockedWorkspaces)+
+        " previous Workspaces contain unresolved operations. Inspect each original operation below; configuration deletion remains blocked until reconciliation.");
+    }
+    const workspaces=s.workspaces;
+    if(!workspaces.length){
+      text(main,"No Workspaces exist. Extension-owned historical journals can still be inspected from the Firefox extension options Recovery section.","small muted");
+      return;
+    }
+    for(const w of workspaces){
+      const id=str(w.id);if(!id)continue;
+      const box=item(main,str(w.label)||"Workspace",isV2(w)?"Current v2 Workspace":"Previous Workspace");
+      const inspected=recoveryDetails.get(id);
+      actions(box,actionButton("Inspect operations",async()=>{
+        const remote=asRow(await client.request("GET",
+          ADMIN+"/workspaces/"+encodeURIComponent(id)+"/recovery"));
+        let local:Row|undefined,localError:string|undefined;
+        if(client.localRecovery){
+          try{local=asRow(await client.localRecovery(id));}
+          catch(e){localError=codeOf(e)||"LOCAL_SCOPE_UNAVAILABLE";}
+        }
+        recoveryDetails.set(id,{remote,local,localError});
+      }));
+      if(!inspected){text(box,"No recovery status inspected in this session.","small muted");continue;}
+      const status=str(inspected.remote.action)||"UNKNOWN";
+      const meanings:Record<string,string>={
+        RECONNECT:"No Gateway operation blocks connection.",
+        WAIT_FOR_STORAGE:"Storage preparation is pending; no action was replayed.",
+        WAIT_FOR_TERMINAL:"An original operation is still settling. Refresh its status.",
+        RECONCILE:"An original operation has an uncertain effect. Inspect it before acknowledging.",
+      };
+      text(box,status+" · "+(meanings[status]??"Inspect the operations below."),"small");
+      const lease=asRow(inspected.remote.activeLease);
+      if(count(lease.expiresAt)>Date.now())
+        text(box,"Another editor holds the lease until "+new Date(count(lease.expiresAt)).toLocaleString(),"small muted");
+      const blockers=arr(inspected.remote.blockingOperations);
+      for(const op of blockers){
+        const itemBox=item(box,str(op.tool)||"Operation",
+          "Status: "+str(op.phase)+" · ID: "+str(op.operationId));
+        const details=node("details",undefined,"advanced");
+        details.append(node("summary","Operation identity"));
+        text(details,"Epoch "+count(op.epoch)+" · Binding "+count(op.bindingRevision),"small muted");
+        itemBox.append(details);
+        if(op.resolvable===true&&client.reconcileOperation){
+          text(itemBox,"Verify the actual draft and provider outcome. Recording uncertainty does not assert success or replay Save.","small muted");
+          const evidence=field("Inspection evidence");
+          evidence.input.maxLength=512;itemBox.append(evidence.label);
+          const ack=node("label",undefined,"field");
+          const check=node("input");check.type="checkbox";
+          ack.append(check,node("span","I inspected the actual result and accept that its effect remains uncertain."));
+          itemBox.append(ack);
+          actions(itemBox,actionButton("Record resolution",async()=>{
+            const note=evidence.input.value.trim();
+            if(!check.checked||!note)
+              throw new Error("Inspection evidence and acknowledgement are required.");
+            if(!await confirmOperator("Record resolution for the original operation? This cannot undo a native effect."))
+              return false;
+            await client.reconcileOperation!({workspaceId:id,operationId:str(op.operationId),
+              epoch:count(op.epoch),bindingRevision:count(op.bindingRevision),
+              tool:str(op.tool),operatorEvidence:note});
+            recoveryDetails.delete(id);
+          },"primary"));
+        }else{
+          text(itemBox,op.resolvable===false?
+            "The operation is still settling, or cannot be inspected by this editor. Do not retry it.":
+            "No verified resolution interface is available. Preserve the hold.","small muted");
+        }
+      }
+      const local=inspected.local,holds=arr(local?.holds);
+      if(inspected.localError)text(box,"Local journal unavailable ("+inspected.localError+"). No local data was changed.","small muted");
+      for(const hold of holds){
+        const itemBox=item(box,str(hold.kind)+" · "+str(hold.state),
+          "Local journal: "+str(hold.id));
+        text(itemBox,"Inspect affected files before acknowledging; this does not reapply writes.","small muted");
+        if(client.resolveLocalHold&&str(local?.revision)&&!str(local?.sourceError)){
+          actions(itemBox,actionButton("Acknowledge inspected files",async()=>{
+            if(!await confirmOperator("Have you inspected the native files for this exact journal?"))
+              return false;
+            await client.resolveLocalHold!(id,str(hold.id),str(local!.revision),
+              "Operator inspected the exact native files before local journal resolution at "+new Date().toISOString());
+            recoveryDetails.delete(id);
+          }));
+        }
+      }
+      if(!blockers.length&&!holds.length)
+        text(box,"No blocking operation was returned for this Workspace.","small muted");
+      if(status==="RECONNECT"&&client.attach&&exactEditor(w,s.identity)){
+        actions(box,actionButton("Connect this editor",async()=>connect(w),"primary"));
+      }
     }
   }
   function renderSettings(s:Snapshot|undefined):void{
@@ -632,6 +728,6 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   return {open,close,refresh,
     setStatus(value:ManagerStatus){status={...value};if(opened)subtitle.textContent=statusMessage();},
     destroy(){destroyed=true;close();abort?.abort();doc.removeEventListener("visibilitychange",hidden);
-      legacyManager?.destroy();host.remove();}
+      host.remove();}
   };
 }
