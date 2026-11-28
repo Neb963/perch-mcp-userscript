@@ -8,6 +8,7 @@ import { FirefoxIndexedDbStore } from "../../apps/extension/src/indexeddb-store.
 function fakeFactory(){
   const databases:Array<{onclose?:()=>void;onversionchange?:()=>void;close:()=>void}>=[];
   let opens=0;
+  const transactions:Array<{mode:string|undefined;durability:string|undefined}>=[];
   const factory={
     open:()=>{
       opens++;
@@ -17,7 +18,9 @@ function fakeFactory(){
         closed:false,
         close(){this.closed=true;},
         objectStoreNames:{contains:(key:string)=>key==="entries"||key==="meta"},
-        transaction(){
+        transaction(_stores:unknown,mode?:string,options?:{durability?:string}){
+          transactions.push({mode,durability:options?.durability});
+          if(mode==="readwrite")throw new Error("SIMULATED_STORAGE_WRITE_UNAVAILABLE");
           if(database.closed)throw new Error("CLOSED_CONNECTION");
           const transaction={
             oncomplete:undefined as (()=>void)|undefined,
@@ -50,7 +53,8 @@ function fakeFactory(){
       return request;
     },
   };
-  return {factory:factory as unknown as IDBFactory,databases,opens:()=>opens};
+  return {factory:factory as unknown as IDBFactory,databases,opens:()=>opens,
+    transactions:()=>transactions};
 }
 
 test("abnormal IndexedDB close reopens on next read without replaying any write",async()=>{
@@ -81,4 +85,13 @@ test("versionchange invalidates the correct connection; stale error cannot erase
   fake.databases[1]!.onclose?.();
   assert.equal(await store.get("perch:state"),undefined);
   assert.equal(fake.opens(),3);
+});
+test("critical extension transaction requests strict durability and fails closed if unavailable",async()=>{
+  const fake=fakeFactory();
+  const store=new FirefoxIndexedDbStore(fake.factory);
+  await assert.rejects(()=>store.set("perch:operation:retained",{status:"UNKNOWN"}),
+    (error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&error.code==="STORAGE_UNAVAILABLE");
+  assert.deepEqual(fake.transactions().at(-1),
+    {mode:"readwrite",durability:"strict"});
+  assert.equal(fake.opens(),1,"the unknown write is never blindly retried");
 });

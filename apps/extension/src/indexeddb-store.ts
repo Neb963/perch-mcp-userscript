@@ -157,7 +157,11 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
     const db=await this.db();
     return new Promise((resolve,reject)=>{
       let tx: IDBTransaction;
-      try { tx=db.transaction(["entries","meta"],"readwrite"); }
+      // All extension state mutations include durable operation intents, Hold
+      // receipts or identity. The default relaxed transaction may acknowledge
+      // before the OS persists bytes. Firefox 153+ supports this strict hint;
+      // an unsupported mode fails closed rather than weakening the journal.
+      try { tx=db.transaction(["entries","meta"],"readwrite",{durability:"strict"}); }
       catch { reject(new BrowserError("STORAGE_UNAVAILABLE","Extension transaction unavailable."));return; }
       const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
       let previous: Entry | null = null;
