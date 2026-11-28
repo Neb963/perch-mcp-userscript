@@ -1,3 +1,4 @@
+- EX3 privileged-storage protocol draft: fixed `get/set/delete/list` only, browser sender tab/frame/document ID and origin checks, bounded payloads, no generic browser RPC. Firefox min raised to 153 for `MessageSender.documentId`. No live broker install or app Grant binding yet. [EX3 evidence](docs/verification/v0.3-remediation/ex3/EX3-INDEXEDDB-SCAFFOLD.md).
 ## EX3 — extension-origin transactional IndexedDB storage (PARTIAL, CI PENDING)
 
 - Stage `FirefoxIndexedDbStore` behind the existing `KeyValueStore` contract, exclusively for the **extension background origin**, not page/content IndexedDB.

@@ -34,3 +34,22 @@ while these are incomplete.
 Choice: a transactional extension origin replaces a fragile optimistic
 `storage.local` multi-key ledger. This is reversible before cutover, and
 does not alter the legacy userscript or Cloudflare records.
+
+## Narrow background broker staged
+
+`state-broker.ts` now defines a typed four-method local-state message
+protocol, validates browser-provided extension/sender tab/frame/document
+identity, rejects cross-origin and unexpected request fields, bounds
+messages to 384 KiB and responses to 384 KiB, and never logs values.
+The companion `BackgroundStateClient` is staged but **not used** in EX1.
+No arbitrary JavaScript or browser method dispatch exists.
+
+Firefox 153 introduced `runtime.MessageSender.documentId`; the XPI
+minimum is now 153 to fail closed rather than silently omit document binding.
+Source: https://blog.mozilla.org/addons/2026/07/23/firefox-153-webextensions-api-updates/
+
+**Open security boundary:** production broker installation must bind storage
+keys to the *current authorized Connector/Workspace/Binding/Epoch* and
+recheck the current sender document before mutations. A valid extension
+content-script sender alone is not sufficient for cross-Connector access.
+Do not install the broker with a permissive global KeyValueStore policy.

@@ -1,0 +1,180 @@
+import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
+
+/** Narrow extension-internal storage message contract. No arbitrary browser
+ * or page API dispatch, no code execution, no screenshot and no external RPC.
+ * This module must be installed ONLY in the extension background context.
+ */
+const REQUEST_TYPE = "PERCH_EXTENSION_STORE_V1";
+const MAX_MESSAGE_BYTES = 384 * 1024;
+const MAX_RESULT_BYTES = 384 * 1024;
+const REQUEST_ID = /^[a-f0-9-]{36}$/;
+export interface ExtensionSender {
+  id?: string;
+  frameId?: number;
+  documentId?: string;
+  documentLifecycle?: string;
+  url?: string;
+  origin?: string;
+  tab?: { id?: number; url?: string };
+}
+export type StorageOperation = "get" | "set" | "delete" | "list";
+export interface StateRequest {
+  type: typeof REQUEST_TYPE;
+  requestId: string;
+  op: StorageOperation;
+  key?: string;
+  value?: unknown;
+}
+export type StateResponse =
+  | { ok: true; requestId: string; found?: boolean; value?: unknown; keys?: string[] }
+  | { ok: false; requestId: string; code: string };
+export interface ExtensionRuntime {
+  id: string;
+  onMessage: {
+    addListener(callback: (message: unknown, sender: ExtensionSender) =>
+      Promise<StateResponse> | undefined): void;
+  };
+  sendMessage(message: StateRequest): Promise<unknown>;
+}
+function validPageUrl(value: string | undefined): boolean {
+  if (typeof value !== "string" || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    if (url.origin !== "https://perchance.org" || url.username || url.password ||
+        url.port || url.pathname.includes("%")) return false;
+    return !/^\/(?:ai-agent|upload|login|signup)(?:\/|$)/.test(url.pathname);
+  } catch { return false; }
+}
+/** Fail closed on wrong extension, frame, document or navigation. Firefox 153
+ * added documentId to extension messaging; manifest must require >=153.
+ */
+export function authorizeStorageSender(sender: ExtensionSender, extensionId: string): boolean {
+  return sender.id === extensionId &&
+    sender.frameId === 0 &&
+    typeof sender.documentId === "string" && sender.documentId.length >= 8 &&
+    sender.documentId.length <= 128 &&
+    (sender.documentLifecycle === undefined || sender.documentLifecycle === "active") &&
+    Number.isSafeInteger(sender.tab?.id) && (sender.tab?.id ?? -1) >= 0 &&
+    validPageUrl(sender.url) && validPageUrl(sender.tab?.url) &&
+    new URL(sender.url!).pathname === new URL(sender.tab!.url!).pathname &&
+    (sender.origin === undefined || sender.origin === "https://perchance.org");
+}
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value,key);
+}
+export function parseStateRequest(value: unknown): StateRequest {
+  const invalid = () => new BrowserError("INVALID_INPUT", "Invalid extension storage message.");
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw invalid();
+  const row=value as Record<string,unknown>;
+  if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
+      !REQUEST_ID.test(row.requestId) ||
+      !["get","set","delete","list"].includes(String(row.op)))
+    throw invalid();
+  const op=row.op as StorageOperation;
+  const allowed=op==="set" ? ["type","requestId","op","key","value"] :
+    op==="list" ? ["type","requestId","op"] : ["type","requestId","op","key"];
+  if (Object.keys(row).some(key=>!allowed.includes(key))) throw invalid();
+  if (op==="list") {
+    if (hasOwn(row,"key") || hasOwn(row,"value")) throw invalid();
+  } else {
+    if (typeof row.key!=="string") throw invalid();
+    encodedEntryBytes(row.key,null); // bound and namespace-check the key
+    if (op==="set" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+  }
+  let json: string | undefined;
+  try { json=JSON.stringify(row); } catch { throw invalid(); }
+  if (!json || new TextEncoder().encode(json).byteLength>MAX_MESSAGE_BYTES)
+    throw new BrowserError("LIMIT_EXCEEDED", "Extension storage message exceeds transport cap.");
+  return row as unknown as StateRequest;
+}
+/** Fixed-method handler: no reusable privileged method name/args switch.
+ * The caller's sender identity is supplied by the browser, not request JSON.
+ */
+export function installExtensionStateBroker(runtime: ExtensionRuntime,
+    store: KeyValueStore): void {
+  runtime.onMessage.addListener((message,sender) => {
+    if (!message || typeof message!=="object" || Array.isArray(message) ||
+        (message as {type?:unknown}).type!==REQUEST_TYPE) return undefined;
+    const rid=(message as {requestId?:unknown}).requestId;
+    const requestId=typeof rid==="string" && REQUEST_ID.test(rid)
+      ? rid : "00000000-0000-0000-0000-000000000000";
+    if (!authorizeStorageSender(sender,runtime.id))
+      return Promise.resolve({ok:false,requestId,code:"SENDER_DENIED"});
+    return (async (): Promise<StateResponse> => {
+      try {
+        const req=parseStateRequest(message);
+        if (req.op==="list") {
+          const keys=await store.list();
+          if (new TextEncoder().encode(JSON.stringify(keys)).byteLength>MAX_RESULT_BYTES)
+            throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded transfer cap.");
+          return {ok:true,requestId:req.requestId,keys};
+        }
+        const key=req.key!;
+        if (req.op==="get") {
+          const value=await store.get<unknown>(key);
+          if (value!==undefined && new TextEncoder().encode(JSON.stringify(value)).byteLength>MAX_RESULT_BYTES)
+            throw new BrowserError("LIMIT_EXCEEDED",
+              "Large storage values require existing chunked journal reads.");
+          return {ok:true,requestId:req.requestId,found:value!==undefined,
+            ...(value!==undefined ? {value} : {})};
+        }
+        if (req.op==="set") await store.set(key,req.value);
+        else if (req.op==="delete") await store.delete(key);
+        return {ok:true,requestId:req.requestId};
+      } catch(error) {
+        const code=error instanceof BrowserError ? error.code : "STORAGE_EFFECT_UNKNOWN";
+        // Never log or echo a key, source bytes, credential or stack trace.
+        return {ok:false,requestId,code};
+      }
+    })();
+  });
+}
+
+/** This client is usable ONLY from an isolated extension content script.
+ * Do not expose it to page postMessage, exportFunction or unsafeWindow.
+ */
+export class BackgroundStateClient implements KeyValueStore {
+  constructor(private readonly runtime: ExtensionRuntime) {}
+  private async ask(op: StorageOperation,key?:string,value?:unknown): Promise<StateResponse> {
+    const requestId=crypto.randomUUID();
+    const request={type:REQUEST_TYPE,requestId,op,
+      ...(key!==undefined?{key}:{}), ...(op==="set"?{value}:{})} as StateRequest;
+    parseStateRequest(request);
+    const raw=await this.runtime.sendMessage(request);
+    if (!raw || typeof raw!=="object" || Array.isArray(raw))
+      throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Extension storage broker gave no response.");
+    const response=raw as Partial<StateResponse>;
+    if (response.requestId!==requestId || typeof response.ok!=="boolean")
+      throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Extension storage response was stale or invalid.");
+    if (!response.ok) throw new BrowserError(
+      typeof response.code==="string" && /^[A-Z][A-Z0-9_]{1,47}$/.test(response.code)
+        ? response.code : "STORAGE_EFFECT_UNKNOWN",
+      "Extension storage operation was denied or unconfirmed.");
+    return response as StateResponse;
+  }
+  async get<T>(key:string):Promise<T|undefined> {
+    const response=await this.ask("get",key);
+    if (!response.ok || typeof response.found!=="boolean" ||
+        (response.found && !hasOwn(response,"value")))
+      throw new BrowserError("STORAGE_CORRUPT","Invalid extension storage read response.");
+    return (response.found ? response.value : undefined) as T | undefined;
+  }
+  async set<T>(key:string,value:T):Promise<void> {await this.ask("set",key,value);}
+  async delete(key:string):Promise<void> {await this.ask("delete",key);}
+  async list():Promise<string[]> {
+    const response=await this.ask("list");
+    if (!response.ok || !Array.isArray(response.keys) ||
+        response.keys.some(k=>typeof k!=="string" || !k.startsWith("perch:")))
+      throw new BrowserError("STORAGE_CORRUPT","Invalid extension storage key response.");
+    return response.keys;
+  }
+}
+
+/** Intended privileged entrypoint after exact sender/IDB verification.
+ * EX1 XPI does not yet invoke this: retain an inactive release shell.
+ */
+export function prepareBackgroundStateBroker(runtime: ExtensionRuntime, factory: IDBFactory): void {
+  installExtensionStateBroker(runtime,new FirefoxIndexedDbStore(factory));
+}

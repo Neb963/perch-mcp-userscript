@@ -15,7 +15,7 @@ export function createFirefoxManifest(version: string) {
     description: "Offline packaging verification only. No MCP or browser capture is active.",
     homepage_url: "https://github.com/Neb963/perch-mcp-userscript",
     browser_specific_settings: {
-      gecko: { id: FIREFOX_EXTENSION_ID, strict_min_version: "144.0" },
+      gecko: { id: FIREFOX_EXTENSION_ID, strict_min_version: "153.0" },
     },
     permissions: ["storage", "tabs", "<all_urls>"],
     background: { scripts: ["background.js"], persistent: false },
