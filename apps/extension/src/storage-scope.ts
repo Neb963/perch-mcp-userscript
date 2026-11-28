@@ -50,6 +50,11 @@ export function classifyScopedKey(
   if(key==="perch:installation-id")return op==="get"?"global":"deny";
   if(globalKeys.has(key))return "global";
   if(key.startsWith("perch:extension:"))return "deny";
+  // The backup signing key is a single installation-owned secret used by
+  // the owner's export path. It is never cross-installation accessible.
+  if(key.startsWith("perch:backup-signing-key:"))
+    return scope && key==="perch:backup-signing-key:"+scope.installationId
+      ? "global":"deny";
   if(!scope||!id.test(scope.installationId)||!id.test(scope.workspaceId)||
      !id.test(scope.connectorId)||!digest.test(scope.nativeIdentityDigest)||
      !Number.isSafeInteger(scope.epoch)||scope.epoch<1||
