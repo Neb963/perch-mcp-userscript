@@ -1,3 +1,5 @@
+> **SUPERSEDED OWNER DECISION (2026-11-28).** The owner approved **one integrated Firefox WebExtension XPI** instead of Violentmonkey or a companion. Their single-extension Firefox probe captured actual pixels of `#outputIframeEl` via `tabs.captureTab({rect})`: 917×529 PNG, 15,424 bytes, SHA-256 `f0e3d00337eb65b314f7086128f873bea4c5765683acd5d88037da61ffff62e8`; stable geometry, 25 samples passed. The userscript-only feasibility failure below remains historical; the new goal is [XPI implementation and testing](../../../v0.3/FIREFOX-EXTENSION-AUTHORITY.md), with [OWNER-03 qualification](../../../v0.3/CAPTURE.md). The current Perch MCP userscript still returns unsupported. **Do not implement the separate activeTab companion proposed below.**
+
 # R08 — unsaved preview capture architecture decision (owner gate)
 
 **Status:** `S07-023` FAIL; no qualifying userscript-only pixel capture was proven. This record changes no permissions, adds no extension and performs no capture. Full requirement: v0.3 implementation specification §7.1 and accepted revision-3 amendments.

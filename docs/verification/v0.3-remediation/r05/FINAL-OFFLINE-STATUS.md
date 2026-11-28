@@ -1,3 +1,5 @@
+> **Historical evidence snapshot only.** The standalone 2026-11-28 Firefox XPI probe superseded the old screenshot `BLOCKED_FEASIBILITY` assessment; it does NOT make integrated `capture_page_image` PASS. The original historical SQL, code and CI measurements below apply only to their pinned source SHAs. Read [new owner authority](../../../v0.3/FIREFOX-EXTENSION-AUTHORITY.md) and [current finishing state](../FINISHING-STATE.md) before deciding current blockers.
+
 # R05 — Offline takeover exit, exact-head evidence and unresolved gates
 
 ## 2026-11-28 R07 document qualification (latest strict register)
