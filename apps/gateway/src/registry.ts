@@ -896,7 +896,18 @@ export class Registry {
           }
         }
       }
-      return json({ permissions: w.permissions });
+      return json({ permissions: w.permissions,
+        // Authoritative browser-lease storage scope. This is derived from the
+        // Registry's current Binding/Assignment, not from a content message.
+        ...(w.contractVersion === 2 ? { storageScope: {
+          workspaceId: w.id, connectorId: w.connectorId,
+          assignmentGeneration: w.assignmentGeneration,
+          bindingGeneration: w.bindingGeneration,
+          bindingRevision: w.bindingRevision, epoch: w.epoch,
+          installationId: w.binding.browserInstallationId,
+          generatorId: w.binding.generatorId, draftId: w.binding.draftId,
+        }} : {}),
+      });
     }
     if (path === "/internal/claim") {
       const b = await parseBody(request),
