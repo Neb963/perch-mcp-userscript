@@ -1,3 +1,13 @@
+## EX5 — operator-controlled Firefox activation and fresh pairing (STAGED, INACTIVE)
+
+- Extension-owned `ExtensionActivation` persists an installation identity **only on explicit owner activation**, monotonically revisioned and idempotent; exact readback, no silent GM import/reset.
+- Requires owner acknowledgements: legacy writer stopped, unknown effects reconciled/held, fresh pairing accepted. Lost ACK reconciles by readback; corrupt/missing identity denies. Deactivation retains all state.
+- `installExtensionActivationHandler` accepts manager transitions only from its own extension options URL; Perchance bootstrap is read-only. No arbitrary page RPC, identity or secret projection.
+- Source remains **unwired** to the inert XPI; no owner action or live browser test. [EX5 evidence](docs/verification/v0.3-remediation/ex5/EX5-OWNER-ACTIVATION.md).
+- Next: actual manager UI/content bootstrap, fresh Grant/Connector/Target-bound state broker, and exact-document screenshot proof. CI pending; no EXT/SQL promotion.
+
+---
+
 ## V2 image transport and standard MCP result (IN PROGRESS)
 
 - Original scoped `capture_page_image` in v2 controller must publish one actual PNG through the existing 192 KiB lease-bound image transfer, **before** its 240 KiB terminal limit; not silently return `resultAvailability:TOO_LARGE`.
