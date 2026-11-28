@@ -1,5 +1,6 @@
 import { BrowserError } from "../../userscript/src/native-types.js";
 import { MANAGER_CHANNEL } from "./activation-handler.js";
+import { PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
 
 declare const browser: {
   runtime: { sendMessage(message:unknown):Promise<unknown> };
@@ -19,6 +20,14 @@ const errorText=element<HTMLElement>("status-error");
 const refresh=element<HTMLButtonElement>("refresh");
 const activate=element<HTMLButtonElement>("activate");
 const deactivate=element<HTMLButtonElement>("deactivate");
+const pairingText=element<HTMLElement>("pairing-details");
+const pairingError=element<HTMLElement>("pairing-error");
+const pairingRefresh=element<HTMLButtonElement>("pairing-refresh");
+const pairingApprove=element<HTMLButtonElement>("pairing-approve");
+const pairingCheck=element<HTMLInputElement>("ack-pairing");
+type PairingView={origin:string;pairingInstanceId:string;approved:boolean};
+let pairingView:PairingView|undefined;
+let pairingPending=false;
 const choices=[
   element<HTMLInputElement>("ack-legacy"),
   element<HTMLInputElement>("ack-effects"),
@@ -31,6 +40,13 @@ function render():void{
   refresh.disabled=pending;
   activate.disabled=pending||!current||current.enabled||!checked;
   deactivate.disabled=pending||!current||!current.enabled;
+  pairingRefresh.disabled=pending||pairingPending||current?.enabled!==true;
+  pairingApprove.disabled=pending||pairingPending||current?.enabled!==true||
+    pairingView===undefined||pairingView.approved||!pairingCheck.checked;
+  pairingText.textContent=pairingView?
+    "HTTPS origin: "+pairingView.origin+"\nPairing instance: "+
+      pairingView.pairingInstanceId+"\nApproved: "+(pairingView.approved?"YES":"NO"):
+    "Pairing has not been inspected.";
   if(!current)state.textContent="Unavailable — runtime not verified";
   else state.textContent=current.enabled?"Active — fresh pairing required":
     "Inactive (EX1) — activation requires owner consent";
@@ -72,6 +88,44 @@ async function command(action:"status"|"activate"|"deactivate"):Promise<void>{
     errorText.textContent="Activation not confirmed ("+code+"). Refresh status before retrying.";
   }finally{pending=false;render();}
 }
+async function pairingAction(action:"status"|"approve"):Promise<void>{
+  if(pairingPending||pending)return;
+  pairingPending=true;pairingError.textContent="";render();
+  const requestId=crypto.randomUUID();
+  try{
+    const raw=await browser.runtime.sendMessage({
+      type:PAIRING_APPROVAL_CHANNEL,requestId,action,
+      ...(action==="approve"&&pairingView?{
+        expectedOrigin:pairingView.origin,
+        expectedInstanceId:pairingView.pairingInstanceId,
+      }:{}),
+    }) as {ok?:boolean;requestId?:string;code?:string;
+      view?:PairingView;origin?:string}|undefined;
+    if(!raw||raw.ok!==true||raw.requestId!==requestId)
+      throw new BrowserError(raw?.code??"PAIRING_APPROVAL_REQUIRED",
+        "Paired gateway authority not verified.");
+    if(action==="status"){
+      if(!raw.view||typeof raw.view.origin!=="string"||
+         typeof raw.view.pairingInstanceId!=="string"||
+         typeof raw.view.approved!=="boolean")
+        throw new BrowserError("INVALID_RESPONSE","Gateway pairing preview is invalid.");
+      pairingView=raw.view;
+    }else{
+      if(raw.origin!==pairingView?.origin)
+        throw new BrowserError("NATIVE_CONFLICT","Pairing changed during approval.");
+      pairingView={...pairingView!,approved:true};
+    }
+    pairingCheck.checked=false;
+  }catch(error){
+    pairingView=undefined;pairingCheck.checked=false;
+    pairingError.textContent="Pairing not approved ("+
+      (error instanceof BrowserError?error.code:"PAIRING_UNAVAILABLE")+
+      "). Pair inside the editor, then inspect again.";
+  }finally{pairingPending=false;render();}
+}
+pairingCheck.addEventListener("change",render);
+pairingRefresh.addEventListener("click",()=>{void pairingAction("status");});
+pairingApprove.addEventListener("click",()=>{void pairingAction("approve");});
 for(const choice of choices)choice.addEventListener("change",render);
 refresh.addEventListener("click",()=>{void command("status");});
 activate.addEventListener("click",()=>{void command("activate");});

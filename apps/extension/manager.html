@@ -41,6 +41,19 @@ The previous userscript must be stopped before enabling another writer.</p>
 </div>
 <p id="status-error" role="alert"></p>
 </section>
+<section class="panel" aria-labelledby="pairing-heading">
+<h2 id="pairing-heading">Approve paired gateway authority</h2>
+<p>After pairing inside the Perchance editor, inspect the exact HTTPS origin
+shown below. Grant extension background access only to that specific pairing.
+Replacing or recovering pairing requires renewed approval.</p>
+<pre id="pairing-details" class="muted" aria-live="polite">Not checked</pre>
+<label><input type="checkbox" id="ack-pairing">I verified the gateway origin above and authorize this pairing</label>
+<div class="row">
+<button id="pairing-refresh" type="button">Inspect current pairing</button>
+<button id="pairing-approve" type="button" disabled>Approve this pairing</button>
+</div>
+<p id="pairing-error" role="alert"></p>
+</section>
 <p class="muted">Do not activate a second writer. This development XPI remains
 offline-unqualified until all EX2–EX7 gates and authorized owner tests pass.
 Activation never deploys or modifies the Cloudflare Worker.</p>
