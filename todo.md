@@ -1,5 +1,7 @@
 ## Owner-approved browser architecture transition — 2026-11-28 (NOT IMPLEMENTED)
 
+**Documentation integration:** [PR #26](https://github.com/Neb963/perch-mcp-userscript/pull/26) merged into active remediation branch at `a67699c13aca47721f8b8a8c1d282ea3e97555f2`; exact pre-merge head [CI 46164632709](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46164632709) passed 741 tests / 0 fails / 1 skip and audit 1,337 atomic requirements. This only changes specs and handoff, NOT the extension runtime. Parent PR #25 remains draft and unmerged.
+
 New goal: **one Firefox WebExtension XPI**, replacing Violentmonkey and incorporating trusted `browser.tabs.captureTab({rect})` pixel capture of `#outputIframeEl`. The owner's standalone screenshot proof produced 917×529 PNG, 15,424 bytes, SHA-256 documented in [CAPTURE](docs/v0.3/CAPTURE.md). This proves platform feasibility only; the current Perch MCP `capture_page_image` still reports unsupported, XPI storage/network adapters do not yet exist, and real client integration remains unverified. [Effective authority](docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md) · [EX0–EX7 plan](docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md) · [updated autonomous agent prompt](docs/v0.3/PERCH-MCP-V0.3-AUTONOMOUS-COMPLETION-PROMPT.md). Preserve exact Grant/Binding/Epoch/operation/Hold contracts, SQL target and owner-only gates. Keep old userscript build as temporary rollback, and never run two controllers simultaneously. Older V00–V10 and Violentmonkey instructions below are historical wherever superseded.
 
 ---
