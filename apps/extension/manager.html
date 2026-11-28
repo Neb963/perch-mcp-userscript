@@ -15,6 +15,9 @@ label input{margin-right:.55rem}
 .panel{border:1px solid #8887;border-radius:.45rem;padding:1rem;margin:1rem 0}
 .muted{opacity:.75}.row{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
 #state{font-weight:600}#details{white-space:pre-wrap;word-break:break-word}
+#debug-output{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #8885;
+  padding:.7rem;border-radius:.35rem;font:12px/1.5 ui-monospace,monospace;
+  user-select:text}#debug-status{min-height:1.4rem}
 </style>
 <script src="manager.js" defer></script>
 </head>
@@ -61,6 +64,20 @@ This does not resolve, discard, replay, save or restore an operation.</p>
 <button id="recovery-inspect" type="button">Inspect retained recovery</button>
 <pre id="recovery-details" aria-live="polite" class="muted"></pre>
 <p id="recovery-error" role="alert"></p>
+</section>
+<section class="panel" aria-labelledby="debug-heading">
+<h2 id="debug-heading">Local debug report</h2>
+<p>This works even when the gateway is offline or the extension is inactive.
+The report contains only extension version, activation state, pairing approval,
+recovery counts and sanitized error codes. No source, screenshot, tokens,
+Workspace identifiers or gateway address. For MCP/network/preview failures,
+use <strong>Copy diagnostics</strong> inside the Perchance editor manager.</p>
+<div class="row">
+<button type="button" id="debug-copy">Copy debug report</button>
+<button type="button" id="debug-save">Save JSON</button>
+</div>
+<p id="debug-status" role="status" aria-live="polite"></p>
+<pre id="debug-output" tabindex="0" aria-label="Sanitized debug JSON for manual copying"></pre>
 </section>
 <p class="muted">Do not activate a second writer. This development XPI remains
 offline-unqualified until all EX2–EX7 gates and authorized owner tests pass.
