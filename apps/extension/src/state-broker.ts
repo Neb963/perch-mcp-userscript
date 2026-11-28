@@ -33,7 +33,7 @@ export interface ExtensionRuntime {
   id: string;
   onMessage: {
     addListener(callback: (message: unknown, sender: ExtensionSender) =>
-      Promise<StateResponse> | undefined): void;
+      Promise<unknown> | undefined): void;
   };
   sendMessage(message: StateRequest): Promise<unknown>;
 }

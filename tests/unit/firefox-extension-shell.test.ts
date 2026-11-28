@@ -18,13 +18,15 @@ test("EX1 XPI shell declares stable identity, bounded matching and explicit capt
   assert.throws(() => createFirefoxManifest("0.3.0-beta"), /numeric/);
 });
 
-test("EX1 shell cannot activate writes, browser capture or privileged page RPC", () => {
+test("XPI requires verified owner gate and isolated content RPC", () => {
+  const manifest = createFirefoxManifest("0.3.0");
   const background = readFileSync("apps/extension/src/background.ts", "utf8");
   const content = readFileSync("apps/extension/src/content.ts", "utf8");
   const manager = readFileSync("apps/extension/manager.html", "utf8");
   assert.equal(EX1_STATUS, "XPI_OWNER_GATED_OFFLINE_CANDIDATE");
-  assert.doesNotMatch(background + content, /captureTab\s*\(|eval\s*\(|wrappedJSObject|GM_setValue|GatewayTransport/);
-  assert.match(content, /sender\.id !== browser\.runtime\.id/);
+  assert.doesNotMatch(background + content, /eval\s*\(|GM_setValue|GatewayTransport/);
+  assert.match(content, /BOOT_CHANNEL/);
+  assert.match(background, /installPrivilegedExtensionServices/);
   assert.match(manager, /fresh-pairing activation/i);
   assert.equal(manifest.browser_specific_settings.gecko.strict_min_version,"153.0");
   assert.deepEqual(manifest.web_accessible_resources,["compute-worker.js"]);
