@@ -180,3 +180,13 @@ test("two Firefox documents cannot bind the same live Workspace concurrently",as
   await h.authority.bind(other,lease);
   assert.equal((await h.authority.current(other))?.tabId,33);
 });
+test("empty native Draft ID is preserved exactly rather than inventing a new identity",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  h.setRemote({...live,storageScope:{...live.storageScope,draftId:""}});
+  await h.authority.bind(sender,lease);
+  const verified=await h.authority.current(sender);
+  const expected=await crypto.subtle.digest("SHA-256",
+    new TextEncoder().encode(JSON.stringify(["generatorA",""])));
+  assert.equal(verified!.nativeIdentityDigest,Buffer.from(expected).toString("hex"));
+});

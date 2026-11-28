@@ -61,7 +61,10 @@ function validServerScope(value:unknown):value is ServerScope {
     [s.assignmentGeneration,s.bindingGeneration,s.bindingRevision,s.epoch].every(x=>
       Number.isSafeInteger(x)&&(x as number)>0) &&
     typeof s.generatorId==="string"&&s.generatorId.length>0&&s.generatorId.length<=256 &&
-    typeof s.draftId==="string"&&s.draftId.length>0&&s.draftId.length<=256;
+    // NativeAdapter.identity() accepts the exact empty draft ID returned
+    // by older valid Perchance editors; do not turn that into a phantom
+    // different Draft or reject a legitimate bound installation.
+    typeof s.draftId==="string"&&s.draftId.length<=256;
 }
 function sessionKey(sender:ExtensionSender):string {
   return String(sender.tab!.id)+":"+sender.documentId;
