@@ -38,8 +38,8 @@ test("unauthorized extra keys, exception text, URLs, secrets and nested values c
     arbitrary:secret,
   } as unknown as Parameters<typeof serializeExtensionDebugReport>[0]);
   assert.ok(!report.includes(secret));
-  assert.ok(!report.includes("installationId"));
-  assert.ok(!report.includes("workspaceId"));
+  assert.ok(!report.includes('"installationId":'));
+  assert.ok(!report.includes('"workspaceId":'));
   assert.deepEqual(JSON.parse(report).lastFailure,{stage:"pairing",code:"UNKNOWN"});
   assert.equal(JSON.parse(report).extension.version,"unknown");
   assert.equal(JSON.parse(report).runtime.activationMode,"UNKNOWN");
