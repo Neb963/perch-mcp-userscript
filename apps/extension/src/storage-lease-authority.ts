@@ -106,7 +106,23 @@ export class FirefoxStorageLeaseAuthority {
   /** Only invoked by the same verified manager.html sender as operator
    * activation. No content-supplied URL, credential or installation ID.
    */
-  async approveCurrentPairing():Promise<{origin:string}> {
+  /** Privileged, read-only preview for explicit operator approval. */
+  async pairingSummary():Promise<{origin:string;pairingInstanceId:string;approved:boolean}>{
+    const [pairing,approved]=await Promise.all([
+      this.store.get<unknown>("perch:pairing"),
+      this.store.get<unknown>(APPROVED_PAIRING_KEY),
+    ]);
+    if(!pairing||typeof pairing!=="object"||Array.isArray(pairing))
+      denied("PAIRING_APPROVAL_REQUIRED");
+    const p=pairing as Record<string,unknown>,a=approved as Record<string,unknown>|undefined;
+    if(typeof p.origin!=="string"||typeof p.pairingInstanceId!=="string"||
+      !uuid.test(p.pairingInstanceId))denied();
+    const origin=gatewayOrigin(p.origin);
+    return {origin,pairingInstanceId:p.pairingInstanceId,
+      approved:a?.origin===origin && a.pairingInstanceId===p.pairingInstanceId &&
+        a.credentialDigest===await digest(String(p.executionCredential))};
+  }
+  async approveCurrentPairing(expectedOrigin:string,expectedInstanceId:string):Promise<{origin:string}> {
     const [pairing,installation]=await Promise.all([
       this.store.get<unknown>("perch:pairing"),
       this.store.get<unknown>("perch:installation-id"),
@@ -119,6 +135,8 @@ export class FirefoxStorageLeaseAuthority {
        !uuid.test(p.pairingInstanceId)||typeof p.executionCredential!=="string"||
        p.executionCredential.length<32)denied();
     const origin=gatewayOrigin(p.origin);
+    if(origin!==expectedOrigin||p.pairingInstanceId!==expectedInstanceId)
+      denied("NATIVE_CONFLICT");
     const record:ApprovedPairing={
       version:1,installationId:installation,origin,
       pairingInstanceId:p.pairingInstanceId,
