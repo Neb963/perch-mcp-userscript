@@ -886,6 +886,13 @@ export class Registry {
         throw new ApiError("REVOKED", "Lease binding or policy changed.", 403);
       if (w.contractVersion === 2) {
         this.requireDevelopmentContract(c);
+        const assignment=requireAssignment(w);
+        const connector=assignment.connectorId ?
+          this.getAgent(assignment.connectorId) : undefined;
+        if(!connector||connector.contractVersion!==2||connector.suspended||
+           assignment.transition)
+          throw new ApiError("REVOKED",
+            "Active Connector/Assignment authority is unavailable.",403);
         if (b.adapterVersion !== '2') throw new ApiError('UPGRADE_REQUIRED', 'Adapter protocol version 2 required.', 409);
         if (b.dirty === null || typeof b.dirty === 'boolean') {
           const now = Date.now();
