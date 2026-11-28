@@ -71,7 +71,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     notice.textContent=message;notice.className="notice"+(failed?" error":" success");
     options.onError?.(failed?new Error(message):undefined);
   }
-  function actionButton(label:string,callback:()=>Promise<void>,kind="" ):HTMLButtonElement{
+  function actionButton(label:string,callback:()=>Promise<void|boolean>,kind="" ):HTMLButtonElement{
     const b=node("button",label,kind);
     b.type="button";b.disabled=busy;
     b.addEventListener("click",()=>{void execute(callback);});
@@ -172,14 +172,19 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(serial===requestSerial)refreshButton.disabled=false;
     }
   }
-  async function execute(work:()=>Promise<void>):Promise<void>{
+  async function execute(work:()=>Promise<void|boolean>):Promise<void>{
     if(busy||destroyed||!opened)return;
     busy=true;for(const b of main.querySelectorAll("button"))b.disabled=true;
     try{
-      await work();
+      const outcome=await work();
+      if(outcome===false){feedback("Cancelled.");return;}
       if(opened&&!destroyed)await refresh();
-      feedback("Saved.");
+      feedback("Completed.");
     }catch(e){
+      // A remote mutation can commit before a response fails. Re-read current
+      // authoritative state, then retain the real error without inventing
+      // a successful action or replaying an uncertain write.
+      if(opened&&!destroyed)await refresh().catch(()=>{});
       const code=codeOf(e);feedback(code?code+": "+errorOf(e):errorOf(e),true);
     }finally{busy=false;for(const b of main.querySelectorAll("button"))b.disabled=false;}
   }
@@ -214,7 +219,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     }
     await receipts?.retire(request.key);
   }
-  async function bindEditor(w:Row,replace:boolean):Promise<void>{
+  async function bindEditor(w:Row,replace:boolean):Promise<void|boolean>{
     if(!client.bindingProof)throw new Error("Editor identity proof is unavailable.");
     const probe=client.probe?asRow(await client.probe()):undefined;
     if(probe&&probe.ready!==true)throw new Error("Open this generator in Edit mode first.");
@@ -230,7 +235,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       // The operator may replace the Binding only after a visible confirmation.
       // No implicit Save or old-draft write is performed.
       if(!doc.defaultView?.confirm("Replace the old editor link? Old drafts stay unchanged; existing Grants may be revoked."))
-        return;
+        return false;
     }
     const proof=asRow(await client.bindingProof(w,binding));
     if(!/^[a-f0-9]{64}$/.test(str(proof.proof)))
@@ -242,7 +247,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(client.attach){
       const updated=asRow(await client.request("GET",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))));
       try{await client.attach(updated);}catch(e){
-        feedback("Workspace linked, but editor connection failed: "+errorOf(e),true);
+        throw new Error("Workspace linked, but editor connection failed: "+errorOf(e));
       }
     }
   }
@@ -381,15 +386,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       }));
       if(hasBinding)actions(details,actionButton("Detach editor",async()=>{
         if(!doc.defaultView?.confirm("Detach the editor? Existing drafts stay unchanged and Grants may be revoked."))
-          return;
+          return false;
         await pendingTransition(w,"detach",{acknowledgeDirty:true});
       },"danger"));
       if(w.connectorId)actions(details,actionButton("Unassign Connector",async()=>{
-        if(!doc.defaultView?.confirm("Revoke this Workspace assignment?"))return;
+        if(!doc.defaultView?.confirm("Revoke this Workspace assignment?"))return false;
         await pendingTransition(w,"unassign",{acknowledgeDirty:true});
       }));
       if(!hasBinding&&!w.connectorId&&!w.transition)actions(details,actionButton("Delete Workspace",async()=>{
-        if(!doc.defaultView?.confirm("Delete the empty Workspace "+str(w.label)+"?"))return;
+        if(!doc.defaultView?.confirm("Delete the empty Workspace "+str(w.label)+"?"))return false;
         await client.request("POST",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))+"/delete",
           {expectedRevision:w.revision,confirm:"DELETE_WORKSPACE"});
       },"danger"));
@@ -447,7 +452,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           {expectedRevision:c.revision,label:rename.input.value.trim()});
       }));details.append(row);
       if(!assignments.length)actions(details,actionButton("Delete Connector",async()=>{
-        if(!doc.defaultView?.confirm("Delete Connector "+str(c.label)+" and revoke its Grants?"))return;
+        if(!doc.defaultView?.confirm("Delete Connector "+str(c.label)+" and revoke its Grants?"))return false;
         await client.request("POST",ADMIN+"/connectors/"+encodeURIComponent(str(c.id))+"/delete",
           {expectedRevision:c.revision,confirm:"DELETE_CONNECTOR"});
       },"danger"));
@@ -565,7 +570,12 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(!opened){
       opened=true;try{dialog.showModal();}catch{dialog.setAttribute("open","");}
     }
-    render();await refresh();
+    for(const [name,b] of tabButtons)b.setAttribute("aria-selected",String(name===selected));
+    // Neutral first paint. Never flash an erroneous "unavailable" card
+    // before the very first authoritative fetch has had a chance to finish.
+    if(!current)main.replaceChildren(node("p","Loading your Workspace…","muted"));
+    else render();
+    await refresh();
   }
   for(const tab of tabs){
     const title=tab==="Agents"?"Connectors":tab;
