@@ -203,12 +203,20 @@ test("capture response is discarded when native revision or frame changes after 
   const data=Buffer.from(png).toString("base64");
   const sha256=createHash("sha256").update(png).digest("hex");
   let checks=0;
+  let changeAfterBackground=false;
   const port=createFirefoxPreviewCapturePort({
     id:"perch-mcp@neb963.local",
     getURL:()=> "moz-extension://test/",
     onMessage:{addListener:()=>{}},
     sendMessage:async raw=>{
       const request=raw as {requestId:string};
+      if(changeAfterBackground) {
+        // Mutation happens after initial content rectangle admission but
+        // before the simulated background response reaches the caller.
+        Object.defineProperty(v.frame,"getBoundingClientRect",{
+          configurable:true,value:()=>new v.dom.window.DOMRect(11,23,641,480),
+        });
+      }
       return {ok:true,requestId:request.requestId,
         content:[{type:"image",mimeType:"image/png",data}],
         sha256,byteLength:png.length,width:640,height:480};
@@ -224,9 +232,7 @@ test("capture response is discarded when native revision or frame changes after 
   assert.equal(checks,1,"final native proof must run after response was decoded");
   // The parent iframe's geometry can change after background capture even
   // when the native revision remains stable.
-  Object.defineProperty(v.frame,"getBoundingClientRect",{
-    configurable:true,value:()=>new v.dom.window.DOMRect(11,23,641,480),
-  });
+  changeAfterBackground=true;
   await assert.rejects(()=>port.capture({...input,verifyCurrent:async()=>{}}),
     /geometry changed/);
   v.dom.window.close();
