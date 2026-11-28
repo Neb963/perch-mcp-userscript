@@ -75,7 +75,7 @@ function harness(){
       const result=listener(raw,sender);
       if(result!==undefined)return result as Promise<Record<string,any>>;
     }
-    return undefined;
+    throw new Error("No privileged handler accepted the test message");
   };
   return {api,activation,store,send,
     setUrl:(url:string)=>{activeUrl=url;},
