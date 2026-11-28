@@ -120,10 +120,12 @@ test("background storage broker hides foreign extension-install binding and back
   installExtensionStateBroker(runtime,store,async()=>true,async()=>currentScope);
   const client=new BackgroundStateClient(runtime);
   assert.equal(await client.get(ownBinding),"private-content");
-  assert.equal(await client.get(ownBackup),"private-content");
+  await assert.rejects(()=>client.get(ownBackup),
+    (error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&
+      error.code==="SCOPE_DENIED");
   const keys=await client.list();
   assert.ok(keys.includes(ownBinding));
-  assert.ok(keys.includes(ownBackup));
+  assert.ok(!keys.includes(ownBackup));
   assert.ok(!keys.includes(foreignBinding));
   assert.ok(!keys.includes(foreignBackup));
   assert.ok(!keys.includes("perch:installation-id"));

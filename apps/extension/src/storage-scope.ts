@@ -50,12 +50,9 @@ export function classifyScopedKey(
   if(key==="perch:installation-id")return op==="get"?"global":"deny";
   if(globalKeys.has(key))return "global";
   if(key.startsWith("perch:extension:"))return "deny";
-  // The backup signing key is a single installation-owned secret used by
-  // the owner's export path. It is never cross-installation accessible.
-  if(key.startsWith("perch:backup-signing-key:"))
-    return scope && scope.permissions.includes("READ_SOURCE") &&
-      key==="perch:backup-signing-key:"+scope.installationId
-      ? "global":"deny";
+  // Never expose old global HMAC bytes to a current Connector. The
+  // compatibility signer is stored only inside its verified Binding.
+  if(key.startsWith("perch:backup-signing-key:"))return "deny";
   if(!scope||!id.test(scope.installationId)||!id.test(scope.workspaceId)||
      !id.test(scope.connectorId)||!digest.test(scope.nativeIdentityDigest)||
      !Number.isSafeInteger(scope.epoch)||scope.epoch<1||
@@ -77,8 +74,18 @@ export function classifyScopedKey(
        Number(binding)!==scope.bindingGeneration||
        hash!==scope.nativeIdentityDigest||
        !Number.isSafeInteger(epoch)||epoch<1||!suffix||
-       suffix.length>240)return "deny";
+       suffix.length>512)return "deny";
     if(epoch>scope.epoch)return "deny";
+    if(suffix.startsWith("compat:")){
+      const stable=epoch===1&&(suffix.startsWith("compat:lifecycle:")||
+        suffix==="compat:backup-signing-key:"+scope.installationId);
+      if(stable)return suffix.startsWith("compat:backup-signing-key:")&&
+        op==="delete"?"deny":"current";
+      if(epoch<scope.epoch)return op==="get"?"historical-read":"deny";
+      // A locally staged journal, draft or artifact never authorizes any
+      // provider mutation; its caller must independently hold READ_SOURCE.
+      return "current";
+    }
     if(epoch<scope.epoch)return op==="get"?"historical-read":"deny";
     if(op==="set"||op==="delete")
       return writePermission(scope)?"current":"deny";

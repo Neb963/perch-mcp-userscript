@@ -3,6 +3,8 @@ import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
 import { classifyScopedKey, filterScopedKeys, type VerifiedStorageScope } from "./storage-scope.js";
 import { SCOPE_CHANNEL } from "./protocol.js";
 import type { ClaimedLease } from "./storage-lease-authority.js";
+import {physicalLocalKey,logicalLocalKey,
+ type VerifiedAliasRoot} from "./storage-compat-keys.js";
 
 /** Narrow extension-internal storage message contract. No arbitrary browser
  * or page API dispatch, no code execution, no screenshot and no external RPC.
@@ -237,19 +239,29 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
  */
 export class BackgroundStateClient implements KeyValueStore {
   private lastLease?:ClaimedLease;
+  private alias?:VerifiedAliasRoot;
   constructor(private readonly runtime: ExtensionRuntime) {}
   async bindLease(lease:ClaimedLease):Promise<void>{
+    this.lastLease=undefined;
+    this.alias=undefined;
     const requestId=crypto.randomUUID();
     const raw=await this.runtime.sendMessage({
       type:SCOPE_CHANNEL,action:"bind",requestId,lease,
-    }) as {ok?:unknown;requestId?:unknown;code?:unknown}|undefined;
+    }) as {ok?:unknown;requestId?:unknown;code?:unknown;
+      epochPrefix?:unknown;epoch?:unknown}|undefined;
     if(!raw||raw.ok!==true||raw.requestId!==requestId)
       throw new BrowserError(typeof raw?.code==="string"?raw.code:
         "SCOPE_UNAVAILABLE","Browser lease was not independently verified.");
+    if(typeof raw.epochPrefix!=="string"||!Number.isSafeInteger(raw.epoch))
+      throw new BrowserError("SCOPE_UNAVAILABLE","Verified Binding reference is missing.");
+    const alias={epochPrefix:raw.epochPrefix,epoch:raw.epoch as number};
+    physicalLocalKey("perch:lifecycle:proof",alias); // Validate fixed schema.
+    this.alias=alias;
     this.lastLease={...lease};
   }
   async unbindLease():Promise<void>{
     this.lastLease=undefined;
+    this.alias=undefined;
     const requestId=crypto.randomUUID();
     const raw=(await this.runtime.sendMessage({
       type:SCOPE_CHANNEL,action:"unbind",requestId,
@@ -259,8 +271,9 @@ export class BackgroundStateClient implements KeyValueStore {
   }
   private async ask(op: StorageOperation,key?:string,value?:unknown): Promise<StateResponse> {
     const requestId=crypto.randomUUID();
+    const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
     const request={type:REQUEST_TYPE,requestId,op,
-      ...(key!==undefined?{key}:{}), ...(op==="set"?{value}:{}),
+      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="set"?{value}:{}),
       ...(op==="list"&&this.lastLease?{scopeRequired:true}:{})} as StateRequest;
     parseStateRequest(request);
     let raw=await this.runtime.sendMessage(request);
@@ -268,8 +281,13 @@ export class BackgroundStateClient implements KeyValueStore {
        (raw as {code?:unknown}).code==="SCOPE_UNBOUND"&&this.lastLease) {
       // Exactly one fresh gateway validation after background restart.
       // Never retry an unacknowledged write or a revoked permit.
-      const original=this.lastLease;
+      const original=this.lastLease,previousAlias=this.alias;
       await this.bindLease(original);
+      if(!previousAlias||!this.alias||
+         previousAlias.epochPrefix!==this.alias.epochPrefix||
+         previousAlias.epoch!==this.alias.epoch)
+        throw new BrowserError("STALE_EPOCH",
+          "Background restart changed the Binding; old scope not adopted.");
       raw=await this.runtime.sendMessage(request);
     }
     if (!raw || typeof raw!=="object" || Array.isArray(raw))
@@ -300,7 +318,9 @@ export class BackgroundStateClient implements KeyValueStore {
     if (!response.ok || !Array.isArray(response.keys) ||
         response.keys.some(k=>typeof k!=="string" || !k.startsWith("perch:")))
       throw new BrowserError("STORAGE_CORRUPT","Invalid extension storage key response.");
-    return response.keys;
+    const logical=response.keys.map(key=>logicalLocalKey(key,this.alias))
+      .filter((key):key is string=>typeof key==="string");
+    return [...new Set(logical)].sort();
   }
 }
 

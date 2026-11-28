@@ -116,10 +116,13 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
         if(row.action==="unbind"){
           if("lease" in row)return {ok:false,requestId,code:"INVALID_INPUT"};
           leaseAuthority.unbind(sender);
-        }else{
-          await leaseAuthority.bind(sender,row.lease);
+          return {ok:true,requestId};
         }
-        return {ok:true,requestId};
+        const scope=await leaseAuthority.bind(sender,row.lease);
+        const epochPrefix=["perch","binding-v2",scope.installationId,
+          scope.workspaceId,scope.assignmentGeneration,scope.bindingGeneration,
+          scope.nativeIdentityDigest,"epoch",scope.epoch].join(":");
+        return {ok:true,requestId,epochPrefix,epoch:scope.epoch};
       }catch(error){
         return {ok:false,requestId,
           code:error instanceof BrowserError?error.code:"SCOPE_UNAVAILABLE"};

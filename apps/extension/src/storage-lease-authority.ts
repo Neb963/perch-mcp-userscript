@@ -167,17 +167,19 @@ export class FirefoxStorageLeaseAuthority {
     this.clearAll();
     return {origin};
   }
-  async bind(sender:ExtensionSender,raw:unknown):Promise<void>{
+  async bind(sender:ExtensionSender,raw:unknown):Promise<VerifiedStorageScope>{
     if(!authorizeStorageSender(sender,this.extensionId)||!validClaim(raw))
       denied();
     const key=sessionKey(sender);
     const intent=++this.bindSequence;
     this.bindIntents.set(key,intent);
+    this.sessions.delete(key); // Invalidate the old writer before rebind.
     const scope=await this.verify(raw,sender);
     if(this.bindIntents.get(key)!==intent||
        scope.workspaceId!==raw.workspaceId||scope.epoch!==raw.epoch ||
        scope.bindingRevision!==raw.bindingRevision)denied("STALE_EPOCH");
     this.sessions.set(key,{claim:{...raw},established:scope});
+    return scope;
   }
   unbind(sender:ExtensionSender):void {
     if(authorizeStorageSender(sender,this.extensionId)){
