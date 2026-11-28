@@ -122,7 +122,7 @@ test("background storage broker hides foreign extension-install binding and back
   assert.equal(await client.get(ownBinding),"private-content");
   await assert.rejects(()=>client.get(ownBackup),
     (error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&
-      error.code==="SCOPE_DENIED");
+      error.code==="SCOPE_UNBOUND");
   const keys=await client.list();
   assert.ok(keys.includes(ownBinding));
   assert.ok(!keys.includes(ownBackup));
@@ -130,12 +130,14 @@ test("background storage broker hides foreign extension-install binding and back
   assert.ok(!keys.includes(foreignBackup));
   assert.ok(!keys.includes("perch:installation-id"));
   for(const key of [foreignBinding,foreignBackup]){
+    const deniedCode=key.startsWith("perch:backup-signing-key:")?
+      "SCOPE_UNBOUND":"SCOPE_DENIED";
     await assert.rejects(()=>client.get(key),
-      (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code==="SCOPE_DENIED");
+      (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code===deniedCode);
     await assert.rejects(()=>client.set(key,"forged"),
-      (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code==="SCOPE_DENIED");
+      (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code===deniedCode);
     await assert.rejects(()=>client.delete(key),
-      (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code==="SCOPE_DENIED");
+      (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code===deniedCode);
     assert.equal(await store.get(key),"private-content","foreign state is preserved for owner reconciliation");
   }
 });

@@ -26,7 +26,8 @@ const lease={
 function create(){
  const store=new MemoryStore();
  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
- let live:VerifiedStorageScope|null=null, advertised=base, bindingCount=0;
+ let live:VerifiedStorageScope|null=null, advertised=base, bindingCount=0,
+   backendRevoked=false;
  const prefix=(scope:VerifiedStorageScope)=>[
    "perch","binding-v2",scope.installationId,scope.workspaceId,
    scope.assignmentGeneration,scope.bindingGeneration,
@@ -38,6 +39,7 @@ function create(){
    const req=m as {type:string;requestId:string;action?:string};
    if(req.type===SCOPE_CHANNEL){
      if(req.action==="unbind"){live=null;return {ok:true,requestId:req.requestId};}
+     if(backendRevoked)return {ok:false,requestId:req.requestId,code:"REVOKED"};
      bindingCount++;live=advertised;
      return {ok:true,requestId:req.requestId,epochPrefix:prefix(advertised),
        epoch:advertised.epoch};
@@ -50,8 +52,9 @@ function create(){
   },
  };
  installExtensionStateBroker(runtime,store,async()=>true,async()=>live);
- return {store,client:new BackgroundStateClient(runtime),scope:(next:VerifiedStorageScope)=>{advertised=next;live=next;},
-   revoke:()=>{live=null;},binds:()=>bindingCount};
+ return {store,client:new BackgroundStateClient(runtime),scope:(next:VerifiedStorageScope)=>{
+     advertised=next;live=next;backendRevoked=false;
+   },revoke:()=>{live=null;backendRevoked=true;},binds:()=>bindingCount};
 }
 test("shared local lifecycle, artifacts, manager drafts and operation journals remain writable under exact Binding",async()=>{
  const h=create();

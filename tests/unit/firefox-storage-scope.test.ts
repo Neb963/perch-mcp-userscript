@@ -90,7 +90,7 @@ test("metadata enumeration reveals only own current and historical scope, never 
 });
 
 test("operator install signing key is neither foreign-accessible nor a wildcard for metadata",()=>{
-  assert.equal(classifyScopedKey("perch:backup-signing-key:"+own,"get",scope),"global");
+  assert.equal(classifyScopedKey("perch:backup-signing-key:"+own,"get",scope),"deny");
   assert.equal(classifyScopedKey("perch:backup-signing-key:other","get",scope),"deny");
   assert.equal(classifyScopedKey("perch:backup-signing-key:"+own,"get",null),"deny");
 });
