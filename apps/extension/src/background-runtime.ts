@@ -133,13 +133,24 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       const row=raw as Record<string,unknown>;
       const requestId=typeof row.requestId==="string"?row.requestId:"";
       try{
-        if(Object.keys(row).sort().join(",")!=="requestId,type"||
-           !/^[a-f0-9-]{36}$/.test(requestId)||
+        if(!/^[a-f0-9-]{36}$/.test(requestId)||
+           !["status","approve"].includes(String(row.action))||
+           Object.keys(row).some(k=>!["type","requestId","action",
+             "expectedOrigin","expectedInstanceId"].includes(k))||
            sender.id!==api.runtime.id||sender.frameId!==0||
            sender.url!==api.runtime.getURL("manager.html"))
           return {ok:false,requestId,code:"SENDER_DENIED"};
         await activation.assertActive();
-        const value=await leaseAuthority.approveCurrentPairing();
+        if(row.action==="status"){
+          if("expectedOrigin" in row||"expectedInstanceId" in row)
+            return {ok:false,requestId,code:"INVALID_INPUT"};
+          return {ok:true,requestId,view:await leaseAuthority.pairingSummary()};
+        }
+        if(typeof row.expectedOrigin!=="string"||
+           typeof row.expectedInstanceId!=="string")
+          return {ok:false,requestId,code:"INVALID_INPUT"};
+        const value=await leaseAuthority.approveCurrentPairing(
+          row.expectedOrigin,row.expectedInstanceId);
         return {ok:true,requestId,origin:value.origin};
       }catch(error){return {ok:false,requestId,
         code:error instanceof BrowserError?error.code:"PAIRING_APPROVAL_REQUIRED"};}
