@@ -1865,6 +1865,47 @@ export class Registry {
         deletedConnectors:agents.length, deletedGrants, deletedApprovals,
         assignmentContractVersion:2, historicalOperationEvidenceRetained:true};
     }
+    // Operator removes accidental empty v2 records without leaving ghost
+    // assignments or destroying unexamined native effects. This is not a
+    // generic destructive workspace-data RPC.
+    const removeWorkspace = /^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]+)\/delete$/.exec(path);
+    if (removeWorkspace) {
+      this.requireDevelopmentContract(c);
+      fields(b, ['expectedRevision','confirm']);
+      if (b.confirm !== 'DELETE_WORKSPACE')
+        throw new ApiError('APPROVAL_REQUIRED', 'Confirm removing this Workspace.', 409);
+      const w = requireAssignment(this.getWorkspace(removeWorkspace[1]!));
+      revision(b.expectedRevision, w.revision);
+      if (w.binding || w.connectorId || w.transition || this.catalog.bindingBlocked(w.id))
+        throw new ApiError('TRANSITION_BLOCKED',
+          'Disconnect, unassign and reconcile any uncertain operation before deleting this Workspace.', 409);
+      this.revokeWorkspace(w.id);
+      this.db.delete('workspace/' + w.id);
+      return {deleted:true, workspaceId:w.id};
+    }
+    const removeConnector = /^\/api\/v1\/admin\/connectors\/([A-Za-z0-9_-]+)\/delete$/.exec(path);
+    if (removeConnector) {
+      this.requireDevelopmentContract(c);
+      fields(b, ['expectedRevision','confirm']);
+      if (b.confirm !== 'DELETE_CONNECTOR')
+        throw new ApiError('APPROVAL_REQUIRED', 'Confirm removing this Connector.', 409);
+      const a = this.getAgent(removeConnector[1]!);
+      if (a.contractVersion !== 2)
+        throw new ApiError('UPGRADE_REQUIRED', 'Use the legacy reset for previous-version records.', 409);
+      revision(b.expectedRevision, a.revision);
+      if (assignmentCount(this.db,a.id)>0)
+        throw new ApiError('TRANSITION_BLOCKED','Unassign all Workspaces before removing the Connector.',409);
+      for (const key of this.db.keys('grant/')) {
+        const g = this.db.get<GrantRecord>(key);
+        if (g.agentId===a.id) this.db.delete(key);
+      }
+      for (const key of this.db.keys('approval/')) {
+        const request = this.db.get<Approval>(key);
+        if (request.agentId===a.id) this.db.delete(key);
+      }
+      this.db.delete('agent/'+a.id);
+      return {deleted:true,connectorId:a.id};
+    }
     if(path===prefix+"storage/restart-activity") {
       fields(b,["expectedRevision"]);revision(b.expectedRevision,c.revision);
       return this.catalog.restartActivityMigration();
