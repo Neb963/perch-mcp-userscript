@@ -90,6 +90,7 @@ export interface StorageScopeRefreshOptions {
    * each call (used by the older immediate-revocation fixture tests).
    */
   refreshMs?: number;
+  /** Monotonic elapsed time, not adjustable wall-clock time. */
   now?: () => number;
 }
 /** An already-established Connector must never be silently changed by the
@@ -120,7 +121,9 @@ export class FirefoxStorageLeaseAuthority {
        refreshMs>STORAGE_SCOPE_REFRESH_MS)
       throw new TypeError("Storage-scope cache duration exceeds its security bound.");
     this.refreshMs=refreshMs;
-    this.now=options.now??Date.now;
+    // A system-clock rollback must never extend the local trust window.
+    // Background event-page restart discards all monotonic session state.
+    this.now=options.now??(()=>performance.now());
   }
   private async pairing():Promise<PairingRecord> {
     const [pairing,installation,approved]=await Promise.all([
@@ -214,8 +217,7 @@ export class FirefoxStorageLeaseAuthority {
     }
     const now=this.now();
     this.sessions.set(key,{claim:{...raw},established:scope,
-      lastVerified:scope,
-      refreshAfter:Math.min(scope.expiresAt,now+this.refreshMs)});
+      lastVerified:scope,refreshAfter:now+this.refreshMs});
     return scope;
   }
   unbind(sender:ExtensionSender):void {
@@ -242,7 +244,7 @@ export class FirefoxStorageLeaseAuthority {
       if(this.sessions.get(key)!==saved)denied("STALE_EPOCH");
       const now=this.now();
       if(!saved.refresh && now<saved.refreshAfter &&
-         now<saved.lastVerified.expiresAt)
+         Date.now()<saved.lastVerified.expiresAt)
         return saved.lastVerified;
       // One background fetch for all concurrent requests on this document
       // after expiry. Do not revive a session invalidated while it awaits.
@@ -253,8 +255,7 @@ export class FirefoxStorageLeaseAuthority {
              !sameEstablishedScope(saved.established,verified))
             denied("STALE_EPOCH");
           saved.lastVerified=verified;
-          saved.refreshAfter=Math.min(verified.expiresAt,
-            verifiedAt+this.refreshMs);
+          saved.refreshAfter=verifiedAt+this.refreshMs;
           return verified;
         });
         saved.refresh=refresh;
