@@ -529,6 +529,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
         throw new Error("Workspace inventory incomplete; select and reconnect explicitly.");
       const candidate = reconnectCandidate(
         remote.items, identity, await transport.installationId(),
+        platform ? 2 : undefined,
       );
       if (closing || manualConnectionEpoch !== epoch) return;
       if (!candidate) {
