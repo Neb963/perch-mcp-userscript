@@ -1,0 +1,113 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {MemoryStore} from "../../apps/userscript/src/storage.js";
+import {BackgroundStateClient,installExtensionStateBroker,
+ type ExtensionRuntime,type ExtensionSender} from "../../apps/extension/src/state-broker.js";
+import {SCOPE_CHANNEL} from "../../apps/extension/src/protocol.js";
+import type {VerifiedStorageScope} from "../../apps/extension/src/storage-scope.js";
+
+const installation="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const sender:ExtensionSender={
+ id:"perch-mcp@neb963.local",frameId:0,
+ documentId:"dddddddd-dddd-dddd-dddd-dddddddddddd",
+ url:"https://perchance.org/gen#edit",tab:{id:42,url:"https://perchance.org/gen#edit"},
+ origin:"https://perchance.org",documentLifecycle:"active",
+};
+const base:VerifiedStorageScope={
+ installationId:installation,workspaceId:"workspaceA",connectorId:"connectorA",
+ assignmentGeneration:2,bindingGeneration:3,bindingRevision:4,epoch:7,
+ nativeIdentityDigest:"b".repeat(64),permissions:["READ_SOURCE","WRITE_SOURCE"],
+ expiresAt:Date.now()+60000,tabId:42,documentId:sender.documentId!,
+};
+const lease={
+ workspaceId:"workspaceA",epoch:7,bindingRevision:4,
+ tabInstanceId:"tabA",leaseCredential:"secret".repeat(8),
+};
+function create(){
+ const store=new MemoryStore();
+ const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+ let live:VerifiedStorageScope|null=null, advertised=base, bindingCount=0;
+ const prefix=(scope:VerifiedStorageScope)=>[
+   "perch","binding-v2",scope.installationId,scope.workspaceId,
+   scope.assignmentGeneration,scope.bindingGeneration,
+   scope.nativeIdentityDigest,"epoch",scope.epoch,
+ ].join(":");
+ const runtime:ExtensionRuntime={
+  id:sender.id!,onMessage:{addListener:f=>{listeners.push(f);}},
+  sendMessage:async m=>{
+   const req=m as {type:string;requestId:string;action?:string};
+   if(req.type===SCOPE_CHANNEL){
+     if(req.action==="unbind"){live=null;return {ok:true,requestId:req.requestId};}
+     bindingCount++;live=advertised;
+     return {ok:true,requestId:req.requestId,epochPrefix:prefix(advertised),
+       epoch:advertised.epoch};
+   }
+   for(const f of listeners){
+     const result=f(m,sender);
+     if(result!==undefined)return result;
+   }
+   throw Error("No handler");
+  },
+ };
+ installExtensionStateBroker(runtime,store,async()=>true,async()=>live);
+ return {store,client:new BackgroundStateClient(runtime),scope:(next:VerifiedStorageScope)=>{advertised=next;live=next;},
+   revoke:()=>{live=null;},binds:()=>bindingCount};
+}
+test("shared local lifecycle, artifacts, manager drafts and operation journals remain writable under exact Binding",async()=>{
+ const h=create();
+ await h.store.set("perch:installation-id",installation);
+ await assert.rejects(()=>h.client.set("perch:lifecycle:uuid",{state:"UNKNOWN"}),
+   /Bind the exact/);
+ await h.client.bindLease(lease);
+ const records=[
+  ["perch:lifecycle:uuid",{state:"UNKNOWN"}],
+  ["perch:artifact:uuid",{workspaceId:"workspaceA"}],
+  ["perch:artifacts:manifest:uuid",{generation:"gen"}],
+  ["perch:manager-draft:v2:doc:abc",{value:"unpublished"}],
+  ["perch:manager-transition:hash:uuid",{status:"PENDING"}],
+  ["perch:operation:workspaceA:op",{state:"INTENT"}],
+  ["perch:workspace:workspaceA:journal:op",{state:"UNKNOWN"}],
+ ] as const;
+ for(const [key,value] of records) {
+   await h.client.set(key,value);
+   assert.deepEqual(await h.client.get(key),value);
+ }
+ const listed=await h.client.list();
+ for(const [key] of records)assert.ok(listed.includes(key),"missing "+key);
+ const physical=await h.store.list();
+ assert.ok(physical.every(k=>k==="perch:installation-id"||k.startsWith(
+   "perch:binding-v2:"+installation+":workspaceA:2:3:")));
+ assert.ok(!physical.includes("perch:lifecycle:uuid"));
+ await h.client.delete("perch:manager-draft:v2:doc:abc");
+ assert.equal(await h.client.get("perch:manager-draft:v2:doc:abc"),undefined);
+});
+test("signing key is per-Binding, never raw global or enumerated; lifecycle Hold survives Epoch rotation",async()=>{
+ const h=create();
+ await h.store.set("perch:installation-id",installation);
+ await h.client.bindLease(lease);
+ const signing="perch:backup-signing-key:"+installation;
+ await h.client.set(signing,"opaque-signing-key");
+ await h.client.set("perch:lifecycle:stable",{state:"UNKNOWN"});
+ assert.equal(await h.client.get(signing),"opaque-signing-key");
+ assert.ok(!(await h.client.list()).includes(signing));
+ assert.equal(await h.store.get(signing),undefined);
+ h.scope({...base,epoch:8});
+ await h.client.bindLease({...lease,epoch:8});
+ assert.equal(await h.client.get(signing),"opaque-signing-key");
+ assert.deepEqual(await h.client.get("perch:lifecycle:stable"),{state:"UNKNOWN"});
+ assert.ok((await h.client.list()).includes("perch:lifecycle:stable"));
+});
+test("after revoke old global bytes are preserved, not re-exposed or adopted by a new Workspace",async()=>{
+ const h=create();
+ await h.store.set("perch:installation-id",installation);
+ await h.client.bindLease(lease);
+ await h.client.set("perch:artifact:uuid","private");
+ h.revoke();
+ await assert.rejects(()=>h.client.get("perch:artifact:uuid"));
+ h.scope({...base,workspaceId:"workspaceB",connectorId:"connectorB",
+   assignmentGeneration:3});
+ await h.client.bindLease({...lease,workspaceId:"workspaceB"});
+ assert.equal(await h.client.get("perch:artifact:uuid"),undefined);
+ assert.ok(!(await h.client.list()).includes("perch:artifact:uuid"));
+ assert.ok((await h.store.list()).some(k=>k.includes(":workspaceA:")));
+});
