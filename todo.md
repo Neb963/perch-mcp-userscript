@@ -1,3 +1,5 @@
+- EX5 previous exact-head [CI 46170102493](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46170102493) succeeded at `8737629eb598b6016e78b858fc2917504f98a791`: **777 PASS / 0 FAIL / 1 SKIP**; package hash 697e189eddfa473771aef5750abd436e11d5a6899dfd76deb727a95795fc329c. This hash is superseded by pending security patch.
+- Security hardening: block content writes/deletes of stable extension installation ID; never enumerate it or `perch:extension:*` keys through storage RPC. Add direct synthetic privileged manager/authorization/tab-document/capture/pause integration tests. Verify current patch at exact HEAD before merge.
 ## EX5 runtime XPI integration checkpoint (candidate, offline verification pending)
 
 - Wire extension background + content to shared 19-tool core with no automatic

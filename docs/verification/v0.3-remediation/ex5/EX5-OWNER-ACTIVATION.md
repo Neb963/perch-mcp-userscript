@@ -63,3 +63,15 @@ verified. No automatic tab reload or unsaved-source mutation is performed.
 **Release status: not eligible** until the operator completes all EX5–EX7
 offline and OWNER-01..04 live acceptance. GitHub offline CI alone cannot
 qualify screenshot pixel privacy, multi-writer cutover or physical storage.
+
+## Security follow-up
+
+A direct review after CI 46170102493 found that the initial background
+store broker allowed the content script to mutate `perch:installation-id`
+and enumerate operator-only `perch:extension:*` metadata. Those operations
+are not agent-authorized and would compromise durable installation identity.
+The follow-up denies identity writes/deletes, removes operator-only keys
+from content-facing metadata enumeration, and tests exact sender/document,
+activation, denial, screenshot and pause paths using a synthetic privileged
+browser runtime. The identity read stays available exclusively through the
+extension-owned bootstrap; no public page bridge is introduced.

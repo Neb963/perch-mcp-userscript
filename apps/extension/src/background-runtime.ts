@@ -1,5 +1,5 @@
 import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
-import { ExtensionActivation, ACTIVATION_KEY } from "./activation.js";
+import { ExtensionActivation, ACTIVATION_KEY, INSTALLATION_KEY } from "./activation.js";
 import { installExtensionActivationHandler, type OperatorRuntime } from "./activation-handler.js";
 import { installExtensionStateBroker, authorizeStorageSender,
   type ExtensionRuntime, type ExtensionSender, type StateRequest } from "./state-broker.js";
@@ -88,7 +88,8 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       // Operator authority is never accessible through the content storage
       // RPC, even if the content script is running in an authorized tab.
       if(request.key===ACTIVATION_KEY ||
-         request.key?.startsWith("perch:extension:"))return false;
+         request.key?.startsWith("perch:extension:") ||
+         (request.key===INSTALLATION_KEY && request.op!=="get"))return false;
       return verifyActiveEditorDocument(api,sender,activation);
     });
   const service=new FirefoxCaptureService(api.runtime.id,{
