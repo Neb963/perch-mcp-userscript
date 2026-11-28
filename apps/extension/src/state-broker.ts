@@ -1,0 +1,335 @@
+import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
+import { classifyScopedKey, filterScopedKeys, type VerifiedStorageScope } from "./storage-scope.js";
+import { SCOPE_CHANNEL } from "./protocol.js";
+import type { ClaimedLease } from "./storage-lease-authority.js";
+import {physicalLocalKey,logicalLocalKey,
+ type VerifiedAliasRoot} from "./storage-compat-keys.js";
+
+/** Narrow extension-internal storage message contract. No arbitrary browser
+ * or page API dispatch, no code execution, no screenshot and no external RPC.
+ * This module must be installed ONLY in the extension background context.
+ */
+const REQUEST_TYPE = "PERCH_EXTENSION_STORE_V1";
+/** Operator identity and activation metadata must never enter content lists. */
+const PRIVATE_KEY_PREFIX = "perch:extension:";
+const PRIVATE_INSTALLATION_ID = "perch:installation-id";
+const BINDING_DATA_PREFIX = "perch:binding-v2:";
+const BACKUP_SIGNING_PREFIX = "perch:backup-signing-key:";
+const INSTALLATION_ID = /^[a-f0-9-]{36}$/;
+/** A privileged active-document proof alone cannot grant access to state
+ * explicitly stamped with a DIFFERENT extension installation identity.
+ * This is a narrower fence, not a substitute for Connector/Workspace/Grant
+ * ACLs still required by EX3.
+ */
+export function ownedInstallationKey(key:string,installationId:string|undefined):boolean {
+  if(key.startsWith(BINDING_DATA_PREFIX))
+    return !!installationId && key.startsWith(BINDING_DATA_PREFIX+installationId+":");
+  if(key.startsWith(BACKUP_SIGNING_PREFIX))
+    return !!installationId && key===BACKUP_SIGNING_PREFIX+installationId;
+  return true; // Other keys still require independent app scope authorization.
+}
+const MAX_MESSAGE_BYTES = 384 * 1024;
+const MAX_RESULT_BYTES = 384 * 1024;
+const REQUEST_ID = /^[a-f0-9-]{36}$/;
+export interface ExtensionSender {
+  id?: string;
+  frameId?: number;
+  documentId?: string;
+  documentLifecycle?: string;
+  url?: string;
+  origin?: string;
+  tab?: { id?: number; url?: string };
+}
+export type StorageOperation = "get" | "set" | "delete" | "list";
+export interface StateRequest {
+  type: typeof REQUEST_TYPE;
+  requestId: string;
+  op: StorageOperation;
+  key?: string;
+  value?: unknown;
+  scopeRequired?: true;
+}
+export type StateResponse =
+  | { ok: true; requestId: string; found?: boolean; value?: unknown; keys?: string[] }
+  | { ok: false; requestId: string; code: string };
+export interface ExtensionRuntime {
+  id: string;
+  onMessage: {
+    addListener(callback: (message: unknown, sender: ExtensionSender) =>
+      Promise<unknown> | undefined): void;
+  };
+  sendMessage(message: unknown): Promise<unknown>;
+}
+function validPageUrl(value: string | undefined): boolean {
+  if (typeof value !== "string" || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    if (url.origin !== "https://perchance.org" || url.username || url.password ||
+        url.port || url.pathname.includes("%")) return false;
+    return !/^\/(?:ai-agent|upload|login|signup)(?:\/|$)/.test(url.pathname);
+  } catch { return false; }
+}
+/** Fail closed on wrong extension, frame, document or navigation. Firefox 153
+ * added documentId to extension messaging; manifest must require >=153.
+ */
+export function authorizeStorageSender(sender: ExtensionSender, extensionId: string): boolean {
+  return sender.id === extensionId &&
+    sender.frameId === 0 &&
+    typeof sender.documentId === "string" && sender.documentId.length >= 8 &&
+    sender.documentId.length <= 128 &&
+    (sender.documentLifecycle === undefined || sender.documentLifecycle === "active") &&
+    Number.isSafeInteger(sender.tab?.id) && (sender.tab?.id ?? -1) >= 0 &&
+    validPageUrl(sender.url) && validPageUrl(sender.tab?.url) &&
+    new URL(sender.url!).pathname === new URL(sender.tab!.url!).pathname &&
+    new URL(sender.url!).search === new URL(sender.tab!.url!).search &&
+    new URL(sender.url!).hash === new URL(sender.tab!.url!).hash &&
+    (sender.origin === undefined || sender.origin === "https://perchance.org");
+}
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value,key);
+}
+export function parseStateRequest(value: unknown): StateRequest {
+  const invalid = () => new BrowserError("INVALID_INPUT", "Invalid extension storage message.");
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw invalid();
+  const row=value as Record<string,unknown>;
+  if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
+      !REQUEST_ID.test(row.requestId) ||
+      !["get","set","delete","list"].includes(String(row.op)))
+    throw invalid();
+  const op=row.op as StorageOperation;
+  const allowed=op==="set" ? ["type","requestId","op","key","value"] :
+    op==="list" ? ["type","requestId","op","scopeRequired"] :
+      ["type","requestId","op","key"];
+  if (Object.keys(row).some(key=>!allowed.includes(key))) throw invalid();
+  if (op==="list") {
+    if (hasOwn(row,"key") || hasOwn(row,"value") ||
+       (hasOwn(row,"scopeRequired")&&row.scopeRequired!==true))throw invalid();
+  } else {
+    if (typeof row.key!=="string") throw invalid();
+    encodedEntryBytes(row.key,null); // bound and namespace-check the key
+    if (op==="set" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+  }
+  let json: string | undefined;
+  try { json=JSON.stringify(row); } catch { throw invalid(); }
+  if (!json || new TextEncoder().encode(json).byteLength>MAX_MESSAGE_BYTES)
+    throw new BrowserError("LIMIT_EXCEEDED", "Extension storage message exceeds transport cap.");
+  return row as unknown as StateRequest;
+}
+/** Fixed-method handler: no reusable privileged method name/args switch.
+ * The caller's sender identity is supplied by the browser, not request JSON.
+ */
+/** Mandatory fresh authorization hook. The real XPI must bind each key to
+ * currently permitted Connector/Workspace/Binding/Epoch and browser document.
+ * The broker has no fallback "permit all" path.
+ */
+export type StateAuthorization = (
+  sender: ExtensionSender, request: StateRequest,
+) => Promise<boolean>;
+export type CurrentStorageScope = (sender: ExtensionSender) =>
+  Promise<VerifiedStorageScope | null>;
+/** Compare only immutable authority and current rights, never untrusted keys.
+ * A browser document switch or loss of either lease invalidates the response.
+ */
+function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope|null):boolean {
+  if(!a||!b)return a===b;
+  const fields=(["installationId","workspaceId","connectorId",
+    "assignmentGeneration","bindingGeneration","bindingRevision","epoch",
+    "nativeIdentityDigest","tabId","documentId"] as const);
+  return fields.every(key=>a[key]===b[key]) &&
+    a.expiresAt>Date.now()&&b.expiresAt>Date.now() &&
+    [...a.permissions].sort().join(",")===[...b.permissions].sort().join(",");
+}
+export function installExtensionStateBroker(runtime: ExtensionRuntime,
+    store: KeyValueStore, authorize: StateAuthorization,
+    currentScope: CurrentStorageScope): void {
+  runtime.onMessage.addListener((message,sender) => {
+    if (!message || typeof message!=="object" || Array.isArray(message) ||
+        (message as {type?:unknown}).type!==REQUEST_TYPE) return undefined;
+    const rid=(message as {requestId?:unknown}).requestId;
+    const requestId=typeof rid==="string" && REQUEST_ID.test(rid)
+      ? rid : "00000000-0000-0000-0000-000000000000";
+    if (!authorizeStorageSender(sender,runtime.id))
+      return Promise.resolve({ok:false,requestId,code:"SENDER_DENIED"});
+    return (async (): Promise<StateResponse> => {
+      try {
+        const req=parseStateRequest(message);
+        if (!(await authorize(sender,req)))
+          return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
+        // Read the authoritative extension-owned identity, never an identity
+        // claimed inside a page-origin or content message. Missing/corrupt
+        // identity must not expose historical foreign-installation data.
+        const verified=await currentScope(sender);
+        if(req.op==="list"&&req.scopeRequired===true&&!verified)
+          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
+        if(req.op!=="list"&&!verified &&
+          (req.key?.startsWith("perch:binding-v2:")||
+           req.key?.startsWith("perch:workspace:")||
+           req.key?.startsWith("perch:operation:")))
+          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
+        const needsInstallationFence=!!verified||req.op==="list" ||
+          req.key?.startsWith(BINDING_DATA_PREFIX) ||
+          req.key?.startsWith(BACKUP_SIGNING_PREFIX);
+        const rawInstallation=needsInstallationFence
+          ? await store.get<unknown>(PRIVATE_INSTALLATION_ID) : undefined;
+        if(rawInstallation!==undefined &&
+          (typeof rawInstallation!=="string"||!INSTALLATION_ID.test(rawInstallation)))
+          throw new BrowserError("STORAGE_CORRUPT",
+            "Extension-owned installation identity is invalid.");
+        const installationId=rawInstallation as string|undefined;
+        // The capability above is refreshed from authenticated Registry
+        // authority; caller-provided key strings never establish scope.
+        if(verified && verified.installationId!==installationId)
+          throw new BrowserError("SCOPE_DENIED","Extension installation identity changed.");
+        const postflight=async(mutated:boolean):Promise<void>=>{
+          try {
+            if(!(await authorize(sender,req))||
+               !sameStorageAuthority(verified,await currentScope(sender)))
+              throw new BrowserError("SCOPE_DENIED",
+                "Extension storage authority changed during the operation.");
+            if(verified &&
+              (await store.get<unknown>(PRIVATE_INSTALLATION_ID))!==verified.installationId)
+              throw new BrowserError("SCOPE_DENIED",
+                "Extension installation identity changed.");
+          }catch{
+            // A started IDB write may have committed: never claim success,
+            // replay, roll back, or erase its unknown-effect evidence.
+            throw new BrowserError(mutated?"STORAGE_EFFECT_UNKNOWN":"SCOPE_DENIED",
+              "Scoped storage result lost authorization during publication.");
+          }
+        };
+        if (req.op==="list") {
+          const keys=filterScopedKeys((await store.list()).filter(key=>
+            key!==PRIVATE_INSTALLATION_ID && !key.startsWith(PRIVATE_KEY_PREFIX) &&
+            ownedInstallationKey(key,installationId)),verified);
+          if (new TextEncoder().encode(JSON.stringify(keys)).byteLength>MAX_RESULT_BYTES)
+            throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded transfer cap.");
+          await postflight(false);
+          return {ok:true,requestId:req.requestId,keys};
+        }
+        const key=req.key!;
+        if (!ownedInstallationKey(key,installationId) ||
+            classifyScopedKey(key,req.op,verified)==="deny")
+          return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
+        if (req.op==="get") {
+          const value=await store.get<unknown>(key);
+          if (value!==undefined && new TextEncoder().encode(JSON.stringify(value)).byteLength>MAX_RESULT_BYTES)
+            throw new BrowserError("LIMIT_EXCEEDED",
+              "Large storage values require existing chunked journal reads.");
+          await postflight(false);
+          return {ok:true,requestId:req.requestId,found:value!==undefined,
+            ...(value!==undefined ? {value} : {})};
+        }
+        if (req.op==="set") await store.set(key,req.value);
+        else if (req.op==="delete") await store.delete(key);
+        await postflight(true);
+        return {ok:true,requestId:req.requestId};
+      } catch(error) {
+        const code=error instanceof BrowserError ? error.code : "STORAGE_EFFECT_UNKNOWN";
+        // Never log or echo a key, source bytes, credential or stack trace.
+        return {ok:false,requestId,code};
+      }
+    })();
+  });
+}
+
+/** This client is usable ONLY from an isolated extension content script.
+ * Do not expose it to page postMessage, exportFunction or unsafeWindow.
+ */
+export class BackgroundStateClient implements KeyValueStore {
+  private lastLease?:ClaimedLease;
+  private alias?:VerifiedAliasRoot;
+  constructor(private readonly runtime: ExtensionRuntime) {}
+  async bindLease(lease:ClaimedLease):Promise<void>{
+    this.lastLease=undefined;
+    this.alias=undefined;
+    const requestId=crypto.randomUUID();
+    const raw=await this.runtime.sendMessage({
+      type:SCOPE_CHANNEL,action:"bind",requestId,lease,
+    }) as {ok?:unknown;requestId?:unknown;code?:unknown;
+      epochPrefix?:unknown;epoch?:unknown}|undefined;
+    if(!raw||raw.ok!==true||raw.requestId!==requestId)
+      throw new BrowserError(typeof raw?.code==="string"?raw.code:
+        "SCOPE_UNAVAILABLE","Browser lease was not independently verified.");
+    if(typeof raw.epochPrefix!=="string"||!Number.isSafeInteger(raw.epoch))
+      throw new BrowserError("SCOPE_UNAVAILABLE","Verified Binding reference is missing.");
+    const alias={epochPrefix:raw.epochPrefix,epoch:raw.epoch as number};
+    physicalLocalKey("perch:lifecycle:proof",alias); // Validate fixed schema.
+    this.alias=alias;
+    this.lastLease={...lease};
+  }
+  async unbindLease():Promise<void>{
+    this.lastLease=undefined;
+    this.alias=undefined;
+    const requestId=crypto.randomUUID();
+    const raw=(await this.runtime.sendMessage({
+      type:SCOPE_CHANNEL,action:"unbind",requestId,
+    })) as {ok?:unknown;requestId?:unknown}|undefined;
+    if(!raw||raw.ok!==true||raw.requestId!==requestId)
+      throw new BrowserError("SCOPE_UNAVAILABLE","Background lease release unconfirmed.");
+  }
+  private async ask(op: StorageOperation,key?:string,value?:unknown): Promise<StateResponse> {
+    const requestId=crypto.randomUUID();
+    const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
+    const request={type:REQUEST_TYPE,requestId,op,
+      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="set"?{value}:{}),
+      ...(op==="list"&&this.lastLease?{scopeRequired:true}:{})} as StateRequest;
+    parseStateRequest(request);
+    let raw=await this.runtime.sendMessage(request);
+    if(raw&&typeof raw==="object"&&!Array.isArray(raw) &&
+       (raw as {code?:unknown}).code==="SCOPE_UNBOUND"&&this.lastLease) {
+      // Exactly one fresh gateway validation after background restart.
+      // Never retry an unacknowledged write or a revoked permit.
+      const original=this.lastLease,previousAlias=this.alias;
+      await this.bindLease(original);
+      if(!previousAlias||!this.alias||
+         previousAlias.epochPrefix!==this.alias.epochPrefix||
+         previousAlias.epoch!==this.alias.epoch)
+        throw new BrowserError("STALE_EPOCH",
+          "Background restart changed the Binding; old scope not adopted.");
+      raw=await this.runtime.sendMessage(request);
+    }
+    if (!raw || typeof raw!=="object" || Array.isArray(raw))
+      throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Extension storage broker gave no response.");
+    const response=raw as Partial<StateResponse>;
+    if (response.requestId!==requestId || typeof response.ok!=="boolean")
+      throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Extension storage response was stale or invalid.");
+    if (!response.ok) {
+      const code = "code" in response ? response.code : undefined;
+      throw new BrowserError(
+        typeof code==="string" && /^[A-Z][A-Z0-9_]{1,47}$/.test(code)
+          ? code : "STORAGE_EFFECT_UNKNOWN",
+        "Extension storage operation was denied or unconfirmed.");
+    }
+    return response as StateResponse;
+  }
+  async get<T>(key:string):Promise<T|undefined> {
+    const response=await this.ask("get",key);
+    if (!response.ok || typeof response.found!=="boolean" ||
+        (response.found && !hasOwn(response,"value")))
+      throw new BrowserError("STORAGE_CORRUPT","Invalid extension storage read response.");
+    return (response.found ? response.value : undefined) as T | undefined;
+  }
+  async set<T>(key:string,value:T):Promise<void> {await this.ask("set",key,value);}
+  async delete(key:string):Promise<void> {await this.ask("delete",key);}
+  async list():Promise<string[]> {
+    const response=await this.ask("list");
+    if (!response.ok || !Array.isArray(response.keys) ||
+        response.keys.some(k=>typeof k!=="string" || !k.startsWith("perch:")))
+      throw new BrowserError("STORAGE_CORRUPT","Invalid extension storage key response.");
+    const logical=response.keys.map(key=>logicalLocalKey(key,this.alias))
+      .filter((key):key is string=>typeof key==="string");
+    return [...new Set(logical)].sort();
+  }
+}
+
+/** Intended privileged entrypoint after exact sender/IDB verification.
+ * EX1 XPI does not yet invoke this: retain an inactive release shell.
+ */
+export function prepareBackgroundStateBroker(
+  runtime: ExtensionRuntime, factory: IDBFactory, authorize: StateAuthorization,
+  currentScope: CurrentStorageScope,
+): void {
+  installExtensionStateBroker(runtime,new FirefoxIndexedDbStore(factory),authorize,currentScope);
+}

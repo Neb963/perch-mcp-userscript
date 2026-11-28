@@ -1,3 +1,5 @@
+> **Browser client amendment:** The release target is now **one Firefox XPI**, not Violentmonkey. [The accepted owner amendment](v0.3/FIREFOX-EXTENSION-AUTHORITY.md) changes browser packaging, privileged capture and local persistence adapters, **not** existing MCP Target/Binding/Epoch, Grants, operation IDs, DO receipts or gateway security semantics. No generic privileged browser RPC is permitted. Wire changes, if unavoidable, require their own versioned migration and tests.
+
 # Protocol and persistence
 
 [Implementation specification §§2–4](v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#2-connector-authorization-and-assignment-contract) defines the normative v2 authorization and operation wire contract. The tables and routes below this summary describe the legacy contract and v0.2.0 storage. New management interfaces belong behind the existing admin credential and v2 activation gate.

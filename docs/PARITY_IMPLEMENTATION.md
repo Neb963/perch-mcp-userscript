@@ -1,3 +1,5 @@
+> **HISTORICAL v0.1/0.2 Helper-parity research only.** This document predates the accepted 19-tool v0.3 development contract and the 2026-11-28 [single Firefox XPI screenshot decision](v0.3/FIREFOX-EXTENSION-AUTHORITY.md). Its userscript-only capture proposals (including no-extension alternatives) are not current product direction; do not implement retired Helper/media tools or re-investigate browser screenshot feasibility. Preserve unrelated factual platform observations for compatibility.
+
 # Functional parity implementation and remaining evidence
 
 Reviewed 2026-11-26. Public read-only documentation/source review and deterministic adapter tests were performed. No paid generation, production-state mutation, provider sign-in, private Helper request or display capture was performed. None of the findings below is a T3/T4 parity pass.

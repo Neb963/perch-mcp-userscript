@@ -1,4 +1,4 @@
-import { DevelopmentPreview } from './development-preview.js';
+import { DevelopmentPreview, type PreviewCapturePort } from './development-preview.js';
 import { developmentInfo, saveDevelopment } from './development-save.js';
 import { executeDevelopment, type DevelopmentContext } from './development-v2.js';
 import { createComputeWorkerClient, ExecutionError } from "./compute.js";
@@ -36,8 +36,10 @@ export class RuntimeTools implements AdditionalTools {
     private store: KeyValueStore,
     private doc: Document = document,
     workerSource = __COMPUTE_WORKER_SOURCE__,
+    private readonly capturePort?: PreviewCapturePort,
+    createWorker?: (source:string) => Worker,
   ) {
-    this.compute = createComputeWorkerClient(workerSource);
+    this.compute = createComputeWorkerClient(workerSource,createWorker);
   }
   callDevelopment(context: DevelopmentContext): Promise<unknown> {
     return executeDevelopment({...context, additional: async (name,args,scope) => {
@@ -46,7 +48,9 @@ export class RuntimeTools implements AdditionalTools {
       const key = context.vfs.prefix;
       let preview = this.developmentPreviews.get(key);
       if (!preview) {
-        preview = new DevelopmentPreview(this.page,this.doc,async ()=>(await context.vfs.adapter.snapshot()).revision);
+        preview = new DevelopmentPreview(this.page,this.doc,
+          async ()=>(await context.vfs.adapter.snapshot()).revision,
+          this.capturePort);
         this.developmentPreviews.set(key,preview);
       }
       return preview.run(name,args,context,scope);

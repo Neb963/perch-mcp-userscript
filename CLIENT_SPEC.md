@@ -1,14 +1,16 @@
+> **Accepted 2026-11-28 owner amendment:** [one Firefox WebExtension XPI](docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md) replaces Violentmonkey as the canonical browser client and supplies the supported preview-only screenshot mechanism. The current code remains a userscript and the end-to-end extension/MCP path is unimplemented. Preserve the original v0.3 19-tool/Target/Grant/persistence contracts; read older platform descriptions below as superseded where they conflict.
+
 # Perch MCP v0.3 client specification
 
 The accepted [v0.3 implementation specification](docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md) controls v0.3 requirements and acceptance. The [design proposal](docs/v0.3/PERCH-MCP-V0.3-DESIGN-PROPOSAL.md) records research and trade-offs. Historical references below describe the v0.1 and v0.2.0 lineage. The v0.3 contract applies only when the corresponding implementation is verified and the Operator activates it.
 
-Perch MCP provides remote Perchance development from one Firefox/Violentmonkey userscript and one Cloudflare Worker deployment. One OAuth Connector can authorize multiple explicitly assigned Workspaces, each assigned to at most one Connector. Every execution call uses an explicit Target. The Registry derives authorization from the active Grant and current Assignment and Binding. The browser executes only within the verified lease and native identity. Same-Connector conversations share OAuth authority. Use separate Connectors when tasks require isolation.
+Perch MCP provides remote Perchance development from one Firefox WebExtension XPI and one Cloudflare Worker deployment. One OAuth Connector can authorize multiple explicitly assigned Workspaces, each assigned to at most one Connector. Every execution call uses an explicit Target. The Registry derives authorization from the active Grant and current Assignment and Binding. The browser executes only within the verified lease and native identity. Same-Connector conversations share OAuth authority. Use separate Connectors when tasks require isolation.
 
 The public v2 contract contains 19 tools for filesystem, preview, compute, retrieval, status, Save, cancellation and batching. The agent uses a versioned local knowledge package. Native generator lifecycle stays with the Operator in Perchance. Source edits remain unsaved until an authorized explicit Save with independent stored-source verification. Preserve unresolved effects and the existing compatibility readers, operator recovery, Activity, BLOB transport and HTTP authority with optional advisory push.
 
 | Earlier requirement | v0.3 decision |
 |---|---|
-| C01–C03 | Preserve single userscript and Worker, dashboard setup, secure pairing and credential separation. |
+| C01–C03 | Preserve one Firefox extension and one Worker, dashboard setup, secure pairing and credential separation. |
 | C04–C06 | Use Connector Grant and exclusive per-Workspace assignment. An eligible v2 rebind advances Binding generation and Epoch and keeps the Connector Grant. A legacy Grant stays fixed to its old Binding. |
 | C07–C10 | Preserve native draft and exact binary file handling, verified preview, isolated compute, bounded public retrieval and explicit verified Save under the new tool and revision contracts. |
 | C11–C12 | Supersede full Helper parity. Retire external media, public asset upload, production-state access and model-facing generator lifecycle, attachment and legacy helper tools. Preserve real preview capture as a capability gate. |
@@ -44,13 +46,13 @@ Status: accepted v0.1 contract; candidate implementation and external acceptance
 ## 2. Scope and acceptance
 | ID | Actor / trigger / required outcome | Verification |
 |---|---|---|
-| C01 | Operator installs one distributable userscript; instances initialize in matching Firefox documents without local services. | Fresh supported Firefox profile, no daemon. |
+| C01 | Operator installs one distributable Firefox XPI; instances initialize in matching Firefox documents without local services. | Fresh supported Firefox profile, no daemon. |
 | C02 | Operator deploys one Worker using dashboard-based guided setup; all storage bindings and migrations supplied by repository; no CLI required for normal install. | Clean Cloudflare account guided install; fallback documented. |
-| C03 | Operator pairs userscript with gateway once using URL + one-time secret; gateway never accepts default credentials. | Wrong/replayed secret denied; copied URL alone grants nothing. |
+| C03 | Operator pairs extension with gateway once using URL + one-time secret; gateway never accepts default credentials. | Wrong/replayed secret denied; copied URL alone grants nothing. |
 | C04 | Operator creates named Agent and Workspace, attaches current editor, copies endpoint and approves OAuth. | Two connectors using same provider account access separate tabs; no manual Cloudflare changes. |
 | C05 | Gateway binds every MCP request to authenticated Grant and current assignment. | Swapped endpoint, guessed IDs, changed tool args, stale grants denied. |
 | C06 | Operator suspends, revokes, renames, reconnects or explicitly rebinds without affecting other Workspaces. | Independent operations continue; rebind invalidates old grants/epoch; no silent access transfer. |
-| C07 | Userscript reads and edits unsaved PJS, HTML, src files and isolated scratch using documented virtual paths. | Real native draft edits, undo, readback, binary/empty files, preservation of unrelated files. |
+| C07 | Extension content controller reads and edits unsaved PJS, HTML, src files and isolated scratch using documented virtual paths. | Real native draft edits, undo, readback, binary/empty files, preservation of unrelated files. |
 | C08 | Agent refreshes and evaluates current preview, inspects console/errors and changes viewport without saving. | Disposable generator verifies unsaved source, line numbers, images/results and stale preview errors. |
 | C09 | Agent performs isolated computation and external resource retrieval through bounded explicit capabilities. | No credentials, privileged network or other Workspace escape; termination and partial-effect tests. |
 | C10 | Agent saves only with permission and current identity, base and explicit intent. | Native Save + independent complete source comparison; uncertain effects held. |
@@ -60,9 +62,9 @@ Status: accepted v0.1 contract; candidate implementation and external acceptance
 | C14 | Gateway supplies Resources as searchable tools and optional MCP resources/prompts. | Web clients can retrieve all applicable instructions even if resource/prompt UI absent. |
 | C15 | Operator can assign Resources globally, to Workspace or Agent; security policy is not a Resource. | Deterministic resolution; unauthorized private resource inaccessible. |
 | C16 | Independent Workspaces run concurrently, with no hardcoded global agent count; capacity limited by measured configurable budgets. | 1/5/10/20 synthetic plus 5–10 real browser target, overload explicit. |
-| C17 | Userscript and gateway expose actionable state and redacted operation history. | Inject offline, expired grant, stale revision, challenge, quota, busy, wrong target and unknown result; each has distinct status and recovery. |
+| C17 | Extension and gateway expose actionable state and redacted operation history. | Inject offline, expired grant, stale revision, challenge, quota, busy, wrong target and unknown result; each has distinct status and recovery. |
 | C18 | Operator can export/import Resource library and settings separately from Workspace source backups. | Secrets excluded; restore produces new installation credentials and requires rebind. |
-| C19 | Operator can update compatible userscript/Worker independently; incompatible versions disable remote execution without blocking normal editor use. | Upgrade and rollback tests with dirty draft and active operation. |
+| C19 | Operator can update compatible extension/Worker independently; incompatible versions disable remote execution without blocking normal editor use. | Upgrade and rollback tests with dirty draft and active operation. |
 | C20 | Operator can disable remote execution immediately for one or all Workspaces. | New admissions denied; already-dispatched effects reconciled, no false cancellation claims. |
 
 ## 3. Operator workflows

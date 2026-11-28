@@ -1,3 +1,5 @@
+> **Current v0.3 interface amendment:** only `capture_page_image` is in the [19-tool v2 catalog](TOOLS.md); `read_image` and `generate_image` below are historical v0.1/v0.2 tools, not active MCP endpoints. The accepted one-XPI screenshot path is [Firefox rectangular preview capture](v0.3/FIREFOX-EXTENSION-AUTHORITY.md) and must reuse the scoped bounded image-transfer semantics described here after actual pixel/source/ACL validation. The standalone capture probe does not prove the MCP transfer.
+
 # Bounded image result transfer
 
 `read_image`, `generate_image`, and `capture_page_image` can return up to 1 MiB of image bytes. Their base64 encoding can exceed the 512 KiB browser request limit and the 256 KiB inline terminal journal limit. The trusted BrowserController uploads successful image payloads before recording the terminal result. The journal stores a scoped reference. An authorized `operation_status` request resolves the reference, and the MCP formatter emits standard `image` content blocks.

@@ -6,6 +6,8 @@ import { resolveNativePageRealm } from "./page-context.js";
 import { reconnectCandidate } from "./autoconnect.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { GMStore } from "./storage.js";
+import { digest, type KeyValueStore } from "./native-types.js";
+import type { PreviewCapturePort } from "./development-preview.js";
 import { GatewayTransport, TransportError, gatewayOrigin } from "./transport.js";
 import { BrowserController } from "./controller.js";
 import { DocumentDraftStore } from "./resource-drafts.js";
@@ -14,6 +16,7 @@ import {
   mountManager,
   type ManagerClient,
   type ManagerHandle,
+  type WorkspaceTransitionReceipt,
 } from "./manager.js";
 
 declare const unsafeWindow: Window;
@@ -35,33 +38,79 @@ declare function GM_registerMenuCommand(
 ): unknown;
 declare function GM_setClipboard(text: string): void;
 
-async function start(): Promise<void> {
+/** Only isolated browser-platform entrypoints may supply this contract. */
+export interface BrowserPlatform {
+  readonly store: KeyValueStore;
+  readonly page: unknown;
+  readonly cloneInto?: (value: unknown, target: unknown) => unknown;
+  readonly environment: {
+    readonly injectInto: "content";
+    readonly name: string;
+    readonly version: string;
+  };
+  readonly copy: (text: string) => Promise<void>;
+  readonly registerMenu: (label: string, open: () => void) => void;
+  /** Disabled in legacy userscript; Firefox injection must be separately authorized. */
+  readonly capture?: PreviewCapturePort;
+  /** Extension-owned packaged worker, never a Blob/eval URL. */
+  readonly createComputeWorker?: (source:string) => Worker;
+  readonly storageLease?: {
+    bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;
+      leaseCredential:string;bindingRevision:number}):Promise<void>;
+    unbindLease():Promise<void>;
+  };
+}
+let extensionStopRequested=false;
+let extensionPause: (()=>Promise<void>)|undefined;
+/** Content-side pause is local first: no pending storage ack or network
+ * heartbeat may keep a deactivated extension writer running.
+ */
+export async function pausePerchMcpExtension():Promise<void>{
+  extensionStopRequested=true;
+  await extensionPause?.();
+}
+async function start(platform?: BrowserPlatform): Promise<void> {
+  if(platform && extensionStopRequested)return;
   if (
     window.top !== window.self ||
     location.origin !== "https://perchance.org" ||
     /^\/(?:ai-agent|upload|login|signup)(?:\/|$)/.test(location.pathname)
   )
     return;
-  const store = new GMStore({
+  const store: KeyValueStore = platform?.store ?? new GMStore({
     getValue: GM_getValue,
     setValue: GM_setValue,
     deleteValue: GM_deleteValue,
     listValues: GM_listValues,
   });
   const transport = new GatewayTransport(store);
+  const receiptId = /^[0-9a-f-]{36}$/;
+  const transitionActions = new Set(["assign", "detach", "rebind", "transfer", "unassign"]);
+  async function transitionPrefix() {
+    const config = transport.configuration();
+    if (!config.paired || !config.browserInstallationId)
+      throw new Error("Pairing identity is unavailable.");
+    return "perch:manager-transition:" + await digest(JSON.stringify([config.origin, config.browserInstallationId])) + ":";
+  }
+  async function transitionKeys(prefix: string) {
+    const keys = (await store.list()).filter(key => key.startsWith(prefix)).sort();
+    if (keys.length > 100) throw new Error("Retained transition records exceed the inspection limit.");
+    return keys;
+  }
   let initializationError = false;
   try {
     await transport.initialize();
   } catch {
     initializationError = true;
   }
-  const page = resolveNativePageRealm(
+  const page = platform?.page ?? resolveNativePageRealm(
     window,
     typeof unsafeWindow !== "undefined" ? unsafeWindow : undefined,
   );
   const adapter = new NativeAdapter(page, {
-    cloneInto:
-      typeof cloneInto === "function" ? (v) => cloneInto(v, page) : undefined,
+    cloneInto: platform?.cloneInto
+      ? (v) => platform.cloneInto!(v, page)
+      : typeof cloneInto === "function" ? (v) => cloneInto(v, page) : undefined,
     // The owner supplied native HAR evidence for Save, Rename and Listing.
     // Gateway policy, Grant, owner/lease and exact readback remain independent.
     externalWritesVerified: true,
@@ -95,7 +144,8 @@ async function start(): Promise<void> {
     if(reconnectTimer)clearTimeout(reconnectTimer);
     reconnectTimer=undefined;
   };
-  const runtime = new RuntimeTools(page, store, document);
+  const runtime = new RuntimeTools(page, store, document,
+    platform ? "" : undefined, platform?.capture, platform?.createComputeWorker);
   const lifecycle = new NativeLifecycle(adapter,page,
     new LiveLifecycleReadback(adapter),store,{externalWritesVerified:true});
   const controller = new BrowserController(
@@ -120,7 +170,29 @@ async function start(): Promise<void> {
     },
     lifecycle,
     (message) => window.confirm(message),
+    platform?.storageLease,
   );
+  if(platform){
+    extensionPause=async()=>{
+      if(closing)return;
+      closing=true;
+      manualConnectionEpoch++;
+      if(bootstrapTimer)clearTimeout(bootstrapTimer);
+      bootstrapTimer=undefined;
+      reconnectWorkspace=undefined;
+      clearReconnect();
+      reconnectAttempt=0;
+      // Pause locally before waiting for the server. This avoids any new
+      // native mutations after operator deactivation.
+      const stopped=controller.pause();
+      manager?.destroy();
+      await stopped;
+    };
+    if(extensionStopRequested){
+      await extensionPause();
+      return;
+    }
+  }
   const download = (name: string, data: string | Uint8Array, mime: string) => {
     const blob = new Blob(
       [typeof data === "string" ? data : (data.slice().buffer as ArrayBuffer)],
@@ -146,7 +218,7 @@ async function start(): Promise<void> {
           (workspace.contractVersion !== 2 ||
             held.bindingGeneration === workspace.bindingGeneration &&
             held.assignmentGeneration === workspace.assignmentGeneration)) return;
-      if (typeof GM_info === "undefined" || GM_info.injectInto !== "content")
+      if (!platform && (typeof GM_info === "undefined" || GM_info.injectInto !== "content"))
         throw new Error("Verified isolated Violentmonkey content injection is required.");
       const health = await transport.health() as { schemaVersion?: number };
       if (health.schemaVersion !== 1)
@@ -236,7 +308,7 @@ async function start(): Promise<void> {
       preview: runtime.diagnostics(),
     }),
     promptSecret: async (purpose) => {
-      if (typeof GM_info === "undefined" || GM_info.injectInto !== "content")
+      if (!platform && (typeof GM_info === "undefined" || GM_info.injectInto !== "content"))
         throw new Error(
           "Verified isolated Violentmonkey content context is required for credential entry.",
         );
@@ -254,6 +326,33 @@ async function start(): Promise<void> {
       await transport.recover(origin, secret);
     },
     configuration: () => transport.configuration(),
+    transitionReceipts: {
+      async list() {
+        const prefix = await transitionPrefix();
+        const keys = await transitionKeys(prefix);
+        return await Promise.all(keys.map(async key => {
+          const receipt = await store.get<WorkspaceTransitionReceipt>(key);
+          if (!receipt || key !== prefix + receipt.key || !receiptId.test(receipt.key) ||
+              !/^[A-Za-z0-9_-]{1,128}$/.test(receipt.workspaceId) || !transitionActions.has(receipt.action))
+            throw new Error("A retained Workspace transition record could not be verified.");
+          return receipt;
+        }));
+      },
+      async retain(receipt) {
+        const prefix = await transitionPrefix();
+        if ((await transitionKeys(prefix)).length >= 100)
+          throw new Error("Inspect retained Workspace transitions before submitting another.");
+        const key = prefix + receipt.key;
+        await store.set(key, receipt);
+        const verified = await store.get<WorkspaceTransitionReceipt>(key);
+        if (verified?.key !== receipt.key || verified.workspaceId !== receipt.workspaceId || verified.action !== receipt.action)
+          throw new Error("The Workspace transition locator could not be read back.");
+      },
+      async retire(key) {
+        if (!receiptId.test(key)) throw new Error("Invalid transition receipt ID.");
+        await store.delete((await transitionPrefix()) + key);
+      },
+    },
     currentIdentity: async () => ({
       ...(await adapter.identity()),
       browserInstallationId: await transport.installationId(),
@@ -301,7 +400,10 @@ async function start(): Promise<void> {
           reason: "Stopped locally, but automatic-restart suppression could not be saved. Repair userscript storage before reloading.",
         });
     },
-    copy: async (text) => GM_setClipboard(text),
+    copy: async (text) => {
+      if (platform) return platform.copy(text);
+      GM_setClipboard(text);
+    },
     download,
     drafts: new DocumentDraftStore(store, controller.tabInstanceId),
     localDrafts: () =>
@@ -309,11 +411,12 @@ async function start(): Promise<void> {
     probe: async () => ({
       ...(await adapter.probe()),
       manager: {
-        name:
-          typeof GM_info === "undefined" ? "unknown" : GM_info.scriptHandler,
-        version: typeof GM_info === "undefined" ? "unknown" : GM_info.version,
-        injectInto:
-          typeof GM_info === "undefined" ? "unknown" : GM_info.injectInto,
+        name: platform?.environment.name ??
+          (typeof GM_info === "undefined" ? "unknown" : GM_info.scriptHandler),
+        version: platform?.environment.version ??
+          (typeof GM_info === "undefined" ? "unknown" : GM_info.version),
+        injectInto: platform?.environment.injectInto ??
+          (typeof GM_info === "undefined" ? "unknown" : GM_info.injectInto),
       },
       externalVerification: "HAR-confirmed native Save/Rename/Listing enabled by operator; gateway native-actions policy, owner, Grant and exact post-effect readback remain required.",
     }),
@@ -325,12 +428,25 @@ async function start(): Promise<void> {
       await transport.disconnect();
     },
     sourceBackup: () => controller.sourceBackup(),
+    previewSourceRestore: (archive, mode) => controller.previewSourceRestore(archive, mode),
+    listCheckpoints: scopeId => controller.listCheckpoints(scopeId),
+    exportCheckpoint: (scopeId, checkpointId) => controller.exportCheckpoint(scopeId, checkpointId),
+    setCheckpointPinned: (scopeId, checkpointId, pinned) => controller.setCheckpointPinned(scopeId, checkpointId, pinned),
+    stagePrivateFile: (path, bytes) => controller.stagePrivateFile(path, bytes),
+    listPrivateFiles: () => controller.listPrivateFiles(),
+    previewPrivateFileImport: id => controller.previewPrivateFileImport(id),
+    importPrivateFile: (id, revision) => controller.importPrivateFile(id, revision),
     reconcileOperation: (operation) => controller.reconcileOperation(operation),
     localRecovery: workspaceId => controller.localRecovery(workspaceId),
+    localRecoveryScopes: () => controller.localRecoveryScopes(),
+    inspectLocalRecovery: scopeId => controller.inspectLocalRecovery(scopeId),
+    exportLocalRecovery: scopeId => controller.exportLocalRecovery(scopeId),
+    resolveRetainedLocalHold: (scopeId, recordId, expectedInspection, evidence) =>
+      controller.resolveRetainedLocalHold(scopeId, recordId, expectedInspection, evidence),
     exportWorkspaceEvidence: workspaceId => exportWorkspaceEvidence(store,workspaceId),
     resolveLocalHold: (workspaceId,journalId,expectedRevision,evidence) =>
       controller.resolveLocalHold(workspaceId,journalId,expectedRevision,evidence),
-    restoreSourceBackup: (backup) => controller.restoreSourceBackup(backup),
+    restoreSourceBackup: (backup, intent) => controller.restoreSourceBackup(backup, intent),
     importSettings: async (settings) => {
       manualConnectionEpoch++;
       const origin = gatewayOrigin(settings.gatewayOrigin);
@@ -360,9 +476,9 @@ async function start(): Promise<void> {
       reason:
         "Stored pairing incompatible. Export local data and recover pairing.",
     });
-  GM_registerMenuCommand("Open Perch MCP", () => {
-    void manager?.open();
-  });
+  const openManager = () => { void manager?.open(); };
+  if (platform) platform.registerMenu("Open Perch MCP", openManager);
+  else GM_registerMenuCommand("Open Perch MCP", openManager);
   async function resumeBoundEditor(): Promise<void> {
     if (initializationError || !transport.configuration().paired || closing ||
         bootstrapRunning || controller.diagnostics().leasePresent)return;
@@ -480,25 +596,25 @@ async function start(): Promise<void> {
     }
   });
 }
-if (document.readyState === "loading")
-  document.addEventListener(
-    "DOMContentLoaded",
-    () => {
-      void start().catch(() => {
-        console.warn("Perch MCP", {
-          code: "INITIALIZATION_FAILED",
-          recovery:
-            "Verify Violentmonkey content injection and reload. Native editing remains available.",
-        });
-      });
-    },
-    { once: true },
-  );
-else
-  void start().catch(() => {
+/** EX2 shared controller entrypoint. The EX1 XPI must remain inactive until
+ * EX3 migration/dual-writer authority is implemented and verified. */
+export function startPerchMcpExtension(platform: BrowserPlatform): void {
+  extensionStopRequested=false;
+  scheduleStart(platform);
+}
+function scheduleStart(platform?: BrowserPlatform): void {
+  const run = () => { void start(platform).catch(() => {
     console.warn("Perch MCP", {
       code: "INITIALIZATION_FAILED",
-      recovery:
-        "Verify Violentmonkey content injection and reload. Native editing remains available.",
+      recovery: platform
+        ? "Extension controller halted; preserve local state and inspect Recovery."
+        : "Verify Violentmonkey content injection and reload. Native editing remains available.",
     });
-  });
+  }); };
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", run, { once: true });
+  else run();
+}
+declare const __PERCH_EXTENSION_BUILD__: boolean;
+if (typeof __PERCH_EXTENSION_BUILD__ === "undefined" || !__PERCH_EXTENSION_BUILD__)
+  scheduleStart();

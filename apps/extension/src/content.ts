@@ -1,0 +1,92 @@
+import { startPerchMcpExtension, pausePerchMcpExtension,
+  type BrowserPlatform } from "../../userscript/src/main.js";
+import { BrowserError } from "../../userscript/src/native-types.js";
+import { BackgroundStateClient,type ExtensionRuntime,
+  type ExtensionSender } from "./state-broker.js";
+import { BOOT_CHANNEL } from "./activation-handler.js";
+import { INSTALLATION_KEY } from "./activation.js";
+import { APP_VERSION } from "../../../packages/contracts/src/index.js";
+import { createFirefoxPreviewCapturePort } from "./capture-client.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE } from "./protocol.js";
+
+interface Runtime extends ExtensionRuntime {
+  getURL(path:string):string;
+  sendMessage(message:unknown):Promise<unknown>;
+}
+declare const browser:{runtime:Runtime};
+declare const cloneInto:
+  | ((value:unknown,target:unknown)=>unknown) | undefined;
+interface FirefoxContentWindow extends Window { wrappedJSObject?:unknown }
+const validIdentity=/^[a-f0-9-]{36}$/;
+let started=false;
+let activationStarted=false;
+function trustedBackground(sender:ExtensionSender):boolean {
+  return sender.id===browser.runtime.id &&
+    (sender.url===undefined ||
+      sender.url.startsWith(browser.runtime.getURL("")));
+}
+browser.runtime.onMessage.addListener((message,sender)=>{
+  if(!message||typeof message!=="object"||Array.isArray(message)||
+     !trustedBackground(sender))return undefined;
+  const value=message as Record<string,unknown>;
+  if(value.type===DOCUMENT_PING_MESSAGE) {
+    if(typeof value.requestId!=="string" ||
+       !/^[a-f0-9-]{36}$/.test(value.requestId))
+      return undefined;
+    return Promise.resolve({ok:true,requestId:value.requestId,
+      origin:location.origin});
+  }
+  if(value.type===PAUSE_MESSAGE) {
+    if(Object.keys(value).length!==2||typeof value.requestId!=="string"||
+       !/^[a-f0-9-]{36}$/.test(value.requestId))return undefined;
+    activationStarted=false;
+    const requestId=value.requestId;
+    return pausePerchMcpExtension().then(()=>({
+      ok:true,requestId,paused:true,
+    })).catch(()=>({ok:false,requestId,code:"PAUSE_EFFECT_UNKNOWN"}));
+  }
+  return undefined;
+});
+async function bootstrap():Promise<void>{
+  if(started||activationStarted)return;
+  if(window.top!==window||location.origin!=="https://perchance.org"||
+    /^\/(?:ai-agent|upload|login|signup)(?:\/|$)/.test(location.pathname))return;
+  const requestId=crypto.randomUUID();
+  const raw=await browser.runtime.sendMessage({type:BOOT_CHANNEL,requestId});
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))return;
+  const state=raw as Record<string,unknown>;
+  if(state.ok!==true||state.requestId!==requestId||state.active!==true)return;
+  const page=(window as FirefoxContentWindow).wrappedJSObject;
+  if(!page||typeof cloneInto!=="function")
+    throw new BrowserError("UNSUPPORTED_INTERFACE",
+      "Firefox isolated page-realm adapter is unavailable; extension remains inactive.");
+  const store=new BackgroundStateClient(browser.runtime);
+  const identity=await store.get<string>(INSTALLATION_KEY);
+  if(typeof identity!=="string"||!validIdentity.test(identity))
+    throw new BrowserError("ACTIVATION_IDENTITY_MISMATCH",
+      "Operator-approved Firefox identity is absent; no new identity was generated.");
+  // This extension has no access to old Violentmonkey GM storage. Pairing is
+  // always explicit and cannot silently inherit an old installation ID.
+  const clone=cloneInto;
+  const platform:BrowserPlatform={
+    store,page,
+    storageLease:store,
+    cloneInto:(value,target)=>clone(value,target),
+    environment:{injectInto:"content",name:"Firefox WebExtension",
+      version:APP_VERSION},
+    copy:async text=>navigator.clipboard.writeText(text),
+    registerMenu:()=>{/* Manager has its own native launcher and browser action. */},
+    capture:createFirefoxPreviewCapturePort(browser.runtime),
+    createComputeWorker:()=>new Worker(browser.runtime.getURL("compute-worker.js")),
+  };
+  activationStarted=true;
+  started=true;
+  startPerchMcpExtension(platform);
+}
+void bootstrap().catch(error=>{
+  // No raw keys, pairing tokens, source or page content in diagnostics.
+  console.warn("Perch MCP Firefox",{
+    code:error instanceof BrowserError?error.code:"BOOTSTRAP_DENIED",
+    active:false,
+  });
+});

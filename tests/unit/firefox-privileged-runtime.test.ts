@@ -1,0 +1,153 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { MemoryStore } from "../../apps/userscript/src/storage.js";
+import { installPrivilegedExtensionServices,verifyActiveEditorDocument,
+  type PrivilegedBrowser } from "../../apps/extension/src/background-runtime.js";
+import { MANAGER_CHANNEL } from "../../apps/extension/src/activation-handler.js";
+import type { ExtensionSender } from "../../apps/extension/src/state-broker.js";
+
+const png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
+const manager:ExtensionSender={
+  id:"perch-mcp@neb963.local",frameId:0,
+  url:"moz-extension://ext/manager.html",origin:"moz-extension://ext",
+};
+const editor:ExtensionSender={
+  id:manager.id,frameId:0,
+  documentId:"77777777-7777-4777-8777-777777777777",
+  tab:{id:31,url:"https://perchance.org/example#edit"},
+  url:"https://perchance.org/example#edit",
+  origin:"https://perchance.org",documentLifecycle:"active",
+};
+const id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const ack={legacyUserscriptStopped:true,existingEffectsReconciled:true,
+  freshPairingAccepted:true} as const;
+function harness(){
+  const listeners:Array<(raw:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  let activeUrl=editor.url!;
+  let currentProof:{
+    scope:Record<string,unknown>;region:Record<string,unknown>;
+  }|undefined;
+  let captureCalls=0,pingCalls=0,pauses=0;
+  const api:PrivilegedBrowser={
+    runtime:{
+      id:manager.id!,
+      getURL:path=>"moz-extension://ext/"+path,
+      sendMessage:async()=>undefined,
+      onMessage:{addListener:f=>{listeners.push(f);}},
+    },
+    tabs:{
+      get:async tabId=>({id:tabId,url:activeUrl}),
+      query:async()=>[{id:31,url:activeUrl}],
+      sendMessage:async(tabId,raw,options)=>{
+        assert.equal(tabId,31);
+        const msg=raw as {type:string;requestId:string};
+        if(msg.type==="PERCH_EXTENSION_DOCUMENT_PING_V1"){
+          pingCalls++;
+          assert.equal(options.documentId,editor.documentId);
+          return {ok:true,requestId:msg.requestId,origin:"https://perchance.org"};
+        }
+        if(msg.type==="PERCH_PREVIEW_CAPTURE_PROOF_V1"){
+          assert.equal(options.documentId,editor.documentId);
+          return currentProof?{ok:true,requestId:msg.requestId,
+            scope:currentProof.scope,region:currentProof.region}:null;
+        }
+        if(msg.type==="PERCH_EXTENSION_PAUSE_V1"){
+          pauses++;
+          assert.equal(options.frameId,0);
+          return {ok:true,requestId:msg.requestId,paused:true};
+        }
+        throw new Error("Unexpected internal browser message");
+      },
+      captureTab:async(tabId,options)=>{
+        assert.equal(tabId,31);
+        assert.equal(options.format,"png");assert.equal(options.scale,1);
+        assert.deepEqual(options.rect,{x:1,y:2,width:1,height:1});
+        captureCalls++;
+        return png;
+      },
+    },
+  };
+  const store=new MemoryStore();
+  const activation=installPrivilegedExtensionServices(api,store,
+    async()=>({width:1,height:1}));
+  const send=async(raw:unknown,sender:ExtensionSender=editor)=>{
+    for(const listener of listeners){
+      const result=listener(raw,sender);
+      if(result!==undefined)return result as Promise<Record<string,any>>;
+    }
+    throw new Error("No privileged handler accepted the test message");
+  };
+  return {api,activation,store,send,
+    setUrl:(url:string)=>{activeUrl=url;},
+    setProof:(value:typeof currentProof)=>{currentProof=value;},
+    metrics:()=>({captureCalls,pingCalls,pauses})};
+}
+test("privileged broker denies before owner activation, reserved key writes and wrong navigation",async()=>{
+  const h=harness();
+  const request={type:"PERCH_EXTENSION_STORE_V1",requestId:id,
+    op:"set",key:"perch:fetch-approved-hosts",value:"safe"};
+  assert.equal((await h.send(request)).code,"SCOPE_DENIED");
+  assert.equal(await verifyActiveEditorDocument(h.api,editor,h.activation),false);
+  await h.activation.transition("activate",0,id,ack);
+  assert.equal(await verifyActiveEditorDocument(h.api,editor,h.activation),true);
+  assert.equal((await h.send(request)).ok,true);
+  assert.equal((await h.send({type:request.type,requestId:crypto.randomUUID(),
+    op:"get",key:"perch:fetch-approved-hosts"})).value,"safe");
+  assert.equal((await h.send({...request,key:"perch:extension:activation"})).code,
+    "SCOPE_DENIED");
+  assert.equal((await h.send({...request,key:"perch:installation-id"})).code,
+    "SCOPE_DENIED");
+  assert.equal((await h.send({type:request.type,requestId:crypto.randomUUID(),
+    op:"delete",key:"perch:installation-id"})).code,"SCOPE_DENIED");
+  assert.equal(typeof (await h.send({type:request.type,
+    requestId:crypto.randomUUID(),op:"get",key:"perch:installation-id"})).value,
+    "string");
+  assert.deepEqual((await h.send({type:request.type,requestId:crypto.randomUUID(),
+    op:"list"})).keys,["perch:fetch-approved-hosts"]);
+  h.setUrl("https://perchance.org/other");
+  assert.equal(await verifyActiveEditorDocument(h.api,editor,h.activation),false);
+  assert.equal((await h.send(request)).code,"SCOPE_DENIED");
+});
+test("rect-only screenshot requires owner gate and exact document proofs",async()=>{
+  const h=harness();
+  await h.activation.transition("activate",0,id,ack);
+  const scope={
+    target:"w2.ws1.1.1",workspaceId:"ws1",connectorId:"connector",
+    grantId:"grant",assignmentGeneration:1,bindingGeneration:1,
+    bindingRevision:1,permissionRevision:1,policyRevision:1,epoch:1,
+    tabInstanceId:"tab",operationId:"op",generatorId:"gen",draftId:"draft",
+    sourceRevision:"rev",previewRevision:"rev",previewEpoch:1,
+    deadlineMs:Date.now()+20000,
+  };
+  const region={x:1,y:2,width:1,height:1,
+    viewportWidth:1024,viewportHeight:768};
+  h.setProof({scope,region});
+  const input={type:"PERCH_PREVIEW_CAPTURE_V1",
+    requestId:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    scope,region,maxDimension:1024};
+  const result=await h.send(input);
+  assert.equal(result.ok,true);
+  assert.equal(result.content.length,1);
+  assert.equal(result.content[0].type,"image");
+  assert.ok(h.metrics().pingCalls>=4);
+  assert.equal(h.metrics().captureCalls,1);
+  const paused=await h.send({type:MANAGER_CHANNEL,
+    requestId:crypto.randomUUID(),action:"deactivate",expectedRevision:1},manager);
+  assert.equal(paused.ok,true);
+  assert.equal(paused.pauseConfirmed,true);
+  assert.equal((await h.send(input)).ok,false);
+  assert.equal(h.metrics().captureCalls,1);
+  assert.equal(h.metrics().pauses,1);
+});
+test("manager cannot be activated from content and pause reports acknowledgment",async()=>{
+  const h=harness();
+  const input={type:MANAGER_CHANNEL,requestId:id,
+    action:"activate",expectedRevision:0,acknowledged:ack};
+  assert.equal((await h.send(input,editor)).code,"SENDER_DENIED");
+  assert.equal((await h.send(input,manager)).ok,true);
+  const result=await h.send({type:MANAGER_CHANNEL,
+    requestId:crypto.randomUUID(),action:"deactivate",expectedRevision:1},manager);
+  assert.equal(result.ok,true);
+  assert.equal(result.pauseConfirmed,true);
+  assert.equal(h.metrics().pauses,1);
+});

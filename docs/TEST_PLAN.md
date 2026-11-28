@@ -1,3 +1,5 @@
+> **2026-11-28 test target:** [EXT-001..020 single-XPI owner requirements](v0.3/FIREFOX-EXTENSION-AUTHORITY.md) plus retained v0.3 gates. The owner-run standalone screenshot demonstrated Firefox preview-only pixels but did not qualify the integrated MCP screenshot or its revision/authorization/transport. Require XPI manifest/permission checks, content/background isolation, storage and browser restart, correct occlusion/scale/clip/privacy rejection, exact image result and safe cutover. Old Violentmonkey cases below are compatibility tests, not sufficient evidence for the new product.
+
 # Verification and release gates
 
 ## v0.3 acceptance
@@ -10,7 +12,7 @@ Use [the normative A01–A34 and OWNER-01–04 matrix](v0.3/PERCH-MCP-V0.3-IMPLE
 | T1 | Deterministic unit/fault fixtures with exact positive, inverse, boundary and recovery assertions. |
 | T2 | Local workerd and synthetic bundled browser with a synthetic provider, strict network denial and actual SDK ingress where applicable. |
 | T5 | Measured concurrency, restart, virtual time and storage/quota faults. State the environment and workload. |
-| OWNER-01–04 | Real Firefox/Violentmonkey provider behavior, real OAuth clients, verified preview pixels, and physical Cloudflare migration/push/quotas. Record `DEFERRED_OWNER` during this task. |
+| OWNER-01–04 | Real Firefox WebExtension provider behavior, integrated preview pixels and MCP image results, real OAuth clients, and physical Cloudflare migration/push/quotas. Record `DEFERRED_OWNER` during this task. |
 
 Use locked dependencies. Disable Cloudflare metadata and metrics, deny fixture egress and verify exact head typecheck, full tests, clean build, artifact hashes and local Wrangler dry-run. Never dispatch production readiness. Record command, versions, SHA, result counts, limitations and fixture conditions. Treat the standard image content and verified stored-source readback as separate acceptance checks. A missing screenshot capability is an explicit unresolved gate. Preserve a committed effect when delivery fails or result bytes expire.
 

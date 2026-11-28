@@ -1,3 +1,5 @@
+> **2026-11-28 browser migration warning:** New Firefox extension storage and installation identity **do not automatically inherit** existing Violentmonkey GM data. All unresolved Holds, journal generations, checkpoint provenance, source backups and original operation keys must survive a verified explicit import or be retained for controlled legacy recovery. Stop the old writer before enabling the extension. No silent fresh ID under a migration-success claim; never restore revoked Grants. See [extension authority](v0.3/FIREFOX-EXTENSION-AUTHORITY.md) and [rollout protocol](v0.3/FIREFOX-EXTENSION-VERIFICATION.md).
+
 # Recovery and upgrades
 
 | Situation | Required action | Outcome that must not be assumed |

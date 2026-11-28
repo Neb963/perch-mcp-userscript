@@ -1,3 +1,5 @@
+> **2026-11-28 browser product change:** The Cloudflare Worker, Registry/Workspace DO, OAuth and v2 MCP semantics remain as evidenced below. Only the browser packaging/control boundary changes to [one Firefox XPI](v0.3/FIREFOX-EXTENSION-AUTHORITY.md); older Firefox/Violentmonkey T3 statements remain historical unverified provider gates and cannot qualify extension capture or migration. Do not redesign the gateway solely for screenshots.
+
 # Gateway implementation and local evidence
 
 Implementation date: 2026-11-26. This is a tested candidate, not a deployed or full-parity release.
