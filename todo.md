@@ -1,3 +1,4 @@
+- EX4 bounded Firefox capture service now staged: **real `tabs.captureTab` call** scoped to exact requested rectangle and sender tab/document, required independent pre/post authorization callback, 30-second deadline, no whole-tab fallback, per-tab fencing and one decoded image content block. It is **not wired or live-qualified**; mandatory authorization callback and tool pipeline still open. Synthetic negative tests added. [EX4 evidence](docs/verification/v0.3-remediation/ex4/EX4-PIXEL-ADMISSION.md).
 ## EX4 — capture privacy and PNG-boundary primitives (OFFLINE IMPLEMENTATION STAGED)
 
 - `capture-geometry.ts`: side-effect-free conservative unique iframe/visible-rectangle/opaque-parent check, reject intersecting overlays (including pointer-events:none), CSS transforms, clipped/hidden frames, disallowed viewport scaling.

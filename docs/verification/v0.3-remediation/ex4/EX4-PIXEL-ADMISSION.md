@@ -22,10 +22,22 @@ default/2048px requested size, and returns scoped SHA-256/length and one
 standard image block payload. Browser capture bytes cannot enter logs,
 source files, backup or diagnostic output.
 
+**Additional offline EX4 service:** `capture-service.ts` now issues the
+actual **rect-only** `captureTab(tabId,{format:"png",scale:1,rect})` API call
+through a testable narrow interface, with exact sender document/frame/tab
+checks, application-provided authorization before and after the image,
+Target/Binding/Grant/PreviewRevision equality, per-tab mutual exclusion,
+deadline handling and no full-tab fallback. Timeout preserves the per-tab
+fence until the underlying browser capture settles. Direct synthetic tests
+check approved pixels, refused sender, revoked/rotated Epoch, moved frame
+and hung capture. No live browser capture has been run by the coding agent.
+
 **Not proven:** sibling DOM geometry does not establish all compositor
-occlusion/transparent iframe pixels/closed shadow DOM. The background
-`captureTab` call, sender document binding, fresh Grant/Target/Binding/Epoch
-permit, original PreviewRevision, pre/post recheck, image chunks and MCP
-projection are still absent. Do not qualify EXT rows or OWNER-03 from
+occlusion/transparent iframe pixels/closed shadow DOM. The new service is
+not **wired into the extension background event page** or the existing
+`capture_page_image` MCP tool, and its mandatory authorization callback
+has no implemented live Grant/Binding/PreviewRevision verifier. Full
+image transfer, external-client image rendering and owner browser proof
+remain absent. Do not qualify EXT rows or OWNER-03 from
 these offline parsers. Native Firefox owner test is required. No userscript
 runtime behavior changes, Cloudflare budget unchanged.
