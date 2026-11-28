@@ -2,7 +2,7 @@ import { BrowserError } from "../../userscript/src/native-types.js";
 
 /** Temporary compatibility bridge while the shared v0.3 controller still
  * addresses old unscoped local namespaces. Physical IDB keys are placed
- * inside a background-verified Binding, never in a global shared bucket.
+ * inside a background-verified Binding, never in a global shared bucket.\n * Operator transition receipts use a separate installation/pairing-authorized\n * namespace, not this Binding-specific compatibility mapper.
  *
  * This is an alias of LOCAL browser state only. It never changes a gateway
  * operation ID, native Save request or remote authorization.
@@ -15,7 +15,7 @@ export interface VerifiedAliasRoot {
 const boundPrefix=/^perch:binding-v2:[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128}:(?:0|[1-9][0-9]{0,15}):(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}:epoch:([1-9][0-9]{0,15})$/;
 const localNamespaces=[
   "operation:","workspace:","lifecycle:","artifact:","artifacts:",
-  "manager-draft:","manager-transition:","backup-signing-key:",
+  "manager-draft:","backup-signing-key:",
 ];
 const stableNamespaces=["lifecycle:","backup-signing-key:"];
 function root(value:VerifiedAliasRoot):string {
