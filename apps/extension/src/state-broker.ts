@@ -1,6 +1,7 @@
 import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
 import { classifyScopedKey, filterScopedKeys, type VerifiedStorageScope } from "./storage-scope.js";
+import { SCOPE_CHANNEL, type ClaimedLease } from "./storage-lease-authority.js";
 
 /** Narrow extension-internal storage message contract. No arbitrary browser
  * or page API dispatch, no code execution, no screenshot and no external RPC.
@@ -44,6 +45,7 @@ export interface StateRequest {
   op: StorageOperation;
   key?: string;
   value?: unknown;
+  scopeRequired?: true;
 }
 export type StateResponse =
   | { ok: true; requestId: string; found?: boolean; value?: unknown; keys?: string[] }
@@ -54,7 +56,7 @@ export interface ExtensionRuntime {
     addListener(callback: (message: unknown, sender: ExtensionSender) =>
       Promise<unknown> | undefined): void;
   };
-  sendMessage(message: StateRequest): Promise<unknown>;
+  sendMessage(message: unknown): Promise<unknown>;
 }
 function validPageUrl(value: string | undefined): boolean {
   if (typeof value !== "string" || value.length > 2048) return false;
@@ -93,10 +95,12 @@ export function parseStateRequest(value: unknown): StateRequest {
     throw invalid();
   const op=row.op as StorageOperation;
   const allowed=op==="set" ? ["type","requestId","op","key","value"] :
-    op==="list" ? ["type","requestId","op"] : ["type","requestId","op","key"];
+    op==="list" ? ["type","requestId","op","scopeRequired"] :
+      ["type","requestId","op","key"];
   if (Object.keys(row).some(key=>!allowed.includes(key))) throw invalid();
   if (op==="list") {
-    if (hasOwn(row,"key") || hasOwn(row,"value")) throw invalid();
+    if (hasOwn(row,"key") || hasOwn(row,"value") ||
+       (hasOwn(row,"scopeRequired")&&row.scopeRequired!==true))throw invalid();
   } else {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
@@ -140,6 +144,13 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // claimed inside a page-origin or content message. Missing/corrupt
         // identity must not expose historical foreign-installation data.
         const verified=await currentScope(sender);
+        if(req.op==="list"&&req.scopeRequired===true&&!verified)
+          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
+        if(req.op!=="list"&&!verified &&
+          (req.key?.startsWith("perch:binding-v2:")||
+           req.key?.startsWith("perch:workspace:")||
+           req.key?.startsWith("perch:operation:")))
+          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
         const needsInstallationFence=!!verified||req.op==="list" ||
           req.key?.startsWith(BINDING_DATA_PREFIX) ||
           req.key?.startsWith(BACKUP_SIGNING_PREFIX);
@@ -190,13 +201,41 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
  * Do not expose it to page postMessage, exportFunction or unsafeWindow.
  */
 export class BackgroundStateClient implements KeyValueStore {
+  private lastLease?:ClaimedLease;
   constructor(private readonly runtime: ExtensionRuntime) {}
+  async bindLease(lease:ClaimedLease):Promise<void>{
+    const requestId=crypto.randomUUID();
+    const raw=await this.runtime.sendMessage({
+      type:SCOPE_CHANNEL,action:"bind",requestId,lease,
+    }) as {ok?:unknown;requestId?:unknown;code?:unknown}|undefined;
+    if(!raw||raw.ok!==true||raw.requestId!==requestId)
+      throw new BrowserError(typeof raw?.code==="string"?raw.code:
+        "SCOPE_UNAVAILABLE","Browser lease was not independently verified.");
+    this.lastLease={...lease};
+  }
+  async unbindLease():Promise<void>{
+    this.lastLease=undefined;
+    const requestId=crypto.randomUUID();
+    const raw=await this.runtime.sendMessage({type:SCOPE_CHANNEL,action:"unbind",requestId})
+      as {ok?:unknown;requestId?:unknown}|undefined;
+    if(!raw||raw.ok!==true||raw.requestId!==requestId)
+      throw new BrowserError("SCOPE_UNAVAILABLE","Background lease release unconfirmed.");
+  }
   private async ask(op: StorageOperation,key?:string,value?:unknown): Promise<StateResponse> {
     const requestId=crypto.randomUUID();
     const request={type:REQUEST_TYPE,requestId,op,
-      ...(key!==undefined?{key}:{}), ...(op==="set"?{value}:{})} as StateRequest;
+      ...(key!==undefined?{key}:{}), ...(op==="set"?{value}:{}),
+      ...(op==="list"&&this.lastLease?{scopeRequired:true}:{})} as StateRequest;
     parseStateRequest(request);
-    const raw=await this.runtime.sendMessage(request);
+    let raw=await this.runtime.sendMessage(request);
+    if(raw&&typeof raw==="object"&&!Array.isArray(raw) &&
+       (raw as {code?:unknown}).code==="SCOPE_UNBOUND"&&this.lastLease) {
+      // Exactly one fresh gateway validation after background restart.
+      // Never retry an unacknowledged write or a revoked permit.
+      const original=this.lastLease;
+      await this.bindLease(original);
+      raw=await this.runtime.sendMessage(request);
+    }
     if (!raw || typeof raw!=="object" || Array.isArray(raw))
       throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Extension storage broker gave no response.");
     const response=raw as Partial<StateResponse>;
