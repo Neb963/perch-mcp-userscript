@@ -62,6 +62,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   dialog.append(head,nav,main,footer);shadow.append(launcher,dialog);
   (options.root??doc.body??doc.documentElement).append(host);
   let opened=false,destroyed=false,busy=false,requestSerial=0,abort:AbortController|undefined;
+  let lastRefreshSucceeded=false;
   let current:Snapshot|undefined,selected:Tab=client.configuration().paired?"Home":"Settings";
   let status:ManagerStatus={connection:client.configuration().paired?"offline":"unpaired"};
   let legacyManager:ManagerHandle|undefined;
@@ -158,6 +159,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   async function refresh():Promise<void> {
     if(destroyed||!opened)return;
+    lastRefreshSucceeded=false;
     pendingConfirm?.cancel();abort?.abort();const serial=++requestSerial;
     const signal=(abort=new AbortController()).signal,scope=client.configuration();
     refreshButton.disabled=true;
@@ -166,7 +168,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(!scope.paired){
         if(serial!==requestSerial)return;
         current=undefined;selected="Settings";render();
-        feedback("Pair your gateway to continue.");
+        lastRefreshSucceeded=true;feedback("Pair your gateway to continue.");
         return;
       }
       const state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
@@ -188,7 +190,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       ]);
       if(serial!==requestSerial||destroyed||!opened)return;
       current={state,workspaces,connectors,legacy,identity,pending,approvals,activity};
-      render();feedback("Up to date.");
+      render();lastRefreshSucceeded=true;feedback("Up to date.");
     }catch(e){
       if(serial!==requestSerial||!opened||destroyed)return;
       if(!current)renderEmpty("Could not load gateway status.");
@@ -203,8 +205,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     try{
       const outcome=await work();
       if(outcome===false){feedback("Cancelled.");return;}
-      if(opened&&!destroyed)await refresh();
-      feedback("Completed.");
+      if(opened&&!destroyed){
+        await refresh();
+        if(lastRefreshSucceeded)feedback("Completed.");
+      }
     }catch(e){
       // A remote mutation can commit before a response fails. Re-read current
       // authoritative state, then retain the real error without inventing
@@ -382,6 +386,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       renderGate();return;
     }
     createWorkspace(main);
+    if(!s.identity)text(main,
+      "Open a generator in Edit mode before linking a Workspace to it.","small muted");
     const ws=s.workspaces.filter(isV2),connectors=s.connectors.filter(isV2);
     if(!ws.length){main.append(node("p","No Workspaces yet. Create one above.","empty"));return;}
     for(const w of ws){
@@ -422,6 +428,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         if(!await confirmOperator("Revoke this Workspace assignment?"))return false;
         await pendingTransition(w,"unassign",{acknowledgeDirty:true});
       }));
+      if(hasBinding||w.connectorId)text(details,
+        "To delete this Workspace, first detach its editor and unassign its Connector.","small muted");
       if(!hasBinding&&!w.connectorId&&!w.transition)actions(details,actionButton("Delete Workspace",async()=>{
         if(!await confirmOperator("Delete the empty Workspace "+str(w.label)+"?"))return false;
         await client.request("POST",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))+"/delete",
@@ -480,6 +488,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         await client.request("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
           {expectedRevision:c.revision,label:rename.input.value.trim()});
       }));details.append(row);
+      if(assignments.length)text(details,
+        "Unassign all Workspaces before deleting this Connector.","small muted");
       if(!assignments.length)actions(details,actionButton("Delete Connector",async()=>{
         if(!await confirmOperator("Delete Connector "+str(c.label)+" and revoke its Grants?"))return false;
         await client.request("POST",ADMIN+"/connectors/"+encodeURIComponent(str(c.id))+"/delete",
