@@ -41,7 +41,8 @@ test("background store client round-trips with exact-scoped message and no page 
       return handler(message,sender);
     },
   };
-  installExtensionStateBroker(runtime,new MemoryStore());
+  installExtensionStateBroker(runtime,new MemoryStore(),
+    async (_sender,request)=>request.key===undefined || request.key==="perch:secret");
   const client=new BackgroundStateClient(runtime);
   assert.equal(await client.get<string>("perch:secret"),undefined);
   await client.set("perch:secret","opaque");
@@ -56,7 +57,8 @@ test("background rejects foreign frame and client rejects replayed nonce",async(
     id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
     sendMessage:async message=>handler?.(message,{...sender,frameId:1}),
   };
-  installExtensionStateBroker(runtime,new MemoryStore());
+  installExtensionStateBroker(runtime,new MemoryStore(),
+    async (_sender,request)=>request.key===undefined || request.key==="perch:secret");
   await assert.rejects(()=>new BackgroundStateClient(runtime).get("perch:secret"),
     (err:unknown)=>!!err && typeof err==="object" && "code" in err && err.code==="SENDER_DENIED");
   const replay: ExtensionRuntime={...runtime,sendMessage:async()=>({
@@ -65,4 +67,21 @@ test("background rejects foreign frame and client rejects replayed nonce",async(
   await assert.rejects(()=>new BackgroundStateClient(replay).get("perch:secret"),
     (err:unknown)=>!!err && typeof err==="object" && "code" in err &&
       err.code==="STORAGE_EFFECT_UNKNOWN");
+});
+
+test("storage broker enforces independent app-level grant on trusted extension sender",async()=>{
+  let handler: ((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
+  const runtime: ExtensionRuntime={
+    id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
+    sendMessage:async message=>handler?.(message,sender),
+  };
+  installExtensionStateBroker(runtime,new MemoryStore(),async(_sender,request)=>
+    request.op==="get" && request.key==="perch:bound");
+  await assert.rejects(()=>new BackgroundStateClient(runtime).set("perch:bound","not permitted"),
+    (error:unknown)=>!!error && typeof error==="object" && "code" in error &&
+      error.code==="SCOPE_DENIED");
+  await assert.rejects(()=>new BackgroundStateClient(runtime).get("perch:other"),
+    (error:unknown)=>!!error && typeof error==="object" && "code" in error &&
+      error.code==="SCOPE_DENIED");
+  assert.equal(await new BackgroundStateClient(runtime).get("perch:bound"),undefined);
 });

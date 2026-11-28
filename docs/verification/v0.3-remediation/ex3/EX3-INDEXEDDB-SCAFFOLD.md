@@ -48,8 +48,10 @@ Firefox 153 introduced `runtime.MessageSender.documentId`; the XPI
 minimum is now 153 to fail closed rather than silently omit document binding.
 Source: https://blog.mozilla.org/addons/2026/07/23/firefox-153-webextensions-api-updates/
 
-**Open security boundary:** production broker installation must bind storage
-keys to the *current authorized Connector/Workspace/Binding/Epoch* and
-recheck the current sender document before mutations. A valid extension
+**Open security boundary:** production broker installation must supply a
+**mandatory** fresh `StateAuthorization` predicate binding each operation/key
+to the current Connector/Workspace/Binding/Epoch; absence cannot silently
+permit reads or writes. It must also recheck the current sender document
+before mutations. A valid extension
 content-script sender alone is not sufficient for cross-Connector access.
 Do not install the broker with a permissive global KeyValueStore policy.

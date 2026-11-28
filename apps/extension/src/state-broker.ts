@@ -92,8 +92,15 @@ export function parseStateRequest(value: unknown): StateRequest {
 /** Fixed-method handler: no reusable privileged method name/args switch.
  * The caller's sender identity is supplied by the browser, not request JSON.
  */
+/** Mandatory fresh authorization hook. The real XPI must bind each key to
+ * currently permitted Connector/Workspace/Binding/Epoch and browser document.
+ * The broker has no fallback "permit all" path.
+ */
+export type StateAuthorization = (
+  sender: ExtensionSender, request: StateRequest,
+) => Promise<boolean>;
 export function installExtensionStateBroker(runtime: ExtensionRuntime,
-    store: KeyValueStore): void {
+    store: KeyValueStore, authorize: StateAuthorization): void {
   runtime.onMessage.addListener((message,sender) => {
     if (!message || typeof message!=="object" || Array.isArray(message) ||
         (message as {type?:unknown}).type!==REQUEST_TYPE) return undefined;
@@ -105,6 +112,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
     return (async (): Promise<StateResponse> => {
       try {
         const req=parseStateRequest(message);
+        if (!(await authorize(sender,req)))
+          return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
         if (req.op==="list") {
           const keys=await store.list();
           if (new TextEncoder().encode(JSON.stringify(keys)).byteLength>MAX_RESULT_BYTES)
@@ -175,6 +184,8 @@ export class BackgroundStateClient implements KeyValueStore {
 /** Intended privileged entrypoint after exact sender/IDB verification.
  * EX1 XPI does not yet invoke this: retain an inactive release shell.
  */
-export function prepareBackgroundStateBroker(runtime: ExtensionRuntime, factory: IDBFactory): void {
-  installExtensionStateBroker(runtime,new FirefoxIndexedDbStore(factory));
+export function prepareBackgroundStateBroker(
+  runtime: ExtensionRuntime, factory: IDBFactory, authorize: StateAuthorization,
+): void {
+  installExtensionStateBroker(runtime,new FirefoxIndexedDbStore(factory),authorize);
 }
