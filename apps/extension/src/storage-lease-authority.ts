@@ -69,17 +69,29 @@ function validServerScope(value:unknown):value is ServerScope {
 function sessionKey(sender:ExtensionSender):string {
   return String(sender.tab!.id)+":"+sender.documentId;
 }
-/** Backend authority for the bounded background storage broker. Each
- * scoped storage action obtains a fresh authenticated gateway heartbeat
- * (and its current Registry source) before touching any scoped IDB key.
- *
- * It never derives Workspace, Connector, Binding or Epoch from the key or
- * untrusted sender claim alone. A restart loses sessions: a content script
- * may only rebind the *same* lease through another fresh gateway proof.
+/** Background-only authority, bound to a browser-proven document and a
+ * gateway-proven Connector/Workspace/Binding/Epoch. Authenticated heartbeats
+ * have a short bounded reuse window to avoid two Cloudflare calls per local
+ * IndexedDB read/write. Local pairing approval is rechecked on EVERY access.
+ * Remote revocation may take at most the reuse window to stop local storage
+ * access; provider/MCP effects retain their own fresh gateway authorization.
+ * Event-page restarts lose all in-memory sessions and fail closed.
  */
 interface ActiveSession {
   claim: ClaimedLease;
   established: VerifiedStorageScope;
+  lastVerified: VerifiedStorageScope;
+  refreshAfter: number;
+  refresh?: Promise<VerifiedStorageScope>;
+}
+export const STORAGE_SCOPE_REFRESH_MS = 1000;
+export interface StorageScopeRefreshOptions {
+  /** Production maximum: one second. Zero means force a gateway proof for
+   * each call (used by the older immediate-revocation fixture tests).
+   */
+  refreshMs?: number;
+  /** Monotonic elapsed time, not adjustable wall-clock time. */
+  now?: () => number;
 }
 /** An already-established Connector must never be silently changed by the
  * same browser lease. A new explicit bind is required after reassignment.
@@ -98,9 +110,21 @@ export class FirefoxStorageLeaseAuthority {
   private readonly sessions=new Map<string,ActiveSession>();
   private readonly bindIntents=new Map<string,number>();
   private bindSequence=0;
+  private readonly refreshMs:number;
+  private readonly now:()=>number;
   constructor(private readonly extensionId:string,
     private readonly store:KeyValueStore,
-    private readonly fetcher:LeaseFetcher=fetch) {}
+    private readonly fetcher:LeaseFetcher=fetch,
+    options:StorageScopeRefreshOptions={}) {
+    const refreshMs=options.refreshMs??STORAGE_SCOPE_REFRESH_MS;
+    if(!Number.isSafeInteger(refreshMs)||refreshMs<0||
+       refreshMs>STORAGE_SCOPE_REFRESH_MS)
+      throw new TypeError("Storage-scope cache duration exceeds its security bound.");
+    this.refreshMs=refreshMs;
+    // A system-clock rollback must never extend the local trust window.
+    // Background event-page restart discards all monotonic session state.
+    this.now=options.now??(()=>performance.now());
+  }
   private async pairing():Promise<PairingRecord> {
     const [pairing,installation,approved]=await Promise.all([
       this.store.get<unknown>("perch:pairing"),
@@ -191,7 +215,9 @@ export class FirefoxStorageLeaseAuthority {
       }else if(other.established.workspaceId===scope.workspaceId)
         denied("TAB_BUSY");
     }
-    this.sessions.set(key,{claim:{...raw},established:scope});
+    const now=this.now();
+    this.sessions.set(key,{claim:{...raw},established:scope,
+      lastVerified:scope,refreshAfter:now+this.refreshMs});
     return scope;
   }
   unbind(sender:ExtensionSender):void {
@@ -211,15 +237,43 @@ export class FirefoxStorageLeaseAuthority {
     const saved=this.sessions.get(key);
     if(!saved)return null;
     try{
-      const verified=await this.verify(saved.claim,sender);
-      if(this.sessions.get(key)!==saved||
-         !sameEstablishedScope(saved.established,verified))
-        denied("STALE_EPOCH");
+      // The cached remote result is NOT permission to keep using a changed
+      // local pairing or installation. These three local IDB records remain
+      // authoritative even inside the bounded remote heartbeat window.
+      await this.pairing();
+      if(this.sessions.get(key)!==saved)denied("STALE_EPOCH");
+      const now=this.now();
+      if(!saved.refresh && now<saved.refreshAfter &&
+         Date.now()<saved.lastVerified.expiresAt)
+        return saved.lastVerified;
+      // One background fetch for all concurrent requests on this document
+      // after expiry. Do not revive a session invalidated while it awaits.
+      if(!saved.refresh){
+        const verifiedAt=now;
+        const refresh=this.verify(saved.claim,sender).then(verified=>{
+          if(this.sessions.get(key)!==saved||
+             !sameEstablishedScope(saved.established,verified))
+            denied("STALE_EPOCH");
+          saved.lastVerified=verified;
+          saved.refreshAfter=verifiedAt+this.refreshMs;
+          return verified;
+        });
+        saved.refresh=refresh;
+        void refresh.then(()=>{},()=>{}).finally(()=>{
+          if(saved.refresh===refresh)saved.refresh=undefined;
+        });
+      }
+      const verified=await saved.refresh;
+      if(this.sessions.get(key)!==saved)denied("STALE_EPOCH");
+      // Another local pairing/recovery may have occurred while the remote
+      // proof was in flight. Never return a byte under a superseded pairing.
+      await this.pairing();
+      if(this.sessions.get(key)!==saved)denied("STALE_EPOCH");
       return verified;
     }
     catch(error){
-      // Revocation, navigation, offline gateway and unknown effects all
-      // invalidate the previous authority. No cached allow on failure.
+      // Revocation, changed pairing, navigation, timeout or an unknown
+      // remote result invalidates this session; never cache a failure.
       if(this.sessions.get(key)===saved){
         this.bindIntents.delete(key);
         this.sessions.delete(key);
