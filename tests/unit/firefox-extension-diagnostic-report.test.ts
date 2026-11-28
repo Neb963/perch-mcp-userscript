@@ -44,6 +44,12 @@ test("unauthorized extra keys, exception text, URLs, secrets and nested values c
   assert.equal(JSON.parse(report).extension.version,"unknown");
   assert.equal(JSON.parse(report).runtime.activationMode,"UNKNOWN");
   assert.equal(JSON.parse(report).generatedAt,null);
+  // A syntactically code-like credential must never leak merely because it
+  // matches the uppercase error-code grammar.
+  const uppercase=serializeExtensionDebugReport({lastFailure:{
+    stage:"activation",code:"THISISANOPAQUESECRET123456"}});
+  assert.equal(JSON.parse(uppercase).lastFailure.code,"UNKNOWN");
+  assert.ok(!uppercase.includes("THISISANOPAQUESECRET123456"));
 });
 
 test("missing background, invalid counts and uninspected pairing fail to unknown, never assert success",()=>{
