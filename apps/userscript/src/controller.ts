@@ -3,7 +3,7 @@ import { parseTarget } from '../../../packages/contracts/src/target.js';
 import { executeDevelopment, type DevelopmentContext } from './development-v2.js';
 import type { NotificationChannel } from "./notifications.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
-import { uploadImageResult } from "./image-transfer.js";
+import { uploadImageResult, uploadCaptureImageResult } from "./image-transfer.js";
 import {
   errorCodes,
   toolErrorSchema,
@@ -1190,7 +1190,19 @@ export class BrowserController {
       },
     };
     try {
-      const data = await (this.tools?.callDevelopment ? this.tools.callDevelopment(context) : executeDevelopment(context));
+      let data = await (this.tools?.callDevelopment ? this.tools.callDevelopment(context) : executeDevelopment(context));
+      if (envelope.tool === 'capture_page_image') {
+        // The v2 terminal cannot hold raw image base64. Transfer exactly one
+        // bounded screenshot through the original durable 192KiB gateway
+        // image channel before persisting the terminal result.
+        data = await uploadCaptureImageResult(data, {
+          operation: envelope, signal,
+          send: body => this.transport.tab('/api/v1/tab/image', {
+            ...body, ...this.ids(lease), bindingRevision:lease.bindingRevision,
+            operationId:envelope.operationId,
+          }, lease.leaseCredential, { signal }),
+        });
+      }
       const reported = data as {status?:string; effectState?:string};
       const status = reported?.status === 'PARTIAL' || reported?.status === 'UNKNOWN' || (reported?.status==='REJECTED' || reported?.status==='CANCELLED') ? reported.status : 'SUCCEEDED';
       const effectState = status==='PARTIAL'?'PARTIAL':status==='UNKNOWN'?'POSSIBLE':
