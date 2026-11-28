@@ -2,9 +2,11 @@ import { BrowserError } from "../../userscript/src/native-types.js";
 import { MANAGER_CHANNEL } from "./activation-handler.js";
 import { PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
 import { RECOVERY_CHANNEL } from "./recovery-handler.js";
+import {serializeExtensionDebugReport} from "./diagnostic-report.js";
 
 declare const browser: {
-  runtime: { sendMessage(message:unknown):Promise<unknown> };
+  runtime: { sendMessage(message:unknown):Promise<unknown>;
+    getManifest():{version:string} };
 };
 type View={revision:number;enabled:boolean;hasInstallationId:boolean;
   mode:"UNINITIALIZED"|"INACTIVE"|"ACTIVE"};
@@ -29,6 +31,14 @@ const pairingCheck=element<HTMLInputElement>("ack-pairing");
 const recoveryInspect=element<HTMLButtonElement>("recovery-inspect");
 const recoveryDetails=element<HTMLElement>("recovery-details");
 const recoveryError=element<HTMLElement>("recovery-error");
+const debugCopy=element<HTMLButtonElement>("debug-copy");
+const debugSave=element<HTMLButtonElement>("debug-save");
+const debugText=element<HTMLElement>("debug-output");
+const debugStatus=element<HTMLElement>("debug-status");
+type FailureStage="activation"|"pairing"|"recovery"|"clipboard";
+let lastFailure:{stage:FailureStage;code:string}|undefined;
+let recoverySummary:{inspected:boolean;scopes:number;holds:number;
+  stagedWrites:number;checkpoints:number}|undefined;
 type PairingView={origin:string;pairingInstanceId:string;approved:boolean};
 let pairingView:PairingView|undefined;
 let pairingPending=false;
@@ -89,6 +99,7 @@ async function command(action:"status"|"activate"|"deactivate"):Promise<void>{
   }catch(error){
     // No provider calls or retries on uncertain manager state.
     const code=error instanceof BrowserError?error.code:"ACTIVATION_UNAVAILABLE";
+    lastFailure={stage:"activation",code};
     errorText.textContent="Activation not confirmed ("+code+"). Refresh status before retrying.";
   }finally{pending=false;render();}
 }
@@ -122,8 +133,9 @@ async function pairingAction(action:"status"|"approve"):Promise<void>{
     pairingCheck.checked=false;
   }catch(error){
     pairingView=undefined;pairingCheck.checked=false;
-    pairingError.textContent="Pairing not approved ("+
-      (error instanceof BrowserError?error.code:"PAIRING_UNAVAILABLE")+
+    const code=error instanceof BrowserError?error.code:"PAIRING_UNAVAILABLE";
+    lastFailure={stage:"pairing",code};
+    pairingError.textContent="Pairing not approved ("+code+
       "). Pair inside the editor, then inspect again.";
   }finally{pairingPending=false;render();}
 }
@@ -143,7 +155,14 @@ async function inspectRecovery():Promise<void>{
        !Array.isArray(response.scopes))
       throw new BrowserError(response?.code??"STORAGE_UNAVAILABLE",
         "Recovery scope index unavailable.");
-    const lines=response.scopes.slice(0,128).map(scope=>
+    const inspected=response.scopes.slice(0,128);
+    const sum=(key:"journalCount"|"stageCount"|"checkpointCount")=>
+      inspected.reduce((total,scope)=>total+(Number.isSafeInteger(scope[key]) &&
+        scope[key]>=0 && scope[key]<=1_000_000?scope[key]:0),0);
+    recoverySummary={inspected:true,scopes:response.scopes.length,
+      holds:sum("journalCount"),stagedWrites:sum("stageCount"),
+      checkpoints:sum("checkpointCount")};
+    const lines=inspected.map(scope=>
       "Workspace: "+scope.workspaceId+
       " | Epoch: "+scope.epoch+
       " | Holds: "+scope.journalCount+
@@ -152,13 +171,66 @@ async function inspectRecovery():Promise<void>{
       " | Scope digest: "+scope.id);
     recoveryDetails.textContent=lines.length?lines.join("\n"):"No retained historical scopes found.";
   }catch(error){
+    recoverySummary=undefined;
     recoveryDetails.textContent="";
-    recoveryError.textContent="Historical inspection unavailable ("+
-      (error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE")+
+    const code=error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE";
+    lastFailure={stage:"recovery",code};
+    recoveryError.textContent="Historical inspection unavailable ("+code+
       "); data was not modified.";
   }finally{recoveryInspect.disabled=false;}
 }
 recoveryInspect.addEventListener("click",()=>{void inspectRecovery();});
+
+/** No network, IndexedDB access, page inspection or activation on debug export.
+ * Only known scalars are passed to the allowlisting serializer.
+ */
+function optionsDebugJson():string{
+  let version="unknown";
+  try{version=browser.runtime.getManifest().version;}catch{/* offline/unavailable */}
+  const match=/Firefox\/(\d{1,3})(?:\.|$)/.exec(navigator.userAgent);
+  return serializeExtensionDebugReport({
+    generatedAt:new Date().toISOString(),
+    version,firefoxMajor:match?Number(match[1]):null,
+    activation:current,requestPending:pending||pairingPending||recoveryInspect.disabled,
+    pairingInspected:pairingView!==undefined,
+    pairingApproved:pairingView?.approved===true,
+    recovery:recoverySummary,lastFailure,
+  });
+}
+function showReport():string{
+  const report=optionsDebugJson();
+  debugText.textContent=report;
+  return report;
+}
+debugCopy.addEventListener("click",()=>{
+  const report=showReport();
+  debugStatus.textContent="";
+  // Clipboard access from a direct user click; no new extension permission.
+  if(!navigator.clipboard?.writeText){
+    lastFailure={stage:"clipboard",code:"CLIPBOARD_UNAVAILABLE"};
+    debugStatus.textContent="Clipboard unavailable. Select the JSON below or save it.";
+    return;
+  }
+  void navigator.clipboard.writeText(report).then(()=>{
+    debugStatus.textContent="Copied sanitized options diagnostics.";
+  }).catch(()=>{
+    lastFailure={stage:"clipboard",code:"CLIPBOARD_UNAVAILABLE"};
+    debugStatus.textContent="Clipboard unavailable. Select the JSON below or save it.";
+  });
+});
+debugSave.addEventListener("click",()=>{
+  const report=showReport();
+  try{
+    const url=URL.createObjectURL(new Blob([report],{type:"application/json"}));
+    const link=document.createElement("a");
+    link.href=url;link.download="perch-mcp-xpi-debug.json";
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),0);
+    debugStatus.textContent="Saved sanitized options diagnostics.";
+  }catch{
+    debugStatus.textContent="Download unavailable. Select the JSON below and copy it.";
+  }
+});
 for(const choice of choices)choice.addEventListener("change",render);
 refresh.addEventListener("click",()=>{void command("status");});
 activate.addEventListener("click",()=>{void command("activate");});
