@@ -1,12 +1,21 @@
 import { BrowserError, base64ToBytes, digest } from "../../userscript/src/native-types.js";
 import type { PreviewCapturePort } from "../../userscript/src/development-preview.js";
-import { measurePreviewPixelRegion } from "./capture-geometry.js";
+import { measurePreviewPixelRegion,
+  samePreviewPixelRegion } from "./capture-geometry.js";
+import type { ExtensionSender } from "./state-broker.js";
 import { parseCaptureRequest, type CaptureScope,
   type CaptureServiceResult } from "./capture-service.js";
 
 export interface CaptureExtensionRuntime {
+  id: string;
+  getURL(path: string): string;
   sendMessage(message: unknown): Promise<unknown>;
+  onMessage: {
+    addListener(handler: (message: unknown, sender: ExtensionSender) =>
+      Promise<unknown> | undefined): void;
+  };
 }
+export const CAPTURE_PROOF_MESSAGE = "PERCH_PREVIEW_CAPTURE_PROOF_V1" as const;
 function denied(message:string,code="CAPTURE_DENIED"):never {
   throw new BrowserError(code,message,
     "No screenshot was accepted. Verify the original Grant and PreviewRevision.");
@@ -17,6 +26,34 @@ function denied(message:string,code="CAPTURE_DENIED"):never {
 export function createFirefoxPreviewCapturePort(
   runtime: CaptureExtensionRuntime,
 ): PreviewCapturePort {
+  const flights = new Map<string,{
+    request: ReturnType<typeof parseCaptureRequest>;
+    input: Parameters<PreviewCapturePort["capture"]>[0];
+  }>();
+  runtime.onMessage.addListener((message,sender) => {
+    if (!message || typeof message!=="object" || Array.isArray(message) ||
+      (message as {type?:unknown}).type!==CAPTURE_PROOF_MESSAGE) return undefined;
+    const record=message as {type:string;requestId?:unknown};
+    if(sender.id!==runtime.id || (sender.url!==undefined &&
+      !sender.url.startsWith(runtime.getURL("")))) return undefined;
+    if(typeof record.requestId!=="string") return undefined;
+    const flight=flights.get(record.requestId);
+    if(!flight)return undefined;
+    return (async()=>{
+      try {
+        await flight.input.verifyCurrent();
+        if(flight.input.signal.aborted)denied("Screenshot was cancelled.","CANCELLED");
+        const region=measurePreviewPixelRegion(flight.input.frame,
+          flight.input.document,flight.input.maxDimension);
+        if(!samePreviewPixelRegion(region,flight.request.region))
+          denied("Preview frame rectangle changed during capture.");
+        return {ok:true,requestId:record.requestId,
+          scope:flight.request.scope,region};
+      } catch {
+        return {ok:false,requestId:record.requestId,code:"CAPTURE_DENIED"};
+      }
+    })();
+  });
   return { capture: async input => {
     const {envelope,identity,frame,document,sourceRevision,previewRevision,
       previewEpoch,maxDimension,maxWidth,maxHeight,signal}=input;
@@ -47,10 +84,13 @@ export function createFirefoxPreviewCapturePort(
       scope,region,maxDimension,
     });
     let raw:unknown;
+    flights.set(request.requestId,{request,input});
     try { raw=await runtime.sendMessage(request); }
     catch {
       denied("Firefox screenshot extension did not acknowledge the operation.",
         "CAPTURE_EFFECT_UNKNOWN");
+    } finally {
+      flights.delete(request.requestId);
     }
     if(signal.aborted)denied("Screenshot was cancelled.","CANCELLED");
     // Never trust malformed or stale extension messaging as pixels.

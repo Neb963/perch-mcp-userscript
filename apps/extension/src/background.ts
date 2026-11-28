@@ -1,16 +1,21 @@
-export {};
-/**
- * EX1 inert Firefox event page. No screenshot, credential access, provider
- * writes or generic message handling may be added without EX4 verification.
+import { FirefoxIndexedDbStore } from "./indexeddb-store.js";
+import { installPrivilegedExtensionServices,
+  type PrivilegedBrowser } from "./background-runtime.js";
+
+/** Firefox MV2 event page. Only fixed, authenticated extension-internal
+ * messages are accepted; no generic native/browser RPC or page bridge.
  */
-declare const browser: {
-  browserAction: {
-    onClicked: { addListener(listener: () => void): void };
+declare const browser:PrivilegedBrowser & {
+  browserAction:{
+    onClicked:{addListener(listener:()=>void):void};
   };
-  runtime: { openOptionsPage(): Promise<void> };
+  runtime:PrivilegedBrowser["runtime"] & {
+    openOptionsPage():Promise<void>;
+  };
 };
-browser.browserAction.onClicked.addListener(() => {
-  void browser.runtime.openOptionsPage().catch(() => {
-    // Failure is not an authorization grant or a reason to modify page state.
+installPrivilegedExtensionServices(browser,new FirefoxIndexedDbStore(indexedDB));
+browser.browserAction.onClicked.addListener(()=>{
+  void browser.runtime.openOptionsPage().catch(()=>{
+    // The toolbar click cannot grant permissions or change provider state.
   });
 });

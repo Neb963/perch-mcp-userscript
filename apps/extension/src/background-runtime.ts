@@ -1,0 +1,131 @@
+import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { ExtensionActivation, ACTIVATION_KEY, INSTALLATION_KEY } from "./activation.js";
+import { installExtensionActivationHandler, type OperatorRuntime } from "./activation-handler.js";
+import { installExtensionStateBroker, authorizeStorageSender,
+  type ExtensionRuntime, type ExtensionSender, type StateRequest } from "./state-broker.js";
+import { FirefoxCaptureService, type CaptureRequest, type CaptureServiceResult,
+  type CaptureBrowserAPI } from "./capture-service.js";
+import { CAPTURE_PROOF_MESSAGE } from "./capture-client.js";
+import { decodePngInFirefox } from "./capture-png.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE } from "./protocol.js";
+
+export interface PrivilegedBrowser {
+  runtime: ExtensionRuntime & OperatorRuntime;
+  tabs: {
+    get(tabId:number):Promise<{id?:number;url?:string}>;
+    sendMessage(tabId:number,message:unknown,
+      options:{documentId?:string;frameId?:number}):Promise<unknown>;
+    query(query:{url:string[]}):Promise<Array<{id?:number;url?:string}>>;
+    captureTab:CaptureBrowserAPI["captureTab"];
+  };
+}
+function deny(message:string,code="SENDER_DENIED"):never {
+  throw new BrowserError(code,message,
+    "No privileged operation was performed; inspect the active editor document and owner activation.");
+}
+function sameCurrentNavigation(sender:ExtensionSender,
+  tab:{id?:number;url?:string}):boolean {
+  if(tab.id!==sender.tab?.id || typeof tab.url!=="string" ||
+     typeof sender.url!=="string")return false;
+  try {
+    const old=new URL(sender.url),now=new URL(tab.url);
+    return old.origin===now.origin && old.pathname===now.pathname &&
+      old.search===now.search;
+  }catch{return false;}
+}
+/** Active extension page must prove it is still the same browser document
+ * after each asynchronous read; no page-world script can supply this proof.
+ */
+export async function verifyActiveEditorDocument(
+  api:PrivilegedBrowser,sender:ExtensionSender,
+  activation:ExtensionActivation,
+):Promise<boolean>{
+  if(!authorizeStorageSender(sender,api.runtime.id))return false;
+  try {
+    await activation.assertActive();
+    const tab=await api.tabs.get(sender.tab!.id!);
+    if(!sameCurrentNavigation(sender,tab))return false;
+    const requestId=crypto.randomUUID();
+    const evidence=await api.tabs.sendMessage(tab.id!,{
+      type:DOCUMENT_PING_MESSAGE,requestId,
+    },{documentId:sender.documentId!});
+    if(!evidence||typeof evidence!=="object"||Array.isArray(evidence))return false;
+    const proof=evidence as {ok?:unknown;requestId?:unknown;origin?:unknown};
+    if(proof.ok!==true||proof.requestId!==requestId||
+       proof.origin!=="https://perchance.org")return false;
+    await activation.assertActive();
+    // Navigation could have occurred while the content listener responded.
+    return sameCurrentNavigation(sender,await api.tabs.get(tab.id!));
+  }catch{return false;}
+}
+const CAPTURE="PERCH_PREVIEW_CAPTURE_V1";
+/** Install only within the privileged extension event page. Never export the
+ * IDB handle, tabs API or a generic method/args dispatcher to page code.
+ */
+export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
+  store:KeyValueStore,
+  decoder:typeof decodePngInFirefox=decodePngInFirefox):ExtensionActivation{
+  const activation=new ExtensionActivation(store);
+  installExtensionActivationHandler(api.runtime,activation,async()=>{
+    let pages:Array<{id?:number;url?:string}>;
+    try { pages=await api.tabs.query({url:["https://perchance.org/*"]}); }
+    catch{return false;}
+    const results=await Promise.allSettled(pages.filter(page=>
+      Number.isSafeInteger(page.id) && (page.id??-1)>=0).map(async page=>{
+      const requestId=crypto.randomUUID();
+      const response=await api.tabs.sendMessage(page.id!,{
+        type:PAUSE_MESSAGE,requestId,
+      },{frameId:0});
+      return !!response&&typeof response==="object"&&!Array.isArray(response)&&
+        (response as {ok?:unknown}).ok===true &&
+        (response as {requestId?:unknown}).requestId===requestId;
+    }));
+    // Admission is already disabled even if a tab could not acknowledge.
+    return results.every(r=>r.status==="fulfilled"&&r.value===true);
+  });
+  installExtensionStateBroker(api.runtime,store,
+    async(sender:ExtensionSender,request:StateRequest)=>{
+      // Operator authority is never accessible through the content storage
+      // RPC, even if the content script is running in an authorized tab.
+      if(request.key===ACTIVATION_KEY ||
+         request.key?.startsWith("perch:extension:") ||
+         (request.key===INSTALLATION_KEY && request.op!=="get"))return false;
+      return verifyActiveEditorDocument(api,sender,activation);
+    });
+  const service=new FirefoxCaptureService(api.runtime.id,{
+    captureTab:(tabId,options)=>api.tabs.captureTab(tabId,options),
+  },{
+    revalidate:async(request:CaptureRequest,sender:ExtensionSender)=>{
+      if(!await verifyActiveEditorDocument(api,sender,activation))return null;
+      let raw:unknown;
+      try {
+        raw=await api.tabs.sendMessage(sender.tab!.id!,{
+          type:CAPTURE_PROOF_MESSAGE,requestId:request.requestId,
+        },{documentId:sender.documentId!});
+      }catch{return null;}
+      if(!raw||typeof raw!=="object"||Array.isArray(raw))return null;
+      const proof=raw as Record<string,unknown>;
+      if(proof.ok!==true||proof.requestId!==request.requestId||
+         !proof.scope||!proof.region)return null;
+      if(!await verifyActiveEditorDocument(api,sender,activation))return null;
+      return {
+        scope:proof.scope as CaptureRequest["scope"],
+        region:proof.region as CaptureRequest["region"],
+        tabId:sender.tab!.id!,documentId:sender.documentId!,
+        permitted:true,
+      };
+    },
+  },decoder);
+  api.runtime.onMessage.addListener((raw,sender)=>{
+    if(!raw||typeof raw!=="object"||Array.isArray(raw)||
+      (raw as {type?:unknown}).type!==CAPTURE)return undefined;
+    return service.captureCurrentPreview(raw,sender).catch(error=>{
+      // Never send screenshot bytes, raw exception, storage keys or source.
+      return {ok:false,requestId:
+        typeof (raw as {requestId?:unknown}).requestId==="string"?
+          (raw as {requestId:string}).requestId:"",
+        code:error instanceof BrowserError?error.code:"CAPTURE_DENIED"};
+    });
+  });
+  return activation;
+}

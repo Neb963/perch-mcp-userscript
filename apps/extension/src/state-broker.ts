@@ -6,6 +6,9 @@ import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
  * This module must be installed ONLY in the extension background context.
  */
 const REQUEST_TYPE = "PERCH_EXTENSION_STORE_V1";
+/** Operator identity and activation metadata must never enter content lists. */
+const PRIVATE_KEY_PREFIX = "perch:extension:";
+const PRIVATE_INSTALLATION_ID = "perch:installation-id";
 const MAX_MESSAGE_BYTES = 384 * 1024;
 const MAX_RESULT_BYTES = 384 * 1024;
 const REQUEST_ID = /^[a-f0-9-]{36}$/;
@@ -33,7 +36,7 @@ export interface ExtensionRuntime {
   id: string;
   onMessage: {
     addListener(callback: (message: unknown, sender: ExtensionSender) =>
-      Promise<StateResponse> | undefined): void;
+      Promise<unknown> | undefined): void;
   };
   sendMessage(message: StateRequest): Promise<unknown>;
 }
@@ -115,7 +118,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         if (!(await authorize(sender,req)))
           return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
         if (req.op==="list") {
-          const keys=await store.list();
+          const keys=(await store.list()).filter(key=>
+            key!==PRIVATE_INSTALLATION_ID && !key.startsWith(PRIVATE_KEY_PREFIX));
           if (new TextEncoder().encode(JSON.stringify(keys)).byteLength>MAX_RESULT_BYTES)
             throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded transfer cap.");
           return {ok:true,requestId:req.requestId,keys};

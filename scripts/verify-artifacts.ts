@@ -35,7 +35,7 @@ assert.ok(firefoxXpi, "Missing Firefox EX1 package");
 assert.deepEqual(firefoxXpi, new Uint8Array(await readFile("dist/perch-mcp-firefox.xpi")));
 const extensionFiles = unzipSync(firefoxXpi);
 assert.deepEqual(Object.keys(extensionFiles).sort(),
-  ["background.js", "content.js", "manager.html", "manifest.json"]);
+  ["background.js", "compute-worker.js", "content.js", "manager.html", "manager.js", "manifest.json"]);
 for (const [path, contents] of Object.entries(extensionFiles))
   assert.deepEqual(contents, files["firefox/" + path]);
 const extensionManifest = JSON.parse(new TextDecoder().decode(extensionFiles["manifest.json"]!));
@@ -50,11 +50,16 @@ assert.equal(extensionManifest.content_scripts[0].all_frames, false);
 assert.equal(extensionManifest.options_ui.page, "manager.html");
 assert.deepEqual(release.firefoxExtension, {
   id: "perch-mcp@neb963.local",
-  status: "INACTIVE_EX1_PACKAGING_ONLY",
+  status: "XPI_OWNER_GATED_OFFLINE_CANDIDATE",
   operatorAccepted: false,
 });
-assert.match(new TextDecoder().decode(extensionFiles["manager.html"]!), /Inactive \(EX1\)/);
-assert.doesNotMatch(new TextDecoder().decode(extensionFiles["background.js"]!), /captureTab\s*\(/);
+assert.match(new TextDecoder().decode(extensionFiles["manager.html"]!), /fresh-pairing activation/i);
+assert.match(new TextDecoder().decode(extensionFiles["background.js"]!), /installPrivilegedExtensionServices/);
+assert.ok(extensionManifest.web_accessible_resources.includes("compute-worker.js"));
+assert.match(extensionManifest.content_security_policy, /wasm-unsafe-eval/);
+assert.doesNotMatch(extensionManifest.content_security_policy, /blob:|unsafe-eval(?!')/);
+assert.equal(new TextDecoder().decode(extensionFiles["content.js"]!).includes("GM_getValue"),true);
+assert.match(new TextDecoder().decode(extensionFiles["content.js"]!), /PERCH_EXTENSION_BOOTSTRAP_V1/);
 if (process.env.PERCH_REQUIRE_CLEAN_ARTIFACT === "1") assert.equal(release.sourceDirty, false);
 assert.deepEqual(files["perch-mcp.user.js"], files["perch-mcp.user.txt"]);
 const knowledge = unzipSync(files["perch-agent-knowledge.zip"]!);

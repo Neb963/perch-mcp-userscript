@@ -3,26 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Perch MCP — EX1 verification shell</title>
+<title>Perch MCP — Firefox extension</title>
 <style>
-:root{color-scheme:light dark;font:15px/1.5 system-ui,sans-serif}
-body{max-width:740px;margin:3rem auto;padding:0 1.5rem}
-h1{font-size:1.45rem;letter-spacing:-.02em}
-p{max-width:65ch}
-code{font:inherit;font-size:.9em}
-.notice{border:1px solid currentColor;padding:1rem;border-radius:.5rem}
+:root{color-scheme:light dark;font:14px/1.45 system-ui,sans-serif}
+body{max-width:740px;margin:2.5rem auto;padding:0 1.5rem}
+h1{font-size:1.55rem;margin:0 0 .35rem;letter-spacing:-.025em}
+h2{font-size:1.1rem;margin:1.5rem 0 .5rem}
+p{max-width:70ch}button{font:inherit;padding:.55rem 1rem;cursor:pointer}
+button:disabled{opacity:.55;cursor:not-allowed}label{display:block;margin:.65rem 0}
+label input{margin-right:.55rem}
+.panel{border:1px solid #8887;border-radius:.45rem;padding:1rem;margin:1rem 0}
+.muted{opacity:.75}.row{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+#state{font-weight:600}#details{white-space:pre-wrap;word-break:break-word}
 </style>
+<script src="manager.js" defer></script>
 </head>
 <body>
-<h1>Perch MCP — offline extension shell</h1>
-<p class="notice"><strong>Inactive (EX1).</strong> This XPI is a packaging
-and permission-audit fixture, not a functioning MCP client. It cannot connect
-to Workspaces, edit generators, Save, or capture preview pixels.</p>
-<p>Do not migrate credentials, disable the working userscript, or treat this
-build as release evidence. The extension requests broad
-<code>&lt;all_urls&gt;</code> permission for future Firefox screenshot support;
-no screenshot handler is registered in this shell.</p>
-<p>See <code>docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md</code> for EX2–EX7
-and the operator-controlled activation gates.</p>
+<h1>Perch MCP</h1>
+<p class="muted">Firefox extension operator manager · workspace actions remain in the native Perchance editor</p>
+<section class="panel" aria-labelledby="status-heading">
+<h2 id="status-heading">Connection and identity</h2>
+<p id="state" role="status" aria-live="polite">Inactive — checking extension runtime</p>
+<pre id="details" class="muted" aria-live="polite"></pre>
+<div class="row"><button id="refresh" type="button">Refresh status</button></div>
+</section>
+<section class="panel" aria-labelledby="activation-heading">
+<h2 id="activation-heading">Fresh-pairing activation</h2>
+<p>No Violentmonkey compatibility data is imported automatically. A new XPI
+installation has an independent browser identity and must be paired again.
+The previous userscript must be stopped before enabling another writer.</p>
+<label><input type="checkbox" id="ack-legacy">I disabled the legacy Perch MCP userscript</label>
+<label><input type="checkbox" id="ack-effects">I reconciled or held pending/unknown operations</label>
+<label><input type="checkbox" id="ack-fresh">I accept fresh installation identity and pairing</label>
+<div class="row">
+<button id="activate" type="button" disabled>Activate extension</button>
+<button id="deactivate" type="button" disabled>Pause extension</button>
+</div>
+<p id="status-error" role="alert"></p>
+</section>
+<p class="muted">Do not activate a second writer. This development XPI remains
+offline-unqualified until all EX2–EX7 gates and authorized owner tests pass.
+Activation never deploys or modifies the Cloudflare Worker.</p>
 </body>
 </html>

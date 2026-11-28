@@ -1,3 +1,37 @@
+- EX5 previous exact-head [CI 46170102493](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46170102493) succeeded at `8737629eb598b6016e78b858fc2917504f98a791`: **777 PASS / 0 FAIL / 1 SKIP**; package hash 697e189eddfa473771aef5750abd436e11d5a6899dfd76deb727a95795fc329c. This hash is superseded by pending security patch.
+- Security hardening: block content writes/deletes of stable extension installation ID; never enumerate it or `perch:extension:*` keys through storage RPC. Add direct synthetic privileged manager/authorization/tab-document/capture/pause integration tests. Verify current patch at exact HEAD before merge.
+## EX5 runtime XPI integration checkpoint (candidate, offline verification pending)
+
+- Wire extension background + content to shared 19-tool core with no automatic
+  activation, explicit operator fresh-pairing checkbox gate and installation ID;
+  original userscript remains independent.
+- Use privileged extension-origin IndexedDB, fixed-method storage bridge,
+  sender document + activation checks, true Firefox rect capture, native
+  SourceRevision/PreviewRevision proof channel, and existing v2 192 KiB MCP
+  transfer.
+- Bundle static compute-worker.js; never rely on Blob-worker CSP permission.
+  Package manifest with FF153 minimum, <all_urls>, and reproducible source
+  hash. Add synthetic privileged runtime tests.
+- **P0 outstanding:** independent per-Connector/Workspace storage key scopes,
+  durable transaction/restart and physical 64 MiB tests, actual browser
+  compositor/privacy tests, lifecycle re-pair/dual-writer prevention, owner
+  OAuth+Cloudflare, native SQL budget 180/44 FAIL. No EXT PASS yet.
+- PR #32 source checkpoint must pass exact-head CI before considering merge;
+  PR #25 remains draft and main unmerged. [EX5 handoff](docs/verification/v0.3-remediation/ex5/EX5-OWNER-ACTIVATION.md).
+
+---
+
+- EX5 staged operator manager now renders explicit fresh-pairing/legacy-writer acknowledgements, activation/pause controls, revision-aware requests and fail-closed errors. `manager.js` is a separate bundled self-contained XPI asset with hash verification. Until background handler and runtime gating are installed, these controls **cannot activate the XPI**; no provider/live actions. [EX5 evidence](docs/verification/v0.3-remediation/ex5/EX5-OWNER-ACTIVATION.md).
+## EX5 — operator-controlled Firefox activation and fresh pairing (STAGED, INACTIVE)
+
+- Extension-owned `ExtensionActivation` persists an installation identity **only on explicit owner activation**, monotonically revisioned and idempotent; exact readback, no silent GM import/reset.
+- Requires owner acknowledgements: legacy writer stopped, unknown effects reconciled/held, fresh pairing accepted. Lost ACK reconciles by readback; corrupt/missing identity denies. Deactivation retains all state.
+- `installExtensionActivationHandler` accepts manager transitions only from its own extension options URL; Perchance bootstrap is read-only. No arbitrary page RPC, identity or secret projection.
+- Source remains **unwired** to the inert XPI; no owner action or live browser test. [EX5 evidence](docs/verification/v0.3-remediation/ex5/EX5-OWNER-ACTIVATION.md).
+- Next: actual manager UI/content bootstrap, fresh Grant/Connector/Target-bound state broker, and exact-document screenshot proof. CI pending; no EXT/SQL promotion.
+
+---
+
 ## V2 image transport and standard MCP result (IN PROGRESS)
 
 - Original scoped `capture_page_image` in v2 controller must publish one actual PNG through the existing 192 KiB lease-bound image transfer, **before** its 240 KiB terminal limit; not silently return `resultAvailability:TOO_LARGE`.

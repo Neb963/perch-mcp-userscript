@@ -36,7 +36,11 @@ test("extension capture port binds exact current Grant, revision and iframe rect
   const data=Buffer.from(raw).toString("base64");
   const sha256=createHash("sha256").update(raw).digest("hex");
   let calls=0;
-  const port=createFirefoxPreviewCapturePort({sendMessage:async input=>{
+  const port=createFirefoxPreviewCapturePort({
+    id:"perch-mcp@neb963.local",
+    getURL:()=> "moz-extension://test/",
+    onMessage:{addListener:()=>{}},
+    sendMessage:async input=>{
     calls++;
     const request=input as Record<string,any>;
     assert.equal(request.type,"PERCH_PREVIEW_CAPTURE_V1");
@@ -56,6 +60,7 @@ test("extension capture port binds exact current Grant, revision and iframe rect
     envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
     sourceRevision:"r",previewRevision:"r",previewEpoch:2,
     maxDimension:1024,signal:new AbortController().signal,
+    verifyCurrent:async()=>{},
   });
   assert.equal(calls,1);
   assert.equal(result.content[0].data,data);
@@ -64,7 +69,11 @@ test("extension capture port binds exact current Grant, revision and iframe rect
 test("extension capture client rejects mismatched digest and requested resizing",async()=>{
   const v=fixture();
   let calls=0;
-  const port=createFirefoxPreviewCapturePort({sendMessage:async input=>{
+  const port=createFirefoxPreviewCapturePort({
+    id:"perch-mcp@neb963.local",
+    getURL:()=> "moz-extension://test/",
+    onMessage:{addListener:()=>{}},
+    sendMessage:async input=>{
     calls++;
     const request=input as Record<string,any>;
     return {ok:true,requestId:request.requestId,
@@ -75,9 +84,47 @@ test("extension capture client rejects mismatched digest and requested resizing"
     envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
     sourceRevision:"r",previewRevision:"r",previewEpoch:2,
     maxDimension:1024 as const,signal:new AbortController().signal,
+    verifyCurrent:async()=>{},
   };
   await assert.rejects(()=>port.capture(input),/digest or byte length/);
   await assert.rejects(()=>port.capture({...input,maxWidth:300}),/resizing/);
   assert.equal(calls,1);
+  v.dom.window.close();
+});
+
+test("document proof challenge verifies current revision and denies spoofed background",async()=>{
+  const v=fixture();
+  let proofHandler:((message:unknown,sender:{id?:string;url?:string})=>Promise<unknown>|undefined)|undefined;
+  let proofCalls=0;
+  const port=createFirefoxPreviewCapturePort({
+    id:"perch-mcp@neb963.local",
+    getURL:()=> "moz-extension://test/",
+    onMessage:{addListener:handler=>{proofHandler=handler;}},
+    sendMessage:async input=>{
+      const req=input as {requestId:string;scope:Record<string,unknown>;region:unknown};
+      assert.ok(proofHandler);
+      const challenge={type:"PERCH_PREVIEW_CAPTURE_PROOF_V1",requestId:req.requestId};
+      assert.equal(await proofHandler!(challenge,{id:"foreign"}),undefined);
+      const proof=await proofHandler!(challenge,{
+        id:"perch-mcp@neb963.local",url:"moz-extension://test/background.html",
+      }) as Record<string,unknown>;
+      assert.equal(proof.ok,true);
+      assert.equal(proof.requestId,req.requestId);
+      assert.deepEqual(proof.region,req.region);
+      assert.deepEqual(proof.scope,req.scope);
+      return {ok:false,requestId:req.requestId};
+    },
+  });
+  await assert.rejects(()=>port.capture({
+    envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
+    sourceRevision:"r",previewRevision:"r",previewEpoch:2,
+    maxDimension:1024,signal:new AbortController().signal,
+    verifyCurrent:async()=>{proofCalls++;},
+  }),/response/);
+  assert.equal(proofCalls,1);
+  assert.equal(await proofHandler!({
+    type:"PERCH_PREVIEW_CAPTURE_PROOF_V1",
+    requestId:"unknown",
+  },{id:"perch-mcp@neb963.local"}),undefined);
   v.dom.window.close();
 });

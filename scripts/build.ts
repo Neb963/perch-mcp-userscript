@@ -108,7 +108,7 @@ await cp("docs/optimization/STORAGE-MIGRATION.md", "dist/cloudflare/docs/optimiz
 await cp("apps/gateway/.dev.vars.example", "dist/cloudflare/.dev.vars.example");
 await writeFile(
   "dist/STATUS.txt",
-  "OFFLINE DEVELOPMENT VERIFICATION CANDIDATE. Firefox XPI is an INACTIVE EX1 PACKAGING SHELL only: no MCP, Save or capture. Read OPERATOR-ACCEPTANCE.md and docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md. External gates remain open.\n",
+  "OFFLINE DEVELOPMENT CANDIDATE. Firefox XPI now has an owner-gated integration path but remains INACTIVE by default and NOT OWNER-ACCEPTED; do not use for production, migration or Save. Read OPERATOR-ACCEPTANCE.md and docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md.\n",
 );
 const packageInfo = JSON.parse(await readFile("package.json", "utf8"));
 const sourceTree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], {
