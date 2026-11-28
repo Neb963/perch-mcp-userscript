@@ -1,3 +1,15 @@
+## EX1 — Firefox XPI packaging shell (IN PROGRESS, offline only)
+
+- Branch `feat/v03-firefox-extension-ex1` from `9b5e0104a936bfc169879a592c7da9ed4dec6098`; draft PR targets `repair/v0.3-conformance`, never `main`.
+- Implement a deterministic, expressly inactive Firefox MV2 XPI with stable `gecko.id`, isolated top-frame content entry, event-page background and manager/options page.
+- Explicitly disclose `<all_urls>` required for future Firefox screenshot capture; ship **no** privileged screenshot handler, source editor mutation, OAuth or active Workspace controller in EX1.
+- Include XPI as a hash-verified release-candidate artifact and add manifest/negative tests. Legacy userscript and Worker runtime code remain unchanged.
+- Verify exact-head CI before classifying EX1 `VERIFIED_OFFLINE`. Do not promote EXT-001..020 or change the four existing FAIL rows from packaging evidence alone.
+- **Next:** EX2 shared-core Firefox adapter + EX3 crash-safe extension storage/fresh pairing/dual-writer fencing, followed by EX4 capture and EX5–EX7 integration.
+- Source/evidence: [EX1-PACKAGING](docs/verification/v0.3-remediation/ex1/EX1-PACKAGING.md).
+
+---
+
 ## Owner-approved browser architecture transition — 2026-11-28 (NOT IMPLEMENTED)
 
 **Documentation integration:** [PR #26](https://github.com/Neb963/perch-mcp-userscript/pull/26) merged into active remediation branch at `a67699c13aca47721f8b8a8c1d282ea3e97555f2`; exact pre-merge head [CI 46164632709](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46164632709) passed 741 tests / 0 fails / 1 skip and audit 1,337 atomic requirements. This only changes specs and handoff, NOT the extension runtime. Parent PR #25 remains draft and unmerged.

@@ -1,10 +1,10 @@
 # Firefox extension migration — incremental implementation, verification and rollback
 
-**Authority:** [accepted EXT-2026-11-28 amendment](FIREFOX-EXTENSION-AUTHORITY.md); [revision-3 remediation](REMEDIATION-AUTHORITY.md); [capture evidence](CAPTURE.md); [single requirement register](../verification/v0.3-remediation/REQUIREMENT-TRACEABILITY.md). **Status: planned, not yet implemented.** This plan is for a single XPI replacing the userscript. The independent v0.2.0 extension preview-capture probe succeeded in real Firefox, but did not execute the MCP pipeline.
+**Authority:** [accepted EXT-2026-11-28 amendment](FIREFOX-EXTENSION-AUTHORITY.md); [revision-3 remediation](REMEDIATION-AUTHORITY.md); [capture evidence](CAPTURE.md); [single requirement register](../verification/v0.3-remediation/REQUIREMENT-TRACEABILITY.md). **Status: EX1 inactive packaging shell implemented on a feature branch, pending exact-head CI; EX2–EX7 not implemented.** This plan is for a single XPI replacing the userscript. The independent v0.2.0 extension preview-capture probe succeeded in real Firefox, but did not execute the MCP pipeline.
 
 ## Canonical state and non-goals
 
-Use the exact current GitHub head and CI, not static numbers here. As of 2026-11-28, the working v0.3 remediation PR is #25, branch `repair/v0.3-conformance`, candidate `0.3.0` with a Violentmonkey bundle. No production extension/XPI build, extension storage migration, or integrated `capture_page_image` exists. A historical source tree may contain `apps/userscript/`; do not rename directories as a substitute for functionality. Keep the 19 v2 MCP tools, Cloudflare authority and SQL target separate.
+Use the exact current GitHub head and CI, not static numbers here. As of 2026-11-28, the working v0.3 remediation PR is #25, branch `repair/v0.3-conformance`, candidate `0.3.0` with a Violentmonkey bundle. No production extension/XPI build, extension storage migration, or integrated `capture_page_image` exists. The EX1 artifact is explicitly inactive and cannot be installed as a working client. A historical source tree may contain `apps/userscript/`; do not rename directories as a substitute for functionality. Keep the 19 v2 MCP tools, Cloudflare authority and SQL target separate.
 
 ## Work stages and binary exits
 

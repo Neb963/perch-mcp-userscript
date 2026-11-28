@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "apps/userscript/**"
+      - "apps/extension/**"
       - "apps/gateway/**"
       - "packages/**"
       - "tests/**"
@@ -74,7 +75,7 @@ jobs:
           path: ${{ runner.temp }}/requirement-coverage.json
           if-no-files-found: error
           retention-days: 30
-      - name: Build userscript and Worker package
+      - name: Build userscript, inactive Firefox EX1 shell and Worker package
         run: npm run build
       - name: Verify release package hashes
         run: npm run verify:artifacts
@@ -95,6 +96,7 @@ jobs:
             dist/perch-agent-knowledge.zip
             dist/perch-agent-knowledge/
             dist/perch-mcp.user.js
+            dist/perch-mcp-firefox.xpi
             dist/perch-mcp-cloudflare.zip
             dist/SHA256SUMS.txt
             dist/DOWNLOAD-SHA256SUMS.txt

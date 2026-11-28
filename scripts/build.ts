@@ -5,6 +5,8 @@ import { createHash } from "node:crypto";
 import { zipSync } from "fflate";
 import ts from "typescript";
 import { buildAgentKnowledge } from "./agent-knowledge.js";
+import { buildFirefoxShell } from "./build-extension.js";
+import { FIREFOX_EXTENSION_ID, EX1_STATUS } from "../apps/extension/src/manifest.js";
 execFileSync(process.execPath, ["packages/resources/generate-defaults.mjs"], {
   stdio: "inherit",
 });
@@ -54,6 +56,7 @@ await build({
 });
 const userscript = await readFile("dist/perch-mcp.user.js");
 await writeFile("dist/perch-mcp.user.txt", userscript);
+await buildFirefoxShell(userScriptVersion);
 await build({
   entryPoints: ["apps/gateway/src/index.ts"],
   bundle: true,
@@ -105,7 +108,7 @@ await cp("docs/optimization/STORAGE-MIGRATION.md", "dist/cloudflare/docs/optimiz
 await cp("apps/gateway/.dev.vars.example", "dist/cloudflare/.dev.vars.example");
 await writeFile(
   "dist/STATUS.txt",
-  "OFFLINE DEVELOPMENT VERIFICATION CANDIDATE. Read OPERATOR-ACCEPTANCE.md and docs/verification/v0.3/ACCEPTANCE.md before installation. Capture and external acceptance gates remain open.\n",
+  "OFFLINE DEVELOPMENT VERIFICATION CANDIDATE. Firefox XPI is an INACTIVE EX1 PACKAGING SHELL only: no MCP, Save or capture. Read OPERATOR-ACCEPTANCE.md and docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md. External gates remain open.\n",
 );
 const packageInfo = JSON.parse(await readFile("package.json", "utf8"));
 const sourceTree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], {
@@ -117,6 +120,7 @@ await writeFile(
   JSON.stringify(
     {
       classification: "verification-candidate",
+      firefoxExtension: { id: FIREFOX_EXTENSION_ID, status: EX1_STATUS, operatorAccepted: false },
       version: packageInfo.version,
       sourceTree,
       sourceCommit: execFileSync("git", ["rev-parse", "HEAD"], {encoding:"utf8"}).trim(),
@@ -217,7 +221,7 @@ archive["SHA256SUMS.txt"] = new TextEncoder().encode(
 await writeFile("dist/perch-mcp-candidate.zip", zipSync(archive, zipOptions));
 await writeFile("dist/SHA256SUMS.txt", archive["SHA256SUMS.txt"]!);
 // External manifest includes the enclosing archive; the archive cannot hash itself.
-const downloads = ["perch-mcp.user.txt","perch-mcp.user.js","perch-mcp-cloudflare.zip",
+const downloads = ["perch-mcp.user.txt","perch-mcp.user.js","perch-mcp-firefox.xpi","perch-mcp-cloudflare.zip",
   "perch-mcp-source.zip","perch-mcp-candidate.zip","perch-agent-knowledge.zip","RELEASE.json","OPERATOR-ACCEPTANCE.md"];
 const downloadChecksums: string[] = [];
 for (const name of downloads) downloadChecksums.push(
@@ -230,6 +234,7 @@ console.log(
     artifacts: [
       "perch-mcp.user.js",
       "perch-mcp.user.txt",
+      "perch-mcp-firefox.xpi",
       "perch-mcp-cloudflare.zip",
       "perch-mcp-candidate.zip",
     ],
