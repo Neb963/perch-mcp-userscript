@@ -1,3 +1,15 @@
+# Current capture decision — actual Firefox preview pixels feasible (2026-11-28)
+
+The supported goal is **one Perch MCP Firefox WebExtension XPI** capturing only the running generator inside `#outputIframeEl` — never the complete Perchance editor. [Normative owner amendment](FIREFOX-EXTENSION-AUTHORITY.md) and [capture qualification plan](FIREFOX-EXTENSION-VERIFICATION.md) supersede the obsolete feasibility conclusions below. A standalone **single-extension** probe v0.2.0 on real Firefox Developer Edition returned `RECTANGULAR_PIXELS_VERIFIED` using `browser.tabs.captureTab(tabId,{format:'png',scale:1,rect})`: requested rectangle x619.2/y26.8 width916.8 height528.15 CSS px; resulting PNG **917×529**, **15,424 bytes**, SHA-256 **`f0e3d00337eb65b314f7086128f873bea4c5765683acd5d88037da61ffff62e8`**. The user-supplied PNG hashes to that value; before/after epoch and geometry matched, 25 geometry samples passed, and the displayed image shows the generator preview without editor controls. Do not publish the screenshot or unsanitized browser data to this public repo.
+
+**Proven:** real Firefox rectangular compositor pixel capture without Violentmonkey or companion. **Not yet proven:** integrated Perch MCP `capture_page_image`, current native SourceRevision/PreviewRevision, exact Target and permission checks, cross-origin document/navigation races, occlusion or transparent overlays, scaled/offscreen capture privacy, resulting MCP image transfer and real external client rendering. The current legacy userscript still returns `UNSUPPORTED_INTERFACE`. Firefox `captureTab` requires `<all_urls>` for unattended capture; the browser privilege must be explicitly disclosed and the extension must enforce stricter application-level sender and Target authorization. An actual screenshot captures whatever compositor pixels occupy the rectangle; DOM hit-testing alone cannot establish no overlaid content. Reject uncertain crops; never transmit full-editor images.
+
+---
+
+## Historical pre-probe investigation (superseded product decision)
+
+The following earlier research is preserved for technical context. References to the lack of a viable screenshot implementation under a userscript-only architecture, unapproved companion extensions, Chromium Element Capture as the priority, or ongoing screenshot platform feasibility are obsolete as product direction. The actual implementation remains incomplete.
+
 # OWNER-03 preview pixel capture
 
 The v2 catalog includes capture_page_image and requires CAPTURE_PREVIEW and PREVIEW_CONTROL. This implementation returns UNSUPPORTED_INTERFACE without opening a picker or transferring an image. Synthetic fixtures verify that path. They cannot establish native pixels or client rendering.

@@ -1,5 +1,7 @@
 # Perch MCP v0.3 conformance authority
 
+**NEWER OWNER AMENDMENT (2026-11-28):** [Single Firefox WebExtension XPI and actual-pixel capture authority](FIREFOX-EXTENSION-AUTHORITY.md) takes precedence over any contradictory userscript/Violentmonkey/no-extension/capture-blocked guidance, including this document, the pinned original specification and the audit. The amendment preserves all unrelated v0.3 security, MCP, storage, SQL and operator gates. It is not evidence that an XPI has been implemented. See [stepwise plan](FIREFOX-EXTENSION-VERIFICATION.md).
+
 The accepted audit revision 3 governs remediation on `repair/v0.3-conformance`. Apply its explicit owner amendments first, the [unified specification](PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md) second, the remaining audit acceptance criteria third, and the [design proposal](PERCH-MCP-V0.3-DESIGN-PROPOSAL.md) fourth. Preserve unaffected requirements. The original specification remains available with its original hash.
 
 | Amendment | Requirement | Superseded guidance |
@@ -10,7 +12,8 @@ The accepted audit revision 3 governs remediation on `repair/v0.3-conformance`. 
 | UI-LIB-01 (§11.3) | Remove active Library and Resource controls under every Gateway/version state, including first render. Provide bounded read-only legacy export when data exists. | Conditional hiding after a successful v2 status response. |
 | UI-OFFLINE-01–04 (§11.4) | Render local manager views independently. Keep exact local recovery, export, probe, diagnostics and stop available. Scope stale summaries to the installation, disable remote mutations without current authority, and coalesce bounded retries. | Gateway bootstrap as a prerequisite for local rendering or recovery. |
 | UI-STATE-01 (§11.5) | Converge selected tab, panel, focus and action scope immediately. Invalidate obsolete handlers and confirmation tokens. Bind remote actions to current authority, immutable intent and the original idempotency key. | Reusing a prior view's actionable controls or replacing a pending confirmation callback. |
+| EXT-2026-11-28 | Canonical browser is **one XPI Firefox WebExtension**, with exact `#outputIframeEl` compositor capture by `browser.tabs.captureTab({rect})` subject to full Target/PreviewRevision/ACL and privacy gates; implement EXT-001..020. | All language requiring Violentmonkey as release target, no extension, a separate companion capture extension, screenshots blocked by userscript-only feasibility, or userscript-only release packaging. |
 
-Audit §§10–11 also require the approved compact Workspace and Connector views, visible urgent approvals, local filters and sorting, and evidence across 390×844, 1024×768 and 1440×900 with 30- and 50-Workspace fixtures. Audit findings F01–F27 and original acceptance A01–A34 remain in scope. Capture still requires actual authorized preview pixels. OWNER-01–04 remain operator-only.
+Audit §§10–11 also require the approved compact Workspace and Connector views, visible urgent approvals, local filters and sorting, and evidence across 390×844, 1024×768 and 1440×900 with 30- and 50-Workspace fixtures. Audit findings F01–F27 and original acceptance A01–A34 remain in scope. Capture still requires actual authorized preview pixels. The owner-run single-XPI Firefox screenshot probe proved the platform technique, **not** Perch MCP integration. OWNER-01–04 remain operator-only.
 
 [Verification index](../verification/v0.3-remediation/REQUIREMENT-TRACEABILITY.md)

@@ -1,3 +1,5 @@
+> **Verified new feasibility evidence (2026-11-28):** The owner-run **single Firefox extension** probe used `browser.tabs.captureTab({rect})` to return the actual Perchance generator preview only. Captured PNG 917×529, 15,424 bytes, SHA-256 `f0e3d00337eb65b314f7086128f873bea4c5765683acd5d88037da61ffff62e8`. [Effective requirements](v0.3/FIREFOX-EXTENSION-AUTHORITY.md); [capture decision](v0.3/CAPTURE.md). This does not demonstrate Perch MCP integrated screenshot functionality or SourceRevision/ACL; historical v0.2 statistics and userscript-only blockers below are retained as dated evidence, not active release conclusions.
+
 # Evidence register and decision record
 
 ## v0.3 authority and baseline
