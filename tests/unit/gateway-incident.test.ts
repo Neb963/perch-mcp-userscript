@@ -30,6 +30,24 @@ test('connection error during scheduled/HTTP Registry probe stays an observable 
   assert.equal(good.response.status,200);
   assert.equal(good.failure,undefined);
 });
+test('v2 Connector upgrades Registry schema to 3 without making /health report 503',async()=>{
+  const valid={ok:true,schemaVersion:1,version:VERSION,paired:true,configured:true,
+    providerWritesEnabled:false,nativeActionsEnabled:false,
+    protocolVersions:['2026-07-28','2025-11-25','2025-06-18']};
+  for(const storageSchemaVersion of [1,2,3]){
+    const result=await probeRegistryHealth(async()=>Response.json({...valid,storageSchemaVersion}));
+    assert.equal(result.response.status,200,
+      'the current Registry schema '+storageSchemaVersion+' must be healthy');
+    assert.equal((await result.response.json() as {storageSchemaVersion:number}).storageSchemaVersion,
+      storageSchemaVersion);
+    assert.equal(result.failure,undefined);
+  }
+  for(const storageSchemaVersion of [0,4,-1,3.5,Number.MAX_SAFE_INTEGER]){
+    const result=await probeRegistryHealth(async()=>Response.json({...valid,storageSchemaVersion}));
+    assert.equal(result.response.status,503,'unsupported storage schema must fail closed');
+  }
+});
+
 test('readiness rejects malformed success bodies and projects only validated public fields',async()=>{
   const valid={ok:true,schemaVersion:1,version:VERSION,paired:false,configured:false,
     providerWritesEnabled:false,nativeActionsEnabled:false,protocolVersions:['2026-07-28']};
