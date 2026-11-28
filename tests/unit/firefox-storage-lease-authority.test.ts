@@ -99,8 +99,14 @@ test("revoked lease/Connector, stale epoch or reassignment immediately denies, n
   assert.equal(await h.authority.current(sender),null);
   await assert.rejects(()=>h.authority.bind(sender,lease),/authority/);
   h.setRemote({...live,storageScope:{...live.storageScope,connectorId:"anotherConnector"}});
-  await h.authority.bind(sender,lease); // This is a NEW independently proved Connector.
+  await h.authority.bind(sender,lease); // New explicit bind to independently proved Connector.
   assert.equal((await h.authority.current(sender))?.connectorId,"anotherConnector");
+  // Reassignment in a still-live session is NEVER silently adopted.
+  h.setRemote({...live,storageScope:{...live.storageScope,connectorId:"connectorA"}});
+  await assert.rejects(()=>h.authority.current(sender),/authority/);
+  assert.equal(await h.authority.current(sender),null);
+  await h.authority.bind(sender,lease);
+  assert.equal((await h.authority.current(sender))?.connectorId,"connectorA");
   h.revoke();
   await assert.rejects(()=>h.authority.current(sender),/authority/);
   assert.equal(await h.authority.current(sender),null);
@@ -146,4 +152,16 @@ test("malformed lease, unapproved origin and forged page sender fail before priv
   ])await assert.rejects(()=>h.authority.bind(sender,wrong),/authority/);
   await assert.rejects(()=>h.authority.bind({...sender,id:"foreign-extension"},lease),/authority/);
   assert.equal(await h.store.get(APPROVED_PAIRING_KEY)!==undefined,true);
+});
+test("unbind during a pending bind cannot resurrect a stale Connector writer",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  let release!:()=>void;
+  const pendingHeartbeat=new Promise<void>(resolve=>{release=resolve;});
+  h.delay(pendingHeartbeat);
+  const attempt=h.authority.bind(sender,lease);
+  h.authority.unbind(sender);
+  release();
+  await assert.rejects(()=>attempt,/authority/);
+  assert.equal(await h.authority.current(sender),null);
 });

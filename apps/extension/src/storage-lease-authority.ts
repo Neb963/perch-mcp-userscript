@@ -37,7 +37,7 @@ function gatewayOrigin(raw:string):string {
   if(value.protocol!=="https:"||value.username||value.password||value.port||
     value.pathname!=="/"||value.search||value.hash||!value.hostname.includes(".")||
     value.hostname.includes(":")||/^[0-9.]+$/.test(value.hostname)||
-    value.hostname==="localhost")
+    /(?:^|\.)localhost$/.test(value.hostname))
     denied();
   return value.origin;
 }
@@ -74,8 +74,27 @@ function sessionKey(sender:ExtensionSender):string {
  * untrusted sender claim alone. A restart loses sessions: a content script
  * may only rebind the *same* lease through another fresh gateway proof.
  */
+interface ActiveSession {
+  claim: ClaimedLease;
+  established: VerifiedStorageScope;
+}
+/** An already-established Connector must never be silently changed by the
+ * same browser lease. A new explicit bind is required after reassignment.
+ */
+function sameEstablishedScope(a:VerifiedStorageScope,b:VerifiedStorageScope):boolean{
+  return a.installationId===b.installationId &&
+    a.workspaceId===b.workspaceId && a.connectorId===b.connectorId &&
+    a.assignmentGeneration===b.assignmentGeneration &&
+    a.bindingGeneration===b.bindingGeneration &&
+    a.bindingRevision===b.bindingRevision &&
+    a.nativeIdentityDigest===b.nativeIdentityDigest &&
+    a.epoch===b.epoch &&
+    a.tabId===b.tabId && a.documentId===b.documentId;
+}
 export class FirefoxStorageLeaseAuthority {
-  private readonly sessions=new Map<string,ClaimedLease>();
+  private readonly sessions=new Map<string,ActiveSession>();
+  private readonly bindIntents=new Map<string,number>();
+  private bindSequence=0;
   constructor(private readonly extensionId:string,
     private readonly store:KeyValueStore,
     private readonly fetcher:LeaseFetcher=fetch) {}
@@ -145,37 +164,51 @@ export class FirefoxStorageLeaseAuthority {
     await this.store.set(APPROVED_PAIRING_KEY,record);
     if(JSON.stringify(await this.store.get(APPROVED_PAIRING_KEY))!==JSON.stringify(record))
       denied("STORAGE_EFFECT_UNKNOWN");
-    this.sessions.clear();
+    this.clearAll();
     return {origin};
   }
   async bind(sender:ExtensionSender,raw:unknown):Promise<void>{
     if(!authorizeStorageSender(sender,this.extensionId)||!validClaim(raw))
       denied();
+    const key=sessionKey(sender);
+    const intent=++this.bindSequence;
+    this.bindIntents.set(key,intent);
     const scope=await this.verify(raw,sender);
-    if(scope.workspaceId!==raw.workspaceId||scope.epoch!==raw.epoch ||
-       scope.bindingRevision!==raw.bindingRevision)denied();
-    this.sessions.set(sessionKey(sender),{...raw});
+    if(this.bindIntents.get(key)!==intent||
+       scope.workspaceId!==raw.workspaceId||scope.epoch!==raw.epoch ||
+       scope.bindingRevision!==raw.bindingRevision)denied("STALE_EPOCH");
+    this.sessions.set(key,{claim:{...raw},established:scope});
   }
   unbind(sender:ExtensionSender):void {
-    if(authorizeStorageSender(sender,this.extensionId))
-      this.sessions.delete(sessionKey(sender));
+    if(authorizeStorageSender(sender,this.extensionId)){
+      const key=sessionKey(sender);
+      this.bindIntents.delete(key);
+      this.sessions.delete(key);
+    }
   }
-  clearAll():void {this.sessions.clear();}
+  clearAll():void {
+    this.bindIntents.clear();
+    this.sessions.clear();
+  }
   async current(sender:ExtensionSender):Promise<VerifiedStorageScope|null> {
     if(!authorizeStorageSender(sender,this.extensionId))denied();
-    const saved=this.sessions.get(sessionKey(sender));
+    const key=sessionKey(sender);
+    const saved=this.sessions.get(key);
     if(!saved)return null;
     try{
-      const verified=await this.verify(saved,sender);
-      if(this.sessions.get(sessionKey(sender))!==saved)
+      const verified=await this.verify(saved.claim,sender);
+      if(this.sessions.get(key)!==saved||
+         !sameEstablishedScope(saved.established,verified))
         denied("STALE_EPOCH");
       return verified;
     }
     catch(error){
       // Revocation, navigation, offline gateway and unknown effects all
       // invalidate the previous authority. No cached allow on failure.
-      if(this.sessions.get(sessionKey(sender))===saved)
-        this.sessions.delete(sessionKey(sender));
+      if(this.sessions.get(key)===saved){
+        this.bindIntents.delete(key);
+        this.sessions.delete(key);
+      }
       throw error;
     }
   }

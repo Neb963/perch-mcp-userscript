@@ -80,6 +80,8 @@ export function authorizeStorageSender(sender: ExtensionSender, extensionId: str
     Number.isSafeInteger(sender.tab?.id) && (sender.tab?.id ?? -1) >= 0 &&
     validPageUrl(sender.url) && validPageUrl(sender.tab?.url) &&
     new URL(sender.url!).pathname === new URL(sender.tab!.url!).pathname &&
+    new URL(sender.url!).search === new URL(sender.tab!.url!).search &&
+    new URL(sender.url!).hash === new URL(sender.tab!.url!).hash &&
     (sender.origin === undefined || sender.origin === "https://perchance.org");
 }
 function hasOwn(value: object, key: string): boolean {

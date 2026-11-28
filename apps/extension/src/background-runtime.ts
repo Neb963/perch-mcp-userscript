@@ -33,7 +33,7 @@ function sameCurrentNavigation(sender:ExtensionSender,
   try {
     const old=new URL(sender.url),now=new URL(tab.url);
     return old.origin===now.origin && old.pathname===now.pathname &&
-      old.search===now.search;
+      old.search===now.search && old.hash===now.hash;
   }catch{return false;}
 }
 /** Active extension page must prove it is still the same browser document

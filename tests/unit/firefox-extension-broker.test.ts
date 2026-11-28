@@ -25,6 +25,8 @@ test("storage broker sender authorizes only current top frame/document and exact
     {documentLifecycle:"prerender"},{tab:{id:11,url:"https://evil.test/"}},
     {url:"https://perchance.org/login"},
     {url:"https://perchance.org/test-generator",tab:{id:11,url:"https://perchance.org/other"}},
+    {tab:{id:11,url:"https://perchance.org/test-generator#other"}},
+    {tab:{id:11,url:"https://perchance.org/test-generator?changed=1#edit"}},
     {tab:{id:-1,url:"https://perchance.org/test-generator"}},{origin:"https://evil.test"},
   ]) {
     assert.equal(authorizeStorageSender({...sender,...change},"perch-mcp@neb963.local"),false,JSON.stringify(change));
