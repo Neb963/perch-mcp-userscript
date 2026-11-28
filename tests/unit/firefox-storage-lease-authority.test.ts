@@ -1,0 +1,149 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { MemoryStore } from "../../apps/userscript/src/storage.js";
+import { FirefoxStorageLeaseAuthority,APPROVED_PAIRING_KEY,
+  type ClaimedLease } from "../../apps/extension/src/storage-lease-authority.js";
+import type { ExtensionSender } from "../../apps/extension/src/state-broker.js";
+
+const install="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const instance="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const sender:ExtensionSender={
+  id:"perch-mcp@neb963.local",frameId:0,
+  documentId:"cccccccc-cccc-cccc-cccc-cccccccccccc",
+  url:"https://perchance.org/example#edit",
+  tab:{id:22,url:"https://perchance.org/example#edit"},
+  origin:"https://perchance.org",documentLifecycle:"active",
+};
+const lease:ClaimedLease={
+  workspaceId:"workspaceA",epoch:7,bindingRevision:5,
+  tabInstanceId:"tabA",leaseCredential:"lease-secret-"+("q".repeat(64)),
+};
+const live={
+  expiresAt:Date.now()+120_000,permissions:["READ_SOURCE","WRITE_SOURCE"],
+  storageScope:{
+    workspaceId:"workspaceA",connectorId:"connectorA",
+    assignmentGeneration:3,bindingGeneration:5,bindingRevision:5,
+    epoch:7,installationId:install,generatorId:"generatorA",draftId:"draftA",
+  },
+};
+async function setup(){
+  const store=new MemoryStore();
+  await store.set("perch:installation-id",install);
+  await store.set("perch:pairing",{
+    schemaVersion:1,origin:"https://gateway.example",
+    browserInstallationId:install,pairingInstanceId:instance,
+    adminCredential:"a".repeat(48),executionCredential:"e".repeat(48),
+  });
+  let response={...live,storageScope:{...live.storageScope}};
+  let requests=0,fail=false;
+  let hold:Promise<void>|undefined;
+  const fetcher=async (url:string,init:RequestInit)=>{
+    requests++;
+    assert.equal(url,"https://gateway.example/api/v1/tab/heartbeat");
+    assert.equal(init.method,"POST");
+    assert.equal(init.redirect,"error");
+    assert.equal(init.credentials,"omit");
+    assert.equal(init.cache,"no-store");
+    assert.ok(String((init.headers as Record<string,string>).Authorization).startsWith("Bearer lease-secret-"));
+    assert.deepEqual(JSON.parse(String(init.body)),{
+      workspaceId:"workspaceA",epoch:7,tabInstanceId:"tabA",
+    });
+    await hold;
+    return new Response(fail ? "{}" : JSON.stringify(response),{
+      status:fail?403:200,headers:{"content-type":"application/json"},
+    });
+  };
+  const authority=new FirefoxStorageLeaseAuthority(sender.id!,store,fetcher);
+  return {store,authority,setRemote:(scope:typeof response)=>{response=scope;},
+    revoke:()=>{fail=true;},requests:()=>requests,
+    delay:(promise:Promise<void>|undefined)=>{hold=promise;},fetcher};
+}
+test("operator review pins exact independently stored gateway; silent pairing replacement revokes scope",async()=>{
+  const h=await setup();
+  await assert.rejects(()=>h.authority.bind(sender,lease),/authority|verified/i);
+  const before=await h.authority.pairingSummary();
+  assert.equal(before.approved,false);
+  assert.equal(before.origin,"https://gateway.example");
+  await assert.rejects(()=>h.authority.approveCurrentPairing("https://other.example",instance),
+    /authority/);
+  await h.authority.approveCurrentPairing(before.origin,before.pairingInstanceId);
+  assert.equal((await h.authority.pairingSummary()).approved,true);
+  await h.authority.bind(sender,lease);
+  assert.equal((await h.authority.current(sender))?.connectorId,"connectorA");
+  const pairing=await h.store.get<Record<string,unknown>>("perch:pairing");
+  await h.store.set("perch:pairing",{...pairing,pairingInstanceId:crypto.randomUUID()});
+  await assert.rejects(()=>h.authority.current(sender),/authority/);
+  assert.equal(await h.authority.current(sender),null,"invalid scope is never cached after revocation");
+});
+test("background derives scope from Registry, not caller-supplied Connector or key",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  await h.authority.bind(sender,lease);
+  const verified=await h.authority.current(sender);
+  assert.equal(verified?.workspaceId,"workspaceA");
+  assert.equal(verified?.connectorId,"connectorA");
+  assert.equal(verified?.epoch,7);
+  assert.equal(verified?.assignmentGeneration,3);
+  assert.equal(verified?.bindingGeneration,5);
+  assert.match(verified!.nativeIdentityDigest,/^[a-f0-9]{64}$/);
+  assert.equal(verified?.tabId,22);
+  assert.equal(verified?.documentId,sender.documentId);
+  assert.ok(h.requests()>=2);
+});
+test("revoked lease/Connector, stale epoch or reassignment immediately denies, never preserves cached allow",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  await h.authority.bind(sender,lease);
+  h.setRemote({...live,storageScope:{...live.storageScope,epoch:8}});
+  await assert.rejects(()=>h.authority.current(sender),/authority/);
+  assert.equal(await h.authority.current(sender),null);
+  await assert.rejects(()=>h.authority.bind(sender,lease),/authority/);
+  h.setRemote({...live,storageScope:{...live.storageScope,connectorId:"anotherConnector"}});
+  await h.authority.bind(sender,lease); // This is a NEW independently proved Connector.
+  assert.equal((await h.authority.current(sender))?.connectorId,"anotherConnector");
+  h.revoke();
+  await assert.rejects(()=>h.authority.current(sender),/authority/);
+  assert.equal(await h.authority.current(sender),null);
+});
+test("wrong browser tab/frame/document never borrows previous authority",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  await h.authority.bind(sender,lease);
+  assert.equal(await h.authority.current({...sender,documentId:crypto.randomUUID()}),null);
+  assert.equal(await h.authority.current({...sender,tab:{id:33,url:sender.tab!.url}}),null);
+  await assert.rejects(()=>h.authority.bind({...sender,frameId:1},lease),/authority/);
+  assert.equal((await h.authority.current(sender))?.workspaceId,"workspaceA");
+});
+test("browser event-page restart loses in-memory lease; exact current lease must be reverified",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  await h.authority.bind(sender,lease);
+  const reopened=new FirefoxStorageLeaseAuthority(sender.id!,h.store,h.fetcher);
+  assert.equal(await reopened.current(sender),null,"no implicit persistent session grant");
+  await reopened.bind(sender,lease);
+  assert.equal((await reopened.current(sender))?.workspaceId,"workspaceA");
+});
+test("concurrent request that loses session while heartbeat is pending is rejected",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  await h.authority.bind(sender,lease);
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  h.delay(gate);
+  const pending=h.authority.current(sender);
+  h.authority.unbind(sender);
+  release();
+  await assert.rejects(()=>pending,/authority/);
+  assert.equal(await h.authority.current(sender),null);
+});
+test("malformed lease, unapproved origin and forged page sender fail before private IDB authority",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  for(const wrong of [
+    {...lease,workspaceId:"foreign",foo:1},
+    {...lease,leaseCredential:""},
+    {...lease,epoch:0},
+  ])await assert.rejects(()=>h.authority.bind(sender,wrong),/authority/);
+  await assert.rejects(()=>h.authority.bind({...sender,id:"foreign-extension"},lease),/authority/);
+  assert.equal(await h.store.get(APPROVED_PAIRING_KEY)!==undefined,true);
+});
