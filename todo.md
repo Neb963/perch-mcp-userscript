@@ -1,3 +1,13 @@
+## 2026-11-28 — v0.3 personal-use Workspace/Connector and UI repair (PR #39)
+
+- **Observed live defect:** Paired v0.3 XPI, but Gateway persisted assignment v1 and deployed v2 flags off. Manager used obsolete legacy UI; `/api/v1/tab/claim` returned `INCOMPATIBLE_VERSION` and old bindings confused operators. Uploaded diagnostics observed 3 old Workspaces and 3 old Agents; *no evidence of integrated v2 runtime from that session*.
+- **Root fix committed:** Wrangler v2 assignment/execution and binary enabled. Operator console in `apps/userscript/src/operator-console.ts` + own CSS; direct create/link/assign/connect/copy/delete, accessible status, no full-screen polling flashes, old manager retained only for advanced Recovery. Safe `/api/v1/admin/legacy` preview and explicitly confirmed `/legacy/reset` deletes old v1 Workspace/Connector/Grant/Approval configuration but preserves uncertain or sealed operation evidence. Empty v2 Workspace and unassigned Connector can be deleted independently with server-side negative guards.
+- **Tests:** `operator-console.test.ts`, `operator-clean-slate.test.ts` plus additional cancellation and first-load tests. Initial exact-head [CI 46198815510](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46198815510) 843 PASS / 0 FAIL / 1 SKIP. Reverify current HEAD after polish/docs before merge.
+- **Next:** pass exact-head offline CI + artifact validation; merge PR #39 to main to trigger Cloudflare Git build (user-approved update); verify deployed v2 flags from read-only state, then owner reloads matching XPI and deletes old config via UI. No live data reset or generator write by agent.
+- **Important:** v2 assignment creation and OAuth grants depend on the *deployed Worker flags*, not only local XPI version. `PROVIDER_WRITES_ENABLED` remains false; explicitly authorized native Save policy is separate.
+
+---
+
 ## 2026-11-28 — PRACTICAL XPI INTEGRATED INTO REMEDIATION (NOT MAIN)
 
 - [PR #36](https://github.com/Neb963/perch-mcp-userscript/pull/36) merged into remediation branch at `5a6676c79b0ae0706647b644159faa85c4476850`, including [PR #38](https://github.com/Neb963/perch-mcp-userscript/pull/38) one-second monotonic scope refresh and [PR #37](https://github.com/Neb963/perch-mcp-userscript/pull/37) offline safe debug export. Feature source `ef5e928d18493f192db62adcff81c4fff9d2ffd5` [CI 46195224980](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46195224980) **SUCCESS 836 passed / 0 failed / 1 skipped**.

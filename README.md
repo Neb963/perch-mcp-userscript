@@ -1,3 +1,5 @@
+> **2026-11-28 operator correction:** The paired XPI was blocked because the Worker still deployed v1 assignment/execution flags and presented the old UI. The current fix is [PR #39](https://github.com/Neb963/perch-mcp-userscript/pull/39) — task-first Firefox console, enabled v2 rollout, explicit old-configuration reset and safe empty-entity delete. Once merged and exact-head verified, follow the [short XPI quickstart](docs/v0.3/OPERATOR-QUICKSTART.md). Do **not** rotate pairing secrets to repair a v1/v2 configuration mismatch. Old Workspaces/Agents are retired, not migrated automatically; historical operation evidence is retained for safety.
+
 # Perch MCP
 
 Perch MCP connects external AI web clients to independent Perchance editor tabs through remote MCP. Target: **one self-contained Firefox WebExtension XPI and one Cloudflare Worker deployment**; no Violentmonkey, companion extension, daemon, VPN or tunnel.
