@@ -85,3 +85,60 @@ test("storage broker enforces independent app-level grant on trusted extension s
       error.code==="SCOPE_DENIED");
   assert.equal(await new BackgroundStateClient(runtime).get("perch:bound"),undefined);
 });
+
+test("background storage broker hides foreign extension-install binding and backup state",async()=>{
+  const own="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const foreign="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  const ownBinding="perch:binding-v2:"+own+":workspace:1:1:"+("a".repeat(64))+":epoch:1:root:local";
+  const foreignBinding="perch:binding-v2:"+foreign+":workspace:1:1:"+("b".repeat(64))+":epoch:1:root:local";
+  const ownBackup="perch:backup-signing-key:"+own;
+  const foreignBackup="perch:backup-signing-key:"+foreign;
+  const store=new MemoryStore();
+  await store.set("perch:installation-id",own);
+  for(const key of [ownBinding,foreignBinding,ownBackup,foreignBackup])
+    await store.set(key,"private-content");
+  let handler:((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
+  const runtime:ExtensionRuntime={
+    id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
+    sendMessage:async message=>handler?.(message,sender),
+  };
+  installExtensionStateBroker(runtime,store,async()=>true);
+  const client=new BackgroundStateClient(runtime);
+  assert.equal(await client.get(ownBinding),"private-content");
+  assert.equal(await client.get(ownBackup),"private-content");
+  const keys=await client.list();
+  assert.ok(keys.includes(ownBinding));
+  assert.ok(keys.includes(ownBackup));
+  assert.ok(!keys.includes(foreignBinding));
+  assert.ok(!keys.includes(foreignBackup));
+  assert.ok(!keys.includes("perch:installation-id"));
+  for(const key of [foreignBinding,foreignBackup]){
+    await assert.rejects(()=>client.get(key),
+      (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code==="SCOPE_DENIED");
+    await assert.rejects(()=>client.set(key,"forged"),
+      (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code==="SCOPE_DENIED");
+    await assert.rejects(()=>client.delete(key),
+      (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code==="SCOPE_DENIED");
+    assert.equal(await store.get(key),"private-content","foreign state is preserved for owner reconciliation");
+  }
+});
+
+test("missing or corrupt extension installation identity never exposes historical keys",async()=>{
+  const store=new MemoryStore();
+  const scoped="perch:binding-v2:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa:workspace";
+  await store.set(scoped,{old:true});
+  let handler:((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
+  const runtime:ExtensionRuntime={
+    id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
+    sendMessage:async message=>handler?.(message,sender),
+  };
+  installExtensionStateBroker(runtime,store,async()=>true);
+  const client=new BackgroundStateClient(runtime);
+  assert.ok(!(await client.list()).includes(scoped));
+  await assert.rejects(()=>client.get(scoped),
+    (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code==="SCOPE_DENIED");
+  await store.set("perch:installation-id","corrupt");
+  await assert.rejects(()=>client.list(),
+    (err:unknown)=>!!err&&typeof err==="object"&&"code" in err&&err.code==="STORAGE_CORRUPT");
+  assert.deepEqual(await store.get(scoped),{old:true});
+});

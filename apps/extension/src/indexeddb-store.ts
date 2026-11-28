@@ -110,10 +110,22 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
   constructor(private readonly factory: IDBFactory) {}
   private async db(): Promise<IDBDatabase> {
     if (!this.connection) {
-      this.connection=openDatabase(this.factory).then(db=>{
-        db.onversionchange=()=>{ db.close(); this.connection=undefined; };
+      // Firefox may close IDB after a storage-process crash without a
+      // versionchange. Do not cache a permanently closed connection, and
+      // never let a delayed close event invalidate its newer replacement.
+      const opening=openDatabase(this.factory);
+      const connection:Promise<IDBDatabase>=opening.then(db=>{
+        const invalidate=()=>{
+          if(this.connection===connection)this.connection=undefined;
+        };
+        db.onversionchange=()=>{ db.close();invalidate(); };
+        db.onclose=invalidate;
         return db;
-      }).catch(error=>{this.connection=undefined;throw error;});
+      }).catch(error=>{
+        if(this.connection===connection)this.connection=undefined;
+        throw error;
+      });
+      this.connection=connection;
     }
     return this.connection;
   }
@@ -145,8 +157,23 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
     const db=await this.db();
     return new Promise((resolve,reject)=>{
       let tx: IDBTransaction;
-      try { tx=db.transaction(["entries","meta"],"readwrite"); }
-      catch { reject(new BrowserError("STORAGE_UNAVAILABLE","Extension transaction unavailable."));return; }
+      // All extension state mutations include durable operation intents, Hold
+      // receipts or identity. The default relaxed transaction may acknowledge
+      // before the OS persists bytes. Firefox 153+ supports this strict hint;
+      // an unsupported mode fails closed rather than weakening the journal.
+      try {
+        tx=db.transaction(["entries","meta"],"readwrite",{durability:"strict"});
+        // Some implementations may silently ignore an optional hint.
+        // Intents/Holds must not be acknowledged under relaxed durability.
+        if(tx.durability!=="strict") {
+          tx.abort();
+          throw new BrowserError("STORAGE_UNSUPPORTED",
+            "Strict extension journal durability was not accepted.");
+        }
+      } catch {
+        reject(new BrowserError("STORAGE_UNAVAILABLE","Strict extension transaction unavailable."));
+        return;
+      }
       const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
       let previous: Entry | null = null;
       let usage: UsageRow | undefined;
