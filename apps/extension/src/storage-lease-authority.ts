@@ -147,11 +147,17 @@ export class FirefoxStorageLeaseAuthority {
     if(!authorizeStorageSender(sender,this.extensionId))denied();
     const saved=this.sessions.get(sessionKey(sender));
     if(!saved)return null;
-    try{return await this.verify(saved,sender);}
+    try{
+      const verified=await this.verify(saved,sender);
+      if(this.sessions.get(sessionKey(sender))!==saved)
+        denied("STALE_EPOCH");
+      return verified;
+    }
     catch(error){
       // Revocation, navigation, offline gateway and unknown effects all
       // invalidate the previous authority. No cached allow on failure.
-      this.sessions.delete(sessionKey(sender));
+      if(this.sessions.get(sessionKey(sender))===saved)
+        this.sessions.delete(sessionKey(sender));
       throw error;
     }
   }
@@ -161,7 +167,7 @@ export class FirefoxStorageLeaseAuthority {
     const timeout=setTimeout(()=>abort.abort(),10000);
     let result:Heartbeat;
     try {
-      const response=await this.fetcher(pairing.origin+"api/v1/tab/heartbeat",{
+      const response=await this.fetcher(pairing.origin+"/api/v1/tab/heartbeat",{
         method:"POST",credentials:"omit",redirect:"error",cache:"no-store",
         signal:abort.signal,
         headers:{"Authorization":"Bearer "+claim.leaseCredential,
