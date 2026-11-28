@@ -1,3 +1,13 @@
+## 2026-11-28 — PERSONAL-USE XPI INTEGRATION (latest checkpoint, no live actions)
+
+- **Goal:** Make one XPI usable with its matched Worker and transparent redacted diagnostics. Large historical requirement ledger and repo cleanup deferred. Start with [short execution map](docs/v0.3/USER-READY-PLAN.md) and [first-run guide](docs/v0.3/XPI-FIRST-RUN.md).
+- **Integrated on PR #36 branch:** independently validated storage scopes (PR #36); bounded one-second monotonic local authorization cache, per-document singleflight, immediate local pairing/unbind invalidation, remote revocation bounded to one second for *local* storage only (PR #38); offline Copy/Save JSON diagnostics in options (PR #37). Separate actual provider/MCP effect authorization unchanged.
+- **Validated components:** [PR #38 CI 46194818768](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46194818768) SUCCESS 833 PASS / 0 FAIL / 1 SKIP; [PR #37 CI 46193645880](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46193645880) SUCCESS 832 PASS / 0 FAIL / 1 SKIP. **Combined head `cc7d7c1ec701fba3fc95a50e9c7025f861db657e` requires exact-head CI before integration.**
+- **Still operator-controlled:** existing gateway is already paired (bootstrap cannot be replayed; recovery rotates credentials and unbinds Workspaces); compatible v2 Worker configuration; real Firefox Developer Edition, OAuth/Perchance generator and screenshot/save tests. No Cloudflare deploy, source mutation, identity reset, or main merge executed.
+- **Next:** verify combined exact-head CI, merge PR #36 into remediation PR #25 (not main) if green, verify resulting exact-head XPI and Worker artifact/checksums, then owner follows disposable-generator debug loop.
+
+---
+
 ## Exact-head XPI/Worker artifact acceptance boundary — verified offline
 
 - **Last integrated tested source:** `447e567a13aaf03666f7303040dfd56a46e1881d`, tree `3db1c4d11fba6b528eb7df68cd7b3ee3026fca6a`, draft [PR #25](https://github.com/Neb963/perch-mcp-userscript/pull/25). [CI 46177057928](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46177057928) **SUCCESS**: 792 tests, **791 PASS / 0 FAIL / 1 SKIP**. Locked install, typecheck, unit/integration, native+legacy five-stage cost benchmark (target not met), 1,337-row requirement audit, bundle/XPI verification, Worker dry-run (no deployment). Prior merged code checkpoint `187c1343968c134e699670e1b5797b8cc3e8a871` [CI 46177013319](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46177013319) was cancelled by this newer docs-only head, not a failed test.
