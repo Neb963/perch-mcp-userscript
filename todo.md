@@ -1,3 +1,13 @@
+## W1/EX4 capture-result hardening — isolated PR #34 (CI pending)
+
+- Branch `fix/v03-capture-client-png-return-validation` from remediation PR #25 exact base `6a4ee68bd7c77940074bf082e4eeca786331e60b`; code/test checkpoint `96f1256358117f9edbde559b038b39bd5b840ac4` (tree `4d4f80218408668a26a9ab8657a708673ec1477d`). Draft [PR #34](https://github.com/Neb963/perch-mcp-userscript/pull/34) targets `repair/v0.3-conformance`; do not merge into main.
+- **Hypothesis:** a digest-matched arbitrary non-PNG or false dimensions can pass the content-side success envelope; native/geometry may also change after background authorization but before result publication. **Change:** independently run strict PNG structure and Firefox pixel decode in the content capture client, match verified dimensions/bytes/digest against the current rectangle and background metadata, then re-run exact `verifyCurrent` and rectangle measurement before returning one MCP image.
+- **Falsifiable focused tests:** `tests/unit/firefox-capture-client.test.ts` builds synthetic deflated CRC-valid PNG, tests positive result and denies matching-digest non-PNG, mismatched dimensions, late native proof failure and changed geometry. Run `node --import tsx --test tests/unit/firefox-capture-client.test.ts` and full offline CI [46175183534](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46175183534) for the code SHA. CI result **pending when recorded**; do not assert PASS until exact result is inspected.
+- **Unchanged gates:** 1,337 rows = 141 PASS, 4 FAIL, 1,153 NOT_STARTED (20 EXT), 24 DEFERRED_OWNER, 15 SUPERSEDED; FAIL IDs `S07-023`, `S08-058`, `F13.01`, `F13.02`. Previous native full lifecycle **180 SQL reads / 44 writes** vs ≤120/40; legacy **244/74**. No performance experiment performed by this patch. No production/Firefox/Perchance/OAuth/Cloudflare operations authorized or executed.
+- **NEXT:** inspect [PR #34](https://github.com/Neb963/perch-mcp-userscript/pull/34) and exact CI, fix any genuine source/test error, review return-path diff, then integrate through the remediation branch only after evidence. Prioritize independently scoped extension-store Connector/Workspace ACL, IDB crash/physical quota, dual-writer and SQL profiles. Owner gates remain separate.
+
+---
+
 ## Current v0.3 XPI checkpoint — OFFLINE VERIFIED, NOT RELEASE ELIGIBLE
 
 - Remediation branch exact merge `c01a1f795ae191b31ae5cb478dabc389ec4f4341`, [PR #32](https://github.com/Neb963/perch-mcp-userscript/pull/32). Exact tested EX5 source `16b379b620d2edeed52b6ec4282902bff59850e4`, [CI 46170563412](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46170563412): 780 PASS / 0 FAIL / 1 SKIP; artifact bundle SHA-256 `9cd14ea710cf38fe165f4fcb13132c686bea4aecf13e887db26a5c8f4d0e1969`.
