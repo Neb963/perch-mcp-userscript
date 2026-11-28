@@ -193,6 +193,8 @@ test("cancelled destructive changes do not mutate or claim success",async()=>{
     (f.dom.window as any).confirm=()=>false;
     const before=f.calls.filter(c=>c.path.endsWith("/detach")).length;
     f.click("Detach editor");
+    await until(()=>!![...f.root.querySelectorAll("button")].find(b=>b.textContent==="Confirm change"));
+    f.click("Cancel");
     await until(()=>f.root.textContent?.includes("Cancelled.")??false);
     assert.equal(f.calls.filter(c=>c.path.endsWith("/detach")).length,before);
     assert.ok(f.ws[0]?.binding);
@@ -211,5 +213,43 @@ test("advanced Recovery opens without creating a second visible Perch MCP launch
     const second=other.shadowRoot?.querySelector<HTMLButtonElement>(".launcher");
     assert.ok(second);
     assert.equal(second.hidden,true,"Only one launcher may be visible.");
+  }finally{f.close();}
+});
+
+test("in-panel approval allows only deliberate destructive actions",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    f.input("Workspace name").value="Bound";
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1);
+    f.click("Link this editor");
+    await until(()=>!!f.ws[0]?.binding);
+    const prior=f.calls.filter(c=>c.path.endsWith("/detach")).length;
+    f.click("Detach editor");
+    await until(()=>f.root.textContent?.includes("Confirm change")??false);
+    assert.equal(f.calls.filter(c=>c.path.endsWith("/detach")).length,prior,
+      "Confirmation must precede the backend mutation");
+    f.click("Confirm change");
+    await until(()=>f.ws[0]?.binding===null);
+    assert.equal(f.calls.filter(c=>c.path.endsWith("/detach")).length,prior+1);
+  }finally{f.close();}
+});
+test("navigating away cancels pending confirmation and cannot mutate a Workspace",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    f.input("Workspace name").value="Retained";
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1);
+    f.click("Link this editor");
+    await until(()=>!!f.ws[0]?.binding);
+    f.click("Detach editor");
+    await until(()=>f.root.textContent?.includes("Confirm change")??false);
+    f.click("Settings");
+    await until(()=>f.root.textContent?.includes("Connection settings")??false);
+    await tick();
+    assert.ok(f.ws[0]?.binding,"View switch must cancel the pending destructive action");
+    assert.equal(f.calls.filter(c=>c.path.endsWith("/detach")).length,0);
   }finally{f.close();}
 });
