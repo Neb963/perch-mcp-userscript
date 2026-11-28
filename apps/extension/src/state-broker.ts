@@ -125,6 +125,18 @@ export type StateAuthorization = (
 ) => Promise<boolean>;
 export type CurrentStorageScope = (sender: ExtensionSender) =>
   Promise<VerifiedStorageScope | null>;
+/** Compare only immutable authority and current rights, never untrusted keys.
+ * A browser document switch or loss of either lease invalidates the response.
+ */
+function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope|null):boolean {
+  if(!a||!b)return a===b;
+  const fields=(["installationId","workspaceId","connectorId",
+    "assignmentGeneration","bindingGeneration","bindingRevision","epoch",
+    "nativeIdentityDigest","tabId","documentId"] as const);
+  return fields.every(key=>a[key]===b[key]) &&
+    a.expiresAt>Date.now()&&b.expiresAt>Date.now() &&
+    [...a.permissions].sort().join(",")===[...b.permissions].sort().join(",");
+}
 export function installExtensionStateBroker(runtime: ExtensionRuntime,
     store: KeyValueStore, authorize: StateAuthorization,
     currentScope: CurrentStorageScope): void {
@@ -166,12 +178,30 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // authority; caller-provided key strings never establish scope.
         if(verified && verified.installationId!==installationId)
           throw new BrowserError("SCOPE_DENIED","Extension installation identity changed.");
+        const postflight=async(mutated:boolean):Promise<void>=>{
+          try {
+            if(!(await authorize(sender,req))||
+               !sameStorageAuthority(verified,await currentScope(sender)))
+              throw new BrowserError("SCOPE_DENIED",
+                "Extension storage authority changed during the operation.");
+            if(verified &&
+              (await store.get<unknown>(PRIVATE_INSTALLATION_ID))!==verified.installationId)
+              throw new BrowserError("SCOPE_DENIED",
+                "Extension installation identity changed.");
+          }catch{
+            // A started IDB write may have committed: never claim success,
+            // replay, roll back, or erase its unknown-effect evidence.
+            throw new BrowserError(mutated?"STORAGE_EFFECT_UNKNOWN":"SCOPE_DENIED",
+              "Scoped storage result lost authorization during publication.");
+          }
+        };
         if (req.op==="list") {
           const keys=filterScopedKeys((await store.list()).filter(key=>
             key!==PRIVATE_INSTALLATION_ID && !key.startsWith(PRIVATE_KEY_PREFIX) &&
             ownedInstallationKey(key,installationId)),verified);
           if (new TextEncoder().encode(JSON.stringify(keys)).byteLength>MAX_RESULT_BYTES)
             throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded transfer cap.");
+          await postflight(false);
           return {ok:true,requestId:req.requestId,keys};
         }
         const key=req.key!;
@@ -183,11 +213,13 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           if (value!==undefined && new TextEncoder().encode(JSON.stringify(value)).byteLength>MAX_RESULT_BYTES)
             throw new BrowserError("LIMIT_EXCEEDED",
               "Large storage values require existing chunked journal reads.");
+          await postflight(false);
           return {ok:true,requestId:req.requestId,found:value!==undefined,
             ...(value!==undefined ? {value} : {})};
         }
         if (req.op==="set") await store.set(key,req.value);
         else if (req.op==="delete") await store.delete(key);
+        await postflight(true);
         return {ok:true,requestId:req.requestId};
       } catch(error) {
         const code=error instanceof BrowserError ? error.code : "STORAGE_EFFECT_UNKNOWN";

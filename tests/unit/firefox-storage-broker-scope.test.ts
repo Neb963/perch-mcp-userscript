@@ -1,0 +1,105 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {MemoryStore} from "../../apps/userscript/src/storage.js";
+import {BackgroundStateClient,installExtensionStateBroker,
+ type ExtensionRuntime,type ExtensionSender} from "../../apps/extension/src/state-broker.js";
+import type {VerifiedStorageScope} from "../../apps/extension/src/storage-scope.js";
+const installation="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const sender:ExtensionSender={
+ id:"perch-mcp@neb963.local",frameId:0,
+ documentId:"dddddddd-dddd-dddd-dddd-dddddddddddd",
+ url:"https://perchance.org/gen#edit",tab:{id:42,url:"https://perchance.org/gen#edit"},
+ origin:"https://perchance.org",documentLifecycle:"active",
+};
+const scope:VerifiedStorageScope={
+ installationId:installation,workspaceId:"wsA",connectorId:"connectorA",
+ assignmentGeneration:2,bindingGeneration:3,bindingRevision:4,epoch:7,
+ nativeIdentityDigest:"b".repeat(64),permissions:["READ_SOURCE","WRITE_SOURCE"],
+ expiresAt:Date.now()+60000,tabId:42,documentId:sender.documentId!,
+};
+const key=(ws="wsA",epoch=7)=>"perch:binding-v2:"+installation+":"+ws+
+ ":2:3:"+scope.nativeIdentityDigest+":epoch:"+epoch+":root:local";
+function harness(store:MemoryStore) {
+ let current:VerifiedStorageScope|null=scope,documentCurrent=true;
+ const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+ const runtime:ExtensionRuntime={id:sender.id!,
+   onMessage:{addListener:f=>listeners.push(f)},
+   sendMessage:async m=>{
+     for(const f of listeners){const p=f(m,sender);if(p!==undefined)return p;}
+     throw new Error("No handler");
+   },
+ };
+ installExtensionStateBroker(runtime,store,async()=>documentCurrent,
+   async()=>current);
+ return {client:new BackgroundStateClient(runtime),revoke:()=>{current=null;},
+   rotate:()=>{current={...scope,bindingGeneration:4};},
+   navigate:()=>{documentCurrent=false;}};
+}
+test("broker denies foreign get/set/delete/list and retains current functionality and old Epoch Holds",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ await store.set(key("wsB"),"foreign");
+ await store.set(key("wsA",6),"old-Hold");
+ const h=harness(store);
+ await h.client.set(key(),"own");
+ assert.equal(await h.client.get(key()),"own");
+ for(const op of ["get","set","delete"] as const){
+   await assert.rejects(op==="get"?()=>h.client.get(key("wsB")):
+     op==="set"?()=>h.client.set(key("wsB"),"tamper"):
+       ()=>h.client.delete(key("wsB")));
+ }
+ assert.equal(await store.get(key("wsB")),"foreign");
+ assert.ok(!(await h.client.list()).includes(key("wsB")));
+ assert.ok((await h.client.list()).includes(key("wsA",6)));
+ assert.equal(await h.client.get(key("wsA",6)),"old-Hold");
+ await assert.rejects(()=>h.client.delete(key("wsA",6)));
+ await h.client.delete(key());
+ assert.equal(await h.client.get(key()),undefined);
+});
+test("revocation and document/Binding changes deny all scoped access and metadata",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ await store.set(key(),"secret");
+ const h=harness(store);
+ assert.equal(await h.client.get(key()),"secret");
+ h.revoke();
+ for(const call of [()=>h.client.get(key()),()=>h.client.set(key(),"x"),()=>h.client.delete(key())])
+   await assert.rejects(call);
+ assert.ok(!(await h.client.list()).includes(key()));
+ assert.equal(await store.get(key()),"secret");
+ const h2=harness(store);h2.rotate();
+ await assert.rejects(()=>h2.client.get(key()));
+ const h3=harness(store);h3.navigate();
+ await assert.rejects(()=>h3.client.get(key()));
+});
+test("revocation during delayed read discards secret before content receives it",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ await store.set(key(),"sensitive");
+ const original=store.get.bind(store);
+ let revoke=()=>{},seen=false;
+ store.get=async <T>(k:string):Promise<T|undefined>=>{
+   const found=await original<T>(k);
+   if(k===key()&&!seen){seen=true;revoke();}
+   return found;
+ };
+ const h=harness(store);revoke=h.revoke;
+ await assert.rejects(()=>h.client.get(key()));
+ assert.equal(seen,true);
+ assert.equal(await original(key()),"sensitive");
+});
+test("revocation following committed local write yields UNKNOWN, not success or replay",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ const original=store.set.bind(store);
+ let revoke=()=>{};
+ store.set=async <T>(k:string,v:T)=>{
+   await original(k,v);
+   if(k===key())revoke();
+ };
+ const h=harness(store);revoke=h.revoke;
+ await assert.rejects(()=>h.client.set(key(),"maybe committed"),
+   (error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&
+     error.code==="STORAGE_EFFECT_UNKNOWN");
+ assert.equal(await store.get(key()),"maybe committed");
+});
