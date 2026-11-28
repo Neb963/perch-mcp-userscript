@@ -110,10 +110,22 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
   constructor(private readonly factory: IDBFactory) {}
   private async db(): Promise<IDBDatabase> {
     if (!this.connection) {
-      this.connection=openDatabase(this.factory).then(db=>{
-        db.onversionchange=()=>{ db.close(); this.connection=undefined; };
+      // Firefox may close IDB after a storage-process crash without a
+      // versionchange. Do not cache a permanently closed connection, and
+      // never let a delayed close event invalidate its newer replacement.
+      const opening=openDatabase(this.factory);
+      const connection=opening.then(db=>{
+        const invalidate=()=>{
+          if(this.connection===connection)this.connection=undefined;
+        };
+        db.onversionchange=()=>{ db.close();invalidate(); };
+        db.onclose=invalidate;
         return db;
-      }).catch(error=>{this.connection=undefined;throw error;});
+      }).catch(error=>{
+        if(this.connection===connection)this.connection=undefined;
+        throw error;
+      });
+      this.connection=connection;
     }
     return this.connection;
   }
