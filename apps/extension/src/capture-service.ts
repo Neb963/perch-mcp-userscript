@@ -1,34 +1,14 @@
 import { BrowserError } from "./native-types.js";
-import { parseTarget, validGeneration } from "../../../packages/contracts/src/target.js";
+import { captureScopeSchema, type CaptureScope } from "../../../packages/contracts/src/operations-v2.js";
+export type { CaptureScope } from "../../../packages/contracts/src/operations-v2.js";
 import { authorizeStorageSender, type ExtensionSender } from "./state-broker.js";
 import { type PreviewPixelRegion, samePreviewPixelRegion } from "./capture-geometry.js";
 import { decodePngInFirefox, verifyCapturedPng, type VerifiedPng } from "./capture-png.js";
 
 const TYPE = "PERCH_PREVIEW_CAPTURE_V1";
-const opaque = /^[A-Za-z0-9_-]{1,128}$/;
 const uuid = /^[a-f0-9-]{36}$/;
 const MAX_CAPTURE_MS = 30000;
 
-export interface CaptureScope {
-  target: string;
-  workspaceId: string;
-  connectorId: string;
-  grantId: string;
-  assignmentGeneration: number;
-  bindingGeneration: number;
-  bindingRevision: number;
-  permissionRevision: number;
-  policyRevision: number;
-  epoch: number;
-  tabInstanceId: string;
-  operationId: string;
-  generatorId: string;
-  draftId: string;
-  sourceRevision: string;
-  previewRevision: string;
-  previewEpoch: number;
-  deadlineMs: number;
-}
 export interface CaptureRequest {
   type: typeof TYPE;
   requestId: string;
@@ -73,29 +53,12 @@ function validRegion(value:unknown,max:number):value is PreviewPixelRegion{
   const r=value as Partial<PreviewPixelRegion>;
   return [r.x,r.y,r.width,r.height,r.viewportWidth,r.viewportHeight]
     .every(x=>typeof x==="number"&&Number.isFinite(x)) &&
+    Object.keys(r).length===6 &&
     r.x!>=0&&r.y!>=0&&r.width!>=1&&r.height!>=1&&
     r.viewportWidth!>=1&&r.viewportHeight!>=1&&
     r.width!<=max&&r.height!<=max&&
     r.x!+r.width!<=r.viewportWidth!+0.001&&
     r.y!+r.height!<=r.viewportHeight!+0.001;
-}
-function validScope(scope:CaptureScope):boolean {
-  try {
-    const target=parseTarget(scope.target);
-    if(scope.workspaceId!==target.workspaceId ||
-      scope.assignmentGeneration!==target.assignmentGeneration ||
-      scope.bindingGeneration!==target.bindingGeneration)return false;
-    const names=[scope.workspaceId,scope.connectorId,scope.grantId,
-      scope.tabInstanceId,scope.operationId];
-    if(names.some(x=>typeof x!=="string"||!opaque.test(x)))return false;
-    if([scope.assignmentGeneration,scope.bindingGeneration,
-      scope.bindingRevision,scope.permissionRevision,scope.policyRevision,
-      scope.epoch,scope.previewEpoch,scope.deadlineMs]
-      .some(x=>!validGeneration(x))||scope.epoch<1)return false;
-    if(![scope.sourceRevision,scope.previewRevision,scope.generatorId,scope.draftId]
-      .every(x=>typeof x==="string"&&x.length>0&&x.length<=512))return false;
-    return true;
-  }catch{return false;}
 }
 function matchingScope(a:CaptureScope,b:CaptureScope):boolean{
   const keys=Object.keys(a) as (keyof CaptureScope)[];
@@ -113,12 +76,7 @@ export function parseCaptureRequest(raw: unknown): CaptureRequest {
     Object.keys(value).some(k=>!["type","requestId","scope","region","maxDimension"].includes(k)))
     deny("Malformed screenshot request.","INVALID_INPUT");
   const scope=value.scope as CaptureScope;
-  if(!validScope(scope)||Object.keys(scope).length!==Object.keys({
-    target:1,workspaceId:1,connectorId:1,grantId:1,assignmentGeneration:1,
-    bindingGeneration:1,bindingRevision:1,permissionRevision:1,policyRevision:1,
-    epoch:1,tabInstanceId:1,operationId:1,generatorId:1,draftId:1,
-    sourceRevision:1,previewRevision:1,previewEpoch:1,deadlineMs:1,
-  }).length||!validRegion(value.region,value.maxDimension??1024))
+  if(!captureScopeSchema.safeParse(scope).success||!validRegion(value.region,value.maxDimension??1024))
     deny("Screenshot Target, revision or rectangle is invalid.","INVALID_INPUT");
   if(scope.deadlineMs<=Date.now()||scope.deadlineMs>Date.now()+MAX_CAPTURE_MS)
     deny("Screenshot authorization deadline is invalid.","TIMEOUT");
@@ -140,7 +98,7 @@ export class FirefoxCaptureService {
       deny("Browser sender is not the bound top-level Perchance document.");
     const start=Date.now();
     const authorize=async()=>{
-      if(Date.now()>request.scope.deadlineMs)
+      if(Date.now()>=request.scope.deadlineMs)
         deny("Screenshot operation expired.","TIMEOUT");
       const proof=await this.authorization.revalidate(request,sender);
       if(!proof||proof.permitted!==true||
@@ -150,6 +108,8 @@ export class FirefoxCaptureService {
         !validRegion(proof.region,request.maxDimension??1024)||
         !samePreviewPixelRegion(proof.region,request.region))
         deny("Current Grant/Binding/PreviewRevision or frame geometry does not match.");
+      if(Date.now()>=request.scope.deadlineMs)
+        deny("Screenshot operation expired during authorization.","TIMEOUT");
       return proof;
     };
     await authorize();

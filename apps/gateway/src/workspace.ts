@@ -32,7 +32,7 @@ import {
   toolResultSchema,
   legacyPermissionsForTool,
 } from "../../../packages/contracts/src/index.js";
-import { operationKeySchema, segmentRequestSchema } from '../../../packages/contracts/src/operations-v2.js';
+import { captureProofSchema, operationKeySchema, segmentRequestSchema } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope, OperationKeys } from './operation-keys.js';
 import { encodeTarget } from '../../../packages/contracts/src/target.js';
 import type { AuthProps, WorkspaceRecord } from "./registry.js";
@@ -1169,6 +1169,35 @@ export class Workspace {
       if(l.contractVersion!==2 || l.clientKind!=="firefox-xpi")
         throw new ApiError("UPGRADE_REQUIRED",
           "Only the exact single-XPI v2 writer may request scoped storage authority.",409);
+      if(b.capture!==undefined){
+        // Fixed non-renewing capture proof variant. It cannot acquire pixels,
+        // consume a segment, renew a lease or expose source/operation results.
+        if(Object.keys(b).some(k=>!['workspaceId','epoch','tabInstanceId','capture'].includes(k)))
+          throw new ApiError('INVALID_INPUT','Exact capture proof required.');
+        const parsed=captureProofSchema.safeParse(b.capture);
+        if(!parsed.success)throw new ApiError('INVALID_INPUT','Invalid capture proof.');
+        const {scope}=parsed.data;
+        const op=this.operations.get('operation/'+id(scope.operationId));
+        const running=(o:Operation|undefined)=>!!o&&o.phase==='RUNNING'&&!o.cancelRequested&&!o.transferRecoveryOnly&&
+          o.workspaceId===l.workspaceId&&o.epoch===l.epoch&&o.tabInstanceId===l.tabInstanceId&&
+          o.target===scope.target&&o.agentId===scope.connectorId&&o.props.grantId===scope.grantId&&
+          o.bindingRevision===scope.bindingRevision&&o.policyRevision===scope.policyRevision&&
+          o.permissionRevision===scope.permissionRevision&&o.deadlineMs>=scope.deadlineMs&&scope.deadlineMs>Date.now()&&
+          (o.tool==='capture_page_image'||o.tool==='batch')&&
+          ['PREVIEW_CONTROL','CAPTURE_PREVIEW'].every(p=>o.requiredPermissions.includes(p));
+        if(!running(op)||scope.workspaceId!==l.workspaceId||scope.epoch!==l.epoch||
+          scope.tabInstanceId!==l.tabInstanceId||scope.assignmentGeneration!==l.assignmentGeneration||
+          scope.bindingGeneration!==l.bindingGeneration||scope.bindingRevision!==l.bindingRevision)
+          throw new ApiError('SCOPE_DENIED','Capture has no current running operation.',403);
+        const proof=await rpc<{operationId:string;digest:string;expiresAt:number}>(registry(this.env),
+          '/internal/v2/capture-proof',{props:op!.props,agentId:op!.agentId,target:op!.target,capture:parsed.data});
+        const active=this.db.get<Lease>('lease');
+        if(!active||active.secretHash!==l.secretHash||active.epoch!==l.epoch||active.tabInstanceId!==l.tabInstanceId||
+          active.expiresAt<=Date.now()||!running(this.operations.get('operation/'+scope.operationId))||
+          proof.operationId!==scope.operationId||proof.expiresAt<=Date.now()||proof.expiresAt>scope.deadlineMs)
+          throw new ApiError('REVOKED','Capture operation changed during authorization.',403);
+        return json(proof);
+      }
       const valid=await rpc<{
         permissions:string[];
         storageScope?:{

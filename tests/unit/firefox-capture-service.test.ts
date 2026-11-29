@@ -74,6 +74,10 @@ test("capture discards result when Grant or preview revision changes post-image"
     assert.equal(calls,2);
   }
 });
+test("capture accepts exact empty native Draft ID without replacing identity",()=>{
+ const r=request();r.scope.draftId="";assert.equal(parseCaptureRequest(r).scope.draftId,"");
+ assert.throws(()=>parseCaptureRequest({...r,scope:{...r.scope,sourceRevision:"other"}}),/invalid/);
+});
 test("capture rejects wrong scope and expired request before any browser effect",()=>{
   const bad={...request(),scope:{...request().scope,workspaceId:"other"}};
   assert.throws(()=>parseCaptureRequest(bad),/invalid/);

@@ -1,5 +1,5 @@
 import type { BrowserToolV2 } from '../../../packages/contracts/src/development-v2.js';
-import type { BrowserEnvelopeV2 } from '../../../packages/contracts/src/operations-v2.js';
+import { capturePermitPayload, type BrowserEnvelopeV2 } from '../../../packages/contracts/src/operations-v2.js';
 import { ExecutionError } from './compute.js';
 import type { DevelopmentContext } from './development-v2.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
@@ -7,7 +7,7 @@ import { BrowserError, bytesToBase64, digest, utf8, type NativeIdentity } from '
 import { createNativePreviewBridge, PreviewAdapter } from './preview.js';
 
 /** Inject only from a trusted Firefox extension isolated content entry.
- * The existing userscript does not support capture; no privileged page RPC.
+ * No privileged page RPC or fallback renderer.
  */
 export interface PreviewCapturePort {
   capture(input: {
@@ -44,7 +44,7 @@ interface Diagnostic {
   content: string;
   bytes: number;
 }
-export const CAPTURE_UNAVAILABLE = 'No verified userscript interface can bind actual preview pixels to this Perchance document. Firefox lacks qualified document-bound capture. Chromium Element Capture needs a trusted document-specific target before it can be enabled.';
+export const CAPTURE_UNAVAILABLE = 'No document-bound Firefox pixel capture port is available in this controller.';
 
 export class DevelopmentPreview {
   readonly preview: PreviewAdapter;
@@ -106,7 +106,7 @@ export class DevelopmentPreview {
     const initialEpoch = this.observeEpoch();
     if (name==='capture_page_image') {
       if (!this.capturePort) throw new BrowserError('UNSUPPORTED_INTERFACE',CAPTURE_UNAVAILABLE);
-      if (!context.envelope.permissions.includes('CAPTURE_PREVIEW'))
+      if (!context.envelope.permissions.includes('CAPTURE_PREVIEW') || !context.envelope.permissions.includes('PREVIEW_CONTROL'))
         throw new BrowserError('REVOKED','Preview screenshot Grant is unavailable.');
       if (args.format !== undefined && args.format !== 'png')
         throw new BrowserError('UNSUPPORTED_INTERFACE',
@@ -129,13 +129,14 @@ export class DevelopmentPreview {
       const maxHeight = args.maxHeight as number | undefined;
       const maxDimension: 1024 | 2048 =
         Math.max(maxWidth??1024,maxHeight??1024)>1024 ? 2048 : 1024;
-      const proofDigest=await digest(JSON.stringify([
-        context.envelope.target,context.envelope.connectorId,
-        context.envelope.grantId,context.envelope.epoch,
-        context.envelope.bindingRevision,context.envelope.permissionRevision,
-        context.envelope.policyRevision,identity.generatorId,identity.draftId,
-        sourceRevision,previewRevision,previewEpoch,maxDimension,maxWidth,maxHeight,
-      ]));
+      const e=context.envelope;
+      const proofDigest=await digest(capturePermitPayload({
+        target:e.target,workspaceId:e.workspaceId,connectorId:e.connectorId,grantId:e.grantId,
+        assignmentGeneration:e.assignmentGeneration,bindingGeneration:e.bindingGeneration,bindingRevision:e.bindingRevision,
+        permissionRevision:e.permissionRevision,policyRevision:e.policyRevision,epoch:e.epoch,
+        tabInstanceId:e.tabInstanceId,operationId:e.operationId,generatorId:identity.generatorId,draftId:identity.draftId,
+        sourceRevision,previewRevision,previewEpoch,
+      },maxDimension));
       await context.permit('capture',proofDigest);
       await context.assertCurrent();
       if (context.signal.aborted) throw new BrowserError('CANCELLED','Screenshot request was cancelled.');

@@ -6,6 +6,8 @@ import { installPrivilegedExtensionServices,verifyActiveEditorDocument,
 import { MANAGER_CHANNEL } from "../../apps/extension/src/activation-handler.js";
 import {BackgroundStateClient,type ExtensionSender} from "../../apps/extension/src/state-broker.js";
 import {PAIRING_SETUP_CHANNEL,PAIRING_APPROVAL_CHANNEL,SCOPE_CHANNEL} from "../../apps/extension/src/protocol.js";
+import {capturePermitPayload} from "../../packages/contracts/src/operations-v2.js";
+import {digest} from "../../apps/extension/src/native-types.js";
 
 const png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
 const manager:ExtensionSender={
@@ -28,7 +30,8 @@ function harness(){
   let currentProof:{
     scope:Record<string,unknown>;region:Record<string,unknown>;
   }|undefined;
-  let captureCalls=0,pingCalls=0,pauses=0,setupOpens=0;
+  let captureCalls=0,pingCalls=0,pauses=0,setupOpens=0,captureProofs=0;
+  let revokeCaptureAfter=Infinity;
   const api:PrivilegedBrowser={
     runtime:{
       id:manager.id!,
@@ -71,7 +74,23 @@ function harness(){
   };
   const store=new MemoryStore();
   const activation=installPrivilegedExtensionServices(api,store,
-    async()=>({width:1,height:1}));
+    async()=>({width:1,height:1}),async(url,init)=>{
+      assert.equal(url,"https://gateway.example/api/v1/tab/storage-scope");
+      assert.equal(init.credentials,"omit");assert.equal(init.redirect,"error");
+      const body=JSON.parse(String(init.body));
+      assert.equal(body.workspaceId,"ws1");assert.equal(body.epoch,1);assert.equal(body.tabInstanceId,"tab");
+      assert.equal((init.headers as Record<string,string>).Authorization,"Bearer "+"q".repeat(64));
+      if(body.capture){
+        captureProofs++;
+        if(captureProofs>revokeCaptureAfter)return new Response("{}",{status:403});
+        const {scope,maxDimension}=body.capture;
+        return Response.json({operationId:scope.operationId,digest:await digest(capturePermitPayload(scope,maxDimension)),
+          expiresAt:Math.min(scope.deadlineMs,Date.now()+5000)});
+      }
+      return Response.json({expiresAt:Date.now()+60000,permissions:["PREVIEW_CONTROL","CAPTURE_PREVIEW"],
+        storageScope:{workspaceId:"ws1",connectorId:"connector",assignmentGeneration:1,bindingGeneration:1,
+          bindingRevision:1,epoch:1,installationId:await store.get("perch:installation-id"),generatorId:"gen",draftId:""}});
+    });
   const send=async(raw:unknown,sender:ExtensionSender=editor)=>{
     for(const listener of listeners){
       const result=listener(raw,sender);
@@ -83,6 +102,7 @@ function harness(){
     setUrl:(url:string)=>{activeUrl=url;},
     setProof:(value:typeof currentProof)=>{currentProof=value;},
     setupOpens:()=>setupOpens,
+    revokeCaptureAfter:(n:number)=>{revokeCaptureAfter=n;},captureProofs:()=>captureProofs,
     metrics:()=>({captureCalls,pingCalls,pauses})};
 }
 test("privileged broker denies before owner activation, reserved key writes and wrong navigation",async()=>{
@@ -118,7 +138,7 @@ test("rect-only screenshot requires owner gate and exact document proofs",async(
     target:"w2.ws1.1.1",workspaceId:"ws1",connectorId:"connector",
     grantId:"grant",assignmentGeneration:1,bindingGeneration:1,
     bindingRevision:1,permissionRevision:1,policyRevision:1,epoch:1,
-    tabInstanceId:"tab",operationId:"op",generatorId:"gen",draftId:"draft",
+    tabInstanceId:"tab",operationId:"op",generatorId:"gen",draftId:"",
     sourceRevision:"rev",previewRevision:"rev",previewEpoch:1,
     deadlineMs:Date.now()+20000,
   };
@@ -128,18 +148,32 @@ test("rect-only screenshot requires owner gate and exact document proofs",async(
   const input={type:"PERCH_PREVIEW_CAPTURE_V1",
     requestId:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
     scope,region,maxDimension:1024};
+  assert.equal((await h.send(input)).ok,false,"document proof alone must not authorize pixels");
+  assert.equal(h.metrics().captureCalls,0);
+  const install=await h.store.get<string>("perch:installation-id");
+  const instance=crypto.randomUUID(),origin="https://gateway.example";
+  await h.store.set("perch:pairing",{schemaVersion:1,origin,browserInstallationId:install,
+    pairingInstanceId:instance,adminCredential:"a".repeat(64),executionCredential:"e".repeat(64)});
+  assert.equal((await h.send({type:PAIRING_APPROVAL_CHANNEL,action:"approve",requestId:id,expectedOrigin:origin,expectedInstanceId:instance},manager)).ok,true);
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:id,lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}})).ok,true);
   const result=await h.send(input);
   assert.equal(result.ok,true);
   assert.equal(result.content.length,1);
+  assert.equal(h.captureProofs(),2);
+  h.revokeCaptureAfter(3);
+  const revoked=await h.send({...input,requestId:crypto.randomUUID()});
+  assert.equal(revoked.ok,false,"Grant revoked after acquisition must discard bytes");
+  assert.equal(revoked.content,undefined);
+  assert.equal(h.captureProofs(),4);
   assert.equal(result.content[0].type,"image");
   assert.ok(h.metrics().pingCalls>=4);
-  assert.equal(h.metrics().captureCalls,1);
+  assert.equal(h.metrics().captureCalls,2);
   const paused=await h.send({type:MANAGER_CHANNEL,
     requestId:crypto.randomUUID(),action:"deactivate",expectedRevision:1},manager);
   assert.equal(paused.ok,true);
   assert.equal(paused.pauseConfirmed,true);
   assert.equal((await h.send(input)).ok,false);
-  assert.equal(h.metrics().captureCalls,1);
+  assert.equal(h.metrics().captureCalls,2);
   assert.equal(h.metrics().pauses,1);
 });
 test("manager cannot be activated from content and pause reports acknowledgment",async()=>{

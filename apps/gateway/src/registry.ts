@@ -39,7 +39,7 @@ import {
   assignmentCount, changeAssignmentIndex, discoverAssignments, initializeAssignments, permissionCeiling,
   projectAssignment, currentAssignmentObservation, requireAssignment, resolveTarget,
 } from './assignments.js';
-import { segmentRequestSchema, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { capturePermitPayload, captureProofSchema, segmentRequestSchema, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
 import { nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
 
 import {
@@ -1004,6 +1004,29 @@ export class Registry {
           return { workspace: w, credentialEpoch: c.credentialEpoch };
         }),
       );
+    }
+    if(path==='/internal/v2/capture-proof'){
+      const b=await parseBody(request,8192),parsed=captureProofSchema.safeParse(b.capture);
+      if(!parsed.success)throw new ApiError('INVALID_INPUT','Exact capture scope required.');
+      const {scope,maxDimension}=parsed.data;
+      const proofDigest=await digest(capturePermitPayload(scope,maxDimension));
+      return json(this.db.transaction(()=>{
+        const {workspace:w,grant,agent,policyRevision}=this.authorize({...b,
+          permissions:['PREVIEW_CONTROL','CAPTURE_PREVIEW'],mutating:false,tool:'capture_page_image'});
+        const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string;
+          segments?:SegmentRequest[];transferRecoveryOnly?:true}|undefined>('permit/'+id(scope.operationId));
+        const segment=parent?.segments?.at(-1);
+        if(scope.deadlineMs<=Date.now()||scope.target!==b.target||scope.workspaceId!==w.id||
+          scope.connectorId!==agent.id||scope.grantId!==grant.id||scope.assignmentGeneration!==w.assignmentGeneration||
+          scope.bindingGeneration!==w.bindingGeneration||scope.bindingRevision!==w.bindingRevision||
+          scope.epoch!==w.epoch||scope.policyRevision!==policyRevision||scope.permissionRevision!==(w.permissionRevision??1)||
+          !w.binding||scope.generatorId!==w.binding.generatorId||scope.draftId!==w.binding.draftId||
+          !parent||parent.state!=='consumed'||parent.transferRecoveryOnly||parent.workspaceId!==w.id||
+          parent.epoch!==w.epoch||parent.target!==scope.target||parent.grantId!==grant.id||
+          segment?.kind!=='capture'||segment.digest!==proofDigest)
+          throw new ApiError('SCOPE_DENIED','Capture has no exact current consumed segment.',403);
+        return {operationId:scope.operationId,digest:proofDigest,expiresAt:Math.min(scope.deadlineMs,Date.now()+5000)};
+      }));
     }
     if (path === '/internal/v2/segment') {
       const b = await parseBody(request, 8192);

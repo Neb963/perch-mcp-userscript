@@ -1,6 +1,7 @@
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import { type ExtensionSender, authorizeStorageSender } from "./state-broker.js";
 import type { VerifiedStorageScope } from "./storage-scope.js";
+import { capturePermitPayload, captureProofSchema, type CaptureProof } from "../../../packages/contracts/src/operations-v2.js";
 
 import { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
 export { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
@@ -288,6 +289,42 @@ export class FirefoxStorageLeaseAuthority {
       }
       throw error;
     }
+  }
+  /** Independent original-Grant/Operation proof using the background-owned
+   * lease and approved pairing. No caller chooses a credential or endpoint.
+   * This read-only proof does not renew leases or consume another segment. */
+  async captureCurrent(sender:ExtensionSender,raw:CaptureProof):Promise<boolean>{
+    if(!authorizeStorageSender(sender,this.extensionId))return false;
+    const parsed=captureProofSchema.safeParse(raw);
+    if(!parsed.success)return false;
+    const {scope,maxDimension}=parsed.data,key=sessionKey(sender),saved=this.sessions.get(key);
+    if(!saved)return false;
+    const e=saved.established;
+    if(scope.workspaceId!==e.workspaceId||scope.connectorId!==e.connectorId||
+      scope.assignmentGeneration!==e.assignmentGeneration||scope.bindingGeneration!==e.bindingGeneration||
+      scope.bindingRevision!==e.bindingRevision||scope.epoch!==e.epoch||scope.tabInstanceId!==saved.claim.tabInstanceId||
+      scope.deadlineMs<=Date.now())return false;
+    const abort=new AbortController();
+    const timeout=setTimeout(()=>abort.abort(),Math.max(1,Math.min(10000,scope.deadlineMs-Date.now())));
+    try{
+      const pairing=await this.pairing();
+      const identityDigest=await digest(JSON.stringify([scope.generatorId,scope.draftId]));
+      const expectedDigest=await digest(capturePermitPayload(scope,maxDimension));
+      if(identityDigest!==e.nativeIdentityDigest||this.sessions.get(key)!==saved||
+        !samePairing(saved.pairing,pairing)||abort.signal.aborted)return false;
+      const response=await this.fetcher(pairing.origin+"/api/v1/tab/storage-scope",{
+        method:"POST",credentials:"omit",redirect:"error",cache:"no-store",signal:abort.signal,
+        headers:{"Authorization":"Bearer "+saved.claim.leaseCredential,"Content-Type":"application/json"},
+        body:JSON.stringify({workspaceId:saved.claim.workspaceId,epoch:saved.claim.epoch,
+          tabInstanceId:saved.claim.tabInstanceId,capture:parsed.data}),
+      });
+      if(!response.ok)return false;
+      const proof=await boundedProofBody(response) as {operationId?:unknown;digest?:unknown;expiresAt?:number};
+      if(!samePairing(saved.pairing,await this.pairing())||this.sessions.get(key)!==saved||
+        abort.signal.aborted||!proof||proof.operationId!==scope.operationId||proof.digest!==expectedDigest||
+        !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt!<=Date.now()||proof.expiresAt!>scope.deadlineMs)return false;
+      return true;
+    }catch{return false;}finally{clearTimeout(timeout);}
   }
   private async verify(claim:ClaimedLease,sender:ExtensionSender,pairing:VerifiedPairing):Promise<VerifiedStorageScope>{
     const abort=new AbortController();

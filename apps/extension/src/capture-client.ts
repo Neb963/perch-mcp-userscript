@@ -61,7 +61,7 @@ export function createFirefoxPreviewCapturePort(
     const {envelope,identity,frame,document,sourceRevision,previewRevision,
       previewEpoch,maxDimension,maxWidth,maxHeight,signal}=input;
     if(signal.aborted)denied("Screenshot cancelled.","CANCELLED");
-    if(!envelope.permissions.includes("CAPTURE_PREVIEW"))
+    if(!envelope.permissions.includes("CAPTURE_PREVIEW")||!envelope.permissions.includes("PREVIEW_CONTROL"))
       denied("Current operation does not contain screenshot permission.","REVOKED");
     if(sourceRevision!==previewRevision)
       denied("Current PreviewRevision is stale.","STALE_REVISION");
@@ -99,7 +99,13 @@ export function createFirefoxPreviewCapturePort(
     // Never trust malformed or stale extension messaging as pixels.
     if(!raw||typeof raw!=="object"||Array.isArray(raw))
       denied("Screenshot response was invalid.","INVALID_IMAGE");
-    const result=raw as Partial<CaptureServiceResult>;
+    const result=raw as Partial<CaptureServiceResult> & {code?:unknown};
+    // The background is an extension-owned endpoint. Propagate only its fixed,
+    // classified failures; never arbitrary text or data from a failed response.
+    if(result.ok!==true&&result.requestId===request.requestId&&typeof result.code==="string"&&
+      ["CAPTURE_DENIED","CAPTURE_FAILED","CAPTURE_BUSY","REVOKED","SCOPE_DENIED","STALE_REVISION","STALE_EPOCH",
+       "TIMEOUT","CANCELLED","INVALID_INPUT","INVALID_IMAGE","LIMIT_EXCEEDED","UNSUPPORTED_INTERFACE"].includes(result.code))
+      denied("Privileged capture rejected the current operation.",result.code);
     if(result.ok!==true||result.requestId!==request.requestId||
       !Array.isArray(result.content)||result.content.length!==1||
       result.content[0]?.type!=="image"||

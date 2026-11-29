@@ -59,3 +59,27 @@ export const segmentRequestSchema = z.strictObject({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type SegmentRequest = z.infer<typeof segmentRequestSchema>;
+
+/** Fixed internal acquisition proof; not a public MCP tool. Empty Draft IDs are valid. */
+export const captureScopeSchema = z.strictObject({
+  target:targetV2Schema, workspaceId:opaqueId, connectorId:opaqueId, grantId:opaqueId,
+  assignmentGeneration:generation,bindingGeneration:generation,bindingRevision:generation,
+  permissionRevision:generation,policyRevision:generation,epoch:generation.min(1),
+  tabInstanceId:opaqueId,operationId:opaqueId,generatorId:z.string().min(1).max(512),
+  draftId:z.string().max(512),sourceRevision:z.string().min(1).max(512),
+  previewRevision:z.string().min(1).max(512),previewEpoch:generation,deadlineMs:generation,
+}).superRefine((s,ctx)=>{
+  if(s.target!==encodeTarget(s)||s.sourceRevision!==s.previewRevision)
+    ctx.addIssue({code:'custom',message:'Capture scope does not identify the current preview.'});
+});
+export type CaptureScope = z.infer<typeof captureScopeSchema>;
+export const captureProofSchema = z.strictObject({scope:captureScopeSchema,maxDimension:z.union([z.literal(1024),z.literal(2048)])});
+export type CaptureProof = z.infer<typeof captureProofSchema>;
+/** Bind the consumed segment to the actual original operation and revision,
+ * not a generic capture privilege. The local deadline can only narrow the
+ * independently verified operation deadline and is validated separately. */
+export function capturePermitPayload(s:Omit<CaptureScope,'deadlineMs'>,maxDimension:1024|2048):string {
+  return JSON.stringify([s.target,s.workspaceId,s.connectorId,s.grantId,s.assignmentGeneration,
+    s.bindingGeneration,s.bindingRevision,s.permissionRevision,s.policyRevision,s.epoch,
+    s.tabInstanceId,s.operationId,s.generatorId,s.draftId,s.sourceRevision,s.previewRevision,s.previewEpoch,maxDimension]);
+}
