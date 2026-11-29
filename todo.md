@@ -1,3 +1,11 @@
+## 2026-11-29 — recover unpaired Firefox XPI against already-paired Registry (PR #42)
+
+- **Diagnostic evidence:** new XPI `paired:false`, no stored gateway origin, no lease; `POST /api/v1/admin/pair` returned `BOOTSTRAP_CONSUMED` 409 and subsequent bootstrap attempts returned `AUTH_REQUIRED` 401. Registry retains pairing even when original Firefox extension is uninstalled.
+- **Root cause:** new operator console dropped the existing `ManagerClient.recover(origin,secret)` UI, despite transport and Registry recovery implementation already available. Recovery leaves Registry `paused:true`; new console also had no gateway-wide Resume action.
+- **Fix:** expose `Recover existing gateway` from unpaired Settings and from paired Settings (including stale-credential remote failures). Enter secret via isolated native credential prompt, never HTML input. Support cancel/no mutation and no-origin refusal. After success show revoked Grants/leases and required local pairing approval via extension Setup, then offer exact-revision `Resume gateway` plus individually paused Workspace resume. Do not silently resume after recovery or replay unknown native operations.
+- **Tests:** unpaired→recovery→paused→resume, cancellation, wrong credential, paired-but-remote-denied, missing origin, no secret text in UI, existing Workspace functionality. Preserve XPI ID and old pairing until explicit successful recovery.
+- **Deployment:** No gateway API change or live credential operation. CI must pass exact-head artifact and manifest verification; actual user-provided rotated `RECOVERY_SECRET` remains necessary to restore this installation.
+
 ## 2026-11-29 — NO-CONFIRMATION AUTOMATIC V1 RETIREMENT + OPERATOR REBUILD
 
 - Owner explicitly rejects all legacy confirmation and wants old Workspace/Connector management removed without an extra action. Supersedes the prior explicit manual reset section in the previous PR #39/#41 implementation.
