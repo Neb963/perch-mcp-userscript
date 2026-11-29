@@ -64,7 +64,7 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
     // Same exact endpoint, OAuth token, protocol and transport. Change only
     // the server-side catalog projection; default and rollback are identical.
     const readCatalog=async()=>JSON.parse((await send({jsonrpc:"2.0",id:7,method:"tools/list"})).raw).result.tools as {name:string}[];
-    let current=await h.get("/api/v1/admin/connectors/"+agentId);
+    let current=await h.get("/api/v1/admin/agents/"+agentId);
     const profiles=[["minimal",1],["without-batch",18],["full",19]] as const;
     for(const [catalogProfile,count] of profiles){
       current=await h.request("/api/v1/admin/connectors/"+agentId,{expectedRevision:current.revision,catalogProfile},undefined,"PATCH");
