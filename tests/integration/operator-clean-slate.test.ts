@@ -130,7 +130,7 @@ test("explicit uncertain legacy retirement revokes old access, retains evidence 
     const bound=await h.request(admin+"/workspaces/"+workspace.id+"/rebind",{
       expectedRevision:workspace.revision,expectedConnectorRevision:connector.revision,
       binding:old.binding,bindingProof:proof.proof});
-    assert.equal(bound.binding?.generatorId,(old.binding as {generatorId:string}).generatorId,
+    assert.equal((bound.binding as {generatorId:string}|null)?.generatorId,old.binding.generatorId,
       "Retired v1 writer reservation must not block binding a fresh v2 Workspace");
     assert.equal((await h.get(admin+"/state")).assignmentContractVersion,2);
     assert.equal(((await h.get(admin+"/workspaces")).items as unknown[]).length,1);
