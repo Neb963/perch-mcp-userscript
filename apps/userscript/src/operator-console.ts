@@ -10,6 +10,8 @@ const str=(v:unknown):string=>typeof v==="string"?v:"";
 const count=(v:unknown):number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0?v:0;
 const codeOf=(v:unknown):string=>v&&typeof v==="object"&&"code" in v?str((v as Row).code):"";
 const errorOf=(v:unknown):string=>v instanceof Error?v.message:"The operation could not be verified.";
+/** Input failure cannot have committed a gateway effect; preserve the form. */
+class OperatorInputError extends Error {}
 const isV2=(w:Row):boolean=>w.contractVersion===2;
 export function operatorGate(state:Row,paired:boolean):"PAIR"|"DEPLOY_V2"|"READY" {
   if(!paired)return "PAIR";
@@ -214,6 +216,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         if(lastRefreshSucceeded)feedback("Completed.");
       }
     }catch(e){
+      if(e instanceof OperatorInputError){feedback(e.message,true);return;}
       // A remote mutation can commit before a response fails. Re-read current
       // authoritative state, then retain the real error without inventing
       // a successful action or replaying an uncertain write.
@@ -721,9 +724,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           old.append(agree);acknowledged=check;
         }
         actions(old,actionButton("Delete previous configuration",async()=>{
-          if(confirmation.input.value!=="DELETE")throw new Error("Type DELETE to authorize deletion.");
+          if(confirmation.input.value!=="DELETE")throw new OperatorInputError("Type DELETE to authorize deletion.");
           if(blocked>0&&!acknowledged?.checked)
-            throw new Error("Acknowledge unresolved old operations before deletion.");
+            throw new OperatorInputError("Acknowledge unresolved old operations before deletion.");
           if(!await confirmOperator("Revoke and delete the previous configuration? Generator source is not deleted."))return false;
           const latest=asRow(await client.request("GET",ADMIN+"/legacy"));
           if(latest.expectedRevision!==s.legacy.expectedRevision ||
