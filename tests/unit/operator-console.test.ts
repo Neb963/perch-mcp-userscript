@@ -169,7 +169,7 @@ test("single-scroll layout and no raw source leak",async()=>{
   const f=setup();
   try{
     await f.manager.open("Workspaces");
-    assert.match(operatorConsoleStyles,/\.content\{[^}]*overflow:auto/);
+    assert.match(operatorConsoleStyles,/\.content\{[^}]*overflow-y:auto/);
     assert.match(operatorConsoleStyles,/dialog\{[^}]*overflow:hidden/);
     assert.doesNotMatch(f.root.textContent??"",/Original/);
   }finally{f.close();}
