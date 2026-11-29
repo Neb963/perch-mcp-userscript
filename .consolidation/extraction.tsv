@@ -986,3 +986,221 @@ docs/v0.3/TOOL-DISPOSITION.md#route-source	Baseline source and route table	MERGE
 docs/v0.3/TOOL-DISPOSITION.md#route-contracts	Baseline source and route table	MERGE	MCP-001	Strict historical schemas only where archival reader needs them; audit permissions and dispatch
 docs/v0.3/TOOL-DISPOSITION.md#route-parser-deps	Baseline source and route table	MERGE	SYS-005	Retire grep/parser dependencies only after actual consumer and recovery inventory
 docs/v0.3/TOOL-DISPOSITION.md#route-tests	Baseline source and route table	MERGE	MCP-001	Preserve compatibility and denial tests; strict v2 fixture, retirement negatives, no legacy public parity gate
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-001	6.1 L245	MERGE	COMPUTE-001	Run v2 guest JavaScript in QuickJS.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-002	6.1 L245	MERGE	COMPUTE-001	Terminate the guest Worker on timeout.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-003	6.1 L245	MERGE	COMPUTE-001	Create a fresh guest for each operation.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-004	6.1 L245	MERGE	COMPUTE-001	Deny ambient privileged objects and unrestricted imports.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-005	6.1 L245	MERGE	COMPUTE-001	Reject guest recursion through the tool broker.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-006	6.1 L245	MERGE	COMPUTE-002	Give guest modules immutable exact name@version identity.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-007	6.1 L245	MERGE	COMPUTE-002	Verify pinned module SHA-256 against current authorized view.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-008	6.1 L245	MERGE	COMPUTE-002	Bound module cardinality.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-009	6.1 L245	MERGE	COMPUTE-002	Bound individual module bytes.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-010	6.1 L245	MERGE	COMPUTE-002	Bound aggregate module bytes.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-011	6.1 L245	MERGE	COMPUTE-002	Normalize declared exact paths and prefixes and deny escalation.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-012	6.1 L245	MERGE	COMPUTE-002	Require COMPUTE for every guest.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-013	6.1 L245	MERGE	COMPUTE-002	Require READ_SOURCE for declared reads and WRITE_SOURCE for declared writes independently.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-014	6.1 L245	MERGE	COMPUTE-003	Bound reads at 256 maximum and writes at 64 maximum.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-015	6.1 L245	MERGE	COMPUTE-003	Bound combined staged bytes and result/logs independently.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-016	6.1 L245	MERGE	COMPUTE-003	Provide targeted local read/list/revision view.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-017	6.1 L245	MERGE	COMPUTE-003	Cache exact immutable bytes within one operation.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-018	6.1 L245	MERGE	COMPUTE-003	Read guest writes and deletions from staging.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-019	6.1 L245	MERGE	COMPUTE-003	Reject or invalidate a view if a new read cannot be revision-consistent.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-020	6.1 L245	MERGE	COMPUTE-003	Expose bounded canonical readTextFile, readFile and list equivalents.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-021	6.1 L245	MERGE	COMPUTE-003	Expose bounded canonical writeTextFile, writeFile and deleteFile equivalents.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-022	6.1 L245	MERGE	COMPUTE-003	Discard guest staging on throw, timeout, cancel or quota.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-023	6.1 L245	MERGE	COMPUTE-003	Publish a guest write set once through the filesystem transaction.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-024	6.1 L245	MERGE	COMPUTE-004	Enforce independent CPU, wall-time, memory, broker and output constraints.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-025	6.1 L245	MERGE	COMPUTE-004	Use a byte-bounded console.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-026	6.1 L245	MERGE	COMPUTE-003	Amortize immutable guest read authority.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-027	6.2 L249	MERGE	FETCH-001	Accept a prevalidated GET group of at most eight requests.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-028	6.2 L249	MERGE	FETCH-001	Restrict POST to one standalone effect request.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-029	6.2 L249	MERGE	FETCH-001	Prevent credential forwarding and unrestricted request headers.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-030	6.2 L249	MERGE	FETCH-001	Reject private and insecure destinations.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-031	6.2 L249	MERGE	FETCH-001	Establish actual destination public safety.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-032	6.2 L249	MERGE	FETCH-001	Use only approved retrieval adapters.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-033	6.2 L249	MERGE	FETCH-001	Cap redirects at five.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-034	6.2 L249	MERGE	FETCH-001	Bound retrieval aggregate decoded bytes at 16 MiB and narrower operation quotas.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-035	6.2 L249	MERGE	FETCH-002	Return bounded retrieval metadata with exact saved bytes.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-036	6.2 L249	MERGE	FETCH-002	Preflight output paths and consistency preconditions.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-037	6.2 L249	MERGE	FETCH-002	Default destination to scratch.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-038	6.2 L249	MERGE	FETCH-002	Publish a verified GET group once.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-039	6.2 L249	MERGE	FETCH-002	Journal POST before dispatch.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-040	6.2 L249	MERGE	FETCH-002	Suppress sensitive URL query and request body in logs.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-041	6.2 L249	MERGE	FETCH-002	Revalidate native preconditions after async retrieval.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-042	6.2 L249	MERGE	FETCH-002	Run retrieval qualification exclusively against local fixtures.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-043	6.3 L253	MERGE	FETCH-003	Accept one to eight canonical public Slugs.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-044	6.3 L253	MERGE	FETCH-003	Retrieve through approved public API without private access.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-045	6.3 L253	MERGE	FETCH-003	Verify canonical returned provider identity.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-046	6.3 L253	MERGE	FETCH-003	Verify full source revision before and after retrieval.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-047	6.3 L253	MERGE	FETCH-003	Verify dependency limits and exact bytes/digests.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-048	6.3 L253	MERGE	FETCH-003	Publish immutable revision-pinned imports under the Slug.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-049	6.3 L253	MERGE	FETCH-003	Materialize selectors only with revision-consistent proof.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-050	6.3 L253	MERGE	FETCH-003	Report complete/selected/failure scope per generator.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-051	6.3 L253	MERGE	FETCH-003	Reuse independently verified unchanged imports.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-052	6.3 L253	MERGE	FETCH-003	Prevent unbounded recursive dependency fetch.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S06-053	6.3 L253	MERGE	FETCH-003	Preserve previous import pointer on failure.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-001	7 L257	MERGE	PREVIEW-001	Keep all five requested preview capabilities registered.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-002	7 L257	MERGE	PREVIEW-001	Keep the trusted top editor control plane isolated from preview data.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-003	7 L257	MERGE	PREVIEW-001	Correlate preview response to exact request ID, window, origin, Epoch, Binding and SourceRevision.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-004	7 L257	MERGE	PREVIEW-002	Verify the SourceRevision actually applied on refresh.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-005	7 L257	MERGE	PREVIEW-002	Run an authorized preamble once before startup when supported.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-006	7 L257	MERGE	PREVIEW-002	Allow refresh skip only on verified unchanged source without a startup-specific requirement.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-007	7 L257	MERGE	PREVIEW-002	Keep refresh/eval independent from Save.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-008	7 L257	MERGE	PREVIEW-003	Execute evaluation exclusively in unprivileged preview.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-009	7 L257	MERGE	PREVIEW-003	Bound result serialization and diagnostics.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-010	7 L257	MERGE	PREVIEW-003	Reject stale or unknown preview by default.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-011	7 L257	MERGE	PREVIEW-003	Treat page evaluation as open-world.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-012	7 L257	MERGE	PREVIEW-003	Fence resultPath through scoped staged filesystem commit.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-013	7 L259	MERGE	PREVIEW-004	Maintain bounded diagnostic ring per preview Epoch.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-014	7 L259	MERGE	PREVIEW-004	Report runtime, warning and syntax diagnostic evidence only when available.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-015	7 L259	MERGE	PREVIEW-004	Scope diagnostic cursors to preview Epoch and last sequence.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-016	7 L259	MERGE	PREVIEW-005	Constrain viewport width and height independently.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-017	7 L259	MERGE	PREVIEW-005	Verify viewport geometry and reset from actual observations.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-018	7 L259	MERGE	PREVIEW-005	Serialize preview and source operations within one Workspace queue.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-019	7 L259	MERGE	PREVIEW-001	Reject delayed frame replies after preview Epoch change.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-020	7 L259	MERGE	PREVIEW-001	Invalidate preview freshness on native manual edits.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-021	7 L259	MERGE	PREVIEW-005	Show actual viewport and explicit reset in manager after a failed multi-action batch.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-022	7.1 L263	MERGE	CAP-001	Investigate supported native/browser actual-pixel interfaces.; Firefox owner feasibility decision selects captureTab, still needs product qualification
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-023	7.1 L263	MERGE	CAP-002	Require actual pixels of the current bound preview.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-024	7.1 L263	MERGE	CAP-002	Verify selected capture surface and approved region before transfer.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-025	7.1 L263	MERGE	CAP-001	Preserve genuine permission and activation boundaries.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-026	7.1 L263	MERGE	CAP-001	Disclose and require actual operator consent where needed.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-027	7.1 L263	RETIRE	CAP-001	Firefox extension authority §§1,3 replaces display-picker video-track flow with bounded one-shot rectangular capture; discard all pixels on invalidation
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-028	7.1 L263	MERGE	CAP-003	Return standard MCP image and metadata from verified capture.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-029	7.1 L263	MERGE	CAP-003	Enforce default and maximum image dimensions.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-030	7.1 L263	MERGE	CAP-003	Enforce capture budget and count across an operation.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-031	7.1 L263	MERGE	CAP-003	Bound JPEG/WebP quality and preserve PNG semantics.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-032	7.1 L263	MERGE	CAP-003	Return truthful capture interface failure without bytes.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-033	7.1 L263	MERGE	CAP-003	Qualify actual Firefox capture and ChatGPT image rendering with owner.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-034	7.1 L263	MERGE	CAP-004	Retain scoped v0.2 image BLOB transfer.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-035	7.1 L263	MERGE	CAP-004	Validate exact image payload and current image result authority.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-036	7.1 L263	MERGE	CAP-004	Preserve verified transfer guarantees before changing transport.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S07-037	7.1 L263	MERGE	CAP-004	Project image through direct result and operation_status.
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A18-no-ambient-authority	§12 A18	MERGE	COMPUTE-001	Inspect guest globals and try unsupported broker methods with inert fixture
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A18-no-recursive-tools	§12 A18	MERGE	COMPUTE-001	Request unsupported recursive tool or a foreign Target through local broker
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A18-cpu-limit	§12 A18	MERGE	COMPUTE-004	Execute deterministic bounded test workload beyond CPU budget
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A18-memory-limit	§12 A18	MERGE	COMPUTE-004	Inject guest allocation beyond configured memory budget
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A18-hundred-reads	§12 A18	MERGE	COMPUTE-003	Perform 100 reads from one scoped guest view
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A18-targeted-view	§12 A18	MERGE	COMPUTE-003	Read declared path with unrelated fixture files
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A18-pinned-modules	§12 A18	MERGE	COMPUTE-002	Load pinned modules with matching and then wrong digests
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A18-staged-write	§12 A18	MERGE	COMPUTE-003	Interrupt guest after it stages a mutation before publication
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A19-private-destination	§12 A19	MERGE	FETCH-001	Supply private, local or otherwise outside approved destination
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A19-redirect	§12 A19	MERGE	FETCH-001	Return a redirect from a permitted synthetic URL
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A19-unsafe-dns	§12 A19	MERGE	FETCH-001	Simulate unavailable destination safety proof for requested host
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A19-ambient-credentials	§12 A19	MERGE	FETCH-001	Inspect isolated synthetic outbound request
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A19-oversize-body	§12 A19	MERGE	FETCH-002	Return oversized or indefinitely streaming synthetic body
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A19-post-timeout	§12 A19	MERGE	FETCH-002	Timeout after the synthetic POST adapter records dispatch
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A20-revision-drift	§12 A20	MERGE	FETCH-003	Return different native metadata or assets during verification
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A20-dependency-cycle	§12 A20	MERGE	FETCH-003	Supply a cyclic synthetic public dependency graph
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A20-dependency-bound	§12 A20	MERGE	FETCH-003	Return depth or count above accepted limits
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A20-selectors	§12 A20	MERGE	FETCH-003	Import declared subset with stable provider snapshot
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A20-reuse	§12 A20	MERGE	FETCH-003	Repeat verified content under valid scope, then request it from another scope
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A21-stale-preview	§12 A21	MERGE	PREVIEW-001	Edit source after verified preview before requireFresh evaluation
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A21-explicit-stale	§12 A21	MERGE	PREVIEW-001	Permit stale evaluation where accepted and run correlated fixture
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A21-forged-frame	§12 A21	MERGE	PREVIEW-001	Inject response from unrelated synthetic window or Origin
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A21-navigation	§12 A21	MERGE	PREVIEW-001	Navigate between request and matching response
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A21-diagnostic-cursor	§12 A21	MERGE	PREVIEW-004	Continue diagnostics from prior current cursor after dropped entries
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A21-viewport-mismatch	§12 A21	MERGE	PREVIEW-005	Fail actual viewport geometry measurement
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A21-preview-timeout	§12 A21	MERGE	PREVIEW-003	Hold fixture readiness past operation deadline
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A22-wrong-surface	§12 A22	MERGE	CAP-002	Provide positive mismatch or absence of surface evidence
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A22-stale-preview	§12 A22	MERGE	CAP-002	Swap document or revision before capture
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A22-permission-denied	§12 A22	MERGE	CAP-001	Deny simulated browser consent/explicit capture permission
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A22-invalid-mime	§12 A22	MERGE	CAP-003	Supply unsupported image MIME or MIME inconsistent with bytes
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A22-invalid-size	§12 A22	MERGE	CAP-003	Supply image data above the exact transfer limits
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A22-invalid-digest	§12 A22	MERGE	CAP-003	Alter image bytes while retaining the original digest
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A22-invalid-image	§12 A22	MERGE	CAP-003	Supply a malformed image within the accepted byte limit
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A22-standard-image	§12 A22	MERGE	CAP-003	Transport an authorized exact valid PNG/WebP fixture
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A22-unsupported-path	§12 A22	MERGE	CAP-001	Replace retired userscript fixture with unsupported/invalid XPI capture interface; no bytes or fallback
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A22-release-pixel-fixture	§12 A22	MERGE	CAP-002	Test an authorized capture mechanism against current synthetic preview pixels
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A23-stale-local-source	§12 A23	MERGE	SAVE-001	Submit intended native revision after a native edit
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A23-stale-saved-base	§12 A23	MERGE	SAVE-001	Change independent saved revision before Save
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A23-scratch-only-change	§12 A23	MERGE	SAVE-001	Change only private scratch before verified Save
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A23-independent-readback	§12 A23	MERGE	SAVE-002	Return native provider success but mismatched independent saved files
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A23-provider-ack-loss	§12 A23	MERGE	SAVE-002	Lose provider receipt after dispatch then reconcile
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A23-ordinary-pin-cleanup	§12 A23	MERGE	SAVE-002	Finish Save with independently verified successful readback
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.01	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-003	Build a verified selected native read view for declared paths; One PJS path with 100 unrelated files reads none of those file contents
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.02	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-003	Bound prefix expansion before loading guest source bytes; Oversized prefix fails with bounded counts and allocations
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.03	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-003	Apply declared maximum bytes before read-view allocation; View over quota refuses before guest computation or publication
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.04	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-003	Amortize gateway permission checks across repeated local guest reads; 100 allowed reads use one read-view permit
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.05	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-002	Require exact pinned module versions and preserve supported scoped names; Incomplete name@1 fails and valid scoped exact-version fixture loads
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.06	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-002	Make module path authority explicit; Approved module definition and any required overlapping path rule are checked and documented
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.07	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-002	Reject inconsistent module/path declarations; Duplicate or unauthorized module path cannot expand access
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.08	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-003	Preserve fresh verified native preconditions at staged publication; Updated file or permission narrowing after guest read view blocks publication
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.01	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-005	Return verified viewport logical dimensions; Reported width and height match actual controlled fixture or explicit mismatch error
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.02	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-005	Return measured viewport DPR or reason for unknown; No silent null for unreported DPR
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.03	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-005	Return measured viewport scale or reason for unknown; No silent null for unreported scale
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.04	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-003	Allow governed source resultPath with explicit permissions and preconditions; src write is fenced and absent permission blocks it before effect
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.05	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-001	Never treat unobserved preview revision as positively known stale; requireFresh:false does not run against an unknown or wrong preview
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.06	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-003	Propagate bounded timeout into preview handling; Delayed or absent frame reply terminates with truthful effect classification
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.07	Audit rev. 3 §3 / F11 remediation	RETAIN	CAP-002	Integrate owner-proven real Firefox rect capture in one XPI with exact authorized preview proof; Positive proof of selected surface, exact bounds, freshness and pixel output accepted
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.08	Audit rev. 3 §3 / F11 remediation	RETAIN	CAP-002	Keep unsupported capture truthful and privacy preserving; No DOM reconstruction, unrelated pixels, fake success or permission bypass
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.09	Audit rev. 3 §3 / F11 remediation	RETAIN	CAP-003	Project verified image bytes through direct result correctly when available; MIME, digest, exact preview dimensions and one standard image block
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.10	Audit rev. 3 §3 / F11 remediation	RETAIN	CAP-004	Project verified image bytes through status result correctly when available; Original Grant and current scope checked and structured JSON does not duplicate base64
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.01	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-002	Allow authorized governed retrieval destination where contract permits; Safe src fixture is persisted with expected revision or explicit narrower documented owner decision
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.02	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-001	Keep exact approved-host and public-network policy fail closed when safety cannot be established; Credentials and unsafe destination fixtures make zero network requests
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.03	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-001	Keep redirect behavior explicitly bounded; Redirect rejected by configured zero-hop policy and no secondary request emitted
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.04	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-002	Classify dispatched POST timeout or lost receipt as unknown; No automatic replay and original operation status remains recoverable
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.05	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-003	Persist immutable source identity and verified revision for generator imports; Selected import manifest references exact verified source without mixing revisions
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.06	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-003	Persist selector and completeness in import manifest; Partial selection cannot be mistaken for full source
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.07	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-003	Reuse unchanged public import only with independent proof; Metered repeated verified scenario cuts duplicate reads and invalid proof triggers full verification
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.08	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-003	Preserve previous import pointer on failure; Mid-fetch source change leaves prior import manifest and bytes intact
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.09	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-003	Bound dependency processing for cycles; Cyclic fixture makes bounded calls and explicit outcome without recursive unbounded traversal
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.10	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-001	Propagate timeout and cancellation to real public adapter; Injected delayed source read aborts within operation deadline
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.11	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-002	Preserve grouped retrieval effect receipts; Partial GET group faults report observed work and never publish mixed private bytes
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-01.01	Unified implementation specification §§12–13 / OWNER-01 and Audit rev. 3 §§9–11	MERGE	FS-006	Verify native PJS/HTML/src identity and exact revisions in Firefox/Violentmonkey; Owner gate remains pending
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-01.02	Unified implementation specification §§12–13 / OWNER-01 and Audit rev. 3 §§9–11	MERGE	FS-006	Verify actual concurrent manual edit behavior; Owner gate remains pending
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-01.03	Unified implementation specification §§12–13 / OWNER-01 and Audit rev. 3 §§9–11	MERGE	SAVE-001	Verify actual preview and Save fencing; Owner gate remains pending
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-03.01	Unified implementation specification §§12–13 / OWNER-03 and Audit rev. 3 §§9–11	MERGE	CAP-002	Verify authorized actual-pixel surface proof; Owner gate remains pending
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-03.02	Unified implementation specification §§12–13 / OWNER-03 and Audit rev. 3 §§9–11	MERGE	CAP-002	Verify wrong surface, denied permission and stale preview handling in support browser; Owner gate remains pending
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-03.03	Unified implementation specification §§12–13 / OWNER-03 and Audit rev. 3 §§9–11	MERGE	CAP-003	Verify exact dimensions, MIME and digest of actual pixels; Owner gate remains pending
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-004	Current effective authority and retained safety constraints	MERGE	CAP-001	Verified exact sender; wrong sender rejected before capture
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-005	Current effective authority and retained safety constraints	MERGE	CAP-001	Disclose privilege, require operator consent and app ACL
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-006	Current effective authority and retained safety constraints	MERGE	CAP-002	Actual preview compositor pixels only
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-007	Current effective authority and retained safety constraints	MERGE	CAP-002	Reject wrong window, uncertain crop, clipping and overlays
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-008	Current effective authority and retained safety constraints	MERGE	CAP-002	Exact native document/Target/revisions pre/post
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-009	Current effective authority and retained safety constraints	MERGE	CAP-003	Logical/actual dimensions, DPR, scale and digest
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-010	Current effective authority and retained safety constraints	MERGE	CAP-003	Current byte/dimension/format and standard MCP result
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-011	Current effective authority and retained safety constraints	MERGE	CAP-002	Discard on timeout/cancel/revoke/navigation/stale
+docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md#capture-contract	Current effective authority and retained safety constraints	MERGE	CAP-002	Bound geometry/child document and independent browser fixtures
+docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md#viewport-idle	Current effective authority and retained safety constraints	MERGE	PREVIEW-005	Preserve 45s idle restore
+docs/EXECUTION_IMPLEMENTATION.md#engine-limits	Current effective authority and retained safety constraints	MERGE	COMPUTE-004	Keep 32 MiB default heap, 1–64 MiB trusted bounds, 512 KiB stack, 1000 broker calls, 64 KiB logs and tighter v2 output budget
+docs/EXECUTION_IMPLEMENTATION.md#worker-boundary	Current effective authority and retained safety constraints	MERGE	COMPUTE-001	Static Worker and CSP failure, no privileged fallback
+docs/EXECUTION_IMPLEMENTATION.md#fetch-boundary	Current effective authority and retained safety constraints	MERGE	FETCH-001	Restricted approved host credential-free zero-hop policy
+docs/EXECUTION_IMPLEMENTATION.md#fetch-size	Current effective authority and retained safety constraints	MERGE	FETCH-002	4 MiB default/16 MiB hard max, body 256 KiB, streaming limits
+docs/EXECUTION_IMPLEMENTATION.md#native-eval	Current effective authority and retained safety constraints	MERGE	PREVIEW-001	Actual fixed native evaluateJs request/response exact caller ID; frame load fence; no heartbeat extension
+docs/EXECUTION_IMPLEMENTATION.md#native-refresh	Current effective authority and retained safety constraints	MERGE	PREVIEW-002	Hard reload, bounded preamble, restore descriptor, actual render receipt and source proof
+docs/EXECUTION_IMPLEMENTATION.md#native-eval-result	Current effective authority and retained safety constraints	MERGE	PREVIEW-003	Bound JSON result and governed resultPath, no implicit refresh/Save
+docs/EXECUTION_IMPLEMENTATION.md#diagnostics-availability	Current effective authority and retained safety constraints	MERGE	PREVIEW-004	Missing syntax unavailable, not clean
+docs/EXECUTION_IMPLEMENTATION.md#viewport-restore	Current effective authority and retained safety constraints	MERGE	PREVIEW-005	Restore original style; unified v2 viewport bound supersedes provisional 16384
+docs/DESIGN.md#preview-native	Current effective authority and retained safety constraints	MERGE	PREVIEW-001	Untrusted preview response, origin/window and revision fence
+docs/DESIGN.md#preview-blocked-thread	Current effective authority and retained safety constraints	MERGE	PREVIEW-003	Main-thread blocked preview may require manual reload, no timer interrupt promise
+docs/DESIGN.md#compute-isolation	Current effective authority and retained safety constraints	MERGE	COMPUTE-001	Native Worker alone not sandbox, engine required
+docs/DESIGN.md#fetch-public	Current effective authority and retained safety constraints	MERGE	FETCH-001	Public HTTPS restricted adapter, private/DNS policy, no generic proxy
+docs/DESIGN.md#save-exact-preconditions	Current effective authority and retained safety constraints	MERGE	SAVE-001	Owner/draft, intended and saved base snapshots, native checks/no raw API
+docs/DESIGN.md#save-independent-readback	Current effective authority and retained safety constraints	MERGE	SAVE-002	Exact saved bytes, stale/created/challenge/unknown branches, no replay
+docs/PERCHANCE_ADAPTER.md#save-dispatch	Current effective authority and retained safety constraints	MERGE	SAVE-001	Native app.saveGenerator/control and existing stale/challenge checks
+docs/PERCHANCE_ADAPTER.md#save-provider-outcomes	Current effective authority and retained safety constraints	MERGE	SAVE-002	Provider statuses and independent saved source/manifest/assets proof
+docs/IMAGE_TRANSFER.md#authority	Current effective authority and retained safety constraints	MERGE	CAP-004	Per-action fresh original Grant, scoped lease RUNNING and exact operation/index
+docs/IMAGE_TRANSFER.md#limits	Current effective authority and retained safety constraints	MERGE	CAP-004	1 MiB aggregate/4 blocks/192 KiB chunks/8 MiB reserved/64 manifests/10 min expiry
+docs/IMAGE_TRANSFER.md#protocol	Current effective authority and retained safety constraints	MERGE	CAP-004	Idempotent start/chunk/commit, exact aligned canonical bytes and SHA/MIME validation
+docs/IMAGE_TRANSFER.md#resume	Current effective authority and retained safety constraints	MERGE	CAP-004	Resume identical upload, never repeat tool; bounded six chunks
+docs/v0.3/TOOL-DISPOSITION.md#route-binary-image	Current effective authority and retained safety constraints	MERGE	CAP-004	Generic scoped BLOB and legacy readers, no media-only public caller
+docs/v0.3/TOOL-DISPOSITION.md#route-runtime	Current effective authority and retained safety constraints	MERGE	COMPUTE-001	Preview/isolated compute and broker retained; generic child RPC retired
+docs/v0.3/TOOL-DISPOSITION.md#route-lifecycle-public	Current effective authority and retained safety constraints	MERGE	SAVE-002	Independent saved proof and safe public retrieval, historical lifecycle effects not replayed
+docs/TOOLS.md#current-12	Current effective authority and retained safety constraints	MERGE	PREVIEW-003	Current governed preview eval
+docs/TOOLS.md#current-13	Current effective authority and retained safety constraints	MERGE	PREVIEW-002	Refresh correlated revision
+docs/TOOLS.md#current-14	Current effective authority and retained safety constraints	MERGE	PREVIEW-004	Bounded diagnostics
+docs/TOOLS.md#current-15	Current effective authority and retained safety constraints	MERGE	PREVIEW-005	Verified actual resize/reset
+docs/TOOLS.md#current-16	Current effective authority and retained safety constraints	MERGE	CAP-002	Actual preview pixels
+docs/TOOLS.md#current-17	Current effective authority and retained safety constraints	MERGE	COMPUTE-001	Isolated QuickJS
+docs/TOOLS.md#current-18	Current effective authority and retained safety constraints	MERGE	FETCH-001	Grouped GET/standalone POST
+docs/TOOLS.md#current-19	Current effective authority and retained safety constraints	MERGE	FETCH-003	Immutable public imports
+docs/TOOLS.md#current-22	Current effective authority and retained safety constraints	MERGE	SAVE-001	Explicit Save preconditions
+packages/contracts/src/development-v2.ts#capture-format	Current effective authority and retained safety constraints	MERGE	CAP-003	Existing wire enum png/jpeg/webp and quality/max dimensions; preserve accepted format requirement
+packages/contracts/src/development-v2.ts#preview-v2-limits	Current effective authority and retained safety constraints	MERGE	PREVIEW-003	Tighter accepted v2 timeout 120000ms and script 131072 code units
+packages/contracts/src/development-v2.ts#compute-modules	Current effective authority and retained safety constraints	MERGE	COMPUTE-002	Exact module schema and declared path/count limits
+apps/userscript/src/public-generator.ts#bounds	Current effective authority and retained safety constraints	MERGE	FETCH-003	Current tighter safe caps 4 MiB metadata, 1000 manifest, 16 MiB/file, 32 MiB source
+docs/v0.3/CAPTURE.md#probe	Firefox owner probe	EVIDENCE_ONLY	CAP-002	Standalone probe establishes rectangular compositor feasibility only; not integrated acceptance
+docs/v0.3/CAPTURE.md#userscript-feasibility	Firefox extension authority supersedes historical feasibility	RETIRE	CAP-001	No companion, Chromium Element Capture or picker fallback; actual Firefox rect required
+docs/EXECUTION_IMPLEMENTATION.md#child-tool-broker	Unified §6.1	RETIRE	COMPUTE-001	No v2 generic child tool broker or guest commit loop
+docs/EXECUTION_IMPLEMENTATION.md#capture-unavailable	Firefox extension authority	RETIRE	CAP-001	Superseded architecture; unavailable reason only for real failed qualification
