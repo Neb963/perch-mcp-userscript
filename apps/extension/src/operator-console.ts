@@ -119,12 +119,16 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   function actionButton(label:string,callback:()=>Promise<void|boolean>,kind="",refreshAfter=true):HTMLButtonElement{
     const b=node("button",label,kind);
     b.type="button";b.disabled=busy;
-    b.addEventListener("click",()=>{void execute(callback,refreshAfter);});
+    b.addEventListener("click",event=>{
+      if((event.isTrusted||options.synthetic===true)&&main.contains(b))void execute(callback,refreshAfter);
+    });
     return b;
   }
   function button(label:string,callback:()=>void,kind=""):HTMLButtonElement{
     const b=node("button",label,kind);b.type="button";
-    b.addEventListener("click",callback);return b;
+    b.addEventListener("click",event=>{
+      if((event.isTrusted||options.synthetic===true)&&shadow.contains(b))callback();
+    });return b;
   }
   function text(parent:HTMLElement,message:string,cls=""):HTMLElement{
     const p=node("p",message,cls);parent.append(p);return p;
@@ -213,7 +217,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     try{
       if(!scope.paired){
         if(serial!==requestSerial)return;
-        current=undefined;selected="Settings";render();
+        current=undefined;if(selected!=="Recovery")selected="Settings";render();
         lastRefreshSucceeded=true;feedback("Pair your gateway to continue.");
         return;
       }
@@ -224,7 +228,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       }
       if(serial!==requestSerial||destroyed||!opened)return;
       if(status.connection==="unpaired")status={connection:"offline"};
-      if(localApproval!=="approved")selected="Settings";
+      if(localApproval!=="approved"&&selected!=="Recovery")selected="Settings";
       else if(wasAwaitingApproval&&setupOpened){selected="Home";setupOpened=false;}
       let state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
       let legacy=await setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),
@@ -721,8 +725,117 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(e.timestamp&&count(e.timestamp))text(b,new Date(count(e.timestamp)).toLocaleString(),"small muted");
     }
   }
+  /** Retained local records remain accessible without a Gateway snapshot.
+   * The selected scope and exact inspection token are the only inputs to
+   * historical acknowledgement. A detached view cannot publish or mutate.
+   */
+  function renderRetainedRecovery():void{
+    const panel=section(main,"Retained local evidence");
+    if(!client.localRecoveryScopes||!client.inspectLocalRecovery){
+      text(panel,"Retained local inspection is unavailable in this editor.","small muted");return;
+    }
+    const scope=client.configuration();
+    const active=()=>opened&&!destroyed&&selected==="Recovery"&&main.contains(panel)&&
+      client.configuration().origin===scope.origin&&
+      client.configuration().browserInstallationId===scope.browserInstallationId;
+    const listBox=node("div");panel.append(listBox);
+    actions(panel,actionButton("List retained local scopes",async()=>{
+      const scopes=await client.localRecoveryScopes!();
+      if(!active())return false;
+      listBox.replaceChildren();
+      if(!scopes.length){text(listBox,"No retained local recovery scopes on this installation.");return;}
+      const picker=select("Retained Binding and Epoch",scopes.map(s=>({
+        value:s.id,label:s.workspaceId+" · Assignment "+s.assignmentGeneration+
+          " · Binding "+s.bindingGeneration+" · Epoch "+s.epoch
+      })));
+      const evidence=node("div");
+      listBox.append(picker.label,evidence);
+      let generation=0;
+      picker.input.addEventListener("change",()=>{
+        ++generation;pendingConfirm?.cancel();evidence.replaceChildren();
+      });
+      async function inspect():Promise<void|boolean>{
+        const id=picker.input.value,request=++generation;
+        const valid=()=>active()&&listBox.contains(picker.input)&&
+          request===generation&&picker.input.value===id;
+        evidence.replaceChildren();
+        const result=await client.inspectLocalRecovery!(id);
+        if(!valid())return false;
+        if(result.scope.id!==id)throw new Error("Retained recovery scope mismatch.");
+        const selectedScope=result.scope;
+        text(evidence,"Native identity digest "+selectedScope.nativeIdentityDigest,"small muted");
+        text(evidence,result.revision?"Verified source revision "+result.revision:
+          result.sourceError??"Verified source readback unavailable.","small muted");
+        if(client.exportLocalRecovery)actions(evidence,actionButton("Export selected local evidence",async()=>{
+          if(!valid()||!await confirmOperator("Download private evidence for Workspace "+
+            selectedScope.workspaceId+" · Assignment "+selectedScope.assignmentGeneration+
+            " · Binding "+selectedScope.bindingGeneration+" · Epoch "+selectedScope.epoch+"?"))return false;
+          if(!valid())return false;
+          const data=await client.exportLocalRecovery!(id);
+          if(!valid())return false;
+          client.download("perch-local-recovery.json",data,"application/json");
+        },"",false));
+        const describe=(value:string|null|undefined)=>value===null?"verified absent":value??"unknown";
+        for(const row of result.records){
+          const record=item(evidence,row.kind+" · "+row.state,row.id);
+          if(row.reason)text(record,row.reason,"small");
+          if(row.gatewayOperationId)text(record,"Gateway Operation "+row.gatewayOperationId,"small muted");
+          if(row.expectedDigest!==undefined||row.observedDigest!==undefined)
+            text(record,"Expected pointer digest "+describe(row.expectedDigest)+
+              " · observed "+describe(row.observedDigest),"small muted");
+          if(row.paths.length){
+            const details=node("details");details.append(node("summary","File digest evidence"));
+            for(const path of row.paths)text(details,path.path+" · expected "+
+              describe(path.expectedDigest)+" · observed "+describe(path.observedDigest),"small");
+            record.append(details);
+          }
+          const token=row.acknowledgement;
+          if(token&&client.resolveRetainedLocalHold)actions(record,actionButton("Review local Hold",async()=>{
+            if(!valid()||!await confirmOperator("Acknowledge exact Hold "+row.id+" in Workspace "+
+              selectedScope.workspaceId+" · Assignment "+selectedScope.assignmentGeneration+
+              " · Binding "+selectedScope.bindingGeneration+" · Epoch "+selectedScope.epoch+
+              " after inspecting the verified evidence? No effect will be repeated."))return false;
+            if(!valid())return false;
+            await client.resolveRetainedLocalHold!(id,row.id,token,
+              "Operator reviewed the exact retained local Hold and current readback.");
+            if(valid())await inspect();
+          },"",false));
+        }
+        if(!result.records.length)text(evidence,"No pending local Hold or staged publication in this scope.","small muted");
+        if(client.listCheckpoints){
+          const box=section(evidence,"Checkpoints");
+          try{
+            const entries=await client.listCheckpoints(id);
+            if(!valid())return false;
+            if(!entries.length)text(box,"No checkpoints in this Epoch.","small muted");
+            for(const entry of entries){
+              const checkpoint=item(box,entry.label||entry.id,new Date(entry.createdAt).toLocaleString()+
+                " · revision "+entry.revision+" · "+(entry.pinned?"Pinned":"Rotating retention"));
+              if(client.exportCheckpoint)actions(checkpoint,actionButton("Export checkpoint",async()=>{
+                if(!valid())return false;
+                const data=await client.exportCheckpoint!(id,entry.id);
+                if(!valid())return false;
+                client.download("perch-checkpoint.json",data,"application/json");
+              },"",false));
+              if(client.setCheckpointPinned)actions(checkpoint,actionButton(entry.pinned?"Unpin checkpoint":"Pin checkpoint",async()=>{
+                if(!valid())return false;
+                await client.setCheckpointPinned!(id,entry.id,!entry.pinned);
+                if(valid())await inspect();
+              },"",false));
+            }
+          }catch(e){if(valid())text(box,"Checkpoint inspection failed ("+(codeOf(e)||"LOCAL_SCOPE_UNAVAILABLE")+").","small");}
+        }
+      }
+      actions(listBox,actionButton("Inspect retained scope",inspect,"",false));
+    },"",false));
+  }
   function renderRecovery():void{
     headline("Recovery","Inspect and resolve the original operation without repeating its effect.");
+    renderRetainedRecovery();
+    if(client.pauseLocal)actions(main,actionButton("Stop this tab",async()=>{await client.pauseLocal!();},"danger",false));
+    if(!client.configuration().paired||localApproval!=="approved"||!current){
+      text(main,"Gateway status is unavailable. Local evidence can be inspected independently; remote changes are disabled.","small muted");return;
+    }
     if(current?.pendingError){text(main,"Transition receipts could not be inspected ("+current.pendingError+"). No pending operation is assumed absent.","small");}
     const pending=current?.pending??[];
     if(pending.length){
@@ -747,7 +860,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     }
     const workspaces=s.workspaces;
     if(!workspaces.length){
-      text(main,"No Workspaces exist. Extension-owned historical journals can still be inspected from the Firefox extension options Recovery section.","small muted");
+      text(main,"No current Workspaces exist. Retained local evidence remains available above.","small muted");
       return;
     }
     for(const w of workspaces){
@@ -936,6 +1049,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     main.replaceChildren();
     for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
     subtitle.textContent=statusMessage();
+    if(selected==="Recovery"){renderRecovery();return;}
     if(!client.configuration().paired||localApproval!=="approved"){
       selected="Settings";
       for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
@@ -952,7 +1066,6 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       case "Workspaces":renderWorkspaces(s);break;
       case "Agents":renderConnectors(s);break;
       case "Activity":renderActivity(s);break;
-      case "Recovery":renderRecovery();break;
       case "Settings":renderSettings(s);break;
     }
   }
@@ -970,6 +1083,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     for(const [name,b] of tabButtons)b.setAttribute("aria-selected",String(name===selected));
     // Neutral first paint. Never flash an erroneous "unavailable" card
     // before the very first authoritative fetch has had a chance to finish.
+    if(selected==="Recovery"){render();return;}
     if(!current)main.replaceChildren(node("p","Loading your Workspace…","muted"));
     else render();
     await refresh();

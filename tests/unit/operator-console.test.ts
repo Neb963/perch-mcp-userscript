@@ -520,3 +520,60 @@ test("recovered paused Workspace resumes and connects only the intended Binding"
     assert.equal(f.calls.filter(c=>c.path.endsWith("/rebind")).length,0);
   }finally{f.close();}
 });
+
+test("offline retained recovery lists, inspects and exports only the chosen exact scope without Gateway traffic",async()=>{
+  const scope={id:"scope-a",installationId:"install",workspaceId:"w1",assignmentGeneration:2,
+    bindingGeneration:3,epoch:4,nativeIdentityDigest:"identity",journalCount:1,stageCount:0,checkpointCount:1};
+  const inspected:string[]=[],exported:string[]=[],downloads:string[]=[];
+  const f=setup({
+    request:async()=>{throw new Error("Gateway offline");},
+    localRecoveryScopes:async()=>[scope],
+    inspectLocalRecovery:async id=>{inspected.push(id);return {scope,revision:"rev",records:[{
+      id:"journal-a",kind:"JOURNAL",state:"UNKNOWN",baseRevision:"rev",paths:[],acknowledgement:null}]};},
+    exportLocalRecovery:async id=>{exported.push(id);return "{}";},
+    listCheckpoints:async()=>[{id:"cp",revision:"rev",createdAt:1,pinned:false}],
+    download:name=>{downloads.push(name);}
+  });
+  try{
+    await f.manager.open("Settings");
+    f.click("Recovery");
+    assert.match(f.root.textContent??"",/Gateway status is unavailable/);
+    f.click("List retained local scopes");
+    await until(()=>!!f.root.querySelector('[aria-label="Retained Binding and Epoch"]'));
+    f.click("Inspect retained scope");
+    await until(()=>f.root.textContent?.includes("Checkpoints")??false);
+    assert.deepEqual(inspected,["scope-a"]);
+    assert.match(f.root.textContent??"",/journal-a/);
+    f.click("Export selected local evidence");
+    f.click("Confirm change");
+    await until(()=>downloads.length===1);
+    assert.deepEqual(exported,["scope-a"]);
+    assert.deepEqual(downloads,["perch-local-recovery.json"]);
+    assert.equal(f.calls.length,0);
+  }finally{f.close();}
+});
+test("retained recovery cannot acknowledge a Hold after selection changes",async()=>{
+  const first={id:"a",installationId:"install",workspaceId:"w1",assignmentGeneration:2,
+    bindingGeneration:3,epoch:4,nativeIdentityDigest:"identity",journalCount:1,stageCount:0,checkpointCount:0};
+  let acknowledged=0;
+  const f=setup({localRecoveryScopes:async()=>[first,{...first,id:"b",epoch:5}],
+    inspectLocalRecovery:async()=>({scope:first,revision:"rev",records:[{
+      id:"journal-a",kind:"JOURNAL",state:"UNKNOWN",baseRevision:"rev",paths:[],acknowledgement:"exact-token"}]}),
+    resolveRetainedLocalHold:async()=>{acknowledged++;}
+  });
+  try{
+    await f.manager.open("Recovery");
+    f.click("List retained local scopes");
+    await until(()=>!!f.root.querySelector('[aria-label="Retained Binding and Epoch"]'));
+    f.click("Inspect retained scope");
+    await until(()=>f.root.textContent?.includes("Review local Hold")??false);
+    f.click("Review local Hold");
+    const confirm=[...f.root.querySelectorAll("button")].find(b=>b.textContent==="Confirm change")!;
+    assert.ok(confirm);
+    const picker=f.root.querySelector<HTMLSelectElement>('[aria-label="Retained Binding and Epoch"]')!;
+    picker.value="b";picker.dispatchEvent(new f.dom.window.Event("change"));
+    confirm.click();
+    await until(()=>f.root.textContent?.includes("Cancelled.")??false);
+    assert.equal(acknowledged,0);
+  }finally{f.close();}
+});

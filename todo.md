@@ -1,10 +1,11 @@
 # Current work
 
-Phase: C11 and independently eligible C13 — extension startup and public contract
+Phase: C12 and independently eligible C13 — operator console and public contract
 Branch: consolidation
 
 ## Active checklist
-- [x] C11 candidate: extension-only startup; mandatory isolated platform, page wrapper, local pairing, storage lease, static worker and capture port; removed standalone GM bootstrap/storage fallback; ported synthetic bundle startup/reconnect/notification tests and exact native probe. Initial CI 46311582365 timed out after 240s; no complete test evidence. Correct closed-console status observation and ensure VM timer teardown on assertion failure; rerun exact-head gate.
+- [ ] C12: retained local recovery, exact scope inspection, evidence/checkpoint export, pin and guarded Hold acknowledgement ported to task-first console; verify offline and selection-change tests on exact-head CI.
+- [ ] C12: port remaining backup/restore, private-file, allowlist, activity and diagnostic functions; review actual live authority and stale view fences; retire detailed manager only after all current consumers and tests are migrated.
 - [x] C13 checkpoint: eliminate mutable diagnostic discovery subsets from v2 gateway, Registry edit route and operator UI; retain diagnostic observation of actual unexpected wire counts; reject stale profile writes and compare modern/legacy wire to 19-tool fixture.
 - [x] C13 fixed catalog checkpoint [CI 46311250930](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46311250930) at 17c98a6a429160a3e53038ee17d67426409df7f9 passed all offline steps.
 - [ ] C13 remains open until retired public dispatch and resource tools are fenced, then independently verify strict Target and denial cases.
@@ -26,6 +27,8 @@ C06–C08: transition CI [46310167967](https://github.com/Neb963/perch-mcp-users
 
 C09: removed 141 superseded documentation files, checked current links, kept temporary extraction for final review; exact-head [CI 46310503150](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46310503150) at e9e47b49b74d310ff93be0a7d28e46d7252625e6 passed all offline workflow steps. No full qualification claim.
 
+C11: extension-only startup and isolated platform, page wrapper, local pairing, storage lease, static worker and capture port; removed standalone GM bootstrap/storage fallback; synthetic startup/reconnect/notification and native probe tests. [CI 46312200014](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46312200014) at 5a32c6181c61da09c7ce14a645ea13012280a47e / tree 02d2e8b13841f2c28e4c6ff9ebd192e64c953a66 passed all offline steps after fixture timer teardown and closed-console status correction.
+
 C10: 35 runtime source files relocated to apps/extension/src; old editor manager renamed to avoid options manager collision; [CI 46310835014](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46310835014) passed all offline steps at 234a6d51a3428260c9a34bf402500d071ad12c02. No public schema changes.
 
 ## Baseline protected identities
@@ -42,4 +45,4 @@ C10: 35 runtime source files relocated to apps/extension/src; old editor manager
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: verify C11 candidate exact-head CI and fix any test fixture/authority regression; then C12 one task-first console and continue independently eligible C13 retired dispatch fencing.
+Next action: verify retained recovery candidate CI, continue C12 local Settings/Recovery feature and authority convergence; independently fence C13 retired public dispatch.
