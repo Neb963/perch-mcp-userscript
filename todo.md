@@ -1052,3 +1052,5 @@ Final CI provenance correction: offline PR checkout explicitly selects pull_requ
 - [ ] Verify recovered pairing → trusted Firefox approval → durable rebind receipt → real XPI scope admission → OAuth initialize/tools/list → idempotent scratch write → Stop/reconnect with a single real cross-component fixture. Also prevent unassigned Workspace lease attempts and fence superseded manual connects.
 
 - CI 46271484742 rejected the initial diagnostic/compatibility change (43 failures). Isolate observability from request bodies, restore previously verified OAuth resource metadata, and keep diagnostic failures best-effort; exact-head CI required before any delivery.
+
+- Exact head 0dc1c561 passed CI 46272115062: 882 passed, 0 failed, 1 skipped; build, capacity checks, integrity and Worker dry-run passed. Corrected release manifest to include 2025-03-26 and added exact packaged-Worker/manifest protocol parity assertion. No runtime change in this packaging checkpoint. External owner acceptance remains open.
