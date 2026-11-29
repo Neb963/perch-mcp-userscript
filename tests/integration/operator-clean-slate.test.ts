@@ -77,3 +77,52 @@ test("an assigned or bound v2 Workspace cannot be deleted, and an assigned Conne
     assert.equal(((await h.get(admin+"/connectors")).items as unknown[]).length,1);
   }finally{await h.close();}
 });
+
+test("explicit uncertain legacy retirement revokes old access, retains evidence and leaves v2 independent",
+  {timeout:60000},async()=>{
+  const h=await createCapacityHarness(1,enabled);
+  try{
+    const old=h.fixtures[0]!;
+    const operation=await h.admit(old,"write",
+      {path:"main.pjs",content:"synthetic interrupted edit"},true,["WRITE_SOURCE"]);
+    const operationId=String(operation.operationId);
+    await h.browser(old,"poll",{waitMs:0});
+    await h.browser(old,"reply",{operationId,phase:"RUNNING"});
+    const preview=await h.get(admin+"/legacy");
+    assert.equal(preview.legacyWorkspaces,1);
+    assert.equal(preview.blockedWorkspaces,1);
+    assert.equal(preview.canDelete,false);
+    assert.equal(preview.canRetireWithAcknowledgement,true);
+    await assert.rejects(h.request(admin+"/legacy/reset",{
+      expectedRevision:preview.expectedRevision,
+      confirm:"DELETE_LEGACY_CONFIGURATION"}),/TRANSITION_BLOCKED/);
+    await assert.rejects(h.request(admin+"/legacy/reset",{
+      expectedRevision:preview.expectedRevision,
+      confirm:"DELETE_LEGACY_WITH_UNCERTAIN_EFFECTS"}),/APPROVAL_REQUIRED/);
+    await assert.rejects(h.request(admin+"/legacy/reset",{
+      expectedRevision:preview.expectedRevision,
+      confirm:"DELETE_LEGACY_WITH_UNCERTAIN_EFFECTS",
+      acknowledgeUncertainEffects:"yes"}),/INVALID_INPUT/);
+    const intent=crypto.randomUUID();
+    const body={expectedRevision:preview.expectedRevision,
+      confirm:"DELETE_LEGACY_WITH_UNCERTAIN_EFFECTS",
+      acknowledgeUncertainEffects:true};
+    const removed=await h.request(admin+"/legacy/reset",body,undefined,"POST",intent);
+    assert.equal(removed.deletedWorkspaces,1);
+    assert.equal(removed.deletedConnectors,1);
+    assert.equal(removed.retiredUncertainWorkspaces,1);
+    assert.equal(removed.historicalOperationEvidenceRetained,true);
+    assert.deepEqual(await h.request(admin+"/legacy/reset",body,undefined,"POST",intent),removed,
+      "A lost response must return the same original idempotency receipt");
+    assert.equal((await h.get(admin+"/legacy")).legacyWorkspaces,0);
+    assert.equal((await h.get(admin+"/legacy")).legacyConnectors,0);
+    await assert.rejects(h.browser(old,"poll",{waitMs:0}),/NOT_FOUND|REVOKED|AUTH_REQUIRED/);
+    const workspace=await h.request(admin+"/workspaces",{contractVersion:2,label:"Fresh v2"});
+    const connector=await h.request(admin+"/connectors",{
+      expectedRevision:(await h.get(admin+"/state")).revision,label:"ChatGPT"});
+    assert.equal(workspace.contractVersion,2);
+    assert.equal(connector.contractVersion,2);
+    assert.equal((await h.get(admin+"/state")).assignmentContractVersion,2);
+    assert.equal(((await h.get(admin+"/workspaces")).items as unknown[]).length,1);
+  }finally{await h.close();}
+});
