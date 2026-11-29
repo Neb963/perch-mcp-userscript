@@ -456,9 +456,9 @@ docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.4-l100-108	§2.4-l100-108	ME
 docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.4-l110	§2.4-l110	MERGE	SCOPE-004	Linearized fence, settlement and no rollback
 docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.5-l114-preservation	§2.5-l114-preservation	MERGE	SCOPE-005	Versioned readers, current state, no resurrection
 docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.5-l114-legacy-active	§2.5-l114-legacy-active	RETIRE	SYS-005	Single normal contract and incompatible legacy scope retirement
-docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.2-l86-cache	§2.2 l.86	UNRESOLVED	SCOPE-007	No cross-request authority cache versus observed local-only 1000ms proof; C05 must distinguish or require fresh proof; no relaxation assumed
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.2-l86-cache	§2.2 l.86	MERGE	SCOPE-007	Fresh proof per independent request; no 1s cross-request positive cache; preserve separate offline historical recovery
 docs/CONNECTORS.md#l60-audit	CONNECTORS.md l.60	MERGE	AUTH-008	Bounded best-effort redacted OAuth evidence; exact limits to OBS in C04
-docs/CONNECTORS.md#l68-74-callback	CONNECTORS.md l.68-74	UNRESOLVED	AUTH-008	Historical sealed callback recovery vs later suppression at exchange/issuance; verify effective accepted requirement and current route; no automatic replay or second grant
+docs/CONNECTORS.md#l68-74-callback	CONNECTORS.md l.68-74	RETIRE	AUTH-008	Superseded only manual replay link by security fixes 1be83d6 and b1b1401; preserve one issuance, internal readback and fresh explicit recovery
 docs/CONNECTORS.md#l84-revoke	CONNECTORS.md l.84	MERGE	AUTH-007	One confirmed revoke; authoritative readback after lost reply, no blind replay
 docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F04.08	Audit rev.3 §3 / F04	MERGE	AUTH-003	Fresh native identity and exact current lease after async work
 docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F18.04	Audit rev.3 §10.4 / F18	MERGE	AUTH-002	Expired approvals disabled without transport
@@ -466,3 +466,15 @@ docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F03.01	Audit rev.3 §3 
 docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F03.03	Audit rev.3 §3 / F03	MERGE	SCOPE-007	Exact Assignment/Binding/Epoch and identity, no false active scope
 docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F23.01	Audit rev.3 §10.4 / F23	MERGE	SCOPE-007	Historical selection remains accessible locally during gateway outage
 apps/gateway/src/registry.ts#l665-672	Observed implementation, not independent product authority	EVIDENCE_ONLY	AUTH-007	Default configured active Grant budget 1000; QUOTA_EXCEEDED 429. Confirm accepted bound in C05
+docs/DESIGN.md#oauth-65-code	DESIGN.md l.65	MERGE	AUTH-008	Retain finite 60s code requirement; SDK qualification pending
+apps/gateway/src/registry-index.ts#approvalFull	Observed implementation	EVIDENCE_ONLY	AUTH-008	Existing 100 unexpired approval records; adopted as bounded default under operator authority
+apps/gateway/src/registry.ts#approval-handle-window	Observed implementation; DESIGN.md l.65	MERGE	AUTH-008	256-bit opaque handle, 300s expiry, digest at rest
+git:1be83d63820d18b06d54c7d24ebe06054fe8ba6e#callback-replay	Security correction	MERGE	AUTH-008	Exchange-started callback replay could revoke issued tokens; deny
+git:b1b1401c4ed4d3750f4ddbb61f3e2666b70579b6#callback-delivery	Security correction	MERGE	AUTH-008	Suppress duplicate delivery even before observed exchange; fix form CSP for exact validated callback origin
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F18.01	Audit rev.3 §10.4	MERGE	AUTH-002	Urgent approvals not hidden by filter
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F26.05	Audit rev.3 §11.4	MERGE	AUTH-002	Pairing identity separates cached observations
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#UI-OFFLINE-01.08	Audit rev.3 §11.4	MERGE	AUTH-002	Unverified cached approval cannot act
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#UI-OFFLINE-01.16	Audit rev.3 §11.4	MERGE	AUTH-002	Remote cache excludes credentials approval secrets and source
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A30-socket-ticket-replay	§12 A30	MERGE	SCOPE-006	Reject consumed or stale notification ticket
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A30-missed-wake	§12 A30	MERGE	SCOPE-006	Bounded authoritative HTTP fallback discovers same operation
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A30-simulated-hibernation	§12 A30	MERGE	SCOPE-006	Durable authority after in-memory signal loss; deny stale Epoch
