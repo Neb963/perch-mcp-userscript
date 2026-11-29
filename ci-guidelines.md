@@ -1,0 +1,15 @@
+# CI guidelines
+
+SPEC.md defines acceptance obligations. Tests and CI prove bounded observations, not independent product authority.
+
+## Reproducible offline checks
+
+Use Node.js 22 and npm ci --no-fund. Run npm run typecheck, npm test, npm run build and npm run verify:artifacts (npm run check combines them). The offline workflow also runs synthetic gateway capacity measurements and Wrangler dry-run with CLOUDFLARE_CF_FETCH_ENABLED=false and WRANGLER_SEND_METRICS=false. Never dispatch verify-deployed-gateway or contact a production/preview endpoint. No deployment, credentials or actual generator effects.
+
+Use focused tests for bounded changes and full checks for broad changes or final candidates. Verify the actual checkout SHA/tree, not a synthetic merge commit. Include changes to SPEC, build/configuration, knowledge and test fixtures in verification; current historical workflow omits docs-only changes until C08. Avoid rerunning unchanged failures without diagnosis.
+
+## Evidence
+
+Unit and integration evidence uses independent expectations and deterministic synthetic fixtures. Browser-specific evidence uses the shipped XPI in isolated Firefox with local fixtures where available. Owner acceptance uses real Firefox/ChatGPT/Perchance/deployment only after explicit authorization. Keep tiers separate. A passing structural inventory, mocked API or synthetic browser cannot establish live conformance.
+
+Record exact source SHA/tree, command, runner, case identifiers and actual pass/fail/skip results; mandatory missing/skipped cases fail their tier. Record fixture, SPEC and artifact digests, and verify artifact allowlist and downloaded bytes. Report actual capacity coefficients and target misses. Store detailed current evidence in CI artifacts and PR, not historical repository reports.

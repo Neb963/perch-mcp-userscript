@@ -1699,3 +1699,11 @@ docs/v0.3/OPERATOR-QUICKSTART.md#L99-L113	baseline source	MERGE	MCP-001	Wire dia
 docs/GATEWAY_IMPLEMENTATION.md#L75-L79	baseline source	MERGE	AUTH-007	Validated configurable Registry and DCR budgets, no capacity promise.
 docs/SETUP.md#L18-L38	baseline source	MERGE	UI-001	Dashboard setup, exact copy, operator readiness and recovery; obsolete library/Agent flows superseded.
 README.md#L1-L45	baseline source	RETIRE	REL-001	Replace competing authority links and legacy artifact/status narrative with current SPEC and operator guide.
+docs/optimization/PERCH-MCP-CODING-AGENT-PROMPT.md#phases	superseded implementation instructions	RETIRE	PERF-003	Retain measurement gates, no live actions and durability under PERF/REL; old execution plan and userscript deliverables superseded.
+docs/v0.3/PERCH-MCP-V0.3-AUTONOMOUS-COMPLETION-PROMPT.md#workstreams	superseded implementation instructions	RETIRE	REL-002	Retain offline qualification and owner boundary; historical finishing-state index and workstreams replaced by project plan and todo.
+docs/v0.3/PERCH-MCP-V0.3-CODING-AGENT-PROMPT.md#phases	superseded implementation instructions	RETIRE	REL-002	Already explicitly superseded; preserve unaffected security and release gates through SPEC.
+docs/GENERATED_TOOL_REFERENCE.md#generated-legacy-catalog	legacy generated derivative	RETIRE	MCP-001	Generated legacy 52-tool reference does not authorize removed tools; generate exact current 19-tool reference.
+docs/TOOL_SCHEMAS.json#generated-legacy-catalog	legacy generated derivative	RETIRE	MCP-001	Generated legacy structured catalog not authoritative; preserve independent corrected 19-tool SDK fixture.
+docs/verification/v0.3-remediation/fetch-url-schema/README.md#forensic-correction	verified correction	MERGE	MCP-001	Preserve independently observed pre-fix descriptors and precisely transform POST singleton tuple to homogeneous items, minItems/maxItems 1; verify exact current SDK output.
+packages/contracts/src/development-v2.ts#structural-budget	current executable bounds	MERGE	MCP-001	16-depth, 16384-node preflight; exact schemas remain executable authority.
+apps/gateway/src/registry.ts#workspace-budget	current executable bounds	MERGE	AUTH-007	V2 default 50 distinct from historical v1 1000; configurable budgets and independently tested negotiated limits.

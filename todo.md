@@ -1,12 +1,13 @@
 # Current work
 
-Phase: C05 — canonical authority audit and cutover
+Phase: C06–C08 — coordinated documentation, packaging and conformance cutover
 Branch: consolidation
 
 ## Active checklist
-- [ ] Read SPEC as a whole, verify numerical bounds, exact executable contract and current conflict/supersession decisions.
-- [ ] Verify source-document completeness, all 1,337 actual register IDs and inverse authority; ensure no unresolved product scope change silently disappears.
-- [ ] Produce stable AGENTS, concise README and CI guidance; mark canonical authority explicitly in draft PR before C06–C09.
+- [ ] Inventory build/test/knowledge consumers and prepare current operator guide and agent knowledge; remove obsolete instructions at source.
+- [ ] Replace release packaging with XPI/Worker/current knowledge, exact manifest/checksums and independent artifact verification.
+- [ ] Replace historical row audit with clause/case evidence and current independent SDK fixture; update CI triggers and retain negative tests.
+- [ ] Complete coordinated cutover and exact-head offline checks (C09); retain extraction map until final review.
 
 ## Completed phases
 C00: baseline main b3b7877cd7f961fcfc44245f8602961e045acc47 / tree 8f6a849998ef3a8454bd1a10b72abac15c8e20a1; [CI 46292688782](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46292688782) 895 passed, 0 failed, 1 historical F16 expiry skip. Baseline inventory and descriptor digests in .consolidation/baseline.json; not exact-head qualification.
@@ -16,7 +17,9 @@ C02: MCP/OP/FS drafted; all 267 S03–S05 source rows and inverse clauses valida
 
 C03: COMPUTE/PREVIEW/CAP/FETCH/SAVE drafted; 90 S06–S07 rows accounted for, historical native/source/image contracts reconciled. Corrected v2 deadline/aggregate fetch limits, module pin and committed image hydration boundaries. Capture formats and src retrieval remain implementation gates.
 
-C04: STORE/UI/PERF/OBS/REL drafted, all 1,337 current/historical register requirement IDs accounted for (450+287+211+389), older storage/migration/UI/setup/owner/optimization obligations extracted. Exact physical 64 MiB/4096-key, migration step/receipt and pre-index failure bounds, optional transport and quotas preserved; 73 clauses remain draft pending C05.
+C04: STORE/UI/PERF/OBS/REL drafted, all 1,337 current/historical register requirement IDs accounted for (450+287+211+389), older storage/migration/UI/setup/owner/optimization obligations extracted. Exact physical 64 MiB/4096-key, migration step/receipt and pre-index failure bounds, optional transport and quotas preserved; 73 clauses extracted.
+
+C05: SPEC.md adopted as sole normative prose. All 1,337 original register IDs and 1,708 mapped locators accounted for; exact structured schema review retains runtime refinements and corrected POST singleton array. Resolved v2 50 versus legacy 1000 Workspace defaults; real Firefox qualification and 60s code lifetime remain gates, not passing claims. AGENTS, README and CI guidance aligned. Baseline sources retained temporarily for coordinated consumer cutover; no runtime change.
 
 ## Baseline protected identities
 - Firefox manifest source `apps/extension/src/manifest.ts`: Gecko ID `perch-mcp@neb963.local`, minimum Firefox 153.0, MV2, event background, static compute-worker.js. Gateway origin `https://perch-mcp-userscript.peterconemannn.workers.dev`; preserve issuer/audience/redirect identity, not just version.
@@ -29,7 +32,7 @@ C04: STORE/UI/PERF/OBS/REL drafted, all 1,337 current/historical register requir
 - Local checkout/execution unavailable per C00; connector Git objects and exact-head offline CI. Docs-only changes do not trigger current PR CI.
 - C14/C22: replace cross-request storage proof cache with fresh authorization; preserve original-scope offline recovery, revise cache-specific tests and measure cost. Qualify 60s authorization-code lifetime against pinned SDK during C22; do not silently adopt a weaker bound.
 - Real Firefox/ChatGPT/Perchance and deployment checks owner-only. No production or preview calls, merge, deploy, live mutations or credential changes.
-- C04: extract quota/completion reserve, full UI/cache and transport/cost obligations (including A28 and remaining F/UI rows); no relaxation of those requirements. C03/C05: retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
+- Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: C05 whole-SPEC audit, numeric/schema and conflict checks; retain baseline documents until authority review complete. 73 draft clauses, 1700 temporary locators. No runtime changes. [Draft PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46).
+Next action: C06–C08 inventory consumers, prepare coordinated cutover without breaking build/test. SPEC now canonical; no runtime changes yet. [Draft PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46).
