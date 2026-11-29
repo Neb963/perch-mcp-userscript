@@ -6,7 +6,8 @@ Branch: consolidation
 ## Active checklist
 - [x] C12 prior ported local recovery, Settings, Activity, guarded mutations, OAuth approvals, policy and compact tables passed exact-head [CI 46316111786](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46316111786) at a248c35a1ac747030db84244bb3c1c84c6ba1ff0 / tree 9d42a2841ae70aa1c8a4aa22139ba59535722114: 883 passed, 0 failed, 1 historical skip; all workflow steps passed. Conformance unresolved 124, offlineComplete=false.
 - [ ] C12 migrate Grant revocation integration to task-first console (active permanent Grant, explicit confirmation, lost POST response, terminal readback); verify exact-head CI. Terminal revoked Grant now explicitly states no further authorization, with no permanent-active qualifier.
-- [ ] C12 migrate actual local Worker and bundled 30-row manager integration, browser fixture and retained unit cases; remove duplicate legacy manager only after consumer inventory and preserving current obligations.
+- [ ] C12 migrated actual local Worker journey and bundled 30-row rebind integration to v2 task-first console, including exact native proof, explicit assignment, stable endpoint and one clean rebind. Preserved explicit synthetic legacy Resource CAS independently of UI; verify exact-head CI.
+- [ ] C12 migrate browser fixture and retained unit cases; remove duplicate legacy manager only after consumer inventory and preserving current obligations.
 - [ ] C13 historical public dispatch removal and exact 19-wire/SDK authorization regressions passed CI 46316111786; finish remaining contract consumer inventory, preserve legacy durable recovery fixtures for C14.
 - [ ] C14 storage and retirement; subsequent phases per project IMPLEMENTATION.md.
 
@@ -44,4 +45,4 @@ C10: 35 runtime source files relocated to apps/extension/src; old editor manager
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: verify migrated Grant UI regression on exact-head CI; migrate real local Worker and bundled manager fixtures, then retained unit cases. Keep actual local Worker legacy Resource CAS regression separate from normal operator UI until C14/C15 disposition.
+Next action: verify migrated Grant UI and real local Worker/bundled console regressions on exact-head CI; migrate browser fixture and retained unit cases. Keep actual local Worker legacy Resource CAS regression separate from normal operator UI until C14/C15 disposition.
