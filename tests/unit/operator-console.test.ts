@@ -624,3 +624,36 @@ test("recovery revocation consent can be declined before the isolated secret pro
     assert.equal(prompted,0);assert.equal(attempted,0);
   }finally{f.close();}
 });
+
+test("offline local disconnect requires consent and leaves retained evidence available",async()=>{
+  let paired=true,disconnected=0;
+  const f=setup({configuration:()=>({origin:"https://gateway.test",paired,browserInstallationId:"install"}),
+    request:async()=>{throw new Error("Gateway offline");},
+    disconnect:async()=>{disconnected++;paired=false;}});
+  try{
+    await f.manager.open("Settings");f.click("Disconnect this installation locally");
+    f.click("Cancel");await until(()=>f.root.textContent?.includes("Cancelled.")??false);
+    assert.equal(disconnected,0);
+    f.click("Disconnect this installation locally");f.click("Confirm change");
+    await until(()=>!paired&&!!f.root.textContent?.includes("Pair new gateway"));
+    assert.equal(disconnected,1);assert.equal(f.calls.length,0);
+  }finally{f.close();}
+});
+test("Activity tab exports only allowlisted receipt metadata and can list local attachments",async()=>{
+  const downloads:Array<{name:string;data:string|Uint8Array}>=[];
+  const f=setup({localArtifacts:async()=>[{id:"a",name:"private.txt",workspaceId:"w1",bytes:4,createdAt:1}],
+    download:(name,data)=>{downloads.push({name,data});}});
+  const original=f.client.request;
+  f.client.request=async(method,path,body,options)=>path.endsWith("/activity")?{
+    revision:1,items:[{operationId:"op",workspaceId:"w1",tool:"read",phase:"SUCCEEDED",timestamp:1,durationMs:3,
+      args:{secret:"must-not-export"}}],cursor:null}:original(method,path,body,options);
+  try{
+    await f.manager.open("Activity");
+    assert.match(f.root.textContent??"",/Operation op/);
+    f.click("Export displayed operation activity");
+    await until(()=>downloads.length===1&&[...f.root.querySelectorAll("button")].some(b=>b.textContent==="List local attachments"&&!b.disabled));
+    assert.equal(downloads[0]?.name,"perch-mcp-activity.json");
+    assert.doesNotMatch(String(downloads[0]?.data),/must-not-export/);
+    f.click("List local attachments");await until(()=>f.root.textContent?.includes("private.txt")??false);
+  }finally{f.close();}
+});

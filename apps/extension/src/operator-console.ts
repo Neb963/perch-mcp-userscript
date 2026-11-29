@@ -29,6 +29,9 @@ interface Snapshot {
   legacy:Row;
   approvals:Row[];
   activity:Row[];
+  activityRevision?:number;
+  activityCursor?:string;
+  activityError?:string;
   identity?:ManagerIdentity;
   pending:WorkspaceTransitionReceipt[];
   pendingError?:string;
@@ -111,7 +114,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   let status:ManagerStatus={connection:client.configuration().paired?"offline":"unpaired"};
   const recoveryDetails=new Map<string,{remote:Row;local?:Row;localError?:string}>();
   let pendingConfirm:{cancel:()=>void}|undefined;
-  const tabs:Tab[]=["Home","Workspaces","Agents","Recovery","Settings"];
+  const tabs:Tab[]=["Home","Workspaces","Agents","Activity","Recovery","Settings"];
   const tabButtons=new Map<Tab,HTMLButtonElement>();
   function feedback(message:string,failed=false):void {
     notice.textContent=message;notice.className="notice"+(failed?" error":" success");
@@ -259,14 +262,17 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       ]);
       if(serial!==requestSerial||destroyed||!opened||
         client.configuration().origin!==scope.origin)return;
-      const [approvals,activity]=await Promise.all([
+      let activityError:string|undefined;
+      const [approvals,activityPage]=await Promise.all([
         (selected==="Agents"||selected==="Home")&&operatorGate(state,true)==="READY"?
           setting(()=>loadList(ADMIN+"/approvals",signal),[]):Promise.resolve([]),
         (selected==="Activity"||selected==="Recovery")?
-          setting(async()=>arr(asRow(await client.request("GET",ADMIN+"/activity",undefined,{signal})).items),[]):Promise.resolve([]),
+          client.request("GET",ADMIN+"/activity",undefined,{signal}).then(asRow).catch(e=>{activityError=codeOf(e)||"ACTIVITY_UNAVAILABLE";return {} as Row;}):Promise.resolve({} as Row),
       ]);
       if(serial!==requestSerial||destroyed||!opened)return;
-      current={state,workspaces,connectors,legacy,identity,pending,pendingError,approvals,activity};
+      current={state,workspaces,connectors,legacy,identity,pending,pendingError,approvals,activity:arr(activityPage.items),
+        activityRevision:Number.isSafeInteger(activityPage.revision)?Number(activityPage.revision):undefined,
+        activityCursor:str(activityPage.cursor)||undefined,activityError};
       render();lastRefreshSucceeded=true;
       feedback(localApproval!=="approved"?"Approve this gateway in Firefox Setup to continue.":pendingError?"Transition receipt inspection failed ("+pendingError+"). Linking remains blocked.":legacyRetirementError??"Up to date.",!!(pendingError||legacyRetirementError));
     }catch(e){
@@ -394,17 +400,19 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   /** Secret never enters DOM/diagnostics. Gateway recovery is deliberately
    * distinct from the old-operation Recovery panel.
    */
+  function exactGatewayOrigin(origin:string):string{
+    try{
+      const url=new URL(origin.trim());
+      if(url.protocol!=="https:"||url.username||url.password||url.pathname!=="/"||url.search||url.hash)throw new Error();
+      return url.origin;
+    }catch{throw new OperatorInputError("Enter an HTTPS gateway origin without credentials, path, query or fragment.");}
+  }
   async function recoverGateway(origin:string):Promise<void|boolean>{
     if(!client.promptSecret||!client.recover)
       throw new Error("Credential recovery is unavailable in this extension.");
     if(!origin.trim())
       throw new OperatorInputError("Enter the HTTPS gateway origin before recovery.");
-    let canonical:string;
-    try{
-      const url=new URL(origin);
-      if(url.protocol!=="https:"||url.username||url.password||url.pathname!=="/"||url.search||url.hash)throw new Error();
-      canonical=url.origin;
-    }catch{throw new OperatorInputError("Enter an HTTPS gateway origin without credentials, path, query or fragment.");}
+    const canonical=exactGatewayOrigin(origin);
     const serial=requestSerial;
     const active=()=>opened&&!destroyed&&selected==="Settings"&&requestSerial===serial;
     if(!await confirmOperator("Recover credentials for "+canonical+"? This revokes previous Grants and leases and pauses Workspaces."))return false;
@@ -726,15 +734,63 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       box.append(details);
     }
   }
+  function renderLocalArtifacts(parent:HTMLElement,active:()=>boolean):void{
+    if(!client.localArtifacts)return;
+    const panel=section(parent,"Local file attachments");
+    text(panel,"Private files remain local; downloading does not publish a URL.","small muted");
+    const rows=node("div");panel.append(rows);
+    actions(panel,actionButton("List local attachments",async()=>{
+      const entries=await client.localArtifacts!();
+      if(!active()||!main.contains(panel))return false;
+      rows.replaceChildren();
+      if(!entries.length)text(rows,"No retained attachments.","small muted");
+      for(const e of entries){
+        const box=item(rows,e.name,e.workspaceId+" · "+e.bytes+" bytes");
+        if(client.downloadArtifact)actions(box,actionButton("Download file",async()=>{
+          if(!active()||!rows.contains(box)||!await confirmOperator("Download private attachment "+e.name+" for Workspace "+e.workspaceId+"?"))return false;
+          if(!active()||!rows.contains(box))return false;
+          await client.downloadArtifact!(e.id);
+        },"",false));
+      }
+    },"",false));
+  }
   function renderActivity(s:Snapshot):void{
     headline("Activity","Recent agent operations. Open Recovery for uncertain effects.");
-    const entries=s.activity.slice(0,60);
-    if(!entries.length){main.append(node("p","No recorded operations yet.","empty"));return;}
-    for(const e of entries){
-      const b=item(main,str(e.tool)||"Operation",str(e.phase)+" · "+str(e.workspaceId));
-      if(e.errorCode)text(b,"Error: "+str(e.errorCode),"meta");
-      if(e.timestamp&&count(e.timestamp))text(b,new Date(count(e.timestamp)).toLocaleString(),"small muted");
-    }
+    const panel=section(main,"Operation history"),rows=node("div");
+    panel.append(rows);
+    const active=()=>opened&&!destroyed&&selected==="Activity"&&main.contains(panel)&&current===s;
+    const entries=[...s.activity];let cursor=s.activityCursor;
+    const addRows=(page:Row[])=>{
+      for(const e of page){
+        const b=item(rows,str(e.tool)||"Operation",str(e.phase)+" · "+str(e.workspaceId));
+        if(e.operationId)text(b,"Operation "+str(e.operationId),"meta");
+        if(e.errorCode)text(b,"Error: "+str(e.errorCode),"meta");
+        if(e.timestamp&&count(e.timestamp))text(b,new Date(count(e.timestamp)).toLocaleString(),"small muted");
+      }
+    };
+    if(s.activityError)text(rows,"Operation history unavailable ("+s.activityError+").","small muted");
+    else if(!entries.length)text(rows,"No recorded operations yet.","small muted");
+    addRows(entries);
+    const next=actionButton("Load next page",async()=>{
+      if(!cursor||!active())return false;
+      const page=asRow(await client.request("GET",ADMIN+"/activity?cursor="+encodeURIComponent(cursor)));
+      if(!active())return false;
+      if(s.activityRevision===undefined||page.revision!==s.activityRevision)
+        throw new OperatorInputError("Activity changed during pagination. Refresh before continuing.");
+      const batch=arr(page.items);
+      entries.push(...batch);addRows(batch);
+      cursor=str(page.cursor)||undefined;
+      if(!cursor)next.remove();
+    },"",false);
+    if(cursor)actions(panel,next);
+    actions(panel,actionButton("Export displayed operation activity",async()=>{
+      if(!active())return false;
+      client.download("perch-mcp-activity.json",JSON.stringify({schemaVersion:1,items:entries.map(e=>({
+        operationId:str(e.operationId),workspaceId:str(e.workspaceId),tool:str(e.tool),phase:str(e.phase),
+        errorCode:str(e.errorCode),timestamp:count(e.timestamp),durationMs:count(e.durationMs),
+      }))},null,2),"application/json");
+    },"",false));
+    renderLocalArtifacts(main,active);
   }
   /** Retained local records remain accessible without a Gateway snapshot.
    * The selected scope and exact inspection token are the only inputs to
@@ -827,6 +883,23 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
                 const data=await client.exportCheckpoint!(id,entry.id);
                 if(!valid())return false;
                 client.download("perch-checkpoint.json",data,"application/json");
+              },"",false));
+              if(client.previewSourceRestore&&client.exportCheckpoint&&client.restoreSourceBackup)actions(checkpoint,actionButton("Inspect checkpoint restore",async()=>{
+                const live=current,w=live?.workspaces.find(w=>w.id===selectedScope.workspaceId&&isV2(w));
+                const eligible=()=>valid()&&current===live&&!!w&&status.connection==="connected"&&status.workspace===w.id&&
+                  localApproval==="approved"&&live?.state.paused!==true&&w.paused!==true&&
+                  w.assignmentGeneration===selectedScope.assignmentGeneration&&w.bindingGeneration===selectedScope.bindingGeneration&&
+                  exactEditor(w,live?.identity);
+                if(!eligible())throw new OperatorInputError("Restore requires the authorized current Binding for this checkpoint.");
+                const archive:unknown=JSON.parse(await client.exportCheckpoint!(id,entry.id));
+                if(!eligible())return false;
+                const intent=await client.previewSourceRestore!(archive,"exact-binding");
+                if(!eligible()||!await confirmOperator("Restore "+intent.fileCount+" files from checkpoint "+entry.id+
+                  " in Workspace "+selectedScope.workspaceId+" at current revision "+intent.expectedRevision+
+                  " · archive "+intent.archiveSha256+"? No native Save is performed."))return false;
+                if(!eligible())return false;
+                await client.restoreSourceBackup!(archive,intent);
+                if(valid())await inspect();
               },"",false));
               if(client.setCheckpointPinned)actions(checkpoint,actionButton(entry.pinned?"Unpin checkpoint":"Pin checkpoint",async()=>{
                 if(!valid())return false;
@@ -996,6 +1069,31 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(!active())return false;
       client.download("perch-mcp-settings.json",exportSafeSettings(client.configuration(),options.version),"application/json");
     },"",false));
+    if(client.importSettings){
+      const input=field("Settings file","","file");input.input.accept=".json";
+      panel.append(input.label);
+      input.input.addEventListener("change",()=>pendingConfirm?.cancel());
+      actions(panel,actionButton("Review settings import",async()=>{
+        const file=input.input.files?.[0];
+        if(!file||file.size>16384)throw new OperatorInputError("Choose a settings file within the 16 KiB input budget.");
+        const imported=asRow(JSON.parse(await file.text()));
+        if(imported.schemaVersion!==1||typeof imported.gatewayOrigin!=="string")throw new OperatorInputError("Unsupported settings format.");
+        const origin=exactGatewayOrigin(imported.gatewayOrigin);
+        if(!active()||input.input.files?.[0]!==file||!await confirmOperator("Import gateway origin "+origin+
+          "? Local pairing credentials will be removed. Existing Grants must be revoked separately; pairing and explicit rebinding are required."))return false;
+        if(!active()||input.input.files?.[0]!==file)return false;
+        await client.importSettings!({schemaVersion:1,gatewayOrigin:origin});
+        current=undefined;recoveryDetails.clear();localApproval=client.localPairingStatus?"unknown":"approved";
+        status={connection:"unpaired"};originDraft=origin;
+      }));
+    }
+    if(config.paired&&client.disconnect)actions(panel,actionButton("Disconnect this installation locally",async()=>{
+      if(!active()||!await confirmOperator("Remove local pairing credentials? The gateway and its Grants remain; revoke existing Grants separately."))return false;
+      if(!active())return false;
+      await client.disconnect!();
+      current=undefined;recoveryDetails.clear();localApproval=client.localPairingStatus?"unknown":"approved";
+      status={connection:"unpaired"};
+    },"danger"));
     if(client.sourceBackup)actions(panel,actionButton("Export source backup separately",async()=>{
       if(!active()||!await confirmOperator("Download the current native source backup? Keep the private source archive local."))return false;
       if(!active())return false;
@@ -1079,13 +1177,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           if(active()){file.input.value="";await listFiles();}
         },"",false));
     }
+    const archive=section(panel,"Legacy archive");
+    text(archive,"Operator-only retained data. No Resource editor, import or publication.","small muted");
     if(client.localDrafts){
-      actions(panel,actionButton("Inspect retained unpublished drafts",async()=>{
+      actions(archive,actionButton("Inspect retained unpublished drafts",async()=>{
         const result=asRow(await client.localDrafts!());
         if(!active())return false;
         const rows=Array.isArray(result.drafts)?result.drafts:Array.isArray(result.documents)?result.documents:[];
-        const prior=panel.querySelector("[data-retained-drafts]");prior?.remove();
-        const box=node("div");box.dataset.retainedDrafts="1";panel.append(box);
+        const prior=archive.querySelector("[data-retained-drafts]");prior?.remove();
+        const box=node("div");box.dataset.retainedDrafts="1";archive.append(box);
         if(!rows.length){text(box,"No retained unpublished drafts.","small muted");return;}
         text(box,rows.length+" retained unpublished drafts. Read-only recovery; no Resource editor or publication.");
         actions(box,actionButton("Export unpublished Resource drafts",async()=>{
@@ -1097,6 +1197,19 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         },"",false));
       },"",false));
     }
+    if(client.exportResources&&count(current?.state.libraryRevision)>0&&localApproval==="approved"){
+      const snap=current;
+      actions(archive,actionButton("Export legacy Resource archive",async()=>{
+        const valid=()=>active()&&current===snap&&localApproval==="approved";
+        if(!valid()||!await confirmOperator("Download the retained legacy Resource archive? Keep it private."))return false;
+        if(!valid())return false;
+        const bytes=await client.exportResources!();
+        if(bytes.byteLength>8*1024*1024)throw new OperatorInputError("Legacy archive exceeds the compressed archive budget.");
+        if(!valid())return false;
+        client.download("perch-resource-archive.zip",bytes,"application/zip");
+      },"",false));
+    }
+    renderLocalArtifacts(panel,active);
     if(client.fetchHosts&&client.setFetchHosts){
       const hosts=section(panel,"Approved public fetch hosts");
       text(hosts,"One exact trusted public hostname per line. No schemes, paths, ports, IP literals, credentials, local names or wildcards. Empty denies all. Browser JavaScript cannot independently attest DNS; permissions and POST consent still apply.","small muted");
@@ -1150,9 +1263,12 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           if(!client.promptSecret)throw new Error("Isolated secret prompt unavailable.");
           if(!origin.input.value.trim())
             throw new OperatorInputError("Enter the HTTPS gateway origin before pairing.");
+          const canonical=exactGatewayOrigin(origin.input.value);
+          const serial=requestSerial;
           const secret=await client.promptSecret("bootstrap");
-          if(secret===null)return false;
-          try{await client.pair(origin.input.value,secret);}
+          if(secret===null||!opened||destroyed||selected!=="Settings"||serial!==requestSerial||
+            !main.contains(card)||exactGatewayOrigin(origin.input.value)!==canonical)return false;
+          try{await client.pair(canonical,secret);}
           catch(e){
             if(codeOf(e)==="BOOTSTRAP_CONSUMED")
               throw new OperatorInputError("This gateway is already paired. Use Recover existing gateway instead.");
@@ -1213,6 +1329,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     text(diag,"Export sanitized connection and OAuth diagnostics. Source, screenshots and credentials are excluded.","small muted");
     actions(diag,actionButton("Export debug report",async()=>{
       const report=await buildDiagnosticReport(client,options.version,status,!s||localApproval!=="approved");
+      if(!opened||destroyed||selected!=="Settings"||!main.contains(diag))return false;
       client.download("perch-mcp-diagnostics.json",JSON.stringify(report,null,2),"application/json");
     },"",false));
     renderLocalMaintenance();
@@ -1220,7 +1337,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     actions(advanced,button("Open recovery",()=>navigate("Recovery")));
     if(client.pauseLocal)actions(advanced,actionButton("Stop this tab",async()=>{
       await client.pauseLocal?.();
-    },"danger"));
+    },"danger",false));
     main.append(advanced);
   }
   function render():void{
