@@ -1,3 +1,10 @@
+## 2026-11-29 — Firefox toolbar opens the actual v2 operator console (draft, not deployed)
+
+- **Observed root cause:** the `browserAction` always opened `apps/extension/manager.html`, a pre-v2 activation/pairing page. PR #39's new Workspace/Connector console was available only through the Perchance in-editor launcher. This made the owner see an effectively unchanged UI after updating the XPI.
+- **Implementation:** fixed background-to-top-frame UI-only message on an eligible Perchance tab; content handler accepts it exclusively from the verified extension background and only after the in-editor manager has initialized. Preserve options page as the fallback for inactive, unsupported or unavailable editor contexts. Options now identifies itself as Setup, not Workspace management.
+- **Verification:** new unit tests check exact top-frame request, editor success, unsupported/malformed tab URLs, inactive editor, rejected/dropped messages, and response correlation. Exact-head CI and visual Firefox owner acceptance are not yet complete.
+- **Safety:** no gateway/SQL/OAuth change; no pairing reset; no live mutation or production deployment. PR stays draft pending tests and operator acceptance. The PR #40 XPI artifact remains the current verified handoff.
+
 ## 2026-11-28 — v0.3 personal-use Workspace/Connector and UI repair (PR #39)
 
 - **Observed live defect:** Paired v0.3 XPI, but Gateway persisted assignment v1 and deployed v2 flags off. Manager used obsolete legacy UI; `/api/v1/tab/claim` returned `INCOMPATIBLE_VERSION` and old bindings confused operators. Uploaded diagnostics observed 3 old Workspaces and 3 old Agents; *no evidence of integrated v2 runtime from that session*.
