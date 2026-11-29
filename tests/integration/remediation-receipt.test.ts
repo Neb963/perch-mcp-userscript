@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { uploadImageResult } from '../../apps/extension/src/image-transfer.js';
+import { captureFixtures } from '../fixtures/capture-images.js';
+import { uploadCaptureImageResult } from '../../apps/extension/src/image-transfer.js';
 import { activateSyntheticNative, issueSyntheticToken, type Harness } from '../fixtures/optimization-client.js';
 import { createCapacityHarness, type CapacityFixture } from './gateway-capacity-harness.js';
 
@@ -55,6 +56,7 @@ async function scopedFixture(capture = false, native = false) {
 }
 
 async function call(h: Harness, f: CapacityFixture, token: string, name: string, args: Record<string, unknown>) {
+  if(name!=='workspace_status'&&name!=='cancel_operation')args={waitMs:0,...args};
   const response = await h.mf.dispatchFetch('https://capacity.test/mcp/' + f.agentId, {
     method: 'POST',
     headers: {
@@ -209,8 +211,9 @@ test('F05 A09-revoked-during-projection revocation before the final result ACL w
       const polled = await h.browser(f, 'poll', {waitMs: 0});
       assert.equal((polled.operations as Record<string, unknown>[])[0]?.operationId, id);
       await h.browser(f, 'reply', {operationId: id, phase: 'RUNNING'});
-      const pixels = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=';
-      const data = await uploadImageResult({
+      const pixels = captureFixtures['image/png'];
+      const data = await uploadCaptureImageResult({
+        width:2,height:3,
         content: [{type: 'image', mimeType: 'image/png', data: pixels}],
       }, {
         operation: {operationId: id, workspaceId: f.workspaceId, epoch: Number(f.lease.epoch),
