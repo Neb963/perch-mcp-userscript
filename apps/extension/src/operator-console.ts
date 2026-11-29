@@ -217,6 +217,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     pendingConfirm?.cancel();abort?.abort();const serial=++requestSerial;
     const signal=(abort=new AbortController()).signal,scope=client.configuration();
     refreshButton.disabled=true;
+    render();
     if(!current)feedback("Loading connection…");
     try{
       if(!scope.paired){
@@ -275,7 +276,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       current={state,workspaces,connectors,legacy,identity,pending,pendingError,approvals,activity:arr(activityPage.items),
         activityRevision:Number.isSafeInteger(activityPage.revision)?Number(activityPage.revision):undefined,
         activityCursor:str(activityPage.cursor)||undefined,activityError};
-      render();lastRefreshSucceeded=true;
+      lastRefreshSucceeded=true;render();
       feedback(localApproval!=="approved"?"Approve this gateway in Firefox Setup to continue.":pendingError?"Transition receipt inspection failed ("+pendingError+"). Linking remains blocked.":legacyRetirementError??"Up to date.",!!(pendingError||legacyRetirementError));
     }catch(e){
       if(serial!==requestSerial||!opened||destroyed)return;
@@ -517,8 +518,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     parent.append(form);
   }
   function navigate(target:Tab):void{
-    pendingConfirm?.cancel();selected=target;render();
-    if(target==="Agents"||target==="Activity")void refresh();
+    pendingConfirm?.cancel();selected=target;
+    if(target==="Agents"||target==="Activity")void refresh();else render();
   }
   /** Ordinary operator path: one current project, one Connector, one link.
    * No legacy workspace/agent controls or background polling in this view.
@@ -1378,6 +1379,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(selected==="Settings"){renderSettings(undefined);return;}
       renderEmpty("Gateway status is unavailable. Remote changes are disabled until a fresh snapshot succeeds.");
       return;
+    }
+    if(refreshButton.disabled&&!lastRefreshSucceeded&&selected!=="Settings"){
+      text(main,"Refreshing verified Gateway authority…","hint");return;
     }
     const s=current;
     switch(selected){
