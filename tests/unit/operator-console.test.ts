@@ -48,6 +48,7 @@ function setup(overrides:Partial<ManagerClient>={},flags=true){
       }
       if(method==="GET"&&path.includes("/receipts/"))return {result:{id:ws[0]?.id}};
       if(method==="GET"&&path.endsWith("/approvals"))return {items:[],revision};
+      if(method==="GET"&&path.endsWith("/grants"))return {items:[],revision};
       if(method==="GET"&&path.endsWith("/activity"))return {items:[],revision};
       if(method==="POST"&&path.endsWith("/legacy/reset")){
         assert.deepEqual(Object.keys(body as Record<string,unknown>),["expectedRevision"]);
@@ -58,20 +59,21 @@ function setup(overrides:Partial<ManagerClient>={},flags=true){
       }
       if(method==="POST"&&path.endsWith("/workspaces")){
         const w={id:"w1",label:(body as any).label,revision:1,contractVersion:2,
-          binding:null,connectorId:null,permissions:["READ_SOURCE"],paused:false};
+          binding:null,connectorId:null,permissions:(body as any).permissions??["READ_SOURCE"],paused:false};
         ws.push(w);revision++;return w;
       }
       if(method==="POST"&&path.endsWith("/connectors")){
-        const c={id:"c1",label:(body as any).label,revision:1,contractVersion:2,
-          endpoint:"https://gateway.test/mcp/c1",suspended:false,assignmentCount:0};
+        const cid="c"+(connectors.length+1);
+        const c={id:cid,label:(body as any).label,revision:1,contractVersion:2,
+          endpoint:"https://gateway.test/mcp/"+cid,suspended:false,assignmentCount:0,permissionCeiling:(body as any).permissionCeiling};
         connectors.push(c);revision++;return c;
       }
-      const move=/\/workspaces\/w1\/(assign|rebind|unassign|detach)$/.exec(path);
+      const move=/\/workspaces\/w1\/(assign|transfer|rebind|unassign|detach)$/.exec(path);
       if(method==="POST"&&move){
         assert.match(options?.idempotencyKey??"",/^[\da-f-]{36}$/);
         const w=ws[0]!;
         assert.equal((body as any).expectedRevision,w.revision);
-        if(move[1]==="assign")w.connectorId=(body as any).connectorId;
+        if(move[1]==="assign"||move[1]==="transfer")w.connectorId=(body as any).connectorId;
         if(move[1]==="unassign")w.connectorId=null;
         if(move[1]==="detach")w.binding=null;
         if(move[1]==="rebind"){assert.equal((body as any).bindingProof,"a".repeat(64));
@@ -677,5 +679,47 @@ test("late preflight cannot submit Connector creation after leaving its original
     await until(()=>f.root.textContent?.includes("No new action was submitted")??false);
     assert.equal(f.connectors.length,0);
     assert.equal(f.calls.filter(c=>c.method==="POST"&&c.path.endsWith("/connectors")).length,0);
+  }finally{f.close();}
+});
+
+test("explicit permission creation retains restricted defaults and does not silently add effect permissions",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    f.input("Workspace name").value="Scoped project";
+    assert.equal(f.input("Workspace permissions SAVE").checked,false);
+    f.input("Workspace permissions COMPUTE").checked=true;
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1);
+    const request=f.calls.find(x=>x.method==="POST"&&x.path.endsWith("/workspaces"))!;
+    assert.deepEqual((request.body as any).permissions,["READ_SOURCE","WRITE_SOURCE","PREVIEW_CONTROL","COMPUTE"]);
+    await until(()=>!!f.root.textContent?.includes("Scoped project"));
+    f.click("Connectors");
+    await until(()=>!!f.root.querySelector('[aria-label="Connector name"]'));
+    f.input("Connector name").value="Restricted client";
+    f.click("Create Connector");
+    await until(()=>f.connectors.length===1);
+    assert.deepEqual(f.connectors[0]!.permissionCeiling,["READ_SOURCE","WRITE_SOURCE","PREVIEW_CONTROL"]);
+  }finally{f.close();}
+});
+test("Workspace transfer requires exact original and destination identities; cancellation is inert",async()=>{
+  const f=setup();
+  try{
+    f.ws.push({id:"w1",label:"Original",revision:1,contractVersion:2,connectorId:"c1",binding:{generatorId:"gen",slug:"generator",draftId:"",browserInstallationId:"install"},permissions:["READ_SOURCE"],paused:false});
+    f.connectors.push({id:"c1",label:"Old",revision:1,contractVersion:2,endpoint:"https://gateway.test/mcp/c1"},
+      {id:"c2",label:"New",revision:1,contractVersion:2,endpoint:"https://gateway.test/mcp/c2"});
+    await f.manager.open("Workspaces");
+    f.click("Transfer");
+    assert.match(f.root.textContent??"",/Transfer Original \(w1\) from Old \(c1\) to New \(c2\)/);
+    assert.match(f.root.textContent??"",/draft ""/);
+    f.click("Cancel");
+    await until(()=>!f.root.querySelector('[aria-label="Confirm operation"]'));
+    assert.equal(f.ws[0]!.connectorId,"c1");
+    assert.equal(f.calls.some(c=>c.path.endsWith("/transfer")),false);
+    await tick();f.click("Transfer");f.click("Confirm change");
+    await until(()=>f.ws[0]!.connectorId==="c2");
+    const call=f.calls.find(c=>c.path.endsWith("/transfer"))!;
+    assert.deepEqual(call.body,{expectedRevision:1,expectedConnectorRevision:1,connectorId:"c2",expectedDestinationConnectorRevision:1,acknowledgeDirty:true});
+    assert.match(call.idempotency??"",/^[0-9a-f-]{36}$/);
   }finally{f.close();}
 });

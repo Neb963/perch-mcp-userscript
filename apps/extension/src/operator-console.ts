@@ -277,7 +277,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     refreshButton.disabled=true;
     if(selected!=="Settings"&&selected!=="Recovery"){
       for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
-      main.replaceChildren(node("p","Refreshing verified Gateway authority…","hint"));
+      main.replaceChildren(node("p",current?"Refreshing verified Gateway authority…":"Loading your Workspace…","hint"));
     }
     if(!current)feedback("Loading connection…");
     try{
