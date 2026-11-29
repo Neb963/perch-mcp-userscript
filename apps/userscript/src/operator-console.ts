@@ -815,7 +815,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(client.recover){
       const instructions=section(main,"Gateway recovery","card");
       if(recoveredHere){
-        text(instructions,"Credentials recovered. Previous Grants and leases were revoked. Resume the gateway and paused Workspaces; rebind editors and authorize MCP clients again.","small");
+        text(instructions,"Credentials recovered. Previous Grants and leases were revoked. Open Firefox about:addons → Perch MCP → Preferences → Gateway approval; inspect and approve this new pairing. Then resume the gateway, resume paused Workspaces, rebind editors and authorize MCP clients again.","small");
       }else if(!config.paired){
         text(instructions,"If pairing says BOOTSTRAP_CONSUMED, rotate or set RECOVERY_SECRET in Cloudflare (43–256 characters), deploy the secret, then choose Recover existing gateway above. The secret is entered through Firefox's native prompt.","small muted");
       }else{
