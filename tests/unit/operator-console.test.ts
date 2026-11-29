@@ -99,7 +99,7 @@ function setup(overrides:Partial<ManagerClient>={},flags=true){
       throw new Error("Unexpected request: "+method+" "+path);
     },...overrides
   };
-  const manager=mountManager({client,version:"0.3.0",operatorUi:true,synthetic:true,
+  const manager=mountManager({client,version:"0.3.0",synthetic:true,
     document:dom.window.document});
   const root=dom.window.document.querySelector<HTMLElement>("[data-perch-mcp-operator]")!.shadowRoot!;
   const click=(label:string)=>{
@@ -812,7 +812,7 @@ test("production console closes its ShadowRoot and rejects synthetic launcher, c
   const attach=dom.window.Element.prototype.attachShadow;
   dom.window.Element.prototype.attachShadow=function(options){captured=attach.call(this,options);return captured;};
   const client:ManagerClient={configuration:()=>({origin:"https://gateway.test",paired:false}),currentIdentity:async()=>({generatorId:"gen",slug:"gen",draftId:""}),request:async()=>{writes++;throw new Error("Denied");},health:async()=>({ok:true}),promptSecret:async()=>{prompts++;return "x".repeat(44);},pair:async()=>{writes++;},copy:async()=>{},download:()=>{}};
-  const manager=mountManager({document:dom.window.document,client,version:"0.3.0",operatorUi:true});
+  const manager=mountManager({document:dom.window.document,client,version:"0.3.0"});
   try{
     assert.equal(dom.window.document.querySelector("[data-perch-mcp-operator]")!.shadowRoot,null);
     captured!.querySelector<HTMLButtonElement>(".launcher")!.click();await tick();
@@ -881,4 +881,81 @@ test("settings export excludes pairing identity and credentials; approval pollin
   const exported=JSON.parse(exportSafeSettings({origin:"https://gateway.test",paired:true,browserInstallationId:"private",pairingInstanceId:"private-pair",...{adminCredential:"secret",executionCredential:"secret2"}},"0.3.0"));
   assert.deepEqual(Object.keys(exported).sort(),["gatewayOrigin","requiresPairing","requiresRebind","schemaVersion","version"]);assert.equal(exported.requiresPairing,true);assert.equal(exported.requiresRebind,true);assert.doesNotMatch(JSON.stringify(exported),/secret|private/);
   assert.equal(approvalPollingDelay(0,0,0),4000);assert.equal(approvalPollingDelay(0,30000,0),null);assert.equal(approvalPollingDelay(1,3600000,0),4000);assert.equal(approvalPollingDelay(0,30000,1),8000);assert.equal(approvalPollingDelay(0,30000,2),16000);assert.equal(approvalPollingDelay(0,30000,4),60000);assert.equal(approvalPollingDelay(0,30000,5),null);assert.equal(approvalPollingDelay(0,30000,1,300000),300000);assert.equal(approvalPollingDelay(1,30000,5,300000),null);
+});
+
+test("closing the sole console preserves the native draft and removes the dialog on destroy",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    f.manager.close();
+    assert.equal(f.root.querySelector("dialog")?.open,false);
+    assert.equal(f.dom.window.document.querySelector<HTMLTextAreaElement>("#draft")!.value,"Original");
+    f.manager.destroy();
+    assert.equal(f.dom.window.document.querySelector("[data-perch-mcp-operator]"),null);
+  }finally{f.dom.window.close();}
+});
+
+test("bootstrap validates exact HTTPS origin before prompting and a cancelled prompt never pairs",async()=>{
+  let prompts=0,pairs=0;
+  const f=setup({configuration:()=>({origin:"",paired:false}),promptSecret:async()=>{prompts++;return null;},pair:async()=>{pairs++;}});
+  try{
+    await f.manager.open("Settings");
+    f.input("HTTPS gateway").value="https://gateway.test/path";
+    f.click("Pair new gateway");await until(()=>!f.root.querySelector<HTMLButtonElement>('button.primary')?.disabled);
+    assert.equal(prompts,0);assert.equal(pairs,0);
+    f.input("HTTPS gateway").value="https://gateway.test";
+    f.click("Pair new gateway");await until(()=>f.root.textContent?.includes("Cancelled.")??false);
+    assert.equal(prompts,1);assert.equal(pairs,0);assert.equal(f.root.querySelector('input[type=password]'),null);
+  }finally{f.close();}
+});
+
+test("lost resume acknowledgement is verified by exact Binding readback without replay",async()=>{
+  const f=setup();
+  f.connectors.push({id:"c1",label:"ChatGPT",contractVersion:2,revision:1,suspended:false,endpoint:"https://gateway.test/mcp/c1"});
+  f.ws.push({id:"w1",label:"Recovered",contractVersion:2,revision:1,paused:true,connectorId:"c1",assignmentGeneration:1,bindingGeneration:1,binding:{generatorId:"gen",slug:"generator",draftId:"",browserInstallationId:"install"}});
+  const original=f.client.request;
+  f.client.request=async(method,path,body,opts)=>{
+    const out=await original(method,path,body,opts);
+    if(method==="PATCH"&&path.endsWith("/workspaces/w1"))throw new Error("Response lost after commit");
+    return out;
+  };
+  try{
+    await f.manager.open("Workspaces");
+    f.click("Resume and connect");await until(()=>f.attached()===1);
+    assert.equal(f.ws[0]!.paused,false);
+    assert.equal(f.calls.filter(c=>c.method==="PATCH"&&c.path.endsWith("/workspaces/w1")).length,1);
+  }finally{f.close();}
+});
+
+test("a different installation must explicitly link rather than claim a native lease",async()=>{
+  const f=setup();
+  f.ws.push({id:"w1",label:"Other installation",contractVersion:2,revision:1,connectorId:"c1",binding:{generatorId:"gen",slug:"generator",draftId:"",browserInstallationId:"other"}});
+  try{
+    await f.manager.open("Workspaces");
+    assert.ok([...f.root.querySelectorAll("button")].some(b=>b.textContent==="Link a different editor"));
+    assert.equal([...f.root.querySelectorAll("button")].some(b=>b.textContent==="Connect"),false);
+    assert.equal(f.attached(),0);
+  }finally{f.close();}
+});
+
+test("expired OAuth approval is visible but cannot dispatch a decision",async()=>{
+  const f=setup();
+  f.connectors.push({id:"c1",label:"ChatGPT",contractVersion:2,revision:1,suspended:false,endpoint:"https://gateway.test/mcp/c1"});
+  const original=f.client.request;
+  f.client.request=async(method,path,body,opts)=>path.endsWith("/approvals")?{items:[{id:"a1",agentId:"c1",state:"pending",kind:"oauth",code:"expired",clientId:"client",redirectUri:"https://client.test/cb",audience:"https://gateway.test/mcp/c1",digest:"a".repeat(64),scope:["mcp"],permissionSnapshot:["READ_SOURCE"],revision:1,expiresAt:Date.now()-1000}],revision:1}:original(method,path,body,opts);
+  try{
+    await f.manager.open("Agents");
+    assert.match(f.root.textContent??"",/Request expired. Restart authorization./);
+    assert.equal([...f.root.querySelectorAll("button")].some(b=>/^(Approve|Deny)$/.test(b.textContent??"")),false);
+    assert.equal(f.calls.some(c=>c.method==="POST"&&c.path.includes("/approvals/")),false);
+  }finally{f.close();}
+});
+
+test("local stop while Gateway is unavailable acknowledges possible dispatched effects",async()=>{
+  let stopped=0;
+  const f=setup({request:async()=>{throw new Error("Gateway offline");},pauseLocal:async()=>{stopped++;}});
+  try{
+    await f.manager.open("Workspaces");f.click("Stop this tab");await until(()=>stopped===1);
+    assert.match(f.root.textContent??"",/Previously dispatched effects may still complete/);
+  }finally{f.close();}
 });

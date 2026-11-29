@@ -63,7 +63,7 @@ function ui(uncertainPost = false, initiallyRevoked = false) {
     download: () => {},
   };
   const manager = mountManager({
-    document: dom.window.document, version: "0.1.5", client, synthetic: true, operatorUi: true,
+    document: dom.window.document, version: "0.1.5", client, synthetic: true,
   });
   const root = dom.window.document.querySelector("[data-perch-mcp-operator]")!.shadowRoot!;
   const click = (label: string) => {

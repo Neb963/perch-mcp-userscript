@@ -43,7 +43,7 @@ test('task-first console executes against real local Worker: pair, Workspace, Co
             assert.equal(response.status,200,JSON.stringify(proof));return proof;
         }, attach: async workspace => { attached++; manager.setStatus({connection:'connected',workspace:String(workspace.id)}); }, copy: async value => {copied=value;}, download: () => { }, drafts: { get: async (k) => drafts.get(k), set: async (k, v) => { drafts.set(k, v); }, delete: async (k) => { drafts.delete(k); } },
     };
-    const manager = mountManager({ document: dom.window.document, version: '0.3.0', client, synthetic: true, operatorUi:true });
+    const manager = mountManager({ document: dom.window.document, version: '0.3.0', client, synthetic: true });
     const root = dom.window.document.querySelector('[data-perch-mcp-operator]')!.shadowRoot!;
     try {
         await manager.open('Settings');
@@ -137,7 +137,7 @@ test('bundled manager shows 30 scoped Workspaces and rebinds a clean Workspace w
         currentIdentity:async()=>newBinding,probe:async()=>({ready:true,identity:newBinding}),
         attach:async workspace=>{attached=workspace;},copy:async()=>undefined,download:()=>undefined,
       };
-      const manager=mount({document:dom.window.document,version:'0.3.0',client,synthetic:true,operatorUi:true});
+      const manager=mount({document:dom.window.document,version:'0.3.0',client,synthetic:true});
       const root=dom.window.document.querySelector('[data-perch-mcp-operator]')!.shadowRoot!;
       await manager.open('Workspaces');
       assert.equal(root.querySelectorAll('tbody tr:not(.compact-expanded)').length,30);

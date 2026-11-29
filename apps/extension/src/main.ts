@@ -489,8 +489,7 @@ async function start(platform: BrowserPlatform): Promise<void> {
       await store.set("perch:fetch-approved-hosts", hosts);
     },
   };
-  manager = mountManager({ version: APP_VERSION, client,
-    operatorUi:true });
+  manager = mountManager({ version: APP_VERSION, client });
   activeExtensionManagerOpen=() => {
     if(closing || extensionStopRequested || !manager)return false;
     void manager.open();return true;

@@ -6,7 +6,7 @@ const workspaces=Array.from({length:count},(_,i)=>({id:'w-'+i,label:'Workspace '
 const connectors=Array.from({length:10},(_,i)=>({id:'c-'+i,label:'Connector '+(i+1),revision:1,contractVersion:2,endpoint:origin+'/mcp/c-'+i,suspended:false,permissionCeiling:['READ_SOURCE']}));
 const events=Array.from({length:20},(_,i)=>({operationId:'operation-'+i,workspaceId:'w-'+i,tool:i%2?'read':'write',phase:i===3?'UNKNOWN':'SUCCEEDED',timestamp:now,durationMs:i*2}));
 const requests:string[]=[];
-const handle=mountManager({synthetic:true,operatorUi:true,version:'0.3.0-synthetic',client:{
+const handle=mountManager({synthetic:true,version:'0.3.0-synthetic',client:{
   configuration:()=>({origin,paired:true,browserInstallationId:installation,pairingInstanceId:'fixture'}),
   request:async(method,path)=>{requests.push(method+' '+path);if(method!=='GET')throw new Error('Fixture prohibits mutation');
     if(path.endsWith('/state'))return {revision:1,policyRevision:1,paused:false,version:'0.3.0',schemaVersion:1,assignmentContractVersion:2,rollout:{developmentContractV2Enabled:true,developmentContractV2ExecutionEnabled:true,binaryPayloadsEnabled:true,canonicalStorageMode:'native'}};

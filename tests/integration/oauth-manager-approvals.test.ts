@@ -56,7 +56,7 @@ test("pending ChatGPT OAuth request auto-appears even when Grant history fails, 
     copy: async () => {},
     download: () => {},
   };
-  const manager = mountManager({ document: dom.window.document, version: "0.1.2", client, operatorUi:true, synthetic: true });
+  const manager = mountManager({ document: dom.window.document, version: "0.1.2", client, synthetic: true });
   const root = dom.window.document.querySelector("[data-perch-mcp-operator]")!.shadowRoot!;
   try {
     await manager.open("Agents");
