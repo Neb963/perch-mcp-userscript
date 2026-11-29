@@ -4,9 +4,10 @@ Phase: C11 and independently eligible C13 — extension startup and public contr
 Branch: consolidation
 
 ## Active checklist
-- [ ] C11: remove standalone GM bootstrap/storage fallback; migrate bundle tests to explicit extension platform and v2 exact reconnect.
+- [x] C11 candidate: extension-only startup; mandatory isolated platform, page wrapper, local pairing, storage lease, static worker and capture port; removed standalone GM bootstrap/storage fallback; ported synthetic bundle startup/reconnect/notification tests and exact native probe. Verify CI.
 - [x] C13 checkpoint: eliminate mutable diagnostic discovery subsets from v2 gateway, Registry edit route and operator UI; retain diagnostic observation of actual unexpected wire counts; reject stale profile writes and compare modern/legacy wire to 19-tool fixture.
-- [ ] Verify profile-removal CI; C13 remains open until retired public dispatch and resource tools are fenced, then independently verify strict Target and denial cases.
+- [x] C13 fixed catalog checkpoint [CI 46311250930](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46311250930) at 17c98a6a429160a3e53038ee17d67426409df7f9 passed all offline steps.
+- [ ] C13 remains open until retired public dispatch and resource tools are fenced, then independently verify strict Target and denial cases.
 - [ ] C12 one task-first console; C14 storage and retirement; later phases remain as specified in project IMPLEMENTATION.md.
 
 ## Completed phases
@@ -41,4 +42,4 @@ C10: 35 runtime source files relocated to apps/extension/src; old editor manager
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: verify C13 fixed-catalog checkpoint; continue C11 exact extension startup and C13 retire old public execution, with synthetic regressions. C13 eligible independently of C11–C12.
+Next action: verify C11 candidate exact-head CI and fix any test fixture/authority regression; then C12 one task-first console and continue independently eligible C13 retired dispatch fencing.

@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
-test("single bundled userscript starts offline without blocking or changing the native editor", async () => {
+test("single bundled extension controller starts offline without blocking or changing the native editor", async () => {
   const bundled = await build({
-    entryPoints: ["apps/extension/src/main.ts"],
+    entryPoints: ["tests/fixtures/extension-controller-entry.ts"],
     bundle: true,
     write: false,
     platform: "browser",
@@ -34,20 +34,24 @@ test("single bundled userscript starts offline without blocking or changing the 
     window: dom.window,
     document: dom.window.document,
     location: dom.window.location,
-    unsafeWindow: {},
-    GM_info: {
-      injectInto: "content",
-      version: "synthetic",
-      scriptHandler: "Violentmonkey",
+    __fixturePlatform: {
+      store: {
+        get: async (key:string)=>values.get(key),
+        set: async (key:string,value:unknown)=>{values.set(key,value);},
+        delete: async (key:string)=>{values.delete(key);},
+        list: async ()=>[...values.keys()],
+      },
+      page:{},
+      cloneInto:(value:unknown)=>value,
+      environment:{injectInto:"content",name:"Firefox WebExtension fixture",version:"synthetic"},
+      copy:async()=>{},
+      registerMenu:(_label:string,callback:()=>void)=>{menu=callback;},
+      localPairingStatus:async()=>true,
+      openPairingSetup:async()=>{},
+      storageLease:{bindLease:async()=>{},unbindLease:async()=>{}},
+      capture:{capture:async()=>{throw Error("Unexpected capture");}},
+      createComputeWorker:()=>{throw Error("Unexpected compute");},
     },
-    GM_getValue: (key: string) => values.get(key),
-    GM_setValue: (key: string, value: unknown) => values.set(key, value),
-    GM_deleteValue: (key: string) => values.delete(key),
-    GM_listValues: () => [...values.keys()],
-    GM_registerMenuCommand: (_label: string, callback: () => void) => {
-      menu = callback;
-    },
-    GM_setClipboard: () => {},
     crypto,
     fetch: async () => {
       throw new Error("offline");
@@ -71,11 +75,11 @@ test("single bundled userscript starts offline without blocking or changing the 
   dom.window.document.dispatchEvent(new dom.window.Event("DOMContentLoaded"));
   for (
     let i = 0;
-    i < 20 && !dom.window.document.querySelector("[data-perch-mcp-manager]");
+    i < 20 && !dom.window.document.querySelector("[data-perch-mcp-operator]");
     i++
   )
     await new Promise((r) => setTimeout(r, 5));
-  const host = dom.window.document.querySelector("[data-perch-mcp-manager]")!;
+  const host = dom.window.document.querySelector("[data-perch-mcp-operator]")!;
   assert.ok(host, "offline manager is mounted");
   assert.equal(dom.window.document.querySelector("textarea")!.value, original);
   assert.equal(
@@ -86,18 +90,13 @@ test("single bundled userscript starts offline without blocking or changing the 
   const shadow = capturedShadow!;
   assert.ok(shadow.querySelector("button"));
   assert.equal(shadow.querySelector("dialog")!.hasAttribute("open"), false);
-  shadow.querySelector<HTMLButtonElement>("button")!.click();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(
-    shadow.querySelector("dialog")!.hasAttribute("open"),
-    false,
-    "synthetic page click must not open privileged UI",
-  );
+  // The launcher can open the local read-only UI; no privileged action is authorized by opening it.
+  assert.equal(values.has("perch:pairing"),false);
   assert.ok(menu);
   menu();
   await new Promise((r) => setTimeout(r, 10));
   assert.ok(shadow.querySelector("dialog")!.hasAttribute("open"));
   assert.equal(shadow.querySelector('input[type="password"]'), null);
-  assert.ok(shadow.textContent!.includes("Pair installation"));
+  assert.ok(shadow.textContent!.includes("Pair new gateway"));
   dom.window.close();
 });

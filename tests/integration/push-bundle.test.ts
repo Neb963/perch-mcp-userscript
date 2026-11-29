@@ -4,9 +4,9 @@ import vm from "node:vm";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 
-test("actual bundled userscript opts into isolated notifications and stops healthy idle polling", { timeout: 16000 }, async () => {
+test("actual bundled extension controller opts into isolated notifications and stops healthy idle polling", { timeout: 16000 }, async () => {
   const bundled = await build({
-    entryPoints: ["apps/extension/src/main.ts"],
+    entryPoints: ["tests/fixtures/extension-controller-entry.ts"],
     bundle: true, write: false, platform: "browser", format: "iife",
     target: "firefox128",
     define: { __COMPUTE_WORKER_SOURCE__: JSON.stringify("/* compute not invoked */") },
@@ -49,16 +49,17 @@ test("actual bundled userscript opts into isolated notifications and stops healt
     aiAgentActivityState: () => ({ active: false, unknown: false, reason: "" }),
     __aiGeneratorGuard: { blocked: () => false },
   };
-  const unsafeWindow = { wrappedJSObject: page };
+  let heartbeats=0;
   const mockedFetch: typeof fetch = (async (url, init) => {
     const path = new URL(String(url)).pathname;
     const respond = (value: unknown) => Response.json(value);
+    if (path === "/live") return respond({ok:true,xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1});
     if (path === "/health") return respond({ version: "0.1.4", schemaVersion: 1, paired: true });
     if (path === "/api/v1/admin/workspaces")
       return respond({
         items: [{
           id: "workspace-fixture", label: "aleph-alpha",
-          revision: 1, paused: false,
+          revision: 1, paused: false,contractVersion:2,connectorId:"connector-fixture",assignmentGeneration:1,bindingGeneration:1,
           binding: { generatorId: "142", slug: "aleph-alpha", draftId: "", browserInstallationId: "browser-fixture" },
         }],
         revision: 1, cursor: null,
@@ -69,6 +70,8 @@ test("actual bundled userscript opts into isolated notifications and stops healt
       assert.equal((body.binding as Record<string, unknown>).generatorId, "142");
       return respond({
         workspaceId: "workspace-fixture", epoch: 1, bindingRevision: 1,
+        contractVersion:2,installationId:"browser-fixture",generatorId:"142",draftId:"",connectorId:"connector-fixture",
+        assignmentGeneration:1,bindingGeneration:1,xpiWriterExclusionVersion:1,
         tabInstanceId: body.tabInstanceId, leaseCredential: "synthetic-lease",
         expiresAt: Date.now() + 180000, permissions: ["READ_SOURCE"], notifications: {version:1},
       });
@@ -78,7 +81,7 @@ test("actual bundled userscript opts into isolated notifications and stops healt
       return respond({version:1,protocol:"perch-notify-v1",ticket:"t".repeat(43),expiresAt:Date.now()+30000});
     }
     if (path === "/api/v1/tab/heartbeat")
-      return respond({expiresAt:Date.now()+180000,permissions:["READ_SOURCE"],workAvailable:true});
+      return respond({expiresAt:Date.now()+180000,permissions:["READ_SOURCE"],workAvailable:++heartbeats>1});
     if (path === "/api/v1/tab/poll") {
       polls++;
       // The real bundled controller remains asynchronous; the notification
@@ -109,14 +112,24 @@ test("actual bundled userscript opts into isolated notifications and stops healt
   const context = vm.createContext({
     WebSocket: FakeSocket,
     window: dom.window, document: dom.window.document, location: dom.window.location,
-    unsafeWindow,
-    GM_info: { injectInto: "content", version: "0.1.5", scriptHandler: "Violentmonkey" },
-    GM_getValue: (key: string) => values.get(key),
-    GM_setValue: (key: string, value: unknown) => values.set(key, value),
-    GM_deleteValue: (key: string) => values.delete(key),
-    GM_listValues: () => [...values.keys()],
-    GM_registerMenuCommand: () => {},
-    GM_setClipboard: () => {},
+    __fixturePlatform: {
+      store: {
+        get: async (key:string)=>values.get(key),
+        set: async (key:string,value:unknown)=>{values.set(key,value);},
+        delete: async (key:string)=>{values.delete(key);},
+        list: async ()=>[...values.keys()],
+      },
+      page:page,
+      cloneInto:(value:unknown)=>value,
+      environment:{injectInto:"content",name:"Firefox WebExtension fixture",version:"synthetic"},
+      copy:async()=>{},
+      registerMenu:()=>{},
+      localPairingStatus:async()=>true,
+      openPairingSetup:async()=>{},
+      storageLease:{bindLease:async()=>{},unbindLease:async()=>{}},
+      capture:{capture:async()=>{throw Error("Unexpected capture");}},
+      createComputeWorker:()=>{throw Error("Unexpected compute");},
+    },
     crypto, fetch: mockedFetch, Response, Headers, Request,
     TextEncoder, TextDecoder, Blob, URL, AbortSignal, AbortController, console: {
       ...console, warn: (message: unknown) => { errors.push(String(message)); },
@@ -132,7 +145,7 @@ test("actual bundled userscript opts into isolated notifications and stops healt
     dom.window.document.dispatchEvent(new dom.window.Event("DOMContentLoaded"));
     const deadline = Date.now() + 9000;
     while (Date.now() < deadline && (!claims || !polls ||
-      !capturedShadow?.textContent?.includes("connected")))
+      !capturedShadow?.querySelector("button")?.getAttribute("aria-label")?.includes("connected")))
       await new Promise((r) => setTimeout(r, 25));
     assert.equal(claims, 1, "exact-bound editor auto-claims only once");
     assert.equal(polls, 1, "initial authoritative fetch follows ready");
@@ -153,7 +166,7 @@ test("actual bundled userscript opts into isolated notifications and stops healt
     while(polls<3&&Date.now()<heartbeatDeadline)await new Promise(resolve=>setTimeout(resolve,5));
     assert.equal(polls,3,"an authoritative heartbeat recovers a missing socket signal");
     assert.ok(!capturedShadow?.textContent?.includes("t".repeat(43)));
-    assert.match(capturedShadow?.textContent ?? "", /connected/);
+    assert.match(capturedShadow?.querySelector("button")?.getAttribute("aria-label")??"",/connected/);
     assert.equal(source, "output = 'hello'", "auto-reconnect must not modify native source");
     assert.deepEqual(
       values.get("perch:pairing"),
@@ -165,7 +178,7 @@ test("actual bundled userscript opts into isolated notifications and stops healt
       },
     );
     assert.doesNotMatch(capturedShadow?.textContent ?? "", /DO-NOT-LEAK/);
-    assert.equal((unsafeWindow as Record<string, unknown>).GM_getValue, undefined);
+    assert.equal("store" in page,false,"page cannot access extension storage");
     assert.deepEqual(errors, []);
     dom.window.dispatchEvent(new dom.window.Event("pagehide"));
     const end = Date.now() + 1000;

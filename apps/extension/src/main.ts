@@ -2,10 +2,8 @@ import { exportWorkspaceEvidence } from './binding-storage.js';
 import { APP_VERSION } from "../../../packages/contracts/src/index.js";
 import { NativeAdapter } from "./adapter.js";
 import { LiveLifecycleReadback, NativeLifecycle } from "./lifecycle.js";
-import { resolveNativePageRealm } from "./page-context.js";
 import { reconnectCandidate, clearManualStopMarker } from "./autoconnect.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
-import { GMStore } from "./storage.js";
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import type { PreviewCapturePort } from "./development-preview.js";
 import { GatewayTransport, TransportError, gatewayOrigin } from "./transport.js";
@@ -19,30 +17,12 @@ import {
   type WorkspaceTransitionReceipt,
 } from "./editor-manager.js";
 
-declare const unsafeWindow: Window;
-declare const cloneInto:
-  | ((value: unknown, target: unknown) => unknown)
-  | undefined;
-declare const GM_info: {
-  injectInto?: string;
-  version?: string;
-  scriptHandler?: string;
-};
-declare function GM_getValue(key: string): unknown;
-declare function GM_setValue(key: string, value: unknown): void;
-declare function GM_deleteValue(key: string): void;
-declare function GM_listValues(): string[];
-declare function GM_registerMenuCommand(
-  label: string,
-  callback: () => void,
-): unknown;
-declare function GM_setClipboard(text: string): void;
 
 /** Only isolated browser-platform entrypoints may supply this contract. */
 export interface BrowserPlatform {
   readonly store: KeyValueStore;
   readonly page: unknown;
-  readonly cloneInto?: (value: unknown, target: unknown) => unknown;
+  readonly cloneInto: (value: unknown, target: unknown) => unknown;
   readonly environment: {
     readonly injectInto: "content";
     readonly name: string;
@@ -50,14 +30,14 @@ export interface BrowserPlatform {
   };
   readonly copy: (text: string) => Promise<void>;
   readonly registerMenu: (label: string, open: () => void) => void;
-  /** Disabled in legacy userscript; Firefox injection must be separately authorized. */
-  readonly capture?: PreviewCapturePort;
+  /** Privileged capture is authorized by the background for the exact lease. */
+  readonly capture: PreviewCapturePort;
   /** Extension-owned packaged worker, never a Blob/eval URL. */
-  readonly createComputeWorker?: (source:string) => Worker;
+  readonly createComputeWorker: (source:string) => Worker;
   readonly storageDiagnostics?:()=>unknown;
-  readonly localPairingStatus?:()=>Promise<boolean>;
-  readonly openPairingSetup?:()=>Promise<void>;
-  readonly storageLease?: {
+  readonly localPairingStatus:()=>Promise<boolean>;
+  readonly openPairingSetup:()=>Promise<void>;
+  readonly storageLease: {
     bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;
       leaseCredential:string;bindingRevision:number}):Promise<void>;
     unbindLease():Promise<void>;
@@ -77,20 +57,15 @@ export async function pausePerchMcpExtension():Promise<void>{
   extensionStopRequested=true;
   await extensionPause?.();
 }
-async function start(platform?: BrowserPlatform): Promise<void> {
-  if(platform && extensionStopRequested)return;
+async function start(platform: BrowserPlatform): Promise<void> {
+  if(extensionStopRequested)return;
   if (
     window.top !== window.self ||
     location.origin !== "https://perchance.org" ||
     /^\/(?:ai-agent|upload|login|signup)(?:\/|$)/.test(location.pathname)
   )
     return;
-  const store: KeyValueStore = platform?.store ?? new GMStore({
-    getValue: GM_getValue,
-    setValue: GM_setValue,
-    deleteValue: GM_deleteValue,
-    listValues: GM_listValues,
-  });
+  const store: KeyValueStore = platform.store;
   const transport = new GatewayTransport(store);
   const receiptId = /^[0-9a-f-]{36}$/;
   const transitionActions = new Set(["assign", "detach", "rebind", "transfer", "unassign"]);
@@ -102,7 +77,6 @@ async function start(platform?: BrowserPlatform): Promise<void> {
   }
   let approvalNeeded=false;
   async function requireLocalPairingApproval():Promise<void>{
-    if(!platform?.localPairingStatus)return;
     try{
       if(!await platform.localPairingStatus()){
         approvalNeeded=true;
@@ -114,7 +88,6 @@ async function start(platform?: BrowserPlatform): Promise<void> {
   async function stopKey(workspaceId:unknown):Promise<string>{
     if(typeof workspaceId!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId))
       throw new BrowserError("INVALID_INPUT","Invalid Workspace stop identity.");
-    if(!platform)return "perch:autoconnect-stop:"+workspaceId;
     const prefix=await transitionPrefix();
     return prefix.replace("perch:manager-transition:","perch:operator-stop:")+workspaceId;
   }
@@ -130,14 +103,9 @@ async function start(platform?: BrowserPlatform): Promise<void> {
   } catch {
     initializationError = true;
   }
-  const page = platform?.page ?? resolveNativePageRealm(
-    window,
-    typeof unsafeWindow !== "undefined" ? unsafeWindow : undefined,
-  );
+  const page = platform.page;
   const adapter = new NativeAdapter(page, {
-    cloneInto: platform?.cloneInto
-      ? (v) => platform.cloneInto!(v, page)
-      : typeof cloneInto === "function" ? (v) => cloneInto(v, page) : undefined,
+    cloneInto: (value) => platform.cloneInto(value, page),
     // The owner supplied native HAR evidence for Save, Rename and Listing.
     // Gateway policy, Grant, owner/lease and exact readback remain independent.
     externalWritesVerified: true,
@@ -173,7 +141,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
     reconnectTimer=undefined;
   };
   const runtime = new RuntimeTools(page, store, document,
-    platform ? "" : undefined, platform?.capture, platform?.createComputeWorker);
+    "", platform.capture, platform.createComputeWorker);
   const lifecycle = new NativeLifecycle(adapter,page,
     new LiveLifecycleReadback(adapter),store,{externalWritesVerified:true});
   const controller = new BrowserController(
@@ -198,9 +166,9 @@ async function start(platform?: BrowserPlatform): Promise<void> {
     },
     lifecycle,
     (message) => window.confirm(message),
-    platform?.storageLease,
+    platform.storageLease,
   );
-  if(platform){
+  {
     extensionPause=async()=>{
       if(closing)return;
       closing=true;
@@ -246,8 +214,6 @@ async function start(platform?: BrowserPlatform): Promise<void> {
           (workspace.contractVersion !== 2 ||
             held.bindingGeneration === workspace.bindingGeneration &&
             held.assignmentGeneration === workspace.assignmentGeneration)) return;
-      if (!platform && (typeof GM_info === "undefined" || GM_info.injectInto !== "content"))
-        throw new Error("Verified isolated Violentmonkey content injection is required.");
       await requireLocalPairingApproval();
       const health = await transport.health() as { schemaVersion?: number };
       if (health.schemaVersion !== 1)
@@ -340,15 +306,11 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       browser: {...controller.diagnostics(),
         bootstrapPhase,bootstrapCode,bootstrapWorkspace,bootstrapConnectivityRetryable,
         reconnectPending:!!reconnectTimer, reconnectAttempt,manualAttachPhase,manualAttachCode},
-      storage:platform?.storageDiagnostics?.(),
+      storage:platform.storageDiagnostics?.(),
       native:adapter.diagnostics(),
       preview: runtime.diagnostics(),
     }),
     promptSecret: async (purpose) => {
-      if (!platform && (typeof GM_info === "undefined" || GM_info.injectInto !== "content"))
-        throw new Error(
-          "Verified isolated Violentmonkey content context is required for credential entry.",
-        );
       // The native prompt is obtained from the isolated controller Window, never unsafeWindow.
       return window.prompt(
         purpose === "bootstrap"
@@ -363,8 +325,8 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       await transport.recover(origin, secret);
     },
     configuration: () => transport.configuration(),
-    localPairingStatus:platform?.localPairingStatus,
-    openPairingSetup:platform?.openPairingSetup,
+    localPairingStatus:platform.localPairingStatus,
+    openPairingSetup:platform.openPairingSetup,
     transitionReceipts: {
       async list() {
         const prefix = await transitionPrefix();
@@ -405,7 +367,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       const stillCurrent=()=>!closing&&manualConnectionEpoch===epoch;
       try{
         await requireLocalPairingApproval();
-        if(platform&&workspace.contractVersion===2&&!workspace.connectorId)
+        if(workspace.contractVersion!==2 || !workspace.connectorId)
           throw new BrowserError("CONNECTOR_REQUIRED","Assign a Connector before connecting.");
         if(workspace.paused===true)
           throw new BrowserError("PAUSED","Resume this exact Workspace before connecting.");
@@ -463,13 +425,10 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       if (markerFailed)
         manager?.setStatus({
           connection: "blocked",
-          reason: "Stopped locally, but automatic-restart suppression could not be saved. Repair userscript storage before reloading.",
+          reason: "Stopped locally, but automatic-restart suppression could not be saved. Repair extension storage before reloading.",
         });
     },
-    copy: async (text) => {
-      if (platform) return platform.copy(text);
-      GM_setClipboard(text);
-    },
+    copy: (text) => platform.copy(text),
     download,
     drafts: new DocumentDraftStore(store, controller.tabInstanceId),
     localDrafts: () =>
@@ -477,12 +436,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
     probe: async () => ({
       ...(await adapter.probe()),
       manager: {
-        name: platform?.environment.name ??
-          (typeof GM_info === "undefined" ? "unknown" : GM_info.scriptHandler),
-        version: platform?.environment.version ??
-          (typeof GM_info === "undefined" ? "unknown" : GM_info.version),
-        injectInto: platform?.environment.injectInto ??
-          (typeof GM_info === "undefined" ? "unknown" : GM_info.injectInto),
+        ...platform.environment,
       },
       externalVerification: "HAR-confirmed native Save/Rename/Listing enabled by operator; gateway native-actions policy, owner, Grant and exact post-effect readback remain required.",
     }),
@@ -536,11 +490,11 @@ async function start(platform?: BrowserPlatform): Promise<void> {
     },
   };
   manager = mountManager({ version: APP_VERSION, client,
-    ...(platform ? {operatorUi:true as const} : {}) });
-  activeExtensionManagerOpen=platform ? () => {
+    operatorUi:true });
+  activeExtensionManagerOpen=() => {
     if(closing || extensionStopRequested || !manager)return false;
     void manager.open();return true;
-  } : undefined;
+  };
   if (initializationError)
     manager.setStatus({
       connection: "blocked",
@@ -548,8 +502,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
         "Stored pairing incompatible. Export local data and recover pairing.",
     });
   const openManager = () => { void manager?.open(); };
-  if (platform) platform.registerMenu("Open Perch MCP", openManager);
-  else GM_registerMenuCommand("Open Perch MCP", openManager);
+  platform.registerMenu("Open Perch MCP", openManager);
   async function resumeBoundEditor(): Promise<void> {
     if (initializationError || !transport.configuration().paired || closing ||
         bootstrapRunning || controller.diagnostics().leasePresent)return;
@@ -600,7 +553,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
         throw new Error("Workspace inventory incomplete; select and reconnect explicitly.");
       const candidate = reconnectCandidate(
         remote.items, identity, await transport.installationId(),
-        platform ? 2 : undefined,
+        2,
       );
       if (closing || manualConnectionEpoch !== epoch) return;
       if (!candidate) {
@@ -611,7 +564,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       }
       matchedWorkspaceId = typeof candidate.id === 'string' ? candidate.id : undefined;
       bootstrapWorkspace=matchedWorkspaceId??null;
-      if(platform&&candidate.contractVersion===2&&!candidate.connectorId){
+      if(candidate.contractVersion!==2 || !candidate.connectorId){
         bootstrapCode='CONNECTOR_REQUIRED';
         manager?.setStatus({connection:'offline',workspace:matchedWorkspaceId,
           reason:'Assign a Connector to this Workspace before connecting.'});
@@ -688,19 +641,14 @@ export function startPerchMcpExtension(platform: BrowserPlatform): void {
   extensionStopRequested=false;
   scheduleStart(platform);
 }
-function scheduleStart(platform?: BrowserPlatform): void {
+function scheduleStart(platform: BrowserPlatform): void {
   const run = () => { void start(platform).catch(() => {
     console.warn("Perch MCP", {
       code: "INITIALIZATION_FAILED",
-      recovery: platform
-        ? "Extension controller halted; preserve local state and inspect Recovery."
-        : "Verify Violentmonkey content injection and reload. Native editing remains available.",
+      recovery: "Extension controller halted; preserve local state and inspect Recovery.",
     });
   }); };
   if (document.readyState === "loading")
     document.addEventListener("DOMContentLoaded", run, { once: true });
   else run();
 }
-declare const __PERCH_EXTENSION_BUILD__: boolean;
-if (typeof __PERCH_EXTENSION_BUILD__ === "undefined" || !__PERCH_EXTENSION_BUILD__)
-  scheduleStart();

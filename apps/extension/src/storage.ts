@@ -7,14 +7,6 @@ export class MemoryStore implements KeyValueStore {
   async delete(key: string): Promise<void> { this.values.delete(key); }
   async list(): Promise<string[]> { return [...this.values.keys()]; }
 }
-/** Pass only isolated GM functions. Never pass page localStorage. */
-export class GMStore implements KeyValueStore {
-  constructor(private api: { getValue(key: string): unknown | Promise<unknown>; setValue(key: string, value: unknown): void | Promise<void>; deleteValue(key: string): void | Promise<void>; listValues(): string[] | Promise<string[]> }) {}
-  async get<T>(key: string): Promise<T | undefined> { return await this.api.getValue(key) as T | undefined; }
-  async set<T>(key: string, value: T): Promise<void> { await this.api.setValue(key, value); }
-  async delete(key: string): Promise<void> { await this.api.deleteValue(key); }
-  async list(): Promise<string[]> { return this.api.listValues(); }
-}
 interface BlobManifest { version: 1; length: number; hash: string; chunks: number; generation: string }
 interface PendingGeneration { prefix: string; previousPrefix?: string; phase: 'STAGING'|'PUBLISHING'; startedAt: number }
 /** Immutable generations, then one manifest pointer. Uncertain publication retains both generations. */

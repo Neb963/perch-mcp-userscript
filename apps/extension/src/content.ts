@@ -2,6 +2,7 @@ import { startPerchMcpExtension, pausePerchMcpExtension,
   openPerchMcpExtensionManager,
   type BrowserPlatform } from "./main.js";
 import { BrowserError } from "./native-types.js";
+import { resolveNativePageRealm } from "./page-context.js";
 import { BackgroundStateClient,type ExtensionRuntime,
   type ExtensionSender } from "./state-broker.js";
 import { BOOT_CHANNEL } from "./activation-handler.js";
@@ -17,7 +18,6 @@ interface Runtime extends ExtensionRuntime {
 declare const browser:{runtime:Runtime};
 declare const cloneInto:
   | ((value:unknown,target:unknown)=>unknown) | undefined;
-interface FirefoxContentWindow extends Window { wrappedJSObject?:unknown }
 const validIdentity=/^[a-f0-9-]{36}$/;
 let started=false;
 let activationStarted=false;
@@ -64,7 +64,7 @@ async function bootstrap():Promise<void>{
   if(!raw||typeof raw!=="object"||Array.isArray(raw))return;
   const state=raw as Record<string,unknown>;
   if(state.ok!==true||state.requestId!==requestId||state.active!==true)return;
-  const page=(window as FirefoxContentWindow).wrappedJSObject;
+  const page=resolveNativePageRealm(window);
   if(!page||typeof cloneInto!=="function")
     throw new BrowserError("UNSUPPORTED_INTERFACE",
       "Firefox isolated page-realm adapter is unavailable; extension remains inactive.");

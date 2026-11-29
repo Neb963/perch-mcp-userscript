@@ -992,7 +992,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   doc.addEventListener("visibilitychange",hidden);
   dialog.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();close();}});
   return {open,close,refresh,
-    setStatus(value:ManagerStatus){status={...value};if(opened)subtitle.textContent=statusMessage();},
+    setStatus(value:ManagerStatus){status={...value};const label=statusMessage();launcher.setAttribute("aria-label","Perch MCP — "+label);if(opened)subtitle.textContent=label;},
     destroy(){destroyed=true;close();abort?.abort();doc.removeEventListener("visibilitychange",hidden);
       doc.defaultView?.removeEventListener("focus",focused);host.remove();}
   };

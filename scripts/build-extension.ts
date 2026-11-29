@@ -21,7 +21,6 @@ export async function buildFirefoxShell(version: string): Promise<void> {
       legalComments: "none",
       define: {
         __COMPUTE_WORKER_SOURCE__: '""',
-        __PERCH_EXTENSION_BUILD__: "true",
         __PERCH_RELEASE_COMMIT__: JSON.stringify(exactCommit),
       },
     });
