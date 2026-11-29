@@ -271,6 +271,8 @@ async function gatewayFixture() {
 }
 
 async function callMcp(h: Harness, f: CapacityFixture, token: string, name: string, args: Record<string, unknown>) {
+  // These sequential fixtures drive the browser only after receiving admission.
+  if (name !== 'workspace_status' && name !== 'cancel_operation') args = {waitMs: 0, ...args};
   const response = await h.mf.dispatchFetch('https://capacity.test/mcp/' + f.agentId, {
     method: 'POST', headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25'},

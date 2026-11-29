@@ -298,3 +298,58 @@ test("enabled v2 execution rejects new legacy admission at the Workspace boundar
     assert.deepEqual(poll.operations,[]);
   }finally{await h.mf.dispose();}
 });
+
+test('OP-004 SDK delivery waits observe one durable operation and preserve immediate timeout handles',
+  {timeout: 30_000}, async () => {
+    const fixture = await scopedFixture();
+    const {h, f, call} = fixture;
+    try {
+      const key = operationKey();
+      const pending = call('write', {operationKey: key, ...writeArgs, waitMs: undefined});
+      // Omit waitMs on the wire to exercise the contract default. The fixture,
+      // not the product, polls the key to coordinate the synthetic browser.
+      let settled = false;
+      void pending.then(() => { settled = true; }, () => { settled = true; });
+      let id: string | undefined;
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline && !settled) {
+        const status = await call('operation_status', {operationKey: key});
+        if (status.structuredContent.phase === 'ADMITTED') {
+          id = String(status.structuredContent.operationId);
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.ok(id, 'default delivery must allow durable admission before returning');
+      assert.equal(settled, false, 'default delivery must not return an active handle immediately');
+      const statusWait = call('operation_status', {operationId: id, waitMs: 10_000});
+      await finish(fixture, id, {marker: 'wait-complete'});
+      const [delivered, observed] = await Promise.all([pending, statusWait]);
+      for (const outcome of [delivered, observed]) {
+        assert.equal(outcome.structuredContent.operationId, id);
+        assert.equal(outcome.structuredContent.phase, 'SUCCEEDED');
+        assert.ok(JSON.stringify(outcome.structuredContent).includes('wait-complete'));
+      }
+      const replay = await call('write', {operationKey: key, ...writeArgs});
+      assert.equal(replay.structuredContent.operationId, id);
+      assert.equal(replay.structuredContent.phase, 'SUCCEEDED');
+      assert.deepEqual((await h.browser(f, 'poll', {waitMs: 0})).operations, []);
+
+      const nextKey = operationKey();
+      const timed = await call('write', {operationKey: nextKey,
+        files: [{...writeArgs.files[0], path: 'scratch/next'}], waitMs: 100});
+      assert.equal(timed.structuredContent.phase, 'ADMITTED');
+      const nextId = String(timed.structuredContent.operationId);
+      assert.notEqual(nextId, id);
+      const status = await call('operation_status', {operationId: nextId, waitMs: 0});
+      assert.equal(status.structuredContent.phase, 'ADMITTED');
+      const waiting = call('operation_status', {operationId: nextId, waitMs: 10_000});
+      const cancelled = await call('cancel_operation', {operationId: nextId});
+      assert.equal(cancelled.structuredContent.phase, 'CANCELLED');
+      const woke = await waiting;
+      assert.equal(woke.structuredContent.operationId, nextId);
+      assert.equal(woke.structuredContent.phase, 'CANCELLED');
+      assert.equal(woke.structuredContent.effectState, 'NONE');
+      assert.deepEqual((await h.browser(f, 'poll', {waitMs: 0})).operations, []);
+    } finally { await h.close(); }
+  });
