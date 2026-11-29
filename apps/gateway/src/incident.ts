@@ -226,6 +226,7 @@ export async function probeRegistryHealth(read: () => Promise<Response>): Promis
           !Array.isArray(protocols)||protocols.length===0||protocols.length>8||
           protocols.some(value=>typeof value!=='string'||!['2026-07-28','2025-11-25','2025-06-18'].includes(value))||
           typeof body.providerWritesEnabled!=='boolean'||typeof body.nativeActionsEnabled!=='boolean'||
+          (body.automaticRetirementSupported!==undefined&&typeof body.automaticRetirementSupported!=='boolean')||
           (body.storageSchemaVersion!==undefined&&(typeof body.storageSchemaVersion!=='number'||![1,2,3].includes(body.storageSchemaVersion)))) {
         const traceId=crypto.randomUUID();
         return {response:degraded(traceId,'REGISTRY_STORAGE_CORRUPT','UNKNOWN','CORE_VALIDATE','unavailable'),failure:{traceId}};
@@ -233,6 +234,7 @@ export async function probeRegistryHealth(read: () => Promise<Response>): Promis
       return {response:Response.json({ok:true,version:VERSION,schemaVersion:1,
         paired:body.paired,configured:body.configured,protocolVersions:protocols,
         providerWritesEnabled:body.providerWritesEnabled,nativeActionsEnabled:body.nativeActionsEnabled,
+        ...(body.automaticRetirementSupported===true?{automaticRetirementSupported:true}:{}),
         ...(body.storageSchemaVersion===undefined?{}:{storageSchemaVersion:body.storageSchemaVersion})},
         {headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})};
     }
