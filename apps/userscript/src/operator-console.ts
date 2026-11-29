@@ -193,7 +193,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       render();lastRefreshSucceeded=true;feedback("Up to date.");
     }catch(e){
       if(serial!==requestSerial||!opened||destroyed)return;
-      if(!current)renderEmpty("Could not load gateway status.");
+      // Never retain actionable remote state after an unsuccessful refresh.
+      // Settings/diagnostics remain available without a gateway snapshot.
+      current=undefined;render();
       feedback(errorOf(e),true);
     }finally{
       if(serial===requestSerial)refreshButton.disabled=false;
@@ -685,7 +687,11 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
     subtitle.textContent=statusMessage();
     if(!client.configuration().paired){renderSettings(undefined);return;}
-    if(!current){renderEmpty("No current gateway snapshot is available.");return;}
+    if(!current){
+      if(selected==="Settings"){renderSettings(undefined);return;}
+      renderEmpty("Gateway status is unavailable. Remote changes are disabled until a fresh snapshot succeeds.");
+      return;
+    }
     const s=current;
     switch(selected){
       case "Home":renderHome(s);break;
