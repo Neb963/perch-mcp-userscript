@@ -71,7 +71,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   dialog.append(head,nav,main,footer);shadow.append(launcher,dialog);
   (options.root??doc.body??doc.documentElement).append(host);
   let opened=false,destroyed=false,busy=false,requestSerial=0,abort:AbortController|undefined;
-  let lastRefreshSucceeded=false;
+  let lastRefreshSucceeded=false,actionCurrent:(()=>boolean)|undefined;
   let current:Snapshot|undefined,selected:Tab=client.configuration().paired?"Home":"Settings";
   let chosenWorkspaceId="",chosenConnectorId="";
   let recoveredHere=false;
@@ -124,7 +124,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     const b=node("button",label,kind);
     b.type="button";b.disabled=busy;
     b.addEventListener("click",event=>{
-      if((event.isTrusted||options.synthetic===true)&&main.contains(b))void execute(callback,refreshAfter);
+      if((event.isTrusted||options.synthetic===true)&&main.contains(b))void execute(b,callback,refreshAfter);
     });
     return b;
   }
@@ -161,7 +161,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
    */
   function confirmOperator(message:string):Promise<boolean>{
     pendingConfirm?.cancel();
-    if(!opened||destroyed)return Promise.resolve(false);
+    if(!opened||destroyed||actionCurrent&&!actionCurrent())return Promise.resolve(false);
     return new Promise<boolean>(resolve=>{
       const panel=node("section",undefined,"confirm");
       panel.setAttribute("role","group");panel.setAttribute("aria-label","Confirm operation");
@@ -241,6 +241,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       // deployed v2 cleanup contract are verified. It never blocks v2 setup.
       if(legacy.previewError)legacyRetirementError="Legacy inventory unavailable; v2 setup remains enabled.";
       else if(count(legacy.legacyWorkspaces)+count(legacy.legacyConnectors)>0){
+        if(serial!==requestSerial||!opened||destroyed||client.configuration().origin!==scope.origin||
+          client.configuration().browserInstallationId!==scope.browserInstallationId||!client.configuration().paired)return;
         if(await retireLegacy(legacy)){
           // The write may have committed before its HTTP response. Canonical
           // readback, not optimistic UI state, establishes successful deletion.
@@ -285,8 +287,12 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(serial===requestSerial)refreshButton.disabled=false;
     }
   }
-  async function execute(work:()=>Promise<void|boolean>,refreshAfter=true):Promise<void>{
-    if(busy||destroyed||!opened)return;
+  async function execute(control:HTMLElement,work:()=>Promise<void|boolean>,refreshAfter=true):Promise<void>{
+    if(busy||destroyed||!opened||!main.contains(control))return;
+    const serial=requestSerial,config=client.configuration(),view=selected;
+    actionCurrent=()=>opened&&!destroyed&&selected===view&&requestSerial===serial&&main.contains(control)&&
+      client.configuration().origin===config.origin&&client.configuration().browserInstallationId===config.browserInstallationId&&
+      client.configuration().paired===config.paired;
     busy=true;for(const b of main.querySelectorAll("button"))b.disabled=true;
     try{
       const outcome=await work();
@@ -304,13 +310,23 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       // a successful action or replaying an uncertain write.
       if(opened&&!destroyed&&refreshAfter)await refresh().catch(()=>{});
       const code=codeOf(e);feedback(code?code+": "+errorOf(e):errorOf(e),true);
-    }finally{busy=false;for(const b of main.querySelectorAll("button"))b.disabled=false;}
+    }finally{actionCurrent=undefined;busy=false;for(const b of main.querySelectorAll("button"))b.disabled=false;}
+  }
+  function assertActionCurrent(remote=false):void{
+    if(!actionCurrent?.())throw new OperatorInputError("The operator view changed. No new action was submitted.");
+    if(remote&&(!current||!lastRefreshSucceeded||localApproval!=="approved"||!client.configuration().paired))
+      throw new OperatorInputError("Refresh verified Gateway authority before submitting this action.");
+  }
+  function remoteMutation(method:string,path:string,body?:unknown,options?:{signal?:AbortSignal;idempotencyKey?:string}):Promise<unknown>{
+    assertActionCurrent(true);
+    return client.request(method,path,body,options);
   }
   async function ensureLocalApproval():Promise<void>{
     if(client.localPairingStatus&&!await client.localPairingStatus())
       throw new Error("Firefox gateway approval required. Open Settings → Open Firefox pairing setup.");
   }
   async function pendingTransition(w:Row,action:string,args:Row):Promise<void>{
+    assertActionCurrent(true);
     await ensureLocalApproval();
     const id=str(w.id),receipts=client.transitionReceipts;
     if(!id)throw new Error("Workspace identity unavailable.");
@@ -320,11 +336,13 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(live.revision!==w.revision)throw new Error("Workspace changed. Refresh before making changes.");
     const connector=current?.connectors.find(a=>a.id===live.connectorId);
     const request:WorkspaceTransitionReceipt={workspaceId:id,action,key:crypto.randomUUID()};
+    assertActionCurrent(true);
     await receipts?.retain(request);
+    try{assertActionCurrent(true);}catch(e){await receipts?.retire(request.key);throw e;}
     const body={expectedRevision:live.revision,
       ...(connector?{expectedConnectorRevision:connector.revision}:{}),...args};
     try{
-      const result=asRow(await client.request("POST",
+      const result=asRow(await remoteMutation("POST",
         ADMIN+"/workspaces/"+encodeURIComponent(id)+"/"+action,body,
         {idempotencyKey:request.key}));
       if(result.id!==id)throw new Error("Response did not identify the modified Workspace.");
@@ -372,7 +390,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       {binding,bindingProof:proof.proof,acknowledgeDirty:replace});
     // The transition is committed before trying to connect. A failed attach
     // does not claim the binding failed or replay the mutation.
-    if(client.attach){
+    if(client.attach&&actionCurrent?.()){
       const updated=asRow(await client.request("GET",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))));
       if(!updated.connectorId||current?.state.paused===true)return;
       if(updated.paused===true&&!resume)return;
@@ -390,7 +408,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(!Number.isSafeInteger(live.policyRevision))
       throw new Error("Gateway policy revision unavailable; refresh before resuming.");
     try{
-      await client.request("POST",ADMIN+"/pause",
+      await remoteMutation("POST",ADMIN+"/pause",
         {expectedRevision:live.policyRevision,paused:false});
     }catch(e){
       const after=asRow(await client.request("GET",ADMIN+"/state"));
@@ -416,9 +434,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     const serial=requestSerial;
     const active=()=>opened&&!destroyed&&selected==="Settings"&&requestSerial===serial;
     if(!await confirmOperator("Recover credentials for "+canonical+"? This revokes previous Grants and leases and pauses Workspaces."))return false;
-    if(!active())return false;
+    if(!active()||!actionCurrent?.())return false;
     const secret=await client.promptSecret("recovery");
-    if(secret===null||!active())return false;
+    if(secret===null||!active()||!actionCurrent?.())return false;
     try{await client.recover(canonical,secret);}
     catch(e){
       if(codeOf(e)==="AUTH_REQUIRED")
@@ -445,7 +463,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(!resume)throw new Error("Use Resume and connect to resume this Workspace.");
       const before=live;
       let failure:unknown;
-      try{await client.request("PATCH",path,{expectedRevision:before.revision,paused:false});}
+      try{await remoteMutation("PATCH",path,{expectedRevision:before.revision,paused:false});}
       catch(error){failure=error;}
       live=asRow(await client.request("GET",path));
       if(live.id!==before.id||live.paused!==false||
@@ -454,6 +472,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
          !exactEditor(live,await client.currentIdentity()))
         throw failure??new Error("Workspace resumption or exact Binding could not be verified.");
     }
+    assertActionCurrent(true);
     await client.attach(live);
   }
   function renderEmpty(message:string):void{
@@ -470,29 +489,31 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   function createWorkspace(parent:HTMLElement,initialName=""):void{
     const form=node("form",undefined,"inline-form");
     const name=field("Workspace name",initialName);name.input.maxLength=80;name.input.required=true;
-    const create=actionButton("Create Workspace",async()=>{
+    const submit=async()=>{
       if(!name.input.value.trim())throw new Error("Enter a Workspace name.");
-      const result=asRow(await client.request("POST",ADMIN+"/workspaces",
+      const result=asRow(await remoteMutation("POST",ADMIN+"/workspaces",
         {contractVersion:2,label:name.input.value.trim()}));
       if(!str(result.id))throw new Error("Workspace creation outcome is unverified. Refresh before retrying.");
       chosenWorkspaceId=str(result.id);
-    },"primary");
+    };
+    const create=actionButton("Create Workspace",submit,"primary");
     form.append(name.label,create);
-    form.addEventListener("submit",e=>{e.preventDefault();create.click();});
+    form.addEventListener("submit",e=>{e.preventDefault();if(e.isTrusted||options.synthetic===true)void execute(create,submit);});
     parent.append(form);
   }
   function createConnector(parent:HTMLElement,initialName=""):void{
     const form=node("form",undefined,"inline-form");
     const name=field("Connector name",initialName);name.input.maxLength=80;name.input.required=true;
-    const create=actionButton("Create Connector",async()=>{
+    const submit=async()=>{
       if(!name.input.value.trim())throw new Error("Enter a Connector name.");
       const state=asRow(await client.request("GET",ADMIN+"/state"));
-      const result=asRow(await client.request("POST",ADMIN+"/connectors",
+      const result=asRow(await remoteMutation("POST",ADMIN+"/connectors",
         {expectedRevision:state.revision,label:name.input.value.trim()}));
       if(!str(result.id))throw new Error("Connector creation outcome is unverified. Refresh before retrying.");
       chosenConnectorId=str(result.id);
-    },"primary");
-    form.append(name.label,create);form.addEventListener("submit",e=>{e.preventDefault();create.click();});
+    };
+    const create=actionButton("Create Connector",submit,"primary");
+    form.append(name.label,create);form.addEventListener("submit",e=>{e.preventDefault();if(e.isTrusted||options.synthetic===true)void execute(create,submit);});
     parent.append(form);
   }
   function navigate(target:Tab):void{
@@ -648,7 +669,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       else if(!options.length)actions(box,button("Create a Connector",()=>navigate("Agents")));
       const details=node("details",undefined,"advanced");details.append(node("summary","Manage Workspace"));
       actions(details,actionButton(w.paused?"Resume":"Pause",async()=>{
-        await client.request("PATCH",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id)),
+        await remoteMutation("PATCH",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id)),
           {expectedRevision:w.revision,paused:!w.paused});
       }));
       if(hasBinding)actions(details,actionButton("Detach editor",async()=>{
@@ -664,7 +685,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         "To delete this Workspace, first detach its editor and unassign its Connector.","small muted");
       if(!hasBinding&&!w.connectorId&&!w.transition)actions(details,actionButton("Delete Workspace",async()=>{
         if(!await confirmOperator("Delete the empty Workspace "+str(w.label)+"?"))return false;
-        await client.request("POST",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))+"/delete",
+        await remoteMutation("POST",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))+"/delete",
           {expectedRevision:w.revision,confirm:"DELETE_WORKSPACE"});
       },"danger"));
       box.append(details);
@@ -694,10 +715,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         text(card,"Permissions: "+(Array.isArray(a.permissionSnapshot)?a.permissionSnapshot.join(", "):"Unknown"),"small muted");
         if(!exact){text(card,"The request cannot be verified. Restart authorization.","small");continue;}
         actions(card,
-          actionButton("Approve",async()=>client.request("POST",
+          actionButton("Approve",async()=>remoteMutation("POST",
             ADMIN+"/approvals/"+encodeURIComponent(str(a.id))+"/decision",
             {expectedRevision:a.revision,digest:a.digest,decision:"approve"}).then(()=>{}),"primary"),
-          actionButton("Deny",async()=>client.request("POST",
+          actionButton("Deny",async()=>remoteMutation("POST",
             ADMIN+"/approvals/"+encodeURIComponent(str(a.id))+"/decision",
             {expectedRevision:a.revision,digest:a.digest,decision:"deny"}).then(()=>{}),"danger"));
       }
@@ -713,7 +734,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         text(box,"No active editor Binding is available for this Connector. Link a Workspace before connecting your MCP client.","hint");
       actions(box,actionButton("Copy MCP URL",async()=>client.copy(url),"primary",false),
         actionButton(c.suspended?"Resume":"Suspend",async()=>{
-          await client.request("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
+          await remoteMutation("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
             {expectedRevision:c.revision,suspended:!c.suspended});
         }));
       if(assignments.length)text(box,"Access: "+assignments.map(w=>str(w.label)).join(", "),"meta");
@@ -721,14 +742,14 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       const rename=field("Name",str(c.label)),row=node("div",undefined,"inline-form");
       row.append(rename.label,actionButton("Rename",async()=>{
         if(!rename.input.value.trim())throw new Error("Name required.");
-        await client.request("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
+        await remoteMutation("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
           {expectedRevision:c.revision,label:rename.input.value.trim()});
       }));details.append(row);
       if(assignments.length)text(details,
         "Unassign all Workspaces before deleting this Connector.","small muted");
       if(!assignments.length)actions(details,actionButton("Delete Connector",async()=>{
         if(!await confirmOperator("Delete Connector "+str(c.label)+" and revoke its Grants?"))return false;
-        await client.request("POST",ADMIN+"/connectors/"+encodeURIComponent(str(c.id))+"/delete",
+        await remoteMutation("POST",ADMIN+"/connectors/"+encodeURIComponent(str(c.id))+"/delete",
           {expectedRevision:c.revision,confirm:"DELETE_CONNECTOR"});
       },"danger"));
       box.append(details);
@@ -1004,6 +1025,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
               throw new Error("Inspection evidence and acknowledgement are required.");
             if(!await confirmOperator("Record resolution for the original operation? This cannot undo a native effect."))
               return false;
+            assertActionCurrent(true);
             await client.reconcileOperation!({workspaceId:id,operationId:str(op.operationId),
               epoch:count(op.epoch),bindingRevision:count(op.bindingRevision),
               tool:str(op.tool),operatorEvidence:note});
@@ -1025,6 +1047,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           actions(itemBox,actionButton("Acknowledge inspected files",async()=>{
             if(!await confirmOperator("Have you inspected the native files for this exact journal?"))
               return false;
+            assertActionCurrent(true);
             await client.resolveLocalHold!(id,str(hold.id),str(local!.revision),
               "Operator inspected the exact native files before local journal resolution at "+new Date().toISOString());
             recoveryDetails.delete(id);
@@ -1390,12 +1413,12 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     b.setAttribute("aria-selected","false");tabButtons.set(tab,b);nav.append(b);
   }
   nav.setAttribute("role","tablist");
-  closeButton.addEventListener("click",close);
-  launcher.addEventListener("click",()=>{void open();});
-  refreshButton.addEventListener("click",()=>{void refresh();});
+  closeButton.addEventListener("click",e=>{if(e.isTrusted||options.synthetic===true)close();});
+  launcher.addEventListener("click",e=>{if(e.isTrusted||options.synthetic===true)void open();});
+  refreshButton.addEventListener("click",e=>{if(e.isTrusted||options.synthetic===true)void refresh();});
   dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
   const hidden=()=>{
-    if(doc.visibilityState==="hidden")pendingConfirm?.cancel();
+    if(doc.visibilityState==="hidden"){pendingConfirm?.cancel();if(actionCurrent)actionCurrent=()=>false;}
     else if(opened&&!busy&&setupOpened)void refresh();
   };
   const focused=()=>{if(opened&&!busy&&setupOpened)void refresh();};

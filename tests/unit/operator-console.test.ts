@@ -657,3 +657,25 @@ test("Activity tab exports only allowlisted receipt metadata and can list local 
     f.click("List local attachments");await until(()=>f.root.textContent?.includes("private.txt")??false);
   }finally{f.close();}
 });
+
+test("late preflight cannot submit Connector creation after leaving its original view",async()=>{
+  const f=setup();
+  let release:(value:unknown)=>void=()=>{},held=false;
+  try{
+    await f.manager.open("Agents");
+    const original=f.client.request;
+    f.client.request=async(method,path,body,opts)=>{
+      if(method==="GET"&&path.endsWith("/state")&&!held){
+        held=true;return new Promise(resolve=>{release=resolve;});
+      }
+      return original(method,path,body,opts);
+    };
+    f.input("Connector name").value="Do not create";
+    f.click("Create Connector");await until(()=>held);
+    f.click("Settings");
+    release({revision:1});
+    await until(()=>f.root.textContent?.includes("No new action was submitted")??false);
+    assert.equal(f.connectors.length,0);
+    assert.equal(f.calls.filter(c=>c.method==="POST"&&c.path.endsWith("/connectors")).length,0);
+  }finally{f.close();}
+});
