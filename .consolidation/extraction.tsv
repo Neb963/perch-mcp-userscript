@@ -410,3 +410,59 @@ docs/verification/v0.3-remediation/SPEC-06-13.md#S09-014	9 L311	MERGE	AUTH-002	r
 docs/verification/v0.3-remediation/SPEC-06-13.md#S11-013	11 L326	MERGE	AUTH-003	negative assignment/Target/compatibility qualification
 docs/verification/v0.3-remediation/SPEC-06-13.md#S11-016	11 L337	MERGE	SCOPE-005	explicit execution activation
 docs/verification/v0.3-remediation/SPEC-06-13.md#S13-008	13 L384	MERGE	SYS-005	compatible rollback only, no stale grant resurrection
+docs/DESIGN.md#boundary-9-15	DESIGN.md boundary-9-15	MERGE	SYS-002	Current actor boundary table
+docs/DESIGN.md#clean-install-17	DESIGN.md clean-install-17	MERGE	SCOPE-005	Independent activation/storage transitions and preserved evidence
+docs/DESIGN.md#authority-19	DESIGN.md authority-19	MERGE	AUTH-003	Registry-only authority and fresh permits
+docs/DESIGN.md#authority-19-result	DESIGN.md authority-19-result	MERGE	AUTH-004	Result/discovery separate from dispatch
+docs/DESIGN.md#architecture-40	DESIGN.md architecture-40	MERGE	SYS-004	One Registry and Workspace DO, durable IDs, no credential access
+docs/DESIGN.md#strict-42	DESIGN.md strict-42	MERGE	SYS-003	Narrow adapter, hostile page, no native Helper or CSP bypass
+docs/DESIGN.md#identity-45-random	DESIGN.md identity-45-random	MERGE	ID-002	128-bit IDs, 256-bit secrets, lossless provider identity, provisional fork
+docs/DESIGN.md#identity-47-lease	DESIGN.md identity-47-lease	MERGE	SCOPE-006	Per-document identity, installation proof, duplicate tab exclusion, native staleness
+docs/DESIGN.md#identity-47-writer	DESIGN.md identity-47-writer	MERGE	SCOPE-001	Generator-wide writer reservation across drafts
+docs/DESIGN.md#state-51-57	DESIGN.md state-51-57	MERGE	SCOPE-003	Guarded attach/lease/hold/recovery transitions; effect cases refined in C02
+docs/DESIGN.md#oauth-63	DESIGN.md oauth-63	MERGE	AUTH-006	Exact discovery, redirect, PKCE S256, state, issuer, client, no implicit Grant
+docs/DESIGN.md#bootstrap-65	DESIGN.md bootstrap-65	MERGE	AUTH-008	One-use bootstrap and separate credentials, exact approval
+docs/DESIGN.md#revocation-65	DESIGN.md revocation-65	MERGE	AUTH-002	Revocation overlays KV and already-dispatched effects
+docs/DESIGN.md#schema-99	DESIGN.md schema-99	MERGE	SYS-005	Compatibility and rollback preserve stored data and fences
+docs/DESIGN.md#bundle-42	DESIGN.md bundle-42	RETIRE	SYS-001	Firefox extension owner authority supersedes .user.js/.txt distribution
+docs/DESIGN.md#grant-detach-58	DESIGN.md grant-detach-58	RETIRE	AUTH-001	V2 Grant survives detachment; persistent authorization amendment
+docs/DESIGN.md#oauth-65-ttl	DESIGN.md oauth-65-ttl	RETIRE	AUTH-001	OAUTH-PERSIST-01 supersedes older refresh/access lifetime targets
+docs/SETUP.md#reader-10	SETUP.md reader-10	MERGE	SYS-005	Matching runtime and compatible rollback; do not require legacy activation
+docs/SETUP.md#prepare-11	SETUP.md prepare-11	MERGE	SCOPE-005	Native storage transition independent of v2 consent
+docs/SETUP.md#pilot-12	SETUP.md pilot-12	MERGE	AUTH-005	Owned targets, stale denial and original recovery
+docs/SETUP.md#recover-14	SETUP.md recover-14	MERGE	AUTH-004	Original result scope and compatible recovery
+docs/SETUP.md#management-16	SETUP.md management-16	MERGE	SCOPE-002	Separate actions, explicit identities, clean one-click
+docs/SETUP.md#setup-24	SETUP.md setup-24	MERGE	AUTH-008	32 random byte bootstrap and deployment secret
+docs/SETUP.md#pair-26	SETUP.md pair-26	MERGE	AUTH-008	Explicit exact HTTPS pairing and bounded failure
+docs/SETUP.md#day2-33-recovery	SETUP.md day2-33-recovery	MERGE	AUTH-008	Explicit recovery, never automatic credential reset
+docs/SETUP.md#client-25	SETUP.md client-25	RETIRE	SYS-001	Firefox XPI amendment supersedes Violentmonkey installation
+docs/SETUP.md#legacy-30-binding-grant	SETUP.md legacy-30-binding-grant	RETIRE	AUTH-001	V2 Connector consent independent of Binding
+docs/SETUP.md#legacy-30-optional-bearer	SETUP.md legacy-30-optional-bearer	RETIRE	AUTH-001	Current OAuth-only 19-tool contract; CONNECTORS.md line 44 disables URL bearer mode
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§0-l13-contract	§0-l13-contract	MERGE	SYS-005	19-tool contract replaces Helper parity; preserve nonreplaced invariants
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§1-l21-27	§1-l21-27	MERGE	SYS-002	Explicit component ownership
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§1-l29	§1-l29	MERGE	SYS-004	Protected identity and no added runtime infrastructure
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§1.1-l35-41	§1.1-l35-41	MERGE	ID-001	Canonical identity cardinalities
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§1.1-l42-49	§1.1-l42-49	MERGE	ID-003	Revisions, Operation, Permit, Hold
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§1.1-l51	§1.1-l51	MERGE	ID-001	No mutable selection or chat authorization
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.1-l57-69	§2.1-l57-69	MERGE	ID-002	Canonical field set/version markers
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.1-l72-index	§2.1-l72-index	MERGE	SCOPE-001	Bounds, keyed index, atomic relationship, writer
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.2-l78-84	§2.2-l78-84	MERGE	AUTH-003	Boundary predicates; separate result and discovery
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.2-l86-permissions	§2.2-l86-permissions	MERGE	AUTH-002	Grant ceiling and current policy intersection
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.2-l86-result	§2.2-l86-result	MERGE	AUTH-004	Original scope and fresh publication
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.3-l90	§2.3-l90	MERGE	ID-004	Canonical Target syntax and explicit selection
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.3-l92	§2.3-l92	MERGE	AUTH-005	Owned pages, limits and unknown readiness
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.4-l96	§2.4-l96	MERGE	SCOPE-002	Management intent, CAS and idempotency
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.4-l100-108	§2.4-l100-108	MERGE	SCOPE-003	Transition guard/failure table
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.4-l110	§2.4-l110	MERGE	SCOPE-004	Linearized fence, settlement and no rollback
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.5-l114-preservation	§2.5-l114-preservation	MERGE	SCOPE-005	Versioned readers, current state, no resurrection
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.5-l114-legacy-active	§2.5-l114-legacy-active	RETIRE	SYS-005	Single normal contract and incompatible legacy scope retirement
+docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md#§2.2-l86-cache	§2.2 l.86	UNRESOLVED	SCOPE-007	No cross-request authority cache versus observed local-only 1000ms proof; C05 must distinguish or require fresh proof; no relaxation assumed
+docs/CONNECTORS.md#l60-audit	CONNECTORS.md l.60	MERGE	AUTH-008	Bounded best-effort redacted OAuth evidence; exact limits to OBS in C04
+docs/CONNECTORS.md#l68-74-callback	CONNECTORS.md l.68-74	UNRESOLVED	AUTH-008	Historical sealed callback recovery vs later suppression at exchange/issuance; verify effective accepted requirement and current route; no automatic replay or second grant
+docs/CONNECTORS.md#l84-revoke	CONNECTORS.md l.84	MERGE	AUTH-007	One confirmed revoke; authoritative readback after lost reply, no blind replay
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F04.08	Audit rev.3 §3 / F04	MERGE	AUTH-003	Fresh native identity and exact current lease after async work
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F18.04	Audit rev.3 §10.4 / F18	MERGE	AUTH-002	Expired approvals disabled without transport
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F03.01	Audit rev.3 §3 / F03	MERGE	SCOPE-007	Historical exact Binding local-only Hold visible after new Epoch claim fails
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F03.03	Audit rev.3 §3 / F03	MERGE	SCOPE-007	Exact Assignment/Binding/Epoch and identity, no false active scope
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F23.01	Audit rev.3 §10.4 / F23	MERGE	SCOPE-007	Historical selection remains accessible locally during gateway outage
+apps/gateway/src/registry.ts#l665-672	Observed implementation, not independent product authority	EVIDENCE_ONLY	AUTH-007	Default configured active Grant budget 1000; QUOTA_EXCEEDED 429. Confirm accepted bound in C05
