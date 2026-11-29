@@ -446,3 +446,18 @@ test("failed recovery does not claim pairing or hide subsequent recovery action"
     assert.doesNotMatch(f.root.textContent??"",/synthetic-secret-not-persisted-in-document/);
   }finally{f.close();}
 });
+
+test("bootstrap-consumed pairing error points to recovery instead of repeated pairing",async()=>{
+  const f=setup();
+  f.client.configuration=()=>({origin:"https://gateway.test",paired:false});
+  f.client.promptSecret=async purpose=>{assert.equal(purpose,"bootstrap");return "synthetic-bootstrap-not-shown";};
+  f.client.recover=async()=>{};
+  f.client.pair=async()=>{throw Object.assign(new Error("Already paired"),{code:"BOOTSTRAP_CONSUMED"});};
+  try{
+    await f.manager.open("Settings");
+    f.click("Pair new gateway");
+    await until(()=>f.root.textContent?.includes("This gateway is already paired. Use Recover existing gateway instead.")??false);
+    assert.ok([...f.root.querySelectorAll("button")].some(b=>b.textContent==="Recover existing gateway"));
+    assert.doesNotMatch(f.root.textContent??"",/synthetic-bootstrap-not-shown/);
+  }finally{f.close();}
+});
