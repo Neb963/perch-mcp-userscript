@@ -177,7 +177,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         loadList(ADMIN+"/workspaces",signal),
         asRow(state.rollout).developmentContractV2Enabled===true?
           loadList(ADMIN+"/connectors",signal):Promise.resolve([]),
-        setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),{}),
+        setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),
+          {previewError:"LEGACY_PREVIEW_UNAVAILABLE"}),
         setting(()=>client.currentIdentity(),undefined),
         setting(()=>client.transitionReceipts?.list()??Promise.resolve([]),[]),
       ]);
@@ -492,8 +493,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     }
   }
   function renderGate():void {
-    const box=section(main,"Gateway v2 unavailable","card error");
-    text(box,"This Worker is still in the old mode. Update the deployment to enable the 19-tool contract.");
+    const box=section(main,"Gateway needs the current v2 configuration","card error");
+    text(box,"Workspace creation is disabled by the deployed Worker settings, not Firefox pairing. Check Settings; do not pair again.");
     actions(box,button("View connection settings",()=>navigate("Settings"),"primary"));
   }
   function renderConnectors(s:Snapshot):void{
@@ -699,25 +700,45 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(gate!=="READY")text(stateCard,
         "Update Cloudflare Worker variables and redeploy the current version. You do not need to pair again.","small");
       const oldCount=count(s.legacy.legacyWorkspaces)+count(s.legacy.legacyConnectors);
-      if(oldCount>0){
-        const old=section(main,"Delete previous configuration","card warning");
-        text(old,count(s.legacy.legacyWorkspaces)+" old Workspaces and "+
-          count(s.legacy.legacyConnectors)+" old Connectors. Deletion revokes their Grants and removes their configuration; sealed operation evidence may remain for recovery.");
-        if(s.legacy.canDelete!==true)
-          text(old,"Deletion is blocked by an unresolved old operation. Use Recovery first.","small");
-        else{
-          const confirmation=field("Type DELETE to confirm");
-          old.append(confirmation.label);
-          actions(old,actionButton("Delete old configuration",async()=>{
-            if(confirmation.input.value!=="DELETE")throw new Error("Type DELETE first.");
-            const latest=asRow(await client.request("GET",ADMIN+"/legacy"));
-            if(latest.expectedRevision!==s.legacy.expectedRevision)
-              throw new Error("Gateway changed. Refresh this view before deletion.");
-            await client.request("POST",ADMIN+"/legacy/reset",
-              {expectedRevision:latest.expectedRevision,confirm:"DELETE_LEGACY_CONFIGURATION"});
-          },"danger"));
+      if(s.legacy.previewError){
+        const old=section(main,"Previous configuration","card warning");
+        text(old,"The gateway did not provide a verified deletion preview. No records were changed.");
+        actions(old,button("Retry inspection",()=>{void refresh();}));
+      }else if(oldCount>0){
+        const blocked=count(s.legacy.blockedWorkspaces);
+        const old=section(main,"Remove previous configuration","card warning");
+        text(old,oldCount+" legacy Workspace/Connector records. They are not used for new v2 connections.","hint");
+        if(blocked>0)text(old,blocked+
+          " old Workspace(s) contain unresolved operations. Removing configuration revokes access but cannot undo or verify those effects.","small");
+        const confirmation=field("Type DELETE to confirm");
+        old.append(confirmation.label);
+        let acknowledged:HTMLInputElement|undefined;
+        if(blocked>0){
+          const agree=node("label",undefined,"confirm-risk"),check=node("input");
+          check.type="checkbox";check.setAttribute("aria-label","Accept unresolved old operations");
+          agree.append(check,node("span",
+            "I accept that old operations may have affected source and their outcome remains unknown."));
+          old.append(agree);acknowledged=check;
         }
+        actions(old,actionButton("Delete previous configuration",async()=>{
+          if(confirmation.input.value!=="DELETE")throw new Error("Type DELETE to authorize deletion.");
+          if(blocked>0&&!acknowledged?.checked)
+            throw new Error("Acknowledge unresolved old operations before deletion.");
+          if(!await confirmOperator("Revoke and delete the previous configuration? Generator source is not deleted."))return false;
+          const latest=asRow(await client.request("GET",ADMIN+"/legacy"));
+          if(latest.expectedRevision!==s.legacy.expectedRevision ||
+              count(latest.blockedWorkspaces)!==blocked)
+            throw new Error("Previous configuration changed. Refresh before deleting.");
+          const uncertain=blocked>0;
+          await client.request("POST",ADMIN+"/legacy/reset",{
+            expectedRevision:latest.expectedRevision,
+            confirm:uncertain?"DELETE_LEGACY_WITH_UNCERTAIN_EFFECTS":
+              "DELETE_LEGACY_CONFIGURATION",
+            ...(uncertain?{acknowledgeUncertainEffects:true}:{})
+          });
+        },"danger"));
       }
+
     }
     const diag=section(main,"Diagnostics","card");
     text(diag,"Export sanitized connection and OAuth diagnostics. Source, screenshots and credentials are excluded.","small muted");
