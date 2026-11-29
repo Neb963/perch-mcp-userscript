@@ -78,6 +78,9 @@ export interface AgentRecord {
   endpoint: string;
 }
 export interface GrantRecord {
+  /** Set before SDK token issuance after its one-time code checks pass.
+   * Once observed, never offer the potentially consumed callback again. */
+  authorizationCodeExchangeStarted?: boolean;
   contractVersion?: 2;
   audience?: string;
   credentialEpoch?: number;
@@ -634,7 +637,7 @@ export class Registry {
             );
           if (a.expiresAt <= Date.now())
             throw new ApiError("EXPIRED", "Authorization expired.", 410);
-          if (a.state === "pending") return { state: a.state };
+          if (a.state === "pending") return { state: a.state,redirectUri:a.redirectUri };
           if (a.state === "denied") {
             a.state = "consumed";
             this.db.put("approval/" + a.id, a);
@@ -645,10 +648,12 @@ export class Registry {
               const grant = a.completionGrantId
                 ? this.db.get<GrantRecord>("grant/" + a.completionGrantId) : null;
               return grantIsActive(grant)
-                ? { state: "completed", redirectTo: a.completionRedirect }
+                ? grant?.authorizationCodeExchangeStarted===true
+                  ? {state:"exchange_started"}
+                  : { state: "completed", redirectTo: a.completionRedirect }
                 : { state: "revoked" };
             }
-            return { state: a.completionFailed ? "failed" : a.completionGrantId ? "processing" : "consumed" };
+            return { state: a.completionFailed ? "failed" : a.completionGrantId ? "processing" : "consumed",redirectUri:a.redirectUri };
           }
           if (a.state !== "approved") return { state: a.state };
           const c = this.core();
@@ -786,11 +791,14 @@ export class Registry {
     if (path === "/internal/oauth/token-authorize") {
       const b = await parseBody(request);
       return json(this.db.transaction(() => {
-        if ((b.props as AuthProps | undefined)?.contractVersion === 2) {
-          this.authenticateConnector(b, true);
-          return { ok: true };
+        const auth=(b.props as AuthProps | undefined)?.contractVersion === 2
+          ?this.authenticateConnector(b,true):this.authorize(b);
+        if(b.authorizationCodeExchange===true){
+          const grant=auth.grant;
+          if(grant.authorizationCodeExchangeStarted!==true){
+            this.db.put("grant/"+grant.id,{...grant,authorizationCodeExchangeStarted:true});
+          }
         }
-        this.authorize(b);
         return { ok: true };
       }));
     }

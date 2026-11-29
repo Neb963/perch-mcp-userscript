@@ -433,6 +433,7 @@ export async function buildDiagnosticReport(
       lastRedirectIssuedAt: lastRedirect?.at ?? null,
       tokenExchangeObservedAfterLastRedirect: tokenAfterRedirect,
       manualCallbackRecoveryOffered: fallbackOffered,
+      duplicateCallbackSuppressed:events.filter(event=>event.code==='CALLBACK_ALREADY_SUBMITTED').length,
       evidenceLimit: "Server events do not identify the client or confirm navigation. Absence of a token exchange is not proof of a blocked client.",
     },
     transport: {
@@ -456,6 +457,13 @@ export async function buildDiagnosticReport(
       category:["LIST","STOP_MARKER","TRANSITION_RECEIPT","BINDING_DATA","PAIRING","INSTALLATION_ID","OTHER"].includes(str(row.category))?row.category:"OTHER",
       code:/^[A-Z][A-Z0-9_]{1,47}$/.test(str(row.code))?row.code:"UNKNOWN",
     })):[]},
+    native: (()=>{
+      const n=record(local.native);
+      const status=['NOT_PROBED','CHECKING','INTERFACE_MISSING','NATIVE_DRAFT_TIMEOUT','BINDING_MISMATCH','UNSUPPORTED_INTERFACE','NATIVE_IDENTITY_ERROR','READY'];
+      return {identityStatus:status.includes(str(n.identityStatus))?n.identityStatus:'UNKNOWN',
+        identityAt:num(n.identityAt),probeAt:num(n.probeAt),
+        ...Object.fromEntries(['draftRequestPending','probeReady','sourceRead','sourceWrite','modeEdit','editorReady','draftSettled','generatorPresent','draftMethodPresent','htmlEditorPresent','pjsEditorPresent'].map(key=>[key,typeof n[key]==='boolean'?n[key]:null]))};
+    })(),
     preview: {
       events: (() => {
         const events = record(local.preview).previewEvents;

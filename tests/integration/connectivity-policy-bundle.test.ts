@@ -24,7 +24,7 @@ test("bundled bootstrap stops automatic retries on classified Registry corruptio
     ["perch:installation-id", "browser-fixture"],
   ]);
   let claims = 0, polls = 0, releases = 0, healthCalls = 0, errors: string[] = [];
-  const automaticRetryDelays: number[] = [];
+  const activeLongTimers=new Map<ReturnType<typeof setTimeout>,number>();
   let capturedShadow: ShadowRoot | undefined;
   const nativeAttach = dom.window.Element.prototype.attachShadow;
   dom.window.Element.prototype.attachShadow = function (options: ShadowRootInit) {
@@ -102,9 +102,12 @@ test("bundled bootstrap stops automatic retries on classified Registry corruptio
       ...console, warn: (message: unknown) => { errors.push(String(message)); },
     },
     setTimeout: (fn: () => void, ms: number) => {
-      if(ms>=2000)automaticRetryDelays.push(ms);
-      return setTimeout(fn,ms);
-    }, clearTimeout, setInterval, clearInterval, structuredClone, atob, btoa,
+      const timer=setTimeout(()=>{activeLongTimers.delete(timer);fn();},ms);
+      if(ms>=2000)activeLongTimers.set(timer,ms);
+      return timer;
+    }, clearTimeout:(timer:ReturnType<typeof setTimeout>)=>{
+      activeLongTimers.delete(timer);clearTimeout(timer);
+    }, setInterval, clearInterval, structuredClone, atob, btoa,
   });
   try {
     vm.runInContext(bundled.outputFiles[0]!.text, context);
@@ -116,7 +119,7 @@ test("bundled bootstrap stops automatic retries on classified Registry corruptio
     assert.match(capturedShadow?.textContent??"",/blocked/);
     assert.match(capturedShadow?.textContent??"",/Automatic connection retries stopped/);
     assert.equal(claims,0);assert.equal(polls,0);
-    assert.deepEqual(automaticRetryDelays,[],"permanent readiness failure schedules no automatic retry timer");
+    assert.deepEqual([...activeLongTimers.values()],[],"permanent readiness failure schedules no automatic retry timer");
     dom.window.dispatchEvent(new dom.window.Event("online"));
     dom.window.dispatchEvent(new dom.window.Event("visibilitychange"));
     await new Promise(resolve=>setTimeout(resolve,50));

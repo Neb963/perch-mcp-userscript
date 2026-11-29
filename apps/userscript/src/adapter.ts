@@ -109,15 +109,64 @@ export async function nativeBytes(
 export class NativeAdapter {
   private page: NativePage;
   private boundIdentity?: NativeIdentity;
+  private draftFlight?:{src:NonNullable<NativePage['srcState']>;promise:Promise<unknown>};
+  private identityStatus='NOT_PROBED';
+  private identityAt=0;
+  private probeReady:boolean|null=null;
+  private probeSourceRead:boolean|null=null;
+  private probeSourceWrite:boolean|null=null;
+  private probeAt=0;
+  /** Fixed-field status only. No source or native identifiers. */
+  diagnostics(){
+    const flag=(fn:()=>boolean)=>{try{return fn();}catch{return false;}};
+    return {identityStatus:this.identityStatus,identityAt:this.identityAt,
+      draftRequestPending:!!this.draftFlight,probeAt:this.probeAt,probeReady:this.probeReady,
+      sourceRead:this.probeSourceRead,sourceWrite:this.probeSourceWrite,
+      modeEdit:flag(()=>this.page.currentInterfaceMode==='edit'),
+      editorReady:flag(()=>this.page.__editorReady===true),
+      draftSettled:flag(()=>this.page.__draftChoiceSettled===true),
+      generatorPresent:flag(()=>!!this.page.app?.data?.generator),
+      draftMethodPresent:flag(()=>typeof this.page.srcState?.getDraftId==='function'),
+      htmlEditorPresent:flag(()=>typeof this.page.outputTemplateEditor?.getValue==='function'),
+      pjsEditorPresent:flag(()=>typeof this.page.modelTextEditor?.getValue==='function')};
+  }
   constructor(page: unknown, readonly options: AdapterOptions = {}) { this.page = page as NativePage; }
   async identity(): Promise<NativeIdentity> {
-    const generator = this.page.app?.data?.generator; const src = this.page.srcState;
-    if (!generator || !src || typeof src.getDraftId !== 'function') throw new BrowserError('UNSUPPORTED_INTERFACE', 'Native generator/draft identity is unavailable.');
-    const draft = await src.getDraftId(); if (typeof draft !== 'string') throw new BrowserError('UNSUPPORTED_INTERFACE', 'Native Draft ID is not a string.');
-    const identity: NativeIdentity = { generatorId: identityString(generator.id, 'Generator ID'), slug: identityString(generator.name, 'Slug'), draftId: draft };
-    if (generator.publicId !== undefined) identity.publicId = identityString(generator.publicId, 'Public ID');
-    if (!identity.generatorId || !identity.slug) throw new BrowserError('BINDING_MISMATCH', 'Unsaved/provisional generator identity cannot inherit template ownership.');
-    return identity;
+    this.identityAt=Date.now();this.identityStatus='CHECKING';
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try{
+      const generator=this.page.app?.data?.generator,src=this.page.srcState;
+      if(!generator||!src||typeof src.getDraftId!=='function'){
+        this.identityStatus='INTERFACE_MISSING';
+        throw new BrowserError('UNSUPPORTED_INTERFACE','Native generator/draft identity is unavailable.');
+      }
+      const generatorId=identityString(generator.id,'Generator ID'),slug=identityString(generator.name,'Slug');
+      if(!generatorId||!slug)throw new BrowserError('BINDING_MISMATCH','Unsaved/provisional generator identity cannot inherit template ownership.');
+      const publicId=generator.publicId===undefined?undefined:identityString(generator.publicId,'Public ID');
+      if(!this.draftFlight||this.draftFlight.src!==src){
+        const flight={src,promise:Promise.resolve().then(()=>src.getDraftId())};
+        this.draftFlight=flight;
+        const clear=()=>{if(this.draftFlight===flight)this.draftFlight=undefined;};
+        void flight.promise.then(clear,clear);
+      }
+      const flight=this.draftFlight;
+      const timeout=new Promise<never>((_resolve,reject)=>{
+        timer=setTimeout(()=>reject(new BrowserError('NATIVE_DRAFT_TIMEOUT','Native Draft ID did not settle within 3000 ms.')),3000);
+      });
+      const draft=await Promise.race([flight.promise,timeout]);
+      if(typeof draft!=='string')throw new BrowserError('UNSUPPORTED_INTERFACE','Native Draft ID is not a string.');
+      const now=this.page.app?.data?.generator;
+      if(!now||this.page.srcState!==src||identityString(now.id,'Generator ID')!==generatorId||
+         identityString(now.name,'Slug')!==slug||
+         (now.publicId===undefined?undefined:identityString(now.publicId,'Public ID'))!==publicId)
+        throw new BrowserError('BINDING_MISMATCH','Native generator identity changed while reading the Draft ID.');
+      const identity:NativeIdentity={generatorId,slug,draftId:draft,...(publicId!==undefined?{publicId}:{})};
+      this.identityStatus='READY';return identity;
+    }catch(error){
+      if(this.identityStatus!=='INTERFACE_MISSING')this.identityStatus=error instanceof BrowserError&&
+        ['NATIVE_DRAFT_TIMEOUT','BINDING_MISMATCH','UNSUPPORTED_INTERFACE'].includes(error.code)?error.code:'NATIVE_IDENTITY_ERROR';
+      throw error;
+    }finally{if(timer!==undefined)clearTimeout(timer);}
   }
   /**
    * Only project public, explicitly recognized editor metadata. A writable
@@ -184,6 +233,7 @@ export class NativeAdapter {
     if (this.page.currentInterfaceMode !== undefined && this.page.currentInterfaceMode !== 'edit') blocked.push('Open the native editor before attaching.');
     if (this.page.perchanceSaveState === 'saving') blocked.push('Native Save is in progress.');
     const report: CapabilityReport = { adapterVersion: 1, ready: sourceRead && blocked.length === 0, sourceRead, sourceWrite, sourceWriteBlocked, nativeSave: typeof this.page.app?.saveGenerator === 'function', preview: !!this.page.editor?.handleReloadButtonClick, dirty: this.dirty(), blocked, liveExternalWritesEnabled: this.options.externalWritesVerified === true };
+    this.probeAt=Date.now();this.probeReady=report.ready;this.probeSourceRead=report.sourceRead;this.probeSourceWrite=report.sourceWrite;
     if (identity) report.identity = identity; return report;
   }
   /** Pure native status reads only. Never wakes, resumes or controls a native Helper session. */
