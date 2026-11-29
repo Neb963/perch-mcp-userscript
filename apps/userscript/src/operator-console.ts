@@ -15,11 +15,11 @@ const errorOf=(v:unknown):string=>v instanceof Error?v.message:"The operation co
 /** Input failure cannot have committed a gateway effect; preserve the form. */
 class OperatorInputError extends Error {}
 const isV2=(w:Row):boolean=>w.contractVersion===2;
-export function operatorGate(state:Row,paired:boolean):"PAIR"|"DEPLOY_V2"|"READY" {
+export function operatorGate(state:Row,paired:boolean):"PAIR"|"DEPLOY_V2"|"CONFIGURE_V2"|"READY" {
   if(!paired)return "PAIR";
   const rollout=asRow(state.rollout);
-  return rollout.developmentContractV2Enabled===true&&
-    rollout.developmentContractV2ExecutionEnabled===true?"READY":"DEPLOY_V2";
+  if(rollout.developmentContractV2Enabled!==true)return "DEPLOY_V2";
+  return rollout.developmentContractV2ExecutionEnabled===true?"READY":"CONFIGURE_V2";
 }
 interface Snapshot {
   state:Row;
@@ -404,7 +404,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
    */
   function renderHome(s:Snapshot):void{
     headline("Connect this editor",s.identity?.slug??"Open a Perchance generator in Edit mode");
-    if(operatorGate(s.state,true)!=="READY"){renderGate();return;}
+    const gate=operatorGate(s.state,true);
+    if(gate==="DEPLOY_V2"){renderGate();return;}
+    if(gate==="CONFIGURE_V2")text(main,
+      "Workspace configuration is available; MCP execution is disabled on the Worker.","small muted");
     const ws=s.workspaces.filter(isV2),cs=s.connectors.filter(isV2);
     const matched=ws.filter(w=>exactEditor(w,s.identity));
     const active=ws.find(w=>w.id===chosenWorkspaceId)??(matched.length===1?matched[0]:ws.length===1?ws[0]:undefined);
@@ -457,6 +460,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     }else if(active.connectorId!==connector.id){
       text(link,"This Workspace already belongs to another Connector. Change it in Workspaces.","hint");
       actions(link,button("Manage Workspace",()=>navigate("Workspaces")));
+    }else if(gate==="CONFIGURE_V2"){
+      text(link,"MCP execution is disabled. Linking resumes after the Worker enables v2 execution.","hint");
     }else if(!s.identity){
       text(link,"Open a generator in Edit mode, then refresh.","hint");
     }else if(!exactEditor(active,s.identity)){
@@ -488,7 +493,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   function renderWorkspaces(s:Snapshot):void{
     headline("Workspaces","Each Workspace is one generator project. Connectors grant agents access to selected Workspaces.");
-    if(operatorGate(s.state,true)!=="READY"){
+    if(operatorGate(s.state,true)==="DEPLOY_V2"){
       renderGate();return;
     }
     createWorkspace(main);
@@ -504,10 +509,11 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         "pill"+(connected?" success":""));box.append(pill);
       if(w.transition)text(box,"A previous change is waiting for recovery. No new binding actions can start.","small muted");
       const mainActions=node("div",undefined,"actions");box.append(mainActions);
-      if(s.identity){
+      if(s.identity && operatorGate(s.state,true)==="READY"){
         mainActions.append(actionButton(hasBinding?"Link a different editor":"Link this editor",
           async()=>bindEditor(w,hasBinding),"primary"));
-      }
+      }else if(s.identity && operatorGate(s.state,true)==="CONFIGURE_V2")
+        text(box,"Editor linking waits for Worker v2 execution.","small muted");
       if(hasBinding)mainActions.append(actionButton("Connect",async()=>connect(w)));
       const options=connectors.filter(c=>!c.suspended);
       if(!w.connectorId&&options.length){
@@ -551,7 +557,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   function renderConnectors(s:Snapshot):void{
     headline("Connectors","Give each MCP client its own Connector URL. Authorize requests here.");
-    if(operatorGate(s.state,true)!=="READY"){renderGate();return;}
+    if(operatorGate(s.state,true)==="DEPLOY_V2"){renderGate();return;}
+    if(operatorGate(s.state,true)==="CONFIGURE_V2")text(main,
+      "Create Connectors now. OAuth execution is disabled on the Worker.","small muted");
     const requests=s.approvals.filter(a=>a.state==="pending"&&count(a.expiresAt)>Date.now());
     if(requests.length){
       const box=section(main,"Requests awaiting approval","card emphasis");
@@ -747,11 +755,13 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(s){
       const gate=operatorGate(s.state,true),rollout=asRow(s.state.rollout);
       const stateCard=section(main,"MCP status",gate==="READY"?"card good":"card error");
-      text(stateCard,gate==="READY"?"19-tool v2 contract enabled":"Gateway v2 contract is disabled");
+      text(stateCard,gate==="READY"?"19-tool v2 contract enabled":
+        gate==="CONFIGURE_V2"?"Workspace management enabled; MCP execution disabled":
+        "Gateway v2 contract is disabled");
       text(stateCard,"Execution: "+(rollout.developmentContractV2ExecutionEnabled===true?"Enabled":"Disabled")+
         " · Binary screenshots: "+(rollout.binaryPayloadsEnabled===true?"Enabled":"Disabled"),"small muted");
       if(gate!=="READY")text(stateCard,
-        "Update Cloudflare Worker variables and redeploy the current version. You do not need to pair again.","small");
+        "Enable the missing v2 Worker variable and redeploy. You do not need to pair again.","small");
       const oldCount=count(s.legacy.legacyWorkspaces)+count(s.legacy.legacyConnectors);
       if(oldCount>0||legacyRetirementError){
         const old=section(main,"Previous configuration","card");
