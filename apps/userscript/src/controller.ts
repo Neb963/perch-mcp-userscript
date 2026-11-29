@@ -789,9 +789,38 @@ export class BrowserController {
       (assigned.publicId===undefined || assigned.publicId===nativeIdentity.publicId);
     if(!workspace||!assigned||(!sameIdentity&&!renamedSameGenerator))
       throw new Error('Open the exact assigned Generator and Draft (or the same Generator ID after URL rename) before resolving.');
-    const vfs = await this.recoveryVfs(workspace, operation.epoch, operation.bindingRevision, assigned),
-      snapshot = await vfs.snapshot();
-    const observedDigest = snapshot.revision.split(":")[1];
+    // Retired v1 userscript GM storage is not readable from the isolated XPI.
+    // An old uncertain native effect can still be acknowledged by the owner,
+    // but ONLY after a fresh, exact-identity native readback. Never grant
+    // access to legacy GM bytes, infer an effect succeeded, or bypass a v2
+    // Binding/Epoch check. If old local storage is accessible, use it normally.
+    let vfs:VirtualFileSystem|undefined, observedRevision:string, nativeOnly=false;
+    try {
+      vfs=await this.recoveryVfs(workspace, operation.epoch, operation.bindingRevision, assigned);
+      observedRevision=(await vfs.snapshot()).revision;
+    } catch(error) {
+      if (workspace.contractVersion===2 ||
+          !(error instanceof BrowserError) ||
+          !["SCOPE_UNBOUND","SCOPE_DENIED"].includes(error.code))
+        throw error;
+      const first=await this.adapter.snapshot();
+      if(!equalIdentity(first.identity,nativeIdentity))
+        throw new BrowserError("BINDING_MISMATCH","Native generator identity changed during legacy recovery.");
+      const second=await this.adapter.snapshot();
+      if(!equalIdentity(first.identity,second.identity) || first.revision!==second.revision)
+        throw new BrowserError("STALE_REVISION","Native source changed during legacy recovery inspection.");
+      observedRevision=first.revision;
+      nativeOnly=true;
+      vfs=undefined;
+    }
+    const observedDigest = observedRevision.split(":")[1];
+    if (!/^[a-f0-9]{64}$/.test(observedDigest??""))
+      throw new BrowserError("INVALID_INPUT","Verified native source digest is required for resolution.");
+    // Durable evidence explicitly identifies the narrower native-only
+    // observation. Missing historical GM files remain outside this readback.
+    const operatorEvidence=(nativeOnly?
+      "Legacy v1: native source only; retired userscript-local files unavailable. ":"")+
+      operation.operatorEvidence.trim();
     const resolution = await this.transport.request(
       "POST",
       `/api/v1/admin/workspaces/${workspaceId}/resolve`,
@@ -800,22 +829,24 @@ export class BrowserController {
         operationId,
         epoch: operation.epoch,
         bindingRevision: operation.bindingRevision,
-        observedRevision: snapshot.revision,
+        observedRevision,
         observedDigest,
-        evidence: operation.operatorEvidence.slice(0, 512),
+        evidence: operatorEvidence.slice(0, 512),
         acknowledgeUncertainty: true,
       },
     );
     // Local source acknowledgement is a separate durable record; the original effect status is retained.
     // Only the journal owned by this exact external operation may be
     // acknowledged. Other unknown writes/imports are independent holds.
-    for (const journal of (await vfs.unresolved()).filter(j=>j.gatewayOperationId===operationId))
-      await vfs.acknowledgeReconciliation(journal.id, snapshot.revision);
-    const key = this.operationPrefix(workspaceId, vfs) + operationId,
-      local = await this.store.get<LocalOperation>(key);
-    if (local) {
-      local.resolvedByOperator = true;
-      await this.store.set(key, local);
+    if (vfs && !nativeOnly) {
+      for (const journal of (await vfs.unresolved()).filter(j=>j.gatewayOperationId===operationId))
+        await vfs.acknowledgeReconciliation(journal.id, observedRevision);
+      const key = this.operationPrefix(workspaceId, vfs) + operationId,
+        local = await this.store.get<LocalOperation>(key);
+      if (local) {
+        local.resolvedByOperator = true;
+        await this.store.set(key, local);
+      }
     }
     void resolution;
     this.updateStatus({
