@@ -1,4 +1,5 @@
 import {BrowserError,base64ToBytes,bytesToBase64,digest} from './native-types.js';
+import {inspectCaptureImage} from '../../../packages/contracts/src/capture-image.js';
 import type {VerifiedPng} from './capture-png.js';
 
 export type CaptureFormat='png'|'jpeg'|'webp';
@@ -31,13 +32,6 @@ async function encode(png:Uint8Array,width:number,height:number,mime:LossyMime,q
     return await canvas.convertToBlob({type:mime,quality});
   }finally{bitmap.close();}
 }
-function signature(bytes:Uint8Array,mime:LossyMime):boolean{
-  if(mime==='image/jpeg')return bytes.length>=4&&bytes[0]===255&&bytes[1]===216&&
-    bytes[2]===255&&bytes.at(-2)===255&&bytes.at(-1)===217;
-  return bytes.length>=20&&String.fromCharCode(...bytes.subarray(0,4))==='RIFF'&&
-    String.fromCharCode(...bytes.subarray(8,12))==='WEBP'&&
-    new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(4,true)===bytes.length-8;
-}
 /** Conversion is downstream of the independent PNG pixel and geometry check.
  * Native Firefox codec output is verified again before exposure. Test seams
  * are injected only at construction of the isolated extension implementation. */
@@ -57,7 +51,11 @@ export async function encodeVerifiedCapture(png:VerifiedPng,format:CaptureFormat
   if(blob.type!==mime)invalid('UNSUPPORTED_INTERFACE','Firefox substituted a different image format.');
   if(blob.size<1||blob.size>1024*1024)invalid('LIMIT_EXCEEDED','Encoded capture exceeds the 1 MiB budget.');
   const bytes=new Uint8Array(await blob.arrayBuffer());
-  if(bytes.length!==blob.size||!signature(bytes,mime))invalid('INVALID_IMAGE','Encoded capture MIME or integrity is invalid.');
+  if(bytes.length!==blob.size)invalid('INVALID_IMAGE','Encoded capture byte length changed.');
+  try {
+    const structure=inspectCaptureImage(bytes,mime);
+    if(structure.width!==png.width||structure.height!==png.height)invalid('INVALID_IMAGE','Encoded capture dimensions differ.');
+  }catch{return invalid('INVALID_IMAGE','Encoded capture structure or MIME is invalid.');}
   let dimensions:{width:number;height:number};
   try{dimensions=await decoder(blob);}catch{return invalid('INVALID_IMAGE','Firefox could not decode the converted capture.');}
   if(dimensions.width!==png.width||dimensions.height!==png.height)

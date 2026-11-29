@@ -2,13 +2,14 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {encodeVerifiedCapture} from '../../apps/extension/src/capture-encoding.js';
+import {captureFixtures} from '../fixtures/capture-images.js';
 import type {VerifiedPng} from '../../apps/extension/src/capture-png.js';
 
 const png:VerifiedPng={width:2,height:3,length:1,sha256:'a'.repeat(64),
   content:[{type:'image',mimeType:'image/png',data:'AA=='}]};
 const decode=async()=>({width:2,height:3});
-const jpeg=Uint8Array.from([255,216,255,0,255,217]);
-const webp=Uint8Array.from([82,73,70,70,12,0,0,0,87,69,66,80,86,80,56,32,0,0,0,0]);
+const jpeg=Uint8Array.from(Buffer.from(captureFixtures['image/jpeg'],'base64'));
+const webp=Uint8Array.from(Buffer.from(captureFixtures['image/webp'],'base64'));
 test('capture encoding preserves PNG and verifies requested native codec output',async()=>{
   assert.deepEqual((await encodeVerifiedCapture(png)).content,png.content);
   for(const [format,bytes] of [['jpeg',jpeg],['webp',webp]] as const){
