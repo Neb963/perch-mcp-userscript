@@ -287,6 +287,16 @@ export class BackgroundStateClient implements KeyValueStore {
   diagnostics(){return {failures:this.failures.map(row=>({...row}))};}
   constructor(private readonly runtime: ExtensionRuntime) {}
   async bindLease(lease:ClaimedLease):Promise<void>{
+    try{await this.bindLeaseInternal(lease);}
+    catch(error){
+      const raw=error instanceof BrowserError?error.code:"SCOPE_MESSAGE_FAILED";
+      const code=/^[A-Z][A-Z0-9_]{1,47}$/.test(raw)?raw:"SCOPE_MESSAGE_FAILED";
+      this.failures.push({at:Date.now(),operation:"bind",category:"LEASE_SCOPE",code});
+      if(this.failures.length>32)this.failures.shift();
+      throw error;
+    }
+  }
+  private async bindLeaseInternal(lease:ClaimedLease):Promise<void>{
     this.lastLease=undefined;
     this.alias=undefined;
     const requestId=crypto.randomUUID();

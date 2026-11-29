@@ -453,8 +453,8 @@ export async function buildDiagnosticReport(
           })) : [],
     },
     storage: {failures:Array.isArray(record(local.storage).failures)?(record(local.storage).failures as unknown[]).slice(-32).filter(isRecord).map(row=>({
-      at:num(row.at),operation:["get","set","delete","list"].includes(str(row.operation))?row.operation:"other",
-      category:["LIST","STOP_MARKER","TRANSITION_RECEIPT","BINDING_DATA","PAIRING","INSTALLATION_ID","OTHER"].includes(str(row.category))?row.category:"OTHER",
+      at:num(row.at),operation:["get","set","delete","list","bind"].includes(str(row.operation))?row.operation:"other",
+      category:["LIST","STOP_MARKER","TRANSITION_RECEIPT","BINDING_DATA","PAIRING","INSTALLATION_ID","LEASE_SCOPE","OTHER"].includes(str(row.category))?row.category:"OTHER",
       code:/^[A-Z][A-Z0-9_]{1,47}$/.test(str(row.code))?row.code:"UNKNOWN",
     })):[]},
     native: (()=>{

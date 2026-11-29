@@ -114,7 +114,7 @@ export class FirefoxStorageLeaseAuthority {
   private readonly now:()=>number;
   constructor(private readonly extensionId:string,
     private readonly store:KeyValueStore,
-    private readonly fetcher:LeaseFetcher=fetch,
+    private readonly fetcher:LeaseFetcher=(input,init)=>globalThis.fetch(input,init),
     options:StorageScopeRefreshOptions={}) {
     const refreshMs=options.refreshMs??STORAGE_SCOPE_REFRESH_MS;
     if(!Number.isSafeInteger(refreshMs)||refreshMs<0||
@@ -312,13 +312,13 @@ export class FirefoxStorageLeaseAuthority {
         body:JSON.stringify({workspaceId:claim.workspaceId,epoch:claim.epoch,
           tabInstanceId:claim.tabInstanceId}),
       });
-      if(!response.ok)denied("REVOKED");
+      if(!response.ok)denied(response.status===401||response.status===403?"REVOKED":"SCOPE_HTTP_"+response.status);
       const size=Number(response.headers.get("content-length")||0);
       if(size>16*1024)denied();
       const body=await response.text();
       if(body.length>16*1024)denied();
-      result=JSON.parse(body) as Heartbeat;
-    }catch(error){if(error instanceof BrowserError)throw error;return denied("SCOPE_UNAVAILABLE");}
+      try{result=JSON.parse(body) as Heartbeat;}catch{return denied("SCOPE_RESPONSE_INVALID");}
+    }catch(error){if(error instanceof BrowserError)throw error;return denied(abort.signal.aborted?"SCOPE_FETCH_TIMEOUT":"SCOPE_FETCH_FAILED");}
     finally{clearTimeout(timeout);}
     if(!result||!validServerScope(result.storageScope)||
       result.storageScope.workspaceId!==claim.workspaceId||

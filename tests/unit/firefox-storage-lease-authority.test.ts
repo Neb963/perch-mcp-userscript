@@ -288,3 +288,38 @@ test("actual state broker pre/post validation uses one remote proof for 60 local
   assert.equal(expired.ok,true);
   assert.equal(h.requests(),2,"expiry requires another independently verified proof");
 });
+
+test("default browser fetch receiver is the global, not the storage authority instance",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  const original=globalThis.fetch;
+  let calls=0;
+  try{
+    // Window.fetch is a WebIDL operation; Node fetch accepts arbitrary this.
+    // This receiver-sensitive fixture reproduces the browser-only defect
+    // without making a real network request or weakening the broker.
+    globalThis.fetch=function(this:unknown,input:RequestInfo|URL,init?:RequestInit){
+      calls++;
+      assert.equal(this,globalThis,"WebIDL fetch must receive the global receiver");
+      return h.fetcher(String(input),init!);
+    };
+    const authority=new FirefoxStorageLeaseAuthority(sender.id!,h.store);
+    const scope=await authority.bind(sender,lease);
+    assert.equal(scope.epoch,lease.epoch);
+    assert.equal(scope.connectorId,"connectorA");
+    assert.equal(calls,1);
+  }finally{globalThis.fetch=original;}
+});
+test("privileged proof transport failure is distinguished from revoked authorization",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  const failed=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async()=>{throw new TypeError("synthetic network failure")});
+  await assert.rejects(failed.bind(sender,lease),{code:"SCOPE_FETCH_FAILED"});
+  assert.equal(await failed.current(sender),null);
+  const unavailable=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async()=>new Response("{}",{status:503}));
+  await assert.rejects(unavailable.bind(sender,lease),{code:"SCOPE_HTTP_503"});
+  const rejected=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async()=>new Response("{}",{status:403}));
+  await assert.rejects(rejected.bind(sender,lease),{code:"REVOKED"});
+  const malformed=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async()=>new Response("not-json",{status:200}));
+  await assert.rejects(malformed.bind(sender,lease),{code:"SCOPE_RESPONSE_INVALID"});
+});

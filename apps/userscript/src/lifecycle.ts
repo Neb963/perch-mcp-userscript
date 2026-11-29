@@ -120,7 +120,7 @@ export class NativeLifecycle {
  * a useful panels-only import is NEVER equivalent to a verified saved source.
  */
 export class SavedSourceReader {
-  constructor(readonly fetchImpl: typeof fetch = fetch, readonly maxBytes = 64 * 1024 * 1024) {}
+  constructor(readonly fetchImpl: typeof fetch = (...args) => globalThis.fetch(...args), readonly maxBytes = 64 * 1024 * 1024) {}
   async read(slug: string, expected: NativeIdentity): Promise<NativeSnapshot> {
     if (!/^[a-z0-9][a-z0-9-]{0,119}$/.test(slug) || slug !== expected.slug)
       throw new BrowserError('BINDING_MISMATCH', 'Saved readback Slug does not match the bound Generator.');
@@ -155,7 +155,7 @@ export class SavedSourceReader {
  * Same-Generator ownership remains a native page-global attestation, not a
  * claim extracted from a public URL or editable generator content. */
 export class LiveLifecycleReadback implements LifecycleReadback {
-  constructor(readonly adapter:NativeAdapter,readonly fetcher:typeof fetch=fetch) {}
+  constructor(readonly adapter:NativeAdapter,readonly fetcher:typeof fetch=(...args)=>globalThis.fetch(...args)) {}
   async readGenerator(slug:string):Promise<SavedGenerator> {
     if(!/^[a-z0-9][a-z0-9-]{0,99}$/.test(slug))
       throw new BrowserError('INVALID_INPUT','Invalid public Generator Slug.');
