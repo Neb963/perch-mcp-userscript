@@ -28,7 +28,7 @@ test("XPI requires verified owner gate and isolated content RPC", () => {
   assert.match(content, /BOOT_CHANNEL/);
   assert.match(background, /installPrivilegedExtensionServices/);
   assert.match(manager, /<h2 id="activation-heading">Activate the extension<\/h2>/i);
-  assert.match(manager, /Workspaces and Connectors.*open your generator in Perchance Edit mode/is);
+  assert.match(manager, /Workspaces and Connectors.*Perchance editor.*Open your generator in Edit mode/is);
   assert.equal(manifest.browser_specific_settings.gecko.strict_min_version,"153.0");
   assert.deepEqual(manifest.web_accessible_resources,["compute-worker.js"]);
   assert.match(manifest.content_security_policy,/wasm-unsafe-eval/);
