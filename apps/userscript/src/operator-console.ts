@@ -67,6 +67,40 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   let lastRefreshSucceeded=false;
   let current:Snapshot|undefined,selected:Tab=client.configuration().paired?"Home":"Settings";
   let chosenWorkspaceId="",chosenConnectorId="";
+  let legacyRetirementKey:string|undefined,legacyRetirementRevision:number|undefined;
+  let legacyRetirementInFlight:Promise<void>|undefined;
+  let legacyRetirementError:string|undefined;
+  /** A management write is retried only using its original idempotency key.
+   * Each new Registry revision gets an independent intent.
+   */
+  async function retireLegacy(record:Row):Promise<boolean>{
+    const total=count(record.legacyWorkspaces)+count(record.legacyConnectors);
+    if(!total){legacyRetirementError=undefined;legacyRetirementKey=undefined;return false;}
+    if(record.automaticRetirementSupported!==true){
+      legacyRetirementError="Gateway update required for automatic legacy cleanup.";
+      return false;
+    }
+    if(!Number.isSafeInteger(record.expectedRevision)){
+      legacyRetirementError="Legacy cleanup needs a valid Registry revision.";
+      return false;
+    }
+    if(!legacyRetirementKey||legacyRetirementRevision!==record.expectedRevision){
+      legacyRetirementKey=crypto.randomUUID();
+      legacyRetirementRevision=Number(record.expectedRevision);
+    }
+    if(!legacyRetirementInFlight){
+      const key=legacyRetirementKey,expectedRevision=legacyRetirementRevision;
+      legacyRetirementInFlight=client.request("POST",ADMIN+"/legacy/reset",
+        {expectedRevision},{idempotencyKey:key}).then(()=>{
+          legacyRetirementError=undefined;
+        }).catch(e=>{
+          legacyRetirementError="Old configuration cleanup was not confirmed ("+
+            (codeOf(e)||"NETWORK_OR_GATEWAY_FAILURE")+").";
+        }).finally(()=>{legacyRetirementInFlight=undefined;});
+    }
+    await legacyRetirementInFlight;
+    return !legacyRetirementError;
+  }
   let status:ManagerStatus={connection:client.configuration().paired?"offline":"unpaired"};
   const recoveryDetails=new Map<string,{remote:Row;local?:Row;localError?:string}>();
   let pendingConfirm:{cancel:()=>void}|undefined;
@@ -174,13 +208,27 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         lastRefreshSucceeded=true;feedback("Pair your gateway to continue.");
         return;
       }
-      const state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
-      const [workspaces,connectors,legacy,identity,pending]=await Promise.all([
+      let state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
+      let legacy=await setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),
+        {previewError:"LEGACY_PREVIEW_UNAVAILABLE"});
+      // User-approved legacy retirement is automatic once pairing and the
+      // deployed v2 cleanup contract are verified. It never blocks v2 setup.
+      if(legacy.previewError)legacyRetirementError="Legacy inventory unavailable; v2 setup remains enabled.";
+      else if(count(legacy.legacyWorkspaces)+count(legacy.legacyConnectors)>0){
+        if(await retireLegacy(legacy)){
+          // The write may have committed before its HTTP response. Canonical
+          // readback, not optimistic UI state, establishes successful deletion.
+          state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
+          legacy=await setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),
+            {previewError:"LEGACY_PREVIEW_UNAVAILABLE"});
+          if(count(legacy.legacyWorkspaces)+count(legacy.legacyConnectors)>0)
+            legacyRetirementError="Old configuration remains; refresh to retry cleanup.";
+        }
+      }else legacyRetirementError=undefined;
+      const [workspaces,connectors,identity,pending]=await Promise.all([
         loadList(ADMIN+"/workspaces",signal),
         asRow(state.rollout).developmentContractV2Enabled===true?
           loadList(ADMIN+"/connectors",signal):Promise.resolve([]),
-        setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),
-          {previewError:"LEGACY_PREVIEW_UNAVAILABLE"}),
         setting(()=>client.currentIdentity(),undefined),
         setting(()=>client.transitionReceipts?.list()??Promise.resolve([]),[]),
       ]);
@@ -194,7 +242,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       ]);
       if(serial!==requestSerial||destroyed||!opened)return;
       current={state,workspaces,connectors,legacy,identity,pending,approvals,activity};
-      render();lastRefreshSucceeded=true;feedback("Up to date.");
+      render();lastRefreshSucceeded=true;
+      feedback(legacyRetirementError??"Up to date.",!!legacyRetirementError);
     }catch(e){
       if(serial!==requestSerial||!opened||destroyed)return;
       // Never retain actionable remote state after an unsuccessful refresh.
@@ -432,12 +481,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           button("Review approvals",()=>navigate("Agents")));
       }
     }else text(use,"Complete the setup above to reveal the Connector URL.","hint");
-    const legacyW=count(s.legacy.legacyWorkspaces),legacyC=count(s.legacy.legacyConnectors);
-    if(legacyW+legacyC>0){
-      const old=section(main,"Previous configuration","card muted-card");
-      text(old,(legacyW+legacyC)+" old records · not required for v2 setup.","hint");
-      actions(old,button("Remove old configuration",()=>navigate("Settings")));
-    }
+    if(legacyRetirementError)text(main,legacyRetirementError,"small muted");
+
   }
   function renderWorkspaces(s:Snapshot):void{
     headline("Workspaces","Each Workspace is one generator project. Connectors grant agents access to selected Workspaces.");
@@ -705,43 +750,12 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(gate!=="READY")text(stateCard,
         "Update Cloudflare Worker variables and redeploy the current version. You do not need to pair again.","small");
       const oldCount=count(s.legacy.legacyWorkspaces)+count(s.legacy.legacyConnectors);
-      if(s.legacy.previewError){
-        const old=section(main,"Previous configuration","card warning");
-        text(old,"The gateway did not provide a verified deletion preview. No records were changed.");
-        actions(old,button("Retry inspection",()=>{void refresh();}));
-      }else if(oldCount>0){
-        const blocked=count(s.legacy.blockedWorkspaces);
-        const old=section(main,"Remove previous configuration","card warning");
-        text(old,oldCount+" legacy Workspace/Connector records. They are not used for new v2 connections.","hint");
-        if(blocked>0)text(old,blocked+
-          " old Workspace(s) contain unresolved operations. Removing configuration revokes access but cannot undo or verify those effects.","small");
-        const confirmation=field("Type DELETE to confirm");
-        old.append(confirmation.label);
-        let acknowledged:HTMLInputElement|undefined;
-        if(blocked>0){
-          const agree=node("label",undefined,"confirm-risk"),check=node("input");
-          check.type="checkbox";check.setAttribute("aria-label","Accept unresolved old operations");
-          agree.append(check,node("span",
-            "I accept that old operations may have affected source and their outcome remains unknown."));
-          old.append(agree);acknowledged=check;
-        }
-        actions(old,actionButton("Delete previous configuration",async()=>{
-          if(confirmation.input.value!=="DELETE")throw new OperatorInputError("Type DELETE to authorize deletion.");
-          if(blocked>0&&!acknowledged?.checked)
-            throw new OperatorInputError("Acknowledge unresolved old operations before deletion.");
-          if(!await confirmOperator("Revoke and delete the previous configuration? Generator source is not deleted."))return false;
-          const latest=asRow(await client.request("GET",ADMIN+"/legacy"));
-          if(latest.expectedRevision!==s.legacy.expectedRevision ||
-              count(latest.blockedWorkspaces)!==blocked)
-            throw new Error("Previous configuration changed. Refresh before deleting.");
-          const uncertain=blocked>0;
-          await client.request("POST",ADMIN+"/legacy/reset",{
-            expectedRevision:latest.expectedRevision,
-            confirm:uncertain?"DELETE_LEGACY_WITH_UNCERTAIN_EFFECTS":
-              "DELETE_LEGACY_CONFIGURATION",
-            ...(uncertain?{acknowledgeUncertainEffects:true}:{})
-          });
-        },"danger"));
+      if(oldCount>0||legacyRetirementError){
+        const old=section(main,"Previous configuration","card");
+        text(old,legacyRetirementError??
+          "Retiring "+oldCount+" previous Workspace/Connector records automatically.",
+          "small muted");
+        if(legacyRetirementError)actions(old,button("Retry cleanup",()=>{void refresh();}));
       }
 
     }
