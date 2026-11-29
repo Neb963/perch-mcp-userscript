@@ -192,7 +192,7 @@ function receiptPaths(step: BatchArgumentsV2['actions'][number]): string[] {
 
 /** Reserve space for path outcomes and digest-pinned read continuations. */
 export function batchEvidenceReserve(batch: BatchArgumentsV2): number {
-  return batch.actions.reduce((size, step) => size + receiptPaths(step).reduce(
+  return batch.actions.reduce((size, step) => size + (step.tool==='capture_page_image'?2048:0) + receiptPaths(step).reduce(
     (bytes, path) => bytes + utf8.encode(JSON.stringify(path)).byteLength + (step.tool === 'read' ? 400 : 96), 0),
   batchLedgerBaseBytes);
 }

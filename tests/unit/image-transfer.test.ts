@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { ImageTransferHandler, isImageTransferTool, IMAGE_MAX_BYTES, IMAGE_CHUNK_BYTES, IMAGE_TTL_MS, type ImageLease, type ImageOperation } from "../../apps/gateway/src/image-transfer.js";
 import { uploadImageResult } from "../../apps/extension/src/image-transfer.js";
 import { projectMcpImages } from "../../apps/gateway/src/mcp-media.js";
+import {uploadCaptureImageResult} from '../../apps/extension/src/image-transfer.js';
+import {captureFixtures} from '../fixtures/capture-images.js';
 
 class MemoryRecords {
   rows = new Map<string, unknown>();
@@ -237,4 +239,44 @@ test('R04 only image tools can create an async result-hydration/revocation windo
   for(const tool of ['read','write','batch','operation_status','execute_js','save_generator',
     'list_files','workspace_status','cancel_operation','fetch_generator','capture_page_image_extra'])
     assert.equal(isImageTransferTool(tool),false,tool);
+});
+
+test('v2 batch capture commits exact codec dimensions and projects only successful admitted capture slots',async()=>{
+  const f=fixture();
+  f.op.tool='batch';f.op.target='w2.ws.1.1';
+  f.op.args={actions:[{tool:'read',args:{}},{tool:'capture_page_image',args:{format:'jpeg'}},
+    {tool:'capture_page_image',args:{format:'webp'}}]};
+  const capture=(mime:keyof typeof captureFixtures)=>({width:2,height:3,mimeType:mime,
+    content:[{type:'image',mimeType:mime,data:captureFixtures[mime]}]});
+  const options={operation:f.operation,send:f.send};
+  await assert.rejects(uploadCaptureImageResult(capture('image/png'),options,0),{code:'INVALID_IMAGE'});
+  await assert.rejects(uploadCaptureImageResult(capture('image/webp'),options,2),{code:'SCOPE_DENIED'});
+  const first=await uploadCaptureImageResult(capture('image/jpeg'),options,0);
+  const second=await uploadCaptureImageResult(capture('image/webp'),options,1);
+  f.op.phase='PARTIAL';delete f.op.args;
+  const terminal={operationId:f.op.operationId,tool:'batch',contractVersion:2,status:'PARTIAL',data:{
+    operationId:f.op.operationId,status:'PARTIAL',data:{steps:[
+      {tool:'read',index:0,status:'SUCCEEDED',stepId:f.op.operationId+':0',result:{content:'not an image'}},
+      {tool:'capture_page_image',index:1,status:'SUCCEEDED',stepId:f.op.operationId+':1',result:first},
+      {tool:'capture_page_image',index:2,status:'SUCCEEDED',stepId:f.op.operationId+':2',result:second},
+    ]}}};
+  const hydrated=await f.handler.hydrate(terminal,f.scope);
+  const projected=projectMcpImages(hydrated);
+  assert.deepEqual(projected.images,[capture('image/jpeg').content[0],capture('image/webp').content[0]]);
+  assert.ok(!JSON.stringify(projected.data).includes(captureFixtures['image/jpeg']));
+  assert.ok(!JSON.stringify(projected.data).includes(captureFixtures['image/webp']));
+  const swapped=structuredClone(terminal);
+  swapped.data.data.steps[1]!.result=second;
+  await assert.rejects(f.handler.hydrate(swapped,f.scope));
+});
+test('v2 capture refuses dimension mismatch and signature-only bytes before manifest READY',async()=>{
+  for(const invalid of [true,false]){
+    const f=fixture();f.op.tool='capture_page_image';f.op.target='w2.ws.1.1';f.op.args={};
+    const bytes=invalid?Buffer.from([137,80,78,71,13,10,26,10]):Buffer.from(captureFixtures['image/png'],'base64');
+    await assert.rejects(uploadCaptureImageResult({width:3,height:3,
+      content:[{type:'image',mimeType:'image/png',data:bytes.toString('base64')}]},
+      {operation:f.operation,send:f.send}),{code:'INVALID_IMAGE'});
+    f.op.phase='SUCCEEDED';
+    await assert.rejects(f.handler.read({operationId:f.op.operationId,index:0,byteLength:bytes.length,sha256:await hash(bytes)},'image/png',f.scope),{code:'INVALID_INPUT'});
+  }
 });

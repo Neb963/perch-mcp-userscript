@@ -12,7 +12,7 @@ test("v2 capture uploads one 192KiB-chunked image and retains compact MCP refere
   const pixels=Buffer.alloc(712_000,0x3f);
   const sha256=createHash("sha256").update(pixels).digest("hex");
   const original={content:[{type:"image",mimeType:"image/png",
-    data:pixels.toString("base64")}],sourceRevision:"rev",previewRevision:"rev"};
+    data:pixels.toString("base64")}],width:640,height:480,sourceRevision:"rev",previewRevision:"rev"};
   let nextOffset=0,calls=0,chunkCalls=0;
   const published:Uint8Array[]=[];
   const uploaded=await uploadCaptureImageResult(original,{
@@ -27,7 +27,7 @@ test("v2 capture uploads one 192KiB-chunked image and retains compact MCP refere
       if(body.action==="start"){
         assert.equal(body.byteLength,pixels.length);
         assert.equal(body.sha256,sha256);
-        assert.equal(body.mimeType,"image/png");
+        assert.equal(body.mimeType,"image/png");assert.equal(body.width,640);assert.equal(body.height,480);
         return {operationId:operation.operationId,index:0,nextOffset,committed:false};
       }
       if(body.action==="chunk"){
@@ -74,7 +74,7 @@ test("v2 screenshot never replays image upload after ambiguous chunk acknowledge
   let sends=0;
   const bytes=Buffer.alloc(100);
   await assert.rejects(()=>uploadCaptureImageResult({
-    content:[{type:"image",mimeType:"image/png",data:bytes.toString("base64")}],
+    content:[{type:"image",mimeType:"image/png",data:bytes.toString("base64")}],width:1,height:1,
   },{
     operation,send:async body=>{
       sends++;

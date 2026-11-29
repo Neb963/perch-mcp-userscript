@@ -1235,8 +1235,14 @@ export class BrowserController {
     await this.store.set(key,intent);
     await reply('RUNNING');
     let result: Record<string,unknown>;
+    const transferCapture=(data:unknown,index=0)=>uploadCaptureImageResult(data,{
+      operation:envelope,signal,
+      send:body=>this.transport.tab('/api/v1/tab/image',{
+        ...body,...this.ids(lease),bindingRevision:lease.bindingRevision,operationId,
+      },lease.leaseCredential,{signal}),
+    },index);
     const context: DevelopmentContext = {
-      envelope,vfs,signal,assertCurrent,
+      envelope,vfs,signal,assertCurrent,transferCapture,
       permit: async (kind, inputDigest) => {
         await assertCurrent();
         const segment = {sequence:intent.segments.length,kind,digest:inputDigest};
@@ -1264,13 +1270,7 @@ export class BrowserController {
         // The v2 terminal cannot hold raw image base64. Transfer exactly one
         // bounded screenshot through the original durable 192KiB gateway
         // image channel before persisting the terminal result.
-        data = await uploadCaptureImageResult(data, {
-          operation: envelope, signal,
-          send: body => this.transport.tab('/api/v1/tab/image', {
-            ...body, ...this.ids(lease), bindingRevision:lease.bindingRevision,
-            operationId:envelope.operationId,
-          }, lease.leaseCredential, { signal }),
-        });
+        data = await transferCapture(data);
       }
       const reported = data as {status?:string; effectState?:string};
       const status = reported?.status === 'PARTIAL' || reported?.status === 'UNKNOWN' || (reported?.status==='REJECTED' || reported?.status==='CANCELLED') ? reported.status : 'SUCCEEDED';

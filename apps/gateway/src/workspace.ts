@@ -1,5 +1,6 @@
 import { withSqlUsage } from "./sql-meter.js";
 import { ImageTransferHandler, isImageTransferTool } from "./image-transfer.js";
+import {hasBatchImageResults} from './image-result-shape.js';
 import { MusicHandler } from "./media/handler.js";
 import type { DurableObjectState, WebSocket as DurableSocket } from "@cloudflare/workers-types";
 import {
@@ -972,7 +973,7 @@ export class Workspace {
         (typeof b.bindingRevision === 'number' ? b.bindingRevision : undefined);
       const mightHydrateImage = path === '/internal/status' &&
         typeof b.agentId === 'string' && imageBindingRevision !== undefined &&
-        isImageTransferTool(op.tool);
+        (isImageTransferTool(op.tool)||hasBatchImageResults(summary));
       if (mightHydrateImage) {
         try {
           data = await this.images.hydrate(summary, {workspaceId: op.workspaceId, operationId,

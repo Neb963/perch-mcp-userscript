@@ -10,6 +10,8 @@ export interface ImageUploadOptions {
   operation: BrowserImageScope;
   send(body: Record<string, unknown>): Promise<unknown>;
   signal?: AbortSignal;
+  /** Internal fixed capture index and decoded dimensions, never public input. */
+  capture?: {index:number;width:number;height:number};
 }
 const MAX_BYTES = 1024 * 1024;
 const CHUNK_BYTES = 192 * 1024;
@@ -45,7 +47,7 @@ export async function uploadImageResult(result: unknown, options: ImageUploadOpt
     const bytes = Uint8Array.from(raw, (char) => char.charCodeAt(0));
     total += bytes.length;
     if (total > MAX_BYTES) fail("Combined image result exceeds 1 MiB.", "LIMIT_EXCEEDED");
-    return { index, mimeType: block.mimeType, bytes };
+    return { index:options.capture?options.capture.index+index:index, mimeType: block.mimeType, bytes };
   });
   const content: Record<string, unknown>[] = [];
   for (const image of images) {
@@ -57,7 +59,8 @@ export async function uploadImageResult(result: unknown, options: ImageUploadOpt
       checkSignal(options.signal);
       return progress(response, options.operation.operationId, image.index, image.bytes.length);
     };
-    let state = await send("start", { byteLength: image.bytes.length, sha256, mimeType: image.mimeType });
+    let state = await send("start", { byteLength: image.bytes.length, sha256, mimeType: image.mimeType,
+      ...(options.capture?{width:options.capture.width,height:options.capture.height}:{}) });
     // At most six chunks per 1 MiB image. Resume only server-acknowledged exact byte ranges.
     for (let count = 0; state.nextOffset < image.bytes.length && count < 6; count++) {
       const offset = state.nextOffset, end = Math.min(offset + CHUNK_BYTES, image.bytes.length);
@@ -79,7 +82,7 @@ export async function uploadImageResult(result: unknown, options: ImageUploadOpt
  * SUCCEEDED with resultAvailability=TOO_LARGE.
  */
 export async function uploadCaptureImageResult(
-  result: unknown, options: ImageUploadOptions,
+  result: unknown, options: ImageUploadOptions, index=0,
 ): Promise<unknown> {
   if (!object(result) || !Array.isArray(result.content) ||
       result.content.length !== 1 ||
@@ -87,5 +90,10 @@ export async function uploadCaptureImageResult(
       !["image/png","image/jpeg","image/webp"].includes(String(result.content[0].mimeType)) ||
       typeof result.content[0].data !== "string")
     fail("A successful screenshot must contain exactly one supported capture image block.");
-  return uploadImageResult(result, options);
+  if(!Number.isSafeInteger(index)||index<0||index>3||
+    !Number.isSafeInteger(result.width)||!Number.isSafeInteger(result.height)||
+    (result.width as number)<1||(result.height as number)<1||
+    (result.width as number)>2048||(result.height as number)>2048)
+    fail("Capture transfer requires exact bounded decoded dimensions.","INVALID_IMAGE");
+  return uploadImageResult(result, {...options,capture:{index,width:result.width as number,height:result.height as number}});
 }

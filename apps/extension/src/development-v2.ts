@@ -18,6 +18,7 @@ export interface DevelopmentContext {
   assertCurrent: () => Promise<void>;
   permit(kind: SegmentRequest['kind'], digest: string): Promise<void>;
   recordStep(step: Omit<BatchStep, 'result'>): Promise<void>;
+  transferCapture?(result:unknown,index:number):Promise<unknown>;
   additional(name: BrowserToolV2, args: Record<string, unknown>, scope: FilesystemCallScope): Promise<unknown>;
 }
 const utf8 = new TextEncoder();
@@ -455,6 +456,7 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
   let known = false;
   let uncertain = false;
   let available = batchResultBudget - batchEvidenceReserve(batch);
+  let imageBytes=0,imageIndex=0;
   const base = (index: number, status: StepStatus, effectState: StepEffect): BatchStep => ({
     index, stepId: context.envelope.operationId + ':' + index, id: actions[index]!.id,
     tool: actions[index]!.tool, status, effectState,
@@ -562,6 +564,17 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
     let result: unknown;
     try {
       result = await run(action.tool, action.args);
+      if(action.tool==='capture_page_image'){
+        if(!context.transferCapture)throw new BrowserError('UNSUPPORTED_INTERFACE','Scoped capture result transport unavailable.');
+        const size=(result as {byteLength?:unknown})?.byteLength;
+        if(!Number.isSafeInteger(size)||(size as number)<1||imageBytes+(size as number)>1024*1024||imageIndex>=4)
+          throw new BrowserError('LIMIT_EXCEEDED','Batch image aggregate exceeds 1 MiB or four blocks.');
+        result=await context.transferCapture(result,imageIndex);
+        await context.assertCurrent();
+        imageBytes+=size as number;imageIndex++;
+        if(utf8.encode(JSON.stringify(result)).byteLength>2048)
+          throw new BrowserError('LIMIT_EXCEEDED','Capture metadata exceeds reserved batch result space.');
+      }
     } catch (error) {
       const failure = stepFailure(error, mayEffect);
       await append({...base(index, failure.status, failure.effectState), code: failure.code});
@@ -574,7 +587,7 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
       return stop(failure, index + 1);
     }
     await append({...base(index, 'SUCCEEDED', mayEffect ? 'KNOWN' : 'NONE'),
-      result: boundedResult(action.tool, result)});
+      result: action.tool==='capture_page_image'?result:boundedResult(action.tool, result)});
   }
   return {status: 'SUCCEEDED', effectState: known ? 'KNOWN' : 'NONE', steps};
 }
