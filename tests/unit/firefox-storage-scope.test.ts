@@ -89,7 +89,19 @@ test("metadata enumeration reveals only own current and historical scope, never 
   assert.deepEqual(filterScopedKeys(list,null),["perch:fetch-approved-hosts"]);
 });
 
+test("Workspace-only legacy bytes and names remain quarantined even after reassignment",()=>{
+  const legacy=["perch:workspace:workspaceA:journal","perch:operation:workspaceA:op"];
+  for(const current of [scope,{...scope,connectorId:"connectorB",assignmentGeneration:4}]){
+    for(const input of legacy)for(const op of ["get","set","delete","list"] as const)
+      assert.equal(classifyScopedKey(input,op,current),"deny");
+    assert.deepEqual(filterScopedKeys(legacy,current),[]);
+  }
+});
+
 test("operator install signing key is neither foreign-accessible nor a wildcard for metadata",()=>{
+  const signer=key(own,"workspaceA",3,5,hash,1,"compat:backup-signing-key:"+own);
+  assert.equal(classifyScopedKey(signer,"get",scope),"current");
+  assert.deepEqual(filterScopedKeys([signer],scope),[]);
   assert.equal(classifyScopedKey("perch:backup-signing-key:"+own,"get",scope),"deny");
   assert.equal(classifyScopedKey("perch:backup-signing-key:other","get",scope),"deny");
   assert.equal(classifyScopedKey("perch:backup-signing-key:"+own,"get",null),"deny");

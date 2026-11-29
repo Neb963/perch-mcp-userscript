@@ -26,7 +26,6 @@ const id=/^[A-Za-z0-9_-]{1,128}$/;
 const digest=/^[a-f0-9]{64}$/;
 const generation=/^(?:0|[1-9][0-9]{0,15})$/;
 const bound=/^perch:binding-v2:([A-Za-z0-9_-]{1,128}):([A-Za-z0-9_-]{1,128}):(0|[1-9][0-9]{0,15}):(0|[1-9][0-9]{0,15}):([a-f0-9]{64}):epoch:([1-9][0-9]{0,15}):(.+)$/;
-const workspaceLegacy=/^perch:(?:workspace|operation):([A-Za-z0-9_-]{1,128}):/;
 const stopKey=/^perch:autoconnect-stop:([A-Za-z0-9_-]{1,128})$/;
 const globalKeys=new Set([
   "perch:installation-id","perch:pairing","perch:suggested-origin",
@@ -94,9 +93,9 @@ export function classifyScopedKey(
     return "current";
   }
   if(key.startsWith("perch:binding-v2:"))return "deny";
-  const legacy=workspaceLegacy.exec(key);
-  if(legacy)return legacy[1]===scope.workspaceId && op==="get"?
-    "historical-read":"deny";
+  // A Workspace-only legacy key cannot prove its original Connector,
+  // assignment, Binding or Epoch. Keep the bytes for explicit operator
+  // recovery; never authorize them from the current Workspace ID alone.
   if(key.startsWith("perch:workspace:")||key.startsWith("perch:operation:"))
     return "deny";
   if(inaccessiblePrefixes.some(prefix=>key.startsWith(prefix)))return "deny";
@@ -112,6 +111,8 @@ export function classifyScopedKey(
 export function filterScopedKeys(keys:readonly string[],scope:VerifiedStorageScope|null,
   now=Date.now()):string[] {
   return keys.filter(key=> {
+    // Signing keys are private metadata, including their scoped aliases.
+    if(key.includes(":compat:backup-signing-key:"))return false;
     const classification=classifyScopedKey(key,"get",scope,now);
     return classification==="current"||classification==="historical-read"||
       classification==="global"&&key!=="perch:installation-id"&&key!=="perch:pairing";

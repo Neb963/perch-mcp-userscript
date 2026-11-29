@@ -239,3 +239,28 @@ test("pairing recovery writes and credential reads do not depend on an obsolete 
   assert.deepEqual(await client.get("perch:pairing"),{schemaVersion:1,fixture:true});
   await assert.rejects(()=>client.get("perch:binding-v2:"+currentScope.installationId+":workspace:1:1:"+"a".repeat(64)+":epoch:1:root:local"));
 });
+
+// Exercise the privileged broker directly: the content-side alias mapper is
+// not a security boundary and must not be needed to hide ambiguous old keys.
+test("raw broker requests cannot read, mutate or enumerate Workspace-only legacy bytes",async()=>{
+  const store=new MemoryStore();
+  await store.set("perch:installation-id",currentScope.installationId);
+  const legacy=["perch:workspace:workspace:journal","perch:operation:workspace:op"];
+  for(const key of legacy)await store.set(key,{private:"original"});
+  let handler:((m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
+    sendMessage:async m=>handler?.(m,sender)};
+  let scope=currentScope;
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>scope);
+  for(const next of [currentScope,{...currentScope,connectorId:"replacement",assignmentGeneration:2}]){
+    scope=next;
+    for(const key of legacy)for(const op of ["get","set","delete"] as const){
+      const result=await runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op,key,
+        ...(op==="set"?{value:"overwrite"}:{})});
+      assert.equal((result as {code?:string}).code,"SCOPE_DENIED");
+    }
+    const listed=await runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"list",scopeRequired:true});
+    assert.deepEqual((listed as {keys?:string[]}).keys,[]);
+  }
+  for(const key of legacy)assert.deepEqual(await store.get(key),{private:"original"});
+});
