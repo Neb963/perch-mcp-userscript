@@ -95,7 +95,7 @@ test("recovered XPI: real gateway, privileged document broker, exact lease admis
     const receipt={key,workspaceId:workspace.id,action:"rebind"};
     await store.set(receiptKey,receipt);
     assert.deepEqual(await store.get(receiptKey),receipt);
-    const liveConnector=await get(admin+"/connectors/"+connector.id);
+    const liveConnector=await get(admin+"/agents/"+connector.id);
     const bound=await request(wpath+"/rebind",{expectedRevision:workspace.revision,
       expectedConnectorRevision:liveConnector.revision,binding,bindingProof:proof.proof},undefined,"POST",key);
     await store.delete(receiptKey);
