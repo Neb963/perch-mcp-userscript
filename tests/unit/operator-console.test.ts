@@ -441,7 +441,8 @@ test("failed recovery does not claim pairing or hide subsequent recovery action"
   try{
     await f.manager.open("Settings");
     f.click("Recover existing gateway");
-    await until(()=>f.root.textContent?.includes("AUTH_REQUIRED")??false);
+    await until(()=>f.root.textContent?.includes("Recovery secret rejected")??false);
+    assert.match(f.root.textContent??"",/RECOVERY_SECRET in Cloudflare/);
     assert.match(f.root.textContent??"",/Recover existing gateway/);
     assert.doesNotMatch(f.root.textContent??"",/synthetic-secret-not-persisted-in-document/);
   }finally{f.close();}
@@ -459,5 +460,20 @@ test("bootstrap-consumed pairing error points to recovery instead of repeated pa
     await until(()=>f.root.textContent?.includes("This gateway is already paired. Use Recover existing gateway instead.")??false);
     assert.ok([...f.root.querySelectorAll("button")].some(b=>b.textContent==="Recover existing gateway"));
     assert.doesNotMatch(f.root.textContent??"",/synthetic-bootstrap-not-shown/);
+  }finally{f.close();}
+});
+
+test("consumed recovery secret directs rotation without claiming success",async()=>{
+  const f=setup();
+  f.client.configuration=()=>({origin:"https://gateway.test",paired:false});
+  f.client.promptSecret=async()=>"test-only-secret-never-printed-in-operator-console";
+  f.client.recover=async()=>{throw Object.assign(new Error("Already consumed"),{code:"RECOVERY_CONSUMED"});};
+  try{
+    await f.manager.open("Settings");
+    f.click("Recover existing gateway");
+    await until(()=>f.root.textContent?.includes("This recovery secret has already been used")??false);
+    assert.match(f.root.textContent??"",/Rotate RECOVERY_SECRET/);
+    assert.match(f.root.textContent??"",/Recover existing gateway/);
+    assert.doesNotMatch(f.root.textContent??"",/test-only-secret-never-printed-in-operator-console/);
   }finally{f.close();}
 });
