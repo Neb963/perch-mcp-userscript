@@ -62,10 +62,9 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
     assert.equal(await standalone.text(),"");
     const unauthGet=await h.mf.dispatchFetch("https://capacity.test/mcp/"+agentId,{method:"GET",headers:{Accept:"text/event-stream"}});
     assert.equal(unauthGet.status,401);
-    // Same exact endpoint, OAuth token, protocol and transport. Change only
-    // the server-side catalog projection; default and rollback are identical.
+    // Catalog is fixed across all supported transports and protocols.
     const readCatalog=async()=>JSON.parse((await send({jsonrpc:"2.0",id:7,method:"tools/list"})).raw).result.tools as {name:string}[];
-    let current=await h.get("/api/v1/admin/agents/"+agentId);
+    const current=await h.get("/api/v1/admin/agents/"+agentId);
     const modern=async(method:string,params:Record<string,unknown>={},token=oauth.accessToken)=>{
       const response=await h.mf.dispatchFetch("https://capacity.test/mcp/"+agentId,{
         method:"POST",headers:{...(token?{Authorization:"Bearer "+token}:{}),
@@ -94,20 +93,21 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
     const serverInfo=(discovered._meta as Record<string,unknown>)?.["io.modelcontextprotocol/serverInfo"] as {name?:string}|undefined;
     assert.equal(serverInfo?.name,"perch-mcp");
     assert.equal(discovered.ttlMs,0);assert.equal(discovered.cacheScope,"private");
-    const profiles=[["minimal",1],["without-batch",18],["full",19]] as const;
-    for(const [catalogProfile,count] of profiles){
-      current=await h.request("/api/v1/admin/connectors/"+agentId,{expectedRevision:current.revision,catalogProfile},undefined,"PATCH");
-      const visible=await readCatalog();
-      assert.equal(visible.length,count);
-      assert.deepEqual(visible,tools.result!.tools!.filter(t=>catalogProfile==="full"||catalogProfile==="minimal"&&t.name==="workspace_status"||catalogProfile==="without-batch"&&t.name!=="batch"));
-      const modernList=await modern("tools/list");
-      assert.equal(modernList.ttlMs,0);assert.equal(modernList.cacheScope,"private");
-      assert.deepEqual(modernList.tools,visible);
-      for(const tool of modernList.tools as Array<Record<string,unknown>>){
-        assert.equal(typeof tool.title,"string");
-        assert.deepEqual(tool.securitySchemes,[{type:"oauth2",scopes:["mcp"]}]);
-        assert.deepEqual(tool._meta,{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]});
-      }
+    // A stale client may still attempt a diagnostic subset. Reject the old
+    // field instead of mutating the Connector or changing wire discovery.
+    await assert.rejects(h.request("/api/v1/admin/connectors/"+agentId,
+      {expectedRevision:current.revision,catalogProfile:"minimal"},undefined,"PATCH"));
+    assert.equal((await h.get("/api/v1/admin/agents/"+agentId)).revision,current.revision);
+    const visible=await readCatalog();
+    assert.equal(visible.length,19);
+    assert.deepEqual(visible,tools.result!.tools!);
+    const modernList=await modern("tools/list");
+    assert.equal(modernList.ttlMs,0);assert.equal(modernList.cacheScope,"private");
+    assert.deepEqual(modernList.tools,visible);
+    for(const tool of modernList.tools as Array<Record<string,unknown>>){
+      assert.equal(typeof tool.title,"string");
+      assert.deepEqual(tool.securitySchemes,[{type:"oauth2",scopes:["mcp"]}]);
+      assert.deepEqual(tool._meta,{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]});
     }
     // Public descriptors only: no OAuth tokens, account identifiers or fixture state.
     const full=tools.result!.tools!;

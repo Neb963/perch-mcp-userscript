@@ -1,11 +1,13 @@
 # Current work
 
-Phase: C10 — extension runtime relocation
+Phase: C11 and independently eligible C13 — extension startup and public contract
 Branch: consolidation
 
 ## Active checklist
-- [x] Relocate 35 runtime source files into apps/extension/src, rename detailed editor manager to editor-manager.ts to avoid options manager collision, update imports/build/test paths mechanically.
-- [ ] Verify exact-head typecheck, tests, build, source/attach/recovery and unchanged 19-tool wire fixture; correct only relocation regressions.
+- [ ] C11: remove standalone GM bootstrap/storage fallback; migrate bundle tests to explicit extension platform and v2 exact reconnect.
+- [x] C13 checkpoint: eliminate mutable diagnostic discovery subsets from v2 gateway, Registry edit route and operator UI; retain diagnostic observation of actual unexpected wire counts; reject stale profile writes and compare modern/legacy wire to 19-tool fixture.
+- [ ] Verify profile-removal CI; C13 remains open until retired public dispatch and resource tools are fenced, then independently verify strict Target and denial cases.
+- [ ] C12 one task-first console; C14 storage and retirement; later phases remain as specified in project IMPLEMENTATION.md.
 
 ## Completed phases
 C00: baseline main b3b7877cd7f961fcfc44245f8602961e045acc47 / tree 8f6a849998ef3a8454bd1a10b72abac15c8e20a1; [CI 46292688782](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46292688782) 895 passed, 0 failed, 1 historical F16 expiry skip. Baseline inventory and descriptor digests in .consolidation/baseline.json; not exact-head qualification.
@@ -23,6 +25,8 @@ C06–C08: transition CI [46310167967](https://github.com/Neb963/perch-mcp-users
 
 C09: removed 141 superseded documentation files, checked current links, kept temporary extraction for final review; exact-head [CI 46310503150](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46310503150) at e9e47b49b74d310ff93be0a7d28e46d7252625e6 passed all offline workflow steps. No full qualification claim.
 
+C10: 35 runtime source files relocated to apps/extension/src; old editor manager renamed to avoid options manager collision; [CI 46310835014](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46310835014) passed all offline steps at 234a6d51a3428260c9a34bf402500d071ad12c02. No public schema changes.
+
 ## Baseline protected identities
 - Firefox manifest source `apps/extension/src/manifest.ts`: Gecko ID `perch-mcp@neb963.local`, minimum Firefox 153.0, MV2, event background, static compute-worker.js. Gateway origin `https://perch-mcp-userscript.peterconemannn.workers.dev`; preserve issuer/audience/redirect identity, not just version.
 - `apps/gateway/wrangler.jsonc`: Registry and Workspace classes; REGISTRY, WORKSPACES, OAUTH_KV bindings; SQLite migration tag v1. V2 assignment/execution and binary payloads enabled, storage prepare, push/admission budget/provider writes disabled. Do not mutate deployment flags.
@@ -37,4 +41,4 @@ C09: removed 141 superseded documentation files, checked current links, kept tem
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: verify C10 exact-head CI; then C11 remove standalone bootstrap/GM fallback after proving extension independence. C13 public contract convergence is independently eligible after C09.
+Next action: verify C13 fixed-catalog checkpoint; continue C11 exact extension startup and C13 retire old public execution, with synthetic regressions. C13 eligible independently of C11–C12.

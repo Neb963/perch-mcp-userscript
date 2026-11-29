@@ -1,6 +1,6 @@
 import { persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { inspectDevelopmentCall } from './mcp-scope.js';
-import { discoveryInputSchema,branchGuidance,selectDiscoveryTools,isDiscoveryProfile,type DiscoveryProfile } from './tool-catalog-compat.js';
+import { discoveryInputSchema,branchGuidance } from './tool-catalog-compat.js';
 import { inspectWireBody,wireNeedsBody,oauthSdkReason } from './wire-diagnostics.js';
 import { developmentToolDefinitions, hasEffectV2, parseDevelopmentCall, requiredPermissionsV2,
   type developmentToolArgs } from '../../../packages/contracts/src/development-v2.js';
@@ -290,7 +290,7 @@ async function mcp(
   env: Env,
   props: AuthProps,
   agentId: string,
-  audit:{route:AuditRoute|null;catalogProfile?:DiscoveryProfile},
+  audit:{route:AuditRoute|null},
 ): Promise<Response> {
   if (props.contractVersion === 2) {
     // A well-formed, validated tools/call will perform the fresh authoritative
@@ -300,17 +300,14 @@ async function mcp(
     // under the original generic Grant check before reaching the MCP handler.
     const inspection=await inspectDevelopmentCall(request);
     if(inspection.method!==null)audit.route=classifyMcpMethod(inspection.method);
-    let catalogProfile:DiscoveryProfile="full";
     if (env.DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED !== 'true' || !inspection.scoped) {
-      const authority=await rpc<{agent:AgentRecord}>(registry(env), '/internal/authorize', {
+      await rpc<{agent:AgentRecord}>(registry(env), '/internal/authorize', {
         props, agentId, resource: new URL('/mcp/' + agentId, request.url).href,
       });
-      if(isDiscoveryProfile(authority.agent?.catalogProfile))catalogProfile=authority.agent.catalogProfile;
     }
-    audit.catalogProfile=catalogProfile;
     if (env.DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED !== 'true')
       throw new ApiError('UPGRADE_REQUIRED', 'The v2 tool catalog is disabled during rollout.', 409);
-    return mcpDevelopment(request,env,props,agentId,catalogProfile);
+    return mcpDevelopment(request,env,props,agentId);
   }
   const authorized = await rpc<{
     workspace: WorkspaceRecord;
@@ -508,14 +505,14 @@ async function transportMcp(request: Request, factory: () => Server): Promise<Re
   });
   return modern.fetch(request);
 }
-function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: string,catalogProfile:DiscoveryProfile='full'): Promise<Response> {
+function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: string): Promise<Response> {
   const make = () => {
     const server = new Server({name:'perch-mcp',version:VERSION},{
       capabilities:{tools:{}}, supportedProtocolVersions:['2026-07-28','2025-11-25','2025-06-18','2025-03-26'],
       instructions:'Discover assigned Workspaces with workspace_status. Use the explicitly intended canonical Target. Retain operationKey across transport retry. Reconcile uncertain effects before requesting new work.',
       jsonSchemaValidator:new CfWorkerJsonSchemaValidator(),
     });
-    server.setRequestHandler('tools/list',()=>({tools:selectDiscoveryTools(developmentToolDefinitions,catalogProfile).map(tool=>({
+    server.setRequestHandler('tools/list',()=>({tools:developmentToolDefinitions.map(tool=>({
       ...tool,inputSchema:discoveryInputSchema(tool.inputSchema),
       title:tool.name.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase()),
       description:tool.description+(branchGuidance[tool.name]??''),
@@ -619,7 +616,7 @@ async function route(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
-  audit:{route:AuditRoute|null;oauthReason?:string;catalogProfile?:DiscoveryProfile},
+  audit:{route:AuditRoute|null;oauthReason?:string},
 ): Promise<Response> {
   const u = new URL(request.url),
     path = u.pathname;
@@ -1095,15 +1092,12 @@ function auditOAuth(
   mcpRoute?:AuditRoute|null,
   response?:Response,
   sdkReason?:string,
-  catalogProfile?:DiscoveryProfile,
 ): void {
   try {
   const routeName = mcpRoute??auditRoute(new URL(request.url).pathname);
   if (!routeName || !["GET", "POST"].includes(request.method)) return;
   // Admission runs before clone/parse, preserving the existing cost ceiling.
-  const catalogSample=routeName==='mcp_tools_list'&&status===200&&catalogProfile
-    ?catalogProfile==='minimal'?'MCP_TOOLS_1':catalogProfile==='without-batch'?'MCP_TOOLS_18':'MCP_TOOLS_19':undefined;
-  if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,sdkReason??catalogSample??code))return;
+  if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,sdkReason??code))return;
   const origin=originClass(request);
   let copy:Response|undefined;
   if(response&&!sdkReason&&wireNeedsBody(routeName,status)){
@@ -1127,7 +1121,7 @@ export default {
   ): Promise<Response> {
     const issuer: string | null = env.ISSUER_URL ?? null;
     let auditEligible=false;
-    const mcpAudit:{route:AuditRoute|null;oauthReason?:string;catalogProfile?:DiscoveryProfile}={route:null};
+    const mcpAudit:{route:AuditRoute|null;oauthReason?:string}={route:null};
     try {
       if(request.method!=='OPTIONS') {validateIngress(request,env);auditEligible=true;}
       mcpAudit.route=auditMcpRoute(request);
@@ -1155,7 +1149,7 @@ export default {
             ? "TOKEN_EXCHANGE_SUCCEEDED"
             : response.status === 302 ? "REDIRECT_ISSUED" :
               response.status >= 400 ? "HTTP_ERROR" : "PENDING_OR_INFO"),
-        crypto.randomUUID(),mcpAudit.route,response,mcpAudit.oauthReason,mcpAudit.catalogProfile,
+        crypto.randomUUID(),mcpAudit.route,response,mcpAudit.oauthReason,
       );
       return cors(response, request, env, issuer);
     } catch (error) {
@@ -1167,7 +1161,7 @@ export default {
       if(auditEligible)auditOAuth(
         request, env, ctx, response.status,
         error instanceof ApiError ? error.code : "INTERNAL_ERROR",
-        traceId,mcpAudit.route,response,mcpAudit.oauthReason,mcpAudit.catalogProfile,
+        traceId,mcpAudit.route,response,mcpAudit.oauthReason,
       );
       return cors(response, request, env, issuer);
     }

@@ -25,12 +25,3 @@ export const branchGuidance:Record<string,string>={
 
 /** Operator-selected diagnostic visibility only. Never changes Grant,
  * authorization, permissions, invocation validation or Workspace routing. */
-export type DiscoveryProfile="full"|"without-batch"|"minimal";
-export function isDiscoveryProfile(value:unknown):value is DiscoveryProfile{
-  return value==="full"||value==="without-batch"||value==="minimal";
-}
-export function selectDiscoveryTools<T extends {name:string}>(tools:readonly T[],profile:DiscoveryProfile):T[]{
-  return tools.filter(tool=>profile==="full"||
-    (profile==="without-batch"&&tool.name!=="batch")||
-    (profile==="minimal"&&tool.name==="workspace_status"));
-}

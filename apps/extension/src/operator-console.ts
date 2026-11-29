@@ -693,22 +693,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
             {expectedRevision:c.revision,suspended:!c.suspended});
         }));
       if(assignments.length)text(box,"Access: "+assignments.map(w=>str(w.label)).join(", "),"meta");
-      const profile=["minimal","without-batch"].includes(str(c.catalogProfile))?str(c.catalogProfile):"full";
-      if(profile!=="full")text(box,"Diagnostic catalog: "+(profile==="minimal"?"1 tool":"18 tools")+". Restore Full after testing.","small");
       const details=node("details",undefined,"advanced");details.append(node("summary","Manage Connector"));
-      const catalog=select("Diagnostic catalog",[
-        {value:"full",label:"Full (19 tools)"},
-        {value:"minimal",label:"Minimal (workspace_status only)"},
-        {value:"without-batch",label:"Without batch (18 tools)"},
-      ]);
-      catalog.input.value=profile;
-      const catalogRow=node("div",undefined,"inline-form");
-      catalogRow.append(catalog.label,actionButton("Apply catalog",async()=>{
-        if(catalog.input.value===profile)return;
-        await client.request("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
-          {expectedRevision:c.revision,catalogProfile:catalog.input.value});
-      }));details.append(catalogRow);
-      text(details,"For controlled client discovery tests only. Finish pending approvals before changing. This changes only the advertised tools, not permissions or execution. Refresh the existing client connection; restore Full when finished.","small muted");
       const rename=field("Name",str(c.label)),row=node("div",undefined,"inline-form");
       row.append(rename.label,actionButton("Rename",async()=>{
         if(!rename.input.value.trim())throw new Error("Name required.");
