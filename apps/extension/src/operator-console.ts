@@ -1,5 +1,6 @@
 import type {ManagerClient, ManagerHandle, ManagerIdentity, ManagerOptions, ManagerStatus, WorkspaceTransitionReceipt} from "./editor-manager.js";
-import {buildDiagnosticReport,exportSafeSettings} from "./editor-manager.js";
+import {v2Permissions} from "../../../packages/contracts/src/target.js";
+import {approvalPollingDelay,buildDiagnosticReport,exportSafeSettings} from "./editor-manager.js";
 import {validatePublicFetchUrl} from "./public-fetch.js";
 import {operatorConsoleStyles} from "./operator-console.css.js";
 
@@ -28,6 +29,9 @@ interface Snapshot {
   connectors:Row[];
   legacy:Row;
   approvals:Row[];
+  approvalError?:string;
+  grants:Row[];
+  grantError?:string;
   activity:Row[];
   activityRevision?:number;
   activityCursor?:string;
@@ -72,6 +76,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   (options.root??doc.body??doc.documentElement).append(host);
   let opened=false,destroyed=false,busy=false,requestSerial=0,abort:AbortController|undefined;
   let lastRefreshSucceeded=false,actionCurrent:(()=>boolean)|undefined;
+  let approvalTimer:ReturnType<typeof setTimeout>|undefined,approvalAbort:AbortController|undefined;
+  let approvalStarted=0,approvalFailures=0;
   let current:Snapshot|undefined,selected:Tab=client.configuration().paired?"Home":"Settings";
   let chosenWorkspaceId="",chosenConnectorId="";
   let recoveredHere=false;
@@ -211,13 +217,56 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   function setting<T>(fn:()=>Promise<T>,fallback:T):Promise<T>{
     return fn().catch(()=>fallback);
   }
+  function stopApprovalWatch():void{
+    if(approvalTimer!==undefined)clearTimeout(approvalTimer);
+    approvalTimer=undefined;approvalAbort?.abort();approvalAbort=undefined;
+  }
+  function watchApprovals():void{
+    if(!opened||destroyed||selected!=="Agents"||doc.visibilityState==="hidden"||
+      !lastRefreshSucceeded||!current||localApproval!=="approved"||approvalTimer!==undefined||approvalAbort)return;
+    if(operatorGate(current.state,client.configuration().paired)!=="READY")return;
+    const pending=current.approvals.filter(a=>a.state==="pending"&&count(a.expiresAt)>Date.now()).length;
+    const delay=approvalPollingDelay(pending,Date.now()-approvalStarted,approvalFailures,
+      current.approvalError==="RATE_LIMITED"||current.approvalError==="QUOTA_EXCEEDED"?300000:0);
+    if(delay===null)return;
+    approvalTimer=setTimeout(()=>{
+      approvalTimer=undefined;
+      if(busy){watchApprovals();return;}
+      const snapshot=current,serial=requestSerial,scope=client.configuration();
+      const controller=new AbortController();approvalAbort=controller;
+      const active=()=>opened&&!destroyed&&selected==="Agents"&&doc.visibilityState!=="hidden"&&
+        current===snapshot&&requestSerial===serial&&client.configuration().origin===scope.origin&&
+        client.configuration().browserInstallationId===scope.browserInstallationId&&
+        client.configuration().paired===scope.paired&&!controller.signal.aborted;
+      void (async()=>{
+        if(!snapshot||!active())return;
+        try{
+          const approvals=await loadList(ADMIN+"/approvals",controller.signal);
+          if(!active())return;
+          const changed=JSON.stringify(snapshot.approvals)!==JSON.stringify(approvals)||!!snapshot.approvalError;
+          snapshot.approvals=approvals;snapshot.approvalError=undefined;approvalFailures=0;
+          if(!busy&&(changed||approvals.some(a=>a.state==="pending"&&count(a.expiresAt)<=Date.now())))render();
+        }catch(e){
+          if(!active())return;
+          snapshot.approvals=[];snapshot.approvalError=codeOf(e)||"APPROVAL_LIST_UNAVAILABLE";approvalFailures++;
+          if(!busy)render();
+        }
+      })().finally(()=>{
+        if(approvalAbort===controller){approvalAbort=undefined;watchApprovals();}
+      });
+    },delay);
+    (approvalTimer as unknown as {unref?:()=>void}).unref?.();
+  }
   async function refresh():Promise<void> {
     if(destroyed||!opened)return;
-    lastRefreshSucceeded=false;
+    lastRefreshSucceeded=false;stopApprovalWatch();
     pendingConfirm?.cancel();abort?.abort();const serial=++requestSerial;
     const signal=(abort=new AbortController()).signal,scope=client.configuration();
     refreshButton.disabled=true;
-    render();
+    if(selected!=="Settings"&&selected!=="Recovery"){
+      for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
+      main.replaceChildren(node("p","Refreshing verified Gateway authority…","hint"));
+    }
     if(!current)feedback("Loading connection…");
     try{
       if(!scope.paired){
@@ -265,18 +314,21 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       ]);
       if(serial!==requestSerial||destroyed||!opened||
         client.configuration().origin!==scope.origin)return;
-      let activityError:string|undefined;
-      const [approvals,activityPage]=await Promise.all([
+      let activityError:string|undefined,approvalError:string|undefined,grantError:string|undefined;
+      const [approvals,activityPage,grants]=await Promise.all([
         (selected==="Agents"||selected==="Home")&&operatorGate(state,true)==="READY"?
-          setting(()=>loadList(ADMIN+"/approvals",signal),[]):Promise.resolve([]),
+          loadList(ADMIN+"/approvals",signal).catch(e=>{approvalError=codeOf(e)||"APPROVAL_LIST_UNAVAILABLE";return [];}):Promise.resolve([]),
         (selected==="Activity"||selected==="Recovery")?
           client.request("GET",ADMIN+"/activity",undefined,{signal}).then(asRow).catch(e=>{activityError=codeOf(e)||"ACTIVITY_UNAVAILABLE";return {} as Row;}):Promise.resolve({} as Row),
+        selected==="Agents"?loadList(ADMIN+"/grants",signal).catch(e=>{grantError=codeOf(e)||"GRANT_LIST_UNAVAILABLE";return [];}):Promise.resolve([]),
       ]);
-      if(serial!==requestSerial||destroyed||!opened)return;
-      current={state,workspaces,connectors,legacy,identity,pending,pendingError,approvals,activity:arr(activityPage.items),
+      if(serial!==requestSerial||destroyed||!opened||client.configuration().origin!==scope.origin||
+        client.configuration().browserInstallationId!==scope.browserInstallationId||client.configuration().paired!==scope.paired)return;
+      current={state,workspaces,connectors,legacy,identity,pending,pendingError,approvals,approvalError,grants,grantError,activity:arr(activityPage.items),
         activityRevision:Number.isSafeInteger(activityPage.revision)?Number(activityPage.revision):undefined,
         activityCursor:str(activityPage.cursor)||undefined,activityError};
       lastRefreshSucceeded=true;render();
+      approvalStarted=Date.now();approvalFailures=approvalError?1:0;watchApprovals();
       feedback(localApproval!=="approved"?"Approve this gateway in Firefox Setup to continue.":pendingError?"Transition receipt inspection failed ("+pendingError+"). Linking remains blocked.":legacyRetirementError??"Up to date.",!!(pendingError||legacyRetirementError));
     }catch(e){
       if(serial!==requestSerial||!opened||destroyed)return;
@@ -518,7 +570,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     parent.append(form);
   }
   function navigate(target:Tab):void{
-    pendingConfirm?.cancel();selected=target;
+    stopApprovalWatch();pendingConfirm?.cancel();selected=target;
     if(target==="Agents"||target==="Activity")void refresh();else render();
   }
   /** Ordinary operator path: one current project, one Connector, one link.
@@ -617,8 +669,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       !connector.suspended&&status.connection==="connected"&&status.workspace===active.id;
     const use=section(layout,"4 · MCP connection","card setup-card");
     if(ready&&connector){
-      const endpoint=str(connector.endpoint);
-      if(!/^https:\/\/[^/]+\/mcp\/[A-Za-z0-9_-]+$/.test(endpoint)){
+      const endpoint=connectorEndpoint(connector);
+      if(!endpoint){
         text(use,"The gateway returned an invalid Connector URL. Refresh; do not copy a guessed address.","hint");
       }else{
         text(use,"Paste this URL into your MCP client.","hint");
@@ -697,43 +749,60 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     text(box,"Workspace creation is disabled by the deployed Worker settings, not Firefox pairing. Check Settings; do not pair again.");
     actions(box,button("View connection settings",()=>navigate("Settings"),"primary"));
   }
+  function connectorEndpoint(c:Row):string|undefined{
+    const id=str(c.id);
+    if(!/^[A-Za-z0-9_-]+$/.test(id))return;
+    const endpoint=client.configuration().origin.replace(/\/$/,"")+"/mcp/"+encodeURIComponent(id);
+    if(str(c.endpoint)!==endpoint)return;
+    try{if(new URL(endpoint).protocol!=="https:")return;}catch{return;}
+    return endpoint;
+  }
   function renderConnectors(s:Snapshot):void{
     headline("Connectors","Give each MCP client its own Connector URL. OAuth approval is not proof that the MCP client discovered tools; the editor connection and client handshake are separate.");
     if(operatorGate(s.state,true)==="DEPLOY_V2"){renderGate();return;}
     if(operatorGate(s.state,true)==="CONFIGURE_V2")text(main,
       "Create Connectors now. OAuth execution is disabled on the Worker.","small muted");
-    const requests=s.approvals.filter(a=>a.state==="pending"&&count(a.expiresAt)>Date.now());
-    if(requests.length){
-      const box=section(main,"Requests awaiting approval","card emphasis");
+    const requests=s.approvals.filter(a=>a.state==="pending");
+    {
+      const box=section(main,"Pending approvals","card emphasis");
+      if(s.approvalError)text(box,"Approval list unavailable. Refresh to verify requests ("+s.approvalError+").","hint");
+      else if(!requests.length)text(box,"No pending requests. Start authorization in your MCP client.","small muted");
       for(const a of requests){
         const connector=s.connectors.find(c=>c.id===a.agentId);
-        const exact=!!connector&&connector.contractVersion===2&&
-          a.audience===connector.endpoint&&typeof a.digest==="string"&&
-          /^[a-f0-9]{64}$/.test(a.digest)&&!!a.clientId&&!!a.redirectUri&&
-          Number.isSafeInteger(a.revision);
+        const endpoint=connector&&connectorEndpoint(connector);
+        const exact=a.kind==="oauth"&&!!connector&&connector.contractVersion===2&&!!endpoint&&
+          a.audience===endpoint&&typeof a.digest==="string"&&
+          /^[a-f0-9]{64}$/.test(a.digest)&&!!str(a.clientId)&&!!str(a.redirectUri)&&!!str(a.code)&&!!str(a.id)&&
+          Array.isArray(a.permissionSnapshot)&&a.permissionSnapshot.every(p=>v2Permissions.some(v=>v===p))&&
+          Array.isArray(a.scope)&&a.scope.every(p=>typeof p==="string")&&Number.isSafeInteger(a.revision)&&count(a.expiresAt)>Date.now();
         const card=item(box,"Request "+str(a.code),str(connector?.label)+" · "+str(a.clientId));
+        text(card,"Audience: "+str(a.audience)+" · Connector: "+str(a.agentId),"small muted");
         text(card,"Redirect: "+str(a.redirectUri),"small muted");
+        text(card,"OAuth scopes: "+(Array.isArray(a.scope)?a.scope.join(", "):"Unknown"),"small muted");
+        text(card,"Expiry: "+(count(a.expiresAt)?new Date(count(a.expiresAt)).toISOString():"Unknown")+" · Digest: "+str(a.digest),"small muted");
         text(card,"Permissions: "+(Array.isArray(a.permissionSnapshot)?a.permissionSnapshot.join(", "):"Unknown"),"small muted");
-        if(!exact){text(card,"The request cannot be verified. Restart authorization.","small");continue;}
-        actions(card,
-          actionButton("Approve",async()=>remoteMutation("POST",
-            ADMIN+"/approvals/"+encodeURIComponent(str(a.id))+"/decision",
-            {expectedRevision:a.revision,digest:a.digest,decision:"approve"}).then(()=>{}),"primary"),
-          actionButton("Deny",async()=>remoteMutation("POST",
-            ADMIN+"/approvals/"+encodeURIComponent(str(a.id))+"/decision",
-            {expectedRevision:a.revision,digest:a.digest,decision:"deny"}).then(()=>{}),"danger"));
+        if(!exact){text(card,count(a.expiresAt)<=Date.now()?"Request expired. Restart authorization.":"The request cannot be verified. Restart authorization.","small");continue;}
+        const decide=async(decision:"approve"|"deny")=>{
+          if(count(a.expiresAt)<=Date.now()||!current?.approvals.includes(a)||current.approvalError)
+            throw new OperatorInputError("Authorization request expired or changed. Refresh before deciding.");
+          await remoteMutation("POST",ADMIN+"/approvals/"+encodeURIComponent(str(a.id))+"/decision",
+            {expectedRevision:a.revision,digest:a.digest,decision});
+        };
+        actions(card,actionButton("Approve exact request",()=>decide("approve"),"primary"),
+          actionButton("Deny",()=>decide("deny"),"danger"));
       }
     }
     createConnector(main);
     const connectors=s.connectors.filter(isV2);
-    if(!connectors.length){main.append(node("p","No Connectors. Create one above, then assign a Workspace.","empty"));return;}
+    if(!connectors.length)main.append(node("p","No Connectors. Create one above, then assign a Workspace.","empty"));
     for(const c of connectors){
       const assignments=s.workspaces.filter(w=>w.connectorId===c.id);
       const box=item(main,str(c.label),assignments.length+" Workspaces · "+(c.suspended?"Suspended":"Enabled"));
-      const url=str(c.endpoint)||client.configuration().origin+"/mcp/"+str(c.id);
+      const url=connectorEndpoint(c);
       if(!assignments.some(w=>w.binding&&w.paused!==true)||s.state.paused===true)
         text(box,"No active editor Binding is available for this Connector. Link a Workspace before connecting your MCP client.","hint");
-      actions(box,actionButton("Copy MCP URL",async()=>client.copy(url),"primary",false),
+      if(!url)text(box,"Connector endpoint cannot be verified. Refresh before copying.","hint");
+      actions(box,...(url?[actionButton("Copy MCP URL",async()=>client.copy(url),"primary",false)]:[]),
         actionButton(c.suspended?"Resume":"Suspend",async()=>{
           await remoteMutation("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
             {expectedRevision:c.revision,suspended:!c.suspended});
@@ -754,6 +823,26 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           {expectedRevision:c.revision,confirm:"DELETE_CONNECTOR"});
       },"danger"));
       box.append(details);
+    }
+    renderGrants(s);
+  }
+  function renderGrants(s:Snapshot):void{
+    const box=section(main,"Grants");
+    if(s.grantError){text(box,"Grant history is temporarily unavailable ("+s.grantError+").","hint");return;}
+    if(!s.grants.length){text(box,"No Grants.","small muted");return;}
+    for(const g of s.grants){
+      const card=item(box,str(g.clientId)||str(g.id),"Connector "+str(g.agentId)+" · "+str(g.state));
+      text(card,"Grant "+str(g.id)+" · "+(Array.isArray(g.permissions)?g.permissions.join(", "):"Permissions unavailable"),"small muted");
+      if(g.state!=="active"||!str(g.id)||!Number.isSafeInteger(g.revision))continue;
+      actions(card,actionButton("Revoke Grant",async()=>{
+        if(!await confirmOperator("Revoke Grant "+str(g.id)+" for "+str(g.clientId)+"? Reauthorization is required."))return false;
+        assertActionCurrent(true);
+        const key=crypto.randomUUID();let uncertain:unknown;
+        try{await remoteMutation("POST",ADMIN+"/grants/"+encodeURIComponent(str(g.id))+"/revoke",
+          {expectedRevision:g.revision},{idempotencyKey:key});}catch(e){uncertain=e;}
+        const latest=await loadList(ADMIN+"/grants",new AbortController().signal).catch(()=>{throw new Error("Grant revocation unverified. Inspect request "+key+" before retrying.");});
+        if(!latest.some(x=>x.id===g.id&&x.state==="revoked"))throw uncertain??new Error("Grant revocation unverified. Inspect request "+key+" before retrying.");
+      },"danger"));
     }
   }
   function renderLocalArtifacts(parent:HTMLElement,active:()=>boolean):void{
@@ -1393,7 +1482,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     }
   }
   function close():void {
-    if(!opened)return;pendingConfirm?.cancel();opened=false;++requestSerial;abort?.abort();
+    if(!opened)return;stopApprovalWatch();pendingConfirm?.cancel();opened=false;++requestSerial;abort?.abort();
     try{dialog.close();}catch{dialog.removeAttribute("open");}
     launcher.focus();
   }
@@ -1422,8 +1511,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   refreshButton.addEventListener("click",e=>{if(e.isTrusted||options.synthetic===true)void refresh();});
   dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
   const hidden=()=>{
-    if(doc.visibilityState==="hidden"){pendingConfirm?.cancel();if(actionCurrent)actionCurrent=()=>false;}
-    else if(opened&&!busy&&setupOpened)void refresh();
+    if(doc.visibilityState==="hidden"){stopApprovalWatch();pendingConfirm?.cancel();if(actionCurrent)actionCurrent=()=>false;}
+    else if(opened&&!busy&&(setupOpened||selected==="Agents"))void refresh();
   };
   const focused=()=>{if(opened&&!busy&&setupOpened)void refresh();};
   doc.defaultView?.addEventListener("focus",focused);
