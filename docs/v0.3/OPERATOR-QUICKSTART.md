@@ -9,6 +9,40 @@ This is the normal operator workflow. The old Violentmonkey/userscript interface
 3. Disable the old Perch MCP userscript. The extension and old userscript must not run as simultaneous editors.
 4. Open a Perchance generator in **Edit** mode, open Perch MCP. Existing pairing credentials should remain in extension-owned storage if the same installation/profile persisted. **Do not rotate BOOTSTRAP_SECRET or RECOVERY_SECRET** just for this update. If pairing is genuinely missing, diagnose it before resetting anything.
 
+## If the gateway is already paired but Firefox lost its credentials
+
+This condition is distinct from a second active browser: `BOOTSTRAP_CONSUMED`
+means the Registry already accepted initial pairing, while the new XPI has no
+saved credentials. Uninstalling the extension does not remove Registry pairing.
+
+1. In Cloudflare Worker settings, add or rotate the encrypted `RECOVERY_SECRET`
+   secret to **a fresh value of 43–256 characters** with at least 32 bytes of
+   cryptographic randomness before encoding. Deploy that secret. Never paste
+   the value into the Perchance page, GitHub, support chats, or diagnostics.
+   This recovery secret can be consumed only once; change it again if it was
+   already used for successful recovery.
+2. Open a Perchance editor in Edit mode, then Perch MCP → Settings. Set the
+   exact HTTPS gateway origin. Select **Recover existing gateway**, not Pair
+   new gateway. Enter the rotated `RECOVERY_SECRET` in Firefox's native
+   credential prompt. Cancel leaves existing pairing unchanged.
+3. Recovery replaces the server-side management/execution credentials with
+   credentials for this extension installation. It revokes previous Grants and
+   leases, increments the credential epoch, and pauses all Workspaces.
+4. Open `about:addons` → **Perch MCP** → **Preferences** (the extension
+   Setup page). Under **Gateway approval**, inspect the new pairing's exact
+   origin and approve it. This separate browser privilege gate is required
+   after each recovery because pairingInstanceId and credentials change.
+5. In Perch MCP Settings, select **Resume gateway**. Resume the intended
+   Workspaces individually, re-link the intended editor, and reauthorize MCP
+   clients. Existing OAuth Grants cannot be reused.
+   
+If the recover request responds `AUTH_REQUIRED`, the supplied
+`RECOVERY_SECRET` did not match the deployed Worker secret (or is missing).
+If `RECOVERY_CONSUMED`, rotate to a new secret and deploy it before retrying.
+A lost HTTP response is ambiguous: check pairing state before another recovery
+attempt. Do not rotate bootstrap credentials or replay native writes to fix
+this error.
+
 ## 2. Old configuration is removed automatically
 
 Once the browser is paired and the deployed Gateway advertises
