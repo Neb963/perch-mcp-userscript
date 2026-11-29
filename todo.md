@@ -1,12 +1,12 @@
 # Current work
 
-Phase: C06–C08 — coordinated documentation, packaging and conformance cutover
+Phase: C09 — coordinated cutover verification
 Branch: consolidation
 
 ## Active checklist
 - [x] Current operator guide and 11-domain-skill knowledge source prepared; package reads current knowledge directly, not build-time legacy text substitution. Historical runtime Resource sources retained until reader/retirement phases.
-- [ ] Finish old-doc consumer inventory and remove obsolete normal documentation in coordinated C06–C08 cutover.
-- [x] Replaced release builder and artifact verification with XPI/Worker/current knowledge, exact SHA/tree/spec/fixture/checksums and allowlists. Offline qualification pending; C08 historical document tests still need coordinated replacement.
+- [x] Removed obsolete normal documentation after inventory of executable consumers; historical material remains in Git history; independent wire fixture preserved.
+- [x] Replaced release builder and artifact verification with XPI/Worker/current knowledge, exact SHA/tree/spec/fixture/checksums and allowlists. Exact-head transition CI passed; final conformance qualification remains pending.
 - [x] C08 transition evidence harness: actual Node runner outcomes, exact source/spec/wire identity, stable case mappings, explicit missing and pending tiers, strict failure; independent SDK fixture assertion and broad PR triggers. Replaced obsolete historical document tests; runtime regression tests retained.
 - [ ] Review all remaining clause/case gaps against SPEC and extend in C10–C22; strict qualification must reject missing mandatory cases.
 - [ ] Complete coordinated cutover and exact-head offline checks (C09); retain extraction map until final review.
@@ -23,18 +23,20 @@ C04: STORE/UI/PERF/OBS/REL drafted, all 1,337 current/historical register requir
 
 C05: SPEC.md adopted as sole normative prose. All 1,337 original register IDs and 1,708 mapped locators accounted for; exact structured schema review retains runtime refinements and corrected POST singleton array. Resolved v2 50 versus legacy 1000 Workspace defaults; real Firefox qualification and 60s code lifetime remain gates, not passing claims. AGENTS, README and CI guidance aligned. Baseline sources retained temporarily for coordinated consumer cutover; no runtime change.
 
+C06–C08: transition CI [46310167967](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46310167967) at 4c12d8bcfb40d88f9af96837c67ed43d84ee1ecb passed typecheck, 873 tests (0 failed, 1 historical skip), synthetic capacity, package build, artifact checks and Worker dry-run. Conformance report: 73 clauses, 67 cases, 124 unresolved, offlineComplete=false. Obsolete normal documentation removed in C09 candidate; verify new head before completing C09.
+
 ## Baseline protected identities
 - Firefox manifest source `apps/extension/src/manifest.ts`: Gecko ID `perch-mcp@neb963.local`, minimum Firefox 153.0, MV2, event background, static compute-worker.js. Gateway origin `https://perch-mcp-userscript.peterconemannn.workers.dev`; preserve issuer/audience/redirect identity, not just version.
 - `apps/gateway/wrangler.jsonc`: Registry and Workspace classes; REGISTRY, WORKSPACES, OAUTH_KV bindings; SQLite migration tag v1. V2 assignment/execution and binary payloads enabled, storage prepare, push/admission budget/provider writes disabled. Do not mutate deployment flags.
 - Preserve scoped `perch:binding-v2:...:epoch:...` and compatibility aliases, separate pairing transition receipt authority, current native drafts, Grants, Holds and all durable storage identifiers. Full storage reader/writer inventory belongs to C14.
 - `packages/contracts/src/development-v2.ts` is current executable contract; fetch_url uses homogeneous GET array 1–8 or homogeneous singleton POST array 1–1. Preserve actual SDK wire.
-- Reproducible commands: Node 22, `npm ci --no-fund`, `npm run check` (typecheck, test, build, verify:artifacts); existing PR workflow also runs synthetic capacity, requirement inventory and Wrangler dry-run. Existing PR path filters omit docs-only changes; exact-head evidence will be required at later qualification.
+- Reproducible commands: Node 22, `npm ci --no-fund`, `npm run check` (typecheck, test, build, verify:artifacts); PR workflow also runs synthetic capacity, conformance evidence reporting and Wrangler dry-run, including documentation-only changes.
 
 ## Blockers / deferred acceptance
-- Local checkout/execution unavailable per C00; connector Git objects and exact-head offline CI. Docs-only changes do not trigger current PR CI.
+- Local checkout/execution unavailable per C00; connector Git objects and exact-head offline CI. Current PR CI includes documentation-only changes.
 - C14/C22: replace cross-request storage proof cache with fresh authorization; preserve original-scope offline recovery, revise cache-specific tests and measure cost. Qualify 60s authorization-code lifetime against pinned SDK during C22; do not silently adopt a weaker bound.
 - Real Firefox/ChatGPT/Perchance and deployment checks owner-only. No production or preview calls, merge, deploy, live mutations or credential changes.
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: validate C06–C08 offline CI, remove obsolete docs only after consumer review, then C09. Transition report is not qualification; missing mandatory cases remain explicit. Runtime conformance still incomplete.
+Next action: verify C09 exact-head CI and current documentation links, then C10 extension relocation. Transition report is not qualification; missing mandatory cases remain explicit. Runtime conformance still incomplete.

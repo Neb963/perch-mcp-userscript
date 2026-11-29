@@ -6,7 +6,7 @@ SPEC.md defines acceptance obligations. Tests and CI prove bounded observations,
 
 Use Node.js 22 and npm ci --no-fund. Run npm run typecheck, npm test, npm run build and npm run verify:artifacts (npm run check combines them). The offline workflow also runs synthetic gateway capacity measurements and Wrangler dry-run with CLOUDFLARE_CF_FETCH_ENABLED=false and WRANGLER_SEND_METRICS=false. Never dispatch verify-deployed-gateway or contact a production/preview endpoint. No deployment, credentials or actual generator effects.
 
-Use focused tests for bounded changes and full checks for broad changes or final candidates. Verify the actual checkout SHA/tree, not a synthetic merge commit. Include changes to SPEC, build/configuration, knowledge and test fixtures in verification; current historical workflow omits docs-only changes until C08. Avoid rerunning unchanged failures without diagnosis.
+Use focused tests for bounded changes and full checks for broad changes or final candidates. Verify the actual checkout SHA/tree, not a synthetic merge commit. Include changes to SPEC, build/configuration, knowledge and test fixtures in verification; PR workflow includes documentation-only changes. Avoid rerunning unchanged failures without diagnosis.
 
 ## Evidence
 

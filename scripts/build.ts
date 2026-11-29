@@ -56,7 +56,7 @@ await writeFile(
     2,
   ) + "\n",
 );
-await cp("docs/OPERATOR.md", "dist/cloudflare/README.md");
+await writeFile("dist/cloudflare/README.md", `# Perch MCP gateway\n\nSee the [operator guide](https://github.com/Neb963/perch-mcp-userscript/blob/${execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim()}/docs/OPERATOR.md) for this exact source revision. This offline candidate is not deployment authorization.\n`);
 await cp("apps/gateway/.dev.vars.example", "dist/cloudflare/.dev.vars.example");
 const sourceTree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], {encoding:"utf8"}).trim();
 const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], {encoding:"utf8"}).trim();
