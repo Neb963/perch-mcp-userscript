@@ -5,7 +5,7 @@ import { classifyScopedKey,filterScopedKeys,
 
 const own="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const hash="b".repeat(64);
-const scope:VerifiedStorageScope={
+const scope:VerifiedStorageScope={pairingInstanceId:'fixture-pairing',
   installationId:own,workspaceId:"workspaceA",connectorId:"connectorA",
   assignmentGeneration:3,bindingGeneration:5,bindingRevision:5,
   epoch:7,nativeIdentityDigest:hash,

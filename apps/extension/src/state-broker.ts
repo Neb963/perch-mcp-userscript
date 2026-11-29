@@ -147,7 +147,7 @@ export type OperatorReceiptPrefix = () => Promise<string|null>;
  */
 function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope|null):boolean {
   if(!a||!b)return a===b;
-  const fields=(["installationId","workspaceId","connectorId",
+  const fields=(["installationId","pairingInstanceId","workspaceId","connectorId",
     "assignmentGeneration","bindingGeneration","bindingRevision","epoch",
     "nativeIdentityDigest","tabId","documentId"] as const);
   return fields.every(key=>a[key]===b[key]) &&
@@ -182,7 +182,6 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // A stale lease must not prevent pairing recovery or exact
         // installation-owned operator metadata access. No bound data are
         // admitted through this path.
-        const verified=controlRequest||globalRequest?null:await currentScope(sender);
         const operatorPrefix=controlRequest||req.op==="list"?await operatorReceiptPrefix():null;
         const operatorReceipt=(key:string)=>!!operatorPrefix &&
           OPERATOR_RECEIPT.test(key) && key.startsWith(operatorPrefix);
@@ -192,14 +191,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           return {ok:false,requestId:req.requestId,code:"PAIRING_APPROVAL_REQUIRED"};
         if(stopRequest&&(!operatorStop||(req.op==="set"&&req.value!==true)))
           return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
-        if(req.op==="list"&&req.scopeRequired===true&&!verified)
-          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
-        if(req.op!=="list"&&!verified &&
-          (req.key?.startsWith("perch:binding-v2:")||
-           req.key?.startsWith("perch:workspace:")||
-           req.key?.startsWith("perch:operation:")))
-          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
-        const needsInstallationFence=!!verified||req.op==="list" ||
+        const needsInstallationFence=(!controlRequest&&!globalRequest)||req.op==="list" ||
           req.key?.startsWith(BINDING_DATA_PREFIX) ||
           req.key?.startsWith(BACKUP_SIGNING_PREFIX);
         const rawInstallation=needsInstallationFence
@@ -209,6 +201,14 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           throw new BrowserError("STORAGE_CORRUPT",
             "Extension-owned installation identity is invalid.");
         const installationId=rawInstallation as string|undefined;
+        const verified=controlRequest||globalRequest?null:await currentScope(sender);
+        if(req.op==="list"&&req.scopeRequired===true&&!verified)
+          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
+        if(req.op!=="list"&&!verified &&
+          (req.key?.startsWith("perch:binding-v2:")||
+           req.key?.startsWith("perch:workspace:")||
+           req.key?.startsWith("perch:operation:")))
+          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
         // The capability above is refreshed from authenticated Registry
         // authority; caller-provided key strings never establish scope.
         if(verified && verified.installationId!==installationId)
@@ -216,14 +216,11 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const postflight=async(mutated:boolean):Promise<void>=>{
           try {
             if(!(await authorize(sender,req))||
-               (!controlRequest&&!globalRequest&&!sameStorageAuthority(verified,await currentScope(sender))) ||
-               ((controlRequest||req.op==="list")&&operatorPrefix!==await operatorReceiptPrefix()))
+               ((controlRequest||req.op==="list")&&operatorPrefix!==await operatorReceiptPrefix())||
+               (verified&&(await store.get<unknown>(PRIVATE_INSTALLATION_ID))!==verified.installationId)||
+               (!controlRequest&&!globalRequest&&!sameStorageAuthority(verified,await currentScope(sender))))
               throw new BrowserError("SCOPE_DENIED",
                 "Extension storage authority changed during the operation.");
-            if(verified &&
-              (await store.get<unknown>(PRIVATE_INSTALLATION_ID))!==verified.installationId)
-              throw new BrowserError("SCOPE_DENIED",
-                "Extension installation identity changed.");
           }catch{
             // A started IDB write may have committed: never claim success,
             // replay, roll back, or erase its unknown-effect evidence.

@@ -6,6 +6,8 @@ import { BrowserError } from "./native-types.js";
  */
 export interface VerifiedStorageScope {
   installationId: string;
+  /** Background-only pairing fence; never projected as a storage key. */
+  pairingInstanceId: string;
   workspaceId: string;
   connectorId: string;
   assignmentGeneration: number;

@@ -11,6 +11,18 @@ interface PairingRecord {
   schemaVersion:1;origin:string;browserInstallationId:string;
   pairingInstanceId:string;adminCredential:string;executionCredential:string;
 }
+interface PairingIdentity {
+  origin:string;browserInstallationId:string;pairingInstanceId:string;credentialDigest:string;
+}
+type VerifiedPairing=PairingRecord & {credentialDigest:string};
+function samePairing(a:PairingIdentity,b:PairingIdentity):boolean {
+  return a.origin===b.origin && a.browserInstallationId===b.browserInstallationId &&
+    a.pairingInstanceId===b.pairingInstanceId && a.credentialDigest===b.credentialDigest;
+}
+function pairingIdentity(p:VerifiedPairing):PairingIdentity {
+  return {origin:p.origin,browserInstallationId:p.browserInstallationId,
+    pairingInstanceId:p.pairingInstanceId,credentialDigest:p.credentialDigest};
+}
 interface ApprovedPairing {
   version:1;installationId:string;origin:string;pairingInstanceId:string;
   credentialDigest:string;
@@ -96,35 +108,19 @@ function validServerScope(value:unknown):value is ServerScope {
 function sessionKey(sender:ExtensionSender):string {
   return String(sender.tab!.id)+":"+sender.documentId;
 }
-/** Background-only authority, bound to a browser-proven document and a
- * gateway-proven Connector/Workspace/Binding/Epoch. Authenticated heartbeats
- * have a short bounded reuse window to avoid two Cloudflare calls per local
- * IndexedDB read/write. Local pairing approval is rechecked on EVERY access.
- * Remote revocation may take at most the reuse window to stop local storage
- * access; provider/MCP effects retain their own fresh gateway authorization.
- * Event-page restarts lose all in-memory sessions and fail closed.
- */
+/** Background-only authority bound to an independently proven document and
+ * canonical Gateway scope. Each independent access verifies remote authority;
+ * session identity is a fence, never a cached positive authorization. */
 interface ActiveSession {
   claim: ClaimedLease;
+  pairing:PairingIdentity;
   established: VerifiedStorageScope;
-  lastVerified: VerifiedStorageScope;
-  refreshAfter: number;
-  refresh?: Promise<VerifiedStorageScope>;
-}
-export const STORAGE_SCOPE_REFRESH_MS = 1000;
-export interface StorageScopeRefreshOptions {
-  /** Production maximum: one second. Zero means force a gateway proof for
-   * each call (used by the older immediate-revocation fixture tests).
-   */
-  refreshMs?: number;
-  /** Monotonic elapsed time, not adjustable wall-clock time. */
-  now?: () => number;
 }
 /** An already-established Connector must never be silently changed by the
  * same browser lease. A new explicit bind is required after reassignment.
  */
 function sameEstablishedScope(a:VerifiedStorageScope,b:VerifiedStorageScope):boolean{
-  return a.installationId===b.installationId &&
+  return a.installationId===b.installationId && a.pairingInstanceId===b.pairingInstanceId &&
     a.workspaceId===b.workspaceId && a.connectorId===b.connectorId &&
     a.assignmentGeneration===b.assignmentGeneration &&
     a.bindingGeneration===b.bindingGeneration &&
@@ -137,22 +133,10 @@ export class FirefoxStorageLeaseAuthority {
   private readonly sessions=new Map<string,ActiveSession>();
   private readonly bindIntents=new Map<string,number>();
   private bindSequence=0;
-  private readonly refreshMs:number;
-  private readonly now:()=>number;
   constructor(private readonly extensionId:string,
     private readonly store:KeyValueStore,
-    private readonly fetcher:LeaseFetcher=(input,init)=>globalThis.fetch(input,init),
-    options:StorageScopeRefreshOptions={}) {
-    const refreshMs=options.refreshMs??STORAGE_SCOPE_REFRESH_MS;
-    if(!Number.isSafeInteger(refreshMs)||refreshMs<0||
-       refreshMs>STORAGE_SCOPE_REFRESH_MS)
-      throw new TypeError("Storage-scope cache duration exceeds its security bound.");
-    this.refreshMs=refreshMs;
-    // A system-clock rollback must never extend the local trust window.
-    // Background event-page restart discards all monotonic session state.
-    this.now=options.now??(()=>performance.now());
-  }
-  private async pairing():Promise<PairingRecord> {
+    private readonly fetcher:LeaseFetcher=(input,init)=>globalThis.fetch(input,init)) {}
+  private async pairing():Promise<VerifiedPairing> {
     const [pairing,installation,approved]=await Promise.all([
       this.store.get<unknown>("perch:pairing"),
       this.store.get<unknown>("perch:installation-id"),
@@ -174,7 +158,7 @@ export class FirefoxStorageLeaseAuthority {
       a.credentialDigest!==await digest(p.executionCredential))
       denied("PAIRING_APPROVAL_REQUIRED");
     gatewayOrigin(p.origin);
-    return p as unknown as PairingRecord;
+    return {...p,credentialDigest:a.credentialDigest} as unknown as VerifiedPairing;
   }
   /** Control-plane receipts must be written BEFORE a Workspace has a
    * Binding. Restrict their namespace to the exact approved Gateway pairing
@@ -245,7 +229,9 @@ export class FirefoxStorageLeaseAuthority {
     const intent=++this.bindSequence;
     this.bindIntents.set(key,intent);
     this.sessions.delete(key); // Invalidate the old writer before rebind.
-    const scope=await this.verify(raw,sender);
+    const pairing=await this.pairing();
+    const scope=await this.verify(raw,sender,pairing);
+    if(!samePairing(pairing,await this.pairing()))denied("STALE_EPOCH");
     if(this.bindIntents.get(key)!==intent||
        scope.workspaceId!==raw.workspaceId||scope.epoch!==raw.epoch ||
        scope.bindingRevision!==raw.bindingRevision)denied("STALE_EPOCH");
@@ -253,15 +239,16 @@ export class FirefoxStorageLeaseAuthority {
     // live XPI controllers in two distinct top-level documents.
     for(const [otherKey,other] of this.sessions){
       if(otherKey===key)continue;
-      if(other.established.expiresAt<=Date.now()){
-        this.sessions.delete(otherKey);
-        this.bindIntents.delete(otherKey);
-      }else if(other.established.workspaceId===scope.workspaceId)
-        denied("TAB_BUSY");
+      if(!samePairing(other.pairing,pairing)){
+        this.sessions.delete(otherKey);this.bindIntents.delete(otherKey);
+      }else if(other.established.workspaceId===scope.workspaceId){
+        // A proof's short publication validity is NOT the lease lifetime.
+        // Only a freshly proved greater Epoch may replace an old document.
+        if(scope.epoch<=other.established.epoch)denied(scope.epoch===other.established.epoch?"TAB_BUSY":"STALE_EPOCH");
+        this.sessions.delete(otherKey);this.bindIntents.delete(otherKey);
+      }
     }
-    const now=this.now();
-    this.sessions.set(key,{claim:{...raw},established:scope,
-      lastVerified:scope,refreshAfter:now+this.refreshMs});
+    this.sessions.set(key,{claim:{...raw},pairing:pairingIdentity(pairing),established:scope});
     return scope;
   }
   unbind(sender:ExtensionSender):void {
@@ -281,38 +268,15 @@ export class FirefoxStorageLeaseAuthority {
     const saved=this.sessions.get(key);
     if(!saved)return null;
     try{
-      // The cached remote result is NOT permission to keep using a changed
-      // local pairing or installation. These three local IDB records remain
-      // authoritative even inside the bounded remote heartbeat window.
-      await this.pairing();
-      if(this.sessions.get(key)!==saved)denied("STALE_EPOCH");
-      const now=this.now();
-      if(!saved.refresh && now<saved.refreshAfter &&
-         Date.now()<saved.lastVerified.expiresAt)
-        return saved.lastVerified;
-      // One background fetch for all concurrent requests on this document
-      // after expiry. Do not revive a session invalidated while it awaits.
-      if(!saved.refresh){
-        const verifiedAt=now;
-        const refresh=this.verify(saved.claim,sender).then(verified=>{
-          if(this.sessions.get(key)!==saved||
-             !sameEstablishedScope(saved.established,verified))
-            denied("STALE_EPOCH");
-          saved.lastVerified=verified;
-          saved.refreshAfter=verifiedAt+this.refreshMs;
-          return verified;
-        });
-        saved.refresh=refresh;
-        void refresh.then(()=>{},()=>{}).finally(()=>{
-          if(saved.refresh===refresh)saved.refresh=undefined;
-        });
-      }
-      const verified=await saved.refresh;
-      if(this.sessions.get(key)!==saved)denied("STALE_EPOCH");
-      // Another local pairing/recovery may have occurred while the remote
-      // proof was in flight. Never return a byte under a superseded pairing.
-      await this.pairing();
-      if(this.sessions.get(key)!==saved)denied("STALE_EPOCH");
+      const pairing=await this.pairing();
+      if(this.sessions.get(key)!==saved||!samePairing(saved.pairing,pairing))denied("STALE_EPOCH");
+      const verified=await this.verify(saved.claim,sender,pairing);
+      // No earlier request or concurrent in-flight proof can authorize this
+      // request. A revoked/replaced session cannot publish after an await.
+      if(!samePairing(saved.pairing,await this.pairing())||
+         this.sessions.get(key)!==saved||
+         !sameEstablishedScope(saved.established,verified)||
+         verified.expiresAt<=Date.now())denied("STALE_EPOCH");
       return verified;
     }
     catch(error){
@@ -325,8 +289,7 @@ export class FirefoxStorageLeaseAuthority {
       throw error;
     }
   }
-  private async verify(claim:ClaimedLease,sender:ExtensionSender):Promise<VerifiedStorageScope>{
-    const pairing=await this.pairing();
+  private async verify(claim:ClaimedLease,sender:ExtensionSender,pairing:VerifiedPairing):Promise<VerifiedStorageScope>{
     const abort=new AbortController();
     const timeout=setTimeout(()=>abort.abort(),10000);
     let result:Heartbeat;
@@ -367,7 +330,7 @@ export class FirefoxStorageLeaseAuthority {
       return fail("SCOPE_RESPONSE_INVALID");
     const s=result.storageScope;
     return {
-      installationId:s.installationId,workspaceId:s.workspaceId,
+      installationId:s.installationId,pairingInstanceId:pairing.pairingInstanceId,workspaceId:s.workspaceId,
       connectorId:s.connectorId,assignmentGeneration:s.assignmentGeneration,
       bindingGeneration:s.bindingGeneration,bindingRevision:s.bindingRevision,
       epoch:s.epoch,nativeIdentityDigest:await digest(JSON.stringify([

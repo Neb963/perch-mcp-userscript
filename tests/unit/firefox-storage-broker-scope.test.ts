@@ -11,7 +11,7 @@ const sender:ExtensionSender={
  url:"https://perchance.org/gen#edit",tab:{id:42,url:"https://perchance.org/gen#edit"},
  origin:"https://perchance.org",documentLifecycle:"active",
 };
-const scope:VerifiedStorageScope={
+const scope:VerifiedStorageScope={pairingInstanceId:'fixture-pairing',
  installationId:installation,workspaceId:"wsA",connectorId:"connectorA",
  assignmentGeneration:2,bindingGeneration:3,bindingRevision:4,epoch:7,
  nativeIdentityDigest:"b".repeat(64),permissions:["READ_SOURCE","WRITE_SOURCE"],
