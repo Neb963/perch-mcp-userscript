@@ -13,7 +13,7 @@ const sender:ExtensionSender={
  url:"https://perchance.org/gen#edit",tab:{id:42,url:"https://perchance.org/gen#edit"},
  origin:"https://perchance.org",documentLifecycle:"active",
 };
-const base:VerifiedStorageScope={
+const base:VerifiedStorageScope={ pairingInstanceId:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
  installationId:installation,workspaceId:"workspaceA",connectorId:"connectorA",
  assignmentGeneration:2,bindingGeneration:3,bindingRevision:4,epoch:7,
  nativeIdentityDigest:"b".repeat(64),permissions:["READ_SOURCE","WRITE_SOURCE"],

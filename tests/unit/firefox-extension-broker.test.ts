@@ -4,7 +4,7 @@ import { BackgroundStateClient,authorizeStorageSender,installExtensionStateBroke
   parseStateRequest,type ExtensionRuntime,type ExtensionSender } from "../../apps/extension/src/state-broker.js";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
 import type { VerifiedStorageScope } from "../../apps/extension/src/storage-scope.js";
-const currentScope:VerifiedStorageScope={
+const currentScope:VerifiedStorageScope={ pairingInstanceId:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
   installationId:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
   workspaceId:"workspace",connectorId:"connector",assignmentGeneration:1,
   bindingGeneration:1,bindingRevision:1,epoch:1,nativeIdentityDigest:"a".repeat(64),

@@ -40,6 +40,7 @@ C10: 35 runtime source files relocated to apps/extension/src; old editor manager
 - Reproducible commands: Node 22, `npm ci --no-fund`, `npm run check` (typecheck, test, build, verify:artifacts); PR workflow also runs synthetic capacity, conformance evidence reporting and Wrangler dry-run, including documentation-only changes.
 
 ## Blockers / deferred acceptance
+- CI 46320328615: typecheck failed on two older scope fixture literals missing required pairingInstanceId; corrected both. Runtime tests not run on that head.
 - Local checkout/execution unavailable per C00; connector Git objects and exact-head offline CI. Current PR CI includes documentation-only changes.
 - C14/C22: replace cross-request storage proof cache with fresh authorization; preserve original-scope offline recovery, revise cache-specific tests and measure cost. Qualify 60s authorization-code lifetime against pinned SDK during C22; do not silently adopt a weaker bound.
 - Real Firefox/ChatGPT/Perchance and deployment checks owner-only. No production or preview calls, merge, deploy, live mutations or credential changes.
