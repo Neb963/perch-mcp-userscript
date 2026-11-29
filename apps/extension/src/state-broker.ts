@@ -2,7 +2,7 @@ import { BrowserError, type KeyValueStore } from "../../userscript/src/native-ty
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
 import { classifyScopedKey, filterScopedKeys, type VerifiedStorageScope } from "./storage-scope.js";
 import { SCOPE_CHANNEL } from "./protocol.js";
-import type { ClaimedLease } from "./storage-lease-authority.js";
+import { StorageProofError, type ClaimedLease } from "./storage-lease-authority.js";
 import {physicalLocalKey,logicalLocalKey,
  type VerifiedAliasRoot} from "./storage-compat-keys.js";
 
@@ -283,10 +283,22 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
 export class BackgroundStateClient implements KeyValueStore {
   private lastLease?:ClaimedLease;
   private alias?:VerifiedAliasRoot;
-  private readonly failures:Array<{at:number;operation:string;category:string;code:string}>=[];
+  private readonly failures:Array<{at:number;operation:string;category:string;code:string;status?:number;elapsedMs?:number;traceId?:string}>=[];
   diagnostics(){return {failures:this.failures.map(row=>({...row}))};}
   constructor(private readonly runtime: ExtensionRuntime) {}
   async bindLease(lease:ClaimedLease):Promise<void>{
+    try{await this.bindLeaseInternal(lease);}
+    catch(error){
+      const raw=error instanceof BrowserError?error.code:"SCOPE_MESSAGE_FAILED";
+      const code=/^[A-Z][A-Z0-9_]{1,47}$/.test(raw)?raw:"SCOPE_MESSAGE_FAILED";
+      this.failures.push({at:Date.now(),operation:"bind",category:"LEASE_SCOPE",code,
+        ...(error instanceof StorageProofError?{status:error.status,elapsedMs:error.elapsedMs,
+          ...(error.traceId?{traceId:error.traceId}:{})}:{})});
+      if(this.failures.length>32)this.failures.shift();
+      throw error;
+    }
+  }
+  private async bindLeaseInternal(lease:ClaimedLease):Promise<void>{
     this.lastLease=undefined;
     this.alias=undefined;
     const requestId=crypto.randomUUID();
@@ -298,10 +310,19 @@ export class BackgroundStateClient implements KeyValueStore {
     const raw=await this.runtime.sendMessage({
       type:SCOPE_CHANNEL,action:"bind",requestId,lease:claim,
     }) as {ok?:unknown;requestId?:unknown;code?:unknown;
-      epochPrefix?:unknown;epoch?:unknown}|undefined;
-    if(!raw||raw.ok!==true||raw.requestId!==requestId)
-      throw new BrowserError(typeof raw?.code==="string"?raw.code:
-        "SCOPE_UNAVAILABLE","Browser lease was not independently verified.");
+      epochPrefix?:unknown;epoch?:unknown;proof?:unknown}|undefined;
+    if(!raw||raw.requestId!==requestId)
+      throw new BrowserError("SCOPE_UNAVAILABLE","Browser lease response was missing or stale.");
+    if(raw.ok!==true){
+      const code=typeof raw.code==="string"&&/^[A-Z][A-Z0-9_]{1,47}$/.test(raw.code)?raw.code:"SCOPE_UNAVAILABLE";
+      const p=raw.proof&&typeof raw.proof==="object"?raw.proof as Record<string,unknown>:{};
+      if(typeof p.status==="number"&&Number.isInteger(p.status)&&p.status>=0&&p.status<=599&&
+         typeof p.elapsedMs==="number"&&Number.isInteger(p.elapsedMs)&&p.elapsedMs>=0){
+        throw new StorageProofError(code,p.status,p.elapsedMs,
+          typeof p.traceId==="string"&&/^[a-f0-9-]{36}$/.test(p.traceId)?p.traceId:undefined);
+      }
+      throw new BrowserError(code,"Browser lease was not independently verified.");
+    }
     if(typeof raw.epochPrefix!=="string"||!Number.isSafeInteger(raw.epoch))
       throw new BrowserError("SCOPE_UNAVAILABLE","Verified Binding reference is missing.");
     const alias={epochPrefix:raw.epochPrefix,epoch:raw.epoch as number};

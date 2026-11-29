@@ -5,6 +5,20 @@ import type {
   KVNamespace,
 } from "@cloudflare/workers-types";
 export const VERSION = "0.3.0";
+declare const __PERCH_GATEWAY_BUILD_COMMIT__:string;
+/** Packaged artifacts embed their checkout SHA. Source deployments can pass
+ * the verified Workers Builds checkout SHA as a non-secret deployment var.
+ * Never substitute the extension revision or a semver for unavailable proof. */
+export function gatewayBuildIdentity(env:Pick<Env,"PERCH_BUILD_COMMIT"|"CF_VERSION_METADATA">){
+  const embedded=typeof __PERCH_GATEWAY_BUILD_COMMIT__==="string"?__PERCH_GATEWAY_BUILD_COMMIT__:"";
+  const sha=/^[a-f0-9]{40}$/;
+  const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+  const configured=env.PERCH_BUILD_COMMIT??"";
+  const id=env.CF_VERSION_METADATA?.id??"";
+  return {sourceCommit:sha.test(embedded)?embedded:sha.test(configured)?configured:null,
+    sourceCommitOrigin:sha.test(embedded)?"EMBEDDED":sha.test(configured)?"DEPLOYMENT_VARIABLE":"UNKNOWN",
+    deploymentVersionId:uuid.test(id)?id:null};
+}
 export const HAR_NATIVE_ACTIONS: Readonly<Record<string,string>> = Object.freeze({
   save_generator:"SAVE",rename_generator:"RENAME",set_listing:"LISTING",
 });
@@ -300,6 +314,8 @@ export function binding(value: unknown): Binding {
   };
 }
 export interface Env {
+  PERCH_BUILD_COMMIT?:string;
+  CF_VERSION_METADATA?:{id:string};
   CANONICAL_STORAGE_MODE?: "legacy" | "prepare" | "native";
   PUSH_NOTIFICATIONS_ENABLED?: string;
   BINARY_PAYLOADS_ENABLED?: string;

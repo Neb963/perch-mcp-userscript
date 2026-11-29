@@ -132,8 +132,14 @@ try {
     schemaVersion: number;
     protocolVersions: string[];
     automaticRetirementSupported?: boolean;
+    sourceCommit?:string;
+    sourceCommitOrigin?:string;
+    xpiStorageDiagnosticsVersion?:number;
   };
   assert.equal(health.schemaVersion, 1);
+  assert.equal(health.sourceCommit,release.sourceCommit,"Packaged Worker must identify its exact source commit");
+  assert.equal(health.sourceCommitOrigin,"EMBEDDED");
+  assert.equal(health.xpiStorageDiagnosticsVersion,2);
   assert.equal(health.automaticRetirementSupported,true,
     "Packaged Worker must implement no-confirmation automatic legacy cleanup");
   assert.ok(health.protocolVersions.includes("2026-07-28"));

@@ -45,7 +45,7 @@ export const WIRE_CODES = [...Object.values(sdkReasons),
   "MCP_STATELESS_GET_UNSUPPORTED","MCP_RPC_INVALID_REQUEST","MCP_RPC_METHOD_NOT_FOUND",
   "MCP_RPC_INVALID_PARAMS","MCP_RPC_INTERNAL","MCP_RPC_PARSE_ERROR","MCP_RPC_OTHER_ERROR",
   "MCP_RPC_INVALID_ENVELOPE","MCP_RPC_RESULT","MCP_DISCOVER_RESULT","MCP_TOOLS_19",
-  "MCP_TOOLS_EMPTY","MCP_TOOLS_OTHER_COUNT","MCP_INIT_2025_03_26","MCP_INIT_2025_06_18",
+  "MCP_TOOLS_EMPTY","MCP_TOOLS_1","MCP_TOOLS_18","MCP_TOOLS_OTHER_COUNT","MCP_INIT_2025_03_26","MCP_INIT_2025_06_18",
   "MCP_INIT_2025_11_25","MCP_INIT_2026_07_28","MCP_INIT_OTHER",
   "WIRE_BODY_UNAVAILABLE","WIRE_BODY_LIMIT","WIRE_BODY_TIMEOUT","WIRE_UNSUPPORTED_CONTENT",
 ] as const;
@@ -77,7 +77,7 @@ export function classifyWireJson(route:string,status:number,body:unknown):string
   const result=row(b.result);
   if(route==="mcp_tools_list"||Array.isArray(result.tools))
     return Array.isArray(result.tools)?result.tools.length===19?"MCP_TOOLS_19":
-      result.tools.length===0?"MCP_TOOLS_EMPTY":"MCP_TOOLS_OTHER_COUNT":"MCP_RPC_INVALID_ENVELOPE";
+      result.tools.length===0?"MCP_TOOLS_EMPTY":result.tools.length===1?"MCP_TOOLS_1":result.tools.length===18?"MCP_TOOLS_18":"MCP_TOOLS_OTHER_COUNT":"MCP_RPC_INVALID_ENVELOPE";
   if(route==="mcp_initialize"||typeof result.protocolVersion==="string")
     return typeof result.protocolVersion==="string"&&Object.hasOwn(versions,result.protocolVersion)?
       versions[result.protocolVersion]!:"MCP_INIT_OTHER";

@@ -1040,6 +1040,7 @@ export class Workspace {
         binding: b.binding,
         credential,
         adapterVersion: b.adapterVersion,
+        clientKind:incomingKind,
       });
       const guard = crypto.randomUUID();
       this.db.transaction(() => {

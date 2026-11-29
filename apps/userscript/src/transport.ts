@@ -106,7 +106,7 @@ export class GatewayTransport {
   }
   constructor(
     private readonly store: KeyValueStore,
-    private readonly fetcher: typeof fetch = fetch,
+    private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args),
     private readonly socketFactory?: (url: string, protocols: string[]) => NotificationSocket,
   ) {}
   async initialize(): Promise<void> {

@@ -1,6 +1,6 @@
 import { persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { inspectDevelopmentCall } from './mcp-scope.js';
-import { discoveryInputSchema,branchGuidance } from './tool-catalog-compat.js';
+import { discoveryInputSchema,branchGuidance,selectDiscoveryTools,isDiscoveryProfile,type DiscoveryProfile } from './tool-catalog-compat.js';
 import { inspectWireBody,wireNeedsBody,oauthSdkReason } from './wire-diagnostics.js';
 import { developmentToolDefinitions, hasEffectV2, parseDevelopmentCall, requiredPermissionsV2,
   type developmentToolArgs } from '../../../packages/contracts/src/development-v2.js';
@@ -39,6 +39,7 @@ import {
   bearer,
   MAX_BODY,
   VERSION,
+  gatewayBuildIdentity,
   errorResponse,
   json,
   omitDevelopmentResult,
@@ -87,6 +88,14 @@ export function allowedOrigin(
       .includes(o)
   ) return true;
   const pathname = new URL(request.url).pathname;
+  // A privileged Firefox background request can carry an opaque or
+  // installation-specific Origin. This endpoint is non-renewing and
+  // independently authenticates the exact XPI lease; Origin is not proof.
+  // Do not extend this exception to admin, claim, heartbeat or native effects.
+  if (pathname === "/api/v1/tab/storage-scope" && request.method === "POST" &&
+      (o === "null" || /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o))) {
+    return /^Bearer [^\s]+$/i.test(request.headers.get("authorization") ?? "");
+  }
   // Firefox and Chromium may send Origin:null for ordinary HTML form POSTs
   // under a no-referrer policy. An OAuth completion is authorized by its
   // one-use 256-bit handle and exact server-side approval, not by Origin.
@@ -281,7 +290,7 @@ async function mcp(
   env: Env,
   props: AuthProps,
   agentId: string,
-  audit:{route:AuditRoute|null},
+  audit:{route:AuditRoute|null;catalogProfile?:DiscoveryProfile},
 ): Promise<Response> {
   if (props.contractVersion === 2) {
     // A well-formed, validated tools/call will perform the fresh authoritative
@@ -291,14 +300,17 @@ async function mcp(
     // under the original generic Grant check before reaching the MCP handler.
     const inspection=await inspectDevelopmentCall(request);
     if(inspection.method!==null)audit.route=classifyMcpMethod(inspection.method);
+    let catalogProfile:DiscoveryProfile="full";
     if (env.DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED !== 'true' || !inspection.scoped) {
-      await rpc(registry(env), '/internal/authorize', {
+      const authority=await rpc<{agent:AgentRecord}>(registry(env), '/internal/authorize', {
         props, agentId, resource: new URL('/mcp/' + agentId, request.url).href,
       });
+      if(isDiscoveryProfile(authority.agent?.catalogProfile))catalogProfile=authority.agent.catalogProfile;
     }
+    audit.catalogProfile=catalogProfile;
     if (env.DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED !== 'true')
       throw new ApiError('UPGRADE_REQUIRED', 'The v2 tool catalog is disabled during rollout.', 409);
-    return mcpDevelopment(request,env,props,agentId);
+    return mcpDevelopment(request,env,props,agentId,catalogProfile);
   }
   const authorized = await rpc<{
     workspace: WorkspaceRecord;
@@ -496,16 +508,20 @@ async function transportMcp(request: Request, factory: () => Server): Promise<Re
   });
   return modern.fetch(request);
 }
-function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: string): Promise<Response> {
+function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: string,catalogProfile:DiscoveryProfile='full'): Promise<Response> {
   const make = () => {
     const server = new Server({name:'perch-mcp',version:VERSION},{
       capabilities:{tools:{}}, supportedProtocolVersions:['2026-07-28','2025-11-25','2025-06-18','2025-03-26'],
       instructions:'Discover assigned Workspaces with workspace_status. Use the explicitly intended canonical Target. Retain operationKey across transport retry. Reconcile uncertain effects before requesting new work.',
       jsonSchemaValidator:new CfWorkerJsonSchemaValidator(),
     });
-    server.setRequestHandler('tools/list',()=>({tools:developmentToolDefinitions.map(tool=>({
+    server.setRequestHandler('tools/list',()=>({tools:selectDiscoveryTools(developmentToolDefinitions,catalogProfile).map(tool=>({
       ...tool,inputSchema:discoveryInputSchema(tool.inputSchema),
+      title:tool.name.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase()),
       description:tool.description+(branchGuidance[tool.name]??''),
+      // Current OpenAI tool descriptor convention plus the legacy mirror.
+      // Neither is authorization; the resource server verifies every call.
+      securitySchemes:[{type:"oauth2",scopes:["mcp"]}],
       _meta:{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]},
     })) as unknown as Tool[]}));
     server.setRequestHandler('tools/call',async (incoming)=>{
@@ -603,7 +619,7 @@ async function route(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
-  audit:{route:AuditRoute|null;oauthReason?:string},
+  audit:{route:AuditRoute|null;oauthReason?:string;catalogProfile?:DiscoveryProfile},
 ): Promise<Response> {
   const u = new URL(request.url),
     path = u.pathname;
@@ -611,7 +627,8 @@ async function route(
   if (path === "/live")
     return json({ ok: true, version: VERSION, role: "worker-liveness",
       automaticRetirementSupported:true,
-      xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1 });
+      xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1,
+      xpiStorageDiagnosticsVersion:2,...gatewayBuildIdentity(env) });
   if (path === "/health") {
     const probe = await probeRegistryHealth(() => registry(env).fetch(
       new Request("https://internal/internal/health") as never,
@@ -619,7 +636,12 @@ async function route(
     if (probe.failure?.error)
       reportIncident(env, ctx, incident("worker", "/health", 503,
         probe.failure.error, probe.failure.traceId));
-    return probe.response;
+    // Provenance is attached at the Worker boundary, not inferred from DO
+    // state, and remains available even when Registry health is degraded.
+    const health=await probe.response.json() as Record<string,unknown>;
+    return json({...health,...gatewayBuildIdentity(env),
+      xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1,
+      xpiStorageDiagnosticsVersion:2},probe.response.status);
   }
   if (path === "/setup")
     return html(
@@ -1073,12 +1095,15 @@ function auditOAuth(
   mcpRoute?:AuditRoute|null,
   response?:Response,
   sdkReason?:string,
+  catalogProfile?:DiscoveryProfile,
 ): void {
   try {
   const routeName = mcpRoute??auditRoute(new URL(request.url).pathname);
   if (!routeName || !["GET", "POST"].includes(request.method)) return;
   // Admission runs before clone/parse, preserving the existing cost ceiling.
-  if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,sdkReason??code))return;
+  const catalogSample=routeName==='mcp_tools_list'&&status===200&&catalogProfile
+    ?catalogProfile==='minimal'?'MCP_TOOLS_1':catalogProfile==='without-batch'?'MCP_TOOLS_18':'MCP_TOOLS_19':undefined;
+  if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,sdkReason??catalogSample??code))return;
   const origin=originClass(request);
   let copy:Response|undefined;
   if(response&&!sdkReason&&wireNeedsBody(routeName,status)){
@@ -1102,12 +1127,13 @@ export default {
   ): Promise<Response> {
     const issuer: string | null = env.ISSUER_URL ?? null;
     let auditEligible=false;
-    const mcpAudit:{route:AuditRoute|null;oauthReason?:string}={route:null};
+    const mcpAudit:{route:AuditRoute|null;oauthReason?:string;catalogProfile?:DiscoveryProfile}={route:null};
     try {
       if(request.method!=='OPTIONS') {validateIngress(request,env);auditEligible=true;}
       mcpAudit.route=auditMcpRoute(request);
       if (!allowedOrigin(request, env, issuer))
-        throw new ApiError("SCOPE_DENIED", "Origin is not allowed.", 403);
+        throw new ApiError(new URL(request.url).pathname === "/api/v1/tab/storage-scope"
+          ? "SCOPE_ORIGIN_DENIED" : "SCOPE_DENIED", "Origin is not allowed.", 403);
       if (request.method === "OPTIONS")
         return cors(new Response(null, { status: 204 }), request, env, issuer);
       auditEligible=false;
@@ -1129,7 +1155,7 @@ export default {
             ? "TOKEN_EXCHANGE_SUCCEEDED"
             : response.status === 302 ? "REDIRECT_ISSUED" :
               response.status >= 400 ? "HTTP_ERROR" : "PENDING_OR_INFO"),
-        crypto.randomUUID(),mcpAudit.route,response,mcpAudit.oauthReason,
+        crypto.randomUUID(),mcpAudit.route,response,mcpAudit.oauthReason,mcpAudit.catalogProfile,
       );
       return cors(response, request, env, issuer);
     } catch (error) {
@@ -1141,7 +1167,7 @@ export default {
       if(auditEligible)auditOAuth(
         request, env, ctx, response.status,
         error instanceof ApiError ? error.code : "INTERNAL_ERROR",
-        traceId,mcpAudit.route,response,mcpAudit.oauthReason,
+        traceId,mcpAudit.route,response,mcpAudit.oauthReason,mcpAudit.catalogProfile,
       );
       return cors(response, request, env, issuer);
     }

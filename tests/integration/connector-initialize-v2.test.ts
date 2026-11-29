@@ -61,6 +61,56 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
     assert.equal(await standalone.text(),"");
     const unauthGet=await h.mf.dispatchFetch("https://capacity.test/mcp/"+agentId,{method:"GET",headers:{Accept:"text/event-stream"}});
     assert.equal(unauthGet.status,401);
+    // Same exact endpoint, OAuth token, protocol and transport. Change only
+    // the server-side catalog projection; default and rollback are identical.
+    const readCatalog=async()=>JSON.parse((await send({jsonrpc:"2.0",id:7,method:"tools/list"})).raw).result.tools as {name:string}[];
+    let current=await h.get("/api/v1/admin/agents/"+agentId);
+    const modern=async(method:string,params:Record<string,unknown>={},token=oauth.accessToken)=>{
+      const response=await h.mf.dispatchFetch("https://capacity.test/mcp/"+agentId,{
+        method:"POST",headers:{...(token?{Authorization:"Bearer "+token}:{}),
+          "Content-Type":"application/json",Accept:"application/json, text/event-stream",
+          "MCP-Protocol-Version":"2026-07-28","Mcp-Method":method,
+          ...(method==="tools/call"?{"Mcp-Name":String(params.name)}:{})},
+        body:JSON.stringify({jsonrpc:"2.0",id:81,method,params:{...params,_meta:{
+          "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+          "io.modelcontextprotocol/clientInfo":{name:"Offline modern connector fixture",version:"1"},
+          "io.modelcontextprotocol/clientCapabilities":{},
+        }}}),
+      });
+      const raw=await response.text();
+      assert.equal(response.status,200,raw);
+      // Modern HTTP may use JSON or one SSE message depending on negotiation.
+      const payload=raw.startsWith("{")?raw:raw.split(/\r?\n/).find(line=>line.startsWith("data:"))?.slice(5).trim();
+      assert.ok(payload,raw);const message=JSON.parse(payload);
+      assert.equal(message.jsonrpc,"2.0");assert.equal(message.id,81);
+      assert.equal(message.error,undefined,raw);
+      assert.equal(message.result?.resultType,"complete",raw);
+      return message.result as Record<string,unknown>;
+    };
+    const discovered=await modern("server/discover");
+    assert.ok((discovered.supportedVersions as string[]).includes("2026-07-28"));
+    assert.ok(Object.hasOwn(discovered.capabilities as object,"tools"));
+    const serverInfo=(discovered._meta as Record<string,unknown>)?.["io.modelcontextprotocol/serverInfo"] as {name?:string}|undefined;
+    assert.equal(serverInfo?.name,"perch-mcp");
+    assert.equal(discovered.ttlMs,0);assert.equal(discovered.cacheScope,"private");
+    const profiles=[["minimal",1],["without-batch",18],["full",19]] as const;
+    for(const [catalogProfile,count] of profiles){
+      current=await h.request("/api/v1/admin/connectors/"+agentId,{expectedRevision:current.revision,catalogProfile},undefined,"PATCH");
+      const visible=await readCatalog();
+      assert.equal(visible.length,count);
+      assert.deepEqual(visible,tools.result!.tools!.filter(t=>catalogProfile==="full"||catalogProfile==="minimal"&&t.name==="workspace_status"||catalogProfile==="without-batch"&&t.name!=="batch"));
+      const modernList=await modern("tools/list");
+      assert.equal(modernList.ttlMs,0);assert.equal(modernList.cacheScope,"private");
+      assert.deepEqual(modernList.tools,visible);
+      for(const tool of modernList.tools as Array<Record<string,unknown>>){
+        assert.equal(typeof tool.title,"string");
+        assert.deepEqual(tool.securitySchemes,[{type:"oauth2",scopes:["mcp"]}]);
+        assert.deepEqual(tool._meta,{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]});
+      }
+    }
+    const modernStatus=await modern("tools/call",{name:"workspace_status",arguments:{}});
+    assert.equal(modernStatus.isError,false);
+    assert.ok(Array.isArray((modernStatus.structuredContent as {workspaces:unknown[]}).workspaces));
     const challenge=await send({jsonrpc:"2.0",id:6,method:"tools/list"},"",null);
     assert.equal(challenge.status,401,challenge.raw);
     // No matching editor Binding is a separate operational state; it must

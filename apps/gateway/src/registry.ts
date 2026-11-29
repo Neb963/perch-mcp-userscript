@@ -1,3 +1,4 @@
+import {isDiscoveryProfile,type DiscoveryProfile} from "./tool-catalog-compat.js";
 import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantCleanupDue, grantIsActive, persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
@@ -69,6 +70,7 @@ export interface WorkspaceRecord {
 }
 export interface AgentRecord {
   contractVersion?: 2;
+  catalogProfile?:DiscoveryProfile;
   permissionCeiling?: string[];
   id: string;
   label: string;
@@ -956,7 +958,14 @@ export class Registry {
           if (w.transition) throw new ApiError('TRANSITION_BLOCKED', 'Workspace transition is pending.', 409);
           if (w.contractVersion === 2) {
             this.requireDevelopmentContract(c);
-            requireAssignment(w);
+            const assignment=requireAssignment(w);
+            if(b.clientKind==="firefox-xpi"){
+              if(!assignment.connectorId)
+                throw new ApiError("CONNECTOR_REQUIRED","Assign a Connector before claiming an XPI storage lease.",409);
+              const connector=this.getAgent(assignment.connectorId);
+              if(connector.contractVersion!==2||connector.suspended)
+                throw new ApiError("REVOKED","Active Connector authority is unavailable.",403);
+            }
             if (b.adapterVersion !== '2')
               throw new ApiError('UPGRADE_REQUIRED', 'Adapter protocol version 2 required.', 409);
           } else if (b.adapterVersion === '2') {
@@ -1977,10 +1986,14 @@ export class Registry {
     const connectorEdit = /^\/api\/v1\/admin\/connectors\/([A-Za-z0-9_-]+)$/.exec(path);
     if (connectorEdit) {
       this.requireDevelopmentContract(c);
-      fields(b, ['expectedRevision', 'label', 'suspended', 'permissionCeiling']);
+      fields(b, ['expectedRevision', 'label', 'suspended', 'permissionCeiling','catalogProfile']);
       const connector = this.getAgent(connectorEdit[1]!);
       if (connector.contractVersion !== 2) throw new ApiError('UPGRADE_REQUIRED', 'Connector still uses v1.', 409);
       revision(b.expectedRevision, connector.revision);
+      if(b.catalogProfile!==undefined){
+        if(!isDiscoveryProfile(b.catalogProfile))throw new ApiError('INVALID_INPUT','Invalid diagnostic catalog profile.');
+        connector.catalogProfile=b.catalogProfile;
+      }
       if (b.label !== undefined) connector.label = str(b.label, 'label');
       if (b.permissionCeiling !== undefined) connector.permissionCeiling = permissionCeiling(b.permissionCeiling);
       if (b.suspended !== undefined) {

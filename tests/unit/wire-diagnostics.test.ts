@@ -43,3 +43,7 @@ test("SDK replay and refresh failures use distinct allowlisted reasons, never ra
   assert.equal(oauthSdkReason({category:"refresh-token-grant",reason:"grant_not_found"}),"OAUTH_REFRESH_GRANT_NOT_FOUND");
   assert.equal(oauthSdkReason({category:"authorization-code-grant",reason:"unknown-secret"}),undefined);
 });
+
+ test("diagnostic catalogs have distinct redacted observation codes",()=>{
+ for(const count of [1,18,19])assert.equal(classifyWireJson("mcp_tools_list",200,{jsonrpc:"2.0",result:{tools:Array(count).fill({name:"fixture"})}}),"MCP_TOOLS_"+count);
+});
