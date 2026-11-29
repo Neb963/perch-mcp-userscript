@@ -71,7 +71,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   leaseFetcher?:LeaseFetcher):ExtensionActivation{
   const activation=new ExtensionActivation(store);
   const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
-  installExtensionRecoveryReader(api.runtime,store);
+  installExtensionRecoveryReader(api.runtime,store,activation);
   installExtensionActivationHandler(api.runtime,activation,async()=>{
     leaseAuthority.clearAll();
     let pages:Array<{id?:number;url?:string}>;

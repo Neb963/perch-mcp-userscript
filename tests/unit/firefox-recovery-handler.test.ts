@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { digest } from "../../apps/extension/src/native-types.js";
+import { bytesToBase64,digest,utf8 } from "../../apps/extension/src/native-types.js";
+import { BoundObjectStore,resolveBindingStorage } from "../../apps/extension/src/binding-storage.js";
+import { ExtensionActivation } from "../../apps/extension/src/activation.js";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { installExtensionRecoveryReader,RECOVERY_CHANNEL } from "../../apps/extension/src/recovery-handler.js";
 import type { ExtensionSender } from "../../apps/extension/src/state-broker.js";
@@ -21,7 +23,8 @@ function fixture(){
     id:sender.id!,getURL:path=>"moz-extension://special/"+path,
     onMessage:{addListener:handler=>{listeners.push(handler);}},
   };
-  installExtensionRecoveryReader(runtime,store);
+  const activation=new ExtensionActivation(store);
+  installExtensionRecoveryReader(runtime,store,activation);
   const send=async(message:unknown,by:ExtensionSender=sender)=>{
     for(const listener of listeners){
       const result=listener(message,by);
@@ -29,7 +32,7 @@ function fixture(){
     }
     throw new Error("NO_HANDLER");
   };
-  return {store,send};
+  return {store,send,activation};
 }
 const requestId="cccccccc-cccc-cccc-cccc-cccccccccccc";
 test("operator manager can list and inspect historical Holds without exposing raw source",async()=>{
@@ -99,4 +102,36 @@ test("offline operator export selects exact historical scope, fingerprints recor
   assert.equal((await h.send({...input,scopeId:"a".repeat(64)})).code,"FILE_NOT_FOUND");
   assert.equal((await h.send({...input,key})).code,"INVALID_INPUT");
   assert.equal(await h.store.get(prefix+":compat:backup-signing-key:"+installation),"SECRET_SIGNER");
+});
+
+
+test("offline stage acknowledgement requires exact fenced scope, stopped activation and inspected digest",async()=>{
+  const h=fixture();await h.store.set("perch:installation-id",installation);
+  const identity={workspaceId:"workspaceA",installationId:installation,assignmentGeneration:3,bindingGeneration:5,epoch:7,generatorId:"native",draftId:""};
+  const scope=await resolveBindingStorage(identity,()=>undefined);
+  const objects=new BoundObjectStore(h.store,scope,32*1024*1024);
+  await objects.put("local",utf8.encode(JSON.stringify({version:1,generation:1,lastHash:"",files:{"scratch/a":bytesToBase64(utf8.encode("first"))}})));
+  const rootKey=scope.epochPrefix+":root:local",stageKey=scope.epochPrefix+":stage:"+journalId;
+  const root=await h.store.get(rootKey);await h.store.set(stageKey,{objectName:"local",root});
+  const scopeId=await digest(scope.epochPrefix);
+  const inspect=()=>h.send({type:RECOVERY_CHANNEL,action:"inspect",requestId,scopeId});
+  assert.equal((await inspect()).stageEvidence[0].inspection,null);
+  await h.store.set(scope.epochPrefix+":superseded",{version:1,supersedingEpoch:8});
+  const first=await inspect();assert.match(first.stageEvidence[0].inspection,/^[a-f0-9]{64}$/);
+  const command={type:RECOVERY_CHANNEL,action:"acknowledge-stage",requestId,scopeId,stageId:journalId,
+    inspection:first.stageEvidence[0].inspection,activationRevision:first.activationRevision,evidence:"Compared exact stored and observed digests."};
+  assert.equal((await h.send(command,{...sender,url:"https://perchance.org/fixture"})).code,"SENDER_DENIED");
+  await h.activation.transition("activate",0,crypto.randomUUID(),{legacyUserscriptStopped:true,existingEffectsReconciled:true,freshPairingAccepted:true});
+  assert.equal((await h.send(command)).code,"TAB_BUSY");
+  assert.equal((await inspect()).stageEvidence[0].inspection,null);
+  await h.activation.transition("deactivate",1,crypto.randomUUID());
+  const stopped=await inspect();
+  assert.equal((await h.send(command)).code,"TAB_BUSY");
+  const current={...command,inspection:stopped.stageEvidence[0].inspection,activationRevision:stopped.activationRevision};
+  assert.equal((await h.send({...current,inspection:"0".repeat(64)})).code,"STALE_REVISION");
+  assert.equal((await h.send(current)).acknowledged,true);
+  assert.equal((await h.send(current)).acknowledged,true,"same exact observation is idempotent");
+  assert.deepEqual(await h.store.get(rootKey),root);
+  assert.deepEqual(await h.store.get(stageKey),{objectName:"local",root});
+  assert.equal((await inspect()).stageEvidence[0].pending,false);
 });

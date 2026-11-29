@@ -90,6 +90,18 @@ export class ExtensionActivation {
     this.queue=perform.catch(()=>{});
     return perform;
   }
+  /** Serialize the narrowly scoped offline recovery acknowledgement with
+   * activation. A failed or stale inspection must not start a writer. */
+  runWhileInactive<T>(expectedRevision:number,action:()=>Promise<T>):Promise<T>{
+    const perform=this.queue.then(async()=>{
+      const view=await this.status();
+      if(view.enabled||view.revision!==expectedRevision||!view.hasInstallationId)
+        invalid("Stop the extension and inspect the current recovery evidence again.","TAB_BUSY");
+      return action();
+    });
+    this.queue=perform.catch(()=>{});
+    return perform;
+  }
   private async commit(intent:"activate"|"deactivate",
     expectedRevision:number,intentId:string,ack?:unknown):Promise<ActivationView>{
     if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0||
