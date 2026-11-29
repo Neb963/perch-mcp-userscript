@@ -353,9 +353,8 @@ test("OAuth S256 approval, exact resource audience and MCP tool-only library", a
   const callback = new URL(complete.headers.get("location")!);
   assert.equal(complete.headers.get("Cache-Control"), "no-store");
   const grantsBeforeReplay = await data("/api/v1/admin/grants");
-  // Reproduce LibreWolf: browser receives a 302 but navigation is suppressed
-  // by a routing/privacy extension. A second click MUST recover the *same*
-  // callback without consuming the request twice or minting a new Grant.
+  // A second click races with the original redirect. Never re-expose its
+  // code, even before exchange begins; the client may consume it at any time.
   const replay = await mf.dispatchFetch(base + "/authorize/complete", {
     method: "POST",
     headers: {
@@ -366,13 +365,15 @@ test("OAuth S256 approval, exact resource audience and MCP tool-only library", a
     redirect: "manual",
   });
   assert.equal(replay.status, 200);
-  assert.equal(replay.headers.get("X-Perch-OAuth-Outcome"), "CALLBACK_RECOVERY_AVAILABLE");
+  assert.equal(replay.headers.get("X-Perch-OAuth-Outcome"), "CALLBACK_ALREADY_SUBMITTED");
+  assert.equal(replay.headers.get("Location"),null);
+  assert.equal(replay.headers.get("Cache-Control"),"no-store");
   const recoveryPage = await replay.text();
-  assert.match(recoveryPage, /Continue to the OAuth client/);
-  assert.match(recoveryPage,/do not reuse this callback/);
-  assert.match(recoveryPage, /referrerpolicy="no-referrer"/);
-  assert.match(recoveryPage, /rel="noreferrer"/);
-  assert.ok(recoveryPage.includes(callback.href.replaceAll("&", "&amp;")), "replay must offer the exact original OAuth callback");
+  assert.match(recoveryPage, /Authorization already submitted/);
+  assert.match(recoveryPage,/start a fresh authorization/);
+  assert.ok(!recoveryPage.includes(callback.searchParams.get("code")!));
+  assert.doesNotMatch(recoveryPage,/<a\s|href=/);
+  assert.equal(early.headers.get("Content-Security-Policy")?.match(/form-action ([^;]+)/)?.[1],"'self' "+callback.origin);
   const replayAgain = await mf.dispatchFetch(base + "/authorize/complete", {
     method: "POST",
     headers: {
@@ -382,7 +383,7 @@ test("OAuth S256 approval, exact resource audience and MCP tool-only library", a
     redirect: "manual",
   });
   assert.equal(replayAgain.status, 200);
-  assert.equal(await replayAgain.text(), recoveryPage, "recovery link remains deterministic");
+  assert.equal(await replayAgain.text(), recoveryPage, "duplicate completion remains deterministic");
   assert.deepEqual(await data("/api/v1/admin/grants"), grantsBeforeReplay, "no second grant or revision on replay");
   const badHandle = await mf.dispatchFetch(base + "/authorize/complete", {
     method: "POST",
@@ -419,7 +420,7 @@ test("OAuth S256 approval, exact resource audience and MCP tool-only library", a
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   assert.ok(tokenAudit.some((row) => row.route === "token" && row.code === "TOKEN_EXCHANGE_SUCCEEDED"));
-  assert.ok(tokenAudit.some((row) => row.route === "authorize_complete" && row.code === "CALLBACK_RECOVERY_AVAILABLE"));
+  assert.ok(tokenAudit.some((row) => row.route === "authorize_complete" && row.code === "CALLBACK_ALREADY_SUBMITTED"));
   assert.ok(!JSON.stringify(tokenAudit).includes(callback.searchParams.get("code")!),
     "diagnostic audit must never expose authorization codes");
   token = issued.access_token;

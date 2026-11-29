@@ -433,6 +433,7 @@ export async function buildDiagnosticReport(
       lastRedirectIssuedAt: lastRedirect?.at ?? null,
       tokenExchangeObservedAfterLastRedirect: tokenAfterRedirect,
       manualCallbackRecoveryOffered: fallbackOffered,
+      duplicateCallbackSuppressed:events.filter(event=>event.code==='CALLBACK_ALREADY_SUBMITTED').length,
       evidenceLimit: "Server events do not identify the client or confirm navigation. Absence of a token exchange is not proof of a blocked client.",
     },
     transport: {

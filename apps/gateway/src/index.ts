@@ -146,7 +146,17 @@ function escape(text: string): string {
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 }
-function html(body: string, formPost = false): Response {
+function html(body: string, formPost = false, redirectUri?:string): Response {
+  // Form-action also applies to redirects in some browsers. Permit only the
+  // SDK-validated registered callback origin, never arbitrary destinations.
+  let callbackOrigin="";
+  if(formPost&&redirectUri){
+    try{
+      const target=new URL(redirectUri);
+      if(target.protocol==="https:"||(target.protocol==="http:"&&["localhost","127.0.0.1","[::1]"].includes(target.hostname)))
+        callbackOrigin=" "+target.origin;
+    }catch{/* Keep same-origin-only policy. */}
+  }
   return new Response(
     '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Perch MCP authorization</title><style>body{font:16px system-ui;max-width:48rem;margin:3rem auto;padding:1rem}code{font-weight:bold}dt{font-weight:bold}dd{overflow-wrap:anywhere}button,a{padding:.5rem}</style><main>' +
       body +
@@ -156,7 +166,7 @@ function html(body: string, formPost = false): Response {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
         "Content-Security-Policy":
-          "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+          "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"+callbackOrigin+"; base-uri 'none'; frame-ancestors 'none'",
         // origin transmits neither the authorization query nor its handle,
         // and prevents null Origin on same-origin form navigation.
         "Referrer-Policy": formPost ? "origin" : "no-referrer",
@@ -177,31 +187,24 @@ function callbackRedirect(url: string): Response {
     },
   });
 }
-function retryCompletionForm(id: string, handle: string, title: string): Response {
+function retryCompletionForm(id: string, handle: string, title: string, redirectUri?:string): Response {
   return html(
     "<h1>" + title + "</h1><p>Authorization is still processing. This retry checks the same request; it does not create another Grant or authorization code.</p>" +
       '<form method="POST" action="/authorize/complete"><input type="hidden" name="id" value="' +
       escape(id) + '"><input type="hidden" name="handle" value="' + escape(handle) +
       '"><button type="submit">Check completion again</button></form>',
-    true,
+    true,redirectUri,
   );
 }
-function manualCallback(url: string): Response {
-  // URL was sealed in Registry after the SDK validated the exact client.
-  // User-initiated navigation is a fallback when an extension suppresses an
-  // HTTP 302; no script, open redirect, cross-origin fetch or token in logs.
-  const result = html(
-    '<h1>Authorization ready</h1><p>The gateway already issued the client callback. It cannot verify whether the client consumed the one-time code. ' +
-      'Use the link below only if the client never opened. If the client opened or reported a connection error, do not reuse this callback: start a fresh authorization from that client.</p>' +
-      '<p><a rel="noreferrer" referrerpolicy="no-referrer" href="' +
-      escape(url) + '">Continue to the OAuth client</a></p>' +
-      '<p>If this link is blocked, inspect the browser extension or persona routing policy for the intended OAuth client. ' +
-      'Allow only the intended route; do not turn off privacy enforcement globally. ' +
-      'If the code has expired, restart authorization from the intended client.</p>',
-  );
-  const headers = new Headers(result.headers);
-  headers.set("X-Perch-OAuth-Outcome", "CALLBACK_RECOVERY_AVAILABLE");
-  return new Response(result.body, { status: result.status, headers });
+function callbackAlreadySubmitted(exchangeStarted:boolean): Response {
+  // A second browser completion request cannot distinguish lost delivery
+  // from a redirect already in flight. Reissuing the code can revoke tokens.
+  const page=html('<h1>Authorization already submitted</h1><p>'+
+    (exchangeStarted?'The client began exchanging the one-time authorization code.':'The one-time callback was already issued.')+
+    ' Return to the original client tab. If it did not open or reports an error, start a fresh authorization from that client. Do not reopen the previous callback.</p>');
+  const headers=new Headers(page.headers);
+  headers.set("X-Perch-OAuth-Outcome","CALLBACK_ALREADY_SUBMITTED");
+  return new Response(page.body,{status:page.status,headers});
 }
 function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string}) {
   const persistent = config.assignmentContractVersion === 2 || env.DEVELOPMENT_CONTRACT_V2_ENABLED === 'true';
@@ -810,7 +813,7 @@ async function route(
         '"><input type="hidden" name="handle" value="' +
         escape(pending.handle) +
         '"><button type="submit">Continue after approval</button></form><p>Expires in five minutes. Do not approve a request you did not initiate.</p>',
-      true,
+      true,pending.redirectUri,
     );
   }
   if (path === "/authorize/complete") {
@@ -887,6 +890,7 @@ async function route(
     let result: {
       state: string;
       redirectTo?: string;
+      redirectUri?:string;
       request?: AuthRequest;
       grant?: { id: string; permissions: string[] };
       props?: AuthProps;
@@ -903,14 +907,12 @@ async function route(
         );
       throw error;
     }
-    if (result.state === 'exchange_started')
-      return html('<h1>Authorization already submitted</h1><p>The client began exchanging this one-time authorization code. Return to the existing client tab. If it reports a connection error, start a fresh authorization there. Reusing the old callback could revoke the issued tokens.</p>');
-    if (result.state === "completed" && result.redirectTo)
-      return manualCallback(result.redirectTo);
+    if(result.state==="exchange_started"||result.state==="completed")
+      return callbackAlreadySubmitted(result.state==="exchange_started");
     if (result.state === "processing")
       return retryCompletionForm(
         form.get("id") ?? "", form.get("handle") ?? "",
-        "Authorization is completing",
+        "Authorization is completing",result.redirectUri,
       );
     if (result.state === "failed")
       return html(
@@ -931,7 +933,7 @@ async function route(
           escape(form.get("handle") ?? "") +
           '"><button type="submit">Check approval again</button></form>' +
           "<p>Requests expire five minutes after they are created.</p>",
-        true,
+        true,result.redirectUri,
       );
     if (result.state === "denied" && result.request)
       return Response.redirect(

@@ -64,7 +64,7 @@ export class OAuthAuditAdmission {
     this.lastNow=Math.max(this.lastNow,now);
     const minute=Math.floor(this.lastNow/60000);
     if(minute!==this.minute){this.minute=minute;this.seen.clear();}
-    const kind=['CALLBACK_REDIRECT_ISSUED','CALLBACK_RECOVERY_AVAILABLE','TOKEN_EXCHANGE_SUCCEEDED',
+    const kind=['CALLBACK_REDIRECT_ISSUED','CALLBACK_RECOVERY_AVAILABLE','CALLBACK_ALREADY_SUBMITTED','TOKEN_EXCHANGE_SUCCEEDED',
       'REDIRECT_ISSUED','PENDING_OR_INFO','MCP_AUTH_CHALLENGE','MCP_HTTP_REJECTED','MCP_NOTIFICATION_ACCEPTED','MCP_HTTP_ACCEPTED',...WIRE_CODES].includes(code)?code:'ERROR';
     const key=[route,method,originClass,Math.floor(status/100),kind].join('/');
     if(this.seen.size>=12||this.seen.has(key))return false;

@@ -637,7 +637,7 @@ export class Registry {
             );
           if (a.expiresAt <= Date.now())
             throw new ApiError("EXPIRED", "Authorization expired.", 410);
-          if (a.state === "pending") return { state: a.state };
+          if (a.state === "pending") return { state: a.state,redirectUri:a.redirectUri };
           if (a.state === "denied") {
             a.state = "consumed";
             this.db.put("approval/" + a.id, a);
@@ -653,7 +653,7 @@ export class Registry {
                   : { state: "completed", redirectTo: a.completionRedirect }
                 : { state: "revoked" };
             }
-            return { state: a.completionFailed ? "failed" : a.completionGrantId ? "processing" : "consumed" };
+            return { state: a.completionFailed ? "failed" : a.completionGrantId ? "processing" : "consumed",redirectUri:a.redirectUri };
           }
           if (a.state !== "approved") return { state: a.state };
           const c = this.core();
