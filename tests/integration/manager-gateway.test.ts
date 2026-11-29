@@ -16,9 +16,6 @@ async function until(predicate: () => boolean) { for (let i = 0; i < 1500; i++) 
 function enabled(root: ShadowRoot, text: string) { return [...root.querySelectorAll('button')].find(b => b.textContent === text && !b.disabled); }
 function click(root: ShadowRoot, text: string) { const button = enabled(root,text); assert.ok(button, `Missing enabled button: ${text}`); button.click(); }
 function input(root: ShadowRoot, label: string): HTMLInputElement { const result = root.querySelector<HTMLInputElement>(`[aria-label="${label}"]`); assert.ok(result, `Missing field: ${label}`); return result; }
-function resourceInput(value: Record<string, unknown>): Record<string, unknown> { const out: Record<string, unknown> = {}; for (const key of ['id', 'kind', 'title', 'description', 'body', 'files', 'enabled', 'dependencies', 'provenance', 'license', 'upstreamVersion'])
-    if (value[key] !== undefined)
-        out[key] = value[key]; return out; }
 test('task-first console executes against real local Worker: pair, Workspace, Connector, assignment and exact Binding', { timeout: 60000 }, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'perch-manager-worker-'));
     await build({ entryPoints: ['apps/gateway/src/index.ts'], bundle: true, format: 'esm', platform: 'browser', target: 'es2022', conditions: ['workerd', 'worker', 'browser'], outfile: join(dir, 'gateway.mjs'), external: ['node:*', 'cloudflare:*'], logLevel: 'silent' });
@@ -79,27 +76,12 @@ test('task-first console executes against real local Worker: pair, Workspace, Co
         assert.deepEqual([...(w.permissions as string[])].sort(), ['PREVIEW_CONTROL', 'READ_SOURCE', 'WRITE_SOURCE']);
         click(root,'Copy MCP URL');
         await until(()=>copied===issuer+'/mcp/'+a.id);
-        // UI-LIB-01 supersedes the historical interactive Resource editor.
-        // Keep the v1 backend CAS regression as explicit synthetic admin traffic until C14/C15 disposition; the console must not expose it.
+        // v2 retired legacy Resource authoring at the gateway, not just in the UI.
         assert.equal([...root.querySelectorAll('[role=tab]')].some(node=>node.textContent==='Library'),false);
         assert.equal([...root.querySelectorAll('button')].some(node=>node.textContent==='Publish revision'),false);
-        const catalog = await client.request('GET', '/api/v1/admin/resources') as {
-            items: Record<string, unknown>[]; revision:number;
-        };
-        const summary = catalog.items.find(r=>r.id==='perchance-platform');
-        assert.ok(summary,'Explicit legacy API access retains seeded historical resources');
-        const skill=await client.request('GET','/api/v1/admin/resources/perchance-platform') as Record<string,unknown>;
-        assert.equal(typeof skill.body,'string');
-        const next={...resourceInput(skill),body:String(skill.body)+'\nLegacy API CAS fixture.'};
-        const published=await client.request('PUT','/api/v1/admin/resources/perchance-platform',
-          {expectedRevision:skill.revision,resource:next}) as Record<string,unknown>;
-        assert.equal(published.revision,Number(skill.revision)+1);
-        assert.equal(published.body,next.body);
-        for(const key of ['id','kind','title','description','license','provenance','upstreamVersion','dependencies','files'])
-          assert.deepEqual(published[key],skill[key],`Legacy CAS preserves canonical ${key}`);
-        await assert.rejects(client.request('PUT','/api/v1/admin/resources/perchance-platform',
-          {expectedRevision:skill.revision,resource:next}),/conflict|revision|Resource/i);
-        assert.equal([...root.querySelectorAll('button')].some(node=>node.textContent==='Publish revision'),false);
+        for(const [method,path] of [['GET','/api/v1/admin/resources'],['GET','/api/v1/admin/resources/perchance-platform'],['PUT','/api/v1/admin/resources/perchance-platform']] as const)
+          await assert.rejects(client.request(method,path,method==='PUT'?{expectedRevision:1,resource:{}}:undefined),(error:unknown)=>
+            !!error&&typeof error==='object'&&'code' in error&&error.code==='UPGRADE_REQUIRED');
         manager.close();
         assert.equal(dom.window.document.querySelector<HTMLTextAreaElement>('#native-source')!.value, 'Original synthetic draft');
     }
