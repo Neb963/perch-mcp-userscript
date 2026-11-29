@@ -5,40 +5,54 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Perch MCP — extension setup</title>
 <style>
-:root{color-scheme:light dark;font:14px/1.45 system-ui,sans-serif}
-body{max-width:740px;margin:2.5rem auto;padding:0 1.5rem}
-h1{font-size:1.55rem;margin:0 0 .35rem;letter-spacing:-.025em}
-h2{font-size:1.1rem;margin:1.5rem 0 .5rem}
-p{max-width:70ch}button{font:inherit;padding:.55rem 1rem;cursor:pointer}
-button:disabled{opacity:.55;cursor:not-allowed}label{display:block;margin:.65rem 0}
-label input{margin-right:.55rem}
-.panel{border:1px solid #8887;border-radius:.45rem;padding:1rem;margin:1rem 0}
-.muted{opacity:.75}.row{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
-#state{font-weight:600}#details{white-space:pre-wrap;word-break:break-word}
-#debug-output{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #8885;
-  padding:.7rem;border-radius:.35rem;font:12px/1.5 ui-monospace,monospace;
-  user-select:text}#debug-status{min-height:1.4rem}
+:root{color-scheme:light dark;font:14px/1.45 system-ui,sans-serif;--ink:#172634;--muted:#667685;--line:#d9e1e7;--panel:#fff;--canvas:#f6f8fa;--accent:#2563a5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--canvas);color:var(--ink);padding:28px 16px 60px}
+main{max-width:700px;margin:0 auto}
+h1{font-size:25px;letter-spacing:-.035em;line-height:1.2;margin:0}
+h2{font-size:15px;line-height:1.4;margin:0 0 10px}
+p{margin:7px 0 12px;line-height:1.55}
+header{margin-bottom:22px}
+header p{color:var(--muted);max-width:60ch}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:12px 0}
+.panel summary{font-size:15px;font-weight:650;cursor:pointer}
+.panel[open] summary{margin-bottom:12px}
+.muted{color:var(--muted)}.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+label{display:flex;gap:9px;align-items:start;margin:9px 0;cursor:pointer}
+label input{margin-top:4px;flex:none}
+button{font:inherit;cursor:pointer;min-height:36px;border:1px solid #c2ced8;border-radius:8px;padding:7px 12px;background:var(--panel);color:var(--ink)}
+button:hover:not(:disabled){background:#ecf3fa}
+button:disabled{opacity:.5;cursor:default}
+#activate,#pairing-approve{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+#activate:hover:not(:disabled),#pairing-approve:hover:not(:disabled){background:#1b4c81}
+button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #78a7d6;outline-offset:2px}
+#state{font-weight:650}#details,#pairing-details,#recovery-details{white-space:pre-wrap;word-break:break-word;font:12px/1.5 ui-monospace,monospace}
+#debug-output{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);border:1px solid var(--line);border-radius:8px;padding:10px;font:12px/1.5 ui-monospace,monospace}
+#debug-status{min-height:1.2em}#status-error,#pairing-error,#recovery-error{color:#a32933;overflow-wrap:anywhere}
+a{color:var(--accent);font-weight:600}
+footer{font-size:12px;color:var(--muted);padding:16px 2px}
+@media(prefers-color-scheme:dark){:root{--ink:#ecf2f7;--muted:#a7b4c1;--line:#3b4a59;--panel:#1c2935;--canvas:#121b24;--accent:#80b6ed}button{border-color:#506173}button:hover:not(:disabled){background:#2c3c4b}#activate,#pairing-approve{background:#326a9e;border-color:#326a9e;color:white}#activate:hover:not(:disabled),#pairing-approve:hover:not(:disabled){background:#3b79b2}}
+@media(max-width:480px){body{padding:15px 10px}.panel{padding:14px 12px}}
 </style>
 <script src="manager.js" defer></script>
 </head>
 <body>
-<h1>Perch MCP · Setup</h1>
-<p class="muted">Use this page only to activate the extension, approve pairing and inspect recovery.
-To manage Workspaces and Connectors, open your generator in Perchance Edit mode and
-click the Perch MCP Firefox toolbar button.</p>
+<main>
+<header>
+<h1>Perch MCP</h1>
+<p>Extension setup. Workspaces and Connectors are managed inside a <a href="https://perchance.org/" rel="noopener noreferrer">Perchance editor</a>, not on this page. Open your generator in Edit mode and click the Perch MCP toolbar button.</p>
+</header>
 <section class="panel" aria-labelledby="status-heading">
-<h2 id="status-heading">Connection and identity</h2>
-<p id="state" role="status" aria-live="polite">Inactive — checking extension runtime</p>
-<pre id="details" class="muted" aria-live="polite"></pre>
-<div class="row"><button id="refresh" type="button">Refresh status</button></div>
+<h2 id="status-heading">Extension status</h2>
+<p id="state" role="status" aria-live="polite">Checking local extension state…</p>
+<pre id="details" class="muted"></pre>
+<div class="row"><button id="refresh" type="button">Refresh</button></div>
 </section>
 <section class="panel" aria-labelledby="activation-heading">
 <h2 id="activation-heading">Activate the extension</h2>
-<p>No Violentmonkey compatibility data is imported automatically. A new XPI
-installation has an independent browser identity and must be paired again.
-The previous userscript must be stopped before enabling another writer.</p>
-<label><input type="checkbox" id="ack-legacy">I disabled the legacy Perch MCP userscript</label>
-<label><input type="checkbox" id="ack-effects">I reconciled or held pending/unknown operations</label>
+<p class="muted">Activate once. Do not run the old userscript and this extension together.</p>
+<label><input type="checkbox" id="ack-legacy">The legacy userscript is disabled</label>
+<label><input type="checkbox" id="ack-effects">Pending operations were inspected or held</label>
 <label><input type="checkbox" id="ack-fresh">I accept fresh installation identity and pairing</label>
 <div class="row">
 <button id="activate" type="button" disabled>Activate extension</button>
@@ -47,42 +61,34 @@ The previous userscript must be stopped before enabling another writer.</p>
 <p id="status-error" role="alert"></p>
 </section>
 <section class="panel" aria-labelledby="pairing-heading">
-<h2 id="pairing-heading">Approve the gateway</h2>
-<p>After pairing inside the Perchance editor, inspect the exact HTTPS origin
-shown below. Grant extension background access only to that specific pairing.
-Replacing or recovering pairing requires renewed approval.</p>
-<pre id="pairing-details" class="muted" aria-live="polite">Not checked</pre>
-<label><input type="checkbox" id="ack-pairing">I verified the gateway origin above and authorize this pairing</label>
+<h2 id="pairing-heading">Gateway approval</h2>
+<p class="muted">After pairing inside the editor, approve this exact gateway origin. Existing pairing need not be reset for an XPI update.</p>
+<pre id="pairing-details" class="muted">Not checked</pre>
+<label><input type="checkbox" id="ack-pairing">I verified the gateway origin and authorize this pairing</label>
 <div class="row">
-<button id="pairing-refresh" type="button">Inspect current pairing</button>
-<button id="pairing-approve" type="button" disabled>Approve this pairing</button>
+<button id="pairing-refresh" type="button">Inspect pairing</button>
+<button id="pairing-approve" type="button" disabled>Approve pairing</button>
 </div>
 <p id="pairing-error" role="alert"></p>
 </section>
-<section class="panel" aria-labelledby="recovery-heading">
-<h2 id="recovery-heading">Historical Holds and checkpoints</h2>
-<p>Inspect preserved recovery records from previous Bindings or Epochs.
-This does not resolve, discard, replay, save or restore an operation.</p>
+<details class="panel" aria-labelledby="recovery-heading">
+<summary id="recovery-heading">Historical recovery</summary>
+<p class="muted">Read-only access to retained Holds and checkpoints. This never replays source writes.</p>
 <button id="recovery-inspect" type="button">Inspect retained recovery</button>
-<pre id="recovery-details" aria-live="polite" class="muted"></pre>
+<pre id="recovery-details" class="muted"></pre>
 <p id="recovery-error" role="alert"></p>
-</section>
-<section class="panel" aria-labelledby="debug-heading">
-<h2 id="debug-heading">Local debug report</h2>
-<p>This works even when the gateway is offline or the extension is inactive.
-The report contains only extension version, activation state, pairing approval,
-recovery counts and sanitized error codes. No source, screenshot, tokens,
-Workspace identifiers or gateway address. For MCP/network/preview failures,
-use <strong>Copy diagnostics</strong> inside the Perchance editor manager.</p>
+</details>
+<details class="panel" aria-labelledby="debug-heading">
+<summary id="debug-heading">Diagnostics</summary>
+<p class="muted">Local report only: no source, screenshots, credentials, Workspace IDs or gateway address.</p>
 <div class="row">
 <button type="button" id="debug-copy">Copy debug report</button>
 <button type="button" id="debug-save">Save JSON</button>
 </div>
 <p id="debug-status" role="status" aria-live="polite"></p>
-<pre id="debug-output" tabindex="0" aria-label="Sanitized debug JSON for manual copying"></pre>
-</section>
-<p class="muted">Do not activate a second writer. This development XPI remains
-offline-unqualified until all EX2–EX7 gates and authorized owner tests pass.
-Activation never deploys or modifies the Cloudflare Worker.</p>
+<pre id="debug-output" tabindex="0" aria-label="Sanitized debug JSON"></pre>
+</details>
+<footer>Extension activation and pairing are separate from Workspace and Connector operations. Reload the editor after activation.</footer>
+</main>
 </body>
 </html>
