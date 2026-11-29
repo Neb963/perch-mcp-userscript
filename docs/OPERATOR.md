@@ -1,0 +1,39 @@
+# Perch MCP operator guide
+
+[SPEC.md](../SPEC.md) defines the product contract. This guide describes the required workflow; the active draft PR is not a release qualification. Verify [current evidence](../todo.md) before using important drafts.
+
+## Install and update (operator-authorized only)
+
+1. Verify exact candidate commit, tree, RELEASE.json and SHA256SUMS.txt. Use its matching Firefox XPI and Worker package; the version alone is insufficient. Confirm Worker source/deployment provenance and actual compatible configuration. Preserve Registry/Workspace DO identities, OAuth KV, pairing, Grants, revocations and native drafts. No automatic deployment or migration.
+2. In a disposable Firefox Developer Edition profile (153.0 or newer), use `about:debugging#/runtime/this-firefox` → Load Temporary Add-on and select the XPI. Temporary installs unload on restart. Persistent unsigned installation requires compatible browser configuration. Storage, tabs and <all_urls> are requested; broad capture privilege is required for Firefox captureTab, not authority to capture arbitrary tabs.
+3. Stop the previous writer; preserve unsettled effects and local recovery evidence. Open extension options from the toolbar, review activation acknowledgements and explicitly activate. No automatic import of legacy credentials or data. Never operate two writers on one native Generator.
+4. Open the intended Perchance Edit page. Pair only if genuinely unpaired. Explicitly approve the independently verified exact HTTPS gateway in extension setup. Retain existing credentials and Grants. Incompatibility requires matching code/configuration, not routine re-pair or migration.
+
+## Connect and work
+
+Create a Workspace, create a named Connector, assign the Workspace to that Connector, and link the exact verified native editor. Connect/resume if required. Confirm the observed Binding, Epoch, permission ceiling and readiness. Copy the exact Connector MCP URL and configure the external client with OAuth. Approve the exact client, audience/redirect, Connector, permission ceiling, expiry and request facts. Development requires READ_SOURCE, WRITE_SOURCE, PREVIEW_CONTROL, COMPUTE and CAPTURE_PREVIEW; preview execution, public fetch, POST and Save are separate opt-ins. No silent Grant enlargement.
+
+Import the matching knowledge package; see its START-HERE.md. Confirm the client lists all 19 tools, explicitly select the Target from workspace_status, read selected files and test on a disposable draft. Successful OAuth exchange or HTTP 200 alone does not prove tool discovery, verified editor lease or capability readiness. Never use a stale Target against a replacement Binding.
+
+Automatic authenticated retirement of obsolete v1 management configuration needs no further confirmation. It revokes obsolete access, not native source or current credentials. Sealed evidence may remain; it does not prove physical purge. Retirement failure must not prevent current v2 creation; inspect bounded diagnostics and retry the same intent safely.
+
+## Diagnose and recover
+
+Check Settings and Activity; in extension options use Copy debug report or Save JSON (offline works). Record exact XPI/Worker provenance, Firefox version, failed action, error code and redacted diagnostics; do not share raw source, screenshots, access tokens, bootstrap/recovery secrets or callback URLs. Do not replay an issued authorization callback. On lost callback start fresh explicit OAuth authorization.
+
+If client discovery differs from the current 19-tool schema, stop new effects and reconcile original Operations. Refresh/reconnect the same Connector URL; explicitly consent to a new Grant only when required. Do not downgrade, switch endpoints or rotate credentials to diagnose catalog differences.
+
+For UNKNOWN/PARTIAL or lost responses, inspect operation_status using the original Target/key where authorized; operator recovery retains original-scope evidence even when agent access is revoked. Reconcile actual source, preview, saved bytes or external effects. A new key creates a new intent. Never replay uncertainty or claim cancellation reversed an effect. Recover exact historical scope through operator-only Recovery; preserve Holds/reservations.
+
+If pairing was truly lost and Worker reports BOOTSTRAP_CONSUMED, credential recovery revokes prior Grants/leases, increments credential epoch, pauses/unbinds Workspaces, and requires approved local pairing and client consent. Only the operator may authorize rotation of a fresh one-use RECOVERY_SECRET (43–256 characters, at least 32 random bytes before encoding). Enter only in the native prompt. Cancel changes nothing. Lost response requires readback; do not blindly retry. Resume and link each intended Workspace after verified recovery.
+
+## Migration and rollback
+
+Normal v2 setup does not require storage migration. Preserve namespace/version markers and backup evidence. Before deliberate migration inspect per-domain legacy/prepare/native state, quiesce pre-index work where required, export and verify original bytes, and resolve blockers without deleting Holds. Preparation does not establish native authority; only verified cutover does. Never revert to stale readers after native markers; use compatible binary or forward repair. Never restore revoked Grants, reset storage or reuse old credentials to pass tests. Pause and verify writer stopped before changing XPI.
+
+## Acceptance checklist (explicitly authorized operator work)
+
+- Verify exact release hashes and compatible deployed Worker/flags, stable extension ID and activation. Demonstrate real Firefox isolation, restart, storage/recovery, writer exclusion, revocation and stale scope rejection.
+- Confirm actual external client discovery of exactly 19 tools, two independent Connector/Workspace scopes, denial of foreign access, persistent OAuth consent and real access-token refresh behavior.
+- On a disposable generator verify native selected reads, guarded writes, isolated compute, fresh preview diagnostics/viewport reset, actual visible preview-only pixels (no editor leakage), image rendering in the client, and explicit Save with independently verified persisted readback. Preserve unknown outcomes and stop on failure.
+- Verify real provider operation/cost limits, Cloudflare account counters, migration/rollback if applicable, and exact scoped evidence. Report failures; offline mocks do not satisfy owner gates. No automatic merge, production deployment, preview probe or credential action by the implementation agent.

@@ -23,18 +23,16 @@ export async function buildAgentKnowledge(output: string, version: string, tree:
   };
   const encode = (value: string) => new TextEncoder().encode(value);
   for (const path of ['START-HERE.md','AGENT-INSTRUCTIONS.md'])
-    await add(path,await readFile('docs/v0.3/agent-knowledge/'+path));
-  const skills = (await readdir('packages/resources/skills')).sort();
+    await add(path,await readFile('knowledge/'+path));
+  const skills = (await readdir('knowledge/skills')).sort();
   if (skills.length!==11) throw new Error('Expected the eleven repository-authored Perchance skills.');
   for (const name of skills) {
     const path = 'skills/' + name + '/SKILL.md';
-    const skill = await readFile('packages/resources/'+path,'utf8');
-    await add(path,encode(skill.replace('Use list_skills/skill to discover plugin-specific constraints.',
-      'Read the relevant plugin-specific Markdown skill from this package.')));
+    await add(path,await readFile('knowledge/'+path));
   }
-  await add('references/public-source-review.md',await readFile('packages/resources/documentation/public-source-review.md'));
-  await add('references/engineering.md',await readFile('packages/resources/instructions/engineering.md'));
-  await add('workflows/generator-development.md',await readFile('docs/v0.3/agent-knowledge/GENERATOR-DEVELOPMENT.md'));
+  await add('references/public-source-review.md',await readFile('knowledge/references/public-source-review.md'));
+  await add('references/engineering.md',await readFile('knowledge/references/engineering.md'));
+  await add('workflows/generator-development.md',await readFile('knowledge/GENERATOR-DEVELOPMENT.md'));
   const docs = ['# Perch MCP contract v2', '',
     'Use the canonical Target returned by discovery. Replace example keys with current issuedAt milliseconds and a new UUIDv4 for each effectful intent.',
     'If a result is uncertain, retrieve the original Operation and inspect exact current state before proposing a new one.',

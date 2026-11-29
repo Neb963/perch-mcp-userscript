@@ -5,6 +5,7 @@ Perch MCP connects external MCP clients to explicitly assigned Perchance editor 
 **Status:** consolidation in progress on the active draft PR. A specification describes required behavior, not proof of offline or live acceptance. Do not install or deploy an unqualified candidate against a live installation.
 
 - [Product specification](SPEC.md) — behavior, authorization, effects, recovery and acceptance.
+- [Operator guide](docs/OPERATOR.md) — setup, recovery and acceptance.
 - [Current work](todo.md) — checkpoint, verification evidence and remaining tasks.
 - [CI and development](ci-guidelines.md) — exact-head checks and safety boundary.
 - [Engineering instructions](AGENTS.md).
