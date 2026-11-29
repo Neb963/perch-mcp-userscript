@@ -920,3 +920,69 @@ docs/v0.3/TOOL-DISPOSITION.md#permission:New CAPTURE_PREVIEW	Permission disposit
 apps/gateway/src/workspace.ts#summary	Existing v2 wire projection; unified §3	EVIDENCE_ONLY	OP-002	Outer v2 phase/effect and nested receipt mapping; actual effect must remain truthful.
 apps/gateway/src/index.ts#mcpDevelopment	Existing v2 wire projection; audit F05	EVIDENCE_ONLY	OP-002	Ambiguous request response retains original key/Target or known ID; projection omits unavailable result.
 packages/contracts/src/envelopes.ts#effectState	Existing nested browser envelope	EVIDENCE_ONLY	OP-002	Nested NONE/POSSIBLE/VERIFIED/PARTIAL versus outer NONE/UNKNOWN/KNOWN/PARTIAL.
+docs/PROTOCOL.md#linearization-66	l.66	MERGE	OP-006	Permit consume linearization and revoke race; no atomic cancellation claim
+docs/PROTOCOL.md#linearization-70	l.70	MERGE	OP-003	Known preadmission rejection
+docs/PROTOCOL.md#linearization-71	l.71	MERGE	OP-003	Undispatched cancellation
+docs/PROTOCOL.md#linearization-72	l.72	MERGE	OP-003	Consumed permit lost ACK unknown
+docs/PROTOCOL.md#linearization-73	l.73	MERGE	OP-003	Durable native intent/dispatch proof
+docs/PROTOCOL.md#linearization-74	l.74	MERGE	OP-003	Resume verification only
+docs/PROTOCOL.md#linearization-75	l.75	MERGE	OP-001	Lost terminal ACK same handle
+docs/PROTOCOL.md#linearization-76	l.76	MERGE	OP-003	Recover durable rows, not memory
+docs/PROTOCOL.md#linearization-77	l.77	MERGE	OP-003	Lost tab and journal retain writer reservation
+docs/PROTOCOL.md#linearization-78	l.78	MERGE	FS-006	Manual edit blocks compensation
+docs/PROTOCOL.md#linearization-79	l.79	MERGE	OP-002	Result expiry preserves terminal effect
+docs/PROTOCOL.md#legacy-implicit-revision	l.81	RETIRE	FS-002	Unified §5 exact preconditions supersede implicit mutation baseline and legacy edit anchors
+docs/PROTOCOL.md#transfer-and-retention	ll.84-86	MERGE	FS-005	Explicit bounded private transfer, TTL, ACL; historical v1 sizes replaced by unified v2 bounds
+docs/PROTOCOL.md#operator-resolution	l.105	RETAIN	OP-002	Preserve original effect and exact observed revision/digest, release matching reservation only
+docs/DESIGN.md#rpc-envelope	l.68	MERGE	OP-003	Strict scope, immutable IDs, durable intent/ACK/result; v1 envelope retained only where compatible internally
+docs/DESIGN.md#rpc-phases	ll.70-79	MERGE	OP-002	Terminal phases and immutable actual effect
+docs/DESIGN.md#queue-retry	l.81	RETAIN	OP-003	Bounded queue/deadline, safe read retry maximum two with jitter, not mutation replay
+docs/DESIGN.md#native-storage	l.84	MERGE	FS-007	Exact checkpoints, generation pointer, quotas and scoped scratch; isolated extension replaces GM
+docs/PERCHANCE_ADAPTER.md#source-interfaces	ll.9-20	MERGE	FS-006	Native editor getters/setters, readiness, pending viewer, dirty observations; lifecycle routes retired
+docs/PERCHANCE_ADAPTER.md#native-path-and-bytes	l.21	RETAIN	FS-001	Native segment grammar, binary/zero-byte equality; no markClean
+docs/BROWSER_IMPLEMENTATION.md#snapshot-budgets	ll.36-39	RETAIN	FS-007	1000 native src maximum and 64 MiB snapshot/checkpoint bound; internal writes subject to v2 public limits
+docs/BROWSER_IMPLEMENTATION.md#native-snapshot-consistency	ll.42-43	MERGE	FS-006	Complete bytes and observation generation, unobserved ABA caveat
+docs/BROWSER_IMPLEMENTATION.md#native-safety-audit	l.74	MERGE	FS-006	Fail closed missing guard without invoking Helper boot check
+docs/BROWSER_IMPLEMENTATION.md#observation-and-recovery	l.76	MERGE	FS-007	Observation does not overwrite payload pointer, BOM retained, staged chunks protected
+docs/BROWSER_NATIVE_AUDIT.md#native-readiness	ll.19-32	RETAIN	FS-006	Exact positively observed guard branches and independent final readback
+docs/BROWSER_NATIVE_AUDIT.md#bom	l.38	RETAIN	FS-001	Preserve BOM bytes
+docs/BROWSER_NATIVE_AUDIT.md#observation-pointer	l.39	MERGE	FS-004	Separate observations from payload manifest
+docs/BROWSER_NATIVE_AUDIT.md#orphan-stage	l.40	MERGE	FS-007	Durable pending-generation protection
+docs/BROWSER_NATIVE_AUDIT.md#unknown-resolution	l.41	MERGE	OP-002	Original phase retained
+docs/BROWSER_NATIVE_AUDIT.md#pointer-publication	ll.51-60	RETAIN	FS-007	Lost ACK exact previous/intended/unknown branches; no recovery pointer write
+docs/GATEWAY_IMPLEMENTATION.md#late-observations	l.38	RETAIN	OP-002	Late terminal evidence cannot overwrite UNKNOWN
+docs/GATEWAY_IMPLEMENTATION.md#terminal-outbox	l.83	RETAIN	OP-003	Idempotent durable notice and ACK; duplicates no Activity revision bump
+docs/GATEWAY_IMPLEMENTATION.md#deadline-alarm	l.85	RETAIN	OP-003	Deadline expiry without browser, 60s max backoff and reject at notice capacity
+docs/GATEWAY_IMPLEMENTATION.md#unresolved-notices	l.87	MERGE	OP-002	Retain UNKNOWN/PARTIAL beyond 1000 event history and resolution preserves phase
+docs/RECOVERY.md#source-conflict	ll.8-12	MERGE	FS-006	Inspect current complete source and checkpoint; no blind retry
+docs/RECOVERY.md#restore	l.20	MERGE	FS-007	Source export and restore identity/digest/current revision/checkpoint; no Save
+docs/USER_SCRIPT_EXECUTION_MODEL.md#convergence	ll.20-24	RETAIN	OP-003	Read-only stable-source convergence, old effect retained, independent work continues
+docs/USER_SCRIPT_EXECUTION_MODEL.md#failure-budget	ll.28-30	MERGE	OP-002	Two matching snapshots and exact resolution evidence; preserve unstable journal
+docs/TOOLS.md#current-7	l.7	MERGE	FS-003	Current v2 table/summary; supersedes historical forms
+docs/TOOLS.md#current-8	l.8	MERGE	FS-005	Current v2 table/summary; supersedes historical forms
+docs/TOOLS.md#current-9	l.9	MERGE	FS-002	Current v2 table/summary; supersedes historical forms
+docs/TOOLS.md#current-10	l.10	MERGE	FS-006	Current v2 table/summary; supersedes historical forms
+docs/TOOLS.md#current-11	l.11	MERGE	FS-004	Current v2 table/summary; supersedes historical forms
+docs/TOOLS.md#current-20	l.20	MERGE	AUTH-005	Current v2 table/summary; supersedes historical forms
+docs/TOOLS.md#current-21	l.21	MERGE	MCP-002	Current v2 table/summary; supersedes historical forms
+docs/TOOLS.md#current-23	l.23	MERGE	OP-002	Current v2 table/summary; supersedes historical forms
+docs/TOOLS.md#current-24	l.24	MERGE	OP-003	Current v2 table/summary; supersedes historical forms
+docs/TOOLS.md#current-25	l.25	MERGE	OP-005	Current v2 table/summary; supersedes historical forms
+docs/TOOLS.md#current-27	l.27	MERGE	MCP-001	Current v2 table/summary; supersedes historical forms
+docs/TOOLS.md#errors	l.78	MERGE	OP-002	Classified safe error, retry only known no-effect; operational error distinct from SDK auth/protocol
+docs/TOOLS.md#legacy-put-files	l.86	RETIRE	FS-002	Unified §5 write inline replaces historical put_files envelope/limit; preserve preflight/checkpoint
+docs/TOOLS.md#historical-batch-benchmark	l.88	EVIDENCE_ONLY	OP-005	Historical v1 ten-file benchmark not current qualification
+docs/TOOL_PARITY_DETAILS.md#read	l.7	MERGE	FS-003	Retain 1-based bounded range; v2 selected reads replace directory form
+docs/TOOL_PARITY_DETAILS.md#glob	l.8	MERGE	FS-004	Metadata list stable paging instead of glob
+docs/TOOL_PARITY_DETAILS.md#grep	l.9	RETIRE	MCP-001	Unified §3 and tool disposition retire public helper; use selected reads, write or declared compute; capture is separate
+docs/TOOL_PARITY_DETAILS.md#edit	l.10	RETIRE	MCP-001	Unified §3 and tool disposition retire public helper; use selected reads, write or declared compute; capture is separate
+docs/TOOL_PARITY_DETAILS.md#patch	l.11	RETIRE	MCP-001	Unified §3 and tool disposition retire public helper; use selected reads, write or declared compute; capture is separate
+docs/TOOL_PARITY_DETAILS.md#copy_lines	l.12	RETIRE	MCP-001	Unified §3 and tool disposition retire public helper; use selected reads, write or declared compute; capture is separate
+docs/TOOL_PARITY_DETAILS.md#definitions	l.13	RETIRE	MCP-001	Unified §3 and tool disposition retire public helper; use selected reads, write or declared compute; capture is separate
+docs/TOOL_PARITY_DETAILS.md#read_image	l.14	RETIRE	MCP-001	Unified §3 and tool disposition retire public helper; use selected reads, write or declared compute; capture is separate
+docs/v0.3/TOOL-DISPOSITION.md#route-registry	Baseline source and route table	MERGE	SYS-005	Single authenticated contract; preserve OAuth, management, historical receipt scope; no normal legacy dispatch
+docs/v0.3/TOOL-DISPOSITION.md#route-workspace	Baseline source and route table	MERGE	OP-003	Durable IDs, queues, fences, exact receipts, scoped keys/permits, recovery readers
+docs/v0.3/TOOL-DISPOSITION.md#route-source	Baseline source and route table	MERGE	FS-007	Native source safety, targeted read/list, canonical private storage, archival recovery; retired helper tools
+docs/v0.3/TOOL-DISPOSITION.md#route-contracts	Baseline source and route table	MERGE	MCP-001	Strict historical schemas only where archival reader needs them; audit permissions and dispatch
+docs/v0.3/TOOL-DISPOSITION.md#route-parser-deps	Baseline source and route table	MERGE	SYS-005	Retire grep/parser dependencies only after actual consumer and recovery inventory
+docs/v0.3/TOOL-DISPOSITION.md#route-tests	Baseline source and route table	MERGE	MCP-001	Preserve compatibility and denial tests; strict v2 fixture, retirement negatives, no legacy public parity gate
