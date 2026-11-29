@@ -76,7 +76,7 @@ test('task-first console executes against real local Worker: pair, Workspace, Co
         assert.equal(w.connectorId,a.id);
         assert.equal((w.binding as any).draftId, '');
         assert.equal((w.binding as any).generatorId, 'synthetic-generator');
-        assert.deepEqual(w.permissions, ['READ_SOURCE', 'WRITE_SOURCE', 'PREVIEW_CONTROL']);
+        assert.deepEqual([...(w.permissions as string[])].sort(), ['PREVIEW_CONTROL', 'READ_SOURCE', 'WRITE_SOURCE']);
         click(root,'Copy MCP URL');
         await until(()=>copied===issuer+'/mcp/'+a.id);
         // UI-LIB-01 supersedes the historical interactive Resource editor.
@@ -118,7 +118,7 @@ test('task-first console executes against real local Worker: pair, Workspace, Co
 test('bundled manager shows 30 scoped Workspaces and rebinds a clean Workspace with one action', {timeout: 30000},async()=>{
     const {createCapacityHarness}=await import('./gateway-capacity-harness.js');
     const h=await createCapacityHarness(0,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true'});
-    const dom = new JSDOM('<!doctype html><body></body>', {url:'https://perchance.org/new#edit',runScripts:'outside-only'});
+    const dom = new JSDOM('<!doctype html><body></body>', {url:'https://perchance.org/new#edit',runScripts:'outside-only',pretendToBeVisual:true});
     try {
       const admin='/api/v1/admin';
       const workspaces=[];
@@ -130,7 +130,7 @@ test('bundled manager shows 30 scoped Workspaces and rebinds a clean Workspace w
       const oldBinding={generatorId:'old',slug:'old',draftId:'',browserInstallationId:'capacity-browser'};
       const proof=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId:old.id,expectedRevision:old.revision,binding:oldBinding,
         tabInstanceId:'old-doc',adapterVersion:'2'});
-      const assignedConnector=await h.get(admin+'/connectors/'+connector.id);
+      const assignedConnector=await h.get(admin+'/agents/'+connector.id);
       const bound=await h.request(w+'/rebind',{expectedRevision:old.revision,expectedConnectorRevision:assignedConnector.revision,binding:oldBinding,bindingProof:proof.proof});
       const lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:old.id,binding:oldBinding,
         tabInstanceId:'old-doc',adapterVersion:'2'});
