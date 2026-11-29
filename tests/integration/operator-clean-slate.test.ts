@@ -117,11 +117,21 @@ test("explicit uncertain legacy retirement revokes old access, retains evidence 
     assert.equal((await h.get(admin+"/legacy")).legacyWorkspaces,0);
     assert.equal((await h.get(admin+"/legacy")).legacyConnectors,0);
     await assert.rejects(h.browser(old,"poll",{waitMs:0}),/NOT_FOUND|REVOKED|AUTH_REQUIRED/);
-    const workspace=await h.request(admin+"/workspaces",{contractVersion:2,label:"Fresh v2"});
     const connector=await h.request(admin+"/connectors",{
       expectedRevision:(await h.get(admin+"/state")).revision,label:"ChatGPT"});
+    const workspace=await h.request(admin+"/workspaces",{
+      contractVersion:2,label:"Fresh v2",connectorId:connector.id,
+      expectedConnectorRevision:connector.revision});
     assert.equal(workspace.contractVersion,2);
     assert.equal(connector.contractVersion,2);
+    const proof=await h.executionRequest("/api/v1/tab/rebind-proof",{
+      workspaceId:workspace.id,expectedRevision:workspace.revision,
+      binding:old.binding,tabInstanceId:"new-editor",adapterVersion:"2"});
+    const bound=await h.request(admin+"/workspaces/"+workspace.id+"/rebind",{
+      expectedRevision:workspace.revision,expectedConnectorRevision:connector.revision,
+      binding:old.binding,bindingProof:proof.proof});
+    assert.equal(bound.binding?.generatorId,(old.binding as {generatorId:string}).generatorId,
+      "Retired v1 writer reservation must not block binding a fresh v2 Workspace");
     assert.equal((await h.get(admin+"/state")).assignmentContractVersion,2);
     assert.equal(((await h.get(admin+"/workspaces")).items as unknown[]).length,1);
   }finally{await h.close();}
