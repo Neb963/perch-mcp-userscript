@@ -399,9 +399,19 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       throw new Error("Credential recovery is unavailable in this extension.");
     if(!origin.trim())
       throw new OperatorInputError("Enter the HTTPS gateway origin before recovery.");
+    let canonical:string;
+    try{
+      const url=new URL(origin);
+      if(url.protocol!=="https:"||url.username||url.password||url.pathname!=="/"||url.search||url.hash)throw new Error();
+      canonical=url.origin;
+    }catch{throw new OperatorInputError("Enter an HTTPS gateway origin without credentials, path, query or fragment.");}
+    const serial=requestSerial;
+    const active=()=>opened&&!destroyed&&selected==="Settings"&&requestSerial===serial;
+    if(!await confirmOperator("Recover credentials for "+canonical+"? This revokes previous Grants and leases and pauses Workspaces."))return false;
+    if(!active())return false;
     const secret=await client.promptSecret("recovery");
-    if(secret===null)return false;
-    try{await client.recover(origin,secret);}
+    if(secret===null||!active())return false;
+    try{await client.recover(canonical,secret);}
     catch(e){
       if(codeOf(e)==="AUTH_REQUIRED")
         throw new OperatorInputError("Recovery secret rejected. Set or rotate RECOVERY_SECRET in Cloudflare, deploy it, then enter that secret here.");

@@ -383,6 +383,7 @@ test("lost extension pairing is recovered through an isolated credential prompt 
     assert.match(f.root.textContent??"",/Already paired this gateway previously/);
     assert.ok([...f.root.querySelectorAll("button")].some(b=>b.textContent==="Recover existing gateway"));
     f.click("Recover existing gateway");
+    f.click("Confirm change");
     await until(()=>recovered===1&&!!f.root.textContent?.includes("Execution paused"));
     assert.equal(shownPurpose,"recovery");
     assert.doesNotMatch(f.root.textContent??"",/test-only-recovery-value-never-logged/);
@@ -402,6 +403,7 @@ test("cancelled recovery makes no write, leaves pairing untouched",async()=>{
   try{
     await f.manager.open("Settings");
     f.click("Recover existing gateway");
+    f.click("Confirm change");
     await until(()=>f.root.textContent?.includes("Cancelled.")??false);
     assert.equal(attempted,0);
     assert.match(f.root.textContent??"",/Pair new gateway/);
@@ -441,6 +443,7 @@ test("failed recovery does not claim pairing or hide subsequent recovery action"
   try{
     await f.manager.open("Settings");
     f.click("Recover existing gateway");
+    f.click("Confirm change");
     await until(()=>f.root.textContent?.includes("Recovery secret rejected")??false);
     assert.match(f.root.textContent??"",/RECOVERY_SECRET in Cloudflare/);
     assert.match(f.root.textContent??"",/Recover existing gateway/);
@@ -471,6 +474,7 @@ test("consumed recovery secret directs rotation without claiming success",async(
   try{
     await f.manager.open("Settings");
     f.click("Recover existing gateway");
+    f.click("Confirm change");
     await until(()=>f.root.textContent?.includes("This recovery secret has already been used")??false);
     assert.match(f.root.textContent??"",/Rotate RECOVERY_SECRET/);
     assert.match(f.root.textContent??"",/Recover existing gateway/);
@@ -501,6 +505,8 @@ test("unpaired Settings preserves entered gateway across refresh and displays ca
     const input=f.input("HTTPS gateway");input.value="https://gateway.test";
     input.dispatchEvent(new f.dom.window.Event("input"));
     f.click("Recovery");await f.manager.refresh();
+    assert.equal(f.root.querySelector('[role="tab"][aria-selected="true"]')?.textContent,"Recovery");
+    f.click("Settings");
     assert.equal(f.input("HTTPS gateway").value,"https://gateway.test");
     assert.equal(f.root.querySelector('[role="tab"][aria-selected="true"]')?.textContent,"Settings");
   }finally{f.close();}
@@ -597,12 +603,24 @@ test("offline Settings exports source and validates the exact local host list wi
     assert.equal(saved,0);
     area.value="EXAMPLE.NET\nexample.net";
     f.click("Save approved fetch hosts");
-    await until(()=>saved===1);
+    await until(()=>saved===1&&[...f.root.querySelectorAll("button")].some(b=>b.textContent==="Export source backup separately"&&!b.disabled));
     assert.deepEqual(hosts,["example.net"]);
     f.click("Export source backup separately");
     f.click("Confirm change");
     await until(()=>downloads.length===1);
     assert.deepEqual(downloads,["perch-mcp-source-backup.json"]);
     assert.equal(f.calls.length,0);
+  }finally{f.close();}
+});
+
+test("recovery revocation consent can be declined before the isolated secret prompt",async()=>{
+  let prompted=0,attempted=0;
+  const f=setup({configuration:()=>({origin:"https://gateway.test",paired:false}),
+    promptSecret:async()=>{prompted++;return "test-only";},recover:async()=>{attempted++;}});
+  try{
+    await f.manager.open("Settings");f.click("Recover existing gateway");
+    assert.match(f.root.textContent??"",/revokes previous Grants and leases/);
+    f.click("Cancel");await until(()=>f.root.textContent?.includes("Cancelled.")??false);
+    assert.equal(prompted,0);assert.equal(attempted,0);
   }finally{f.close();}
 });
