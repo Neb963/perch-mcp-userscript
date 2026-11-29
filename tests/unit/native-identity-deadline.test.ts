@@ -1,0 +1,20 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {NativeAdapter} from "../../apps/userscript/src/adapter.js";
+test("unsettled native Draft ID times out without duplicate calls; late completion cannot reuse stale generator",{timeout:7000},async()=>{
+  let calls=0,settle!:(value:string)=>void;
+  const pending=new Promise<string>(resolve=>{settle=resolve;});
+  const generator={id:"gen",name:"slug"};
+  const page={app:{data:{generator}},srcState:{getDraftId:()=>{calls++;return pending;}}};
+  const adapter=new NativeAdapter(page);
+  const first=adapter.identity(),second=adapter.identity();
+  await Promise.all([assert.rejects(first,/did not settle/),assert.rejects(second,/did not settle/)]);
+  assert.equal(calls,1);assert.equal(adapter.diagnostics().identityStatus,"NATIVE_DRAFT_TIMEOUT");
+  assert.equal(adapter.diagnostics().draftRequestPending,true);
+  const stale=adapter.identity();generator.id="changed";settle("");
+  await assert.rejects(stale,/changed while reading/);
+  assert.equal(adapter.diagnostics().identityStatus,"BINDING_MISMATCH");
+  assert.equal(adapter.diagnostics().draftRequestPending,false);
+  assert.equal((await adapter.identity()).generatorId,"changed");assert.equal(calls,2);
+  assert.ok(!JSON.stringify(adapter.diagnostics()).includes("changed"));
+});

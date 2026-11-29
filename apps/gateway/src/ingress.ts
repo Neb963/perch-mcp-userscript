@@ -1,4 +1,5 @@
 import {ApiError,bearer,MAX_BODY,type Env} from './common.js';
+import {WIRE_CODES} from './wire-diagnostics.js';
 const TAB=new Set(['claim','rebind-proof','poll','heartbeat','storage-scope','reply','release','permit','segment','operator-restore','image','music','music-result','ticket','socket']);
 const OAUTH=new Set(['/authorize','/authorize/complete','/token','/register','/revoke']);
 /** Shape checks only. Authoritative credentials, grants and leases stay in their existing boundaries. */
@@ -64,7 +65,7 @@ export class OAuthAuditAdmission {
     const minute=Math.floor(this.lastNow/60000);
     if(minute!==this.minute){this.minute=minute;this.seen.clear();}
     const kind=['CALLBACK_REDIRECT_ISSUED','CALLBACK_RECOVERY_AVAILABLE','TOKEN_EXCHANGE_SUCCEEDED',
-      'REDIRECT_ISSUED','PENDING_OR_INFO','MCP_AUTH_CHALLENGE','MCP_HTTP_REJECTED','MCP_NOTIFICATION_ACCEPTED','MCP_HTTP_ACCEPTED'].includes(code)?code:'ERROR';
+      'REDIRECT_ISSUED','PENDING_OR_INFO','MCP_AUTH_CHALLENGE','MCP_HTTP_REJECTED','MCP_NOTIFICATION_ACCEPTED','MCP_HTTP_ACCEPTED',...WIRE_CODES].includes(code)?code:'ERROR';
     const key=[route,method,originClass,Math.floor(status/100),kind].join('/');
     if(this.seen.size>=12||this.seen.has(key))return false;
     this.seen.add(key);return true;

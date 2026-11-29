@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createCapacityHarness} from "./gateway-capacity-harness.js";
-import {authorizeSyntheticOfflineAccess} from "../fixtures/oauth-refresh-client.js";
+import {authorizeSyntheticOfflineAccess,settleSyntheticOAuthTasks} from "../fixtures/oauth-refresh-client.js";
 
 test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before Workspace Binding",async()=>{
   const h=await createCapacityHarness(0,{
@@ -69,5 +69,52 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
       params:{name:"workspace_status",arguments:{}}});
     assert.equal(discovery.status,200,discovery.raw);
     assert.equal(await h.mf.dispatchFetch("https://capacity.test/health").then(r=>r.status),200);
+  }finally{await h.close();}
+});
+
+test("real SDK replay revokes issued OAuth tokens and records the exact reason",{timeout:30000},async()=>{
+  const base="https://capacity.test";
+  const h=await createCapacityHarness(0,{DEVELOPMENT_CONTRACT_V2_ENABLED:"true",DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:"true",BINARY_PAYLOADS_ENABLED:"true"},{entryPoint:"tests/fixtures/oauth-refresh-runtime.ts"});
+  try{
+    const connector=await h.request("/api/v1/admin/connectors",{expectedRevision:(await h.get("/api/v1/admin/state")).revision,label:"Replay fixture"});
+    const resource=base+"/mcp/"+connector.id,redirect="https://client.test/callback";
+    const reg=await h.mf.dispatchFetch(base+"/register",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({client_name:"Replay fixture",redirect_uris:[redirect],token_endpoint_auth_method:"none"})});
+    assert.equal(reg.status,201);
+    const client=await reg.json() as {client_id:string};
+    const verifier="synthetic-pkce-".padEnd(64,"v");
+    const challenge=Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier))).toString("base64url");
+    const auth=await h.mf.dispatchFetch(base+"/authorize?"+new URLSearchParams({client_id:client.client_id,redirect_uri:redirect,
+      response_type:"code",scope:"mcp offline_access",resource,state:"synthetic-state",code_challenge:challenge,code_challenge_method:"S256"}));
+    assert.equal(auth.status,200);
+    const html=await auth.text(),id=/name="id" value="([^"]+)"/.exec(html)?.[1],handle=/name="handle" value="([^"]+)"/.exec(html)?.[1];
+    assert.ok(id&&handle);
+    const pending=await h.get("/api/v1/admin/approvals");
+    const approval=(pending.items as Record<string,unknown>[]).find(x=>x.id===id)!;
+    await h.request("/api/v1/admin/approvals/"+id+"/decision",{expectedRevision:approval.revision,digest:approval.digest,decision:"approve"});
+    const complete=()=>h.mf.dispatchFetch(base+"/authorize/complete",{method:"POST",redirect:"manual",
+      headers:{"Content-Type":"application/x-www-form-urlencoded",Origin:base},body:new URLSearchParams({id,handle})});
+    const callback=await complete();assert.equal(callback.status,302);
+    const code=new URL(callback.headers.get("location")!).searchParams.get("code")!;
+    const exchange=()=>h.mf.dispatchFetch(base+"/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},
+      body:new URLSearchParams({grant_type:"authorization_code",client_id:client.client_id,redirect_uri:redirect,code,code_verifier:verifier,resource})});
+    const issued=await exchange();assert.equal(issued.status,200);
+    const tokens=await issued.json() as {access_token:string;refresh_token:string};
+    const secondPage=await complete();assert.match(await secondPage.text(),/Authorization already submitted/);
+    const list=()=>h.mf.dispatchFetch(resource,{method:"POST",headers:{Authorization:"Bearer "+tokens.access_token,
+      "Content-Type":"application/json",Accept:"application/json, text/event-stream","MCP-Protocol-Version":"2025-11-25"},
+      body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})});
+    const listed=await list();assert.equal(listed.status,200);
+    assert.equal((await listed.json() as {result:{tools:unknown[]}}).result.tools.length,19);
+    const replay=await exchange();assert.equal(replay.status,400);
+    assert.equal((await replay.json() as {error:string}).error,"invalid_grant");
+    const revoked=await list();assert.equal(revoked.status,401);await revoked.text();
+    await settleSyntheticOAuthTasks(h);
+    const audit=await h.get("/api/v1/admin/diagnostics");
+    const events=audit.events as {route:string;code:string;status:number}[];
+    assert.ok(events.some(e=>e.route==="token"&&e.code==="OAUTH_CODE_REPLAYED"&&e.status===400),JSON.stringify(events));
+    assert.ok(events.some(e=>e.route==="mcp_tools_list"&&e.code==="MCP_TOOLS_19"),JSON.stringify(events));
+    const serialized=JSON.stringify(audit);
+    for(const secret of [code,handle,verifier,tokens.access_token,tokens.refresh_token])assert.ok(!serialized.includes(secret));
   }finally{await h.close();}
 });

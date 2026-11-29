@@ -195,9 +195,9 @@ function manualCallback(url: string): Response {
       'Use the link below only if the client never opened. If the client opened or reported a connection error, do not reuse this callback: start a fresh authorization from that client.</p>' +
       '<p><a rel="noreferrer" referrerpolicy="no-referrer" href="' +
       escape(url) + '">Continue to the OAuth client</a></p>' +
-      '<p>If this link is blocked, inspect the browser extension or persona routing policy for ChatGPT. ' +
+      '<p>If this link is blocked, inspect the browser extension or persona routing policy for the intended OAuth client. ' +
       'Allow only the intended route; do not turn off privacy enforcement globally. ' +
-      'If the code has expired, restart the ChatGPT connector authorization.</p>',
+      'If the code has expired, restart authorization from the intended client.</p>',
   );
   const headers = new Headers(result.headers);
   headers.set("X-Perch-OAuth-Outcome", "CALLBACK_RECOVERY_AVAILABLE");
@@ -1076,7 +1076,7 @@ function auditOAuth(
   const routeName = mcpRoute??auditRoute(new URL(request.url).pathname);
   if (!routeName || !["GET", "POST"].includes(request.method)) return;
   // Admission runs before clone/parse, preserving the existing cost ceiling.
-  if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,code))return;
+  if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,sdkReason??code))return;
   const origin=originClass(request);
   let copy:Response|undefined;
   if(response&&!sdkReason&&wireNeedsBody(routeName,status)){

@@ -341,6 +341,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
         bootstrapPhase,bootstrapCode,bootstrapWorkspace,bootstrapConnectivityRetryable,
         reconnectPending:!!reconnectTimer, reconnectAttempt,manualAttachPhase,manualAttachCode},
       storage:platform?.storageDiagnostics?.(),
+      native:adapter.diagnostics(),
       preview: runtime.diagnostics(),
     }),
     promptSecret: async (purpose) => {
@@ -565,7 +566,8 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       let identity: Awaited<ReturnType<NativeAdapter["identity"]>> | undefined;
       // Perchance's editor initializes asynchronously after DOMContentLoaded.
       // Read-only probing is bounded and never changes a Binding or source.
-      for (let attempt = 0; attempt < 40; attempt++) {
+      const probeDeadline=Date.now()+20000;
+      for (let attempt = 0; attempt < 40 && Date.now()<probeDeadline; attempt++) {
         if (closing || manualConnectionEpoch !== epoch) return;
         try {
           const probe = await adapter.probe();
