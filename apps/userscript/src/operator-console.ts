@@ -69,6 +69,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   let lastRefreshSucceeded=false;
   let current:Snapshot|undefined,selected:Tab=client.configuration().paired?"Home":"Settings";
   let chosenWorkspaceId="",chosenConnectorId="";
+  let recoveredHere=false;
   let legacyRetirementKey:string|undefined,legacyRetirementRevision:number|undefined;
   let legacyRetirementInFlight:Promise<void>|undefined;
   let legacyRetirementError:string|undefined;
@@ -344,6 +345,36 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       }
     }
   }
+  /** Recovery revokes credentials and pauses Registry execution. A failed
+   * resume response is never blindly retried; canonical state is reread.
+   */
+  async function resumeGateway():Promise<void>{
+    const live=asRow(await client.request("GET",ADMIN+"/state"));
+    if(live.paused!==true)return;
+    if(!Number.isSafeInteger(live.policyRevision))
+      throw new Error("Gateway policy revision unavailable; refresh before resuming.");
+    try{
+      await client.request("POST",ADMIN+"/pause",
+        {expectedRevision:live.policyRevision,paused:false});
+    }catch(e){
+      const after=asRow(await client.request("GET",ADMIN+"/state"));
+      if(after.paused!==false)throw e;
+    }
+  }
+  /** Secret never enters DOM/diagnostics. Gateway recovery is deliberately
+   * distinct from the old-operation Recovery panel.
+   */
+  async function recoverGateway(origin:string):Promise<void|boolean>{
+    if(!client.promptSecret||!client.recover)
+      throw new Error("Credential recovery is unavailable in this extension.");
+    if(!origin.trim())
+      throw new OperatorInputError("Enter the HTTPS gateway origin before recovery.");
+    const secret=await client.promptSecret("recovery");
+    if(secret===null)return false;
+    await client.recover(origin,secret);
+    recoveredHere=true;
+    selected="Settings";
+  }
   async function connect(w:Row):Promise<void>{
     if(!client.attach)throw new Error("Editor connection is unavailable.");
     const live=asRow(await client.request("GET",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))));
@@ -408,6 +439,11 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(gate==="DEPLOY_V2"){renderGate();return;}
     if(gate==="CONFIGURE_V2")text(main,
       "Workspace configuration is available; MCP execution is disabled on the Worker.","small muted");
+    if(s.state.paused===true){
+      const paused=section(main,"Gateway paused","card warning");
+      text(paused,"Credential recovery pauses execution and revokes old access. Resume before connecting an editor.","hint");
+      actions(paused,actionButton("Resume gateway",resumeGateway,"primary"));
+    }
     const ws=s.workspaces.filter(isV2),cs=s.connectors.filter(isV2);
     const matched=ws.filter(w=>exactEditor(w,s.identity));
     const active=ws.find(w=>w.id===chosenWorkspaceId)??(matched.length===1?matched[0]:ws.length===1?ws[0]:undefined);
@@ -462,6 +498,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       actions(link,button("Manage Workspace",()=>navigate("Workspaces")));
     }else if(gate==="CONFIGURE_V2"){
       text(link,"MCP execution is disabled. Linking resumes after the Worker enables v2 execution.","hint");
+    }else if(s.state.paused===true){
+      text(link,"Gateway paused after recovery. Resume gateway before linking this editor.","hint");
+      actions(link,actionButton("Resume gateway",resumeGateway,"primary"));
+    }else if(active.paused===true){
+      text(link,"This Workspace is paused. Resume it before connecting.","hint");
+      actions(link,actionButton("Resume Workspace",async()=>{
+        await client.request("PATCH",ADMIN+"/workspaces/"+encodeURIComponent(str(active.id)),
+          {expectedRevision:active.revision,paused:false});
+      },"primary"));
     }else if(!s.identity){
       text(link,"Open a generator in Edit mode, then refresh.","hint");
     }else if(!exactEditor(active,s.identity)){
@@ -743,14 +788,40 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(result.ok!==true)throw new Error("Gateway did not report healthy status.");
     },"",false));
     if(!config.paired){
-      actions(card,actionButton("Pair",async()=>{
-        if(!client.promptSecret)throw new Error("Isolated secret prompt unavailable.");
-        const secret=await client.promptSecret("bootstrap");
-        if(secret===null)return;
-        await client.pair(origin.input.value,secret);
-        selected="Home";
-      },"primary"));
-    }else text(card,"Paired. Credentials are stored only in extension-owned storage.","small muted");
+      text(card,"Already paired this gateway previously? Use recovery. Reinstalling the XPI does not reset Cloudflare pairing.","hint");
+      actions(card,
+        actionButton("Pair new gateway",async()=>{
+          if(!client.promptSecret)throw new Error("Isolated secret prompt unavailable.");
+          if(!origin.input.value.trim())
+            throw new OperatorInputError("Enter the HTTPS gateway origin before pairing.");
+          const secret=await client.promptSecret("bootstrap");
+          if(secret===null)return false;
+          await client.pair(origin.input.value,secret);
+          selected="Home";
+        }),
+        ...(client.recover&&client.promptSecret?
+          [actionButton("Recover existing gateway",()=>recoverGateway(origin.input.value),"primary")]:[]));
+    }else{
+      text(card,"Paired. Credentials are stored only in extension-owned storage.","small muted");
+      if(client.recover&&client.promptSecret){
+        const recovery=node("details",undefined,"advanced");
+        recovery.append(node("summary","Replace pairing credentials"));
+        text(recovery,"Use a newly rotated Cloudflare RECOVERY_SECRET if stored credentials are rejected. Recovery revokes previous Grants and leases and pauses Workspaces.","small muted");
+        actions(recovery,actionButton("Recover existing gateway",
+          ()=>recoverGateway(origin.input.value),"danger"));
+        card.append(recovery);
+      }
+    }
+    if(client.recover){
+      const instructions=section(main,"Gateway recovery","card");
+      if(recoveredHere){
+        text(instructions,"Credentials recovered. Previous Grants and leases were revoked. Resume the gateway and paused Workspaces; rebind editors and authorize MCP clients again.","small");
+      }else if(!config.paired){
+        text(instructions,"If pairing says BOOTSTRAP_CONSUMED, rotate or set RECOVERY_SECRET in Cloudflare (43–256 characters), deploy the secret, then choose Recover existing gateway above. The secret is entered through Firefox's native prompt.","small muted");
+      }else{
+        text(instructions,"Recovery requires a freshly rotated RECOVERY_SECRET in Cloudflare. Do not paste secrets into the Perchance editor or diagnostics.","small muted");
+      }
+    }
     text(card,"XPI source commit: "+xpiBuildId,"small muted");
     if(s){
       const gate=operatorGate(s.state,true),rollout=asRow(s.state.rollout);
@@ -762,6 +833,11 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         " · Binary screenshots: "+(rollout.binaryPayloadsEnabled===true?"Enabled":"Disabled"),"small muted");
       if(gate!=="READY")text(stateCard,
         "Enable the missing v2 Worker variable and redeploy. You do not need to pair again.","small");
+      if(s.state.paused===true){
+        const paused=section(main,"Execution paused","card warning");
+        text(paused,"Recovery revoked the old credentials and paused Workspaces. Resume gateway execution before connecting an editor.","small muted");
+        actions(paused,actionButton("Resume gateway",resumeGateway,"primary"));
+      }
       const oldCount=count(s.legacy.legacyWorkspaces)+count(s.legacy.legacyConnectors);
       if(oldCount>0||legacyRetirementError){
         const old=section(main,"Previous configuration","card");
