@@ -38,7 +38,7 @@ function setup(overrides:Partial<ManagerClient>={},flags=true){
       if(method==="GET"&&path.endsWith("/connectors"))return {items:[...connectors],revision};
       if(method==="GET"&&path.endsWith("/legacy"))return {
         expectedRevision:revision,legacyWorkspaces:oldCount,legacyConnectors:legacyAgents,
-        blockedWorkspaces:0,canDelete:true};
+        blockedWorkspaces:0,canDelete:true,automaticRetirementSupported:true};
       if(method==="GET"&&path.endsWith("/workspaces/w1/recovery"))
         return {action:"RECONNECT",blockingOperations:[]};
       if(method==="GET"&&path.includes("/workspaces/")){
@@ -50,8 +50,9 @@ function setup(overrides:Partial<ManagerClient>={},flags=true){
       if(method==="GET"&&path.endsWith("/approvals"))return {items:[],revision};
       if(method==="GET"&&path.endsWith("/activity"))return {items:[],revision};
       if(method==="POST"&&path.endsWith("/legacy/reset")){
-        assert.equal((body as any).confirm,"DELETE_LEGACY_CONFIGURATION");
+        assert.deepEqual(Object.keys(body as Record<string,unknown>),["expectedRevision"]);
         assert.equal((body as any).expectedRevision,revision);
+        assert.match(options?.idempotencyKey??"",/^[0-9a-f-]{36}$/);
         oldCount=0;legacyAgents=0;revision++;
         return {deletedWorkspaces:3,deletedConnectors:2,assignmentContractVersion:2};
       }
@@ -143,18 +144,13 @@ test("Firefox operator UI creates Workspace, Connector, assignment and editor li
     assert.match(f.root.textContent??"",/Copy MCP URL/);
   }finally{f.close();}
 });
-test("old records have a visible, independently confirmed delete path",async()=>{
+test("paired gateway automatically removes legacy records without any user confirmation",async()=>{
   const f=setup();
   try{
     await f.manager.open("Settings");
-    assert.match(f.root.textContent??"",/Delete previous configuration/);
-    f.input("Type DELETE to confirm").value="DELETE";
-    f.click("Delete previous configuration");
-    await until(()=>f.root.textContent?.includes("Confirm change")??false);
-    f.click("Confirm change");
     await until(()=>f.oldCount()===0);
     assert.ok(f.calls.some(c=>c.path.endsWith("/legacy/reset")&&c.method==="POST"));
-    assert.doesNotMatch(f.root.textContent??"",/Delete previous configuration/);
+    assert.doesNotMatch(f.root.textContent??"",/Type DELETE|Delete previous configuration|Accept unresolved/);
   }finally{f.close();}
 });
 test("disabled v2 shows actionable deployment instruction, not confusing legacy Workspace controls",async()=>{
@@ -308,34 +304,26 @@ test("operator home completes first Workspace, Connector, assignment, Binding an
   }finally{f.close();}
 });
 
-test("legacy retirement with unresolved effects requires explicit typed and checked consent",async()=>{
+test("unresolved legacy configuration retires automatically with no confirmation",async()=>{
   const f=setup();
   const original=f.client.request;
   let retired=0;
   f.client.request=async(method,path,body,options)=>{
     if(method==="GET"&&path.endsWith("/legacy"))
-      return {expectedRevision:1,legacyWorkspaces:3,legacyConnectors:2,
-        blockedWorkspaces:1,canDelete:false,canRetireWithAcknowledgement:true};
+      return {expectedRevision:1,legacyWorkspaces:retired?0:3,legacyConnectors:retired?0:2,
+        blockedWorkspaces:retired?0:1,automaticRetirementSupported:true};
     if(method==="POST"&&path.endsWith("/legacy/reset")){
-      assert.equal((body as any).confirm,"DELETE_LEGACY_WITH_UNCERTAIN_EFFECTS");
-      assert.equal((body as any).acknowledgeUncertainEffects,true);
+      assert.deepEqual(body,{expectedRevision:1});
+      assert.ok(options?.idempotencyKey);
       retired++;
       return {deletedWorkspaces:3,deletedConnectors:2,retiredUncertainWorkspaces:1};
     }
     return original(method,path,body,options);
   };
   try{
-    await f.manager.open("Settings");
-    assert.match(f.root.textContent??"",/unresolved operations/);
-    f.input("Type DELETE to confirm").value="DELETE";
-    f.click("Delete previous configuration");
-    await until(()=>f.root.textContent?.includes("Acknowledge unresolved old operations")??false);
-    assert.equal(retired,0);
-    const check=f.root.querySelector<HTMLInputElement>('[aria-label="Accept unresolved old operations"]')!;
-    assert.ok(check);check.checked=true;
-    f.click("Delete previous configuration");
-    await until(()=>f.root.textContent?.includes("Confirm change")??false);
-    f.click("Confirm change");
+    await f.manager.open("Home" as "Workspaces");
     await until(()=>retired===1);
+    assert.doesNotMatch(f.root.textContent??"",/Type DELETE|Confirm change|Acknowledge unresolved/);
+    assert.ok(f.root.querySelector('[aria-label="Workspace name"]'));
   }finally{f.close();}
 });
