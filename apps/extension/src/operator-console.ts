@@ -102,11 +102,17 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   let setupOpened=false,originDraft="";
   let legacyRetirementKey:string|undefined,legacyRetirementRevision:number|undefined;
   let legacyRetirementInFlight:Promise<void>|undefined;
+  let legacyRetirementScope:ManagerConfiguration|undefined;
   let legacyRetirementError:string|undefined;
   /** A management write is retried only using its original idempotency key.
    * Each new Registry revision gets an independent intent.
    */
-  async function retireLegacy(record:Row):Promise<boolean>{
+  async function retireLegacy(record:Row,scope:ManagerConfiguration):Promise<boolean>{
+    if(!legacyRetirementScope||!sameScope(legacyRetirementScope,scope)){
+      legacyRetirementScope=scope;legacyRetirementKey=undefined;legacyRetirementRevision=undefined;
+      legacyRetirementInFlight=undefined;legacyRetirementError=undefined;
+    }
+    const active=()=>!!legacyRetirementScope&&sameScope(legacyRetirementScope,scope)&&sameScope(client.configuration(),scope);
     const total=count(record.legacyWorkspaces)+count(record.legacyConnectors);
     if(!total){legacyRetirementError=undefined;legacyRetirementKey=undefined;return false;}
     if(record.automaticRetirementSupported!==true){
@@ -123,16 +129,17 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     }
     if(!legacyRetirementInFlight){
       const key=legacyRetirementKey,expectedRevision=legacyRetirementRevision;
-      legacyRetirementInFlight=client.request("POST",ADMIN+"/legacy/reset",
+      const flight=client.request("POST",ADMIN+"/legacy/reset",
         {expectedRevision},{idempotencyKey:key}).then(()=>{
-          legacyRetirementError=undefined;
+          if(active())legacyRetirementError=undefined;
         }).catch(e=>{
-          legacyRetirementError="Old configuration cleanup was not confirmed ("+
+          if(active())legacyRetirementError="Old configuration cleanup was not confirmed ("+
             (codeOf(e)||"NETWORK_OR_GATEWAY_FAILURE")+").";
-        }).finally(()=>{legacyRetirementInFlight=undefined;});
+        }).finally(()=>{if(legacyRetirementInFlight===flight)legacyRetirementInFlight=undefined;});
+      legacyRetirementInFlight=flight;
     }
     await legacyRetirementInFlight;
-    return !legacyRetirementError;
+    return active()&&!legacyRetirementError;
   }
   let status:ManagerStatus={connection:client.configuration().paired?"offline":"unpaired"};
   const recoveryDetails=new Map<string,{fingerprint:string;remote:Row;local?:Row;localError?:string}>();
@@ -283,6 +290,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   async function refresh():Promise<void> {
     if(destroyed||!opened)return;
+    if(doc.visibilityState==="hidden"&&options.synthetic!==true)return;
     invalidateScope();lastRefreshSucceeded=false;stopApprovalWatch();
     pendingConfirm?.cancel();abort?.abort();const serial=++requestSerial;
     const signal=(abort=new AbortController()).signal,scope={...client.configuration()};
@@ -318,9 +326,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       // User-approved legacy retirement is automatic once pairing and the
       // deployed v2 cleanup contract are verified. It never blocks v2 setup.
       if(legacy.previewError)legacyRetirementError="Legacy inventory unavailable; v2 setup remains enabled.";
-      else if(count(legacy.legacyWorkspaces)+count(legacy.legacyConnectors)>0){
+      else if(localApproval==="approved"&&count(legacy.legacyWorkspaces)+count(legacy.legacyConnectors)>0){
         if(!active())return;
-        if(await retireLegacy(legacy)){
+        if(await retireLegacy(legacy,scope)){
           if(!active())return;
           // The write may have committed before its HTTP response. Canonical
           // readback, not optimistic UI state, establishes successful deletion.
@@ -396,7 +404,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   function assertActionCurrent(remote=false):void{
     if(!actionCurrent?.())throw new OperatorInputError("The operator view changed. No new action was submitted.");
     if(remote&&(!current||!lastRefreshSucceeded||localApproval!=="approved"||!client.configuration().paired||
-      !sameScope(current.scope,client.configuration())))
+      !sameScope(current.scope,client.configuration())||doc.visibilityState==="hidden"))
       throw new OperatorInputError("Refresh verified Gateway authority before submitting this action.");
   }
   function remoteMutation(method:string,path:string,body?:unknown,options?:{signal?:AbortSignal;idempotencyKey?:string}):Promise<unknown>{
@@ -565,7 +573,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         throw failure??new Error("Workspace resumption or exact Binding could not be verified.");
     }
     assertActionCurrent(true);
-    await client.attach(live);
+    try{await client.attach(live);}catch(e){
+      if(codeOf(e)==="TAB_BUSY"&&actionCurrent?.()){selected="Recovery";}
+      throw e;
+    }
   }
   function renderEmpty(message:string):void{
     main.replaceChildren();
@@ -749,7 +760,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     const controls=node("div",undefined,"table-controls"),filter=field("Filter "+name,state.query);
     const size=select(name+" page size",[10,25,50].map(n=>({value:String(n),label:String(n)})));
     size.input.value=String(state.size);
-    const result=node("span",undefined,"small muted");result.setAttribute("role","status");
+    const result=node("span",undefined,"small muted");result.setAttribute("role","status");result.setAttribute("aria-live","polite");
     controls.append(filter.label,size.label,result);main.append(controls);
     const table=node("table",undefined,"compact-table");table.setAttribute("aria-label",name);
     const head=node("thead"),heading=node("tr"),first=node("th");first.scope="col";
@@ -1227,9 +1238,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         "This extension cannot read retired userscript-local files. For an old operation, the operator must verify the current native generator source; acknowledging uncertainty does not recover or delete old local files.","small muted");
       if(client.exportWorkspaceEvidence)actions(box,actionButton("Export private Workspace evidence",async()=>{
         if(!await confirmOperator("Download retained source and operation evidence for Workspace "+id+"? Keep it private."))return false;
-        if(!opened||destroyed||selected!=="Recovery"||!main.contains(box))return false;
+        if(!opened||destroyed||selected!=="Recovery"||!main.contains(box)||!actionCurrent?.())return false;
         const data=await client.exportWorkspaceEvidence!(id);
-        if(!opened||destroyed||selected!=="Recovery"||!main.contains(box))return false;
+        if(!opened||destroyed||selected!=="Recovery"||!main.contains(box)||!actionCurrent?.())return false;
         client.download("perch-workspace-evidence.json",data,"application/json");
       },"",false));
       const fingerprint=recoveryFingerprint(s.scope,w);
@@ -1548,7 +1559,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           const serial=requestSerial;
           const secret=await client.promptSecret("bootstrap");
           if(secret===null||!opened||destroyed||selected!=="Settings"||serial!==requestSerial||
-            !main.contains(card)||exactGatewayOrigin(origin.input.value)!==canonical)return false;
+            !main.contains(card)||!actionCurrent?.()||exactGatewayOrigin(origin.input.value)!==canonical)return false;
           try{await client.pair(canonical,secret);}
           catch(e){
             if(codeOf(e)==="BOOTSTRAP_CONSUMED")
@@ -1587,8 +1598,11 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       text(stateCard,gate==="READY"?"19-tool v2 contract enabled":
         gate==="CONFIGURE_V2"?"Workspace management enabled; MCP execution disabled":
         "Gateway v2 contract is disabled");
-      text(stateCard,"Execution: "+(rollout.developmentContractV2ExecutionEnabled===true?"Enabled":"Disabled")+
-        " · Binary screenshots: "+(rollout.binaryPayloadsEnabled===true?"Enabled":"Disabled"),"small muted");
+      const flag=(v:unknown)=>v===true?"Enabled":v===false?"Disabled":"Unknown";
+      text(stateCard,"Assignment contract: "+(s.state.assignmentContractVersion===2?"v2":"Unknown or legacy")+" · Gateway version: "+(str(s.state.version)||"Unknown"),"small muted");
+      text(stateCard,"Execution: "+flag(rollout.developmentContractV2ExecutionEnabled)+" · Binary screenshots: "+flag(rollout.binaryPayloadsEnabled),"small muted");
+      text(stateCard,"Canonical storage: "+(str(rollout.canonicalStorageMode)||"Unknown")+" · Push notifications: "+flag(rollout.pushNotificationsEnabled)+" · Admission budget: "+flag(rollout.admissionBudgetEnabled),"small muted");
+      text(stateCard,"OAuth authorization: "+(rollout.oauthGrantPersistence==="UNTIL_REVOKED"?"Until explicitly revoked":"Unknown")+" · Access token lifetime: "+(count(rollout.oauthAccessTokenTtlSeconds)?count(rollout.oauthAccessTokenTtlSeconds)+" seconds":"Unknown"),"small muted");
       if(gate!=="READY")text(stateCard,
         "Enable the missing v2 Worker variable and redeploy. You do not need to pair again.","small");
       if(s.state.paused===true){
@@ -1605,12 +1619,12 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         if(legacyRetirementError)actions(old,button("Retry cleanup",()=>{void refresh();}));
       }
 
-    }
+    }else text(main,"Gateway contract, storage, transport and capability status: UNKNOWN — refresh verified Gateway authority.","small muted");
     const diag=section(main,"Diagnostics","card");
     text(diag,"Export sanitized connection and OAuth diagnostics. Source, screenshots and credentials are excluded.","small muted");
     actions(diag,actionButton("Export debug report",async()=>{
       const report=await buildDiagnosticReport(client,options.version,status,!s||localApproval!=="approved");
-      if(!opened||destroyed||selected!=="Settings"||!main.contains(diag))return false;
+      if(!opened||destroyed||selected!=="Settings"||!main.contains(diag)||!actionCurrent?.())return false;
       client.download("perch-mcp-diagnostics.json",JSON.stringify(report,null,2),"application/json");
     },"",false));
     renderLocalMaintenance();
@@ -1686,15 +1700,17 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   closeButton.addEventListener("click",e=>{if(e.isTrusted||options.synthetic===true)close();});
   launcher.addEventListener("click",e=>{if(e.isTrusted||options.synthetic===true)void open();});
   refreshButton.addEventListener("click",e=>{if(e.isTrusted||options.synthetic===true)void refresh();});
-  dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
+  dialog.addEventListener("cancel",e=>{e.preventDefault();if(e.isTrusted||options.synthetic===true)close();});
   const hidden=()=>{
-    if(doc.visibilityState==="hidden"){stopApprovalWatch();pendingConfirm?.cancel();if(actionCurrent)actionCurrent=()=>false;}
-    else if(opened&&!busy&&(setupOpened||selected==="Agents"))void refresh();
+    if(doc.visibilityState==="hidden"){
+      stopApprovalWatch();pendingConfirm?.cancel();if(actionCurrent)actionCurrent=()=>false;
+      lastRefreshSucceeded=false;++requestSerial;abort?.abort();refreshButton.disabled=false;current=undefined;recoveryDetails.clear();render();
+    }else if(opened&&!busy)void refresh();
   };
   const focused=()=>{if(opened&&!busy&&setupOpened)void refresh();};
   doc.defaultView?.addEventListener("focus",focused);
   doc.addEventListener("visibilitychange",hidden);
-  dialog.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();close();}});
+  dialog.addEventListener("keydown",e=>{if(e.key==="Escape"&&(e.isTrusted||options.synthetic===true)){e.preventDefault();close();}});
   return {open,close,refresh,
     setStatus(value:ManagerStatus){status={...value};const label=statusMessage();launcher.setAttribute("aria-label","Perch MCP — "+label);if(opened)subtitle.textContent=label;},
     destroy(){destroyed=true;close();abort?.abort();doc.removeEventListener("visibilitychange",hidden);

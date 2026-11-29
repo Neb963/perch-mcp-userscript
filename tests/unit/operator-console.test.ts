@@ -787,3 +787,20 @@ test("Recovery does not reuse an inspection across pairing or Workspace revision
     assert.match(f.root.textContent??"",/No recovery status inspected/);
   }finally{f.close();}
 });
+
+
+test("background view cannot dispatch a stale Connector mutation and refreshes when visible",async()=>{
+  const f=setup();let visibility="visible";
+  Object.defineProperty(f.dom.window.document,"visibilityState",{configurable:true,get:()=>visibility});
+  try{
+    await f.manager.open("Agents");const before=f.calls.length;
+    f.input("Connector name").value="Background";
+    const old=[...f.root.querySelectorAll("button")].find(b=>b.textContent==="Create Connector")!;
+    visibility="hidden";f.dom.window.document.dispatchEvent(new f.dom.window.Event("visibilitychange"));
+    old.click();await tick();assert.equal(f.calls.length,before);
+    assert.equal(f.root.querySelector('[aria-label="Connector name"]'),null);
+    visibility="visible";f.dom.window.document.dispatchEvent(new f.dom.window.Event("visibilitychange"));
+    await until(()=>!!f.root.querySelector('[aria-label="Connector name"]'));
+    assert.equal(f.connectors.length,0);
+  }finally{f.close();}
+});
