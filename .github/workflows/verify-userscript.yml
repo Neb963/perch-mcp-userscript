@@ -1,4 +1,4 @@
-name: Verify Perch MCP userscript
+name: Verify Perch MCP
 
 on:
   pull_request:
@@ -10,6 +10,10 @@ on:
       - "tests/**"
       - "scripts/**"
       - "package*.json"
+      - "SPEC.md"
+      - "knowledge/**"
+      - "docs/OPERATOR.md"
+      - "tsconfig.json"
       - ".github/workflows/verify-userscript.yml"
   workflow_dispatch:
 
@@ -75,30 +79,22 @@ jobs:
           path: ${{ runner.temp }}/requirement-coverage.json
           if-no-files-found: error
           retention-days: 30
-      - name: Build userscript, inactive Firefox EX1 shell and Worker package
+      - name: Build Firefox XPI, Worker and agent knowledge
         run: npm run build
       - name: Verify release package hashes
         run: npm run verify:artifacts
       - name: Cloudflare Worker dry-run (no deployment)
         run: npx wrangler deploy --dry-run --config apps/gateway/wrangler.jsonc
-      - name: Publish source snapshot
-        run: git archive --format=zip --output=dist/perch-mcp-source.zip HEAD
-      - name: Publish tested installer
+      - name: Publish tested release packages
         uses: actions/upload-artifact@v4
         with:
-          name: perch-mcp-userscript-tested
+          name: perch-mcp-tested
           path: |
-            dist/perch-mcp-candidate.zip
             dist/RELEASE.json
-            dist/OPERATOR-ACCEPTANCE.md
-            dist/perch-mcp.user.txt
-            dist/perch-mcp-source.zip
             dist/perch-agent-knowledge.zip
             dist/perch-agent-knowledge/
-            dist/perch-mcp.user.js
             dist/perch-mcp-firefox.xpi
             dist/perch-mcp-cloudflare.zip
             dist/SHA256SUMS.txt
-            dist/DOWNLOAD-SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30

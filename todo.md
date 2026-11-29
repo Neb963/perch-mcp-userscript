@@ -6,7 +6,7 @@ Branch: consolidation
 ## Active checklist
 - [x] Current operator guide and 11-domain-skill knowledge source prepared; package reads current knowledge directly, not build-time legacy text substitution. Historical runtime Resource sources retained until reader/retirement phases.
 - [ ] Finish old-doc consumer inventory and remove obsolete normal documentation in coordinated C06–C08 cutover.
-- [ ] Replace release packaging with XPI/Worker/current knowledge, exact manifest/checksums and independent artifact verification.
+- [x] Replaced release builder and artifact verification with XPI/Worker/current knowledge, exact SHA/tree/spec/fixture/checksums and allowlists. Offline qualification pending; C08 historical document tests still need coordinated replacement.
 - [ ] Replace historical row audit with clause/case evidence and current independent SDK fixture; update CI triggers and retain negative tests.
 - [ ] Complete coordinated cutover and exact-head offline checks (C09); retain extraction map until final review.
 
@@ -36,4 +36,4 @@ C05: SPEC.md adopted as sole normative prose. All 1,337 original register IDs an
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: C07 standalone XPI/Worker/knowledge release build, verification and CI artifact paths; C08 replaces historical document assertions and row audit before deleting baseline docs. Current guide and source knowledge staged; C06 not yet verified.
+Next action: C08 exact-head independent SDK test, clause/case evidence, replace stale historical document assertions, then remove obsolete docs in coordinated cutover. C07 packaging implementation pushed; verify with exact-head offline CI after C08.

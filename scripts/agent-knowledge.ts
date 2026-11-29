@@ -3,6 +3,16 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { zipSync } from 'fflate';
 import { developmentToolDefinitions } from '../packages/contracts/src/development-v2.js';
+import { discoveryInputSchema, branchGuidance } from '../apps/gateway/src/tool-catalog-compat.js';
+
+// Same normal discovery projection as the gateway; independently checked against actual SDK wire.
+export const knowledgeWireTools = developmentToolDefinitions.map(tool=>({
+  ...tool,inputSchema:discoveryInputSchema(tool.inputSchema),
+  title:tool.name.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase()),
+  description:tool.description+(branchGuidance[tool.name]??''),
+  securitySchemes:[{type:'oauth2',scopes:['mcp']}],
+  _meta:{securitySchemes:[{type:'oauth2',scopes:['mcp']}]},
+}));
 
 const exampleTarget = 'w2.exampleWorkspace.12.8';
 const examples = {
@@ -38,10 +48,10 @@ export async function buildAgentKnowledge(output: string, version: string, tree:
     'If a result is uncertain, retrieve the original Operation and inspect exact current state before proposing a new one.',
     '', '## Examples', '', '```json', JSON.stringify(examples,null,2), '```', '',
   ];
-  for (const definition of developmentToolDefinitions)
+  for (const definition of knowledgeWireTools)
     docs.push('## ' + definition.name,'',definition.description,'','```json',JSON.stringify(definition.inputSchema,null,2),'```','');
   await add('TOOL-REFERENCE.md',encode(docs.join('\n')));
-  await add('tool-schemas.json',encode(JSON.stringify({contractVersion:2,tools:developmentToolDefinitions},null,2)+'\n'));
+  await add('tool-schemas.json',encode(JSON.stringify({contractVersion:2,tools:knowledgeWireTools},null,2)+'\n'));
   const entries = Object.keys(files).sort().map(path=>({path,bytes:files[path]!.length,
     sha256:createHash('sha256').update(files[path]!).digest('hex')}));
   await add('manifest.json',encode(JSON.stringify({packageVersion:version,contractVersion:2,sourceTree:tree,entries},null,2)+'\n'));
