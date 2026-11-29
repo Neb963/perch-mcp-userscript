@@ -67,7 +67,6 @@ test("shared local lifecycle, artifacts, manager drafts and operation journals r
   ["perch:artifact:uuid",{workspaceId:"workspaceA"}],
   ["perch:artifacts:manifest:uuid",{generation:"gen"}],
   ["perch:manager-draft:v2:doc:abc",{value:"unpublished"}],
-  ["perch:manager-transition:hash:uuid",{status:"PENDING"}],
   ["perch:operation:workspaceA:op",{state:"INTENT"}],
   ["perch:workspace:workspaceA:journal:op",{state:"UNKNOWN"}],
  ] as const;
@@ -77,6 +76,10 @@ test("shared local lifecycle, artifacts, manager drafts and operation journals r
  }
  const listed=await h.client.list();
  for(const [key] of records)assert.ok(listed.includes(key),"missing "+key);
+ // Management transition receipts are a distinct pairing-authorized
+ // control plane. A Binding alone must not authorize arbitrary receipt keys.
+ await assert.rejects(()=>h.client.set("perch:manager-transition:hash:uuid",
+   {status:"PENDING"}),/SCOPE_DENIED|denied/i);
  const physical=await h.store.list();
  assert.ok(physical.every(k=>k==="perch:installation-id"||k.startsWith(
    "perch:binding-v2:"+installation+":workspaceA:2:3:")));
