@@ -418,6 +418,7 @@ export class Registry {
         ok: true,
         version: VERSION,
         schemaVersion: 1,
+        automaticRetirementSupported:true,
         storageSchemaVersion: c.schemaVersion,
         paired: c.paired,
         configured: !!c.issuer,
