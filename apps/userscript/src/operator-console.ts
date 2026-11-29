@@ -76,10 +76,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     notice.textContent=message;notice.className="notice"+(failed?" error":" success");
     options.onError?.(failed?new Error(message):undefined);
   }
-  function actionButton(label:string,callback:()=>Promise<void|boolean>,kind="" ):HTMLButtonElement{
+  function actionButton(label:string,callback:()=>Promise<void|boolean>,kind="",refreshAfter=true):HTMLButtonElement{
     const b=node("button",label,kind);
     b.type="button";b.disabled=busy;
-    b.addEventListener("click",()=>{void execute(callback);});
+    b.addEventListener("click",()=>{void execute(callback,refreshAfter);});
     return b;
   }
   function button(label:string,callback:()=>void,kind=""):HTMLButtonElement{
@@ -205,22 +205,24 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(serial===requestSerial)refreshButton.disabled=false;
     }
   }
-  async function execute(work:()=>Promise<void|boolean>):Promise<void>{
+  async function execute(work:()=>Promise<void|boolean>,refreshAfter=true):Promise<void>{
     if(busy||destroyed||!opened)return;
     busy=true;for(const b of main.querySelectorAll("button"))b.disabled=true;
     try{
       const outcome=await work();
       if(outcome===false){feedback("Cancelled.");return;}
       if(opened&&!destroyed){
-        await refresh();
-        if(lastRefreshSucceeded)feedback("Completed.");
+        if(refreshAfter){
+          await refresh();
+          if(lastRefreshSucceeded)feedback("Completed.");
+        }else feedback("Completed.");
       }
     }catch(e){
       if(e instanceof OperatorInputError){feedback(e.message,true);return;}
       // A remote mutation can commit before a response fails. Re-read current
       // authoritative state, then retain the real error without inventing
       // a successful action or replaying an uncertain write.
-      if(opened&&!destroyed)await refresh().catch(()=>{});
+      if(opened&&!destroyed&&refreshAfter)await refresh().catch(()=>{});
       const code=codeOf(e);feedback(code?code+": "+errorOf(e):errorOf(e),true);
     }finally{busy=false;for(const b of main.querySelectorAll("button"))b.disabled=false;}
   }
@@ -426,7 +428,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       }else{
         text(use,"Paste this URL into your MCP client.","hint");
         const display=node("code",endpoint,"endpoint");use.append(display);
-        actions(use,actionButton("Copy MCP URL",async()=>client.copy(endpoint),"primary"),
+        actions(use,actionButton("Copy MCP URL",async()=>client.copy(endpoint),"primary",false),
           button("Review approvals",()=>navigate("Agents")));
       }
     }else text(use,"Complete the setup above to reveal the Connector URL.","hint");
@@ -532,7 +534,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       const assignments=s.workspaces.filter(w=>w.connectorId===c.id);
       const box=item(main,str(c.label),assignments.length+" Workspaces · "+(c.suspended?"Suspended":"Enabled"));
       const url=str(c.endpoint)||client.configuration().origin+"/mcp/"+str(c.id);
-      actions(box,actionButton("Copy MCP URL",async()=>client.copy(url),"primary"),
+      actions(box,actionButton("Copy MCP URL",async()=>client.copy(url),"primary",false),
         actionButton(c.suspended?"Resume":"Suspend",async()=>{
           await client.request("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
             {expectedRevision:c.revision,suspended:!c.suspended});
@@ -683,8 +685,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     const origin=field("HTTPS gateway",config.origin,"url");card.append(origin.label);
     actions(card,actionButton("Check gateway",async()=>{
       const result=asRow(await client.health(origin.input.value));
-      feedback(result.ok===true?"Gateway is responding.":"Gateway did not report healthy status.",result.ok!==true);
-    }));
+      if(result.ok!==true)throw new Error("Gateway did not report healthy status.");
+    },"",false));
     if(!config.paired){
       actions(card,actionButton("Pair",async()=>{
         if(!client.promptSecret)throw new Error("Isolated secret prompt unavailable.");
@@ -748,7 +750,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     actions(diag,actionButton("Export debug report",async()=>{
       const report=await buildDiagnosticReport(client,options.version,status,false);
       client.download("perch-mcp-diagnostics.json",JSON.stringify(report,null,2),"application/json");
-    }));
+    },"",false));
     const advanced=node("details",undefined,"advanced");advanced.append(node("summary","Advanced recovery and maintenance"));
     actions(advanced,button("Open recovery",()=>navigate("Recovery")));
     if(client.pauseLocal)actions(advanced,actionButton("Stop this tab",async()=>{
