@@ -10,6 +10,7 @@ Branch: consolidation
 - [ ] CI 46317486454: 881 passed, 2 failed, 1 skip; corrected integration fixture to compare permission sets and use existing agent-detail route; rerun exact head.
 - [ ] C12 fence remote snapshots, asynchronous preflights and Recovery inspection by pairing instance and Workspace revision; distinguish unknown storage blockers and route v2 Holds to exact retained scope; verify new unit regressions.
 - [ ] C12 scoped automatic retirement, visibility invalidation, trusted keyboard events, TAB_BUSY Recovery routing and rollout truth; verify CI. Ported optional layout fixture to task-first console with 30/50-row desktop/mobile and local-only controls; real renderer not run.
+- [ ] C12 ported exact operation resolution, production closed-root event rejection, hostile label/endpoint, pagination, retained archives, settings export and bounded polling regressions. Local stop reports dispatched effect uncertainty; cached Activity evidence is exact-pairing and exact Workspace epoch/Binding only. Verify CI.
 - [ ] C12 migrate remaining retained unit cases and historic offline fixture consumers; retire obsolete UI only after preserving tests.
 - [ ] C12 migrate browser fixture and retained unit cases; remove duplicate legacy manager only after consumer inventory and preserving current obligations.
 - [ ] C13 historical public dispatch removal and exact 19-wire/SDK authorization regressions passed CI 46316111786; finish remaining contract consumer inventory, preserve legacy durable recovery fixtures for C14.

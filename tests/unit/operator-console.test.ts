@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {JSDOM} from "jsdom";
-import {mountManager, type ManagerClient} from "../../apps/extension/src/editor-manager.js";
+import {mountManager, exportSafeSettings, approvalPollingDelay, type ManagerClient} from "../../apps/extension/src/editor-manager.js";
 import {operatorGate} from "../../apps/extension/src/operator-console.js";
 import {operatorConsoleStyles} from "../../apps/extension/src/operator-console.css.js";
 
@@ -803,4 +803,82 @@ test("background view cannot dispatch a stale Connector mutation and refreshes w
     await until(()=>!!f.root.querySelector('[aria-label="Connector name"]'));
     assert.equal(f.connectors.length,0);
   }finally{f.close();}
+});
+
+
+test("production console closes its ShadowRoot and rejects synthetic launcher, credential and keyboard actions",async()=>{
+  const dom=new JSDOM("<!doctype html><body></body>",{url:"https://perchance.org/generator#edit",pretendToBeVisual:true});
+  let captured:ShadowRoot|undefined,prompts=0,writes=0;
+  const attach=dom.window.Element.prototype.attachShadow;
+  dom.window.Element.prototype.attachShadow=function(options){captured=attach.call(this,options);return captured;};
+  const client:ManagerClient={configuration:()=>({origin:"https://gateway.test",paired:false}),currentIdentity:async()=>({generatorId:"gen",slug:"gen",draftId:""}),request:async()=>{writes++;throw new Error("Denied");},health:async()=>({ok:true}),promptSecret:async()=>{prompts++;return "x".repeat(44);},pair:async()=>{writes++;},copy:async()=>{},download:()=>{}};
+  const manager=mountManager({document:dom.window.document,client,version:"0.3.0",operatorUi:true});
+  try{
+    assert.equal(dom.window.document.querySelector("[data-perch-mcp-operator]")!.shadowRoot,null);
+    captured!.querySelector<HTMLButtonElement>(".launcher")!.click();await tick();
+    assert.equal(captured!.querySelector("dialog")!.open,false);
+    await manager.open("Settings");
+    [...captured!.querySelectorAll("button")].find(b=>b.textContent==="Pair new gateway")!.click();
+    captured!.querySelector('[aria-selected="true"]')!.dispatchEvent(new dom.window.KeyboardEvent("keydown",{key:"Home",bubbles:true}));
+    await tick();assert.equal(prompts,0);assert.equal(writes,0);
+    assert.equal(captured!.querySelector('[aria-selected="true"]')!.textContent,"Settings");
+    assert.equal(captured!.querySelector('input[type=password]'),null);
+  }finally{manager.destroy();dom.window.close();}
+});
+
+test("hostile labels remain text and forged Connector endpoints cannot be copied",async()=>{
+  const copies:string[]=[];const f=setup({copy:async url=>{copies.push(url);}});
+  f.connectors.push({id:"c1",label:"<script>bad()</script>",contractVersion:2,revision:1,endpoint:"https://attacker.example/?token=secret"});
+  try{await f.manager.open("Agents");assert.equal(f.root.querySelector("script,img"),null);assert.match(f.root.textContent??"",/<script>bad\(\)<\/script>/);
+    assert.equal([...f.root.querySelectorAll("button")].some(b=>b.textContent==="Copy MCP URL"),false);
+    assert.equal(copies.length,0);assert.doesNotMatch(f.root.textContent??"",/token=secret/);
+    f.connectors[0]!.endpoint="https://gateway.test/mcp/c1";await f.manager.refresh();f.click("Copy MCP URL");await until(()=>copies.length===1);
+    assert.deepEqual(copies,["https://gateway.test/mcp/c1"]);
+  }finally{f.close();}
+});
+
+test("pagination rejects mixed Registry revisions; local detail expansion does not issue reads",async()=>{
+  const f=setup();const original=f.client.request;let revision=7;
+  const row=(id:string,label:string)=>({id,label,contractVersion:2,revision:1,permissions:["READ_SOURCE"]});
+  f.client.request=async(method,path,body,opts)=>path.endsWith("/workspaces")?{items:[row("w1","First page")],revision:7,cursor:"100"}:path.endsWith("/workspaces?cursor=100")?{items:[row("w2","Second page")],revision,cursor:null}:original(method,path,body,opts);
+  try{await f.manager.open("Workspaces");assert.match(f.root.textContent??"",/Second page/);const before=f.calls.length;f.click("More");assert.equal(f.calls.length,before);
+    revision=8;await f.manager.refresh();assert.match(f.root.textContent??"",/Registry changed during pagination/);assert.equal(f.root.querySelector('[aria-label="Workspace name"]'),null);
+  }finally{f.close();}
+});
+
+test("exact operation recovery requires inspection evidence and acknowledgement; never resolves a running operation",async()=>{
+  const resolutions:Record<string,unknown>[]=[];const f=setup({reconcileOperation:async op=>{resolutions.push(op);}});
+  f.ws.push({id:"w1",label:"Recovery",revision:1,contractVersion:2});
+  const original=f.client.request;
+  f.client.request=async(method,path,body,opts)=>path.endsWith("/w1/recovery")?{action:"RECONCILE",blockingOperations:[{operationId:"running",tool:"write",phase:"RUNNING",epoch:1,bindingRevision:1,resolvable:false},{operationId:"uncertain",tool:"save_generator",phase:"UNKNOWN",epoch:2,bindingRevision:3,resolvable:true}]}:original(method,path,body,opts);
+  try{await f.manager.open("Workspaces");f.click("Recovery");f.click("Inspect operations");await until(()=>f.root.textContent?.includes("ID: uncertain")??false);
+    assert.equal([...f.root.querySelectorAll("button")].filter(b=>b.textContent==="Record resolution").length,1);
+    f.click("Record resolution");await until(()=>f.root.textContent?.includes("Inspection evidence and acknowledgement")??false);assert.equal(resolutions.length,0);
+    f.input("Inspection evidence").value="Reviewed original provider and draft evidence";f.root.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked=true;
+    f.click("Record resolution");f.click("Confirm change");await until(()=>resolutions.length===1);
+    assert.deepEqual(resolutions[0],{workspaceId:"w1",operationId:"uncertain",epoch:2,bindingRevision:3,tool:"save_generator",phase:"UNKNOWN",operatorEvidence:"Reviewed original provider and draft evidence"});
+    assert.equal(f.calls.some(c=>/\/admit|\/reply|save_generator/.test(c.path)),false);
+  }finally{f.close();}
+});
+
+test("retained Resource archive and unpublished drafts are independently exported without authoring",async()=>{
+  const downloads:{name:string;data:string|Uint8Array}[]=[];
+  const retained={schemaVersion:1,documents:[{documentId:"one",body:"private draft one"},{documentId:"two",body:"private draft two"}]};
+  const f=setup({localDrafts:async()=>retained,exportResources:async()=>new Uint8Array([80,75,3,4]),download:(name,data)=>{downloads.push({name,data});}});
+  const original=f.client.request;f.client.request=async(method,path,body,opts)=>{const out=await original(method,path,body,opts);return path.endsWith("/state")?{...out as object,libraryRevision:3}:out;};
+  try{await f.manager.open("Settings");f.click("Inspect retained unpublished drafts");await until(()=>f.root.textContent?.includes("2 retained unpublished drafts")??false);
+    f.click("Export unpublished Resource drafts");f.click("Confirm change");await until(()=>downloads.length===1);
+    assert.deepEqual(JSON.parse(String(downloads[0]!.data)),retained);
+    f.click("Export legacy Resource archive");f.click("Confirm change");await until(()=>downloads.length===2);
+    assert.equal(downloads[1]!.name,"perch-resource-archive.zip");assert.deepEqual(Array.from(downloads[1]!.data as Uint8Array),[80,75,3,4]);
+    assert.equal([...f.root.querySelectorAll('[role=tab]')].some(e=>e.textContent==="Library"),false);
+    assert.equal(f.calls.some(c=>c.path.includes("/resources")),false);
+    await assert.rejects(f.manager.open("Library" as never),/Unknown operator section/);
+  }finally{f.close();}
+});
+
+test("settings export excludes pairing identity and credentials; approval polling remains bounded",()=>{
+  const exported=JSON.parse(exportSafeSettings({origin:"https://gateway.test",paired:true,browserInstallationId:"private",pairingInstanceId:"private-pair",...{adminCredential:"secret",executionCredential:"secret2"}},"0.3.0"));
+  assert.deepEqual(Object.keys(exported).sort(),["gatewayOrigin","requiresPairing","requiresRebind","schemaVersion","version"]);assert.equal(exported.requiresPairing,true);assert.equal(exported.requiresRebind,true);assert.doesNotMatch(JSON.stringify(exported),/secret|private/);
+  assert.equal(approvalPollingDelay(0,0,0),4000);assert.equal(approvalPollingDelay(0,30000,0),null);assert.equal(approvalPollingDelay(1,3600000,0),4000);assert.equal(approvalPollingDelay(0,30000,1),8000);assert.equal(approvalPollingDelay(0,30000,2),16000);assert.equal(approvalPollingDelay(0,30000,4),60000);assert.equal(approvalPollingDelay(0,30000,5),null);assert.equal(approvalPollingDelay(0,30000,1,300000),300000);assert.equal(approvalPollingDelay(1,30000,5,300000),null);
 });

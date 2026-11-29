@@ -83,7 +83,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   const spacer=node("span",undefined,"spacer"),closeButton=node("button","Close");
   head.append(brand,subtitle,spacer,closeButton);
   const nav=node("nav");nav.setAttribute("aria-label","Sections");
-  const main=node("main",undefined,"content");main.tabIndex=-1;
+  const main=node("main",undefined,"content");main.tabIndex=-1;main.setAttribute("role","tabpanel");
   const footer=node("footer",undefined,"footer");
   const notice=node("span","Ready","notice"),refreshButton=node("button","Refresh");
   notice.setAttribute("role","status");notice.setAttribute("aria-live","polite");
@@ -143,9 +143,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   let status:ManagerStatus={connection:client.configuration().paired?"offline":"unpaired"};
   const recoveryDetails=new Map<string,{fingerprint:string;remote:Row;local?:Row;localError?:string}>();
+  let observedActivity:{scope:ManagerConfiguration;at:number;rows:Row[]}|undefined;
   function invalidateScope():void{
     if(current&&!sameScope(current.scope,client.configuration())){
-      current=undefined;lastRefreshSucceeded=false;recoveryDetails.clear();
+      current=undefined;lastRefreshSucceeded=false;recoveryDetails.clear();observedActivity=undefined;
       chosenWorkspaceId="";chosenConnectorId="";tableState.clear();
       localApproval=client.localPairingStatus?"unknown":"approved";
       status={connection:client.configuration().paired?"offline":"unpaired"};
@@ -232,6 +233,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(status.reason?.includes("INCOMPATIBLE_VERSION"))return "Gateway configuration needs updating";
     if(status.connection==="blocked")return "Connection needs attention";
     if(status.connection==="connecting")return "Connecting editor";
+    if(status.reason==="LOCAL_STOPPED")return "Local admissions stopped. Previously dispatched effects may still complete.";
     return "Not connected";
   }
   async function loadList(path:string,signal:AbortSignal):Promise<Row[]> {
@@ -361,6 +363,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         selected==="Agents"?loadList(ADMIN+"/grants",signal).catch(e=>{grantError=codeOf(e)||"GRANT_LIST_UNAVAILABLE";return [];}):Promise.resolve([]),
       ]);
       if(!active())return;
+      if(Array.isArray(activityPage.items)&&!activityError){
+        observedActivity={scope,at:Date.now(),rows:arr(activityPage.items).slice(0,1000).map(e=>({workspaceId:e.workspaceId,operationId:e.operationId,phase:e.phase,tool:e.tool,epoch:e.epoch,bindingRevision:e.bindingRevision,timestamp:e.timestamp,resolved:!!e.resolution}))};
+      }
       current={scope,state,workspaces,connectors,legacy,identity,pending,pendingError,approvals,approvalError,grants,grantError,activity:arr(activityPage.items),
         activityRevision:Number.isSafeInteger(activityPage.revision)?Number(activityPage.revision):undefined,
         activityCursor:str(activityPage.cursor)||undefined,activityError};
@@ -578,11 +583,18 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       throw e;
     }
   }
+  async function stopLocal():Promise<void>{
+    if(!client.pauseLocal)return;
+    await client.pauseLocal();
+    status={connection:"paused",workspace:status.workspace,reason:"LOCAL_STOPPED"};
+    subtitle.textContent="Local admissions stopped. Previously dispatched effects may still complete.";
+  }
   function renderEmpty(message:string):void{
     main.replaceChildren();
     const box=section(main,"Connection unavailable","card error");
     text(box,message);
     actions(box,button("Settings",()=>navigate("Settings")),button("Retry",()=>{void refresh();},"primary"));
+    if(client.pauseLocal)actions(box,actionButton("Stop this tab",stopLocal,"danger",false));
   }
   function headline(title:string,subtitleText:string):void{
     const top=node("div",undefined,"section-head");
@@ -859,6 +871,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       text(details,"PreviewRevision: "+revisionText(w.previewRevision),"small muted");
       text(details,"SavedRevision: "+revisionText(w.savedRevision),"small muted");
       text(details,"Native draft: "+(!hasBinding?"Unbound":verifiedClean(w)?"Clean (observed)":"Dirty or unknown"),"small muted");
+      const observed=observedActivity&&sameScope(observedActivity.scope,s.scope)?observedActivity:undefined;
+      const scoped=hasBinding&&Number.isSafeInteger(w.epoch)&&Number.isSafeInteger(w.bindingRevision)?observed?.rows.filter(e=>e.workspaceId===w.id&&e.epoch===w.epoch&&e.bindingRevision===w.bindingRevision):undefined;
+      const last=scoped?.slice().sort((a,b)=>count(b.timestamp)-count(a.timestamp))[0];
+      text(details,last&&observed?"Last result (observed "+new Date(observed.at).toLocaleString()+"): "+str(last.phase)+" · "+str(last.tool):"Last result: UNKNOWN (inspect Activity)","small muted");
       text(details,"In-flight/Hold: "+(str(w.inFlightOperation)||"UNKNOWN — inspect Recovery"),"small muted");
       const permissions=permissionEditor(details,"Workspace permissions",w.permissions);
       actions(details,actionButton("Save Workspace permissions",async()=>{
@@ -1198,7 +1214,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   function renderRecovery():void{
     headline("Recovery","Inspect and resolve the original operation without repeating its effect.");
     renderRetainedRecovery();
-    if(client.pauseLocal)actions(main,actionButton("Stop this tab",async()=>{await client.pauseLocal!();},"danger",false));
+    if(client.pauseLocal)actions(main,actionButton("Stop this tab",stopLocal,"danger",false));
     if(!client.configuration().paired||localApproval!=="approved"||!current){
       text(main,"Gateway status is unavailable. Local evidence can be inspected independently; remote changes are disabled.","small muted");return;
     }
@@ -1630,15 +1646,14 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     renderLocalMaintenance();
     const advanced=node("details",undefined,"advanced");advanced.append(node("summary","Advanced recovery and maintenance"));
     actions(advanced,button("Open recovery",()=>navigate("Recovery")));
-    if(client.pauseLocal)actions(advanced,actionButton("Stop this tab",async()=>{
-      await client.pauseLocal?.();
-    },"danger",false));
+    if(client.pauseLocal)actions(advanced,actionButton("Stop this tab",stopLocal,"danger",false));
     main.append(advanced);
   }
   function render():void{
     if(!opened||destroyed)return;
     invalidateScope();main.replaceChildren();
     for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
+    main.setAttribute("aria-label",selected==="Agents"?"Connectors":selected);
     subtitle.textContent=statusMessage();
     if(selected==="Recovery"){renderRecovery();return;}
     if(!client.configuration().paired||localApproval!=="approved"){
