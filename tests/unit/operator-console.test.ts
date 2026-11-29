@@ -505,3 +505,18 @@ test("unpaired Settings preserves entered gateway across refresh and displays ca
     assert.equal(f.root.querySelector('[role="tab"][aria-selected="true"]')?.textContent,"Settings");
   }finally{f.close();}
 });
+
+test("recovered paused Workspace resumes and connects only the intended Binding",async()=>{
+  const f=setup();
+  try{
+    f.connectors.push({id:"c1",label:"ChatGPT",contractVersion:2,revision:1,suspended:false,endpoint:"https://gateway.test/mcp/c1"});
+    f.ws.push({id:"w1",label:"Recovered",contractVersion:2,revision:1,paused:true,connectorId:"c1",
+      assignmentGeneration:1,bindingGeneration:1,binding:{generatorId:"gen",slug:"generator",draftId:"",browserInstallationId:"install"}});
+    await f.manager.open("Home" as "Workspaces");
+    f.click("Resume and connect");
+    await until(()=>f.attached()===1&&f.root.textContent?.includes("Connected to generator")===true);
+    assert.equal(f.ws[0]!.paused,false);
+    assert.equal(f.calls.filter(c=>c.method==="PATCH"&&c.path.endsWith("/workspaces/w1")).length,1);
+    assert.equal(f.calls.filter(c=>c.path.endsWith("/rebind")).length,0);
+  }finally{f.close();}
+});

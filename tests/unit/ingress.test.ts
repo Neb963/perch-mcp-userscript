@@ -37,3 +37,12 @@ test('local allocation limiter is bounded, clock-safe and cannot policy-starve t
     assert.doesNotThrow(()=>gate.check(request(path,'POST'),120001));
   assert.doesNotThrow(()=>gate.check(socket,180000));
 });
+
+test("MCP handshake diagnostics are sampled without unbounded RPCs",()=>{
+  const gate=new OAuthAuditAdmission();
+  for(const route of ["mcp_initialize","mcp_tools_list","mcp_discover","mcp_initialized"])
+    assert.equal(gate.allow(route,"POST","missing",200,"MCP_HTTP_ACCEPTED",60000),true);
+  assert.equal(gate.allow("mcp_tools_list","POST","missing",401,"MCP_AUTH_CHALLENGE",60000),true);
+  for(let n=0;n<100;n++)assert.equal(gate.allow("mcp_tools_list","POST","missing",401,"MCP_AUTH_CHALLENGE",60000),false);
+  assert.equal(gate.allow("mcp_tools_call","POST","missing",200,"MCP_HTTP_ACCEPTED",60000),false);
+});

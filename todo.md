@@ -1,3 +1,10 @@
+## 2026-11-29 — post-approval ChatGPT discovery and paused Workspace follow-through (PR #42)
+
+- Report 7: local pairing approved, assign/rebind HTTP 200, two OAuth exchanges HTTP 200, no claim, controller still INIT/stopped. No MCP discovery audit exists. Do not infer ChatGPT's exact HTTP rejection or claim an editor is connected. Recovery sets all Workspaces paused; rebind preserves this state. Workspaces UI previously let link appear complete without attempting lease, and manual connect deleted a stop key even when absent.
+- Implement explicit Resume and connect / Resume and link for the exact selected Workspace, readback generation and native identity; don't resume unrelated Workspaces or weaken storage ACL. Manual preflight checks marker first, records stage/error and bounded redacted broker failure category. Source commit included in exported diagnostics. No additional recovery.
+- MCP: support 2025-03-26/headerless HTTP alongside existing versions, declare OAuth security schemes per tool and protected resource scope, bounded lifecycle HTTP audit using existing 256/day budget. No unauthenticated tool discovery or execution, no sensitive request data in diagnostics. HTTP acceptance is not JSON-RPC success.
+- Tests: older headerless initialize, initialized notification, tools/list, unauthenticated challenge, exact paused Workspace resumption, stop marker no-op and supersession, bounded audit. Real ChatGPT and Firefox acceptance remain unverified. Worker update requires Operator deploy/merge consent.
+
 ## 2026-11-29 — lost-pairing follow-through: real storage authority and lease lifecycle (PR #42)
 
 - Evidence: reports 5/6 show recovery, legacy cleanup, unpause and OAuth token exchange succeeded; rebind proof HTTP 200 followed by no rebind POST, browser lease absent, bootstrap NO_UNIQUE_BINDING. The UI collapsed missing privileged approval into SCOPE_DENIED and silently ignored transition receipt inspection errors.

@@ -349,7 +349,7 @@ export class Registry {
         originClass = str(b.originClass, "originClass", 20),
         code = str(b.code, "code", 40);
       if (
-        !["authorize", "authorize_complete", "token", "register"].includes(route) ||
+        !["authorize", "authorize_complete", "token", "register","mcp_initialize","mcp_initialized","mcp_discover","mcp_tools_list","mcp_get","mcp_unknown"].includes(route) ||
         !["GET", "POST"].includes(method) ||
         !["missing", "null", "same", "perchance", "chatgpt", "other"].includes(originClass) ||
         typeof b.status !== "number" || !Number.isInteger(b.status) || b.status < 200 || b.status > 599 ||
@@ -424,7 +424,7 @@ export class Registry {
         configured: !!c.issuer,
         providerWritesEnabled: this.env.PROVIDER_WRITES_ENABLED === "true",
         nativeActionsEnabled: this.env.NATIVE_ACTIONS_ENABLED === "true",
-        protocolVersions: ["2026-07-28", "2025-11-25", "2025-06-18"],
+        protocolVersions: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
       });
     }
     if (path === "/api/v1/admin/pair") {

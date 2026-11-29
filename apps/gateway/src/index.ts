@@ -302,7 +302,7 @@ async function mcp(
       { name: "perch-mcp", version: VERSION },
       {
         capabilities: { tools: {} },
-        supportedProtocolVersions: ["2026-07-28", "2025-11-25", "2025-06-18"],
+        supportedProtocolVersions: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
         instructions:
           "Call workspace_status then get_instructions and list_skills. Browser tools return durable operation handles; poll operation_status until terminal. Unknown effects must be reconciled, never replayed. Tools marked unavailable remain release blockers.",
         jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
@@ -472,7 +472,7 @@ async function transportMcp(request: Request, factory: () => Server): Promise<Re
     const transport = new WebStandardStreamableHTTPServerTransport({
       enableJsonResponse: true,
       maxRequestBodySize: MAX_BODY,
-      supportedProtocolVersions: ["2025-11-25", "2025-06-18"],
+      supportedProtocolVersions: ["2025-11-25", "2025-06-18", "2025-03-26"],
     });
     await server.connect(transport);
     return transport.handleRequest(request);
@@ -487,11 +487,13 @@ async function transportMcp(request: Request, factory: () => Server): Promise<Re
 function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: string): Promise<Response> {
   const make = () => {
     const server = new Server({name:'perch-mcp',version:VERSION},{
-      capabilities:{tools:{}}, supportedProtocolVersions:['2026-07-28','2025-11-25','2025-06-18'],
+      capabilities:{tools:{}}, supportedProtocolVersions:['2026-07-28','2025-11-25','2025-06-18','2025-03-26'],
       instructions:'Discover assigned Workspaces with workspace_status. Use the explicitly intended canonical Target. Retain operationKey across transport retry. Reconcile uncertain effects before requesting new work.',
       jsonSchemaValidator:new CfWorkerJsonSchemaValidator(),
     });
-    server.setRequestHandler('tools/list',()=>({tools:developmentToolDefinitions as unknown as Tool[]}));
+    server.setRequestHandler('tools/list',()=>({tools:developmentToolDefinitions.map(tool=>({
+      ...tool,_meta:{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]},
+    })) as unknown as Tool[]}));
     server.setRequestHandler('tools/call',async (incoming)=>{
       let data: Record<string,unknown>, images: McpImageBlock[] = [], isError = false;
       let target: string | undefined;
@@ -986,7 +988,7 @@ async function route(
     if (!config.resources.includes(resource))
       throw new ApiError("NOT_FOUND", "Agent endpoint is unavailable.", 404);
     const host = new OAuthResourceServer<Env, AuthProps>({
-      resourceMetadata: { resource, authorization_servers: [config.issuer] },
+      resourceMetadata: { resource, authorization_servers: [config.issuer], scopes_supported:["mcp"] },
       requiredScopes: ["mcp"],
       validateToken: () => async (resource, token) => {
         const result = await authorizationServer.validateToken<AuthProps>(
@@ -1007,9 +1009,45 @@ async function route(
     await rpc(registry(env), "/internal/registration-budget", {});
   return authorizationServer.fetch(request, env, ctx as never);
 }
-type AuditRoute = "authorize" | "authorize_complete" | "token" | "register";
+type AuditRoute = "authorize" | "authorize_complete" | "token" | "register" | "mcp_initialize" | "mcp_initialized" | "mcp_discover" | "mcp_tools_list" | "mcp_get" | "mcp_unknown";
 const ingressAdmission=new IngressAdmission();
 const oauthAuditAdmission=new OAuthAuditAdmission();
+// Diagnose only MCP lifecycle traffic, not tool payloads/results. For
+// classic clients without Mcp-Method, read a bounded request prefix from a
+// clone. Never await cancellation of the tee; the main request must proceed.
+async function auditMcpRoute(request:Request):Promise<AuditRoute|null>{
+  if(!/^\/mcp\/[A-Za-z0-9_-]{1,128}$/.test(new URL(request.url).pathname))return null;
+  if(request.method==="GET")return "mcp_get";
+  if(request.method!=="POST")return null;
+  const classify=(method:unknown):AuditRoute|null=>{
+    switch(method){
+      case "initialize":return "mcp_initialize";
+      case "notifications/initialized":return "mcp_initialized";
+      case "server/discover":return "mcp_discover";
+      case "tools/list":return "mcp_tools_list";
+      case "tools/call":return null;
+      default:return "mcp_unknown";
+    }
+  };
+  const header=request.headers.get("Mcp-Method");
+  if(header)return classify(header);
+  if(!request.body)return "mcp_unknown";
+  const reader=request.clone().body!.getReader();
+  let total=0;const chunks:Uint8Array[]=[];
+  try{
+    while(true){
+      const next=await reader.read();if(next.done)break;
+      total+=next.value.byteLength;
+      if(total>16384){void reader.cancel().catch(()=>{});return null;}
+      chunks.push(next.value);
+    }
+    const bytes=new Uint8Array(total);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+    const body=JSON.parse(new TextDecoder().decode(bytes)) as {method?:unknown};
+    return classify(body?.method);
+  }catch{return "mcp_unknown";}
+  finally{reader.releaseLock();}
+}
 function auditRoute(path: string): AuditRoute | null {
   if (path === "/authorize") return "authorize";
   if (path === "/authorize/complete") return "authorize_complete";
@@ -1033,8 +1071,9 @@ function auditOAuth(
   status: number,
   code: string,
   traceId: string,
+  mcpRoute?:AuditRoute|null,
 ): void {
-  const routeName = auditRoute(new URL(request.url).pathname);
+  const routeName = mcpRoute??auditRoute(new URL(request.url).pathname);
   if (!routeName || !["GET", "POST"].includes(request.method)) return;
   if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,code))return;
   // Audit is best effort; a logging outage must never prevent authorization.
@@ -1058,8 +1097,10 @@ export default {
   ): Promise<Response> {
     const issuer: string | null = env.ISSUER_URL ?? null;
     let auditEligible=false;
+    let mcpAudit:AuditRoute|null=null;
     try {
       if(request.method!=='OPTIONS') {validateIngress(request,env);auditEligible=true;}
+      mcpAudit=await auditMcpRoute(request);
       if (!allowedOrigin(request, env, issuer))
         throw new ApiError("SCOPE_DENIED", "Origin is not allowed.", 403);
       if (request.method === "OPTIONS")
@@ -1077,12 +1118,13 @@ export default {
       }
       if(auditEligible)auditOAuth(
         request, env, ctx, response.status,
+        (mcpAudit?(response.status===401?"MCP_AUTH_CHALLENGE":response.status>=400?"MCP_HTTP_REJECTED":response.status===202?"MCP_NOTIFICATION_ACCEPTED":"MCP_HTTP_ACCEPTED"):undefined) ??
         response.headers.get("X-Perch-OAuth-Outcome") ??
           (new URL(request.url).pathname === "/token" && response.ok
             ? "TOKEN_EXCHANGE_SUCCEEDED"
             : response.status === 302 ? "REDIRECT_ISSUED" :
               response.status >= 400 ? "HTTP_ERROR" : "PENDING_OR_INFO"),
-        crypto.randomUUID(),
+        crypto.randomUUID(),mcpAudit,
       );
       return cors(response, request, env, issuer);
     } catch (error) {
@@ -1094,7 +1136,7 @@ export default {
       if(auditEligible)auditOAuth(
         request, env, ctx, response.status,
         error instanceof ApiError ? error.code : "INTERNAL_ERROR",
-        traceId,
+        traceId,mcpAudit,
       );
       return cors(response, request, env, issuer);
     }

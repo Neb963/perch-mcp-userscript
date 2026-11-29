@@ -283,6 +283,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
 export class BackgroundStateClient implements KeyValueStore {
   private lastLease?:ClaimedLease;
   private alias?:VerifiedAliasRoot;
+  private readonly failures:Array<{at:number;operation:string;category:string;code:string}>=[];
+  diagnostics(){return {failures:this.failures.map(row=>({...row}))};}
   constructor(private readonly runtime: ExtensionRuntime) {}
   async bindLease(lease:ClaimedLease):Promise<void>{
     this.lastLease=undefined;
@@ -317,7 +319,22 @@ export class BackgroundStateClient implements KeyValueStore {
     if(!raw||raw.ok!==true||raw.requestId!==requestId)
       throw new BrowserError("SCOPE_UNAVAILABLE","Background lease release unconfirmed.");
   }
-  private async ask(op: StorageOperation,key?:string,value?:unknown): Promise<StateResponse> {
+  private async ask(op:StorageOperation,key?:string,value?:unknown):Promise<StateResponse>{
+    try{return await this.askRaw(op,key,value);}
+    catch(error){
+      const raw=error instanceof BrowserError?error.code:"STORAGE_EFFECT_UNKNOWN";
+      const code=/^[A-Z][A-Z0-9_]{1,47}$/.test(raw)?raw:"STORAGE_EFFECT_UNKNOWN";
+      const category=key===undefined?"LIST":key.startsWith("perch:operator-stop:")?"STOP_MARKER":
+        key.startsWith("perch:manager-transition:")?"TRANSITION_RECEIPT":
+        key.startsWith("perch:binding-v2:")?"BINDING_DATA":
+        key==="perch:pairing"?"PAIRING":key==="perch:installation-id"?"INSTALLATION_ID":"OTHER";
+      this.failures.push({at:Date.now(),operation:op,category,code});
+      if(this.failures.length>32)this.failures.shift();
+      throw new BrowserError(code,"Firefox storage "+op+" failed ("+category+"): "+
+        (code==="PAIRING_APPROVAL_REQUIRED"?"Approve the current gateway in Firefox Setup.":"Operation denied or unconfirmed; inspect the diagnostic report."));
+    }
+  }
+  private async askRaw(op: StorageOperation,key?:string,value?:unknown): Promise<StateResponse> {
     const requestId=crypto.randomUUID();
     const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
     const request={type:REQUEST_TYPE,requestId,op,

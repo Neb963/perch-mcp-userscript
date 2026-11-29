@@ -330,7 +330,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     }
     await receipts?.retire(request.key);
   }
-  async function bindEditor(w:Row,replace:boolean):Promise<void|boolean>{
+  async function bindEditor(w:Row,replace:boolean,resume=false):Promise<void|boolean>{
     await ensureLocalApproval();
     if(!client.bindingProof)throw new Error("Editor identity proof is unavailable.");
     const probe=client.probe?asRow(await client.probe()):undefined;
@@ -362,9 +362,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     // does not claim the binding failed or replay the mutation.
     if(client.attach){
       const updated=asRow(await client.request("GET",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))));
-      if(!updated.connectorId||updated.paused===true||current?.state.paused===true)return;
-      try{await client.attach(updated);}catch(e){
-        throw new Error("Workspace linked, but editor connection failed: "+errorOf(e));
+      if(!updated.connectorId||current?.state.paused===true)return;
+      if(updated.paused===true&&!resume)return;
+      try{await connect(updated,resume);}catch(e){
+        throw Object.assign(new Error("Workspace linked, but editor connection failed: "+errorOf(e)),{code:codeOf(e)});
       }
     }
   }
@@ -405,17 +406,30 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     recoveredHere=true;
     selected="Settings";
   }
-  async function connect(w:Row):Promise<void>{
+  async function connect(w:Row,resume=false):Promise<void>{
     await ensureLocalApproval();
     if(!client.attach)throw new Error("Editor connection is unavailable.");
-    const live=asRow(await client.request("GET",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))));
+    const path=ADMIN+"/workspaces/"+encodeURIComponent(str(w.id));
+    let live=asRow(await client.request("GET",path));
     if(live.id!==w.id)throw new Error("Workspace changed.");
     if(!exactEditor(live,await client.currentIdentity()))
       throw new Error("This Workspace belongs to a different editor. Use Link current editor.");
     if(current?.state.paused===true)
       throw new Error("All Workspaces are paused. Resume them from Settings first.");
-    if(live.paused===true)throw new Error("Resume this Workspace before connecting.");
     if(!live.connectorId)throw new Error("Assign a Connector to this Workspace before connecting.");
+    if(live.paused===true){
+      if(!resume)throw new Error("Use Resume and connect to resume this Workspace.");
+      const before=live;
+      let failure:unknown;
+      try{await client.request("PATCH",path,{expectedRevision:before.revision,paused:false});}
+      catch(error){failure=error;}
+      live=asRow(await client.request("GET",path));
+      if(live.id!==before.id||live.paused!==false||
+         live.connectorId!==before.connectorId||live.bindingGeneration!==before.bindingGeneration||
+         live.assignmentGeneration!==before.assignmentGeneration||
+         !exactEditor(live,await client.currentIdentity()))
+        throw failure??new Error("Workspace resumption or exact Binding could not be verified.");
+    }
     await client.attach(live);
   }
   function renderEmpty(message:string):void{
@@ -534,11 +548,12 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       text(link,"Gateway paused after recovery. Resume gateway before linking this editor.","hint");
       actions(link,actionButton("Resume gateway",resumeGateway,"primary"));
     }else if(active.paused===true){
-      text(link,"This Workspace is paused. Resume it before connecting.","hint");
-      actions(link,actionButton("Resume Workspace",async()=>{
-        await client.request("PATCH",ADMIN+"/workspaces/"+encodeURIComponent(str(active.id)),
-          {expectedRevision:active.revision,paused:false});
-      },"primary"));
+      text(link,"This Workspace is paused. Resume only this Workspace and connect the intended editor.","hint");
+      if(s.identity&&exactEditor(active,s.identity))
+        actions(link,actionButton("Resume and connect",async()=>connect(active,true),"primary"));
+      else if(s.identity)
+        actions(link,actionButton("Resume and link editor",async()=>bindEditor(active,!!active.binding,true),"primary"));
+      else text(link,"Open the intended generator in Edit mode first.","hint");
     }else if(!s.identity){
       text(link,"Open a generator in Edit mode, then refresh.","hint");
     }else if(!exactEditor(active,s.identity)){
@@ -587,12 +602,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         "pill"+(connected?" success":""));box.append(pill);
       if(w.transition)text(box,"A previous change is waiting for recovery. No new binding actions can start.","small muted");
       const mainActions=node("div",undefined,"actions");box.append(mainActions);
-      if(s.identity && operatorGate(s.state,true)==="READY"){
-        mainActions.append(actionButton(hasBinding?"Link a different editor":"Link this editor",
-          async()=>bindEditor(w,hasBinding),"primary"));
+      const matches=exactEditor(w,s.identity);
+      if(s.identity && operatorGate(s.state,true)==="READY"&&!matches){
+        const resume=w.paused===true&&!!w.connectorId&&s.state.paused!==true;
+        mainActions.append(actionButton(resume?"Resume and link editor":hasBinding?"Link a different editor":"Link this editor",
+          async()=>bindEditor(w,hasBinding,resume),"primary"));
       }else if(s.identity && operatorGate(s.state,true)==="CONFIGURE_V2")
         text(box,"Editor linking waits for Worker v2 execution.","small muted");
-      if(hasBinding)mainActions.append(actionButton("Connect",async()=>connect(w)));
+      if(matches&&w.connectorId&&!connected&&s.state.paused!==true)
+        mainActions.append(actionButton(w.paused?"Resume and connect":"Connect",async()=>connect(w,w.paused===true),"primary"));
       const options=connectors.filter(c=>!c.suspended);
       if(!w.connectorId&&options.length){
         const chosen=select("Connect to",options.map(a=>({value:str(a.id),label:str(a.label)})));
@@ -634,7 +652,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     actions(box,button("View connection settings",()=>navigate("Settings"),"primary"));
   }
   function renderConnectors(s:Snapshot):void{
-    headline("Connectors","Give each MCP client its own Connector URL. Authorize requests here.");
+    headline("Connectors","Give each MCP client its own Connector URL. OAuth approval is not proof that the MCP client discovered tools; the editor connection and client handshake are separate.");
     if(operatorGate(s.state,true)==="DEPLOY_V2"){renderGate();return;}
     if(operatorGate(s.state,true)==="CONFIGURE_V2")text(main,
       "Create Connectors now. OAuth execution is disabled on the Worker.","small muted");

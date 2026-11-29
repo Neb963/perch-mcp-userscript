@@ -91,3 +91,7 @@ successful OAuth token exchange alone is not evidence of a connected editor:
 Home exposes the MCP URL after the intended Binding has a verified editor
 lease. If linking fails, export the current report, which includes the
 independent local pairing approval result and attach failure stage.
+
+### ChatGPT approval succeeds but connection cannot be confirmed
+
+Do not rotate credentials again if pairing approval and management calls succeed. OAuth approval/token exchange are distinct from MCP initialize/tools/list and the editor lease. Use **Resume and connect** or **Resume and link editor** for a paused intended Workspace. The extended diagnostic export includes the exact build, manual attachment phase, redacted storage failure category, and bounded MCP lifecycle HTTP outcomes. HTTP acceptance alone does not prove client discovery. Configure ChatGPT with **OAuth**, not mixed authentication, and the current exact Connector URL; tool calls remain authenticated.

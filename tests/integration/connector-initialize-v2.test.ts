@@ -17,14 +17,14 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
     const agentId=String(connector.id);
     const fixture={agentId,workspaceId:"",binding:{},lease:{},props:{},permissions:[]};
     const oauth=await authorizeSyntheticOfflineAccess(h,fixture);
-    const send=async(body:Record<string,unknown>,accessToken=oauth.accessToken)=>{
+    const send=async(body:Record<string,unknown>,accessToken=oauth.accessToken,protocolVersion:string|null="2025-11-25")=>{
       const response=await h.mf.dispatchFetch("https://capacity.test/mcp/"+agentId,{
         method:"POST",
         headers:{
           Authorization:"Bearer "+accessToken,
           "Content-Type":"application/json",
           Accept:"application/json, text/event-stream",
-          "MCP-Protocol-Version":"2025-11-25",
+          ...(protocolVersion?{"MCP-Protocol-Version":protocolVersion}:{}),
         },
         body:JSON.stringify(body),
       });
@@ -41,6 +41,20 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
     const tools=JSON.parse(list.raw) as {result?:{tools?:Array<{name:string}>}};
     assert.equal(tools.result?.tools?.length,19);
     assert.ok(tools.result?.tools?.some(tool=>tool.name==="workspace_status"));
+    for(const tool of tools.result!.tools!){
+      assert.deepEqual((tool as unknown as {_meta:unknown})._meta,{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]});
+    }
+    const older=await send({jsonrpc:"2.0",id:4,method:"initialize",
+      params:{protocolVersion:"2025-03-26",capabilities:{},clientInfo:{name:"Older HTTP client",version:"1"}}},oauth.accessToken,null);
+    assert.equal(older.status,200,older.raw);
+    assert.equal(JSON.parse(older.raw).result?.protocolVersion,"2025-03-26",older.raw);
+    const notification=await send({jsonrpc:"2.0",method:"notifications/initialized"},oauth.accessToken,null);
+    assert.equal(notification.status,202,notification.raw);
+    const olderList=await send({jsonrpc:"2.0",id:5,method:"tools/list"},oauth.accessToken,null);
+    assert.equal(olderList.status,200,olderList.raw);
+    assert.equal(JSON.parse(olderList.raw).result?.tools?.length,19,olderList.raw);
+    const challenge=await send({jsonrpc:"2.0",id:6,method:"tools/list"},"",null);
+    assert.equal(challenge.status,401,challenge.raw);
     // No matching editor Binding is a separate operational state; it must
     // not make the OAuth/MCP handshake itself fail or leak a foreign Target.
     const discovery=await send({jsonrpc:"2.0",id:3,method:"tools/call",

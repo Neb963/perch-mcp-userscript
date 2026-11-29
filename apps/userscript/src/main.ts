@@ -3,7 +3,7 @@ import { APP_VERSION } from "../../../packages/contracts/src/index.js";
 import { NativeAdapter } from "./adapter.js";
 import { LiveLifecycleReadback, NativeLifecycle } from "./lifecycle.js";
 import { resolveNativePageRealm } from "./page-context.js";
-import { reconnectCandidate } from "./autoconnect.js";
+import { reconnectCandidate, clearManualStopMarker } from "./autoconnect.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { GMStore } from "./storage.js";
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
@@ -54,6 +54,7 @@ export interface BrowserPlatform {
   readonly capture?: PreviewCapturePort;
   /** Extension-owned packaged worker, never a Blob/eval URL. */
   readonly createComputeWorker?: (source:string) => Worker;
+  readonly storageDiagnostics?:()=>unknown;
   readonly localPairingStatus?:()=>Promise<boolean>;
   readonly openPairingSetup?:()=>Promise<void>;
   readonly storageLease?: {
@@ -148,6 +149,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let reconnectAttempt = 0;
   let reconnectWorkspace: string | undefined;
+  let manualAttachPhase='IDLE',manualAttachCode:string|null=null;
   let bootstrapPhase = 'INIT';
   let bootstrapCode: string | null = null;
   let bootstrapConnectivityRetryable: boolean | null = null;
@@ -337,7 +339,8 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       ...transport.diagnostics(),
       browser: {...controller.diagnostics(),
         bootstrapPhase,bootstrapCode,bootstrapWorkspace,bootstrapConnectivityRetryable,
-        reconnectPending:!!reconnectTimer, reconnectAttempt},
+        reconnectPending:!!reconnectTimer, reconnectAttempt,manualAttachPhase,manualAttachCode},
+      storage:platform?.storageDiagnostics?.(),
       preview: runtime.diagnostics(),
     }),
     promptSecret: async (purpose) => {
@@ -397,20 +400,37 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       reconnectWorkspace=undefined;clearReconnect();reconnectAttempt=0;
       if(bootstrapTimer)clearTimeout(bootstrapTimer);
       bootstrapTimer=undefined;
-      await requireLocalPairingApproval();
-      if(platform&&workspace.contractVersion===2&&!workspace.connectorId)
-        throw new Error('Assign a Connector to this Workspace before connecting.');
-      if(closing||manualConnectionEpoch!==epoch)
-        throw Object.assign(new Error('Connection superseded.'),{code:'CONNECTION_CANCELLED'});
-      if(typeof workspace.id==="string") {
-        const key=await stopKey(workspace.id);
-        if(closing||manualConnectionEpoch!==epoch)
-          throw Object.assign(new Error('Connection superseded.'),{code:'CONNECTION_CANCELLED'});
-        await store.delete(key);
+      manualAttachPhase="LOCAL_APPROVAL";manualAttachCode=null;
+      const stillCurrent=()=>!closing&&manualConnectionEpoch===epoch;
+      try{
+        await requireLocalPairingApproval();
+        if(platform&&workspace.contractVersion===2&&!workspace.connectorId)
+          throw new BrowserError("CONNECTOR_REQUIRED","Assign a Connector before connecting.");
+        if(workspace.paused===true)
+          throw new BrowserError("PAUSED","Resume this exact Workspace before connecting.");
+        if(!stillCurrent())
+          throw new BrowserError("CONNECTION_CANCELLED","Connection superseded.");
+        manualAttachPhase="STOP_MARKER";
+        if(typeof workspace.id==="string")
+          await clearManualStopMarker(store,await stopKey(workspace.id),stillCurrent);
+        manualAttachPhase="GATEWAY_AND_LEASE";
+        await connect(workspace, false, epoch);
+        if(!stillCurrent())throw new BrowserError("CONNECTION_CANCELLED","Connection superseded.");
+        if(controller.diagnostics().connection!=='connected')
+          throw new BrowserError("CONNECTION_FAILED","The editor did not receive a verified lease.");
+        manualAttachPhase="CONNECTED";
+      }catch(error){
+        if(stillCurrent()){
+          const code=error&&typeof error==="object"&&"code" in error&&typeof error.code==="string"
+            ?error.code:"CONNECTION_FAILED";
+          manualAttachCode=/^[A-Z][A-Z0-9_]{1,47}$/.test(code)?code:"CONNECTION_FAILED";
+          transport.recordBootstrapFailure("MANUAL_"+manualAttachPhase,manualAttachCode);
+          if(!controller.diagnostics().leasePresent)
+            manager?.setStatus({connection:"blocked",workspace:typeof workspace.id==="string"?workspace.id:undefined,
+              reason:"Manual connection failed at "+manualAttachPhase+" ("+manualAttachCode+")."});
+        }
+        throw error;
       }
-      await connect(workspace, false, epoch);
-      if(controller.diagnostics().connection!=='connected')
-        throw new Error('The editor did not receive a verified lease. Check the connection status.');
       if (typeof workspace.id === "string") {
         try {
           const identity=await adapter.identity();
