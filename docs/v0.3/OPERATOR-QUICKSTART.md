@@ -9,6 +9,42 @@ This is the normal operator workflow. The old Violentmonkey/userscript interface
 3. Disable the old Perch MCP userscript. The extension and old userscript must not run as simultaneous editors.
 4. Open a Perchance generator in **Edit** mode, open Perch MCP. Existing pairing credentials should remain in extension-owned storage if the same installation/profile persisted. **Do not rotate BOOTSTRAP_SECRET or RECOVERY_SECRET** just for this update. If pairing is genuinely missing, diagnose it before resetting anything.
 
+## If the gateway is already paired but Firefox lost its credentials
+
+This condition is distinct from a second active browser: `BOOTSTRAP_CONSUMED`
+means the Registry already accepted initial pairing, while the new XPI has no
+saved credentials. Uninstalling the extension does not remove Registry pairing.
+
+1. In Cloudflare Worker settings, add or rotate the encrypted `RECOVERY_SECRET`
+   secret to **a fresh value of 43–256 characters** with at least 32 bytes of
+   cryptographic randomness before encoding. Deploy that secret. Never paste
+   the value into the Perchance page, GitHub, support chats, or diagnostics.
+   This recovery secret can be consumed only once; change it again if it was
+   already used for successful recovery.
+2. Open a Perchance editor in Edit mode, then Perch MCP → Settings. Set the
+   exact HTTPS gateway origin. Select **Recover existing gateway**, not Pair
+   new gateway. Enter the rotated `RECOVERY_SECRET` in Firefox's native
+   credential prompt. Cancel leaves existing pairing unchanged.
+3. Recovery replaces the server-side management/execution credentials with
+   credentials for this extension installation. It revokes previous Grants and
+   leases, increments the credential epoch, and pauses all Workspaces.
+4. Perch MCP displays **Approve this gateway in Firefox** until the independently
+   verified local pairing is approved. Select **Open Firefox pairing setup**.
+   The trusted extension Setup page automatically inspects the pairing. Review
+   its exact gateway origin and choose **Approve pairing** once. Return to the
+   editor. This is required after each pairing rotation; it does not require a
+   new secret, recovery, or manually navigating Firefox Preferences.
+5. In Perch MCP Settings, select **Resume gateway**. Resume the intended
+   Workspaces individually, re-link the intended editor, and reauthorize MCP
+   clients. Existing OAuth Grants cannot be reused.
+   
+If the recover request responds `AUTH_REQUIRED`, the supplied
+`RECOVERY_SECRET` did not match the deployed Worker secret (or is missing).
+If `RECOVERY_CONSUMED`, rotate to a new secret and deploy it before retrying.
+A lost HTTP response is ambiguous: check pairing state before another recovery
+attempt. Do not rotate bootstrap credentials or replay native writes to fix
+this error.
+
 ## 2. Old configuration is removed automatically
 
 Once the browser is paired and the deployed Gateway advertises
@@ -46,3 +82,16 @@ Use **Settings → Export debug report** or the Firefox extension's own **Copy d
 If the screen says **Gateway needs the current v2 configuration**, the gateway is still deployed with old flags. Do not attempt new pairing or Workspace creation to fix that deployment issue.
 
 The historical requirements ledger and older userscript documentation are retained only for research and future repository cleanup, not as steps in this installation.
+
+### Already paired, but Workspace linking is blocked
+
+Do not recover again when authenticated Registry requests succeed. Use the
+explicit Firefox pairing approval action if the broker requires it. A
+successful OAuth token exchange alone is not evidence of a connected editor:
+Home exposes the MCP URL after the intended Binding has a verified editor
+lease. If linking fails, export the current report, which includes the
+independent local pairing approval result and attach failure stage.
+
+### ChatGPT approval succeeds but connection cannot be confirmed
+
+Do not rotate credentials again if pairing approval and management calls succeed. OAuth approval/token exchange are distinct from MCP initialize/tools/list and the editor lease. Use **Resume and connect** or **Resume and link editor** for a paused intended Workspace. The extended diagnostic export includes the exact build, manual attachment phase, redacted storage failure category, and bounded MCP lifecycle HTTP outcomes. HTTP acceptance alone does not prove client discovery. Configure ChatGPT with **OAuth**, not mixed authentication, and the current exact Connector URL; tool calls remain authenticated.

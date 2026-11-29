@@ -129,7 +129,7 @@ await writeFile(
         execFileSync("git", ["status", "--porcelain"], {
           encoding: "utf8",
         }).trim().length > 0,
-      protocolVersions: ["2026-07-28", "2025-11-25", "2025-06-18"],
+      protocolVersions: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
       dependencies: packageInfo.dependencies,
     },
     null,

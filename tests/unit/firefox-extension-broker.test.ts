@@ -195,9 +195,9 @@ test("pre-Binding operator receipts use the approved pairing namespace, never ar
   activeSender={...sender};approved=false;
   assert.ok(!(await client.list()).includes(key));
   await assert.rejects(()=>client.get(key),
-    (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="SCOPE_DENIED");
+    (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="PAIRING_APPROVAL_REQUIRED");
   await assert.rejects(()=>client.delete(key),
-    (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="SCOPE_DENIED");
+    (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="PAIRING_APPROVAL_REQUIRED");
   assert.ok(await store.get(key),"revoking authority must not erase held receipts");
   // A new background event page retains only the independently revalidated
   // approved pairing, never a cached content-script lease.
@@ -205,4 +205,37 @@ test("pre-Binding operator receipts use the approved pairing namespace, never ar
   assert.equal((await new BackgroundStateClient(runtime).get<{workspaceId:string}>(key))?.workspaceId,"w1");
   await client.delete(key);
   assert.equal(await client.get(key),undefined);
+});
+
+test("pre-lease stop metadata is pairing-owned, non-enumerable, and survives restart/legacy migration",async()=>{
+  const store=new MemoryStore();await store.set("perch:installation-id",currentScope.installationId);
+  const hash="c".repeat(64),prefix="perch:manager-transition:"+hash+":";
+  const key="perch:operator-stop:"+hash+":workspace";
+  let approved=true;
+  let handler:((m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
+    sendMessage:async m=>handler?.(m,sender)};
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>null,async()=>approved?prefix:null);
+  const client=new BackgroundStateClient(runtime);
+  await store.set("perch:autoconnect-stop:workspace",true);
+  assert.equal(await client.get(key),true);
+  await client.delete(key);assert.equal(await client.get(key),undefined);
+  await client.set(key,true);
+  assert.equal(await new BackgroundStateClient(runtime).get(key),true);
+  assert.ok(!(await client.list()).includes(key));
+  await assert.rejects(()=>client.set(key,{source:"not allowed"}),/denied/i);
+  await assert.rejects(()=>client.get("perch:operator-stop:"+"d".repeat(64)+":workspace"),/denied/i);
+  approved=false;await assert.rejects(()=>client.get(key),/Approve the current gateway/);
+  assert.equal(await store.get(key),true);
+});
+test("pairing recovery writes and credential reads do not depend on an obsolete editor lease",async()=>{
+  const store=new MemoryStore();let handler:((m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
+    sendMessage:async m=>handler?.(m,sender)};
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>{throw Error("revoked old lease");},
+    async()=>{throw Error("obsolete pairing");});
+  const client=new BackgroundStateClient(runtime);
+  await client.set("perch:pairing",{schemaVersion:1,fixture:true});
+  assert.deepEqual(await client.get("perch:pairing"),{schemaVersion:1,fixture:true});
+  await assert.rejects(()=>client.get("perch:binding-v2:"+currentScope.installationId+":workspace:1:1:"+"a".repeat(64)+":epoch:1:root:local"));
 });

@@ -1,3 +1,4 @@
+declare const __PERCH_RELEASE_COMMIT__:string;
 import { v2Permissions, v2DefaultPermissions } from '../../../packages/contracts/src/target.js';
 import { managerStyles } from "./manager.css";
 import { mountOperatorConsole } from "./operator-console.js";
@@ -107,6 +108,9 @@ export interface ManagerClient {
   pair(origin: string, secret: string): Promise<void>;
   recover?(origin: string, secret: string): Promise<void>;
   configuration(): ManagerConfiguration;
+  /** The privileged XPI broker verifies the current approved pairing. */
+  localPairingStatus?():Promise<boolean>;
+  openPairingSetup?():Promise<void>;
   currentIdentity(): Promise<ManagerIdentity>;
   attach?(workspace: Record<string, unknown>): Promise<void>;
   pauseLocal?(): Promise<void> | void;
@@ -325,7 +329,7 @@ export async function buildDiagnosticReport(
   const safeHealth = record("value" in health ? health.value : undefined),
     safeState = record("value" in stateResult ? stateResult.value : undefined);
   const rawEvents = record("value" in remote ? remote.value : undefined).events;
-  const approvedRoutes = new Set(["authorize", "authorize_complete", "token", "register"]);
+  const approvedRoutes = new Set(["authorize", "authorize_complete", "token", "register","mcp_initialize","mcp_initialized","mcp_discover","mcp_tools_list","mcp_get","mcp_unknown"]);
   const approvedOrigins = new Set(["missing", "null", "same", "perchance", "chatgpt", "other"]);
   const events = Array.isArray(rawEvents) ? rawEvents.slice(-100).filter(isRecord)
     .map((event) => ({
@@ -350,6 +354,8 @@ export async function buildDiagnosticReport(
     event.route === "authorize_complete" && event.at >= lastRedirect.at &&
     event.code === "CALLBACK_RECOVERY_AVAILABLE");
   const local = record(client.diagnostics?.());
+  const localApproval=client.localPairingStatus&&config.paired
+    ?await get(()=>client.localPairingStatus!()):undefined;
   const localEvents = Array.isArray(local.events) ? local.events.slice(-100).filter(isRecord)
     .map((event) => ({
       at: num(event.at),
@@ -369,8 +375,12 @@ export async function buildDiagnosticReport(
     generatedAt: new Date().toISOString(),
     purpose: "OAuth, connection and management diagnostics. No source, tokens or credentials.",
     userscriptVersion: version,
+    sourceCommit:typeof __PERCH_RELEASE_COMMIT__==="string"&&/^[a-f0-9]{40}$/.test(__PERCH_RELEASE_COMMIT__)?__PERCH_RELEASE_COMMIT__:null,
     gatewayOrigin: config.origin,
     paired: config.paired,
+    localPairingApproval:localApproval?{ok:localApproval.ok,
+      approved:"value" in localApproval&&localApproval.value===true,
+      ...(!localApproval.ok?{code:localApproval.code}:{})}:null,
     manager: {
       connection: current?.connection ?? "unknown",
       workspaceSelected: !!current?.workspace,
@@ -441,6 +451,11 @@ export async function buildDiagnosticReport(
             traceId: /^[0-9a-f-]{36}$/.test(str(event.traceId)) ? event.traceId : undefined,
           })) : [],
     },
+    storage: {failures:Array.isArray(record(local.storage).failures)?(record(local.storage).failures as unknown[]).slice(-32).filter(isRecord).map(row=>({
+      at:num(row.at),operation:["get","set","delete","list"].includes(str(row.operation))?row.operation:"other",
+      category:["LIST","STOP_MARKER","TRANSITION_RECEIPT","BINDING_DATA","PAIRING","INSTALLATION_ID","OTHER"].includes(str(row.category))?row.category:"OTHER",
+      code:/^[A-Z][A-Z0-9_]{1,47}$/.test(str(row.code))?row.code:"UNKNOWN",
+    })):[]},
     preview: {
       events: (() => {
         const events = record(local.preview).previewEvents;
@@ -468,6 +483,8 @@ export async function buildDiagnosticReport(
         reasonCode: /^[A-Z][A-Z0-9_]{0,47}$/.test(str(b.reasonCode)) ? b.reasonCode : null,
         attachFailureCode: /^[A-Z][A-Z0-9_]{0,47}$/.test(str(b.attachFailureCode)) ? b.attachFailureCode : null,
         failureStage: /^[A-Z][A-Z0-9_]{0,47}$/.test(str(b.failureStage)) ? b.failureStage : null,
+        manualAttachPhase:/^[A-Z][A-Z0-9_]{0,47}$/.test(str(b.manualAttachPhase))?b.manualAttachPhase:null,
+        manualAttachCode:/^[A-Z][A-Z0-9_]{0,47}$/.test(str(b.manualAttachCode))?b.manualAttachCode:null,
         bootstrapPhase: /^[A-Z][A-Z0-9_]{0,47}$/.test(str(b.bootstrapPhase)) ? b.bootstrapPhase : null,
         bootstrapCode: /^[A-Z][A-Z0-9_]{0,47}$/.test(str(b.bootstrapCode)) ? b.bootstrapCode : null,
         bootstrapWorkspaceSelected: typeof b.bootstrapWorkspace==='string',

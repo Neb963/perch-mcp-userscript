@@ -29,7 +29,7 @@ const pairingText=element<HTMLElement>("pairing-details");
 const pairingError=element<HTMLElement>("pairing-error");
 const pairingRefresh=element<HTMLButtonElement>("pairing-refresh");
 const pairingApprove=element<HTMLButtonElement>("pairing-approve");
-const pairingCheck=element<HTMLInputElement>("ack-pairing");
+
 const recoveryInspect=element<HTMLButtonElement>("recovery-inspect");
 const recoveryDetails=element<HTMLElement>("recovery-details");
 const recoveryError=element<HTMLElement>("recovery-error");
@@ -58,7 +58,7 @@ function render():void{
   deactivate.disabled=pending||!current||!current.enabled;
   pairingRefresh.disabled=pending||pairingPending||current?.enabled!==true;
   pairingApprove.disabled=pending||pairingPending||current?.enabled!==true||
-    pairingView===undefined||pairingView.approved||!pairingCheck.checked;
+    pairingView===undefined||pairingView.approved;
   pairingText.textContent=pairingView?
     "HTTPS origin: "+pairingView.origin+"\nPairing instance: "+
       pairingView.pairingInstanceId+"\nApproved: "+(pairingView.approved?"YES":"NO"):
@@ -105,6 +105,7 @@ async function command(action:"status"|"activate"|"deactivate"):Promise<void>{
     lastFailure={stage:"activation",code};
     errorText.textContent="Activation not confirmed ("+code+"). Refresh status before retrying.";
   }finally{pending=false;render();}
+  if(current?.enabled&&action!=="deactivate")void pairingAction("status");
 }
 async function pairingAction(action:"status"|"approve"):Promise<void>{
   if(pairingPending||pending)return;
@@ -131,18 +132,24 @@ async function pairingAction(action:"status"|"approve"):Promise<void>{
     }else{
       if(raw.origin!==pairingView?.origin)
         throw new BrowserError("NATIVE_CONFLICT","Pairing changed during approval.");
-      pairingView={...pairingView!,approved:true};
+      // Canonical readback, not optimistic local approval.
+      const checkId=crypto.randomUUID();
+      const check=await browser.runtime.sendMessage({type:PAIRING_APPROVAL_CHANNEL,requestId:checkId,action:"status"}) as {ok?:boolean;requestId?:string;view?:PairingView};
+      if(check?.ok!==true||check.requestId!==checkId||check.view?.approved!==true||
+         check.view.origin!==pairingView?.origin||check.view.pairingInstanceId!==pairingView?.pairingInstanceId)
+        throw new BrowserError("PAIRING_APPROVAL_REQUIRED","Approval readback did not match the current pairing.");
+      pairingView=check.view;
     }
-    pairingCheck.checked=false;
   }catch(error){
-    pairingView=undefined;pairingCheck.checked=false;
+    pairingView=undefined;
     const code=error instanceof BrowserError?error.code:"PAIRING_UNAVAILABLE";
     lastFailure={stage:"pairing",code};
-    pairingError.textContent="Pairing not approved ("+code+
-      "). Pair inside the editor, then inspect again.";
+    pairingError.textContent="Pairing not verified ("+code+"). If already paired, inspect again. Do not rotate credentials merely to approve this installation.";
   }finally{pairingPending=false;render();}
 }
-pairingCheck.addEventListener("change",render);
+// One explicit approval button on this trusted extension page is sufficient.
+// Refresh when returning to Setup after a pairing change.
+window.addEventListener("focus",()=>{if(current?.enabled)void pairingAction("status");});
 pairingRefresh.addEventListener("click",()=>{void pairingAction("status");});
 pairingApprove.addEventListener("click",()=>{void pairingAction("approve");});
 async function inspectRecovery():Promise<void>{

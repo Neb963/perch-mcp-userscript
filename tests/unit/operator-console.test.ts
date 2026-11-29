@@ -23,7 +23,7 @@ function setup(overrides:Partial<ManagerClient>={},flags=true){
     currentIdentity:async()=>id,
     bindingProof:async()=>({proof:"a".repeat(64)}),
     probe:async()=>({ready:true,identity:id}),
-    attach:async()=>{attached++;},
+    attach:async workspace=>{attached++;manager.setStatus({connection:"connected",workspace:String(workspace.id)});},
     pair:async()=>{},health:async()=>({ok:true}),copy:async()=>{},
     download:()=>{},
     transitionReceipts:{list:async()=>[],retain:async()=>{},retire:async()=>{}},
@@ -349,5 +349,174 @@ test("v2 Workspaces can be configured while execution is disabled",async()=>{
     f.click("Create Workspace");
     await until(()=>f.ws.length===1);
     assert.equal((f.ws[0] as any).contractVersion,2);
+  }finally{f.close();}
+});
+
+test("lost extension pairing is recovered through an isolated credential prompt and resumed",async()=>{
+  const f=setup();
+  let paired=false,paused=true,recovered=0,resumed=0,shownPurpose="";
+  const oldRequest=f.client.request;
+  f.client.configuration=()=>({origin:"https://gateway.test",paired,browserInstallationId:"install"});
+  f.client.promptSecret=async purpose=>{
+    shownPurpose=purpose;
+    return "test-only-recovery-value-never-logged-000000000000000000000000";
+  };
+  f.client.recover=async(origin,secret)=>{
+    assert.equal(origin,"https://gateway.test");
+    assert.equal(secret,"test-only-recovery-value-never-logged-000000000000000000000000");
+    recovered++;paired=true;
+  };
+  f.client.request=async(method,path,body,opts)=>{
+    if(method==="GET"&&path.endsWith("/state")){
+      const state=await oldRequest(method,path,body,opts);
+      return {...state as Record<string,unknown>,paused,policyRevision:7};
+    }
+    if(method==="POST"&&path.endsWith("/pause")){
+      assert.deepEqual(body,{expectedRevision:7,paused:false});
+      resumed++;paused=false;
+      return {paused:false,policyRevision:8};
+    }
+    return oldRequest(method,path,body,opts);
+  };
+  try{
+    await f.manager.open("Settings");
+    assert.match(f.root.textContent??"",/Already paired this gateway previously/);
+    assert.ok([...f.root.querySelectorAll("button")].some(b=>b.textContent==="Recover existing gateway"));
+    f.click("Recover existing gateway");
+    await until(()=>recovered===1&&!!f.root.textContent?.includes("Execution paused"));
+    assert.equal(shownPurpose,"recovery");
+    assert.doesNotMatch(f.root.textContent??"",/test-only-recovery-value-never-logged/);
+    assert.match(f.root.textContent??"",/Previous Grants and leases were revoked/);
+    f.click("Resume gateway");
+    await until(()=>resumed===1&&!paused);
+    assert.doesNotMatch(f.root.textContent??"",/Execution paused/);
+    assert.equal(f.dom.window.document.querySelector<HTMLTextAreaElement>("#draft")?.value,"Original");
+  }finally{f.close();}
+});
+test("cancelled recovery makes no write, leaves pairing untouched",async()=>{
+  const f=setup();
+  let attempted=0;
+  f.client.configuration=()=>({origin:"https://gateway.test",paired:false});
+  f.client.promptSecret=async purpose=>{assert.equal(purpose,"recovery");return null;};
+  f.client.recover=async()=>{attempted++;};
+  try{
+    await f.manager.open("Settings");
+    f.click("Recover existing gateway");
+    await until(()=>f.root.textContent?.includes("Cancelled.")??false);
+    assert.equal(attempted,0);
+    assert.match(f.root.textContent??"",/Pair new gateway/);
+  }finally{f.close();}
+});
+test("recovery remains reachable when saved credentials are rejected by Registry",async()=>{
+  const f=setup();
+  f.client.recover=async()=>{};
+  f.client.promptSecret=async()=>null;
+  f.client.request=async()=>{throw Object.assign(new Error("Gateway rejected credentials"),{code:"AUTH_REQUIRED"});};
+  try{
+    await f.manager.open("Settings");
+    assert.match(f.root.textContent??"",/Gateway rejected credentials/);
+    assert.ok([...f.root.querySelectorAll("button")].some(b=>b.textContent==="Recover existing gateway"));
+    assert.match(f.root.textContent??"",/Replace pairing credentials/);
+  }finally{f.close();}
+});
+test("missing origin is rejected locally without prompting for a recovery secret",async()=>{
+  const f=setup();
+  let prompted=0,invoked=0;
+  f.client.configuration=()=>({origin:"",paired:false});
+  f.client.promptSecret=async()=>{prompted++;return "secret";};
+  f.client.recover=async()=>{invoked++;};
+  try{
+    await f.manager.open("Settings");
+    f.click("Recover existing gateway");
+    await until(()=>f.root.textContent?.includes("Enter the HTTPS gateway origin before recovery.")??false);
+    assert.equal(prompted,0);
+    assert.equal(invoked,0);
+  }finally{f.close();}
+});
+test("failed recovery does not claim pairing or hide subsequent recovery action",async()=>{
+  const f=setup();
+  f.client.configuration=()=>({origin:"https://gateway.test",paired:false});
+  f.client.promptSecret=async()=> "synthetic-secret-not-persisted-in-document";
+  f.client.recover=async()=>{throw Object.assign(new Error("Recovery rejected by gateway"),{code:"AUTH_REQUIRED"});};
+  try{
+    await f.manager.open("Settings");
+    f.click("Recover existing gateway");
+    await until(()=>f.root.textContent?.includes("Recovery secret rejected")??false);
+    assert.match(f.root.textContent??"",/RECOVERY_SECRET in Cloudflare/);
+    assert.match(f.root.textContent??"",/Recover existing gateway/);
+    assert.doesNotMatch(f.root.textContent??"",/synthetic-secret-not-persisted-in-document/);
+  }finally{f.close();}
+});
+
+test("bootstrap-consumed pairing error points to recovery instead of repeated pairing",async()=>{
+  const f=setup();
+  f.client.configuration=()=>({origin:"https://gateway.test",paired:false});
+  f.client.promptSecret=async purpose=>{assert.equal(purpose,"bootstrap");return "synthetic-bootstrap-not-shown";};
+  f.client.recover=async()=>{};
+  f.client.pair=async()=>{throw Object.assign(new Error("Already paired"),{code:"BOOTSTRAP_CONSUMED"});};
+  try{
+    await f.manager.open("Settings");
+    f.click("Pair new gateway");
+    await until(()=>f.root.textContent?.includes("This gateway is already paired. Use Recover existing gateway instead.")??false);
+    assert.ok([...f.root.querySelectorAll("button")].some(b=>b.textContent==="Recover existing gateway"));
+    assert.doesNotMatch(f.root.textContent??"",/synthetic-bootstrap-not-shown/);
+  }finally{f.close();}
+});
+
+test("consumed recovery secret directs rotation without claiming success",async()=>{
+  const f=setup();
+  f.client.configuration=()=>({origin:"https://gateway.test",paired:false});
+  f.client.promptSecret=async()=>"test-only-secret-never-printed-in-operator-console";
+  f.client.recover=async()=>{throw Object.assign(new Error("Already consumed"),{code:"RECOVERY_CONSUMED"});};
+  try{
+    await f.manager.open("Settings");
+    f.click("Recover existing gateway");
+    await until(()=>f.root.textContent?.includes("This recovery secret has already been used")??false);
+    assert.match(f.root.textContent??"",/Rotate RECOVERY_SECRET/);
+    assert.match(f.root.textContent??"",/Recover existing gateway/);
+    assert.doesNotMatch(f.root.textContent??"",/test-only-secret-never-printed-in-operator-console/);
+  }finally{f.close();}
+});
+
+test("paired gateway requiring local approval cannot expose link/approval actions; one trusted Setup action restores Home",async()=>{
+  let approved=false,opened=0;
+  const f=setup({localPairingStatus:async()=>approved,openPairingSetup:async()=>{opened++;}});
+  try{
+    await f.manager.open("Workspaces");
+    assert.match(f.root.textContent??"",/Approve this gateway in Firefox/);
+    assert.equal(f.root.querySelector('[aria-label="Workspace name"]'),null);
+    assert.match(f.root.textContent??"",/Do not recover again/);
+    f.click("Open Firefox pairing setup");await until(()=>opened===1);
+    approved=true;
+    await f.manager.refresh();
+    assert.match(f.root.textContent??"",/Connect this editor/);
+    assert.ok(f.root.querySelector('[aria-label="Workspace name"]'));
+    assert.equal(f.calls.filter(x=>x.path.endsWith("/recover")).length,0);
+  }finally{f.close();}
+});
+test("unpaired Settings preserves entered gateway across refresh and displays canonical selected tab",async()=>{
+  const f=setup({configuration:()=>({origin:"",paired:false})});
+  try{
+    await f.manager.open("Settings");
+    const input=f.input("HTTPS gateway");input.value="https://gateway.test";
+    input.dispatchEvent(new f.dom.window.Event("input"));
+    f.click("Recovery");await f.manager.refresh();
+    assert.equal(f.input("HTTPS gateway").value,"https://gateway.test");
+    assert.equal(f.root.querySelector('[role="tab"][aria-selected="true"]')?.textContent,"Settings");
+  }finally{f.close();}
+});
+
+test("recovered paused Workspace resumes and connects only the intended Binding",async()=>{
+  const f=setup();
+  try{
+    f.connectors.push({id:"c1",label:"ChatGPT",contractVersion:2,revision:1,suspended:false,endpoint:"https://gateway.test/mcp/c1"});
+    f.ws.push({id:"w1",label:"Recovered",contractVersion:2,revision:1,paused:true,connectorId:"c1",
+      assignmentGeneration:1,bindingGeneration:1,binding:{generatorId:"gen",slug:"generator",draftId:"",browserInstallationId:"install"}});
+    await f.manager.open("Home" as "Workspaces");
+    f.click("Resume and connect");
+    await until(()=>f.attached()===1&&f.root.textContent?.includes("Connected to generator")===true);
+    assert.equal(f.ws[0]!.paused,false);
+    assert.equal(f.calls.filter(c=>c.method==="PATCH"&&c.path.endsWith("/workspaces/w1")).length,1);
+    assert.equal(f.calls.filter(c=>c.path.endsWith("/rebind")).length,0);
   }finally{f.close();}
 });

@@ -224,7 +224,7 @@ export async function probeRegistryHealth(read: () => Promise<Response>): Promis
       if(upstream.status!==200||!body||body.ok!==true||body.version!==VERSION||body.schemaVersion!==1||
           typeof body.paired!=='boolean'||typeof body.configured!=='boolean'||
           !Array.isArray(protocols)||protocols.length===0||protocols.length>8||
-          protocols.some(value=>typeof value!=='string'||!['2026-07-28','2025-11-25','2025-06-18'].includes(value))||
+          protocols.some(value=>typeof value!=='string'||!['2026-07-28','2025-11-25','2025-06-18','2025-03-26'].includes(value))||
           typeof body.providerWritesEnabled!=='boolean'||typeof body.nativeActionsEnabled!=='boolean'||
           (body.automaticRetirementSupported!==undefined&&typeof body.automaticRetirementSupported!=='boolean')||
           (body.storageSchemaVersion!==undefined&&(typeof body.storageSchemaVersion!=='number'||![1,2,3].includes(body.storageSchemaVersion)))) {

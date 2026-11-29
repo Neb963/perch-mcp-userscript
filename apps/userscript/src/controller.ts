@@ -268,8 +268,15 @@ export class BrowserController {
       // A rejected/unknown bind releases the newly obtained lease; no
       // implicit local storage fallback or old-scope adoption.
       if(scoped&&this.storageLease){
-        try{await this.storageLease.bindLease(claim);}
+        stage="STORAGE_SCOPE";this.lastAttachStage=stage;
+        try{await this.storageLease.bindLease({
+          workspaceId:claim.workspaceId,epoch:claim.epoch,
+          tabInstanceId:claim.tabInstanceId,leaseCredential:claim.leaseCredential,
+          bindingRevision:claim.bindingRevision,
+        });}
         catch(error){
+          if(claimGeneration===this.connectionGeneration)
+            await this.storageLease.unbindLease().catch(()=>{});
           try{await this.transport.tab("/api/v1/tab/release",
             this.ids(claim),claim.leaseCredential);}catch{/* Expiry remains authoritative. */}
           throw error;
@@ -312,6 +319,7 @@ export class BrowserController {
           }
           if (this.lease === claim) {
             this.lease = undefined;
+            if(this.storageLease)await this.storageLease.unbindLease().catch(()=>{});
             try { await this.transport.tab('/api/v1/tab/release', this.ids(claim), claim.leaseCredential); }
             catch { /* The failed lease expires and cannot write. */ }
           }
@@ -392,7 +400,7 @@ export class BrowserController {
       this.lastFailureConnectivityRetryable = error instanceof TransportError ? error.connectivityRetryable : undefined;
       this.lastAttachCode = code;
       this.lastAttachStage = stage;
-      const blocked=this.lastFailureConnectivityRetryable===false || ["BINDING_MISMATCH","EFFECT_UNKNOWN","TAB_BUSY","PAUSED","SCOPE_DENIED"].includes(code);
+      const blocked=this.lastFailureConnectivityRetryable===false || ["BINDING_MISMATCH","EFFECT_UNKNOWN","TAB_BUSY","PAUSED","SCOPE_DENIED","PAIRING_APPROVAL_REQUIRED"].includes(code);
       const reason=`Connection failed at ${stage} (${code}). ${error instanceof Error ? error.message : "Inspect the editor and Workspace before retrying."}`;
       // A failed preflight never evicts an unrelated healthy lease.
       this.updateStatus(this.lease ? {...previousStatus,reason} :

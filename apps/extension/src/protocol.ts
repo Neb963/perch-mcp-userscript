@@ -7,3 +7,8 @@ export const PAIRING_APPROVAL_CHANNEL="PERCH_EXTENSION_PAIRING_APPROVAL_V1" as c
 
 /** Fixed toolbar-to-operator-console UI request; grants no storage or native privilege. */
 export const OPEN_MANAGER_MESSAGE="PERCH_EXTENSION_OPEN_OPERATOR_V1" as const;
+
+/** Read-only pairing readiness and fixed navigation to trusted extension Setup.
+ * Does not accept an approval, credentials, a URL, or a Workspace scope.
+ */
+export const PAIRING_SETUP_CHANNEL="PERCH_EXTENSION_PAIRING_SETUP_V1" as const;

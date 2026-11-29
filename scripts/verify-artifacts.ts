@@ -137,6 +137,8 @@ try {
   assert.equal(health.automaticRetirementSupported,true,
     "Packaged Worker must implement no-confirmation automatic legacy cleanup");
   assert.ok(health.protocolVersions.includes("2026-07-28"));
+  assert.deepEqual(health.protocolVersions, release.protocolVersions,
+    "Release protocol manifest must exactly match packaged Worker health");
 } finally {
   await mf.dispose();
   await rm(extracted, { recursive: true, force: true });

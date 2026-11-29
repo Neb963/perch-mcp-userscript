@@ -1,3 +1,25 @@
+## 2026-11-29 — post-approval ChatGPT discovery and paused Workspace follow-through (PR #42)
+
+- Report 7: local pairing approved, assign/rebind HTTP 200, two OAuth exchanges HTTP 200, no claim, controller still INIT/stopped. No MCP discovery audit exists. Do not infer ChatGPT's exact HTTP rejection or claim an editor is connected. Recovery sets all Workspaces paused; rebind preserves this state. Workspaces UI previously let link appear complete without attempting lease, and manual connect deleted a stop key even when absent.
+- Implement explicit Resume and connect / Resume and link for the exact selected Workspace, readback generation and native identity; don't resume unrelated Workspaces or weaken storage ACL. Manual preflight checks marker first, records stage/error and bounded redacted broker failure category. Source commit included in exported diagnostics. No additional recovery.
+- MCP: support 2025-03-26/headerless HTTP alongside existing versions, declare OAuth security schemes per tool and protected resource scope, bounded lifecycle HTTP audit using existing 256/day budget. No unauthenticated tool discovery or execution, no sensitive request data in diagnostics. HTTP acceptance is not JSON-RPC success.
+- Tests: older headerless initialize, initialized notification, tools/list, unauthenticated challenge, exact paused Workspace resumption, stop marker no-op and supersession, bounded audit. Real ChatGPT and Firefox acceptance remain unverified. Worker update requires Operator deploy/merge consent.
+
+## 2026-11-29 — lost-pairing follow-through: real storage authority and lease lifecycle (PR #42)
+
+- Evidence: reports 5/6 show recovery, legacy cleanup, unpause and OAuth token exchange succeeded; rebind proof HTTP 200 followed by no rebind POST, browser lease absent, bootstrap NO_UNIQUE_BINDING. The UI collapsed missing privileged approval into SCOPE_DENIED and silently ignored transition receipt inspection errors.
+- Fix: expose independently verified pairing readiness, fixed trusted Setup navigation, automatic Setup inspection, one explicit owner approval with canonical readback. Do not bypass storage authority or require another recovery. Distinguish receipt approval denial and fail closed on missing receipt inspection.
+- Proactive defects: project full Gateway Lease into exact five-field broker claim; introduce non-enumerable pairing-owned boolean Stop metadata readable pre-lease and after release, conservatively respect previous Stop marker; decouple global pairing recovery from expired Binding sessions. Do not expose source, foreign scope or private metadata. Home URL requires actual connected intended editor, not Binding alone.
+- Verification: exact-head static typecheck, real privileged message handler + strict claim projection + pre-lease receipt/stop tests, operator readiness/approval and retained-origin UI tests; full offline suite and artifact checks. No live recovery, generator mutation or server credential rotation. Keep PR draft pending user acceptance.
+
+## 2026-11-29 — recover unpaired Firefox XPI against already-paired Registry (PR #42)
+
+- **Diagnostic evidence:** new XPI `paired:false`, no stored gateway origin, no lease; `POST /api/v1/admin/pair` returned `BOOTSTRAP_CONSUMED` 409 and subsequent bootstrap attempts returned `AUTH_REQUIRED` 401. Registry retains pairing even when original Firefox extension is uninstalled.
+- **Root cause:** new operator console dropped the existing `ManagerClient.recover(origin,secret)` UI, despite transport and Registry recovery implementation already available. Recovery leaves Registry `paused:true`; new console also had no gateway-wide Resume action.
+- **Fix:** expose `Recover existing gateway` from unpaired Settings and from paired Settings (including stale-credential remote failures). Enter secret via isolated native credential prompt, never HTML input. Support cancel/no mutation and no-origin refusal. After success show revoked Grants/leases and required local pairing approval via extension Setup, then offer exact-revision `Resume gateway` plus individually paused Workspace resume. Do not silently resume after recovery or replay unknown native operations.
+- **Tests:** unpaired→recovery→paused→resume, cancellation, wrong credential, paired-but-remote-denied, missing origin, no secret text in UI, existing Workspace functionality. Preserve XPI ID and old pairing until explicit successful recovery.
+- **Deployment:** No gateway API change or live credential operation. CI must pass exact-head artifact and manifest verification; actual user-provided rotated `RECOVERY_SECRET` remains necessary to restore this installation.
+
 ## 2026-11-29 — NO-CONFIRMATION AUTOMATIC V1 RETIREMENT + OPERATOR REBUILD
 
 - Owner explicitly rejects all legacy confirmation and wants old Workspace/Connector management removed without an extra action. Supersedes the prior explicit manual reset section in the previous PR #39/#41 implementation.
@@ -1026,3 +1048,9 @@ Final CI provenance correction: offline PR checkout explicitly selects pull_requ
 - Negative tests: wrong generator, changing native source, unavailable native readback, v2 isolation, missing operator evidence, zero duplicate native effects. The old user-script-only scratch files remain external and uninspected.
 - Operator still must inspect/acknowledge the particular historical operation before legacy reset, and verify the native editor directly. This does **not** qualify live production until user installs the exact matching XPI and Worker.
 
+
+- [ ] Verify recovered pairing → trusted Firefox approval → durable rebind receipt → real XPI scope admission → OAuth initialize/tools/list → idempotent scratch write → Stop/reconnect with a single real cross-component fixture. Also prevent unassigned Workspace lease attempts and fence superseded manual connects.
+
+- CI 46271484742 rejected the initial diagnostic/compatibility change (43 failures). Isolate observability from request bodies, restore previously verified OAuth resource metadata, and keep diagnostic failures best-effort; exact-head CI required before any delivery.
+
+- Exact head 0dc1c561 passed CI 46272115062: 882 passed, 0 failed, 1 skipped; build, capacity checks, integrity and Worker dry-run passed. Corrected release manifest to include 2025-03-26 and added exact packaged-Worker/manifest protocol parity assertion. No runtime change in this packaging checkpoint. External owner acceptance remains open.

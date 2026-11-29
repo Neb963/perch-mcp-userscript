@@ -31,3 +31,22 @@ export function reconnectCandidate(
   });
   return matches.length === 1 ? matches[0]! : null;
 }
+
+/** A manual Connect is explicit intent to resume this exact Workspace.
+ * Do not mutate IDB merely to clear an absent marker. A failed marker
+ * read/clear is not success, and an older click cannot claim a lease.
+ */
+export async function clearManualStopMarker(store:import("./native-types.js").KeyValueStore,
+  key:string, stillCurrent:()=>boolean):Promise<void>{
+  const current=()=>{if(!stillCurrent())throw Object.assign(new Error("Connection superseded."),{code:"CONNECTION_CANCELLED"});};
+  current();
+  const value=await store.get<unknown>(key);
+  current();
+  if(value===undefined)return;
+  if(value!==true)throw Object.assign(new Error("Workspace stop marker is invalid."),{code:"STORAGE_CORRUPT"});
+  await store.delete(key);
+  current();
+  if(await store.get(key)!==undefined)
+    throw Object.assign(new Error("Workspace stop marker was not cleared."),{code:"STORAGE_EFFECT_UNKNOWN"});
+  current();
+}

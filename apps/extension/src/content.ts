@@ -8,7 +8,7 @@ import { BOOT_CHANNEL } from "./activation-handler.js";
 import { INSTALLATION_KEY } from "./activation.js";
 import { APP_VERSION } from "../../../packages/contracts/src/index.js";
 import { createFirefoxPreviewCapturePort } from "./capture-client.js";
-import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, OPEN_MANAGER_MESSAGE } from "./protocol.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, OPEN_MANAGER_MESSAGE, PAIRING_SETUP_CHANNEL } from "./protocol.js";
 
 interface Runtime extends ExtensionRuntime {
   getURL(path:string):string;
@@ -76,9 +76,23 @@ async function bootstrap():Promise<void>{
   // This extension has no access to old Violentmonkey GM storage. Pairing is
   // always explicit and cannot silently inherit an old installation ID.
   const clone=cloneInto;
+  async function pairingSetup(action:"status"|"open"):Promise<Record<string,unknown>>{
+    const requestId=crypto.randomUUID();
+    const raw=await browser.runtime.sendMessage({type:PAIRING_SETUP_CHANNEL,action,requestId});
+    if(!raw||typeof raw!=="object"||Array.isArray(raw))
+      throw new BrowserError("PAIRING_SETUP_UNAVAILABLE","Firefox pairing readiness was not verified.");
+    const reply=raw as Record<string,unknown>;
+    if(reply.requestId!==requestId||reply.ok!==true)
+      throw new BrowserError(typeof reply.code==="string"?reply.code:"PAIRING_SETUP_UNAVAILABLE",
+        "Firefox pairing readiness was not verified. Open the extension Setup page.");
+    return reply;
+  }
   const platform:BrowserPlatform={
     store,page,
     storageLease:store,
+    storageDiagnostics:()=>store.diagnostics(),
+    localPairingStatus:async()=> (await pairingSetup("status")).approved===true,
+    openPairingSetup:async()=>{await pairingSetup("open");},
     cloneInto:(value,target)=>clone(value,target),
     environment:{injectInto:"content",name:"Firefox WebExtension",
       version:APP_VERSION},

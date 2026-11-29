@@ -7,13 +7,13 @@ import { FirefoxCaptureService, type CaptureRequest, type CaptureServiceResult,
   type CaptureBrowserAPI } from "./capture-service.js";
 import { CAPTURE_PROOF_MESSAGE } from "./capture-client.js";
 import { decodePngInFirefox } from "./capture-png.js";
-import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE } from "./protocol.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL } from "./protocol.js";
 import { FirefoxStorageLeaseAuthority, SCOPE_CHANNEL,
-  PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
+  PAIRING_APPROVAL_CHANNEL, type LeaseFetcher } from "./storage-lease-authority.js";
 import { installExtensionRecoveryReader } from "./recovery-handler.js";
 
 export interface PrivilegedBrowser {
-  runtime: ExtensionRuntime & OperatorRuntime;
+  runtime: ExtensionRuntime & OperatorRuntime & {openOptionsPage?():Promise<void>};
   tabs: {
     get(tabId:number):Promise<{id?:number;url?:string}>;
     sendMessage(tabId:number,message:unknown,
@@ -67,9 +67,10 @@ const CAPTURE="PERCH_PREVIEW_CAPTURE_V1";
  */
 export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   store:KeyValueStore,
-  decoder:typeof decodePngInFirefox=decodePngInFirefox):ExtensionActivation{
+  decoder:typeof decodePngInFirefox=decodePngInFirefox,
+  leaseFetcher?:LeaseFetcher):ExtensionActivation{
   const activation=new ExtensionActivation(store);
-  const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store);
+  const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
   installExtensionRecoveryReader(api.runtime,store);
   installExtensionActivationHandler(api.runtime,activation,async()=>{
     leaseAuthority.clearAll();
@@ -131,6 +132,32 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
         return {ok:false,requestId,
           code:error instanceof BrowserError?error.code:"SCOPE_UNAVAILABLE"};
       }
+    })();
+  });
+  // Content may read the current readiness bit or navigate to the fixed
+  // extension-owned Setup page; only the trusted manager.html may approve.
+  api.runtime.onMessage.addListener((raw,sender)=>{
+    if(!raw||typeof raw!=="object"||Array.isArray(raw)||
+       (raw as {type?:unknown}).type!==PAIRING_SETUP_CHANNEL)return undefined;
+    return (async()=>{
+      const row=raw as Record<string,unknown>;
+      const requestId=typeof row.requestId==="string"?row.requestId:"";
+      try{
+        if(!/^[a-f0-9-]{36}$/.test(requestId)||
+           !["status","open"].includes(String(row.action))||
+           Object.keys(row).some(k=>!["type","requestId","action"].includes(k))||
+           !await verifyActiveEditorDocument(api,sender,activation))
+          return {ok:false,requestId,code:"SENDER_DENIED"};
+        if(row.action==="open"){
+          if(!api.runtime.openOptionsPage)
+            return {ok:false,requestId,code:"PAIRING_SETUP_UNAVAILABLE"};
+          await api.runtime.openOptionsPage();
+          return {ok:true,requestId};
+        }
+        const view=await leaseAuthority.pairingSummary();
+        return {ok:true,requestId,approved:view.approved};
+      }catch(error){return {ok:false,requestId,
+        code:error instanceof BrowserError?error.code:"PAIRING_SETUP_UNAVAILABLE"};}
     })();
   });
   // A distinct manager-only approval pins the paired gateway identity in
