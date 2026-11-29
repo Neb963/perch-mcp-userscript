@@ -1,5 +1,5 @@
 import type {ManagerClient, ManagerConfiguration, ManagerHandle, ManagerIdentity, ManagerOptions, ManagerStatus, WorkspaceTransitionReceipt} from "./editor-manager.js";
-import {v2Permissions,v2DefaultPermissions} from "../../../packages/contracts/src/target.js";
+import {v2Permissions,v2DefaultPermissions,developmentProfilePermissions} from "../../../packages/contracts/src/target.js";
 import {approvalPollingDelay,buildDiagnosticReport,exportSafeSettings} from "./editor-manager.js";
 import {validatePublicFetchUrl} from "./public-fetch.js";
 import {operatorConsoleStyles} from "./operator-console.css.js";
@@ -603,6 +603,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   function permissionEditor(parent:HTMLElement,label:string,initial:unknown):()=>string[]{
     const d=node("details",undefined,"advanced");d.append(node("summary",label));parent.append(d);
+    const profile=node("p",undefined,"small muted");parent.insertBefore(profile,d);
     const valid=Array.isArray(initial)&&initial.every(v=>v2Permissions.some(p=>p===v));
     if(!valid)text(d,"Current permissions are unknown. Select the intended policy explicitly before saving.","hint");
     const values=new Map<string,HTMLInputElement>();
@@ -612,7 +613,18 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       check.setAttribute("aria-label",label+" "+permission);field.append(check,node("span",permission));
       d.append(field);values.set(permission,check);
     }
-    text(d,"Permission policy and Grant consent are separate. Existing Grants never gain new permissions automatically.","small muted");
+    const updateProfile=()=>{
+      const missing=developmentProfilePermissions.filter(p=>!values.get(p)?.checked);
+      profile.textContent=label+": "+(missing.length?"Restricted profile (missing "+missing.join(", ")+")":"Development profile selected; browser qualification and Grant consent still required.");
+    };
+    for(const check of values.values())check.addEventListener("change",updateProfile);
+    parent.insertBefore(button("Select Development profile",()=>{
+      if(busy)return;
+      for(const p of developmentProfilePermissions)values.get(p)!.checked=true;
+      updateProfile();
+    }),d);
+    updateProfile();
+    text(d,"Preview execution, public fetch, POST and Save are separate opt-ins. Permission policy and Grant consent are separate. Existing Grants never gain new permissions automatically.","small muted");
     return ()=>[...values].filter(([,v])=>v.checked).map(([p])=>p);
   }
   function createWorkspace(parent:HTMLElement,initialName=""):void{
@@ -1611,7 +1623,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(s){
       const gate=operatorGate(s.state,true),rollout=asRow(s.state.rollout);
       const stateCard=section(main,"MCP status",gate==="READY"?"card good":"card error");
-      text(stateCard,gate==="READY"?"19-tool v2 contract enabled":
+      text(stateCard,gate==="READY"?"19-tool v2 contract enabled (not browser qualification)":
         gate==="CONFIGURE_V2"?"Workspace management enabled; MCP execution disabled":
         "Gateway v2 contract is disabled");
       const flag=(v:unknown)=>v===true?"Enabled":v===false?"Disabled":"Unknown";

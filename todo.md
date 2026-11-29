@@ -9,7 +9,8 @@ Branch: consolidation
 - [ ] C14: privileged options-page offline exact-scope export (no lease); per-record and whole archive digest, readback, signing-key redaction; CI and shipped Firefox message-size qualification pending.
 - [ ] C14: exact historical Epoch supersession fence via privileged atomic insert-only path; no normal historical mutation, no overwrite or delete. CI and IDB strict durability verification pending.
 - [ ] C14: inventory persisted namespaces, original-scope offline recovery for ambiguous/retired bytes, legacy claim/dispatch fences, migration/retained Hold/receipt readers, quota/restart. Editor historical recovery still uses current-scope broker; stopped/no-lease acknowledgement requires narrow authority. Epoch fence metadata now has a separate insert-only path. Ambiguous raw Workspace-only bytes remain sealed without original provenance. Measure fresh-proof traffic and optimize only within authorized segments.
-- [ ] C16–C21 independent phases after listed dependencies; C17–C19 priority before optimization.
+- [ ] C16: explicit Development profile selection without consent/default expansion; generation-fenced heartbeat observations; conservative scoped capability state (DENIED/OFFLINE/TEMPORARY_FAILURE/UNQUALIFIED), corrected capture descriptor and reviewed fixture. Verify CI; operation/browser qualification evidence and full readiness projection remain open.
+- [ ] C17–C21 independent phases after listed dependencies; C17–C19 priority before optimization.
 - [ ] C22–C24 remaining conformance, exact-head qualification and handoff; C25 owner-only.
 
 ## Completed phases
@@ -48,4 +49,4 @@ C10: 35 runtime source files relocated to apps/extension/src; old editor manager
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: verify raw legacy storage quarantine and exact options-page export in CI; fix historical fence/acknowledgement authority and audit retained legacy routes. No physical deletion.
+Next action: verify combined storage/profile changes in CI; finish historical acknowledgement authority, retained legacy routes and real scoped capability qualification. No physical deletion.

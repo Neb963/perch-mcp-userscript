@@ -46,6 +46,7 @@ function transactionalFactory(){
                request.result=source.get(key);
                request.onsuccess?.();
                if(mode==="readonly")schedule();
+               else queueMicrotask(schedule); // Read-only insert conflict also completes the strict transaction.
              });
              return request;
            },
@@ -147,5 +148,18 @@ test("malformed existing entry aborts replacement before changing any retained v
  await assert.rejects(()=>store.set("perch:held","new"),
    (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="STORAGE_CORRUPT");
  assert.equal((h.entries.get("perch:held") as {value:string}).value,"corrupted");
+ assert.deepEqual(h.meta.get("usage"),before);
+});
+
+test("atomic insert-only fence never overwrites existing record or charges quota twice",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const key="perch:fence";
+ assert.equal(await store.setIfAbsent(key,{epoch:2}),true);
+ const before=structuredClone(h.meta.get("usage"));
+ assert.equal(await store.setIfAbsent(key,{epoch:3}),false);
+ assert.deepEqual(await store.get(key),{epoch:2});
+ assert.deepEqual(h.meta.get("usage"),before);
+ h.fail();await assert.rejects(()=>store.setIfAbsent("perch:next",{epoch:4}));
+ assert.equal(await store.get("perch:next"),undefined);
  assert.deepEqual(h.meta.get("usage"),before);
 });

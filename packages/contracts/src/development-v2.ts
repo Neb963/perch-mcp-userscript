@@ -345,7 +345,7 @@ const descriptions: Record<DevelopmentTool, string> = {
   delete:'Delete exact src or scratch files.', rename:'Move files without overwriting an existing destination.',
   list_files:'List selected metadata without reading content.', page_eval:'Run JavaScript in the scoped preview.',
   page_refresh:'Refresh the preview of the intended native source.', preview_diagnostics:'Read bounded diagnostics for one preview epoch.',
-  set_viewport_size:'Resize or reset preview layout.', capture_page_image:'Capture actual verified preview pixels. This userscript build has no supported exact preview-surface interface and returns UNSUPPORTED_INTERFACE.',
+  set_viewport_size:'Resize or reset preview layout.', capture_page_image:'Capture actual verified preview pixels only. Requires PREVIEW_CONTROL and CAPTURE_PREVIEW; consult scoped capability status and current browser qualification.',
   execute_js:'Run isolated QuickJS with declared file access and staged writes.',
   fetch_url:'Retrieve bounded public HTTPS responses into governed scratch paths.',
   fetch_generator:'Import verified public generator revisions.', generator_info:'Inspect identity and optionally read independently persisted source.',

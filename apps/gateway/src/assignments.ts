@@ -1,4 +1,4 @@
-import { encodeTarget, nextGeneration, parseTarget, validGeneration, v2Permissions } from '../../../packages/contracts/src/target.js';
+import { encodeTarget, nextGeneration, parseTarget, validGeneration, v2Permissions, developmentProfilePermissions } from '../../../packages/contracts/src/target.js';
 import { ApiError } from './common.js';
 import type { WorkspaceRecord } from './registry.js';
 import type { SqlRecords } from './sql.js';
@@ -79,16 +79,29 @@ export function resolveTarget(db: SqlRecords, connectorId: string, raw: unknown)
   return assigned;
 }
 
+/** Pre-upgrade heartbeat records have no generation fence: retain but do not project them as current. */
+export function currentAssignmentObservation(workspace: AssignedWorkspace) {
+  const o=workspace.observation;
+  return o?.epoch===workspace.epoch && o.assignmentGeneration===workspace.assignmentGeneration &&
+    o.bindingGeneration===workspace.bindingGeneration ? o : undefined;
+}
+
 export function projectAssignment(workspace: AssignedWorkspace, ceiling: readonly string[]) {
   const effective = ceiling.filter((permission) => workspace.permissions.includes(permission));
   const readable = effective.includes('READ_SOURCE');
   const binding = workspace.binding;
-  const observation = workspace.observation?.epoch === workspace.epoch ? workspace.observation : undefined;
+  const observation = currentAssignmentObservation(workspace);
   const now=Date.now();
   const fresh = observation !== undefined && Number.isSafeInteger(observation.observedAt) &&
-    observation.observedAt <= now + 60_000 && observation.observedAt + 60_000 > now;
+    observation.observedAt <= now && observation.observedAt + 60_000 > now;
   const readinessReason=!binding?'UNBOUND':workspace.transition?'TRANSITION_PENDING':
     workspace.paused?'PAUSED':!observation?'NO_OBSERVATION':!fresh?'STALE_HEARTBEAT':'HEARTBEAT_NOT_SOURCE_PROOF';
+  const capability=(required:readonly string[])=>{
+    const permitted=required.every(p=>effective.includes(p));
+    return {permitted, availability:!permitted?'DENIED':!binding||workspace.paused||!fresh?'OFFLINE':workspace.transition?'TEMPORARY_FAILURE':'UNQUALIFIED',
+      reason:!permitted?'MISSING_PERMISSION':readinessReason};
+  };
+  const missingDevelopmentPermissions=developmentProfilePermissions.filter(p=>!effective.includes(p));
   return {
     label: workspace.label,
     target: binding ? encodeTarget({
@@ -106,12 +119,15 @@ export function projectAssignment(workspace: AssignedWorkspace, ceiling: readonl
     freshness: fresh ? 'HEARTBEAT_OBSERVED' : observation ? 'STALE' : 'UNKNOWN',
     readinessReason,
     capabilities: {
-      sourceRead: {permitted:readable,availability:binding?'REQUIRES_EXPLICIT_READ':'UNBOUND'},
-      sourceWrite: {permitted:effective.includes('WRITE_SOURCE'),availability:'REQUIRES_FRESH_VERIFICATION'},
-      preview: {permitted:effective.includes('PREVIEW_CONTROL'),availability:'REQUIRES_BROWSER_PROBE'},
-      capture: {permitted:effective.includes('CAPTURE_PREVIEW'),availability:'UNSUPPORTED_INTERFACE'},
-      save: {permitted:effective.includes('SAVE'),availability:'REQUIRES_NATIVE_PROVIDER_PROOF'},
+      sourceRead: capability(['READ_SOURCE']),
+      sourceWrite: capability(['WRITE_SOURCE']),
+      preview: capability(['PREVIEW_CONTROL']),
+      capture: capability(['PREVIEW_CONTROL','CAPTURE_PREVIEW']),
+      compute: capability(['COMPUTE']),
+      save: capability(['READ_SOURCE','SAVE']),
     },
+    developmentProfile:{permitted:missingDevelopmentPermissions.length===0,missingPermissions:missingDevelopmentPermissions,ready:false,
+      reason:missingDevelopmentPermissions.length?'MISSING_PERMISSION':readinessReason},
     permissions: effective,
   };
 }

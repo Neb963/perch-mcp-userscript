@@ -22,7 +22,7 @@ test('W2 v2 result and cancel enforce original Grant/Target at Workspace before 
     const unrelatedGrantToken=await issueSyntheticToken(h,f);
 
     // S03-011/012/014: inspect the real SDK-served v2 public catalog,
-    // including unavailable screenshot metadata and conservative hint flags.
+    // including scoped screenshot metadata and conservative hint flags.
     const listed=await h.mf.dispatchFetch('https://capacity.test/mcp/'+f.agentId,{
       method:'POST',headers:{Authorization:'Bearer '+firstToken,'Content-Type':'application/json',
         Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
@@ -40,7 +40,8 @@ test('W2 v2 result and cancel enforce original Grant/Target at Workspace before 
       'operation_status','cancel_operation','batch'];
     assert.deepEqual(catalog.map(tool=>tool.name).sort(),expected.sort());
     const capture=catalog.find(tool=>tool.name==='capture_page_image');
-    assert.match(capture?.description??'',/UNSUPPORTED_INTERFACE/);
+    assert.match(capture?.description??'',/PREVIEW_CONTROL and CAPTURE_PREVIEW/);
+    assert.doesNotMatch(capture?.description??'',/userscript|UNSUPPORTED_INTERFACE/);
     assert.ok(!catalog.some(tool=>['skill','read_image','generate_image','get_workflow'].includes(tool.name)));
     for(const name of ['page_eval','page_refresh','set_viewport_size','execute_js','fetch_url',
       'fetch_generator','write','delete','rename','save_generator','batch']) {

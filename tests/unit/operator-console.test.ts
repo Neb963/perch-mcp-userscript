@@ -148,6 +148,24 @@ test("Firefox operator UI creates Workspace, Connector, assignment and editor li
     assert.match(f.root.textContent??"",/Copy MCP URL/);
   }finally{f.close();}
 });
+test("Development profile is explicit and does not opt in to external effects",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    f.input("Workspace name").value="Development fixture";
+    assert.equal(f.input("Workspace permissions COMPUTE").checked,false);
+    assert.equal(f.input("Workspace permissions CAPTURE_PREVIEW").checked,false);
+    const before=f.calls.filter(c=>c.method==="POST"&&c.path.endsWith("/workspaces")).length;
+    f.click("Select Development profile");
+    assert.equal(f.calls.filter(c=>c.method==="POST"&&c.path.endsWith("/workspaces")).length,before);
+    for(const p of ["READ_SOURCE","WRITE_SOURCE","PREVIEW_CONTROL","COMPUTE","CAPTURE_PREVIEW"])
+      assert.equal(f.input("Workspace permissions "+p).checked,true,p);
+    for(const p of ["PREVIEW_EXECUTE","FETCH_PUBLIC","FETCH_POST","SAVE"])
+      assert.equal(f.input("Workspace permissions "+p).checked,false,p);
+    f.click("Create Workspace");await until(()=>f.ws.length===1);
+    assert.deepEqual((f.ws[0]!.permissions as string[]).slice().sort(),["CAPTURE_PREVIEW","COMPUTE","PREVIEW_CONTROL","READ_SOURCE","WRITE_SOURCE"]);
+  }finally{f.close();}
+});
 test("paired gateway automatically removes legacy records without any user confirmation",async()=>{
   const f=setup();
   try{

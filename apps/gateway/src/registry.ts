@@ -37,7 +37,7 @@ import { requiresGeneratorReservation } from "../../../packages/contracts/src/ef
 import { resourceAdmin, resourceTool } from "./resources.js";
 import {
   assignmentCount, changeAssignmentIndex, discoverAssignments, initializeAssignments, permissionCeiling,
-  projectAssignment, requireAssignment, resolveTarget,
+  projectAssignment, currentAssignmentObservation, requireAssignment, resolveTarget,
 } from './assignments.js';
 import { segmentRequestSchema, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
 import { nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
@@ -55,7 +55,7 @@ export interface WorkspaceRecord {
   permissionRevision?: number;
   transition?: WorkspaceTransition;
   transitionSerial?: number;
-  observation?: { epoch: number; dirty: boolean | null; observedAt: number };
+  observation?: { epoch: number; assignmentGeneration?: number; bindingGeneration?: number; dirty: boolean | null; observedAt: number };
   id: string;
   label: string;
   revision: number;
@@ -825,7 +825,7 @@ export class Registry {
         if (args.verifySource)
           throw new ApiError("UPGRADE_REQUIRED", "Verified browser source is unavailable during contract preparation.", 409);
         const readable = grant.permissions.includes('READ_SOURCE') && w.permissions.includes('READ_SOURCE');
-        const observed = w.observation?.epoch===w.epoch ? w.observation : undefined;
+        const observed = currentAssignmentObservation(w);
         const reason = readable ? 'NOT_VERIFIED_IN_REGISTRY' : 'SCOPE_DENIED';
         const revision = {value:null,verified:false,reason};
         const projection=projectAssignment(w,grant.permissions);
@@ -922,9 +922,10 @@ export class Registry {
         if (b.adapterVersion !== '2') throw new ApiError('UPGRADE_REQUIRED', 'Adapter protocol version 2 required.', 409);
         if (b.dirty === null || typeof b.dirty === 'boolean') {
           const now = Date.now();
-          if (!w.observation || w.observation.epoch !== w.epoch ||
+          if (!currentAssignmentObservation(assignment) || !w.observation ||
               w.observation.dirty !== b.dirty || w.observation.observedAt + 60_000 <= now) {
-            w.observation = { epoch: w.epoch, dirty: b.dirty, observedAt: now };
+            w.observation = { epoch: w.epoch, assignmentGeneration:assignment.assignmentGeneration,
+              bindingGeneration:assignment.bindingGeneration, dirty: b.dirty, observedAt: now };
             this.db.put('workspace/' + w.id, w);
           }
         }
@@ -1723,7 +1724,7 @@ export class Registry {
           pushNotificationsEnabled: this.env.PUSH_NOTIFICATIONS_ENABLED === 'true',
           binaryPayloadsEnabled: this.env.BINARY_PAYLOADS_ENABLED === 'true',
           admissionBudgetEnabled: this.env.ADMISSION_BUDGET_ENABLED === 'true',
-          actualPixelCapture: 'UNSUPPORTED_INTERFACE',
+          actualPixelCapture: 'UNQUALIFIED',
           accountQuotaKnown: false,
           oauthGrantPersistence: c.assignmentContractVersion===2?'UNTIL_REVOKED':'LEGACY_FINITE',
           oauthAccessTokenTtlSeconds: c.assignmentContractVersion===2 || this.env.DEVELOPMENT_CONTRACT_V2_ENABLED==='true' ?
