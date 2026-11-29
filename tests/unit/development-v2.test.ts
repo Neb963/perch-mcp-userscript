@@ -608,7 +608,7 @@ test('fetch_url tuple and homogeneous singleton preserve the canonical JSON cont
   const postWith = (fields: Record<string, unknown>) => ({...post(), ...fields});
   const {body: _body, ...noBody} = post();
   const {ifAbsent: _absent, ...noPrecondition} = get();
-  const fixtures: Array<[string, unknown, boolean]> = [
+  const fixtures: Array<[string, Record<string, unknown>, boolean]> = [
     ['GET omitted', {requests:[get()]}, true],
     ['GET explicit', {requests:[getWith({method:'GET'})]}, true],
     ['eight GET', {requests:Array.from({length:8},(_,i)=>get(i))}, true],
@@ -648,7 +648,7 @@ test('fetch_url tuple and homogeneous singleton preserve the canonical JSON cont
     assert.equal(before.success,valid,label);
     assert.equal(after.success,valid,label);
     assert.equal(actual.success,valid,label);
-    const call = {...(raw as Record<string,unknown>), target, operationKey};
+    const call = {...raw, target, operationKey};
     if (before.success && after.success && actual.success) {
       assert.deepEqual(after.data,before.data,label);
       assert.deepEqual(actual.data,before.data,label);
@@ -656,7 +656,9 @@ test('fetch_url tuple and homogeneous singleton preserve the canonical JSON cont
       const parsed = parseDevelopmentCall('fetch_url',call);
       assert.deepEqual(parsed.args,before.data,label);
       assert.equal(JSON.stringify(parsed.args),JSON.stringify(before.data),label);
-      const expected = ['FETCH_PUBLIC','WRITE_SOURCE',...((actual.data.requests.some(r=>r.method==='POST'))?['FETCH_POST']:[])];
+      const requestedPost = Array.isArray(raw.requests) && raw.requests.some((request:unknown)=>
+        typeof request==='object' && request!==null && 'method' in request && request.method==='POST');
+      const expected = ['FETCH_PUBLIC','WRITE_SOURCE',...(requestedPost?['FETCH_POST']:[])];
       assert.deepEqual(requiredPermissionsV2('fetch_url',before.data),expected,label);
       assert.deepEqual(requiredPermissionsV2('fetch_url',after.data),expected,label);
       assert.deepEqual(requiredPermissionsV2('fetch_url',parsed.args),expected,label);
