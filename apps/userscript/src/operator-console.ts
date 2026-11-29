@@ -539,6 +539,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     for(const w of workspaces){
       const id=str(w.id);if(!id)continue;
       const box=item(main,str(w.label)||"Workspace",isV2(w)?"Current v2 Workspace":"Previous Workspace");
+      if(!isV2(w))text(box,
+        "This extension cannot read retired userscript-local files. For an old operation, the operator must verify the current native generator source; acknowledging uncertainty does not recover or delete old local files.","small muted");
       const inspected=recoveryDetails.get(id);
       actions(box,actionButton("Inspect operations",async()=>{
         const remote=asRow(await client.request("GET",
