@@ -114,6 +114,8 @@ test("operator gate distinguishes deploy mismatch from pairing and actual v2 rea
   assert.equal(operatorGate({},false),"PAIR");
   assert.equal(operatorGate({rollout:{}},true),"DEPLOY_V2");
   assert.equal(operatorGate({rollout:{developmentContractV2Enabled:true,
+    developmentContractV2ExecutionEnabled:false}},true),"CONFIGURE_V2");
+  assert.equal(operatorGate({rollout:{developmentContractV2Enabled:true,
     developmentContractV2ExecutionEnabled:true}},true),"READY");
 });
 test("Firefox operator UI creates Workspace, Connector, assignment and editor link without legacy flow",async()=>{
@@ -326,5 +328,26 @@ test("unresolved legacy configuration retires automatically with no confirmation
     await until(()=>retired===1);
     assert.doesNotMatch(f.root.textContent??"",/Type DELETE|Confirm change|Acknowledge unresolved/);
     assert.ok(f.root.querySelector('[aria-label="Workspace name"]'));
+  }finally{f.close();}
+});
+
+test("v2 Workspaces can be configured while execution is disabled",async()=>{
+  const f=setup();
+  const original=f.client.request;
+  f.client.request=async(method,path,body,options)=>{
+    const value=await original(method,path,body,options);
+    if(method==="GET"&&path.endsWith("/state"))
+      return {...value as Record<string,unknown>,rollout:{
+        developmentContractV2Enabled:true,
+        developmentContractV2ExecutionEnabled:false,binaryPayloadsEnabled:false}};
+    return value;
+  };
+  try{
+    await f.manager.open("Home" as "Workspaces");
+    assert.match(f.root.textContent??"",/MCP execution is disabled/);
+    assert.ok(f.root.querySelector('[aria-label="Workspace name"]'));
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1);
+    assert.equal((f.ws[0] as any).contractVersion,2);
   }finally{f.close();}
 });
