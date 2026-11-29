@@ -696,6 +696,11 @@ test('fetch_url invalid requests and missing POST authorization cannot reach net
   const f=await fixture('fetch_url',{requests:[get()]});
   await f.store.set('perch:fetch-approved-hosts',['example.com']);
   const calls: Array<{method:string|undefined;body:unknown}>=[];
+  const effectDigests: string[]=[];
+  f.context.permit=async(kind,value)=>{
+    f.permits.push(kind);
+    if(kind==='public-get'||kind==='public-post') effectDigests.push(value);
+  };
   const fetcher: typeof fetch = async (_input,init)=>{
     calls.push({method:init?.method,body:init?.body});
     return new Response('fixture');
@@ -716,8 +721,15 @@ test('fetch_url invalid requests and missing POST authorization cannot reach net
   f.context.envelope.permissions=f.context.envelope.permissions.filter(p=>p!=='FETCH_POST');
   await assert.rejects(executeDevelopment(f.context,undefined,fetcher),
     (e:unknown)=>e instanceof BrowserError && e.code==='SCOPE_DENIED');
+  f.context.envelope.args={requests:[{...get(),url:'https://unapproved.example.com/data'}]};
+  await assert.rejects(executeDevelopment(f.context,undefined,fetcher),{code:'SCOPE_DENIED'});
+  f.context.envelope.args={requests:[{...get(),url:'http://example.com/data'}]};
+  await assert.rejects(executeDevelopment(f.context,undefined,fetcher),{code:'PATH_DENIED'});
+  f.context.envelope.args={requests:[{...get(),path:'scratch/input'}]};
+  await assert.rejects(executeDevelopment(f.context,undefined,fetcher),{code:'STALE_REVISION'});
   assert.deepEqual(calls,[]);
   assert.deepEqual(f.permits,[]);
+  assert.deepEqual(effectDigests,[]);
   assert.equal((await f.vfs.localView()).revision.value,before);
   f.context.envelope.args={requests:[get()]};
   await executeDevelopment(f.context,undefined,fetcher);
@@ -729,6 +741,23 @@ test('fetch_url invalid requests and missing POST authorization cannot reach net
   await executeDevelopment(f.context,undefined,fetcher);
   assert.deepEqual(calls,[{method:'GET',body:undefined},{method:'POST',body:''}]);
   assert.deepEqual(f.permits,['public-get','source-publication','public-post','source-publication']);
+  assert.deepEqual(effectDigests,[
+    await digest(JSON.stringify(browserToolSchemas.fetch_url.parse({requests:[get()]}).requests)),
+    await digest(JSON.stringify(browserToolSchemas.fetch_url.parse({requests:[post()]}).requests)),
+  ]);
+  const partial=await fixture('fetch_url',{requests:[post(2)]});
+  await partial.store.set('perch:fetch-approved-hosts',['example.com']);
+  partial.context.envelope.permissions.push('FETCH_POST');
+  partial.context.permit=async kind=>{
+    partial.permits.push(kind);
+    if(kind==='source-publication') throw new BrowserError('SCOPE_DENIED','Synthetic publication denied.');
+  };
+  const partialBefore=(await partial.vfs.localView()).revision.value;
+  await assert.rejects(executeDevelopment(partial.context,undefined,fetcher),
+    {code:'PARTIAL_EFFECT',effectState:'PARTIAL'});
+  assert.deepEqual(partial.permits,['public-post','source-publication']);
+  assert.deepEqual(calls,[{method:'GET',body:undefined},{method:'POST',body:''},{method:'POST',body:''}]);
+  assert.equal((await partial.vfs.localView()).revision.value,partialBefore);
 });
 
 test('fetch_url generated and projected discovery schema uses homogeneous arrays',()=>{

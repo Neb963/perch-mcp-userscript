@@ -62,7 +62,7 @@ export const browserToolSchemas = {
       return uniqueSpecifiers && uniquePaths && modules.length <= (access.maxReads ?? 256)
         && !access.write?.some(path => path.startsWith('imports/'));
     }),
-  fetch_url: z.strictObject({requests: z.union([z.array(getRequest).min(1).max(8), z.tuple([postRequest])]), timeoutMs: ms}),
+  fetch_url: z.strictObject({requests: z.union([z.array(getRequest).min(1).max(8), z.array(postRequest).min(1).max(1)]), timeoutMs: ms}),
   fetch_generator: z.strictObject({generators: z.array(z.strictObject({
     slug, paths: z.array(file).min(1).max(64).optional(),
   })).min(1).max(8), timeoutMs: ms}),
