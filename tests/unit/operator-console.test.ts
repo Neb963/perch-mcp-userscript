@@ -264,3 +264,18 @@ test("navigating away cancels pending confirmation and cannot mutate a Workspace
     assert.equal(f.calls.filter(c=>c.path.endsWith("/detach")).length,0);
   }finally{f.close();}
 });
+
+test("gateway refresh failure revokes stale management controls without hiding offline Settings",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    assert.ok(f.root.querySelector('[aria-label="Workspace name"]'));
+    f.client.request=async()=>{throw new Error("Gateway offline");};
+    await f.manager.refresh();
+    assert.match(f.root.textContent??"",/Remote changes are disabled/);
+    assert.equal(f.root.querySelector('[aria-label="Workspace name"]'),null);
+    f.click("Settings");
+    assert.match(f.root.textContent??"",/Export debug report/);
+    assert.match(f.root.textContent??"",/HTTPS gateway/);
+  }finally{f.close();}
+});
