@@ -1,5 +1,5 @@
 import type {ManagerClient, ManagerHandle, ManagerIdentity, ManagerOptions, ManagerStatus, WorkspaceTransitionReceipt} from "./editor-manager.js";
-import {v2Permissions} from "../../../packages/contracts/src/target.js";
+import {v2Permissions,v2DefaultPermissions} from "../../../packages/contracts/src/target.js";
 import {approvalPollingDelay,buildDiagnosticReport,exportSafeSettings} from "./editor-manager.js";
 import {validatePublicFetchUrl} from "./public-fetch.js";
 import {operatorConsoleStyles} from "./operator-console.css.js";
@@ -17,6 +17,18 @@ const errorOf=(v:unknown):string=>v instanceof Error?v.message:"The operation co
 /** Input failure cannot have committed a gateway effect; preserve the form. */
 class OperatorInputError extends Error {}
 const isV2=(w:Row):boolean=>w.contractVersion===2;
+const exactNative=(b:Row):string=>str(b.generatorId)+" · draft "+JSON.stringify(str(b.draftId))+
+  " · installation "+str(b.browserInstallationId);
+const verifiedClean=(w:Row):boolean=>{
+  const observation=asRow(w.observation),when=count(observation.observedAt);
+  return !!w.binding&&observation.epoch===w.epoch&&observation.dirty===false&&
+    when>0&&when<=Date.now()&&Date.now()-when<60000;
+};
+const revisionText=(v:unknown):string=>{
+  const r=asRow(v),value=str(r.value);
+  return r.verified===true&&/^sha256:[a-f0-9]{64}$/.test(value)
+    ?value:"UNKNOWN (no verified native readback)";
+};
 export function operatorGate(state:Row,paired:boolean):"PAIR"|"DEPLOY_V2"|"CONFIGURE_V2"|"READY" {
   if(!paired)return "PAIR";
   const rollout=asRow(state.rollout);
@@ -380,6 +392,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   async function pendingTransition(w:Row,action:string,args:Row):Promise<void>{
     assertActionCurrent(true);
+    if(current?.pendingError)throw new OperatorInputError("Transition receipts are unavailable. Inspect Recovery before mutating a Binding.");
+    if(action==="rebind"&&current?.pending.some(p=>p.action==="rebind"&&p.workspaceId!==w.id))
+      throw new OperatorInputError("An earlier editor link is unresolved. Inspect Recovery before reusing this editor.");
     await ensureLocalApproval();
     const id=str(w.id),receipts=client.transitionReceipts;
     if(!id)throw new Error("Workspace identity unavailable.");
@@ -418,7 +433,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(!client.bindingProof)throw new Error("Editor identity proof is unavailable.");
     const probe=client.probe?asRow(await client.probe()):undefined;
     if(probe&&probe.ready!==true)throw new Error("Open this generator in Edit mode first.");
-    const initial=await client.currentIdentity();
+    const initial=await client.currentIdentity(),shown=current?.identity;
+    if(!shown||initial.generatorId!==shown.generatorId||initial.draftId!==shown.draftId||
+      initial.browserInstallationId!==shown.browserInstallationId)
+      throw new OperatorInputError("The editor changed since this view was loaded. Refresh before linking.");
     const installation=initial.browserInstallationId??client.configuration().browserInstallationId;
     if(!installation)throw new Error("Browser installation identity unavailable.");
     const binding={...initial,browserInstallationId:installation};
@@ -426,21 +444,25 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(latest.generatorId!==initial.generatorId||latest.draftId!==initial.draftId||
       latest.browserInstallationId!==initial.browserInstallationId)
       throw new Error("Editor changed during binding; retry after refreshing.");
-    if(replace&&!exactEditor(w,initial)) {
+    const dirty=replace&&!verifiedClean(w);
+    if(dirty&&!exactEditor(w,initial)) {
       // The operator may replace the Binding only after a visible confirmation.
       // No implicit Save or old-draft write is performed.
-      if(!await confirmOperator("Replace the old editor link? Old drafts stay unchanged; existing Grants may be revoked."))
+      if(!await confirmOperator("Replace Binding of "+str(w.label)+" ("+str(w.id)+") · Connector "+str(w.connectorId)+
+        " from "+exactNative(asRow(w.binding))+" to "+exactNative(asRow(binding))+
+        "? The previous native draft remains unchanged; Grants may be revoked."))
         return false;
       const confirmed=await client.currentIdentity();
       if(confirmed.generatorId!==initial.generatorId||confirmed.draftId!==initial.draftId||
          confirmed.browserInstallationId!==initial.browserInstallationId)
         throw new Error("The editor changed while confirming. Refresh before binding.");
     }
+    assertActionCurrent(true);
     const proof=asRow(await client.bindingProof(w,binding));
     if(!/^[a-f0-9]{64}$/.test(str(proof.proof)))
       throw new Error("Native editor did not return a valid binding proof.");
     await pendingTransition(w,"rebind",
-      {binding,bindingProof:proof.proof,acknowledgeDirty:replace});
+      {binding,bindingProof:proof.proof,acknowledgeDirty:dirty});
     // The transition is committed before trying to connect. A failed attach
     // does not claim the binding failed or replay the mutation.
     if(client.attach&&actionCurrent?.()){
@@ -539,34 +561,50 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     const h=node("div");h.append(node("h2",title));if(subtitleText)text(h,subtitleText,"lead");
     top.append(h);main.append(top);
   }
+  function permissionEditor(parent:HTMLElement,label:string,initial:unknown):()=>string[]{
+    const d=node("details",undefined,"advanced");d.append(node("summary",label));parent.append(d);
+    const valid=Array.isArray(initial)&&initial.every(v=>v2Permissions.some(p=>p===v));
+    if(!valid)text(d,"Current permissions are unknown. Select the intended policy explicitly before saving.","hint");
+    const values=new Map<string,HTMLInputElement>();
+    for(const permission of v2Permissions){
+      const field=node("label",undefined,"confirm-risk"),check=node("input");
+      check.type="checkbox";check.checked=valid&&(initial as unknown[]).includes(permission);
+      check.setAttribute("aria-label",label+" "+permission);field.append(check,node("span",permission));
+      d.append(field);values.set(permission,check);
+    }
+    text(d,"Permission policy and Grant consent are separate. Existing Grants never gain new permissions automatically.","small muted");
+    return ()=>[...values].filter(([,v])=>v.checked).map(([p])=>p);
+  }
   function createWorkspace(parent:HTMLElement,initialName=""):void{
     const form=node("form",undefined,"inline-form");
     const name=field("Workspace name",initialName);name.input.maxLength=80;name.input.required=true;
+    const policy=node("div");const permissions=permissionEditor(policy,"Workspace permissions",v2DefaultPermissions);
     const submit=async()=>{
       if(!name.input.value.trim())throw new Error("Enter a Workspace name.");
       const result=asRow(await remoteMutation("POST",ADMIN+"/workspaces",
-        {contractVersion:2,label:name.input.value.trim()}));
+        {contractVersion:2,label:name.input.value.trim(),permissions:permissions()}));
       if(!str(result.id))throw new Error("Workspace creation outcome is unverified. Refresh before retrying.");
       chosenWorkspaceId=str(result.id);
     };
     const create=actionButton("Create Workspace",submit,"primary");
-    form.append(name.label,create);
+    form.append(name.label,create,policy);
     form.addEventListener("submit",e=>{e.preventDefault();if(e.isTrusted||options.synthetic===true)void execute(create,submit);});
     parent.append(form);
   }
   function createConnector(parent:HTMLElement,initialName=""):void{
     const form=node("form",undefined,"inline-form");
     const name=field("Connector name",initialName);name.input.maxLength=80;name.input.required=true;
+    const policy=node("div");const permissions=permissionEditor(policy,"Connector permission ceiling",v2DefaultPermissions);
     const submit=async()=>{
       if(!name.input.value.trim())throw new Error("Enter a Connector name.");
       const state=asRow(await client.request("GET",ADMIN+"/state"));
       const result=asRow(await remoteMutation("POST",ADMIN+"/connectors",
-        {expectedRevision:state.revision,label:name.input.value.trim()}));
+        {expectedRevision:state.revision,label:name.input.value.trim(),permissionCeiling:permissions()}));
       if(!str(result.id))throw new Error("Connector creation outcome is unverified. Refresh before retrying.");
       chosenConnectorId=str(result.id);
     };
     const create=actionButton("Create Connector",submit,"primary");
-    form.append(name.label,create);form.addEventListener("submit",e=>{e.preventDefault();if(e.isTrusted||options.synthetic===true)void execute(create,submit);});
+    form.append(name.label,create,policy);form.addEventListener("submit",e=>{e.preventDefault();if(e.isTrusted||options.synthetic===true)void execute(create,submit);});
     parent.append(form);
   }
   function navigate(target:Tab):void{
@@ -578,7 +616,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
    * Every step commits independently and refreshes canonical Registry state.
    */
   function renderHome(s:Snapshot):void{
-    headline("Connect this editor",s.identity?.slug??"Open a Perchance generator in Edit mode");
+    headline("Connect this editor",s.identity?str(s.identity.slug)+" · "+exactNative(asRow(s.identity)):"Open a Perchance generator in Edit mode");
     const gate=operatorGate(s.state,true);
     if(gate==="DEPLOY_V2"){renderGate();return;}
     if(gate==="CONFIGURE_V2")text(main,
@@ -640,6 +678,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     }else if(active.connectorId!==connector.id){
       text(link,"This Workspace already belongs to another Connector. Change it in Workspaces.","hint");
       actions(link,button("Manage Workspace",()=>navigate("Workspaces")));
+    }else if(active.transition||s.pendingError||s.pending.some(p=>p.workspaceId===active.id)){
+      text(link,"An original transition is unresolved. Inspect Recovery before changing this editor.","hint");
+      actions(link,button("Inspect Recovery",()=>navigate("Recovery")));
     }else if(gate==="CONFIGURE_V2"){
       text(link,"MCP execution is disabled. Linking resumes after the Worker enables v2 execution.","hint");
     }else if(s.state.paused===true){
@@ -695,10 +736,13 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     for(const w of ws){
       const connector=connectors.find(c=>c.id===w.connectorId),hasBinding=!!w.binding;
       const b=asRow(w.binding),connected=status.connection==="connected"&&status.workspace===w.id;
-      const box=item(main,str(w.label),hasBinding?str(b.slug)+" · "+str(b.draftId||"default draft"):"No editor linked");
+      const box=item(main,str(w.label),hasBinding?str(b.slug)+" · "+exactNative(b):"No editor linked");
       const pill=node("span",connected?"Connected":w.paused?"Paused":"Not connected",
         "pill"+(connected?" success":""));box.append(pill);
-      if(w.transition)text(box,"A previous change is waiting for recovery. No new binding actions can start.","small muted");
+      if(w.transition||s.pendingError||s.pending.some(p=>p.workspaceId===w.id)){
+        text(box,"An original transition is unresolved. No new Binding action may start.","small muted");
+        actions(box,button("Inspect Recovery",()=>navigate("Recovery")));continue;
+      }
       const mainActions=node("div",undefined,"actions");box.append(mainActions);
       const matches=exactEditor(w,s.identity);
       if(s.identity && operatorGate(s.state,true)==="READY"&&!matches){
@@ -715,12 +759,27 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         const row=node("div",undefined,"inline-form");row.append(chosen.label,actionButton("Assign",async()=>{
           const target=options.find(a=>a.id===chosen.input.value);
           if(!target)throw new Error("Select a Connector.");
+          const dirty=hasBinding&&!verifiedClean(w);
+          if(dirty&&!await confirmOperator("Assign "+str(w.label)+" ("+str(w.id)+") · "+exactNative(b)+" to "+str(target.label)+" ("+str(target.id)+")? Preserve the previous native draft."))return false;
+          if(chosen.input.value!==target.id)return false;
           await pendingTransition(w,"assign",
-            {connectorId:target.id,expectedDestinationConnectorRevision:target.revision});
+            {connectorId:target.id,expectedDestinationConnectorRevision:target.revision,acknowledgeDirty:dirty});
         }));box.append(row);
       }else if(connector)text(box,"Connector: "+str(connector.label),"meta");
       else if(!options.length)actions(box,button("Create a Connector",()=>navigate("Agents")));
       const details=node("details",undefined,"advanced");details.append(node("summary","Manage Workspace"));
+      text(details,"SourceRevision: "+revisionText(w.sourceRevision),"small muted");
+      text(details,"PreviewRevision: "+revisionText(w.previewRevision),"small muted");
+      text(details,"SavedRevision: "+revisionText(w.savedRevision),"small muted");
+      text(details,"Native draft: "+(!hasBinding?"Unbound":verifiedClean(w)?"Clean (observed)":"Dirty or unknown"),"small muted");
+      text(details,"In-flight/Hold: "+(str(w.inFlightOperation)||"UNKNOWN — inspect Recovery"),"small muted");
+      const permissions=permissionEditor(details,"Workspace permissions",w.permissions);
+      actions(details,actionButton("Save Workspace permissions",async()=>{
+        const selected=permissions();
+        if(!await confirmOperator("Set Workspace "+str(w.id)+" permissions to "+(selected.join(", ")||"none")+"? Existing Grant ceilings remain unchanged."))return false;
+        if(JSON.stringify(selected)!==JSON.stringify(permissions()))return false;
+        await remoteMutation("PATCH",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id)),{expectedRevision:w.revision,permissions:selected});
+      }));
       actions(details,actionButton(w.paused?"Resume":"Pause",async()=>{
         await remoteMutation("PATCH",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id)),
           {expectedRevision:w.revision,paused:!w.paused});
@@ -730,6 +789,19 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           return false;
         await pendingTransition(w,"detach",{acknowledgeDirty:true});
       },"danger"));
+      if(w.connectorId&&options.some(c=>c.id!==w.connectorId)){
+        const candidates=options.filter(c=>c.id!==w.connectorId);
+        const chosen=select("Destination Connector",candidates.map(c=>({value:str(c.id),label:str(c.label)})));
+        details.append(chosen.label);
+        actions(details,actionButton("Transfer",async()=>{
+          const target=candidates.find(c=>c.id===chosen.input.value);
+          if(!target)throw new OperatorInputError("Select the destination Connector.");
+          if(!await confirmOperator("Transfer "+str(w.label)+" ("+str(w.id)+") from "+str(connector?.label)+" ("+str(w.connectorId)+") to "+str(target.label)+" ("+str(target.id)+") and preserve "+exactNative(b)+"?"))return false;
+          if(chosen.input.value!==target.id)return false;
+          await pendingTransition(w,"transfer",{connectorId:target.id,expectedDestinationConnectorRevision:target.revision,acknowledgeDirty:hasBinding&&!verifiedClean(w)});
+        }));
+        chosen.input.addEventListener("change",()=>pendingConfirm?.cancel());
+      }
       if(w.connectorId)actions(details,actionButton("Unassign Connector",async()=>{
         if(!await confirmOperator("Revoke this Workspace assignment?"))return false;
         await pendingTransition(w,"unassign",{acknowledgeDirty:true});
@@ -809,6 +881,13 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         }));
       if(assignments.length)text(box,"Access: "+assignments.map(w=>str(w.label)).join(", "),"meta");
       const details=node("details",undefined,"advanced");details.append(node("summary","Manage Connector"));
+      const permissions=permissionEditor(details,"Connector permission ceiling",c.permissionCeiling);
+      actions(details,actionButton("Save Connector ceiling",async()=>{
+        const selected=permissions();
+        if(!await confirmOperator("Set Connector "+str(c.id)+" ceiling to "+(selected.join(", ")||"none")+"? Existing Grants cannot gain permissions; a new OAuth approval is required."))return false;
+        if(JSON.stringify(selected)!==JSON.stringify(permissions()))return false;
+        await remoteMutation("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),{expectedRevision:c.revision,permissionCeiling:selected});
+      }));
       const rename=field("Name",str(c.label)),row=node("div",undefined,"inline-form");
       row.append(rename.label,actionButton("Rename",async()=>{
         if(!rename.input.value.trim())throw new Error("Name required.");
@@ -831,7 +910,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(s.grantError){text(box,"Grant history is temporarily unavailable ("+s.grantError+").","hint");return;}
     if(!s.grants.length){text(box,"No Grants.","small muted");return;}
     for(const g of s.grants){
-      const card=item(box,str(g.clientId)||str(g.id),"Connector "+str(g.agentId)+" · "+str(g.state));
+      const permanent=g.contractVersion===2&&g.expiresAt===null;
+      const card=item(box,str(g.clientId)||str(g.id),"Connector "+str(g.agentId)+" · "+str(g.state)+(permanent?" · Until explicitly revoked":""));
+      if(str(g.audience))text(card,"Audience: "+str(g.audience),"small muted");
       text(card,"Grant "+str(g.id)+" · "+(Array.isArray(g.permissions)?g.permissions.join(", "):"Permissions unavailable"),"small muted");
       if(g.state!=="active"||!str(g.id)||!Number.isSafeInteger(g.revision))continue;
       actions(card,actionButton("Revoke Grant",async()=>{
