@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createCapacityHarness} from './gateway-capacity-harness.js';
-import {issueSyntheticToken,syntheticMcp} from '../fixtures/optimization-client.js';
+import {issueSyntheticToken,syntheticMcp,upgradeSyntheticDevelopment,developmentFixtureFlags} from '../fixtures/optimization-client.js';
 
 type Stub={fetch:(url:string,init?:RequestInit)=>Promise<Response>};
 async function control(stub:Stub,body:Record<string,unknown>) {
@@ -11,7 +11,7 @@ async function control(stub:Stub,body:Record<string,unknown>) {
 function result(operationId:string){return{operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{fixture:'native-operation'}};}
 
 test('native Workspace complete ingress preserves lifecycle, exact terminal receipts after TTL and restart',{timeout:30000},async()=>{
-  const h=await createCapacityHarness(1,{CANONICAL_STORAGE_MODE:'native'},{entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
+  const h=await createCapacityHarness(1,{...developmentFixtureFlags,CANONICAL_STORAGE_MODE:'native'},{entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
   try{
     const f=h.fixtures[0]!,stub=h.wns.get(h.wns.idFromName(f.workspaceId));
     for(let n=0;n<50;n++){
@@ -20,16 +20,16 @@ test('native Workspace complete ingress preserves lifecycle, exact terminal rece
       await h.internal(stub,'/internal/migration',{workspaceId:f.workspaceId,action:'step',idempotencyKey:crypto.randomUUID()});
     }
     assert.equal((await h.internal(stub,'/internal/migration',{action:'status'})).stage,'NATIVE');
-    const token=await issueSyntheticToken(h,f);
+    const target=await upgradeSyntheticDevelopment(h,f),token=await issueSyntheticToken(h,f);
     const beforeW=await h.internal(stub,'/internal/sql-usage',{}),beforeR=await h.internal(h.registry,'/internal/sql-usage',{});
-    const admitted=await syntheticMcp(h,f,token,'read',{path:'main.pjs'}),operationId=String(admitted.operationId);
+    const admitted=await syntheticMcp(h,f,token,'read',{target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),files:[{path:'main.pjs'}]}),operationId=String(admitted.operationId);
     const poll=await h.browser(f,'poll',{waitMs:0});assert.equal((poll.operations as {operationId:string}[])[0]?.operationId,operationId);
     await h.browser(f,'reply',{operationId,phase:'RUNNING'});
     const runningBefore=await h.internal(stub,'/internal/sql-usage',{});
     await h.browser(f,'reply',{operationId,phase:'RUNNING'});
     const runningAfter=await h.internal(stub,'/internal/sql-usage',{});assert.equal(Number(runningAfter.writes)-Number(runningBefore.writes),0);
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:result(operationId)});
-    const status=await syntheticMcp(h,f,token,'operation_status',{operationId});assert.equal(status.status,'SUCCEEDED');
+    const status=await syntheticMcp(h,f,token,'operation_status',{target,operationId});assert.equal(status.phase,'SUCCEEDED');
     const afterW=await h.internal(stub,'/internal/sql-usage',{}),afterR=await h.internal(h.registry,'/internal/sql-usage',{});
     const extraRunning={reads:Number(runningAfter.reads)-Number(runningBefore.reads),writes:Number(runningAfter.writes)-Number(runningBefore.writes)};
     console.log(JSON.stringify({fixture:'workspace-native-full-ingress',extraRunning,workspace:{reads:Number(afterW.reads)-Number(beforeW.reads)-extraRunning.reads,writes:Number(afterW.writes)-Number(beforeW.writes)-extraRunning.writes},registry:{reads:Number(afterR.reads)-Number(beforeR.reads),writes:Number(afterR.writes)-Number(beforeR.writes)}}));
