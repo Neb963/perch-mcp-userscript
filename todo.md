@@ -4,8 +4,8 @@ Phase: C04 — storage, operator UI, performance, release
 Branch: consolidation
 
 ## Active checklist
-- [ ] Extract storage/retirement, migration, offline recovery, operator console and consent obligations.
-- [ ] Extract transport, cost/qualification, quota reserve, diagnostics and release obligations.
+- [x] Draft STORE/UI clauses from unified requirements, migration/optimization plans and manager source contracts.
+- [x] Draft PERF/OBS/REL clauses, preserve old cost comparators and strict qualification gates; map remaining S08–S13 and all EXT register rows.
 - [ ] Account for all remaining register and source clauses; check forward and inverse coverage and explicit supersessions before C05.
 
 ## Completed phases
@@ -30,4 +30,4 @@ C03: COMPUTE/PREVIEW/CAP/FETCH/SAVE drafted; 90 S06–S07 rows accounted for, hi
 - C04: extract quota/completion reserve, full UI/cache and transport/cost obligations (including A28 and remaining F/UI rows); no relaxation of those requirements. C03/C05: retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: C04 storage/retirement, UI, performance and release extraction; retain exact accepted numerical and authorization gates. Draft has 58 clauses and 1224 temporary map locators. [Draft PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46).
+Next action: reconcile remaining acceptance/audit/S00 rows and older source documents, including exact storage modes, scope of archive/knowledge and release conflicts; then perform C05 full audit. Draft clauses: 73; temporary map locators 1415. No runtime changes. [Draft PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46).

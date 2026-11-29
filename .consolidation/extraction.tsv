@@ -155,7 +155,7 @@ docs/verification/v0.3-remediation/SPEC-00-05.md#S02-101	docs/v0.3/PERCH-MCP-V0.
 docs/verification/v0.3-remediation/SPEC-00-05.md#S02-102	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	No mixed targeting authority.
 docs/verification/v0.3-remediation/SPEC-00-05.md#S02-103	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	Incompatible runtimes.
 docs/verification/v0.3-remediation/SPEC-00-05.md#S02-104	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	Rollback safe for authority.
-AGENTS.md#owner-2026-11-29	AGENTS.md l.1	RETAIN	SCOPE-005	automatic authenticated no-confirmation retirement; overrides earlier confirmation/reconciliation prerequisite
+AGENTS.md#owner-2026-11-29	AGENTS.md l.1	MERGE	SCOPE-005	automatic authenticated no-confirmation retirement; overrides earlier confirmation/reconciliation prerequisite
 AGENTS.md#owner-2026-11-28-single-XPI	AGENTS.md l.3	MERGE	SYS-001	single XPI only
 AGENTS.md#owner-2026-11-28-19-tools	AGENTS.md l.3	MERGE	SYS-005	single v2 normal contract
 AGENTS.md#owner-2026-11-28-legacy-confirmation	AGENTS.md l.3	RETIRE	SCOPE-005	later explicit automatic retirement instruction
@@ -166,8 +166,8 @@ docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-014	§5	MERGE	SYS-003	secret isolat
 docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-016	§5	MERGE	SCOPE-005	verified migration or honest fresh pairing
 docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-017	§5	MERGE	SCOPE-005	dual execution prevention
 docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-020	§5	MERGE	SCOPE-005	never lose Holds or restore revoked access
-docs/v0.3/REMEDIATION-AUTHORITY.md#OAUTH-PERSIST-01	l.9	RETAIN	AUTH-001	permanent revocable authorization
-docs/v0.3/REMEDIATION-AUTHORITY.md#OAUTH-PERSIST-02	l.10	RETAIN	AUTH-001	finite token candidate qualification
+docs/v0.3/REMEDIATION-AUTHORITY.md#OAUTH-PERSIST-01	l.9	MERGE	AUTH-001	permanent revocable authorization
+docs/v0.3/REMEDIATION-AUTHORITY.md#OAUTH-PERSIST-02	l.10	MERGE	AUTH-001	finite token candidate qualification
 docs/v0.3/REMEDIATION-AUTHORITY.md#CLEAN-INSTALL-01	l.11	MERGE	SYS-005	clean explicit consent; preserve old evidence
 docs/v0.3/OAUTH-LIFETIME.md#Authority	Authority	MERGE	AUTH-001	persistent Grant and finite access
 docs/v0.3/OAUTH-LIFETIME.md#Decision	Decision	MERGE	AUTH-001	24-day default, 60s–10y override and retry/quota
@@ -377,8 +377,8 @@ docs/PROTOCOL.md#writer-reservation	l.63	MERGE	SCOPE-004	socket close does not r
 docs/PROTOCOL.md#legacy-rebind-revocation	l.89	RETIRE	SCOPE-002	unified v2 §2.4 preserves same Connector Grant on rebind; obsolete fixed legacy Grant cannot follow new scope
 docs/PROTOCOL.md#page-message-boundary	l.92	MERGE	SYS-003	preview origin/window not privileged authority
 docs/PROTOCOL.md#issuer	l.95	MERGE	AUTH-001	trusted issuer configuration
-docs/PROTOCOL.md#operation-ceiling	l.98	RETAIN	AUTH-002	admission ceiling immutable except narrowing; child context
-docs/PROTOCOL.md#recovery-credentials	l.104	RETAIN	AUTH-008	credential recovery unbinds, pauses, revokes, inert old tuple only
+docs/PROTOCOL.md#operation-ceiling	l.98	MERGE	AUTH-002	admission ceiling immutable except narrowing; child context
+docs/PROTOCOL.md#recovery-credentials	l.104	MERGE	AUTH-008	credential recovery unbinds, pauses, revokes, inert old tuple only
 docs/PROTOCOL.md#trusted-ui	l.106	MERGE	SYS-003	closed shadow root and isolated native credential entry
 docs/CONNECTORS.md#connector	ll.5-10	MERGE	ID-001	explicit canonical identity, shared Connector authority
 docs/CONNECTORS.md#cached-catalog	ll.15-24	MERGE	SYS-005	same endpoint catalog refresh and no downgrade
@@ -746,7 +746,7 @@ docs/verification/v0.3-remediation/SPEC-00-05.md#S05-102	Unified §5.5, l. 239	M
 docs/verification/v0.3-remediation/SPEC-00-05.md#S05-103	Unified §5.5, l. 239	MERGE	FS-007	Operator checkpoint management.
 docs/verification/v0.3-remediation/SPEC-00-05.md#S05-104	Unified §5.5, l. 239	MERGE	FS-007	Checkpoint restore fence.
 docs/verification/v0.3-remediation/fetch-url-schema/baseline-catalog.json#wire	Actual observed pre-fix SDK descriptors	EVIDENCE_ONLY	MCP-001	19 names; compare observed corrected-head digests, 18 unchanged; fetch_url only corrected
-packages/contracts/src/development-v2.ts#fetch_url	Accepted PR #45 correction	RETAIN	MCP-002	Homogeneous singleton POST array minItems=maxItems=1, preserve all runtime checks
+packages/contracts/src/development-v2.ts#fetch_url	Accepted PR #45 correction	MERGE	MCP-002	Homogeneous singleton POST array minItems=maxItems=1, preserve all runtime checks
 docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A04-fresh-base	§12 A04	MERGE	FS-006	Admit two conflicting writes against one exact revision
 docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A04-stale-base	§12 A04	MERGE	FS-006	Let the second write execute after the first publication
 docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A04-same-size-edit	§12 A04	MERGE	FS-006	Introduce an equal-byte-length manual change before publication
@@ -933,30 +933,30 @@ docs/PROTOCOL.md#linearization-78	l.78	MERGE	FS-006	Manual edit blocks compensat
 docs/PROTOCOL.md#linearization-79	l.79	MERGE	OP-002	Result expiry preserves terminal effect
 docs/PROTOCOL.md#legacy-implicit-revision	l.81	RETIRE	FS-002	Unified §5 exact preconditions supersede implicit mutation baseline and legacy edit anchors
 docs/PROTOCOL.md#transfer-and-retention	ll.84-86	MERGE	FS-005	Explicit bounded private transfer, TTL, ACL; historical v1 sizes replaced by unified v2 bounds
-docs/PROTOCOL.md#operator-resolution	l.105	RETAIN	OP-002	Preserve original effect and exact observed revision/digest, release matching reservation only
+docs/PROTOCOL.md#operator-resolution	l.105	MERGE	OP-002	Preserve original effect and exact observed revision/digest, release matching reservation only
 docs/DESIGN.md#rpc-envelope	l.68	MERGE	OP-003	Strict scope, immutable IDs, durable intent/ACK/result; v1 envelope retained only where compatible internally
 docs/DESIGN.md#rpc-phases	ll.70-79	MERGE	OP-002	Terminal phases and immutable actual effect
-docs/DESIGN.md#queue-retry	l.81	RETAIN	OP-003	Bounded queue/deadline, safe read retry maximum two with jitter, not mutation replay
+docs/DESIGN.md#queue-retry	l.81	MERGE	OP-003	Bounded queue/deadline, safe read retry maximum two with jitter, not mutation replay
 docs/DESIGN.md#native-storage	l.84	MERGE	FS-007	Exact checkpoints, generation pointer, quotas and scoped scratch; isolated extension replaces GM
 docs/PERCHANCE_ADAPTER.md#source-interfaces	ll.9-20	MERGE	FS-006	Native editor getters/setters, readiness, pending viewer, dirty observations; lifecycle routes retired
-docs/PERCHANCE_ADAPTER.md#native-path-and-bytes	l.21	RETAIN	FS-001	Native segment grammar, binary/zero-byte equality; no markClean
-docs/BROWSER_IMPLEMENTATION.md#snapshot-budgets	ll.36-39	RETAIN	FS-007	1000 native src maximum and 64 MiB snapshot/checkpoint bound; internal writes subject to v2 public limits
+docs/PERCHANCE_ADAPTER.md#native-path-and-bytes	l.21	MERGE	FS-001	Native segment grammar, binary/zero-byte equality; no markClean
+docs/BROWSER_IMPLEMENTATION.md#snapshot-budgets	ll.36-39	MERGE	FS-007	1000 native src maximum and 64 MiB snapshot/checkpoint bound; internal writes subject to v2 public limits
 docs/BROWSER_IMPLEMENTATION.md#native-snapshot-consistency	ll.42-43	MERGE	FS-006	Complete bytes and observation generation, unobserved ABA caveat
 docs/BROWSER_IMPLEMENTATION.md#native-safety-audit	l.74	MERGE	FS-006	Fail closed missing guard without invoking Helper boot check
 docs/BROWSER_IMPLEMENTATION.md#observation-and-recovery	l.76	MERGE	FS-007	Observation does not overwrite payload pointer, BOM retained, staged chunks protected
-docs/BROWSER_NATIVE_AUDIT.md#native-readiness	ll.19-32	RETAIN	FS-006	Exact positively observed guard branches and independent final readback
-docs/BROWSER_NATIVE_AUDIT.md#bom	l.38	RETAIN	FS-001	Preserve BOM bytes
+docs/BROWSER_NATIVE_AUDIT.md#native-readiness	ll.19-32	MERGE	FS-006	Exact positively observed guard branches and independent final readback
+docs/BROWSER_NATIVE_AUDIT.md#bom	l.38	MERGE	FS-001	Preserve BOM bytes
 docs/BROWSER_NATIVE_AUDIT.md#observation-pointer	l.39	MERGE	FS-004	Separate observations from payload manifest
 docs/BROWSER_NATIVE_AUDIT.md#orphan-stage	l.40	MERGE	FS-007	Durable pending-generation protection
 docs/BROWSER_NATIVE_AUDIT.md#unknown-resolution	l.41	MERGE	OP-002	Original phase retained
-docs/BROWSER_NATIVE_AUDIT.md#pointer-publication	ll.51-60	RETAIN	FS-007	Lost ACK exact previous/intended/unknown branches; no recovery pointer write
-docs/GATEWAY_IMPLEMENTATION.md#late-observations	l.38	RETAIN	OP-002	Late terminal evidence cannot overwrite UNKNOWN
-docs/GATEWAY_IMPLEMENTATION.md#terminal-outbox	l.83	RETAIN	OP-003	Idempotent durable notice and ACK; duplicates no Activity revision bump
-docs/GATEWAY_IMPLEMENTATION.md#deadline-alarm	l.85	RETAIN	OP-003	Deadline expiry without browser, 60s max backoff and reject at notice capacity
+docs/BROWSER_NATIVE_AUDIT.md#pointer-publication	ll.51-60	MERGE	FS-007	Lost ACK exact previous/intended/unknown branches; no recovery pointer write
+docs/GATEWAY_IMPLEMENTATION.md#late-observations	l.38	MERGE	OP-002	Late terminal evidence cannot overwrite UNKNOWN
+docs/GATEWAY_IMPLEMENTATION.md#terminal-outbox	l.83	MERGE	OP-003	Idempotent durable notice and ACK; duplicates no Activity revision bump
+docs/GATEWAY_IMPLEMENTATION.md#deadline-alarm	l.85	MERGE	OP-003	Deadline expiry without browser, 60s max backoff and reject at notice capacity
 docs/GATEWAY_IMPLEMENTATION.md#unresolved-notices	l.87	MERGE	OP-002	Retain UNKNOWN/PARTIAL beyond 1000 event history and resolution preserves phase
 docs/RECOVERY.md#source-conflict	ll.8-12	MERGE	FS-006	Inspect current complete source and checkpoint; no blind retry
 docs/RECOVERY.md#restore	l.20	MERGE	FS-007	Source export and restore identity/digest/current revision/checkpoint; no Save
-docs/USER_SCRIPT_EXECUTION_MODEL.md#convergence	ll.20-24	RETAIN	OP-003	Read-only stable-source convergence, old effect retained, independent work continues
+docs/USER_SCRIPT_EXECUTION_MODEL.md#convergence	ll.20-24	MERGE	OP-003	Read-only stable-source convergence, old effect retained, independent work continues
 docs/USER_SCRIPT_EXECUTION_MODEL.md#failure-budget	ll.28-30	MERGE	OP-002	Two matching snapshots and exact resolution evidence; preserve unstable journal
 docs/TOOLS.md#current-7	l.7	MERGE	FS-003	Current v2 table/summary; supersedes historical forms
 docs/TOOLS.md#current-8	l.8	MERGE	FS-005	Current v2 table/summary; supersedes historical forms
@@ -1118,35 +1118,35 @@ docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A23-scratch-only-c
 docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A23-independent-readback	§12 A23	MERGE	SAVE-002	Return native provider success but mismatched independent saved files
 docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A23-provider-ack-loss	§12 A23	MERGE	SAVE-002	Lose provider receipt after dispatch then reconcile
 docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A23-ordinary-pin-cleanup	§12 A23	MERGE	SAVE-002	Finish Save with independently verified successful readback
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.01	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-003	Build a verified selected native read view for declared paths; One PJS path with 100 unrelated files reads none of those file contents
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.02	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-003	Bound prefix expansion before loading guest source bytes; Oversized prefix fails with bounded counts and allocations
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.03	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-003	Apply declared maximum bytes before read-view allocation; View over quota refuses before guest computation or publication
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.04	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-003	Amortize gateway permission checks across repeated local guest reads; 100 allowed reads use one read-view permit
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.05	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-002	Require exact pinned module versions and preserve supported scoped names; Incomplete name@1 fails and valid scoped exact-version fixture loads
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.06	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-002	Make module path authority explicit; Approved module definition and any required overlapping path rule are checked and documented
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.07	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-002	Reject inconsistent module/path declarations; Duplicate or unauthorized module path cannot expand access
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.08	Audit rev. 3 §3 / F09 remediation	RETAIN	COMPUTE-003	Preserve fresh verified native preconditions at staged publication; Updated file or permission narrowing after guest read view blocks publication
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.01	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-005	Return verified viewport logical dimensions; Reported width and height match actual controlled fixture or explicit mismatch error
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.02	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-005	Return measured viewport DPR or reason for unknown; No silent null for unreported DPR
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.03	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-005	Return measured viewport scale or reason for unknown; No silent null for unreported scale
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.04	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-003	Allow governed source resultPath with explicit permissions and preconditions; src write is fenced and absent permission blocks it before effect
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.05	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-001	Never treat unobserved preview revision as positively known stale; requireFresh:false does not run against an unknown or wrong preview
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.06	Audit rev. 3 §3 / F11 remediation	RETAIN	PREVIEW-003	Propagate bounded timeout into preview handling; Delayed or absent frame reply terminates with truthful effect classification
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.07	Audit rev. 3 §3 / F11 remediation	RETAIN	CAP-002	Integrate owner-proven real Firefox rect capture in one XPI with exact authorized preview proof; Positive proof of selected surface, exact bounds, freshness and pixel output accepted
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.08	Audit rev. 3 §3 / F11 remediation	RETAIN	CAP-002	Keep unsupported capture truthful and privacy preserving; No DOM reconstruction, unrelated pixels, fake success or permission bypass
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.09	Audit rev. 3 §3 / F11 remediation	RETAIN	CAP-003	Project verified image bytes through direct result correctly when available; MIME, digest, exact preview dimensions and one standard image block
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.10	Audit rev. 3 §3 / F11 remediation	RETAIN	CAP-004	Project verified image bytes through status result correctly when available; Original Grant and current scope checked and structured JSON does not duplicate base64
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.01	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-002	Allow authorized governed retrieval destination where contract permits; Safe src fixture is persisted with expected revision or explicit narrower documented owner decision
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.02	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-001	Keep exact approved-host and public-network policy fail closed when safety cannot be established; Credentials and unsafe destination fixtures make zero network requests
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.03	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-001	Keep redirect behavior explicitly bounded; Redirect rejected by configured zero-hop policy and no secondary request emitted
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.04	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-002	Classify dispatched POST timeout or lost receipt as unknown; No automatic replay and original operation status remains recoverable
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.05	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-003	Persist immutable source identity and verified revision for generator imports; Selected import manifest references exact verified source without mixing revisions
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.06	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-003	Persist selector and completeness in import manifest; Partial selection cannot be mistaken for full source
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.07	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-003	Reuse unchanged public import only with independent proof; Metered repeated verified scenario cuts duplicate reads and invalid proof triggers full verification
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.08	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-003	Preserve previous import pointer on failure; Mid-fetch source change leaves prior import manifest and bytes intact
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.09	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-003	Bound dependency processing for cycles; Cyclic fixture makes bounded calls and explicit outcome without recursive unbounded traversal
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.10	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-001	Propagate timeout and cancellation to real public adapter; Injected delayed source read aborts within operation deadline
-docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.11	Audit rev. 3 §3 / F12 remediation	RETAIN	FETCH-002	Preserve grouped retrieval effect receipts; Partial GET group faults report observed work and never publish mixed private bytes
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.01	Audit rev. 3 §3 / F09 remediation	MERGE	COMPUTE-003	Build a verified selected native read view for declared paths; One PJS path with 100 unrelated files reads none of those file contents
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.02	Audit rev. 3 §3 / F09 remediation	MERGE	COMPUTE-003	Bound prefix expansion before loading guest source bytes; Oversized prefix fails with bounded counts and allocations
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.03	Audit rev. 3 §3 / F09 remediation	MERGE	COMPUTE-003	Apply declared maximum bytes before read-view allocation; View over quota refuses before guest computation or publication
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.04	Audit rev. 3 §3 / F09 remediation	MERGE	COMPUTE-003	Amortize gateway permission checks across repeated local guest reads; 100 allowed reads use one read-view permit
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.05	Audit rev. 3 §3 / F09 remediation	MERGE	COMPUTE-002	Require exact pinned module versions and preserve supported scoped names; Incomplete name@1 fails and valid scoped exact-version fixture loads
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.06	Audit rev. 3 §3 / F09 remediation	MERGE	COMPUTE-002	Make module path authority explicit; Approved module definition and any required overlapping path rule are checked and documented
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.07	Audit rev. 3 §3 / F09 remediation	MERGE	COMPUTE-002	Reject inconsistent module/path declarations; Duplicate or unauthorized module path cannot expand access
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F09.08	Audit rev. 3 §3 / F09 remediation	MERGE	COMPUTE-003	Preserve fresh verified native preconditions at staged publication; Updated file or permission narrowing after guest read view blocks publication
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.01	Audit rev. 3 §3 / F11 remediation	MERGE	PREVIEW-005	Return verified viewport logical dimensions; Reported width and height match actual controlled fixture or explicit mismatch error
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.02	Audit rev. 3 §3 / F11 remediation	MERGE	PREVIEW-005	Return measured viewport DPR or reason for unknown; No silent null for unreported DPR
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.03	Audit rev. 3 §3 / F11 remediation	MERGE	PREVIEW-005	Return measured viewport scale or reason for unknown; No silent null for unreported scale
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.04	Audit rev. 3 §3 / F11 remediation	MERGE	PREVIEW-003	Allow governed source resultPath with explicit permissions and preconditions; src write is fenced and absent permission blocks it before effect
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.05	Audit rev. 3 §3 / F11 remediation	MERGE	PREVIEW-001	Never treat unobserved preview revision as positively known stale; requireFresh:false does not run against an unknown or wrong preview
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.06	Audit rev. 3 §3 / F11 remediation	MERGE	PREVIEW-003	Propagate bounded timeout into preview handling; Delayed or absent frame reply terminates with truthful effect classification
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.07	Audit rev. 3 §3 / F11 remediation	MERGE	CAP-002	Integrate owner-proven real Firefox rect capture in one XPI with exact authorized preview proof; Positive proof of selected surface, exact bounds, freshness and pixel output accepted
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.08	Audit rev. 3 §3 / F11 remediation	MERGE	CAP-002	Keep unsupported capture truthful and privacy preserving; No DOM reconstruction, unrelated pixels, fake success or permission bypass
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.09	Audit rev. 3 §3 / F11 remediation	MERGE	CAP-003	Project verified image bytes through direct result correctly when available; MIME, digest, exact preview dimensions and one standard image block
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F11.10	Audit rev. 3 §3 / F11 remediation	MERGE	CAP-004	Project verified image bytes through status result correctly when available; Original Grant and current scope checked and structured JSON does not duplicate base64
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.01	Audit rev. 3 §3 / F12 remediation	MERGE	FETCH-002	Allow authorized governed retrieval destination where contract permits; Safe src fixture is persisted with expected revision or explicit narrower documented owner decision
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.02	Audit rev. 3 §3 / F12 remediation	MERGE	FETCH-001	Keep exact approved-host and public-network policy fail closed when safety cannot be established; Credentials and unsafe destination fixtures make zero network requests
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.03	Audit rev. 3 §3 / F12 remediation	MERGE	FETCH-001	Keep redirect behavior explicitly bounded; Redirect rejected by configured zero-hop policy and no secondary request emitted
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.04	Audit rev. 3 §3 / F12 remediation	MERGE	FETCH-002	Classify dispatched POST timeout or lost receipt as unknown; No automatic replay and original operation status remains recoverable
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.05	Audit rev. 3 §3 / F12 remediation	MERGE	FETCH-003	Persist immutable source identity and verified revision for generator imports; Selected import manifest references exact verified source without mixing revisions
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.06	Audit rev. 3 §3 / F12 remediation	MERGE	FETCH-003	Persist selector and completeness in import manifest; Partial selection cannot be mistaken for full source
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.07	Audit rev. 3 §3 / F12 remediation	MERGE	FETCH-003	Reuse unchanged public import only with independent proof; Metered repeated verified scenario cuts duplicate reads and invalid proof triggers full verification
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.08	Audit rev. 3 §3 / F12 remediation	MERGE	FETCH-003	Preserve previous import pointer on failure; Mid-fetch source change leaves prior import manifest and bytes intact
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.09	Audit rev. 3 §3 / F12 remediation	MERGE	FETCH-003	Bound dependency processing for cycles; Cyclic fixture makes bounded calls and explicit outcome without recursive unbounded traversal
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.10	Audit rev. 3 §3 / F12 remediation	MERGE	FETCH-001	Propagate timeout and cancellation to real public adapter; Injected delayed source read aborts within operation deadline
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F12.11	Audit rev. 3 §3 / F12 remediation	MERGE	FETCH-002	Preserve grouped retrieval effect receipts; Partial GET group faults report observed work and never publish mixed private bytes
 docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-01.01	Unified implementation specification §§12–13 / OWNER-01 and Audit rev. 3 §§9–11	MERGE	FS-006	Verify native PJS/HTML/src identity and exact revisions in Firefox/Violentmonkey; Owner gate remains pending
 docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-01.02	Unified implementation specification §§12–13 / OWNER-01 and Audit rev. 3 §§9–11	MERGE	FS-006	Verify actual concurrent manual edit behavior; Owner gate remains pending
 docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-01.03	Unified implementation specification §§12–13 / OWNER-01 and Audit rev. 3 §§9–11	MERGE	SAVE-001	Verify actual preview and Save fencing; Owner gate remains pending
@@ -1204,22 +1204,213 @@ docs/v0.3/CAPTURE.md#probe	Firefox owner probe	EVIDENCE_ONLY	CAP-002	Standalone 
 docs/v0.3/CAPTURE.md#userscript-feasibility	Firefox extension authority supersedes historical feasibility	RETIRE	CAP-001	No companion, Chromium Element Capture or picker fallback; actual Firefox rect required
 docs/EXECUTION_IMPLEMENTATION.md#child-tool-broker	Unified §6.1	RETIRE	COMPUTE-001	No v2 generic child tool broker or guest commit loop
 docs/EXECUTION_IMPLEMENTATION.md#capture-unavailable	Firefox extension authority	RETIRE	CAP-001	Superseded architecture; unavailable reason only for real failed qualification
-docs/TOOL_PARITY_DETAILS.md#L15	historical parity	RETAIN	PREVIEW-003	Explicit freshness and bounded eval; newer v2 deadline and schema supersede legacy bounds.
-docs/TOOL_PARITY_DETAILS.md#L16	historical parity	RETAIN	PREVIEW-002	Once-only startup preamble and verified applied source.
-docs/TOOL_PARITY_DETAILS.md#L17	historical parity	RETAIN	PREVIEW-005	Persistence and reset; accepted v2 geometry bounds supersede older maxima.
-docs/TOOL_PARITY_DETAILS.md#L18	historical parity	RETAIN	COMPUTE-001	Isolated execution; v2 broker and timeout supersede legacy general tool facade.
-docs/TOOL_PARITY_DETAILS.md#L19	historical parity	RETAIN	FETCH-002	Exact byte effect and result; accepted v2 limits supersede historical provider ceilings.
-docs/TOOL_PARITY_DETAILS.md#L20	historical parity	RETAIN	FETCH-003	Verified immutable imports and explicit dependency fetch; v2 namespace and limits govern.
-docs/TOOL_PARITY_DETAILS.md#L29-L30	historical parity	RETAIN	COMPUTE-003	Retain ACL/staging/read-your-writes; general nested tools superseded by v2 explicit broker.
-docs/TOOL_PARITY_DETAILS.md#L37-L47	additive accepted decision	RETAIN	COMPUTE-002	Exact version pins, strict UTF-8, digest, permissions, module count and byte budgets.
-docs/TOOL_PARITY_DETAILS.md#L62	additive accepted decision	RETAIN	COMPUTE-002	Never strip unsupported input; mappings cannot change routing or privileges.
-docs/PARITY_NOTES.md#L11-L14	historical parity	RETAIN	PREVIEW-001	Explicit freshness, actual pixels not approximation, qualify native startup hook.
-docs/PARITY_NOTES.md#L15-L17	historical parity	RETAIN	COMPUTE-003	Native exact draft and staged write-set safeguards, no ambient access.
-docs/PARITY_NOTES.md#L25-L26	historical parity	RETAIN	CAP-002	Actual pixels; bounded approved host policy retained in FETCH-001.
-docs/PERCHANCE_ADAPTER.md#L45	native candidate	RETAIN	PREVIEW-001	Exact native context, correlation, readiness, diagnostics, no Helper access.
-docs/PERCHANCE_ADAPTER.md#L48	native candidate	RETAIN	FETCH-003	Public dependency/source routes; saved screenshot not preview proof.
-docs/BROWSER_IMPLEMENTATION.md#L64	implemented driver	RETAIN	SAVE-002	Independent saved readback, exact bytes and stable manifest.
-docs/BROWSER_IMPLEMENTATION.md#L66	implemented candidate	RETAIN	SAVE-001	Trusted controller-only Save context, durable intent and no replay.
-docs/BROWSER_IMPLEMENTATION.md#L68	implemented candidate	RETAIN	FETCH-003	Atomic immutable import snapshot, no agent mutation.
-docs/IMAGE_TRANSFER.md#L128-L143	transport contract	RETAIN	CAP-004	Exact scope, committed terminal refs, expiry, hydration and no replay.
-docs/EXECUTION_IMPLEMENTATION.md#L60-L69	historical evidence	EVIDENCE	PREVIEW-002	Static native source inspection is not real-browser qualification.
+docs/TOOL_PARITY_DETAILS.md#L15	historical parity	MERGE	PREVIEW-003	Explicit freshness and bounded eval; newer v2 deadline and schema supersede legacy bounds.
+docs/TOOL_PARITY_DETAILS.md#L16	historical parity	MERGE	PREVIEW-002	Once-only startup preamble and verified applied source.
+docs/TOOL_PARITY_DETAILS.md#L17	historical parity	MERGE	PREVIEW-005	Persistence and reset; accepted v2 geometry bounds supersede older maxima.
+docs/TOOL_PARITY_DETAILS.md#L18	historical parity	MERGE	COMPUTE-001	Isolated execution; v2 broker and timeout supersede legacy general tool facade.
+docs/TOOL_PARITY_DETAILS.md#L19	historical parity	MERGE	FETCH-002	Exact byte effect and result; accepted v2 limits supersede historical provider ceilings.
+docs/TOOL_PARITY_DETAILS.md#L20	historical parity	MERGE	FETCH-003	Verified immutable imports and explicit dependency fetch; v2 namespace and limits govern.
+docs/TOOL_PARITY_DETAILS.md#L29-L30	historical parity	MERGE	COMPUTE-003	Retain ACL/staging/read-your-writes; general nested tools superseded by v2 explicit broker.
+docs/TOOL_PARITY_DETAILS.md#L37-L47	additive accepted decision	MERGE	COMPUTE-002	Exact version pins, strict UTF-8, digest, permissions, module count and byte budgets.
+docs/TOOL_PARITY_DETAILS.md#L62	additive accepted decision	MERGE	COMPUTE-002	Never strip unsupported input; mappings cannot change routing or privileges.
+docs/PARITY_NOTES.md#L11-L14	historical parity	MERGE	PREVIEW-001	Explicit freshness, actual pixels not approximation, qualify native startup hook.
+docs/PARITY_NOTES.md#L15-L17	historical parity	MERGE	COMPUTE-003	Native exact draft and staged write-set safeguards, no ambient access.
+docs/PARITY_NOTES.md#L25-L26	historical parity	MERGE	CAP-002	Actual pixels; bounded approved host policy retained in FETCH-001.
+docs/PERCHANCE_ADAPTER.md#L45	native candidate	MERGE	PREVIEW-001	Exact native context, correlation, readiness, diagnostics, no Helper access.
+docs/PERCHANCE_ADAPTER.md#L48	native candidate	MERGE	FETCH-003	Public dependency/source routes; saved screenshot not preview proof.
+docs/BROWSER_IMPLEMENTATION.md#L64	implemented driver	MERGE	SAVE-002	Independent saved readback, exact bytes and stable manifest.
+docs/BROWSER_IMPLEMENTATION.md#L66	implemented candidate	MERGE	SAVE-001	Trusted controller-only Save context, durable intent and no replay.
+docs/BROWSER_IMPLEMENTATION.md#L68	implemented candidate	MERGE	FETCH-003	Atomic immutable import snapshot, no agent mutation.
+docs/IMAGE_TRANSFER.md#L128-L143	transport contract	MERGE	CAP-004	Exact scope, committed terminal refs, expiry, hydration and no replay.
+docs/EXECUTION_IMPLEMENTATION.md#L60-L69	historical evidence	EVIDENCE_ONLY	PREVIEW-002	Static native source inspection is not real-browser qualification.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-001	8 L269	MERGE	OP-002	Bound actual serialized UTF-8 envelope at 512 KiB. Retained in OP-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-002	8 L270	MERGE	OP-002	Bound serialized MCP inline JSON/text metadata independently of images. Retained in OP-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-003	8 L271	MERGE	FS-002	Bound primitive file count at 64. Retained in FS-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-004	8 L271	MERGE	FS-007	Bound native manifest count at 1,000. Retained in FS-007.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-005	8 L271	MERGE	FS-004	Bound listing page at 100 entries. Retained in FS-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-006	8 L273	MERGE	OP-005	Bound batch actions at 32. Retained in OP-005.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-007	8 L273	MERGE	OP-003	Allow one active operation per Workspace. Retained in OP-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-008	8 L273	MERGE	OP-003	Bound queued browser operations at eight per Workspace. Retained in OP-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-009	8 L274	MERGE	OP-003	Enforce interactive deadline and finite tool ceilings. Retained in OP-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-010	8 L272	MERGE	STORE-003	Bound decoded local file and source/local budget. Retained in STORE-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-011	8 L276	MERGE	OP-003	Retain bytes for at most ten minutes under the result budget. Retained in OP-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-012	8 L276	MERGE	OP-003	Retain ordinary terminal summaries under 7-day and 1,000-entry bounds. Retained in OP-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-013	8 L277	MERGE	STORE-003	Enforce 64 MiB default physical local budget. Retained in STORE-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-014	8 L277	MERGE	STORE-003	Retain last five unpinned checkpoints and protected roots. Retained in STORE-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-015	8 L275	MERGE	PERF-001	Preserve configurable heartbeat and HTTP fallback pacing. Retained in PERF-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-017	8 L278	RETIRE	AUTH-001	Superseded by accepted persistent consent and finite configurable access token lifetime; historical comparators retained.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-018	8 L278,303	MERGE	AUTH-001	Avoid per-operation OAuth KV writes. Retained in AUTH-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-019	8 L280	MERGE	PERF-002	Preserve actual O01–O07 SQL metering. Retained in PERF-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-020	8 L280	MERGE	PERF-002	Preserve bounded maintenance and keyset indexes. Retained in PERF-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-021	8 L280	MERGE	STORE-001	Preserve canonical Activity authority. Retained in STORE-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-022	8 L280	MERGE	STORE-001	Preserve canonical OperationStore authority. Retained in STORE-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-023	8 L280	MERGE	STORE-002	Preserve existing native and legacy readers. Retained in STORE-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-024	8 L280	MERGE	STORE-002	Keep migration opt-in and initialize new native authority only after verification. Retained in STORE-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-025	8 L280	MERGE	PERF-003	Measure legacy safety overhead separately. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-026	8 L280	MERGE	OBS-001	Preserve strict ingress, incident classification and artifact integrity. Retained in OBS-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-027	8 L282	MERGE	PERF-002	Avoid DB writes for routine read views, discovery, status and guest reads. Retained in PERF-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-028	8 L282	MERGE	PERF-002	Avoid per-chat heartbeat or selection state. Retained in PERF-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-029	8 L282	MERGE	PERF-002	Index target authorization and result lookup. Retained in PERF-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-030	8 L280,282	MERGE	PERF-001	Preserve optional hibernatable advisory WebSocket path. Retained in PERF-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-031	8 L282	MERGE	PERF-001	Deny application execution over notification socket. Retained in PERF-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-032	8 L282	MERGE	PERF-001	Preserve missed-wake fallback and feature-off/old-client compatibility. Retained in PERF-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-034	8 L282	MERGE	PERF-001	Avoid idle work-fetch polling with healthy push. Retained in PERF-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-035	8 L282	MERGE	PERF-001	Back off on transient faults and stop retrying permanent corruption or revoke. Retained in PERF-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-036	8 L282	MERGE	UI-003	Restrict manager remote refresh to visible panel. Retained in UI-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-037	8 L282	MERGE	UI-003	Prevent stale responses from overwriting newer panel state. Retained in UI-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-038	8 L282	MERGE	UI-003	Poll OAuth approvals only when relevant UI is visible. Retained in UI-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-039	8.1 L286	MERGE	PERF-003	Compare equivalent workloads with the exact v0.2 harness. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-040	8.1 L286	MERGE	PERF-003	Measure Worker and DO HTTP requests separately. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-041	8.1 L286	MERGE	PERF-003	Measure cursor SQL reads, writes, index and alarm costs. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-042	8.1 L286	MERGE	PERF-003	Measure OAuth KV and duration proxy separately. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-043	8.1 L286	MERGE	PERF-003	Measure payload, retained storage, native reads, hashing, GM traffic and latency. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-044	8.1 L286	MERGE	PERF-003	Exercise 0/150/999/1000 retained-history states. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-045	8.1 L286	MERGE	PERF-003	Measure 1/5/10/20/30 configured Workspaces plus 50 stress. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-046	8.1 L286,303	MERGE	PERF-003	Measure at least 10 and 20 Connectors independently from Workspace count. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-047	8.1 L286	MERGE	PERF-003	Measure 24-hour virtual cleanup and reconnect. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-048	8.1 L286	MERGE	PERF-003	Measure quota faults, stage transfer, large results and unknown effects. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-049	8.1 L286–297	MERGE	PERF-003	Report actual lifecycle cost rather than first-page or provider billing claims. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-050	8.1 L290	MERGE	PERF-003	Read targeted PJS or HTML in 100-src Workspace without unrelated reads. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-051	8.1 L291	MERGE	PERF-003	List metadata without content reads. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-052	8.1 L292	MERGE	PERF-003	Read ten selected files in one admission. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-053	8.1 L293	MERGE	PERF-003	Publish ten inline writes with one admission and coherent checkpoint. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-054	8.1 L293	MERGE	PERF-003	Meet ten-inline-write row-savings target. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-055	8.1 L294	MERGE	PERF-003	Measure hundred-read guest amplification. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-056	8.1 L295	MERGE	PERF-003	Preserve point status cost and routine read-only status. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-057	8.1 L296	MERGE	PERF-003	Meter idle healthy push work-fetch result. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-058	8.1 L297	MERGE	PERF-003	Meet native ordinary full lifecycle cost target. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-059	8.1 L298	MERGE	PERF-003	Eliminate child lifecycles for mixed batch. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-060	8.1 L298	MERGE	PERF-003	Meet mixed batch row-savings target. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-061	8.1 L299	MERGE	PERF-003	Keep agent startup free of Resource calls. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-062	8.1 L300	MERGE	PERF-003	Deduplicate unchanged local checkpoint data. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-063	8.1 L301	MERGE	PERF-003	Measure historical short OAuth TTL comparators. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-064	8.1 L301,303	MERGE	PERF-003	Measure accepted long finite OAuth candidate lifetimes. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-065	8.1 L303	RETIRE	PERF-003	Superseded by accepted persistent consent and finite configurable access token lifetime; historical comparators retained.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-066	8.1 L303	RETIRE	PERF-003	Superseded by accepted persistent consent and finite configurable access token lifetime; historical comparators retained.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-067	8.1 L303	MERGE	PERF-004	Report quota-based capacity without claiming guaranteed workspace/connector count. Retained in PERF-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-068	8.1 L303	MERGE	PERF-004	Keep estimated admission quota disabled by default pending recalibration. Retained in PERF-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-069	8.1 L303	MERGE	PERF-004	Separate new admission estimates from completion and recovery reserve. Retained in PERF-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-070	8.1 L303	MERGE	PERF-004	Account for per-Connector/Workspace fairness and payload/action weight. Retained in PERF-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-071	8.1 L303	MERGE	PERF-004	During provider outage preserve local evidence independently of budget. Retained in PERF-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-072	8.1 L303	MERGE	PERF-004	Roll daily accounting at UTC boundary and retain carry obligations. Retained in PERF-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-073	8.1 L303	MERGE	PERF-004	Label account usage unknown without authoritative data. Retained in PERF-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-074	8.1 L303	MERGE	AUTH-001	Preserve PKCE, exact audience, rotation and revocation for long-lived access. Retained in AUTH-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-075	8.2 L307	MERGE	OBS-001	Emit trace and execution structure needed for reconciliation. Retained in OBS-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-076	8.2 L307	MERGE	OBS-001	Protect raw data and private identities in routine logs. Retained in OBS-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-077	8.2 L307	MERGE	OBS-001	Bound Activity retention and sample optional meters. Retained in OBS-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-078	8.2 L307	MERGE	OBS-001	Separate liveness from readiness and classify faults. Retained in OBS-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-079	8.2 L307	MERGE	OBS-001	Display local actual outcome, uncertainty and redacted export. Retained in OBS-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-080	8.2 L307	MERGE	OBS-001	Keep exact recovery history with independent readback. Retained in OBS-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-001	9 L311	MERGE	STORE-004	Inventory all 52 original tools plus runtime and compatibility surfaces. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-002	9 L311	MERGE	STORE-004	Remove the exact deprecated public tool surface. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-003	9 L311	MERGE	STORE-004	Remove active Resource seeding and CRUD/editor/workflows. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-004	9 L311	MERGE	STORE-004	Remove obsolete provider effects after auditing unresolved state. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-005	9 L311	MERGE	STORE-004	Preserve historical evidence and authoritative archival readers. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-006	9 L311	MERGE	STORE-004	Restrict Resource export to bounded operator archive. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-007	9 L311	MERGE	STORE-004	Retain evidence until explicit export review and deletion authorization. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-008	9 L311	MERGE	STORE-004	Preserve read-only scoped paid-media intent/artifact recovery. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-009	9 L311	MERGE	STORE-004	Retire maintenance only when no Hold or TTL depends on it. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-010	9 L311	MERGE	STORE-004	Preserve generic BLOB/image transfer and scoped artifact recovery. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-011	9 L311	MERGE	STORE-004	Remove unused parser and search dependencies after import audit. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-012	9 L311	MERGE	STORE-004	Keep operator-native generator lifecycle via Perchance UI. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-013	9 L311	MERGE	STORE-004	Preserve native/legacy storage markers outside active archival hot path. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-015	9 L313	MERGE	REL-001	Package versioned knowledge as ZIP and individual Markdown. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-016	9 L313	MERGE	REL-001	Include START-HERE, AGENT-INSTRUCTIONS and TOOL-REFERENCE. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-017	9 L313	MERGE	REL-001	Cover target, idempotency, batching and stale/unknown recovery examples. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-018	9 L313	MERGE	REL-001	Record version, compatible protocol, hashes and provenance. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-019	9 L313	MERGE	REL-001	Include the eleven existing domain skills and examples. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-020	9 L313	MERGE	REL-001	Retain generator-development as advisory guidance. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-021	9 L313	MERGE	REL-001	Document placement in ChatGPT Project and generic client context. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-022	9 L313	MERGE	REL-001	Teach exact target and verified edit/test/Save workflow. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-023	9 L313	MERGE	REL-001	Prevent stale-target retargeting and uncertain effect replay in guidance. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-024	9 L313	MERGE	REL-001	Document fallback when knowledge is missing or mismatched. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-025	9 L313	MERGE	REL-001	Keep knowledge out of Worker runtime. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-001	10 L317	MERGE	UI-001	Keep compact native overlay navigation usable without Gateway. Retained in UI-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-002	10 L317	MERGE	UI-001	Remove Library, media and redundant lifecycle navigation. Retained in UI-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-003	10 L317	MERGE	UI-001	Render exact Workspace slot and current editor identity. Retained in UI-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-004	10 L317	MERGE	UI-001	Render Workspace revisions and operation outcome. Retained in UI-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-005	10 L317	MERGE	UI-004	Keep Workspace table searchable, sortable and paged. Retained in UI-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-006	10 L317	MERGE	UI-001	Render Connector endpoint and assignment count. Retained in UI-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-007	10 L317	MERGE	UI-001	Render Connector grant status and exact OAuth approval. Retained in UI-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-008	10 L317	MERGE	UI-002	Expose contextual Connector suspension/revocation and assignment controls. Retained in UI-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-009	10 L317	MERGE	UI-004	Keep UI selection and filters local. Retained in UI-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-010	10 L317	MERGE	UI-004	Prevent duplicate refresh loops and nested scrolling. Retained in UI-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-011	10 L317	MERGE	UI-004	Preserve accessible native controls in shipped bundle. Retained in UI-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-012	10 L317	MERGE	UI-001	Distinguish pending, error and blocked/unknown states. Retained in UI-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-013	10 L317	MERGE	UI-001	Use isolated manager and trusted event boundaries. Retained in UI-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-014	10 L317	MERGE	UI-004	Test shipped manager in browser with synthetic fixtures. Retained in UI-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-015	10 L317	MERGE	UI-004	Qualify real Firefox/Violentmonkey operation separately. Retained in UI-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-016	10 L317	MERGE	UI-002	Use one explicit reassignment action in ready editor. Retained in UI-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-017	10 L317	MERGE	UI-002	Show extra confirmation only for dirty, unknown or transfer cases. Retained in UI-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-018	10 L317	MERGE	UI-002	Keep operator transition actions distinct. Retained in UI-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-019	10 L317	MERGE	UI-002	Disable conflicting actions while a mutation is pending. Retained in UI-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-020	10 L317	MERGE	UI-002	Bind every management request to expected revision and idempotency key. Retained in UI-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-021	10 L317	MERGE	UI-003	Reject delayed newer-view overwrite using explicit generation boundary. Retained in UI-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-022	10 L317	MERGE	UI-002	Reconcile lost mutation acknowledgement with original receipt. Retained in UI-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S10-023	10 L317	MERGE	UI-001	Preserve unsaved native draft and manual changes during management. Retained in UI-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-001	11 L321	MERGE	REL-002	Inspect actual code before phase work and record bounded phase plan. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-002	11 L321	MERGE	REL-002	Run focused tests and strict typecheck per phase. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-003	11 L321	MERGE	REL-002	Review diff and retained security invariants for each checkpoint. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-004	11 L321	MERGE	REL-002	Commit and verify meaningful nondeploying checkpoints. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-005	11 L321	MERGE	REL-002	Proceed autonomously between available phases. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-006	11 L325	MERGE	REL-002	Establish authority and baseline before runtime edits. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-007	11 L325	MERGE	REL-002	Preserve and reproduce baseline benchmark evidence. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-008	11 L321	MERGE	REL-002	Keep development nondeploying and final PR unmerged. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-009	11 L321	MERGE	REL-002	Keep offline CI sparing and use exact-head qualification. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-010	11 L321	MERGE	REL-002	Remove tests only with retired requirement and negative replacement. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-011	11 L321	MERGE	REL-002	Keep new tests deterministic and hermetic. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-012	11 L321	MERGE	REL-002	Keep prior valid tests and reproducible evidence. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-014	11 L332	MERGE	REL-001	Qualify knowledge and legacy retirement as a bounded release gate. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-015	11 L333	MERGE	UI-002	Qualify compact manager, explicit consent and rollout compatibility. Retained in UI-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-017	11 L337	MERGE	STORE-002	Keep native data migration independent of v2 authorization. Retained in STORE-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-018	11 L337	MERGE	STORE-002	Preserve v0.2 pre-index nonempty Workspace quiescence path. Retained in STORE-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-019	11 L337	MERGE	STORE-004	Leave Resource unseeded during v2 migration and fresh setup. Retained in STORE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-020	11 L327	MERGE	SCOPE-004	Qualify durable reassignment, receipt and dispatch fencing. Retained in SCOPE-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-021	11 L330	MERGE	OP-005	Qualify composition and recovery as one Operation. Retained in OP-005.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-022	11 L328	MERGE	STORE-003	Qualify Binding/Assignment/Epoch isolation and crash recovery. Retained in STORE-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-023	11 L329	MERGE	FS-005	Qualify strict filesystem primitives and transfers. Retained in FS-005.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-024	11 L331	MERGE	SAVE-002	Qualify preview and Save as independent execution contracts. Retained in SAVE-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-025	11 L334	MERGE	PERF-003	Qualify benchmark and budget program against same offline workload. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-026	11 L335	MERGE	REL-002	Qualify exact-head release and deliver required packages. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-001	13 L384	MERGE	REL-002	Keep old deployment/data/credentials intact during remediation. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-002	13 L384	MERGE	STORE-003	Make backup/export of customized Resource, native draft and local operation evidence available. Retained in STORE-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-003	13 L384	MERGE	REL-001	Use matching exact userscript and Gateway artifacts. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-004	13 L384	MERGE	REL-002	Use operator-only setup with execution disabled until verified. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-005	13 L384	MERGE	REL-002	Require compatibility rollout with old credential migration on existing installation. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-006	13 L384	MERGE	REL-002	Reauthorize each Connector only for the explicit first v2 setup. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-007	13 L384	MERGE	STORE-002	Keep rollout feature and archive deletion decisions explicit. Retained in STORE-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-009	13 L384	MERGE	REL-002	Reserve live checks and provider fixtures to operator. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-010	13 L384	MERGE	REL-002	Keep Cloudflare deployment and production verification under owner control. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-011	13 L384	MERGE	REL-002	Confirm preview builds disabled through owner-controlled evidence. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-012	13 L386	MERGE	REL-002	Deliver repository commit, tree and unmerged PR links. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-013	13 L386	MERGE	REL-002	Publish current versioned specifications and phase completion evidence. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-014	13 L386	MERGE	REL-002	Publish changed contracts and exact removal inventory. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-015	13 L386	MERGE	REL-002	Deliver migration, rollback and owner checklist. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-016	13 L386	MERGE	PERF-003	Deliver native/legacy benchmark evidence and capacity assumptions. Retained in PERF-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-017	13 L386	MERGE	REL-002	Deliver security, race and fault evidence without secrets. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-018	13 L386	MERGE	REL-002	Report every unresolved gate and deviation explicitly. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-019	13 L386	RETIRE	REL-001	Superseded by owner single-XPI authority and consolidation plan.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-020	13 L386	MERGE	REL-001	Package Worker ZIP and source ZIP from exact head. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-021	13 L386	MERGE	REL-001	Package candidate ZIP and agent knowledge ZIP plus individual Markdown. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-022	13 L386	MERGE	REL-001	Verify release metadata and external package SHA-256 values. Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-023	13 L386	MERGE	REL-002	Keep offline, production and product acceptance distinct. Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-001	Owner decision 2026-11-28	MERGE	SYS-001	One XPI installs all browser-client features without userscript or companion Retained in SYS-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-002	Owner decision 2026-11-28	MERGE	SYS-003	Reuse one controller core across staged browser adapters Retained in SYS-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-003	Owner decision 2026-11-28	MERGE	SYS-003	Extension isolated content controller restricts page-realm access Retained in SYS-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-004	Owner decision 2026-11-28	MERGE	CAP-001	Privileged capture verifies internal sender tab and document Retained in CAP-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-005	Owner decision 2026-11-28	MERGE	CAP-001	Broad Firefox capture privilege disclosed and app ACL checked Retained in CAP-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-006	Owner decision 2026-11-28	MERGE	CAP-002	Capture actual compositor pixels of bound preview only Retained in CAP-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-007	Owner decision 2026-11-28	MERGE	CAP-002	Reject uncertain crop and unwanted compositor overlays Retained in CAP-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-008	Owner decision 2026-11-28	MERGE	CAP-002	Fence screenshot with full native preview and binding proof Retained in CAP-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-009	Owner decision 2026-11-28	MERGE	CAP-003	Report actual image and viewport geometry accurately Retained in CAP-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-010	Owner decision 2026-11-28	MERGE	CAP-004	Preserve bounded screenshot artifact and MCP projection Retained in CAP-004.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-011	Owner decision 2026-11-28	MERGE	CAP-002	Discard pixels on capture race, cancel or permission loss Retained in CAP-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-012	Owner decision 2026-11-28	MERGE	STORE-003	Preserve full extension local operation state across restart Retained in STORE-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-013	Owner decision 2026-11-28	MERGE	STORE-003	Handle extension persistence limits and uncertain writes safely Retained in STORE-003.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-014	Owner decision 2026-11-28	MERGE	OBS-001	Never expose secrets to preview/page or diagnostic exports Retained in OBS-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-015	Owner decision 2026-11-28	MERGE	PERF-001	Preserve gateway transport and browser background liveness Retained in PERF-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-016	Owner decision 2026-11-28	MERGE	SCOPE-005	Support explicit provenance-checked GM migration or fresh pair Retained in SCOPE-005.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-017	Owner decision 2026-11-28	MERGE	SYS-005	Reject mixed gateway/client versions and duplicate active writers Retained in SYS-005.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-018	Owner decision 2026-11-28	MERGE	REL-001	Build and verify reproducible stable-ID Firefox XPI Retained in REL-001.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-019	Owner decision 2026-11-28	MERGE	REL-002	Qualify real Developer Edition browser lifecycle and integration Retained in REL-002.
+docs/verification/v0.3-remediation/SPEC-06-13.md#EXT-020	Owner decision 2026-11-28	MERGE	STORE-002	Make rollback preserve Holds and revoked-grant invariants Retained in STORE-002.
