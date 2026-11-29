@@ -599,10 +599,10 @@ test("offline Settings exports source and validates the exact local host list wi
     const area=f.root.querySelector<HTMLTextAreaElement>('[aria-label="Exact approved public hostnames"]')!;
     await until(()=>!area.disabled);
     assert.equal(area.value,"example.com");
-    area.value="https://example.com";
-    f.click("Save approved fetch hosts");
-    await until(()=>f.root.textContent?.includes("Enter exact public hostnames only")??false);
-    assert.equal(saved,0);
+    for(const invalid of ["https://example.com","*.trusted.net","127.0.0.1","localhost","service.internal","trusted.net:443","trusted.net/path","user@trusted.net"]){
+      area.value=invalid;f.click("Save approved fetch hosts");await until(()=>f.root.textContent?.includes("Enter exact public hostnames only")??false);
+      assert.equal(saved,0);assert.deepEqual(hosts,["example.com"]);
+    }
     area.value="EXAMPLE.NET\nexample.net";
     f.click("Save approved fetch hosts");
     await until(()=>saved===1&&[...f.root.querySelectorAll("button")].some(b=>b.textContent==="Export source backup separately"&&!b.disabled));
@@ -957,5 +957,95 @@ test("local stop while Gateway is unavailable acknowledges possible dispatched e
   try{
     await f.manager.open("Workspaces");f.click("Stop this tab");await until(()=>stopped===1);
     assert.match(f.root.textContent??"",/Previously dispatched effects may still complete/);
+  }finally{f.close();}
+});
+
+test("late Gateway snapshot cannot replace a newer section",async()=>{
+  const f=setup();const original=f.client.request;let release:((value:unknown)=>void)|undefined;
+  try{
+    f.client.request=async(method,path,body,opts)=>{
+      if(method==="GET"&&path.endsWith("/workspaces")&&!release)return new Promise(resolve=>{release=resolve;});
+      return original(method,path,body,opts);
+    };
+    const stale=f.manager.open("Workspaces");await until(()=>!!release);
+    await f.manager.open("Agents");
+    release!({items:[{id:"stale",label:"Stale Workspace",revision:1,contractVersion:2}],revision:1});
+    await stale;
+    assert.equal(f.root.querySelector('[role=tab][aria-selected=true]')?.textContent,"Connectors");
+    assert.doesNotMatch(f.root.textContent??"",/Stale Workspace/);
+  }finally{f.close();}
+});
+
+test("Workspace details expose only exact observed Activity and verified revisions without extra requests",async()=>{
+  const f=setup();const known="sha256:"+"a".repeat(64);
+  f.ws.push({id:"w1",label:"Studio",revision:1,contractVersion:2,epoch:3,bindingRevision:2,bindingGeneration:2,assignmentGeneration:1,binding:{generatorId:"gen",slug:"generator",draftId:"",browserInstallationId:"install"},sourceRevision:{value:known,verified:true},previewRevision:{value:known,verified:false},savedRevision:{value:null,verified:false}});
+  const original=f.client.request;
+  f.client.request=async(method,path,body,opts)=>path.endsWith("/activity")?{items:[
+    {workspaceId:"w1",operationId:"foreign",epoch:4,bindingRevision:2,phase:"SUCCEEDED",tool:"save_generator",timestamp:100},
+    {workspaceId:"w1",operationId:"original",epoch:3,bindingRevision:2,phase:"UNKNOWN",tool:"write",timestamp:1}
+  ],revision:1}:original(method,path,body,opts);
+  try{
+    await f.manager.open("Workspaces");
+    assert.match(f.root.textContent??"",/SourceRevision: sha256:a{64}/);
+    assert.match(f.root.textContent??"",/PreviewRevision: UNKNOWN \(no verified native readback\)/);
+    assert.match(f.root.textContent??"",/SavedRevision: UNKNOWN \(no verified native readback\)/);
+    assert.match(f.root.textContent??"",/Last result: UNKNOWN/);
+    await f.manager.open("Activity");await f.manager.open("Workspaces");
+    const before=f.calls.length;f.click("More");
+    assert.equal(f.calls.length,before);
+    assert.match(f.root.textContent??"",/Last result \(observed .*\): UNKNOWN · write/);
+    assert.doesNotMatch(f.root.textContent??"",/Last result \(observed .*\): SUCCEEDED · save_generator/);
+    f.ws[0]!.binding=null;f.manager.setStatus({connection:"connected",workspace:"w1"});await f.manager.refresh();
+    assert.match(f.root.textContent??"",/Native draft: Unbound/);
+    assert.match(f.root.textContent??"",/Last result: UNKNOWN/);
+    assert.equal([...f.root.querySelectorAll(".pill")].some(p=>p.textContent==="Connected"),false);
+  }finally{f.close();}
+});
+
+test("TAB_BUSY routes directly to Recovery without retrying the attach",async()=>{
+  let attempts=0;
+  const f=setup({attach:async()=>{attempts++;throw Object.assign(new Error("Active lease"),{code:"TAB_BUSY"});}});
+  f.connectors.push({id:"c1",label:"ChatGPT",contractVersion:2,revision:1,suspended:false,endpoint:"https://gateway.test/mcp/c1"});
+  f.ws.push({id:"w1",label:"Held",revision:1,contractVersion:2,connectorId:"c1",binding:{generatorId:"gen",slug:"generator",draftId:"",browserInstallationId:"install"}});
+  const original=f.client.request;
+  f.client.request=async(method,path,body,opts)=>path.endsWith("/recovery")?{action:"WAIT_FOR_LEASE",activeLease:{epoch:8,expiresAt:Date.now()+180000},blockingOperations:[]}:original(method,path,body,opts);
+  try{
+    await f.manager.open("Workspaces");f.click("Connect");await until(()=>f.root.querySelector('[role=tab][aria-selected=true]')?.textContent==="Recovery");
+    await until(()=>[...f.root.querySelectorAll("button")].some(b=>b.textContent==="Inspect operations"&&!b.disabled));
+    f.click("Inspect operations");await until(()=>f.root.textContent?.includes("WAIT_FOR_LEASE")??false);
+    assert.match(f.root.textContent??"",/Another editor holds the lease/);assert.equal(attempts,1);
+  }finally{f.close();}
+});
+
+test("exact retained acknowledgement identifies one journal and never clears its peers",async()=>{
+  const scope={id:"scope-a",installationId:"install",workspaceId:"w1",assignmentGeneration:2,bindingGeneration:3,epoch:4,nativeIdentityDigest:"identity",journalCount:2,stageCount:0,checkpointCount:0};
+  const calls:unknown[][]=[];
+  const f=setup({localRecoveryScopes:async()=>[scope],inspectLocalRecovery:async()=>({scope,revision:"rev",records:[
+    {id:"journal-a",kind:"JOURNAL",state:"UNKNOWN",baseRevision:"rev",paths:[],acknowledgement:"token-a"},
+    {id:"journal-b",kind:"JOURNAL",state:"PARTIAL",baseRevision:"rev",paths:[],acknowledgement:"token-b"}
+  ]}),resolveRetainedLocalHold:async(...args)=>{calls.push(args);}});
+  try{
+    await f.manager.open("Recovery");f.click("List retained local scopes");await until(()=>!!f.root.querySelector('[aria-label="Retained Binding and Epoch"]'));
+    f.click("Inspect retained scope");await until(()=>f.root.textContent?.includes("journal-b")??false);
+    f.click("Review local Hold");f.click("Confirm change");await until(()=>calls.length===1);
+    assert.deepEqual(calls[0]!.slice(0,3),["scope-a","journal-a","token-a"]);
+    assert.equal(calls.length,1);
+  }finally{f.close();}
+});
+
+test("Settings reports verified rollout and rejects stale truth after a Gateway refresh failure",async()=>{
+  const f=setup(),original=f.client.request;let offline=false;
+  f.client.request=async(method,path,body,opts)=>{
+    if(offline)throw new Error("Gateway offline");
+    const out=await original(method,path,body,opts);
+    return path.endsWith("/state")?{...out as object,rollout:{developmentContractV2Enabled:true,developmentContractV2ExecutionEnabled:false,canonicalStorageMode:"native",binaryPayloadsEnabled:true,pushNotificationsEnabled:false,admissionBudgetEnabled:false,oauthGrantPersistence:"UNTIL_REVOKED",oauthAccessTokenTtlSeconds:2073600}}:out;
+  };
+  try{
+    await f.manager.open("Settings");
+    assert.match(f.root.textContent??"",/Execution: Disabled/);assert.match(f.root.textContent??"",/Canonical storage: native/);
+    assert.match(f.root.textContent??"",/OAuth authorization: Until explicitly revoked/);
+    offline=true;await f.manager.refresh();
+    assert.match(f.root.textContent??"",/Gateway contract, storage, transport and capability status: UNKNOWN/);
+    assert.doesNotMatch(f.root.textContent??"",/Canonical storage: native/);
   }finally{f.close();}
 });

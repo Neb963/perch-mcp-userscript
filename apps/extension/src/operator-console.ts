@@ -829,7 +829,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(!ws.length){main.append(node("p","No Workspaces yet. Create one above.","empty"));return;}
     compactTable("Workspaces",ws,(w,label,scope,primary,detail)=>{
       const connector=connectors.find(c=>c.id===w.connectorId),hasBinding=!!w.binding;
-      const b=asRow(w.binding),connected=status.connection==="connected"&&status.workspace===w.id;
+      const b=asRow(w.binding),connected=hasBinding&&exactEditor(w,s.identity)&&status.connection==="connected"&&status.workspace===w.id;
       label.append(node("strong",str(w.label)));label.title=str(w.label)+" · "+str(w.id);
       const box=detail;
       text(scope,hasBinding?str(b.slug)+" · draft "+JSON.stringify(str(b.draftId)):"No editor linked","compact-meta");

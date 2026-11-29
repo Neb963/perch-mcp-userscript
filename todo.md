@@ -4,6 +4,7 @@ Phase: C12 and independently eligible C13 — operator console and public contra
 Branch: consolidation
 
 ## Active checklist
+- [x] Sole-console removal passed exact-head [CI 46319031611](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46319031611): a2a3f478ee19683a9a68ef511b43f29aa2d179b7 / tree 7243dd4142d92bd0799597d9cb844c68c49e0a1a, 865 passed, 0 failed, 1 historical skip; all offline steps passed. XPI decreased 31,465 bytes; 124 unresolved, offlineComplete=false.
 - [x] Exact-head [CI 46318510220](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46318510220) at 78be26a6a039ae175f69321b689226daecb96546 / tree e9661f38a93bdb14b8b5485fa85ba4711d1be5a3: 892 passed, 0 failed, 1 historical skip; all CI steps passed. 124 unresolved, offlineComplete=false.
 - [x] C12 prior ported local recovery, Settings, Activity, guarded mutations, OAuth approvals, policy and compact tables passed exact-head [CI 46316111786](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46316111786) at a248c35a1ac747030db84244bb3c1c84c6ba1ff0 / tree 9d42a2841ae70aa1c8a4aa22139ba59535722114: 883 passed, 0 failed, 1 historical skip; all workflow steps passed. Conformance unresolved 124, offlineComplete=false.
 - [x] C12 migrate Grant revocation integration to task-first console (active permanent Grant, explicit confirmation, lost POST response, terminal readback); verify exact-head CI. Terminal revoked Grant now explicitly states no further authorization, with no permanent-active qualifier.
@@ -13,8 +14,8 @@ Branch: consolidation
 - [x] C12 fence remote snapshots, asynchronous preflights and Recovery inspection by pairing instance and Workspace revision; distinguish unknown storage blockers and route v2 Holds to exact retained scope; verify new unit regressions.
 - [x] C12 scoped automatic retirement, visibility invalidation, trusted keyboard events, TAB_BUSY Recovery routing and rollout truth; verify CI. Ported optional layout fixture to task-first console with 30/50-row desktop/mobile and local-only controls; real renderer not run.
 - [x] C12 ported exact operation resolution, production closed-root event rejection, hostile label/endpoint, pagination, retained archives, settings export and bounded polling regressions. Local stop reports dispatched effect uncertainty; cached Activity evidence is exact-pairing and exact Workspace epoch/Binding only. Verify CI.
-- [ ] C12 migrate remaining retained unit cases and historic offline fixture consumers; retire obsolete UI only after preserving tests.
-- [ ] C12 migrate browser fixture and retained unit cases; remove duplicate legacy manager only after consumer inventory and preserving current obligations.
+- [ ] C12 final current-console regression migration: exact Activity/Binding provenance, stale snapshot, TAB_BUSY, exact Hold acknowledgement, rollout outage, host rejection. Old offline-manager browser scripts superseded by current e2e/manager-layout.mjs and current tests; actual renderer remains unqualified. Verify exact head.
+- [x] Remove duplicate manager runtime and CSS; retire legacy manager-only test fixture; preserve the recovery APIs and retained evidence exports.
 - [ ] C13 historical public dispatch removal and exact 19-wire/SDK authorization regressions passed CI 46316111786; finish remaining contract consumer inventory, preserve legacy durable recovery fixtures for C14.
 - [ ] C14 storage and retirement; subsequent phases per project IMPLEMENTATION.md.
 
@@ -52,4 +53,4 @@ C10: 35 runtime source files relocated to apps/extension/src; old editor manager
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: verify sole-console removal and ported remaining regressions. Retain historical browser scripts temporarily until exact consumer migration is checked; C13 inventory follows.
+Next action: verify final C12 fixture migration, then public-contract consumer inventory and C13; C14 preservation gates remain.
