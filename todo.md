@@ -1002,3 +1002,10 @@ Final CI provenance correction: offline PR checkout explicitly selects pull_requ
 - **Verification:** run exact-head nondeploying PR CI (typecheck, unit+integration, offline benchmark, build, artifact integrity and Wrangler dry-run). Any failures require root fixes and repeat; operator-only Firefox/Cloudflare/ChatGPT end-to-end acceptance remains pending. Do not merge, deploy, manipulate live generators or delete legacy configuration.
 - **Open investigation:** 503 health is not equivalent to failed OAuth—token exchange succeeded in gateway audit. Verify with exact head and classify any remaining client-init error on next owner-supplied diagnostics; no invented root cause.
 
+
+### Legacy v1 Hold recovery qualification (2026-11-29)
+- New XPI cannot import old Violentmonkey GM storage; old Workspace evidence must not be silently adopted under a new v2 Binding.
+- Add **human-acknowledged native-only** v1 recovery only when the original local VFS read returns `SCOPE_UNBOUND` or `SCOPE_DENIED`: exact old generator identity, two stable native source snapshots, SHA-256 digest, explicit provenance in the Gateway resolution, no local journal replay/deletion. Retain the full VFS path whenever accessible; v2 exact-binding recovery must never take this fallback.
+- Negative tests: wrong generator, changing native source, unavailable native readback, v2 isolation, missing operator evidence, zero duplicate native effects. The old user-script-only scratch files remain external and uninspected.
+- Operator still must inspect/acknowledge the particular historical operation before legacy reset, and verify the native editor directly. This does **not** qualify live production until user installs the exact matching XPI and Worker.
+
