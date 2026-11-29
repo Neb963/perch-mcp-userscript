@@ -4,8 +4,9 @@ Phase: C01 — Authority, identities, lifecycle
 Branch: consolidation
 
 ## Active checklist
-- [x] Read AGENTS owner decisions, Firefox/remediation authority, OAuth lifetime, unified spec §§1–2, and all 156 S01/S02 register rows. Drafted 19 SYS/ID/AUTH/SCOPE clauses and mapped each of those rows plus 17 direct authority locators in `.consolidation/extraction.tsv`. This is a first slice, not completed C01.
-- [ ] Continue C01: inspect acceptance and audit rows for identities/authorization/lifecycle; map remaining applicable primary/legacy source clauses, extension verification/setup and existing authorized scoped local cache vs fresh effect checks; add missing requirements. Review draft against exact expected results, not just row names.
+- [x] Read AGENTS owner decisions, Firefox/remediation authority, OAuth lifetime, unified spec §§1–2, and all 156 S01/S02 register rows. Drafted 19 SYS/ID/AUTH/SCOPE clauses and mapped each of those rows plus 17 direct authority locators in `.consolidation/extraction.tsv`. First slice.
+- [x] Extract selected A01–A03/A05–A09/A17/A26/A28/A30 and F10/F15/F16/F21/OAUTH/CLEAN-INSTALL/OWNER-02 atomic rows: 193 additional unique mapped locators. Added explicit OAuth fault, PKCE, rotation, revocation, retention, lease lifecycle, clean setup and owner acceptance rules; no new authority cutover.
+- [ ] Continue C01: inspect remaining identity/authorization/lifecycle primary and historical source clauses (including original protocol, connector/setup, extension verification and audit cross-domain rows); reconcile local storage-only proof cache vs fresh effect checks, capture/compute permission boundaries and remaining exact numeric approval/lease/Grant limits. Review draft against all exact expected results and cross-domain obligations.
 - [ ] Check forward/inverse coverage for C01, especially revocation, restart and concurrent Binding. Do not cut over authority before C05.
 
 ## Completed phases
@@ -25,4 +26,4 @@ C00 — baseline reproduced by GitHub tree identity. Main `b3b7877cd7f961fcfc442
 - Capture format/availability, compute/consent, delivery, cost and historical obligation conflicts are to be resolved in C01–C05, not guessed from existing code.
 
 ## Resume
-Next action: C01 acceptance/audit and remaining primary-source extraction; draft SPEC is explicitly noncanonical pending C05. Keep all historical sources until cutover. Draft [PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46). IMPLEMENTATION.md is supplied in the project, not permanent product authority. Branch checkpoint is the remote source of truth.
+Next action: C01 remaining primary-source and cross-domain extraction; draft SPEC is explicitly noncanonical pending C05. Keep all historical sources until cutover. Draft [PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46). IMPLEMENTATION.md is supplied in the project, not permanent product authority. Branch checkpoint is the remote source of truth.

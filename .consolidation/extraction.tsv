@@ -172,3 +172,196 @@ docs/v0.3/REMEDIATION-AUTHORITY.md#CLEAN-INSTALL-01	l.11	MERGE	SYS-005	clean exp
 docs/v0.3/OAUTH-LIFETIME.md#Authority	Authority	MERGE	AUTH-001	persistent Grant and finite access
 docs/v0.3/OAUTH-LIFETIME.md#Decision	Decision	MERGE	AUTH-001	24-day default, 60s–10y override and retry/quota
 docs/v0.3/OAUTH-LIFETIME.md#Acceptance	Acceptance	MERGE	AUTH-001	ten SDK TTL values and OWNER-02/04
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A01-connector-a	§12 A01	MERGE	AUTH-005	Discover with A owning W1 and W2
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A01-connector-b	§12 A01	MERGE	AUTH-005	Discover with B owning W3
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A01-empty-connector	§12 A01	MERGE	AUTH-005	Discover with C owning zero Workspaces
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A01-no-fanout	§12 A01	MERGE	AUTH-005	Inspect gateway traces during owned discovery
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A01-bounded-cursor	§12 A01	MERGE	AUTH-005	Page a 50-row index and mutate it before using the old cursor
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A02-exact-audience	§12 A02	MERGE	AUTH-001	Send one client's token to its own Connector endpoint
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A02-swapped-token	§12 A02	MERGE	AUTH-001	Submit the same client ID's A token to endpoint B
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A02-swapped-target	§12 A02	MERGE	AUTH-003	Call endpoint A with its valid token and B's Target
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A02-swapped-result	§12 A02	MERGE	AUTH-004	Request a known B operation or image through A
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A03-concurrent-read	§12 A03	MERGE	ID-001	Interleave two clients under one Connector with different explicit Targets
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A03-concurrent-write	§12 A03	MERGE	ID-001	Interleave two same-Connector writes to different Targets
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A03-independent-queues	§12 A03	MERGE	ID-001	Stall the first target's browser exchange
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A05-post-rebind-target	§12 A05	MERGE	AUTH-003	Rebind one slot then call its old Target
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A05-post-transfer-target	§12 A05	MERGE	AUTH-003	Transfer a slot then call old Target from former owner
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A05-prior-v1-refresh	§12 A05	MERGE	SYS-005	Refresh or reuse a legacy credential after new consent/transfer
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A05-unaffected-target	§12 A05	MERGE	ID-001	Exercise another owned Workspace after transition
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A06-clean-one-click	§12 A06	MERGE	SCOPE-003	Activate a ready idle clean row's Reassign action once
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A06-dirty-unconfirmed	§12 A06	MERGE	SCOPE-003	Rebind with dirty or unavailable old draft and omit acknowledgement
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A06-dirty-confirmed	§12 A06	MERGE	SCOPE-003	Acknowledge exact dirty old draft, then confirm
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A06-dirty-after-observation	§12 A06	MERGE	SCOPE-003	Change old draft after a clean summary
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A06-destination-busy	§12 A06	MERGE	SCOPE-003	Acquire competing writer reservation before transition
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A06-destination-lost	§12 A06	MERGE	SCOPE-003	Fail destination attach after verified committed rebind
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A06-lost-reply	§12 A06	MERGE	SCOPE-003	Drop committed management acknowledgement and recover by original key
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A06-stale-cas	§12 A06	MERGE	SCOPE-003	Supply obsolete Workspace revision
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A07-admission-before-fence	§12 A07	MERGE	SCOPE-004	Let admission win immediately before Binding transition
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A07-admission-after-fence	§12 A07	MERGE	SCOPE-004	Block transition after persisted fence then attempt admission
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A07-permit-after-fence	§12 A07	MERGE	SCOPE-004	Race permit mint/consume with transition
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A07-unresolved-dispatch	§12 A07	MERGE	SCOPE-003	Drop dispatch or terminal acknowledgement
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A07-terminal-outbox-restart	§12 A07	MERGE	SCOPE-006	Restart between receipt and settlement, then deliver late response
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A07-abort-revalidation	§12 A07	MERGE	SCOPE-004	Abort precommit transition under safe and unsafe recovery states
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A07-old-execution	§12 A07	MERGE	SCOPE-004	Resume an old browser after new Binding publication
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A08-duplicate-tab	§12 A08	MERGE	SCOPE-006	Claim exact Workspace from two live tabs
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A08-reload	§12 A08	MERGE	SCOPE-006	Reload exact bound browser native editor
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A08-navigation	§12 A08	MERGE	SCOPE-006	Navigate old editor before a queued dispatch
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A08-draft-switch	§12 A08	MERGE	SCOPE-006	Switch Draft ID while keeping Generator ID
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A08-suspension	§12 A08	MERGE	SCOPE-006	Cross lease deadline while browser timers are stopped
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A09-revoked-grant	§12 A09	MERGE	AUTH-004	Revoke initiating Grant before status or cancellation request
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A09-revoked-during-projection	§12 A09	MERGE	AUTH-004	Pause response hydration, revoke, then release response
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A09-transferred-target	§12 A09	MERGE	AUTH-004	Transfer Workspace while retained result exists
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A09-replacement-grant	§12 A09	MERGE	AUTH-004	Create another Grant on the original Connector and try old operation
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A09-original-paused	§12 A09	MERGE	AUTH-004	Pause Workspace and request retained terminal status with initiating Grant
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A09-original-offline	§12 A09	MERGE	AUTH-004	Drop browser lease and request the same status
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A09-original-refresh	§12 A09	MERGE	AUTH-001	Rotate valid initiating Grant token and request retained status
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A17-revoke-during-guest	§12 A17	MERGE	SCOPE-006	Revoke after guest starts but before staged publication
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A17-revoke-after-read-permit	§12 A17	MERGE	SCOPE-006	Revoke after consumption of bounded read segment
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A17-deadline-after-commit-permit	§12 A17	MERGE	SCOPE-006	Advance operation deadline after permit but before native setter
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A17-old-epoch-after-permit	§12 A17	MERGE	SCOPE-006	Replace Epoch immediately before old permit's next setter
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A26-old-client	§12 A26	MERGE	SYS-005	Use old OAuth credential/catalog on new clean setup
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A26-old-adapter	§12 A26	MERGE	SYS-005	Attach old browser adapter to current v2 Workspace
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A26-cached-catalog	§12 A26	MERGE	SYS-005	Simulate stale tool names and schemas after current v2 handshake
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A26-stable-new-audience	§12 A26	MERGE	SYS-005	Complete explicit test consent on correct Connector
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A26-version-outage	§12 A26	MERGE	SYS-005	Simulate failed version/capability request
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A28-other-workspace	§12 A28	MERGE	ID-001	Fail one Workspace DO while another completes normal v2 work
+docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A30-restart	§12 A30	MERGE	SCOPE-006	Reconstruct Workspace DO while v2 operation and transition are retained
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F10.01	Audit rev. 3 §3 / F10 remediation	MERGE	AUTH-005	Keep owned discovery available with no assigned Workspaces
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F10.02	Audit rev. 3 §3 / F10 remediation	MERGE	AUTH-005	Keep owned discovery accurate for unbound, paused and offline Workspaces
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F10.03	Audit rev. 3 §3 / F10 remediation	MERGE	AUTH-005	Return observed revisions and freshness for exact scope
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F10.04	Audit rev. 3 §3 / F10 remediation	MERGE	AUTH-005	Describe unavailable Source, Local, Preview and SavedRevision values
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F10.05	Audit rev. 3 §3 / F10 remediation	MERGE	AUTH-005	Expose negotiated limits and per-capability availability
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F10.06	Audit rev. 3 §3 / F10 remediation	MERGE	AUTH-005	Gate revision and native metadata by READ_SOURCE
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F10.07	Audit rev. 3 §3 / F10 remediation	MERGE	AUTH-005	Reject stale or foreign observation from source proof
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F10.08	Audit rev. 3 §3 / F10 remediation	MERGE	AUTH-005	Keep detail view free of implicit full-source scan
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F10.09	Audit rev. 3 §3 / F10 remediation	MERGE	AUTH-005	Report unverified saved and dirty status in generator_info
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F10.10	Audit rev. 3 §3 / F10 remediation	MERGE	AUTH-005	Keep bounded scoped discovery cursor and page size
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F15.01	Audit rev. 3 §3 / F15 remediation	MERGE	SCOPE-003	Treat stale clean observation as unknown before rebind
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F15.02	Audit rev. 3 §3 / F15 remediation	MERGE	SCOPE-003	Verify exact destination identity and writer reservation at transition commit
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F15.03	Audit rev. 3 §3 / F15 remediation	MERGE	SCOPE-003	Keep old draft intact after clean and acknowledged dirty rebind
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F15.04	Audit rev. 3 §3 / F15 remediation	MERGE	SCOPE-002	Retain exact management idempotency receipt across lost response and restart
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F15.05	Audit rev. 3 §3 / F15 remediation	MERGE	SCOPE-003	Reject stale CAS and duplicate claim
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F15.06	Audit rev. 3 §3 / F15 remediation	MERGE	SCOPE-004	Reconcile transition racing admission, dispatch, revoke or late receipt
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F15.07	Audit rev. 3 §3 / F15 remediation	MERGE	SCOPE-004	Resume or safely abort interrupted transition at persisted stage
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F15.08	Audit rev. 3 §3 / F15 remediation	MERGE	SYS-005	Handle failed consent and adapter mismatch safely
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F15.09	Audit rev. 3 §3 / F15 remediation	MERGE	SYS-005	Verify mixed legacy/prepare/native mode and incompatible rollback
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F16.01	Audit rev. 3 §9 / F16 remediation	MERGE	AUTH-001	Eliminate automatic expiry for permanent Registry Grants
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F16.02	Audit rev. 3 §9 / F16 remediation	MERGE	AUTH-001	Eliminate automatic expiry for new SDK refresh authorization
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F16.03	Audit rev. 3 §9 / F16 remediation	MERGE	AUTH-001	Eliminate automatic expiry for new dynamic client registrations
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F16.04	Audit rev. 3 §9 / F16 remediation	MERGE	AUTH-001	Separate suspended execution from retained refresh authority
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F16.05	Audit rev. 3 §9 / F16 remediation	MERGE	AUTH-006	Keep approval and authorization-code lifetimes finite
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F21.01	Audit rev. 3 §10.4 / F21 remediation	MERGE	AUTH-002	Show named Connector in informed approval prompt
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F21.02	Audit rev. 3 §10.4 / F21 remediation	MERGE	AUTH-002	Show exact resource audience in informed approval prompt
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F21.03	Audit rev. 3 §10.4 / F21 remediation	MERGE	AUTH-002	Show exact application permission ceiling in informed approval prompt
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F21.04	Audit rev. 3 §10.4 / F21 remediation	MERGE	AUTH-002	Show exact client and callback in informed approval prompt
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F21.05	Audit rev. 3 §10.4 / F21 remediation	MERGE	AUTH-002	Show approval code, expiry and digest details
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F21.06	Audit rev. 3 §10.4 / F21 remediation	MERGE	AUTH-002	Distinguish OAuth scopes from application permission ceilings
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F21.07	Audit rev. 3 §10.4 / F21 remediation	MERGE	AUTH-002	Disable approval when mandatory facts are stale, forged or absent
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#F21.08	Audit rev. 3 §10.4 / F21 remediation	MERGE	AUTH-002	Show exact fixed Workspace in retained v1 historical consent context
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-PERSIST-01.01	Audit rev. 3 §9 / OAUTH-PERSIST-01	MERGE	AUTH-001	Treat authorized Connector consent as permanent until explicit authorized invalidation
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-PERSIST-01.02	Audit rev. 3 §9 / OAUTH-PERSIST-01	MERGE	AUTH-001	Preserve existing Connector permission and exact resource scope through SDK refresh
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.01	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent after simulated 31 days without activity
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.02	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent after simulated 91 days without activity
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.03	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent after simulated 366 days without activity
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.04	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent after simulated multi-year inactivity
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.05	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent after browser restart
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.06	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent after Worker restart
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.07	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent after compatible Worker rollout
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.08	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent after quota refusal and recovery
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.09	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent across rebind and transfer
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.10	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent across detach and unassignment
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.11	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent across suspend and resume
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.12	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent across pause and resume
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.13	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Renew expired access token without human consent
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-01.14	Audit rev. 3 §9 / OAUTH-01	MERGE	AUTH-007	Retain consent with zero assigned Workspaces
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-02.01	Audit rev. 3 §9 / OAUTH-02	MERGE	AUTH-006	Honor scoped explicit owner revocation
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-02.02	Audit rev. 3 §9 / OAUTH-02	MERGE	AUTH-006	Distinguish external credential loss/disconnect from server expiry
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-02.03	Audit rev. 3 §9 / OAUTH-02	MERGE	AUTH-006	Require explicit declared scope on credential compromise recovery
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-02.04	Audit rev. 3 §9 / OAUTH-02	MERGE	AUTH-006	Prevent revoked Grant resurrection via refresh
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-02.05	Audit rev. 3 §9 / OAUTH-02	MERGE	AUTH-006	Prevent revoked Grant resurrection via stale KV
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-02.06	Audit rev. 3 §9 / OAUTH-02	MERGE	AUTH-006	Prevent revoked Grant resurrection via legacy migration or reconnect
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-02.07	Audit rev. 3 §9 / OAUTH-02	MERGE	AUTH-002	Require fresh consent for permission expansion outside ceiling
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-03.01	Audit rev. 3 §9 / OAUTH-03	MERGE	AUTH-006	Preserve provider PKCE enforcement
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-03.02	Audit rev. 3 §9 / OAUTH-03	MERGE	AUTH-006	Preserve exact client binding
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-03.03	Audit rev. 3 §9 / OAUTH-03	MERGE	AUTH-006	Preserve exact audience binding
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-03.04	Audit rev. 3 §9 / OAUTH-03	MERGE	AUTH-006	Preserve refresh rotation and bounded replay behavior
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-03.05	Audit rev. 3 §9 / OAUTH-03	MERGE	AUTH-004	Preserve initiating Grant requirement for result and cancellation
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-03.06	Audit rev. 3 §9 / OAUTH-03	MERGE	AUTH-003	Preserve fresh authority at admission
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-03.07	Audit rev. 3 §9 / OAUTH-03	MERGE	AUTH-003	Preserve fresh authority at dispatch
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-03.08	Audit rev. 3 §9 / OAUTH-03	MERGE	SCOPE-006	Preserve fresh authority at publication
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-03.09	Audit rev. 3 §9 / OAUTH-03	MERGE	SYS-003	Keep SDK credentials opaque and protected
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-03.10	Audit rev. 3 §9 / OAUTH-03	MERGE	AUTH-006	Document accepted bearer theft/replay and inactivity-expiry tradeoff
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-04.01	Audit rev. 3 §9 / OAUTH-04	MERGE	AUTH-006	Classify transient Registry failures as retryable authorization service outage
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-04.02	Audit rev. 3 §9 / OAUTH-04	MERGE	AUTH-006	Classify quota interruption as retryable authorization service outage
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-04.03	Audit rev. 3 §9 / OAUTH-04	MERGE	AUTH-006	Classify transient network and CIMD metadata fetch failures as retryable
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-04.04	Audit rev. 3 §9 / OAUTH-04	MERGE	AUTH-006	Keep invalid or revoked credential failures terminal
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-04.05	Audit rev. 3 §9 / OAUTH-04	MERGE	AUTH-003	Deny paused execution without expiry
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-04.06	Audit rev. 3 §9 / OAUTH-04	MERGE	AUTH-002	Deny narrowed execution without expiry
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-04.07	Audit rev. 3 §9 / OAUTH-04	MERGE	AUTH-006	Qualify concurrent refresh and ACK loss using pinned SDK
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-05.01	Audit rev. 3 §9 and §11.2 / OAUTH-05	RETIRE	SYS-005	CLEAN-INSTALL-01 supersedes in-place legacy OAuth migration
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-05.02	Audit rev. 3 §9 and §11.2 / OAUTH-05	RETIRE	SYS-005	CLEAN-INSTALL-01 supersedes in-place legacy OAuth migration
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-05.03	Audit rev. 3 §9 and §11.2 / OAUTH-05	RETIRE	SYS-005	CLEAN-INSTALL-01 supersedes in-place legacy OAuth migration
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-06.01	Audit rev. 3 §9 / OAUTH-06	MERGE	AUTH-007	Exclude permanent active Grants from cleanup
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-06.02	Audit rev. 3 §9 / OAUTH-06	MERGE	AUTH-007	Bound active Grant cardinality
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-06.03	Audit rev. 3 §9 / OAUTH-06	MERGE	AUTH-007	Keep bounded revoked tombstones and receipts
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-06.04	Audit rev. 3 §9 / OAUTH-06	MERGE	AUTH-007	Deny missing Grant ID by default
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-06.05	Audit rev. 3 §9 / OAUTH-06	MERGE	AUTH-007	Avoid expiry alarms for permanent Grants
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-06.06	Audit rev. 3 §9 / OAUTH-06	MERGE	AUTH-007	Revoke before acknowledging even when SDK cleanup fails
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-07.01	Audit rev. 3 §9 / OAUTH-07	MERGE	AUTH-007	Display Authorized until revoked for permanent Grant
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-07.02	Audit rev. 3 §9 / OAUTH-07	MERGE	AUTH-007	Display Suspended with authorization retained
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-07.03	Audit rev. 3 §9 / OAUTH-07	MERGE	AUTH-007	Display Revoked for revoked Grant
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-07.04	Audit rev. 3 §9 / OAUTH-07	MERGE	AUTH-007	Display credentials unavailable or recovery required when appropriate
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-07.05	Audit rev. 3 §9 / OAUTH-07	MERGE	AUTH-007	Avoid labeling expired legacy credentials active
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-07.06	Audit rev. 3 §9 / OAUTH-07	MERGE	AUTH-007	Show named Connector, audience, client, permission ceiling and status
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-07.07	Audit rev. 3 §9 / OAUTH-07	MERGE	AUTH-007	Confirm explicit scoped revocation
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-PERSIST-02.01	Audit rev. 3 §11.1 / OAUTH-PERSIST-02	MERGE	AUTH-007	Select longest supported finite access lifetime from exact offline evidence
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-PERSIST-02.02	Audit rev. 3 §11.1 / OAUTH-PERSIST-02	MERGE	AUTH-007	Expose finite effective access TTL and its qualification status without credentials
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-PERSIST-02.03	Audit rev. 3 §11.1 / OAUTH-PERSIST-02	MERGE	AUTH-007	Use supported pinned SDK behavior for finite access lifetime
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-PERSIST-02.04	Audit rev. 3 §11.1 / OAUTH-PERSIST-02	RETIRE	AUTH-007	OAUTH-PERSIST-02 supersedes fixed 120-minute recommendation
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.01	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Qualify baseline 900-second issuance and refresh
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.02	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Qualify 7200-second issuance and refresh
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.03	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Qualify 86400-second issuance and refresh
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.04	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Qualify 604800-second issuance and refresh
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.05	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Qualify 2592000-second issuance and refresh
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.06	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Qualify 31536000-second issuance and refresh
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.07	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Qualify 315360000-second issuance and refresh
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.08	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Test exact token expiry boundary using clock injection
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.09	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Reject malformed or unsafe lifetime configuration
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.10	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Verify seconds-to-milliseconds conversion safety
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.11	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Verify signed 32-bit timer and 2038 boundaries
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.12	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Qualify early refresh
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.13	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Qualify concurrent refresh
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-08.14	Audit rev. 3 §11.1 / OAUTH-08	MERGE	AUTH-006	Keep approval and authorization-code TTL finite
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-09.01	Audit rev. 3 §11.1 / OAUTH-09	MERGE	AUTH-005	Recheck authoritative revocation across discovery routes
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-09.02	Audit rev. 3 §11.1 / OAUTH-09	MERGE	AUTH-004	Recheck authoritative revocation for result and cancellation
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-09.03	Audit rev. 3 §11.1 / OAUTH-09	MERGE	AUTH-002	Recheck authoritative revocation for segment and dispatch
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-09.04	Audit rev. 3 §11.1 / OAUTH-09	MERGE	AUTH-003	Recheck permission narrowing and assignment transfer across all paths
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-09.05	Audit rev. 3 §11.1 / OAUTH-09	MERGE	AUTH-004	Keep already dispatched unresolved effects distinct
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-09.06	Audit rev. 3 §11.1 / OAUTH-09	MERGE	AUTH-007	Prove authoritative revocation when SDK cleanup is unavailable
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-09.07	Audit rev. 3 §11.1 / OAUTH-09	MERGE	AUTH-007	Prevent unbounded needless active-token history
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-09.08	Audit rev. 3 §11.1 / OAUTH-09	MERGE	AUTH-007	Never expire persistent Grant due to idle cleanup
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-10.01	Audit rev. 3 §11.1 / OAUTH-10	MERGE	AUTH-007	Verify actual ChatGPT and other supported MCP client long-TTL interoperability
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-10.02	Audit rev. 3 §11.1 / OAUTH-10	MERGE	AUTH-007	Verify actual configured KV accepts selected long lifetime
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OAUTH-10.03	Audit rev. 3 §11.1 / OAUTH-10	MERGE	AUTH-007	Record and recover from candidate-specific client/KV interoperability failure
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.01	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Document exact clean v2 setup without destructive reset
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.02	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Initialize explicit v2 version-compatible empty installation
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.03	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Prevent empty v2 Resource seeding
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.04	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Prevent empty v2 Library or 52-tool active profile
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.05	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Prevent empty v2 retired provider effects
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.06	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Require explicit execution activation
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.07	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Require one fresh consent during new installation
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.08	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Preserve stable audience following fresh authorization
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.09	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Provide historical private-source and operation export
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.10	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Provide historical Hold and optional customized Resource export
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.11	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Keep existing DO, Registry, GM and native drafts intact
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.12	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Support separate namespace or documented explicit retirement
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.13	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SYS-005	Reject stale old token
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.14	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SYS-005	Reject incompatible old adapter
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.15	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SCOPE-005	Keep bounded archive readers for original and paid-effect records
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.16	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SYS-005	Keep local manager usable across version mismatch
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#CLEAN-INSTALL-01.17	Audit rev. 3 §11.2 / CLEAN-INSTALL-01	MERGE	SYS-005	Avoid automatic downgrade on failure of capability request
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-02.01	Unified implementation specification §§12–13 / OWNER-02 and Audit rev. 3 §§9–11	MERGE	ID-001	Verify two real chats under one Connector with separate Targets
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-02.02	Unified implementation specification §§12–13 / OWNER-02 and Audit rev. 3 §§9–11	MERGE	AUTH-001	Verify distinct actual Connectors for one external client identity
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-02.03	Unified implementation specification §§12–13 / OWNER-02 and Audit rev. 3 §§9–11	MERGE	SYS-005	Verify cached external tool schema and one-time fresh OAuth setup
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-02.04	Unified implementation specification §§12–13 / OWNER-02 and Audit rev. 3 §§9–11	MERGE	AUTH-007	Verify actual long access TTL and refresh interoperability
+docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-02.05	Unified implementation specification §§12–13 / OWNER-02 and Audit rev. 3 §§9–11	MERGE	AUTH-004	Verify real client result and authorized image rendering when available
