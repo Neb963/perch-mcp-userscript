@@ -4,7 +4,7 @@ import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { assertNoFilePathConflicts, pathMatchesRules } from '../../../packages/contracts/src/paths.js';
 import type { BrowserEnvelopeV2, SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
 import { filesystemV2Schemas, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
-import { ExecutionError, type ComputeWorkerClient } from './compute.js';
+import { ExecutionError, type ComputeWorkerClient, type ComputeWrite, type ComputeResult } from './compute.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
 import { BrowserError, bytesToBase64, canonicalPath, digest, equalBytes } from './native-types.js';
 import type { VirtualFileSystem } from './vfs.js';
@@ -160,65 +160,129 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     try { modules[pin.specifier] = new TextDecoder('utf-8', {fatal:true}).decode(bytes); }
     catch { throw new ExecutionError('INVALID_INPUT', 'Pinned module is not valid UTF-8.'); }
   }
-  const timeoutMs = Math.min(args.timeoutMs ?? 30_000, context.envelope.deadlineMs - Date.now());
-  if (timeoutMs < 1) throw new ExecutionError('TIMEOUT', 'Operation expired before computation.');
-  await context.assertCurrent();
-  return engine.execute({
-    js: args.js, modules, signal: context.signal, maxStagedBytes: maxBytes, timeoutMs,
-    fileAccess: {read: readRules, write: writeRules, maxReads: maxReads - pins.length, maxWrites},
-    files: {
-      revision: async () => version,
-      read: async path => {
-        if (!pathMatchesRules(canonicalPath(path), readRules))
-          throw new ExecutionError('SCOPE_DENIED', 'Guest read is outside declared access.');
-        return read(path);
+  const deadline=Math.min(context.envelope.deadlineMs,Date.now()+(args.timeoutMs??30_000));
+  const assertComputeCurrent=async()=>{
+    if(context.signal.aborted)throw new ExecutionError('CANCELLED','Guest computation cancelled.');
+    if(Date.now()>=deadline)throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
+    await context.assertCurrent();
+    if(context.signal.aborted)throw new ExecutionError('CANCELLED','Guest computation cancelled.');
+    if(Date.now()>=deadline)throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
+  };
+  await assertComputeCurrent();
+  const staged:{writes?:ComputeWrite[];closed:boolean}={closed:false};
+  let outcome:ComputeResult;
+  try{
+    outcome=await engine.execute({
+      js:args.js,modules,signal:context.signal,maxStagedBytes:maxBytes,
+      timeoutMs:Math.max(1,deadline-Date.now()),
+      fileAccess:{read:readRules,write:writeRules,maxReads:maxReads-pins.length,maxWrites},
+      files:{
+        revision:async()=>version,
+        read:async path=>{
+          if(staged.closed)throw new ExecutionError('CANCELLED','Guest broker is closed.');
+          await assertComputeCurrent();
+          if(!pathMatchesRules(canonicalPath(path),readRules))
+            throw new ExecutionError('SCOPE_DENIED','Guest read is outside declared access.');
+          return read(path);
+        },
+        list:async()=>{
+          if(staged.closed)throw new ExecutionError('CANCELLED','Guest broker is closed.');
+          await assertComputeCurrent();
+          await checkRead();
+          return readablePaths.slice();
+        },
+        // A Worker request is only a staged write set, never native authority.
+        // No privileged publication is possible until the Worker has returned
+        // a validated successful result and the host rechecks current scope.
+        writeBatch:async(writes,expectedRevision)=>{
+          if(staged.closed||staged.writes)
+            throw new ExecutionError('SCOPE_DENIED','Guest may submit one final staged write set.');
+          await assertComputeCurrent();
+          if(staged.closed||staged.writes||expectedRevision!==version||!writes.length||writes.length>maxWrites)
+            throw new ExecutionError('LIMIT_EXCEEDED','Guest write set is outside its declared bounds.');
+          try{assertNoFilePathConflicts(writes.map(entry=>entry.path));}
+          catch(error){
+            if(error instanceof ToolError)throw new ExecutionError(error.code,error.message);
+            throw error;
+          }
+          let total=0;
+          for(const entry of writes){
+            if(canonicalPath(entry.path)!==entry.path||entry.path.startsWith('imports/')||
+              !pathMatchesRules(entry.path,writeRules))
+              throw new ExecutionError('SCOPE_DENIED','Guest write is outside declared access.');
+            if(entry.bytes!==null&&!(entry.bytes instanceof Uint8Array))
+              throw new ExecutionError('INVALID_INPUT','Guest staged bytes are malformed.');
+            total+=entry.bytes?.byteLength??0;
+            if(total>maxBytes)throw new ExecutionError('LIMIT_EXCEEDED','Guest staging exceeds its byte budget.');
+          }
+          staged.writes=writes.map(entry=>({path:entry.path,bytes:entry.bytes?.slice()??null}));
+          return {revision:version};
+        },
       },
-      list: async () => {
-        await checkRead();
-        return readablePaths.slice();
-      },
-      writeBatch: async (writes, expectedRevision) => {
-        await context.assertCurrent();
-        if (expectedRevision !== version || !writes.length || writes.length > maxWrites)
-          throw new ExecutionError('LIMIT_EXCEEDED', 'Guest write set is outside its declared bounds.');
-        try { assertNoFilePathConflicts(writes.map(entry => entry.path)); }
-        catch (error) {
-          if (error instanceof ToolError) throw new ExecutionError(error.code, error.message);
-          throw error;
-        }
-        if (writes.some(entry => !pathMatchesRules(entry.path, writeRules)))
-          throw new ExecutionError('SCOPE_DENIED', 'Guest write is outside declared access.');
-        const before = writes.some(entry => native(entry.path)) ? await context.vfs.snapshot() : null;
-        if (before) {
-          await assertNativeManifestUnchanged();
-          const observed = new Map<string, Uint8Array | null>(
-            [...nativeView.keys()].map(path => [path, before.files[path] ?? null]));
-          assertNativeUnchanged(observed);
-        } else if (nativeRules.length) {
-          await assertNativeManifestUnchanged();
-          assertNativeUnchanged(await readNativeObserved());
-        }
-        if ((await context.vfs.localView()).revision.value !== localView.revision.value)
-          throw new ExecutionError('STALE_REVISION', 'Private source changed during guest computation.');
-        const writeSet = await Promise.all(writes.map(async entry =>
-          [entry.path, entry.bytes === null ? null : await digest(entry.bytes)]));
-        const publication = await digest(JSON.stringify([version, before?.nativeRevision ?? null, localView.revision.value, writeSet]));
-        try { await context.permit('source-publication', publication); }
-        catch (error) {
-          const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'REVOKED';
-          throw new ExecutionError(code, 'Staged write publication was denied or unavailable.');
-        }
-        if (before) {
-          const result = await context.vfs.writeBatch(writes, before.revision, context.envelope.operationId, context.assertCurrent);
-          if (result.status !== 'SUCCEEDED')
-            throw new ExecutionError(result.error?.code ?? 'EFFECT_UNKNOWN', 'Guest publication requires reconciliation.', result.status);
-          return {revision: result.revision};
-        }
-        const result = await context.vfs.writeLocalBatch(writes, localView.revision.value, context.envelope.operationId, context.assertCurrent);
-        return {revision: result.value};
-      },
-    },
-  });
+    });
+  }catch(error){
+    // Only immutable local staging was possible. A Worker-reported effect
+    // describes its staging acknowledgement, not a committed Workspace effect.
+    if(error instanceof ExecutionError)
+      throw new ExecutionError(error.code,error.message);
+    throw error;
+  }finally{staged.closed=true;}
+  await assertComputeCurrent();
+  const writes=staged.writes??[];
+  const paths=writes.map(entry=>entry.path).sort();
+  const samePaths=(actual:unknown):boolean=>Array.isArray(actual)&&
+    actual.every(path=>typeof path==='string')&&JSON.stringify([...actual].sort())===JSON.stringify(paths);
+  if(!outcome||typeof outcome!=='object'||!Object.hasOwn(outcome,'result')||
+    !Array.isArray(outcome.consoleOutput)||outcome.consoleOutput.some(line=>typeof line!=='string')||
+    !samePaths(outcome.filesWritten)||!Array.isArray(outcome.effects)||
+    (writes.length?(outcome.effects.length!==1||outcome.effects[0]?.kind!=='files'||
+      outcome.effects[0]?.outcome!=='verified'||outcome.effects[0]?.revision!==version||
+      !samePaths(outcome.effects[0]?.paths)):outcome.effects.length!==0))
+    throw new ExecutionError('INVALID_INPUT','Guest result or staged write receipt is malformed.');
+  try{
+    const output=JSON.stringify({result:outcome.result,consoleOutput:outcome.consoleOutput});
+    if(utf8.encode(output).byteLength>192*1024||
+      outcome.consoleOutput.reduce((size,line)=>size+utf8.encode(line).byteLength,0)>64*1024)
+      throw new ExecutionError('LIMIT_EXCEEDED','Guest result exceeds its serialized output budget.');
+  }catch(error){
+    if(error instanceof ExecutionError)throw error;
+    throw new ExecutionError('INVALID_INPUT','Guest result is not serializable.');
+  }
+  const before=writes.some(entry=>native(entry.path))?await context.vfs.snapshot():null;
+  if(before){
+    await assertNativeManifestUnchanged();
+    assertNativeUnchanged(new Map<string,Uint8Array|null>(
+      [...nativeView.keys()].map(path=>[path,before.files[path]??null])));
+  }else if(nativeRules.length){
+    await assertNativeManifestUnchanged();
+    assertNativeUnchanged(await readNativeObserved());
+  }
+  if(viewRules.some(rule=>!native(rule))&&
+    (await context.vfs.localView()).revision.value!==localView.revision.value)
+    throw new ExecutionError('STALE_REVISION','Private source changed during guest computation.');
+  await assertComputeCurrent();
+  if(!writes.length)return {result:outcome.result,consoleOutput:outcome.consoleOutput,filesWritten:[],effects:[]};
+  const writeSet=await Promise.all(writes.map(async entry=>
+    [entry.path,entry.bytes===null?null:await digest(entry.bytes)]));
+  const publication=await digest(JSON.stringify([version,before?.nativeRevision??null,localView.revision.value,writeSet]));
+  try{await context.permit('source-publication',publication);}
+  catch(error){
+    const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
+    throw new ExecutionError(code,'Staged write publication was denied or unavailable.');
+  }
+  await assertComputeCurrent();
+  let revision:string;
+  if(before){
+    const result=await context.vfs.writeBatch(writes,before.revision,context.envelope.operationId,assertComputeCurrent);
+    if(result.status!=='SUCCEEDED')
+      throw new ExecutionError(result.error?.code??'EFFECT_UNKNOWN','Guest publication requires reconciliation.',result.status);
+    revision=result.revision;
+  }else{
+    const result=await context.vfs.writeLocalBatch(writes,localView.revision.value,context.envelope.operationId,assertComputeCurrent);
+    revision=result.value;
+  }
+  return {result:outcome.result,consoleOutput:outcome.consoleOutput,filesWritten:paths,
+    effects:[{kind:'files' as const,paths,revision,outcome:'verified' as const}]};
 }
 async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: DevelopmentContext, fs: FilesystemV2,
   scope: FilesystemCallScope, fetchImpl?: typeof fetch) {

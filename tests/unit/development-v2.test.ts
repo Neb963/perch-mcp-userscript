@@ -5,7 +5,7 @@ import { discoveryInputSchema } from '../../apps/gateway/src/tool-catalog-compat
 import { browserToolSchemas, developmentToolDefinitions, parseDevelopmentCall, requiredPermissionsV2 } from '../../packages/contracts/src/development-v2.js';
 import { ToolError } from '../../packages/contracts/src/errors.js';
 import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
-import { executeCompute } from '../../apps/extension/src/compute.js';
+import { executeCompute, ExecutionError } from '../../apps/extension/src/compute.js';
 import { BrowserError, digest } from '../../apps/extension/src/native-types.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
@@ -374,7 +374,8 @@ test('F09 directory-scoped compute lists metadata and hydrates only requested na
   };
   const result=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
   assert.deepEqual(result.result,{listed:100,count:100});
-  assert.deepEqual(reads,[['src/file-0.txt']]);
+  assert.deepEqual(reads,[['src/file-0.txt'],['src/file-0.txt']],
+    'Only the selected asset is read, then reverified once before result publication.');
   assert.deepEqual(f.permits,['read-view']);
 });
 
@@ -786,4 +787,45 @@ test('fetch_url generated and projected discovery schema uses homogeneous arrays
     assert.equal(array.items.required.includes('body'),index===1);
   }
   assert.deepEqual(JSON.parse(JSON.stringify(projected)).required,['target','requests','operationKey']);
+});
+
+test('COMPUTE-003 guest staging does not publish on worker failure, malformed receipt or late callback',async()=>{
+  const args={js:'return 1;',access:{write:['scratch/output']}};
+  for(const mode of ['failure','malformed','late'] as const){
+    const f=await fixture('execute_js',args);
+    let late:(()=>Promise<unknown>)|undefined;
+    await assert.rejects(executeDevelopment(f.context,{execute:async options=>{
+      const revision=await options.files.revision();
+      const stage=()=>options.files.writeBatch([{path:'scratch/output',bytes:new Uint8Array([88])}],revision);
+      late=stage;
+      if(mode!=='late'){
+        await stage();
+        assert.deepEqual((await f.vfs.localView()).files.map(file=>file.path),['scratch/input']);
+        assert.deepEqual(f.permits,['read-view']);
+      }
+      if(mode==='malformed')return {result:1,consoleOutput:[],filesWritten:[],effects:[]};
+      throw new ExecutionError('TIMEOUT','synthetic Worker failure','UNKNOWN');
+    }}),(error:unknown)=>error instanceof ExecutionError&&error.effectState==='NONE');
+    assert.ok(late);
+    await assert.rejects(late(),{code:'SCOPE_DENIED'});
+    assert.deepEqual((await f.vfs.localView()).files.map(file=>file.path),['scratch/input']);
+    assert.deepEqual(f.permits,['read-view']);
+  }
+});
+
+test('COMPUTE-003 successful guest publishes exactly once after Worker result and reports actual revision',async()=>{
+  const f=await fixture('execute_js',{js:'await fs.writeTextFile("scratch/output","X");return 7;',
+    access:{write:['scratch/output']}});
+  const result=await executeDevelopment(f.context,{execute:async options=>{
+    const answer=await executeCompute(options);
+    assert.deepEqual((await f.vfs.localView()).files.map(file=>file.path),['scratch/input']);
+    assert.deepEqual(f.permits,['read-view']);
+    return answer;
+  }}) as {result:unknown;filesWritten:string[];effects:{revision:string}[]};
+  const view=await f.vfs.localView();
+  assert.equal(result.result,7);
+  assert.deepEqual(result.filesWritten,['scratch/output']);
+  assert.deepEqual(await view.read('scratch/output'),new Uint8Array([88]));
+  assert.deepEqual(f.permits,['read-view','source-publication']);
+  assert.equal(result.effects[0]?.revision,view.revision.value);
 });
