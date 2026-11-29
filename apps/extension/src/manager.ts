@@ -1,4 +1,4 @@
-import { BrowserError } from "./native-types.js";
+import { BrowserError,digest } from "./native-types.js";
 import { MANAGER_CHANNEL } from "./activation-handler.js";
 import { PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
 import { RECOVERY_CHANNEL } from "./recovery-handler.js";
@@ -33,6 +33,10 @@ const pairingApprove=element<HTMLButtonElement>("pairing-approve");
 const recoveryInspect=element<HTMLButtonElement>("recovery-inspect");
 const recoveryDetails=element<HTMLElement>("recovery-details");
 const recoveryError=element<HTMLElement>("recovery-error");
+const recoveryScope=element<HTMLSelectElement>("recovery-scope");
+const recoveryExport=element<HTMLButtonElement>("recovery-export");
+let recoveryScopeIds=new Set<string>();
+let recoveryBusy=false;
 const debugCopy=element<HTMLButtonElement>("debug-copy");
 const debugSave=element<HTMLButtonElement>("debug-save");
 const debugText=element<HTMLElement>("debug-output");
@@ -153,19 +157,27 @@ window.addEventListener("focus",()=>{if(current?.enabled)void pairingAction("sta
 pairingRefresh.addEventListener("click",()=>{void pairingAction("status");});
 pairingApprove.addEventListener("click",()=>{void pairingAction("approve");});
 async function inspectRecovery():Promise<void>{
-  recoveryInspect.disabled=true;recoveryError.textContent="";
+  if(recoveryBusy)return;
+  recoveryBusy=true;recoveryInspect.disabled=true;recoveryExport.disabled=true;
+  recoveryScope.disabled=true;recoveryScope.replaceChildren();recoveryScopeIds.clear();
+  recoveryError.textContent="";
   try{
     const requestId=crypto.randomUUID();
     const response=await browser.runtime.sendMessage({
       type:RECOVERY_CHANNEL,action:"list",requestId,
     }) as {ok?:boolean;requestId?:string;code?:string;
-      scopes?:Array<{id:string;workspaceId:string;epoch:number;
+      scopes?:Array<{id:string;workspaceId:string;epoch:number;assignmentGeneration:number;bindingGeneration:number;nativeIdentityDigest:string;
         journalCount:number;stageCount:number;checkpointCount:number}>}|undefined;
     if(!response||response.ok!==true||response.requestId!==requestId||
        !Array.isArray(response.scopes))
       throw new BrowserError(response?.code??"STORAGE_UNAVAILABLE",
         "Recovery scope index unavailable.");
-    const inspected=response.scopes.slice(0,128);
+    if(response.scopes.length>128||response.scopes.some(scope=>!scope||
+       !/^[a-f0-9]{64}$/.test(scope.id)||!Number.isSafeInteger(scope.epoch)||
+       !Number.isSafeInteger(scope.assignmentGeneration)||!Number.isSafeInteger(scope.bindingGeneration)||
+       !/^[a-f0-9]{64}$/.test(scope.nativeIdentityDigest)||typeof scope.workspaceId!=="string"))
+      throw new BrowserError("INVALID_RESPONSE","Historical scope metadata is invalid.");
+    const inspected=response.scopes;
     const sum=(key:"journalCount"|"stageCount"|"checkpointCount")=>
       inspected.reduce((total,scope)=>total+(Number.isSafeInteger(scope[key]) &&
         scope[key]>=0 && scope[key]<=1_000_000?scope[key]:0),0);
@@ -174,12 +186,20 @@ async function inspectRecovery():Promise<void>{
       checkpoints:sum("checkpointCount")};
     const lines=inspected.map(scope=>
       "Workspace: "+scope.workspaceId+
-      " | Epoch: "+scope.epoch+
+      " | Assignment: "+scope.assignmentGeneration+" | Binding: "+scope.bindingGeneration+
+      " | Epoch: "+scope.epoch+" | Native digest: "+scope.nativeIdentityDigest+
       " | Holds: "+scope.journalCount+
       " | Stages: "+scope.stageCount+
       " | Checkpoints: "+scope.checkpointCount+
       " | Scope digest: "+scope.id);
     recoveryDetails.textContent=lines.length?lines.join("\n"):"No retained historical scopes found.";
+    const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Select exact historical scope";
+    recoveryScope.append(placeholder);
+    for(const scope of inspected){
+      const option=document.createElement("option");option.value=scope.id;
+      option.textContent=scope.workspaceId+" / A"+scope.assignmentGeneration+" / B"+scope.bindingGeneration+" / E"+scope.epoch+" / "+scope.nativeIdentityDigest.slice(0,12);
+      recoveryScope.append(option);recoveryScopeIds.add(scope.id);
+    }
   }catch(error){
     recoverySummary=undefined;
     recoveryDetails.textContent="";
@@ -187,9 +207,34 @@ async function inspectRecovery():Promise<void>{
     lastFailure={stage:"recovery",code};
     recoveryError.textContent="Historical inspection unavailable ("+code+
       "); data was not modified.";
-  }finally{recoveryInspect.disabled=false;}
+  }finally{recoveryBusy=false;recoveryInspect.disabled=false;recoveryScope.disabled=recoveryScopeIds.size===0;recoveryExport.disabled=true;}
 }
-recoveryInspect.addEventListener("click",()=>{void inspectRecovery();});
+recoveryInspect.addEventListener("click",event=>{if(event.isTrusted)void inspectRecovery();});
+recoveryScope.addEventListener("change",()=>{recoveryExport.disabled=recoveryBusy||!recoveryScopeIds.has(recoveryScope.value);});
+recoveryExport.addEventListener("click",event=>{
+  if(!event.isTrusted||recoveryBusy||!recoveryScopeIds.has(recoveryScope.value))return;
+  const scopeId=recoveryScope.value;
+  recoveryBusy=true;recoveryInspect.disabled=true;recoveryScope.disabled=true;recoveryExport.disabled=true;
+  recoveryError.textContent="";
+  void (async()=>{
+    try{
+      const requestId=crypto.randomUUID();
+      const response=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,action:"export",requestId,scopeId}) as
+        {ok?:boolean;requestId?:string;scopeId?:string;archive?:string;sha256?:string;code?:string}|undefined;
+      if(!response||response.ok!==true||response.requestId!==requestId||response.scopeId!==scopeId||
+         typeof response.archive!=="string"||typeof response.sha256!=="string"||
+         response.archive.length>64*1024*1024||await digest(response.archive)!==response.sha256)
+        throw new BrowserError(response?.code??"INVALID_RESPONSE","Historical export not verified.");
+      const url=URL.createObjectURL(new Blob([response.archive],{type:"application/json"}));
+      const link=document.createElement("a");link.href=url;link.download="perch-historical-"+scopeId.slice(0,16)+".json";
+      try{document.body.append(link);link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),60_000);}
+      recoveryError.textContent="Archive prepared for download. SHA-256: "+response.sha256;
+    }catch(error){
+      const code=error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE";
+      lastFailure={stage:"recovery",code};recoveryError.textContent="Historical export unavailable ("+code+"). Stored evidence was not modified.";
+    }finally{recoveryBusy=false;recoveryInspect.disabled=false;recoveryScope.disabled=false;recoveryExport.disabled=!recoveryScopeIds.has(recoveryScope.value);}
+  })();
+});
 
 /** No network, IndexedDB access, page inspection or activation on debug export.
  * Only known scalars are passed to the allowlisting serializer.

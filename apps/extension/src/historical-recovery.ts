@@ -101,12 +101,14 @@ async function indexedScopes(store: KeyValueStore): Promise<ScopeRow[]> {
         nativeIdentityDigest: nativeIdentityDigest!, epoch}, prefix, journalKeys: [], stageKeys: [], checkpointCount: 0, keys: []};
       scopes.set(prefix, row);
     }
+    // The local HMAC secret is not evidence and must never leave storage.
+    if (suffix!.startsWith('compat:backup-signing-key:')) continue;
     row.keys.push(key);
     if (suffix!.startsWith('journal:')) row.journalKeys.push(key);
     else if (suffix!.startsWith('stage:')) row.stageKeys.push(key);
     else if (suffix!.startsWith('root:checkpoint:')) row.checkpointCount++;
   }
-  return [...scopes.values()].filter(row => row.journalKeys.length || row.stageKeys.length || row.checkpointCount || row.keys.some(key => key.endsWith(':root:local')))
+  return [...scopes.values()].filter(row => row.journalKeys.length || row.stageKeys.length || row.checkpointCount || row.keys.some(key => key.endsWith(':root:local') || key.startsWith(row.prefix + ':compat:')))
     .sort((a, b) => a.identity.workspaceId.localeCompare(b.identity.workspaceId) ||
       b.identity.assignmentGeneration - a.identity.assignmentGeneration ||
       b.identity.bindingGeneration - a.identity.bindingGeneration || b.identity.epoch - a.identity.epoch);
@@ -274,16 +276,35 @@ export async function exportHistoricalRecovery(store: KeyValueStore, scopeId: st
   }
   const keys = [...new Set([...selected.keys, ...referenced])].sort();
   if (keys.length > maxScopeRecords) throw new BrowserError('LIMIT_EXCEEDED', 'Exact historical archive exceeds its record limit.');
-  let bytes = 0;
+  const header = JSON.stringify({format:'perch-exact-historical-evidence-v1', scope:selected.scope, metadataWarning});
+  let bytes = utf8.encode(header).length + 16;
   const entries: string[] = [];
+  const fingerprints = new Map<string, string>();
   for (const key of keys) {
     const row = await store.get(key);
     if (row === undefined) throw new BrowserError('STORAGE_CORRUPT', 'The exact historical archive changed during export.');
-    const encoded = JSON.stringify({key, row});
-    bytes += utf8.encode(encoded).length;
+    const encodedRow = JSON.stringify(row);
+    const sha256 = await digest(encodedRow);
+    fingerprints.set(key, sha256);
+    const encoded = JSON.stringify({key, row, sha256});
+    bytes += utf8.encode(encoded).length + 1;
     if (bytes > 64 * 1024 * 1024) throw new BrowserError('LIMIT_EXCEEDED', 'Exact historical archive exceeds 64 MiB.');
     entries.push(encoded);
   }
-  const header = JSON.stringify({format:'perch-exact-historical-evidence-v1', scope:selected.scope, metadataWarning});
-  return header.slice(0, -1) + ',"records":[' + entries.join(',') + ']}\n';
+  // Reject a changing archive rather than silently mixing unrelated
+  // revisions. This is a bounded readback, not an atomic storage snapshot.
+  const latest = await requireHistoricalRecoveryScope(store, scopeId);
+  if (latest.prefix !== selected.prefix || JSON.stringify(latest.keys) !== JSON.stringify(selected.keys))
+    throw new BrowserError('STALE_REVISION', 'The selected historical archive changed during export.');
+  for (const [key, expected] of fingerprints) {
+    const row = await store.get(key);
+    if (row === undefined || await digest(JSON.stringify(row)) !== expected)
+      throw new BrowserError('STALE_REVISION', 'Historical archive records changed during export.');
+  }
+  if (await store.get('perch:installation-id') !== selected.scope.installationId)
+    throw new BrowserError('SCOPE_DENIED', 'Installation identity changed during historical export.');
+  const archive = header.slice(0, -1) + ',"records":[' + entries.join(',') + ']}\n';
+  if (utf8.encode(archive).length > 64 * 1024 * 1024)
+    throw new BrowserError('LIMIT_EXCEEDED', 'Exact historical archive exceeds 64 MiB.');
+  return archive;
 }

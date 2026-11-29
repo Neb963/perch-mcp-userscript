@@ -1,6 +1,6 @@
-import { BrowserError,type KeyValueStore } from "./native-types.js";
+import { BrowserError,digest,type KeyValueStore } from "./native-types.js";
 import { listHistoricalRecoveryScopes,requireHistoricalRecoveryScope,
-  readHistoricalJournal } from "./historical-recovery.js";
+  readHistoricalJournal,exportHistoricalRecovery } from "./historical-recovery.js";
 import type { ExtensionSender } from "./state-broker.js";
 import type { OperatorRuntime } from "./activation-handler.js";
 
@@ -9,8 +9,8 @@ const uuid=/^[a-f0-9-]{36}$/;
 const sha=/^[a-f0-9]{64}$/;
 
 /** Operator-only, read-only inspection. The active Perchance content bridge
- * cannot list foreign historical Holds or invoke this handler. No set/delete,
- * raw source-byte export or recovery acknowledgement is available here.
+ * cannot list foreign historical Holds or invoke this handler. Only exact
+ * scope inspection/export is allowed; no set/delete or acknowledgement.
  */
 export function installExtensionRecoveryReader(runtime:OperatorRuntime,
   store:KeyValueStore):void {
@@ -27,10 +27,10 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
       return Promise.resolve({ok:false,requestId,code:"SENDER_DENIED"});
     return (async()=>{
       try{
-        if(!requestId||!["list","inspect"].includes(String(raw.action))||
+        if(!requestId||!["list","inspect","export"].includes(String(raw.action))||
            Object.keys(raw).some(k=>!["type","requestId","action","scopeId"].includes(k))||
            (raw.action==="list"&&"scopeId" in raw)||
-           (raw.action==="inspect"&&
+           (raw.action!=="list"&&
              (typeof raw.scopeId!=="string"||!sha.test(raw.scopeId))))
           throw new BrowserError("INVALID_INPUT","Invalid owner recovery command.");
         if(raw.action==="list"){
@@ -38,6 +38,11 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
           if(scopes.length>128)throw new BrowserError("LIMIT_EXCEEDED",
             "Too many historical scopes for a single manager view.");
           return {ok:true,requestId,scopes};
+        }
+        if(raw.action==="export"){
+          const scopeId=raw.scopeId as string;
+          const archive=await exportHistoricalRecovery(store,scopeId);
+          return {ok:true,requestId,scopeId,archive,sha256:await digest(archive)};
         }
         const selected=await requireHistoricalRecoveryScope(store,raw.scopeId as string);
         if(selected.journalKeys.length>128||selected.stageKeys.length>128)

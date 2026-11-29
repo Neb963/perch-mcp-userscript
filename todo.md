@@ -6,7 +6,8 @@ Branch: consolidation
 ## Active checklist
 - [x] C13 legacy admission fence, current SDK path and fresh scope proof: exact-head CI 46320418419 passed, including independent pre/post proof and duplicate-document regression tests.
 - [ ] C14: deny ambiguous Workspace-only legacy key access and metadata at privileged broker; preserve bytes; independently test raw requests before/after reassignment. Hide scoped signing-key names in broker enumeration. Verify next CI.
-- [ ] C14: inventory persisted namespaces, original-scope offline recovery for ambiguous/retired bytes, legacy claim/dispatch fences, migration/retained Hold/receipt readers, quota/restart. Measure fresh-proof traffic and optimize only within authorized segments.
+- [ ] C14: privileged options-page offline exact-scope export (no lease); per-record and whole archive digest, readback, signing-key redaction; CI and shipped Firefox message-size qualification pending.
+- [ ] C14: inventory persisted namespaces, original-scope offline recovery for ambiguous/retired bytes, legacy claim/dispatch fences, migration/retained Hold/receipt readers, quota/restart. Editor historical recovery still uses current-scope broker; stopped/no-lease acknowledgement and old-Epoch fence metadata need narrow authority. Ambiguous raw Workspace-only bytes remain sealed without original provenance. Measure fresh-proof traffic and optimize only within authorized segments.
 - [ ] C16–C21 independent phases after listed dependencies; C17–C19 priority before optimization.
 - [ ] C22–C24 remaining conformance, exact-head qualification and handoff; C25 owner-only.
 
@@ -46,4 +47,4 @@ C10: 35 runtime source files relocated to apps/extension/src; old editor manager
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: verify raw legacy storage quarantine and signing-key metadata negatives in CI; audit exact original-scope operator recovery and retained legacy routes. No physical deletion.
+Next action: verify raw legacy storage quarantine and exact options-page export in CI; fix historical fence/acknowledgement authority and audit retained legacy routes. No physical deletion.

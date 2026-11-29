@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { digest } from "../../apps/extension/src/native-types.js";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { installExtensionRecoveryReader,RECOVERY_CHANNEL } from "../../apps/extension/src/recovery-handler.js";
 import type { ExtensionSender } from "../../apps/extension/src/state-broker.js";
@@ -74,4 +75,28 @@ test("page, foreign extension or wrong manager frame cannot enumerate historical
     {...input,action:"inspect",scopeId:"unknown"},
   ])assert.equal((await h.send(bad)).ok,false);
   assert.ok(await h.store.get(scopePrefix+":journal:"+journalId));
+});
+
+test("offline operator export selects exact historical scope, fingerprints records and excludes signing keys",async()=>{
+  const h=fixture();await h.store.set("perch:installation-id",installation);
+  const prefix=scopePrefix.replace(":epoch:7",":epoch:1");
+  const key=prefix+":journal:"+journalId;
+  const original={id:journalId,state:"UNKNOWN",paths:["main.pjs"],baseRevision:"base"};
+  await h.store.set(key,original);
+  await h.store.set(prefix+":compat:backup-signing-key:"+installation,"SECRET_SIGNER");
+  await h.store.set("perch:pairing",{executionCredential:"SECRET_PAIRING"});
+  await h.store.set(scopePrefix+":journal:"+journalId,{...original,state:"PARTIAL"});
+  const listed=await h.send({type:RECOVERY_CHANNEL,action:"list",requestId});
+  const selected=listed.scopes.find((scope:{epoch:number})=>scope.epoch===1);
+  const input={type:RECOVERY_CHANNEL,action:"export",requestId,scopeId:selected.id};
+  const exported=await h.send(input);
+  assert.equal(exported.ok,true);assert.equal(exported.scopeId,selected.id);
+  assert.equal(exported.sha256,await digest(exported.archive));
+  const body=JSON.parse(exported.archive);
+  assert.deepEqual(body.records,[{key,row:original,sha256:await digest(JSON.stringify(original))}]);
+  assert.doesNotMatch(exported.archive,/SECRET_SIGNER|SECRET_PAIRING|PARTIAL/);
+  assert.equal((await h.send(input,{...sender,url:"https://perchance.org/gen"})).code,"SENDER_DENIED");
+  assert.equal((await h.send({...input,scopeId:"a".repeat(64)})).code,"FILE_NOT_FOUND");
+  assert.equal((await h.send({...input,key})).code,"INVALID_INPUT");
+  assert.equal(await h.store.get(prefix+":compat:backup-signing-key:"+installation),"SECRET_SIGNER");
 });

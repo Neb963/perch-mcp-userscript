@@ -127,6 +127,7 @@ test('F03 offline archive isolates the exact local Epoch and quarantines malform
   await f.store.set(f.scope.epochPrefix+':journal:remote',{id:'remote',state:'UNKNOWN',paths:[],baseRevision:'base',gatewayOperationId:'operation-remote'});
   await f.store.set(f.scope.epochPrefix+':stage:malformed',{bad:'malformed-staged-pointer'});
   await f.store.set('perch:pairing',{adminCredential:'fixture-admin-not-evidence'});
+  await f.store.set(f.scope.epochPrefix+':compat:backup-signing-key:'+tuple.installationId,'fixture-signer-not-evidence');
   const scopes = await f.controller.localRecoveryScopes();
   assert.equal(scopes.length,2);
   assert.ok(scopes.every(row => row.installationId === tuple.installationId));
@@ -142,7 +143,7 @@ test('F03 offline archive isolates the exact local Epoch and quarantines malform
   assert.match(archive,/different-id/);
   assert.match(archive,/malformed-staged-pointer/);
   assert.match(archive,/historical references could not be parsed/);
-  assert.doesNotMatch(archive,/foreign|other-assignment|fixture-admin-not-evidence/);
+  assert.doesNotMatch(archive,/foreign|other-assignment|fixture-admin-not-evidence|fixture-signer-not-evidence/);
   assert.deepEqual(f.paths,[]);
 });
 
