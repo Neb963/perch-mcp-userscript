@@ -90,6 +90,12 @@ test("bundled bootstrap stops automatic retries on classified Registry corruptio
     }
     throw new Error("Unexpected synthetic gateway path " + path);
   }) as typeof fetch;
+  // VM timers are Node timers, not owned by JSDOM. Always dispose them,
+  // even if an assertion fails before the normal pagehide path.
+  const timers=new Set<ReturnType<typeof setTimeout>>();
+  const trackedTimeout=(fn:()=>void,ms:number)=>{const timer=setTimeout(()=>{timers.delete(timer);fn();},ms);timer.unref();timers.add(timer);return timer;};
+  const trackedInterval=(fn:()=>void,ms:number)=>{const timer=setInterval(fn,ms);timer.unref();timers.add(timer);return timer;};
+  const clearTimer=(timer:ReturnType<typeof setTimeout>)=>{timers.delete(timer);clearTimeout(timer);};
   const context = vm.createContext({
     window: dom.window, document: dom.window.document, location: dom.window.location,
     __fixturePlatform: {
@@ -115,12 +121,12 @@ test("bundled bootstrap stops automatic retries on classified Registry corruptio
       ...console, warn: (message: unknown) => { errors.push(String(message)); },
     },
     setTimeout: (fn: () => void, ms: number) => {
-      const timer=setTimeout(()=>{activeLongTimers.delete(timer);fn();},ms);
+      const timer=trackedTimeout(()=>{activeLongTimers.delete(timer);fn();},ms);
       if(ms>=2000)activeLongTimers.set(timer,ms);
       return timer;
     }, clearTimeout:(timer:ReturnType<typeof setTimeout>)=>{
-      activeLongTimers.delete(timer);clearTimeout(timer);
-    }, setInterval, clearInterval, structuredClone, atob, btoa,
+      activeLongTimers.delete(timer);clearTimer(timer);
+    }, setInterval:trackedInterval, clearInterval:clearTimer, structuredClone, atob, btoa,
   });
   try {
     vm.runInContext(bundled.outputFiles[0]!.text, context);
@@ -144,6 +150,9 @@ test("bundled bootstrap stops automatic retries on classified Registry corruptio
     await new Promise(resolve=>setTimeout(resolve,10));
     assert.equal(releases,0,"no lease was acquired or falsely released");
   } finally {
+    dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+    for(const timer of timers)clearTimeout(timer);
+    timers.clear();
     dom.window.close();
   }
 });

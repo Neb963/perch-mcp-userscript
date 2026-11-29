@@ -4,7 +4,7 @@ Phase: C11 and independently eligible C13 — extension startup and public contr
 Branch: consolidation
 
 ## Active checklist
-- [x] C11 candidate: extension-only startup; mandatory isolated platform, page wrapper, local pairing, storage lease, static worker and capture port; removed standalone GM bootstrap/storage fallback; ported synthetic bundle startup/reconnect/notification tests and exact native probe. Verify CI.
+- [x] C11 candidate: extension-only startup; mandatory isolated platform, page wrapper, local pairing, storage lease, static worker and capture port; removed standalone GM bootstrap/storage fallback; ported synthetic bundle startup/reconnect/notification tests and exact native probe. Initial CI 46311582365 timed out after 240s; no complete test evidence. Correct closed-console status observation and ensure VM timer teardown on assertion failure; rerun exact-head gate.
 - [x] C13 checkpoint: eliminate mutable diagnostic discovery subsets from v2 gateway, Registry edit route and operator UI; retain diagnostic observation of actual unexpected wire counts; reject stale profile writes and compare modern/legacy wire to 19-tool fixture.
 - [x] C13 fixed catalog checkpoint [CI 46311250930](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46311250930) at 17c98a6a429160a3e53038ee17d67426409df7f9 passed all offline steps.
 - [ ] C13 remains open until retired public dispatch and resource tools are fenced, then independently verify strict Target and denial cases.

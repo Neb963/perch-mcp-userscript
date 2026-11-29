@@ -85,6 +85,12 @@ test("bundled extension controller restores unique existing Workspace lease on p
     }
     throw new Error("Unexpected synthetic gateway path " + path);
   }) as typeof fetch;
+  // VM timers are Node timers, not owned by JSDOM. Always dispose them,
+  // even if an assertion fails before the normal pagehide path.
+  const timers=new Set<ReturnType<typeof setTimeout>>();
+  const trackedTimeout=(fn:()=>void,ms:number)=>{const timer=setTimeout(()=>{timers.delete(timer);fn();},ms);timer.unref();timers.add(timer);return timer;};
+  const trackedInterval=(fn:()=>void,ms:number)=>{const timer=setInterval(fn,ms);timer.unref();timers.add(timer);return timer;};
+  const clearTimer=(timer:ReturnType<typeof setTimeout>)=>{timers.delete(timer);clearTimeout(timer);};
   const context = vm.createContext({
     window: dom.window, document: dom.window.document, location: dom.window.location,
     __fixturePlatform: {
@@ -109,7 +115,7 @@ test("bundled extension controller restores unique existing Workspace lease on p
     TextEncoder, TextDecoder, Blob, URL, AbortSignal, AbortController, console: {
       ...console, warn: (message: unknown) => { errors.push(String(message)); },
     },
-    setTimeout, clearTimeout, setInterval, clearInterval, structuredClone, atob, btoa,
+    setTimeout:trackedTimeout, clearTimeout:clearTimer, setInterval:trackedInterval, clearInterval:clearTimer, structuredClone, atob, btoa,
   });
   try {
     vm.runInContext(bundled.outputFiles[0]!.text, context);
@@ -140,6 +146,9 @@ test("bundled extension controller restores unique existing Workspace lease on p
       await new Promise((r) => setTimeout(r, 25));
     assert.equal(releases, 1, "document closing releases its exact lease");
   } finally {
+    dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+    for(const timer of timers)clearTimeout(timer);
+    timers.clear();
     dom.window.close();
   }
 });

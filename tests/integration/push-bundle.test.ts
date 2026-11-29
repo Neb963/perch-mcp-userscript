@@ -109,6 +109,12 @@ test("actual bundled extension controller opts into isolated notifications and s
     close(): void {this.readyState=3;}
     available(): void {this.onmessage?.({data:'{"version":1,"type":"available"}'});}
   }
+  // VM timers are Node timers, not owned by JSDOM. Always dispose them,
+  // even if an assertion fails before the normal pagehide path.
+  const timers=new Set<ReturnType<typeof setTimeout>>();
+  const trackedTimeout=(fn:()=>void,ms:number)=>{const timer=setTimeout(()=>{timers.delete(timer);fn();},ms);timer.unref();timers.add(timer);return timer;};
+  const trackedInterval=(fn:()=>void,ms:number)=>{const timer=setInterval(fn,ms);timer.unref();timers.add(timer);return timer;};
+  const clearTimer=(timer:ReturnType<typeof setTimeout>)=>{timers.delete(timer);clearTimeout(timer);};
   const context = vm.createContext({
     WebSocket: FakeSocket,
     window: dom.window, document: dom.window.document, location: dom.window.location,
@@ -134,11 +140,11 @@ test("actual bundled extension controller opts into isolated notifications and s
     TextEncoder, TextDecoder, Blob, URL, AbortSignal, AbortController, console: {
       ...console, warn: (message: unknown) => { errors.push(String(message)); },
     },
-    setTimeout, clearTimeout,
+    setTimeout:trackedTimeout, clearTimeout:clearTimer,
     setInterval: (fn: () => void, ms: number) => {
       if(ms===60000){heartbeat=fn;heartbeatCadence=ms;}
-      return setInterval(fn,ms);
-    }, clearInterval, structuredClone, atob, btoa,
+      return trackedInterval(fn,ms);
+    }, clearInterval:clearTimer, structuredClone, atob, btoa,
   });
   try {
     vm.runInContext(bundled.outputFiles[0]!.text, context);
@@ -186,6 +192,9 @@ test("actual bundled extension controller opts into isolated notifications and s
       await new Promise((r) => setTimeout(r, 25));
     assert.equal(releases, 1, "document closing releases its exact lease");
   } finally {
+    dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+    for(const timer of timers)clearTimeout(timer);
+    timers.clear();
     dom.window.close();
   }
 });

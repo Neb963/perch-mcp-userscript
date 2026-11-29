@@ -178,7 +178,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   function statusMessage():string {
     if(!client.configuration().paired)return "Pair a gateway to begin";
-    if(localApproval!=="approved")return "Firefox pairing approval required";
+    if(localApproval==="required")return "Firefox pairing approval required";
+    if(opened&&localApproval==="unknown")return "Firefox pairing approval not verified";
     if(status.connection==="connected")return "Editor connected";
     if(status.connection==="unpaired")return "Gateway paired · editor not connected";
     if(status.reason?.includes("BINDING_MISMATCH"))return "This editor needs a Workspace link";
