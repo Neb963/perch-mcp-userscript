@@ -92,6 +92,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   let approvalStarted=0,approvalFailures=0;
   let current:Snapshot|undefined,selected:Tab=client.configuration().paired?"Home":"Settings";
   let chosenWorkspaceId="",chosenConnectorId="";
+  const tableState=new Map<string,{query:string;descending:boolean;page:number;size:number;expanded:Set<string>}>();
   let recoveredHere=false;
   let localApproval:"approved"|"required"|"unknown"=client.localPairingStatus?"unknown":"approved";
   let setupOpened=false,originDraft="";
@@ -140,7 +141,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   function actionButton(label:string,callback:()=>Promise<void|boolean>,kind="",refreshAfter=true):HTMLButtonElement{
     const b=node("button",label,kind);
-    b.type="button";b.disabled=busy;
+    b.type="button";b.disabled=busy;if(busy)b.dataset.busyDisabled="true";
     b.addEventListener("click",event=>{
       if((event.isTrusted||options.synthetic===true)&&main.contains(b))void execute(b,callback,refreshAfter);
     });
@@ -358,7 +359,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     actionCurrent=()=>opened&&!destroyed&&selected===view&&requestSerial===serial&&main.contains(control)&&
       client.configuration().origin===config.origin&&client.configuration().browserInstallationId===config.browserInstallationId&&
       client.configuration().paired===config.paired;
-    busy=true;for(const b of main.querySelectorAll("button"))b.disabled=true;
+    busy=true;for(const b of main.querySelectorAll("button"))if(!b.disabled){b.disabled=true;b.dataset.busyDisabled="true";}
     try{
       const outcome=await work();
       if(outcome===false){feedback("Cancelled.");return;}
@@ -375,7 +376,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       // a successful action or replaying an uncertain write.
       if(opened&&!destroyed&&refreshAfter)await refresh().catch(()=>{});
       const code=codeOf(e);feedback(code?code+": "+errorOf(e):errorOf(e),true);
-    }finally{actionCurrent=undefined;busy=false;for(const b of main.querySelectorAll("button"))b.disabled=false;}
+    }finally{actionCurrent=undefined;busy=false;for(const b of main.querySelectorAll<HTMLButtonElement>("button[data-busy-disabled]")){b.disabled=false;delete b.dataset.busyDisabled;}}
   }
   function assertActionCurrent(remote=false):void{
     if(!actionCurrent?.())throw new OperatorInputError("The operator view changed. No new action was submitted.");
@@ -723,6 +724,60 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(legacyRetirementError)text(main,legacyRetirementError,"small muted");
 
   }
+  /** The table owns only local presentation state. Filtering, sorting, paging
+   * and row expansion never fetch or mutate Gateway state. */
+  function compactTable(name:string,rows:Row[],renderRow:(row:Row,label:HTMLElement,scope:HTMLElement,
+    primary:HTMLElement,detail:HTMLElement)=>void):void{
+    const state=tableState.get(name)??{query:"",descending:false,page:0,size:50,expanded:new Set<string>()};
+    tableState.set(name,state);
+    const controls=node("div",undefined,"table-controls"),filter=field("Filter "+name,state.query);
+    const size=select(name+" page size",[10,25,50].map(n=>({value:String(n),label:String(n)})));
+    size.input.value=String(state.size);
+    const result=node("span",undefined,"small muted");result.setAttribute("role","status");
+    controls.append(filter.label,size.label,result);main.append(controls);
+    const table=node("table",undefined,"compact-table");table.setAttribute("aria-label",name);
+    const head=node("thead"),heading=node("tr"),first=node("th");first.scope="col";
+    const sort=button("Name",()=>{state.descending=!state.descending;state.page=0;draw();},"subtle");
+    first.append(sort);heading.append(first);
+    for(const name of ["Identity and state","Actions"]){const th=node("th",name);th.scope="col";heading.append(th);}
+    head.append(heading);table.append(head);const body=node("tbody");table.append(body);main.append(table);
+    const paging=node("div",undefined,"table-paging");
+    const prev=button("Previous page",()=>{state.page=Math.max(0,state.page-1);draw();});
+    const next=button("Next page",()=>{state.page++;draw();});
+    paging.append(prev,next);main.append(paging);
+    function draw(){
+      pendingConfirm?.cancel();
+      const q=state.query.trim().toLocaleLowerCase();
+      const visible=rows.filter(r=>[str(r.label),str(r.id),str(asRow(r.binding).slug),
+        str(asRow(r.binding).generatorId),str(r.connectorId),str(r.endpoint)].join(" ").toLocaleLowerCase().includes(q))
+        .sort((a,b)=>(str(a.label).localeCompare(str(b.label))||str(a.id).localeCompare(str(b.id)))*(state.descending?-1:1));
+      const pages=Math.max(1,Math.ceil(visible.length/state.size));state.page=Math.min(state.page,pages-1);
+      first.setAttribute("aria-sort",state.descending?"descending":"ascending");
+      result.textContent=visible.length+" of "+rows.length+" · Page "+(state.page+1)+"/"+pages;
+      prev.disabled=state.page===0;next.disabled=state.page>=pages-1;
+      body.replaceChildren();
+      if(!visible.length){const tr=node("tr"),td=node("td","No matching "+name.toLowerCase()+".");td.colSpan=3;tr.append(td);body.append(tr);return;}
+      for(const row of visible.slice(state.page*state.size,(state.page+1)*state.size)){
+        const id=str(row.id),tr=node("tr"),label=node("td"),scope=node("td"),primary=node("td");
+        const more=node("tr"),detail=node("td");detail.colSpan=3;more.append(detail);
+        more.hidden=!state.expanded.has(id);detail.id="details-"+name.toLowerCase()+"-"+encodeURIComponent(id);
+        const toggle=button("More",()=>{
+          pendingConfirm?.cancel();
+          if(more.hidden)state.expanded.add(id);else state.expanded.delete(id);
+          more.hidden=!state.expanded.has(id);toggle.setAttribute("aria-expanded",String(!more.hidden));
+        },"subtle");
+        toggle.setAttribute("aria-label","Manage "+str(row.label));toggle.setAttribute("aria-controls",detail.id);
+        toggle.setAttribute("aria-expanded",String(!more.hidden));
+        label.className="compact-label";scope.className="compact-scope";primary.className="compact-actions";
+        detail.className="compact-detail";more.className="compact-expanded";
+        tr.append(label,scope,primary);body.append(tr,more);
+        renderRow(row,label,scope,primary,detail);primary.append(toggle);
+      }
+    }
+    filter.input.addEventListener("input",()=>{state.query=filter.input.value;state.page=0;draw();});
+    size.input.addEventListener("change",()=>{state.size=Number(size.input.value);state.page=0;draw();});
+    draw();
+  }
   function renderWorkspaces(s:Snapshot):void{
     headline("Workspaces","Each Workspace is one generator project. Connectors grant agents access to selected Workspaces.");
     if(operatorGate(s.state,true)==="DEPLOY_V2"){
@@ -733,17 +788,22 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       "Open a generator in Edit mode before linking a Workspace to it.","small muted");
     const ws=s.workspaces.filter(isV2),connectors=s.connectors.filter(isV2);
     if(!ws.length){main.append(node("p","No Workspaces yet. Create one above.","empty"));return;}
-    for(const w of ws){
+    compactTable("Workspaces",ws,(w,label,scope,primary,detail)=>{
       const connector=connectors.find(c=>c.id===w.connectorId),hasBinding=!!w.binding;
       const b=asRow(w.binding),connected=status.connection==="connected"&&status.workspace===w.id;
-      const box=item(main,str(w.label),hasBinding?str(b.slug)+" · "+exactNative(b):"No editor linked");
+      label.append(node("strong",str(w.label)));label.title=str(w.label)+" · "+str(w.id);
+      const box=detail;
+      text(scope,hasBinding?str(b.slug)+" · draft "+JSON.stringify(str(b.draftId)):"No editor linked","compact-meta");
+      scope.title=hasBinding?exactNative(b):"No editor linked";
+      if(connector)text(scope,"Connector: "+str(connector.label),"compact-meta");
+      text(box,"Workspace "+str(w.id)+(hasBinding?" · "+exactNative(b):" · Unbound"),"small muted");
       const pill=node("span",connected?"Connected":w.paused?"Paused":"Not connected",
-        "pill"+(connected?" success":""));box.append(pill);
+        "pill"+(connected?" success":""));label.append(pill);
       if(w.transition||s.pendingError||s.pending.some(p=>p.workspaceId===w.id)){
         text(box,"An original transition is unresolved. No new Binding action may start.","small muted");
-        actions(box,button("Inspect Recovery",()=>navigate("Recovery")));continue;
+        primary.append(button("Inspect Recovery",()=>navigate("Recovery")));return;
       }
-      const mainActions=node("div",undefined,"actions");box.append(mainActions);
+      const mainActions=node("div",undefined,"row-actions");primary.append(mainActions);
       const matches=exactEditor(w,s.identity);
       if(s.identity && operatorGate(s.state,true)==="READY"&&!matches){
         const resume=w.paused===true&&!!w.connectorId&&s.state.paused!==true;
@@ -765,7 +825,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           await pendingTransition(w,"assign",
             {connectorId:target.id,expectedDestinationConnectorRevision:target.revision,acknowledgeDirty:dirty});
         }));box.append(row);
-      }else if(connector)text(box,"Connector: "+str(connector.label),"meta");
+      }else if(connector)text(box,"Connector: "+str(connector.label)+" ("+str(connector.id)+")","meta");
       else if(!options.length)actions(box,button("Create a Connector",()=>navigate("Agents")));
       const details=node("details",undefined,"advanced");details.append(node("summary","Manage Workspace"));
       text(details,"SourceRevision: "+revisionText(w.sourceRevision),"small muted");
@@ -814,7 +874,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           {expectedRevision:w.revision,confirm:"DELETE_WORKSPACE"});
       },"danger"));
       box.append(details);
-    }
+    });
   }
   function renderGate():void {
     const box=section(main,"Gateway needs the current v2 configuration","card error");
@@ -867,14 +927,17 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     createConnector(main);
     const connectors=s.connectors.filter(isV2);
     if(!connectors.length)main.append(node("p","No Connectors. Create one above, then assign a Workspace.","empty"));
-    for(const c of connectors){
+    compactTable("Connectors",connectors,(c,label,scope,primary,box)=>{
       const assignments=s.workspaces.filter(w=>w.connectorId===c.id);
-      const box=item(main,str(c.label),assignments.length+" Workspaces · "+(c.suspended?"Suspended":"Enabled"));
+      label.append(node("strong",str(c.label)));label.title=str(c.label)+" · "+str(c.id);
+      text(scope,assignments.length+" Workspaces · "+(c.suspended?"Suspended":"Enabled"),"compact-meta");
+      text(box,"Connector "+str(c.id),"small muted");
       const url=connectorEndpoint(c);
       if(!assignments.some(w=>w.binding&&w.paused!==true)||s.state.paused===true)
         text(box,"No active editor Binding is available for this Connector. Link a Workspace before connecting your MCP client.","hint");
       if(!url)text(box,"Connector endpoint cannot be verified. Refresh before copying.","hint");
-      actions(box,...(url?[actionButton("Copy MCP URL",async()=>client.copy(url),"primary",false)]:[]),
+      if(url)primary.append(actionButton("Copy MCP URL",async()=>client.copy(url),"primary",false));
+      actions(box,
         actionButton(c.suspended?"Resume":"Suspend",async()=>{
           await remoteMutation("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
             {expectedRevision:c.revision,suspended:!c.suspended});
@@ -902,7 +965,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           {expectedRevision:c.revision,confirm:"DELETE_CONNECTOR"});
       },"danger"));
       box.append(details);
-    }
+    });
     renderGrants(s);
   }
   function renderGrants(s:Snapshot):void{
@@ -1585,6 +1648,13 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     const title=tab==="Agents"?"Connectors":tab;
     const b=button(title,()=>navigate(tab));b.setAttribute("role","tab");
     b.setAttribute("aria-selected","false");tabButtons.set(tab,b);nav.append(b);
+    b.addEventListener("keydown",event=>{
+      const i=tabs.indexOf(tab);let next:Tab|undefined;
+      if(event.key==="ArrowRight")next=tabs[(i+1)%tabs.length];
+      if(event.key==="ArrowLeft")next=tabs[(i+tabs.length-1)%tabs.length];
+      if(event.key==="Home")next=tabs[0];if(event.key==="End")next=tabs[tabs.length-1];
+      if(next){event.preventDefault();navigate(next);tabButtons.get(next)?.focus();}
+    });
   }
   nav.setAttribute("role","tablist");
   closeButton.addEventListener("click",e=>{if(e.isTrusted||options.synthetic===true)close();});

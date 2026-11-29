@@ -723,3 +723,26 @@ test("Workspace transfer requires exact original and destination identities; can
     assert.match(call.idempotency??"",/^[0-9a-f-]{36}$/);
   }finally{f.close();}
 });
+
+test("compact local table filtering, sorting and pagination issue no Gateway requests",async()=>{
+  const f=setup();
+  try{
+    for(let i=0;i<30;i++)f.ws.push({id:"w"+(i+1),label:"Project "+String(i).padStart(2,"0"),revision:1,contractVersion:2,permissions:["READ_SOURCE"],paused:false});
+    await f.manager.open("Workspaces");
+    const calls=f.calls.length;
+    const filter=f.input("Filter Workspaces");
+    filter.value="Project 10";filter.dispatchEvent(new f.dom.window.Event("input"));
+    assert.match(f.root.textContent??"",/1 of 30/);
+    assert.equal(f.root.querySelectorAll('table[aria-label="Workspaces"] tbody tr:not(.compact-expanded)').length,1);
+    filter.value="none";filter.dispatchEvent(new f.dom.window.Event("input"));
+    assert.match(f.root.textContent??"",/No matching workspaces/);
+    filter.value="";filter.dispatchEvent(new f.dom.window.Event("input"));
+    f.click("Name");
+    assert.equal(f.root.querySelector('th[aria-sort]')?.getAttribute("aria-sort"),"descending");
+    const size=f.root.querySelector<HTMLSelectElement>('[aria-label="Workspaces page size"]')!;
+    size.value="10";size.dispatchEvent(new f.dom.window.Event("change"));
+    assert.match(f.root.textContent??"",/30 of 30 · Page 1\/3/);
+    f.click("Next page");assert.match(f.root.textContent??"",/Page 2\/3/);
+    assert.equal(f.calls.length,calls);
+  }finally{f.close();}
+});
