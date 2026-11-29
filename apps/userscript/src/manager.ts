@@ -107,6 +107,9 @@ export interface ManagerClient {
   pair(origin: string, secret: string): Promise<void>;
   recover?(origin: string, secret: string): Promise<void>;
   configuration(): ManagerConfiguration;
+  /** The privileged XPI broker verifies the current approved pairing. */
+  localPairingStatus?():Promise<boolean>;
+  openPairingSetup?():Promise<void>;
   currentIdentity(): Promise<ManagerIdentity>;
   attach?(workspace: Record<string, unknown>): Promise<void>;
   pauseLocal?(): Promise<void> | void;
@@ -350,6 +353,8 @@ export async function buildDiagnosticReport(
     event.route === "authorize_complete" && event.at >= lastRedirect.at &&
     event.code === "CALLBACK_RECOVERY_AVAILABLE");
   const local = record(client.diagnostics?.());
+  const localApproval=client.localPairingStatus&&config.paired
+    ?await get(()=>client.localPairingStatus!()):undefined;
   const localEvents = Array.isArray(local.events) ? local.events.slice(-100).filter(isRecord)
     .map((event) => ({
       at: num(event.at),
@@ -371,6 +376,9 @@ export async function buildDiagnosticReport(
     userscriptVersion: version,
     gatewayOrigin: config.origin,
     paired: config.paired,
+    localPairingApproval:localApproval?{ok:localApproval.ok,
+      approved:"value" in localApproval&&localApproval.value===true,
+      ...(!localApproval.ok?{code:localApproval.code}:{})}:null,
     manager: {
       connection: current?.connection ?? "unknown",
       workspaceSelected: !!current?.workspace,

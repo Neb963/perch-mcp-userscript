@@ -4,7 +4,8 @@ import { MemoryStore } from "../../apps/userscript/src/storage.js";
 import { installPrivilegedExtensionServices,verifyActiveEditorDocument,
   type PrivilegedBrowser } from "../../apps/extension/src/background-runtime.js";
 import { MANAGER_CHANNEL } from "../../apps/extension/src/activation-handler.js";
-import type { ExtensionSender } from "../../apps/extension/src/state-broker.js";
+import {BackgroundStateClient,type ExtensionSender} from "../../apps/extension/src/state-broker.js";
+import {PAIRING_SETUP_CHANNEL,PAIRING_APPROVAL_CHANNEL,SCOPE_CHANNEL} from "../../apps/extension/src/protocol.js";
 
 const png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
 const manager:ExtensionSender={
@@ -27,12 +28,13 @@ function harness(){
   let currentProof:{
     scope:Record<string,unknown>;region:Record<string,unknown>;
   }|undefined;
-  let captureCalls=0,pingCalls=0,pauses=0;
+  let captureCalls=0,pingCalls=0,pauses=0,setupOpens=0;
   const api:PrivilegedBrowser={
     runtime:{
       id:manager.id!,
       getURL:path=>"moz-extension://ext/"+path,
       sendMessage:async()=>undefined,
+      openOptionsPage:async()=>{setupOpens++;},
       onMessage:{addListener:f=>{listeners.push(f);}},
     },
     tabs:{
@@ -80,6 +82,7 @@ function harness(){
   return {api,activation,store,send,
     setUrl:(url:string)=>{activeUrl=url;},
     setProof:(value:typeof currentProof)=>{currentProof=value;},
+    setupOpens:()=>setupOpens,
     metrics:()=>({captureCalls,pingCalls,pauses})};
 }
 test("privileged broker denies before owner activation, reserved key writes and wrong navigation",async()=>{
@@ -150,4 +153,50 @@ test("manager cannot be activated from content and pause reports acknowledgment"
   assert.equal(result.ok,true);
   assert.equal(result.pauseConfirmed,true);
   assert.equal(h.metrics().pauses,1);
+});
+
+test("actual privileged runtime separates local readiness/navigation from trusted approval and transition receipts",async()=>{
+  const h=harness();
+  await h.send({type:MANAGER_CHANNEL,action:"activate",requestId:id,expectedRevision:0,acknowledged:ack},manager);
+  const install=await h.store.get<string>("perch:installation-id");
+  assert.ok(install);
+  const instance=crypto.randomUUID(),origin="https://gateway.example";
+  await h.store.set("perch:pairing",{schemaVersion:1,origin,browserInstallationId:install,
+    pairingInstanceId:instance,adminCredential:"a".repeat(64),executionCredential:"e".repeat(64)});
+  const request=(action:string)=>({type:PAIRING_SETUP_CHANNEL,action,requestId:crypto.randomUUID()});
+  assert.equal((await h.send(request("status"))).approved,false);
+  assert.equal((await h.send(request("open"))).ok,true);assert.equal(h.setupOpens(),1);
+  assert.equal((await h.send({...request("open"),url:"https://evil.example"})).ok,false);
+  const pin={type:PAIRING_APPROVAL_CHANNEL,action:"approve",requestId:id,expectedOrigin:origin,expectedInstanceId:instance};
+  assert.equal((await h.send(pin,editor)).code,"SENDER_DENIED");
+  const stateClient=new BackgroundStateClient({...h.api.runtime,sendMessage:m=>h.send(m)});
+  const {digest}=await import("../../apps/userscript/src/native-types.js");
+  const hash=await digest(JSON.stringify([origin,install]));
+  const receipt="perch:manager-transition:"+hash+":"+crypto.randomUUID();
+  await assert.rejects(()=>stateClient.set(receipt,{intent:true}),/Approve the current gateway/);
+  assert.equal((await h.send(pin,manager)).ok,true);
+  assert.equal((await h.send(request("status"))).approved,true);
+  await stateClient.set(receipt,{intent:true});
+  assert.deepEqual(await stateClient.get(receipt),{intent:true});
+  const stop="perch:operator-stop:"+hash+":workspaceA";
+  await stateClient.set(stop,true);
+  assert.equal(await stateClient.get(stop),true);
+  await stateClient.delete(stop);
+  // The full server claim must cross the client boundary as exactly five
+  // fields; the strict real background handler rejects extra fields.
+  let sent:Record<string,unknown>|undefined;
+  const leaseClient=new BackgroundStateClient({...h.api.runtime,sendMessage:async m=>{
+    const r=m as Record<string,unknown>;if(r.type===SCOPE_CHANNEL){sent=r.lease as Record<string,unknown>;
+      return {ok:true,requestId:r.requestId,epoch:1,epochPrefix:"perch:binding-v2:"+install+":workspaceA:1:1:"+"a".repeat(64)+":epoch:1"};}
+    return h.send(m);
+  }});
+  const fullClaim={workspaceId:"workspaceA",epoch:1,bindingRevision:1,tabInstanceId:"tabA",leaseCredential:"q".repeat(64),
+    expiresAt:Date.now()+60000,permissions:["READ_SOURCE"],contractVersion:2,connectorId:"connectorA"};
+  await leaseClient.bindLease(fullClaim);
+  assert.deepEqual(Object.keys(sent!).sort(),["bindingRevision","epoch","leaseCredential","tabInstanceId","workspaceId"]);
+  await h.store.set("perch:pairing",{schemaVersion:1,origin,browserInstallationId:install,
+    pairingInstanceId:crypto.randomUUID(),adminCredential:"b".repeat(64),executionCredential:"f".repeat(64)});
+  assert.equal((await h.send(request("status"))).approved,false);
+  await assert.rejects(()=>stateClient.get(receipt),/Approve the current gateway/);
+  assert.ok(await h.store.get(receipt),"retained evidence survives rotation");
 });

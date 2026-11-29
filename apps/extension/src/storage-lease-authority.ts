@@ -165,19 +165,21 @@ export class FirefoxStorageLeaseAuthority {
    */
   /** Privileged, read-only preview for explicit operator approval. */
   async pairingSummary():Promise<{origin:string;pairingInstanceId:string;approved:boolean}>{
-    const [pairing,approved]=await Promise.all([
-      this.store.get<unknown>("perch:pairing"),
-      this.store.get<unknown>(APPROVED_PAIRING_KEY),
-    ]);
+    const pairing=await this.store.get<unknown>("perch:pairing");
     if(!pairing||typeof pairing!=="object"||Array.isArray(pairing))
       denied("PAIRING_APPROVAL_REQUIRED");
-    const p=pairing as Record<string,unknown>,a=approved as Record<string,unknown>|undefined;
+    const p=pairing as Record<string,unknown>;
     if(typeof p.origin!=="string"||typeof p.pairingInstanceId!=="string"||
       !uuid.test(p.pairingInstanceId))denied();
     const origin=gatewayOrigin(p.origin);
-    return {origin,pairingInstanceId:p.pairingInstanceId,
-      approved:a?.origin===origin && a.pairingInstanceId===p.pairingInstanceId &&
-        a.credentialDigest===await digest(String(p.executionCredential))};
+    let approved=false;
+    try{
+      const current=await this.pairing();
+      approved=current.origin===origin&&current.pairingInstanceId===p.pairingInstanceId;
+    }catch(error){
+      if(!(error instanceof BrowserError)||error.code!=="PAIRING_APPROVAL_REQUIRED")throw error;
+    }
+    return {origin,pairingInstanceId:p.pairingInstanceId,approved};
   }
   async approveCurrentPairing(expectedOrigin:string,expectedInstanceId:string):Promise<{origin:string}> {
     const [pairing,installation]=await Promise.all([
@@ -202,6 +204,10 @@ export class FirefoxStorageLeaseAuthority {
     await this.store.set(APPROVED_PAIRING_KEY,record);
     if(JSON.stringify(await this.store.get(APPROVED_PAIRING_KEY))!==JSON.stringify(record))
       denied("STORAGE_EFFECT_UNKNOWN");
+    // A rotation while hashing or committing must never be reported approved.
+    const verified=await this.pairing();
+    if(verified.origin!==origin||verified.pairingInstanceId!==expectedInstanceId)
+      denied("NATIVE_CONFLICT");
     this.clearAll();
     return {origin};
   }
@@ -312,7 +318,7 @@ export class FirefoxStorageLeaseAuthority {
       const body=await response.text();
       if(body.length>16*1024)denied();
       result=JSON.parse(body) as Heartbeat;
-    }catch{return denied("SCOPE_UNAVAILABLE");}
+    }catch(error){if(error instanceof BrowserError)throw error;return denied("SCOPE_UNAVAILABLE");}
     finally{clearTimeout(timeout);}
     if(!result||!validServerScope(result.storageScope)||
       result.storageScope.workspaceId!==claim.workspaceId||

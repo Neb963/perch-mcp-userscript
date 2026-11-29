@@ -22,6 +22,11 @@ const INSTALLATION_ID = /^[a-f0-9-]{36}$/;
  * An independent privileged pairing authority supplies the exact prefix.
  */
 const OPERATOR_RECEIPT=/^perch:manager-transition:[a-f0-9]{64}:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+/** Operator stop markers are pairing-owned boolean control metadata, not
+ * Connector state. They must be readable before a lease and after Stop.
+ * They are not enumerable and cannot carry source, credentials or journals.
+ */
+const OPERATOR_STOP=/^perch:operator-stop:([a-f0-9]{64}):([A-Za-z0-9_-]{1,128})$/;
 
 /** A privileged active-document proof alone cannot grant access to state
  * explicitly stamped with a DIFFERENT extension installation identity.
@@ -169,10 +174,24 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // Read the authoritative extension-owned identity, never an identity
         // claimed inside a page-origin or content message. Missing/corrupt
         // identity must not expose historical foreign-installation data.
-        const verified=await currentScope(sender);
-        const operatorPrefix=await operatorReceiptPrefix();
+        const key=req.key??"";
+        const receiptRequest=OPERATOR_RECEIPT.test(key);
+        const stopRequest=OPERATOR_STOP.exec(key);
+        const controlRequest=receiptRequest||!!stopRequest;
+        const globalRequest=req.op!=="list"&&classifyScopedKey(key,req.op,null)==="global";
+        // A stale lease must not prevent pairing recovery or exact
+        // installation-owned operator metadata access. No bound data are
+        // admitted through this path.
+        const verified=controlRequest||globalRequest?null:await currentScope(sender);
+        const operatorPrefix=controlRequest||req.op==="list"?await operatorReceiptPrefix():null;
         const operatorReceipt=(key:string)=>!!operatorPrefix &&
           OPERATOR_RECEIPT.test(key) && key.startsWith(operatorPrefix);
+        const operatorStop=!!stopRequest&&!!operatorPrefix&&
+          operatorPrefix==="perch:manager-transition:"+stopRequest[1]+":";
+        if(controlRequest&&!operatorPrefix)
+          return {ok:false,requestId:req.requestId,code:"PAIRING_APPROVAL_REQUIRED"};
+        if(stopRequest&&(!operatorStop||(req.op==="set"&&req.value!==true)))
+          return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
         if(req.op==="list"&&req.scopeRequired===true&&!verified)
           return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
         if(req.op!=="list"&&!verified &&
@@ -197,8 +216,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const postflight=async(mutated:boolean):Promise<void>=>{
           try {
             if(!(await authorize(sender,req))||
-               !sameStorageAuthority(verified,await currentScope(sender)) ||
-               operatorPrefix!==await operatorReceiptPrefix())
+               (!controlRequest&&!globalRequest&&!sameStorageAuthority(verified,await currentScope(sender))) ||
+               ((controlRequest||req.op==="list")&&operatorPrefix!==await operatorReceiptPrefix()))
               throw new BrowserError("SCOPE_DENIED",
                 "Extension storage authority changed during the operation.");
             if(verified &&
@@ -225,12 +244,16 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           await postflight(false);
           return {ok:true,requestId:req.requestId,keys:allowed};
         }
-        const key=req.key!;
         if (!ownedInstallationKey(key,installationId) ||
-            (!operatorReceipt(key) && classifyScopedKey(key,req.op,verified)==="deny"))
+            (!operatorStop&&!operatorReceipt(key) && classifyScopedKey(key,req.op,verified)==="deny"))
           return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
         if (req.op==="get") {
-          const value=await store.get<unknown>(key);
+          // Migrate the meaning of an older stop marker conservatively; only
+          // a boolean is projected, never the old scoped record or key names.
+          const stored=await store.get<unknown>(key);
+          const value=operatorStop
+            ? (stored===true||await store.get<unknown>("perch:autoconnect-stop:"+stopRequest![2])===true?true:undefined)
+            : stored;
           if (value!==undefined && new TextEncoder().encode(JSON.stringify(value)).byteLength>MAX_RESULT_BYTES)
             throw new BrowserError("LIMIT_EXCEEDED",
               "Large storage values require existing chunked journal reads.");
@@ -239,7 +262,10 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             ...(value!==undefined ? {value} : {})};
         }
         if (req.op==="set") await store.set(key,req.value);
-        else if (req.op==="delete") await store.delete(key);
+        else if (req.op==="delete") {
+          if(operatorStop)await store.delete("perch:autoconnect-stop:"+stopRequest![2]);
+          await store.delete(key);
+        }
         await postflight(true);
         return {ok:true,requestId:req.requestId};
       } catch(error) {
@@ -262,8 +288,13 @@ export class BackgroundStateClient implements KeyValueStore {
     this.lastLease=undefined;
     this.alias=undefined;
     const requestId=crypto.randomUUID();
+    // A Gateway Lease carries unrelated response metadata. Project the
+    // closed broker request schema instead of serializing the whole object.
+    const claim:ClaimedLease={workspaceId:lease.workspaceId,epoch:lease.epoch,
+      tabInstanceId:lease.tabInstanceId,leaseCredential:lease.leaseCredential,
+      bindingRevision:lease.bindingRevision};
     const raw=await this.runtime.sendMessage({
-      type:SCOPE_CHANNEL,action:"bind",requestId,lease,
+      type:SCOPE_CHANNEL,action:"bind",requestId,lease:claim,
     }) as {ok?:unknown;requestId?:unknown;code?:unknown;
       epochPrefix?:unknown;epoch?:unknown}|undefined;
     if(!raw||raw.ok!==true||raw.requestId!==requestId)
@@ -274,7 +305,7 @@ export class BackgroundStateClient implements KeyValueStore {
     const alias={epochPrefix:raw.epochPrefix,epoch:raw.epoch as number};
     physicalLocalKey("perch:lifecycle:proof",alias); // Validate fixed schema.
     this.alias=alias;
-    this.lastLease={...lease};
+    this.lastLease=claim;
   }
   async unbindLease():Promise<void>{
     this.lastLease=undefined;
@@ -317,7 +348,9 @@ export class BackgroundStateClient implements KeyValueStore {
       throw new BrowserError(
         typeof code==="string" && /^[A-Z][A-Z0-9_]{1,47}$/.test(code)
           ? code : "STORAGE_EFFECT_UNKNOWN",
-        "Extension storage operation was denied or unconfirmed.");
+        code==="PAIRING_APPROVAL_REQUIRED"
+          ?"Approve the current gateway in Firefox Setup before linking or reconnecting."
+          :"Extension storage operation was denied or unconfirmed.");
     }
     return response as StateResponse;
   }

@@ -1,3 +1,10 @@
+## 2026-11-29 — lost-pairing follow-through: real storage authority and lease lifecycle (PR #42)
+
+- Evidence: reports 5/6 show recovery, legacy cleanup, unpause and OAuth token exchange succeeded; rebind proof HTTP 200 followed by no rebind POST, browser lease absent, bootstrap NO_UNIQUE_BINDING. The UI collapsed missing privileged approval into SCOPE_DENIED and silently ignored transition receipt inspection errors.
+- Fix: expose independently verified pairing readiness, fixed trusted Setup navigation, automatic Setup inspection, one explicit owner approval with canonical readback. Do not bypass storage authority or require another recovery. Distinguish receipt approval denial and fail closed on missing receipt inspection.
+- Proactive defects: project full Gateway Lease into exact five-field broker claim; introduce non-enumerable pairing-owned boolean Stop metadata readable pre-lease and after release, conservatively respect previous Stop marker; decouple global pairing recovery from expired Binding sessions. Do not expose source, foreign scope or private metadata. Home URL requires actual connected intended editor, not Binding alone.
+- Verification: exact-head static typecheck, real privileged message handler + strict claim projection + pre-lease receipt/stop tests, operator readiness/approval and retained-origin UI tests; full offline suite and artifact checks. No live recovery, generator mutation or server credential rotation. Keep PR draft pending user acceptance.
+
 ## 2026-11-29 — recover unpaired Firefox XPI against already-paired Registry (PR #42)
 
 - **Diagnostic evidence:** new XPI `paired:false`, no stored gateway origin, no lease; `POST /api/v1/admin/pair` returned `BOOTSTRAP_CONSUMED` 409 and subsequent bootstrap attempts returned `AUTH_REQUIRED` 401. Registry retains pairing even when original Firefox extension is uninstalled.

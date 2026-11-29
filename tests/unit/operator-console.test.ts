@@ -23,7 +23,7 @@ function setup(overrides:Partial<ManagerClient>={},flags=true){
     currentIdentity:async()=>id,
     bindingProof:async()=>({proof:"a".repeat(64)}),
     probe:async()=>({ready:true,identity:id}),
-    attach:async()=>{attached++;},
+    attach:async workspace=>{attached++;manager.setStatus({connection:"connected",workspace:String(workspace.id)});},
     pair:async()=>{},health:async()=>({ok:true}),copy:async()=>{},
     download:()=>{},
     transitionReceipts:{list:async()=>[],retain:async()=>{},retire:async()=>{}},
@@ -475,5 +475,33 @@ test("consumed recovery secret directs rotation without claiming success",async(
     assert.match(f.root.textContent??"",/Rotate RECOVERY_SECRET/);
     assert.match(f.root.textContent??"",/Recover existing gateway/);
     assert.doesNotMatch(f.root.textContent??"",/test-only-secret-never-printed-in-operator-console/);
+  }finally{f.close();}
+});
+
+test("paired gateway requiring local approval cannot expose link/approval actions; one trusted Setup action restores Home",async()=>{
+  let approved=false,opened=0;
+  const f=setup({localPairingStatus:async()=>approved,openPairingSetup:async()=>{opened++;}});
+  try{
+    await f.manager.open("Workspaces");
+    assert.match(f.root.textContent??"",/Approve this gateway in Firefox/);
+    assert.equal(f.root.querySelector('[aria-label="Workspace name"]'),null);
+    assert.match(f.root.textContent??"",/Do not recover again/);
+    f.click("Open Firefox pairing setup");await until(()=>opened===1);
+    approved=true;
+    await f.manager.refresh();
+    assert.match(f.root.textContent??"",/Connect this editor/);
+    assert.ok(f.root.querySelector('[aria-label="Workspace name"]'));
+    assert.equal(f.calls.filter(x=>x.path.endsWith("/recover")).length,0);
+  }finally{f.close();}
+});
+test("unpaired Settings preserves entered gateway across refresh and displays canonical selected tab",async()=>{
+  const f=setup({configuration:()=>({origin:"",paired:false})});
+  try{
+    await f.manager.open("Settings");
+    const input=f.input("HTTPS gateway");input.value="https://gateway.test";
+    input.dispatchEvent(new f.dom.window.Event("input"));
+    f.click("Recovery");await f.manager.refresh();
+    assert.equal(f.input("HTTPS gateway").value,"https://gateway.test");
+    assert.equal(f.root.querySelector('[role="tab"][aria-selected="true"]')?.textContent,"Settings");
   }finally{f.close();}
 });

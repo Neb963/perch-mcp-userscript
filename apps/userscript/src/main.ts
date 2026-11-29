@@ -6,7 +6,7 @@ import { resolveNativePageRealm } from "./page-context.js";
 import { reconnectCandidate } from "./autoconnect.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { GMStore } from "./storage.js";
-import { digest, type KeyValueStore } from "./native-types.js";
+import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import type { PreviewCapturePort } from "./development-preview.js";
 import { GatewayTransport, TransportError, gatewayOrigin } from "./transport.js";
 import { BrowserController } from "./controller.js";
@@ -54,6 +54,8 @@ export interface BrowserPlatform {
   readonly capture?: PreviewCapturePort;
   /** Extension-owned packaged worker, never a Blob/eval URL. */
   readonly createComputeWorker?: (source:string) => Worker;
+  readonly localPairingStatus?:()=>Promise<boolean>;
+  readonly openPairingSetup?:()=>Promise<void>;
   readonly storageLease?: {
     bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;
       leaseCredential:string;bindingRevision:number}):Promise<void>;
@@ -97,7 +99,26 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       throw new Error("Pairing identity is unavailable.");
     return "perch:manager-transition:" + await digest(JSON.stringify([config.origin, config.browserInstallationId])) + ":";
   }
+  let approvalNeeded=false;
+  async function requireLocalPairingApproval():Promise<void>{
+    if(!platform?.localPairingStatus)return;
+    try{
+      if(!await platform.localPairingStatus()){
+        approvalNeeded=true;
+        throw new BrowserError("PAIRING_APPROVAL_REQUIRED","Approve the current gateway in Firefox Setup.");
+      }
+      approvalNeeded=false;
+    }catch(error){approvalNeeded=true;throw error;}
+  }
+  async function stopKey(workspaceId:unknown):Promise<string>{
+    if(typeof workspaceId!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId))
+      throw new BrowserError("INVALID_INPUT","Invalid Workspace stop identity.");
+    if(!platform)return "perch:autoconnect-stop:"+workspaceId;
+    const prefix=await transitionPrefix();
+    return prefix.replace("perch:manager-transition:","perch:operator-stop:")+workspaceId;
+  }
   async function transitionKeys(prefix: string) {
+    await requireLocalPairingApproval();
     const keys = (await store.list()).filter(key => key.startsWith(prefix)).sort();
     if (keys.length > 100) throw new Error("Retained transition records exceed the inspection limit.");
     return keys;
@@ -225,6 +246,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
             held.assignmentGeneration === workspace.assignmentGeneration)) return;
       if (!platform && (typeof GM_info === "undefined" || GM_info.injectInto !== "content"))
         throw new Error("Verified isolated Violentmonkey content injection is required.");
+      await requireLocalPairingApproval();
       const health = await transport.health() as { schemaVersion?: number };
       if (health.schemaVersion !== 1)
         throw new Error("Gateway protocol/schema incompatible.");
@@ -261,7 +283,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
         const w=await transport.request('GET',
           '/api/v1/admin/workspaces/'+encodeURIComponent(capturedWorkspace)) as Record<string,unknown>;
         if(w.id!==capturedWorkspace)throw new Error('Workspace changed while reconnecting.');
-        if(await store.get<boolean>('perch:autoconnect-stop:'+capturedWorkspace)){
+        if(await store.get<boolean>(await stopKey(capturedWorkspace))){
           reconnectWorkspace=undefined;return;
         }
         await connect(w,true,epoch);
@@ -274,6 +296,12 @@ async function start(platform?: BrowserPlatform): Promise<void> {
           reconnectWorkspace=undefined;
           manager?.setStatus({connection:'blocked',workspace:capturedWorkspace,
             reason:'Gateway storage or configuration needs repair. Automatic connection retries stopped; inspect readiness and diagnostics.'});
+          return;
+        }
+        if(code==='PAIRING_APPROVAL_REQUIRED'||code==='PAIRING_SETUP_UNAVAILABLE'){
+          reconnectWorkspace=undefined;
+          manager?.setStatus({connection:'blocked',workspace:capturedWorkspace,
+            reason:'Approve the current gateway in Firefox Setup ('+code+').'});
           return;
         }
         if(code==='EFFECT_UNKNOWN'){
@@ -331,6 +359,8 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       await transport.recover(origin, secret);
     },
     configuration: () => transport.configuration(),
+    localPairingStatus:platform?.localPairingStatus,
+    openPairingSetup:platform?.openPairingSetup,
     transitionReceipts: {
       async list() {
         const prefix = await transitionPrefix();
@@ -367,11 +397,13 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       reconnectWorkspace=undefined;clearReconnect();reconnectAttempt=0;
       if(bootstrapTimer)clearTimeout(bootstrapTimer);
       bootstrapTimer=undefined;
+      await requireLocalPairingApproval();
+      if(typeof workspace.id==="string")
+        await store.delete(await stopKey(workspace.id));
       await connect(workspace, false, manualConnectionEpoch);
       if(controller.diagnostics().connection!=='connected')
         throw new Error('The editor did not receive a verified lease. Check the connection status.');
       if (typeof workspace.id === "string") {
-        await store.delete("perch:autoconnect-stop:" + workspace.id);
         try {
           const identity=await adapter.identity();
           void store.set('perch:last-connected-workspace',{
@@ -393,7 +425,7 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       const release = controller.pause();
       let markerFailed = false;
       if (id) {
-        try { await store.set("perch:autoconnect-stop:" + id, true); }
+        try { await store.set(await stopKey(id), true); }
         catch { markerFailed = true; }
       }
       // An auxiliary storage failure cannot defer local admission stop.
@@ -549,7 +581,8 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       }
       matchedWorkspaceId = typeof candidate.id === 'string' ? candidate.id : undefined;
       bootstrapWorkspace=matchedWorkspaceId??null;
-      if (await store.get<boolean>("perch:autoconnect-stop:" + candidate.id)) {
+      await requireLocalPairingApproval();
+      if (await store.get<boolean>(await stopKey(candidate.id))) {
         bootstrapCode='OPERATOR_STOP';
         manager?.setStatus({connection:'paused',workspace:matchedWorkspaceId,
           reason:'This Workspace was stopped in the browser. Select Connect this editor to resume.'});
@@ -592,6 +625,12 @@ async function start(platform?: BrowserPlatform): Promise<void> {
   // Native edit mode is checked inside the adapter; a new page/tab never
   // takes over a current lease or silently changes an existing Binding.
   void resumeBoundEditor();
+  // Returning from the trusted Setup page retries only a previously blocked
+  // local-approval check. No periodic idle Gateway polling is introduced.
+  window.addEventListener("focus",()=>{
+    if(approvalNeeded&&!closing&&!controller.diagnostics().leasePresent)
+      void resumeBoundEditor();
+  });
   window.addEventListener("pagehide", () => {
     closing = true;
     if(bootstrapTimer)clearTimeout(bootstrapTimer);

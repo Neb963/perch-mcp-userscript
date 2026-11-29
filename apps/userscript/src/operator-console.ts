@@ -30,6 +30,7 @@ interface Snapshot {
   activity:Row[];
   identity?:ManagerIdentity;
   pending:WorkspaceTransitionReceipt[];
+  pendingError?:string;
 }
 function arr(v:unknown):Row[]{return Array.isArray(v)?v.map(asRow):[];}
 function exactEditor(w:Row,id:ManagerIdentity|undefined):boolean{
@@ -70,6 +71,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   let current:Snapshot|undefined,selected:Tab=client.configuration().paired?"Home":"Settings";
   let chosenWorkspaceId="",chosenConnectorId="";
   let recoveredHere=false;
+  let localApproval:"approved"|"required"|"unknown"=client.localPairingStatus?"unknown":"approved";
+  let setupOpened=false,originDraft="";
   let legacyRetirementKey:string|undefined,legacyRetirementRevision:number|undefined;
   let legacyRetirementInFlight:Promise<void>|undefined;
   let legacyRetirementError:string|undefined;
@@ -174,8 +177,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     parent.append(box);return box;
   }
   function statusMessage():string {
+    if(!client.configuration().paired)return "Pair a gateway to begin";
+    if(localApproval!=="approved")return "Firefox pairing approval required";
     if(status.connection==="connected")return "Editor connected";
-    if(status.connection==="unpaired")return "Pair a gateway to begin";
+    if(status.connection==="unpaired")return "Gateway paired · editor not connected";
     if(status.reason?.includes("BINDING_MISMATCH"))return "This editor needs a Workspace link";
     if(status.reason?.includes("INCOMPATIBLE_VERSION"))return "Gateway configuration needs updating";
     if(status.connection==="blocked")return "Connection needs attention";
@@ -211,6 +216,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         lastRefreshSucceeded=true;feedback("Pair your gateway to continue.");
         return;
       }
+      const wasAwaitingApproval=localApproval!=="approved";
+      if(client.localPairingStatus){
+        try{localApproval=await client.localPairingStatus()?"approved":"required";}
+        catch{localApproval="unknown";}
+      }
+      if(serial!==requestSerial||destroyed||!opened)return;
+      if(status.connection==="unpaired")status={connection:"offline"};
+      if(localApproval!=="approved")selected="Settings";
+      else if(wasAwaitingApproval&&setupOpened){selected="Home";setupOpened=false;}
       let state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
       let legacy=await setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),
         {previewError:"LEGACY_PREVIEW_UNAVAILABLE"});
@@ -228,12 +242,14 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
             legacyRetirementError="Old configuration remains; refresh to retry cleanup.";
         }
       }else legacyRetirementError=undefined;
+      let pendingError:string|undefined;
       const [workspaces,connectors,identity,pending]=await Promise.all([
         loadList(ADMIN+"/workspaces",signal),
         asRow(state.rollout).developmentContractV2Enabled===true?
           loadList(ADMIN+"/connectors",signal):Promise.resolve([]),
         setting(()=>client.currentIdentity(),undefined),
-        setting(()=>client.transitionReceipts?.list()??Promise.resolve([]),[]),
+        localApproval==="approved"?(client.transitionReceipts?.list()??Promise.resolve([]))
+          .catch(e=>{pendingError=codeOf(e)||"RECEIPT_INSPECTION_FAILED";return [];}):Promise.resolve([]),
       ]);
       if(serial!==requestSerial||destroyed||!opened||
         client.configuration().origin!==scope.origin)return;
@@ -244,9 +260,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           setting(async()=>arr(asRow(await client.request("GET",ADMIN+"/activity",undefined,{signal})).items),[]):Promise.resolve([]),
       ]);
       if(serial!==requestSerial||destroyed||!opened)return;
-      current={state,workspaces,connectors,legacy,identity,pending,approvals,activity};
+      current={state,workspaces,connectors,legacy,identity,pending,pendingError,approvals,activity};
       render();lastRefreshSucceeded=true;
-      feedback(legacyRetirementError??"Up to date.",!!legacyRetirementError);
+      feedback(localApproval!=="approved"?"Approve this gateway in Firefox Setup to continue.":pendingError?"Transition receipt inspection failed ("+pendingError+"). Linking remains blocked.":legacyRetirementError??"Up to date.",!!(pendingError||legacyRetirementError));
     }catch(e){
       if(serial!==requestSerial||!opened||destroyed)return;
       // Never retain actionable remote state after an unsuccessful refresh.
@@ -266,7 +282,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(opened&&!destroyed){
         if(refreshAfter){
           await refresh();
-          if(lastRefreshSucceeded)feedback("Completed.");
+          if(lastRefreshSucceeded&&localApproval==="approved"&&!current?.pendingError)feedback("Completed.");
         }else feedback("Completed.");
       }
     }catch(e){
@@ -278,7 +294,12 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       const code=codeOf(e);feedback(code?code+": "+errorOf(e):errorOf(e),true);
     }finally{busy=false;for(const b of main.querySelectorAll("button"))b.disabled=false;}
   }
+  async function ensureLocalApproval():Promise<void>{
+    if(client.localPairingStatus&&!await client.localPairingStatus())
+      throw new Error("Firefox gateway approval required. Open Settings → Open Firefox pairing setup.");
+  }
   async function pendingTransition(w:Row,action:string,args:Row):Promise<void>{
+    await ensureLocalApproval();
     const id=str(w.id),receipts=client.transitionReceipts;
     if(!id)throw new Error("Workspace identity unavailable.");
     const previous=(await receipts?.list()??[]).find(x=>x.workspaceId===id);
@@ -310,6 +331,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     await receipts?.retire(request.key);
   }
   async function bindEditor(w:Row,replace:boolean):Promise<void|boolean>{
+    await ensureLocalApproval();
     if(!client.bindingProof)throw new Error("Editor identity proof is unavailable.");
     const probe=client.probe?asRow(await client.probe()):undefined;
     if(probe&&probe.ready!==true)throw new Error("Open this generator in Edit mode first.");
@@ -383,6 +405,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     selected="Settings";
   }
   async function connect(w:Row):Promise<void>{
+    await ensureLocalApproval();
     if(!client.attach)throw new Error("Editor connection is unavailable.");
     const live=asRow(await client.request("GET",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))));
     if(live.id!==w.id)throw new Error("Workspace changed.");
@@ -527,7 +550,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       actions(link,actionButton("Connect editor",async()=>connect(active),"primary"));
     }else text(link,"Connected to "+str(s.identity.slug),"connected-line");
     const ready=!!active&&!!connector&&active.connectorId===connector.id&&
-      exactEditor(active,s.identity);
+      exactEditor(active,s.identity)&&!active.paused&&s.state.paused!==true&&
+      !connector.suspended&&status.connection==="connected"&&status.workspace===active.id;
     const use=section(layout,"4 · MCP connection","card setup-card");
     if(ready&&connector){
       const endpoint=str(connector.endpoint);
@@ -539,7 +563,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         actions(use,actionButton("Copy MCP URL",async()=>client.copy(endpoint),"primary",false),
           button("Review approvals",()=>navigate("Agents")));
       }
-    }else text(use,"Complete the setup above to reveal the Connector URL.","hint");
+    }else text(use,"Link and connect this editor before using the Connector URL.","hint");
     if(legacyRetirementError)text(main,legacyRetirementError,"small muted");
 
   }
@@ -641,6 +665,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       const assignments=s.workspaces.filter(w=>w.connectorId===c.id);
       const box=item(main,str(c.label),assignments.length+" Workspaces · "+(c.suspended?"Suspended":"Enabled"));
       const url=str(c.endpoint)||client.configuration().origin+"/mcp/"+str(c.id);
+      if(!assignments.some(w=>w.binding&&w.paused!==true)||s.state.paused===true)
+        text(box,"No active editor Binding is available for this Connector. Link a Workspace before connecting your MCP client.","hint");
       actions(box,actionButton("Copy MCP URL",async()=>client.copy(url),"primary",false),
         actionButton(c.suspended?"Resume":"Suspend",async()=>{
           await client.request("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
@@ -676,6 +702,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   function renderRecovery():void{
     headline("Recovery","Inspect and resolve the original operation without repeating its effect.");
+    if(current?.pendingError){text(main,"Transition receipts could not be inspected ("+current.pendingError+"). No pending operation is assumed absent.","small");}
     const pending=current?.pending??[];
     if(pending.length){
       const box=section(main,"Unresolved Workspace transitions","card warning");
@@ -789,7 +816,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   function renderSettings(s:Snapshot|undefined):void{
     headline("Connection settings","The extension and gateway must use compatible v2 versions.");
     const config=client.configuration(),card=section(main,"Gateway","card");
-    const origin=field("HTTPS gateway",config.origin,"url");card.append(origin.label);
+    const origin=field("HTTPS gateway",config.origin||originDraft,"url");card.append(origin.label);
+    origin.input.addEventListener("input",()=>{originDraft=origin.input.value;});
+    if(config.paired&&localApproval!=="approved"&&client.openPairingSetup){
+      const approval=section(main,"Approve this gateway in Firefox","card warning");
+      text(approval,"Your gateway credentials are valid locally. Firefox requires one approval on its trusted extension Setup page before Workspace linking and connection can work. Do not recover again.","small");
+      actions(approval,actionButton("Open Firefox pairing setup",async()=>{
+        setupOpened=true;await client.openPairingSetup!();return false;
+      },"primary",false));
+    }
     actions(card,actionButton("Check gateway",async()=>{
       const result=asRow(await client.health(origin.input.value));
       if(result.ok!==true)throw new Error("Gateway did not report healthy status.");
@@ -878,7 +913,11 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     main.replaceChildren();
     for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
     subtitle.textContent=statusMessage();
-    if(!client.configuration().paired){renderSettings(undefined);return;}
+    if(!client.configuration().paired||localApproval!=="approved"){
+      selected="Settings";
+      for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
+      renderSettings(current);return;
+    }
     if(!current){
       if(selected==="Settings"){renderSettings(undefined);return;}
       renderEmpty("Gateway status is unavailable. Remote changes are disabled until a fresh snapshot succeeds.");
@@ -922,12 +961,17 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   launcher.addEventListener("click",()=>{void open();});
   refreshButton.addEventListener("click",()=>{void refresh();});
   dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
-  const hidden=()=>{if(doc.visibilityState==="hidden")pendingConfirm?.cancel();};
+  const hidden=()=>{
+    if(doc.visibilityState==="hidden")pendingConfirm?.cancel();
+    else if(opened&&!busy&&setupOpened)void refresh();
+  };
+  const focused=()=>{if(opened&&!busy&&setupOpened)void refresh();};
+  doc.defaultView?.addEventListener("focus",focused);
   doc.addEventListener("visibilitychange",hidden);
   dialog.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();close();}});
   return {open,close,refresh,
     setStatus(value:ManagerStatus){status={...value};if(opened)subtitle.textContent=statusMessage();},
     destroy(){destroyed=true;close();abort?.abort();doc.removeEventListener("visibilitychange",hidden);
-      host.remove();}
+      doc.defaultView?.removeEventListener("focus",focused);host.remove();}
   };
 }

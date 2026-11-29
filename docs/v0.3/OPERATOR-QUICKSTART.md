@@ -28,10 +28,12 @@ saved credentials. Uninstalling the extension does not remove Registry pairing.
 3. Recovery replaces the server-side management/execution credentials with
    credentials for this extension installation. It revokes previous Grants and
    leases, increments the credential epoch, and pauses all Workspaces.
-4. Open `about:addons` → **Perch MCP** → **Preferences** (the extension
-   Setup page). Under **Gateway approval**, inspect the new pairing's exact
-   origin and approve it. This separate browser privilege gate is required
-   after each recovery because pairingInstanceId and credentials change.
+4. Perch MCP displays **Approve this gateway in Firefox** until the independently
+   verified local pairing is approved. Select **Open Firefox pairing setup**.
+   The trusted extension Setup page automatically inspects the pairing. Review
+   its exact gateway origin and choose **Approve pairing** once. Return to the
+   editor. This is required after each pairing rotation; it does not require a
+   new secret, recovery, or manually navigating Firefox Preferences.
 5. In Perch MCP Settings, select **Resume gateway**. Resume the intended
    Workspaces individually, re-link the intended editor, and reauthorize MCP
    clients. Existing OAuth Grants cannot be reused.
@@ -80,3 +82,12 @@ Use **Settings → Export debug report** or the Firefox extension's own **Copy d
 If the screen says **Gateway needs the current v2 configuration**, the gateway is still deployed with old flags. Do not attempt new pairing or Workspace creation to fix that deployment issue.
 
 The historical requirements ledger and older userscript documentation are retained only for research and future repository cleanup, not as steps in this installation.
+
+### Already paired, but Workspace linking is blocked
+
+Do not recover again when authenticated Registry requests succeed. Use the
+explicit Firefox pairing approval action if the broker requires it. A
+successful OAuth token exchange alone is not evidence of a connected editor:
+Home exposes the MCP URL after the intended Binding has a verified editor
+lease. If linking fails, export the current report, which includes the
+independent local pairing approval result and attach failure stage.
