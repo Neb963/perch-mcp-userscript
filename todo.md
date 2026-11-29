@@ -2,6 +2,7 @@
 
 - **Observed root cause:** the `browserAction` always opened `apps/extension/manager.html`, a pre-v2 activation/pairing page. PR #39's new Workspace/Connector console was available only through the Perchance in-editor launcher. This made the owner see an effectively unchanged UI after updating the XPI.
 - **Implementation:** fixed background-to-top-frame UI-only message on an eligible Perchance tab; content handler accepts it exclusively from the verified extension background and only after the in-editor manager has initialized. Preserve options page as the fallback for inactive, unsupported or unavailable editor contexts. Options now identifies itself as Setup, not Workspace management.
+- **Offline fail-closed UI:** an unsuccessful gateway refresh now invalidates its stale actionable snapshot, keeps Settings and diagnostic export usable, and requires a fresh successful read before remote changes. A new regression test covers this outage path.
 - **Verification:** new unit tests check exact top-frame request, editor success, unsupported/malformed tab URLs, inactive editor, rejected/dropped messages, and response correlation. Exact-head CI and visual Firefox owner acceptance are not yet complete.
 - **Safety:** no gateway/SQL/OAuth change; no pairing reset; no live mutation or production deployment. PR stays draft pending tests and operator acceptance. The PR #40 XPI artifact remains the current verified handoff.
 
