@@ -24,6 +24,7 @@ export interface ManagerConfiguration {
   origin: string;
   paired: boolean;
   browserInstallationId?: string;
+  pairingInstanceId?: string;
 }
 export interface WorkspaceTransitionReceipt {
   workspaceId: string;

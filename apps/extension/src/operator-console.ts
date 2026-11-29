@@ -1,4 +1,4 @@
-import type {ManagerClient, ManagerHandle, ManagerIdentity, ManagerOptions, ManagerStatus, WorkspaceTransitionReceipt} from "./editor-manager.js";
+import type {ManagerClient, ManagerConfiguration, ManagerHandle, ManagerIdentity, ManagerOptions, ManagerStatus, WorkspaceTransitionReceipt} from "./editor-manager.js";
 import {v2Permissions,v2DefaultPermissions} from "../../../packages/contracts/src/target.js";
 import {approvalPollingDelay,buildDiagnosticReport,exportSafeSettings} from "./editor-manager.js";
 import {validatePublicFetchUrl} from "./public-fetch.js";
@@ -35,7 +35,11 @@ export function operatorGate(state:Row,paired:boolean):"PAIR"|"DEPLOY_V2"|"CONFI
   if(rollout.developmentContractV2Enabled!==true)return "DEPLOY_V2";
   return rollout.developmentContractV2ExecutionEnabled===true?"READY":"CONFIGURE_V2";
 }
+const sameScope=(a:ManagerConfiguration,b:ManagerConfiguration):boolean=>a.origin===b.origin&&a.paired===b.paired&&
+  a.browserInstallationId===b.browserInstallationId&&a.pairingInstanceId===b.pairingInstanceId;
+const recoveryFingerprint=(scope:ManagerConfiguration,w:Row):string=>JSON.stringify([scope.origin,scope.browserInstallationId,scope.pairingInstanceId,w.id,w.revision,w.epoch,w.bindingGeneration,w.assignmentGeneration,w.binding]);
 interface Snapshot {
+  scope:ManagerConfiguration;
   state:Row;
   workspaces:Row[];
   connectors:Row[];
@@ -131,7 +135,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     return !legacyRetirementError;
   }
   let status:ManagerStatus={connection:client.configuration().paired?"offline":"unpaired"};
-  const recoveryDetails=new Map<string,{remote:Row;local?:Row;localError?:string}>();
+  const recoveryDetails=new Map<string,{fingerprint:string;remote:Row;local?:Row;localError?:string}>();
+  function invalidateScope():void{
+    if(current&&!sameScope(current.scope,client.configuration())){
+      current=undefined;lastRefreshSucceeded=false;recoveryDetails.clear();
+      chosenWorkspaceId="";chosenConnectorId="";tableState.clear();
+      localApproval=client.localPairingStatus?"unknown":"approved";
+      status={connection:client.configuration().paired?"offline":"unpaired"};
+    }
+  }
   let pendingConfirm:{cancel:()=>void}|undefined;
   const tabs:Tab[]=["Home","Workspaces","Agents","Activity","Recovery","Settings"];
   const tabButtons=new Map<Tab,HTMLButtonElement>();
@@ -237,7 +249,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   function watchApprovals():void{
     if(!opened||destroyed||selected!=="Agents"||doc.visibilityState==="hidden"||
       !lastRefreshSucceeded||!current||localApproval!=="approved"||approvalTimer!==undefined||approvalAbort)return;
-    if(operatorGate(current.state,client.configuration().paired)!=="READY")return;
+    if(!sameScope(current.scope,client.configuration())||operatorGate(current.state,client.configuration().paired)!=="READY")return;
     const pending=current.approvals.filter(a=>a.state==="pending"&&count(a.expiresAt)>Date.now()).length;
     const delay=approvalPollingDelay(pending,Date.now()-approvalStarted,approvalFailures,
       current.approvalError==="RATE_LIMITED"||current.approvalError==="QUOTA_EXCEEDED"?300000:0);
@@ -245,12 +257,11 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     approvalTimer=setTimeout(()=>{
       approvalTimer=undefined;
       if(busy){watchApprovals();return;}
-      const snapshot=current,serial=requestSerial,scope=client.configuration();
+      const snapshot=current,serial=requestSerial,scope={...client.configuration()};
       const controller=new AbortController();approvalAbort=controller;
       const active=()=>opened&&!destroyed&&selected==="Agents"&&doc.visibilityState!=="hidden"&&
-        current===snapshot&&requestSerial===serial&&client.configuration().origin===scope.origin&&
-        client.configuration().browserInstallationId===scope.browserInstallationId&&
-        client.configuration().paired===scope.paired&&!controller.signal.aborted;
+        current===snapshot&&requestSerial===serial&&!!snapshot&&sameScope(snapshot.scope,scope)&&
+        sameScope(client.configuration(),scope)&&!controller.signal.aborted;
       void (async()=>{
         if(!snapshot||!active())return;
         try{
@@ -272,9 +283,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   async function refresh():Promise<void> {
     if(destroyed||!opened)return;
-    lastRefreshSucceeded=false;stopApprovalWatch();
+    invalidateScope();lastRefreshSucceeded=false;stopApprovalWatch();
     pendingConfirm?.cancel();abort?.abort();const serial=++requestSerial;
-    const signal=(abort=new AbortController()).signal,scope=client.configuration();
+    const signal=(abort=new AbortController()).signal,scope={...client.configuration()};
+    const active=()=>serial===requestSerial&&opened&&!destroyed&&!signal.aborted&&sameScope(client.configuration(),scope);
     refreshButton.disabled=true;
     if(selected!=="Settings"&&selected!=="Recovery"){
       for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
@@ -283,39 +295,45 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(!current)feedback("Loading connection…");
     try{
       if(!scope.paired){
-        if(serial!==requestSerial)return;
+        if(!active())return;
         current=undefined;if(selected!=="Recovery")selected="Settings";render();
         lastRefreshSucceeded=true;feedback("Pair your gateway to continue.");
         return;
       }
       const wasAwaitingApproval=localApproval!=="approved";
       if(client.localPairingStatus){
-        try{localApproval=await client.localPairingStatus()?"approved":"required";}
-        catch{localApproval="unknown";}
+        const approval=await setting(async()=>await client.localPairingStatus!()?"approved" as const:"required" as const,"unknown" as const);
+        if(!active())return;
+        localApproval=approval;
       }
-      if(serial!==requestSerial||destroyed||!opened)return;
+      if(!active())return;
       if(status.connection==="unpaired")status={connection:"offline"};
       if(localApproval!=="approved"&&selected!=="Recovery")selected="Settings";
       else if(wasAwaitingApproval&&setupOpened){selected="Home";setupOpened=false;}
       let state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
+      if(!active())return;
       let legacy=await setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),
         {previewError:"LEGACY_PREVIEW_UNAVAILABLE"});
+      if(!active())return;
       // User-approved legacy retirement is automatic once pairing and the
       // deployed v2 cleanup contract are verified. It never blocks v2 setup.
       if(legacy.previewError)legacyRetirementError="Legacy inventory unavailable; v2 setup remains enabled.";
       else if(count(legacy.legacyWorkspaces)+count(legacy.legacyConnectors)>0){
-        if(serial!==requestSerial||!opened||destroyed||client.configuration().origin!==scope.origin||
-          client.configuration().browserInstallationId!==scope.browserInstallationId||!client.configuration().paired)return;
+        if(!active())return;
         if(await retireLegacy(legacy)){
+          if(!active())return;
           // The write may have committed before its HTTP response. Canonical
           // readback, not optimistic UI state, establishes successful deletion.
           state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
+          if(!active())return;
           legacy=await setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),
             {previewError:"LEGACY_PREVIEW_UNAVAILABLE"});
+          if(!active())return;
           if(count(legacy.legacyWorkspaces)+count(legacy.legacyConnectors)>0)
             legacyRetirementError="Old configuration remains; refresh to retry cleanup.";
         }
       }else legacyRetirementError=undefined;
+      if(!active())return;
       let pendingError:string|undefined;
       const [workspaces,connectors,identity,pending]=await Promise.all([
         loadList(ADMIN+"/workspaces",signal),
@@ -325,8 +343,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         localApproval==="approved"?(client.transitionReceipts?.list()??Promise.resolve([]))
           .catch(e=>{pendingError=codeOf(e)||"RECEIPT_INSPECTION_FAILED";return [];}):Promise.resolve([]),
       ]);
-      if(serial!==requestSerial||destroyed||!opened||
-        client.configuration().origin!==scope.origin)return;
+      if(!active())return;
       let activityError:string|undefined,approvalError:string|undefined,grantError:string|undefined;
       const [approvals,activityPage,grants]=await Promise.all([
         (selected==="Agents"||selected==="Home")&&operatorGate(state,true)==="READY"?
@@ -335,30 +352,28 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           client.request("GET",ADMIN+"/activity",undefined,{signal}).then(asRow).catch(e=>{activityError=codeOf(e)||"ACTIVITY_UNAVAILABLE";return {} as Row;}):Promise.resolve({} as Row),
         selected==="Agents"?loadList(ADMIN+"/grants",signal).catch(e=>{grantError=codeOf(e)||"GRANT_LIST_UNAVAILABLE";return [];}):Promise.resolve([]),
       ]);
-      if(serial!==requestSerial||destroyed||!opened||client.configuration().origin!==scope.origin||
-        client.configuration().browserInstallationId!==scope.browserInstallationId||client.configuration().paired!==scope.paired)return;
-      current={state,workspaces,connectors,legacy,identity,pending,pendingError,approvals,approvalError,grants,grantError,activity:arr(activityPage.items),
+      if(!active())return;
+      current={scope,state,workspaces,connectors,legacy,identity,pending,pendingError,approvals,approvalError,grants,grantError,activity:arr(activityPage.items),
         activityRevision:Number.isSafeInteger(activityPage.revision)?Number(activityPage.revision):undefined,
         activityCursor:str(activityPage.cursor)||undefined,activityError};
       lastRefreshSucceeded=true;render();
       approvalStarted=Date.now();approvalFailures=approvalError?1:0;watchApprovals();
       feedback(localApproval!=="approved"?"Approve this gateway in Firefox Setup to continue.":pendingError?"Transition receipt inspection failed ("+pendingError+"). Linking remains blocked.":legacyRetirementError??"Up to date.",!!(pendingError||legacyRetirementError));
     }catch(e){
-      if(serial!==requestSerial||!opened||destroyed)return;
+      if(!active())return;
       // Never retain actionable remote state after an unsuccessful refresh.
       // Settings/diagnostics remain available without a gateway snapshot.
       current=undefined;render();
       feedback(errorOf(e),true);
     }finally{
-      if(serial===requestSerial)refreshButton.disabled=false;
+      if(serial===requestSerial){refreshButton.disabled=false;if(!sameScope(client.configuration(),scope)){invalidateScope();render();}}
     }
   }
   async function execute(control:HTMLElement,work:()=>Promise<void|boolean>,refreshAfter=true):Promise<void>{
     if(busy||destroyed||!opened||!main.contains(control))return;
-    const serial=requestSerial,config=client.configuration(),view=selected;
+    const serial=requestSerial,config={...client.configuration()},view=selected;
     actionCurrent=()=>opened&&!destroyed&&selected===view&&requestSerial===serial&&main.contains(control)&&
-      client.configuration().origin===config.origin&&client.configuration().browserInstallationId===config.browserInstallationId&&
-      client.configuration().paired===config.paired;
+      sameScope(client.configuration(),config);
     busy=true;for(const b of main.querySelectorAll("button"))if(!b.disabled){b.disabled=true;b.dataset.busyDisabled="true";}
     try{
       const outcome=await work();
@@ -380,7 +395,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   function assertActionCurrent(remote=false):void{
     if(!actionCurrent?.())throw new OperatorInputError("The operator view changed. No new action was submitted.");
-    if(remote&&(!current||!lastRefreshSucceeded||localApproval!=="approved"||!client.configuration().paired))
+    if(remote&&(!current||!lastRefreshSucceeded||localApproval!=="approved"||!client.configuration().paired||
+      !sameScope(current.scope,client.configuration())))
       throw new OperatorInputError("Refresh verified Gateway authority before submitting this action.");
   }
   function remoteMutation(method:string,path:string,body?:unknown,options?:{signal?:AbortSignal;idempotencyKey?:string}):Promise<unknown>{
@@ -1014,7 +1030,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     headline("Activity","Recent agent operations. Open Recovery for uncertain effects.");
     const panel=section(main,"Operation history"),rows=node("div");
     panel.append(rows);
-    const active=()=>opened&&!destroyed&&selected==="Activity"&&main.contains(panel)&&current===s;
+    const active=()=>opened&&!destroyed&&selected==="Activity"&&main.contains(panel)&&current===s&&sameScope(s.scope,client.configuration());
     const entries=[...s.activity];let cursor=s.activityCursor;
     const addRows=(page:Row[])=>{
       for(const e of page){
@@ -1057,10 +1073,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(!client.localRecoveryScopes||!client.inspectLocalRecovery){
       text(panel,"Retained local inspection is unavailable in this editor.","small muted");return;
     }
-    const scope=client.configuration();
+    const scope={...client.configuration()};
     const active=()=>opened&&!destroyed&&selected==="Recovery"&&main.contains(panel)&&
-      client.configuration().origin===scope.origin&&
-      client.configuration().browserInstallationId===scope.browserInstallationId;
+      sameScope(client.configuration(),scope);
     const listBox=node("div");panel.append(listBox);
     actions(panel,actionButton("List retained local scopes",async()=>{
       const scopes=await client.localRecoveryScopes!();
@@ -1184,7 +1199,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       for(const p of pending){
         const itemBox=item(box,p.action+" · "+p.workspaceId,"Original request: "+p.key);
         if(client.transitionReceipts)actions(itemBox,actionButton("Verify original receipt",async()=>{
+          assertActionCurrent(true);
           const receipt=asRow(await client.request("GET",ADMIN+"/receipts/"+encodeURIComponent(p.key)));
+          assertActionCurrent(true);
           if(asRow(receipt.result).id!==p.workspaceId)
             throw new Error("Original transition receipt is absent or mismatched. Preserve the hold.");
           await client.transitionReceipts!.retire(p.key);
@@ -1215,16 +1232,20 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         if(!opened||destroyed||selected!=="Recovery"||!main.contains(box))return false;
         client.download("perch-workspace-evidence.json",data,"application/json");
       },"",false));
-      const inspected=recoveryDetails.get(id);
+      const fingerprint=recoveryFingerprint(s.scope,w);
+      const cached=recoveryDetails.get(id),inspected=cached?.fingerprint===fingerprint?cached:undefined;
       actions(box,actionButton("Inspect operations",async()=>{
+        assertActionCurrent(true);
         const remote=asRow(await client.request("GET",
           ADMIN+"/workspaces/"+encodeURIComponent(id)+"/recovery"));
+        assertActionCurrent(true);
         let local:Row|undefined,localError:string|undefined;
         if(client.localRecovery){
           try{local=asRow(await client.localRecovery(id));}
           catch(e){localError=codeOf(e)||"LOCAL_SCOPE_UNAVAILABLE";}
         }
-        recoveryDetails.set(id,{remote,local,localError});
+        assertActionCurrent(true);
+        recoveryDetails.set(id,{fingerprint,remote,local,localError});
       }));
       if(!inspected){text(box,"No recovery status inspected in this session.","small muted");continue;}
       const status=str(inspected.remote.action)||"UNKNOWN";
@@ -1261,9 +1282,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
             if(!await confirmOperator("Record resolution for the original operation? This cannot undo a native effect."))
               return false;
             assertActionCurrent(true);
+            if(!check.checked||evidence.input.value.trim()!==note)throw new OperatorInputError("Inspection evidence changed. Confirm again.");
             await client.reconcileOperation!({workspaceId:id,operationId:str(op.operationId),
               epoch:count(op.epoch),bindingRevision:count(op.bindingRevision),
-              tool:str(op.tool),operatorEvidence:note});
+              tool:str(op.tool),phase:str(op.phase),operatorEvidence:note});
             recoveryDetails.delete(id);
           },"primary"));
         }else{
@@ -1278,7 +1300,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         const itemBox=item(box,str(hold.kind)+" · "+str(hold.state),
           "Local journal: "+str(hold.id));
         text(itemBox,"Inspect affected files before acknowledging; this does not reapply writes.","small muted");
-        if(client.resolveLocalHold&&str(local?.revision)&&!str(local?.sourceError)){
+        if(isV2(w))text(itemBox,"Use the exact retained Assignment, Binding and Epoch above to resolve this Hold.","small muted");
+        else if(client.resolveLocalHold&&str(local?.revision)&&!str(local?.sourceError)){
           actions(itemBox,actionButton("Acknowledge inspected files",async()=>{
             if(!await confirmOperator("Have you inspected the native files for this exact journal?"))
               return false;
@@ -1290,7 +1313,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         }
       }
       if(!blockers.length&&!holds.length)
-        text(box,"No blocking operation was returned for this Workspace.","small muted");
+        text(box,status==="WAIT_FOR_STORAGE"||inspected.remote.blockingOperationsKnown===false||inspected.localError||str(local?.sourceError)?
+          "Blocking operations are not fully known. Preserve unresolved effects.":"No blocking operation was returned for this Workspace.","small muted");
       if(status==="RECONNECT"&&client.attach&&exactEditor(w,s.identity)){
         actions(box,actionButton("Connect this editor",async()=>connect(w),"primary"));
       }
@@ -1302,10 +1326,9 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
    */
   function renderLocalMaintenance():void{
     const panel=section(main,"Local files and recovery");
-    const config=client.configuration();
+    const config={...client.configuration()};
     const active=()=>opened&&!destroyed&&selected==="Settings"&&main.contains(panel)&&
-      client.configuration().origin===config.origin&&
-      client.configuration().browserInstallationId===config.browserInstallationId;
+      sameScope(client.configuration(),config);
     const connected=()=>{
       const s=current;
       const w=s?.workspaces.find(w=>w.id===status.workspace&&isV2(w));
@@ -1600,7 +1623,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   function render():void{
     if(!opened||destroyed)return;
-    main.replaceChildren();
+    invalidateScope();main.replaceChildren();
     for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
     subtitle.textContent=statusMessage();
     if(selected==="Recovery"){renderRecovery();return;}
@@ -1633,6 +1656,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   }
   async function open(tab?:Exclude<Tab,"Home">):Promise<void>{
     if(destroyed)return;
+    if(tab&&!tabs.includes(tab))throw new Error("Unknown operator section.");
     if(tab)selected=tab;
     if(!opened){
       opened=true;try{dialog.showModal();}catch{dialog.setAttribute("open","");}
@@ -1650,6 +1674,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     const b=button(title,()=>navigate(tab));b.setAttribute("role","tab");
     b.setAttribute("aria-selected","false");tabButtons.set(tab,b);nav.append(b);
     b.addEventListener("keydown",event=>{
+      if(!event.isTrusted&&options.synthetic!==true)return;
       const i=tabs.indexOf(tab);let next:Tab|undefined;
       if(event.key==="ArrowRight")next=tabs[(i+1)%tabs.length];
       if(event.key==="ArrowLeft")next=tabs[(i+tabs.length-1)%tabs.length];

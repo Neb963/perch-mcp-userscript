@@ -746,3 +746,44 @@ test("compact local table filtering, sorting and pagination issue no Gateway req
     assert.equal(f.calls.length,calls);
   }finally{f.close();}
 });
+
+
+test("pairing replacement fences an in-flight Connector preflight even at the same origin and installation",async()=>{
+  let pairing="first";
+  const f=setup({configuration:()=>({origin:"https://gateway.test",paired:true,browserInstallationId:"install",pairingInstanceId:pairing})});
+  let release:(value:unknown)=>void=()=>{},held=false;
+  try{
+    await f.manager.open("Agents");
+    const original=f.client.request;
+    f.client.request=async(method,path,body,opts)=>{
+      if(method==="GET"&&path.endsWith("/state")&&!held){held=true;return new Promise(resolve=>{release=resolve;});}
+      return original(method,path,body,opts);
+    };
+    f.input("Connector name").value="Stale";f.click("Create Connector");await until(()=>held);
+    pairing="replacement";release({revision:1});
+    await until(()=>f.root.textContent?.includes("No new action was submitted")??false);
+    assert.equal(f.connectors.length,0);
+    await f.manager.refresh();
+    assert.equal(f.calls.some(c=>c.method==="POST"&&c.path.endsWith("/connectors")),false);
+  }finally{f.close();}
+});
+
+test("Recovery does not reuse an inspection across pairing or Workspace revision and reports unknown storage blockers",async()=>{
+  let pairing="first";
+  const f=setup({configuration:()=>({origin:"https://gateway.test",paired:true,browserInstallationId:"install",pairingInstanceId:pairing})});
+  f.ws.push({id:"w1",label:"Recovery test",revision:1,contractVersion:2});
+  const original=f.client.request;
+  f.client.request=async(method,path,body,opts)=>path.endsWith("/w1/recovery")?
+    {action:"WAIT_FOR_STORAGE",blockingOperationsKnown:false,blockingOperations:[]}:original(method,path,body,opts);
+  try{
+    await f.manager.open("Workspaces");f.click("Recovery");f.click("Inspect operations");
+    await until(()=>f.root.textContent?.includes("Blocking operations are not fully known")??false);
+    assert.doesNotMatch(f.root.textContent??"",/No blocking operation was returned/);
+    f.ws[0]!.revision=2;await f.manager.refresh();
+    assert.doesNotMatch(f.root.textContent??"",/WAIT_FOR_STORAGE/);
+    f.click("Inspect operations");await until(()=>f.root.textContent?.includes("WAIT_FOR_STORAGE")??false);
+    pairing="replacement";await f.manager.refresh();
+    assert.doesNotMatch(f.root.textContent??"",/WAIT_FOR_STORAGE/);
+    assert.match(f.root.textContent??"",/No recovery status inspected/);
+  }finally{f.close();}
+});

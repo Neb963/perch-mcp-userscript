@@ -8,6 +8,7 @@ Branch: consolidation
 - [ ] C12 migrate Grant revocation integration to task-first console (active permanent Grant, explicit confirmation, lost POST response, terminal readback); verify exact-head CI. Terminal revoked Grant now explicitly states no further authorization, with no permanent-active qualifier.
 - [ ] C12 migrated actual local Worker journey and bundled 30-row rebind integration to v2 task-first console, including exact native proof, explicit assignment, stable endpoint and one clean rebind. Preserved explicit synthetic legacy Resource CAS independently of UI; verify exact-head CI.
 - [ ] CI 46317486454: 881 passed, 2 failed, 1 skip; corrected integration fixture to compare permission sets and use existing agent-detail route; rerun exact head.
+- [ ] C12 fence remote snapshots, asynchronous preflights and Recovery inspection by pairing instance and Workspace revision; distinguish unknown storage blockers and route v2 Holds to exact retained scope; verify new unit regressions.
 - [ ] C12 migrate browser fixture and retained unit cases; remove duplicate legacy manager only after consumer inventory and preserving current obligations.
 - [ ] C13 historical public dispatch removal and exact 19-wire/SDK authorization regressions passed CI 46316111786; finish remaining contract consumer inventory, preserve legacy durable recovery fixtures for C14.
 - [ ] C14 storage and retirement; subsequent phases per project IMPLEMENTATION.md.
