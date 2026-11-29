@@ -381,7 +381,7 @@ test('CAP-004 actual SDK projects two committed batch capture slots without dupl
         tool:'capture_page_image',status:'SUCCEEDED',effectState:'NONE',result}));
       await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',result:{
         operationId:id,status:'SUCCEEDED',effectState:'NONE',data:{status:'SUCCEEDED',effectState:'NONE',steps}}});
-      const expected=[capture('image/jpeg').content[0],capture('image/webp').content[0]];
+      const expected=[capture('image/jpeg').content[0]!,capture('image/webp').content[0]!];
       for(const receipt of [await call('operation_status',{operationId:id}),
         await call('batch',{operationKey:key,actions:[
           {tool:'capture_page_image',args:{format:'jpeg'}},
