@@ -7,7 +7,8 @@ Branch: consolidation
 - [x] Current operator guide and 11-domain-skill knowledge source prepared; package reads current knowledge directly, not build-time legacy text substitution. Historical runtime Resource sources retained until reader/retirement phases.
 - [ ] Finish old-doc consumer inventory and remove obsolete normal documentation in coordinated C06–C08 cutover.
 - [x] Replaced release builder and artifact verification with XPI/Worker/current knowledge, exact SHA/tree/spec/fixture/checksums and allowlists. Offline qualification pending; C08 historical document tests still need coordinated replacement.
-- [ ] Replace historical row audit with clause/case evidence and current independent SDK fixture; update CI triggers and retain negative tests.
+- [x] C08 transition evidence harness: actual Node runner outcomes, exact source/spec/wire identity, stable case mappings, explicit missing and pending tiers, strict failure; independent SDK fixture assertion and broad PR triggers. Replaced obsolete historical document tests; runtime regression tests retained.
+- [ ] Review all remaining clause/case gaps against SPEC and extend in C10–C22; strict qualification must reject missing mandatory cases.
 - [ ] Complete coordinated cutover and exact-head offline checks (C09); retain extraction map until final review.
 
 ## Completed phases
@@ -36,4 +37,4 @@ C05: SPEC.md adopted as sole normative prose. All 1,337 original register IDs an
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: C08 exact-head independent SDK test, clause/case evidence, replace stale historical document assertions, then remove obsolete docs in coordinated cutover. C07 packaging implementation pushed; verify with exact-head offline CI after C08.
+Next action: validate C06–C08 offline CI, remove obsolete docs only after consumer review, then C09. Transition report is not qualification; missing mandatory cases remain explicit. Runtime conformance still incomplete.

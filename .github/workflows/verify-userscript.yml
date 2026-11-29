@@ -2,19 +2,6 @@ name: Verify Perch MCP
 
 on:
   pull_request:
-    paths:
-      - "apps/userscript/**"
-      - "apps/extension/**"
-      - "apps/gateway/**"
-      - "packages/**"
-      - "tests/**"
-      - "scripts/**"
-      - "package*.json"
-      - "SPEC.md"
-      - "knowledge/**"
-      - "docs/OPERATOR.md"
-      - "tsconfig.json"
-      - ".github/workflows/verify-userscript.yml"
   workflow_dispatch:
 
 permissions:
@@ -45,7 +32,7 @@ jobs:
       - name: Static typecheck
         run: npm run typecheck
       - name: Unit and integration tests
-        run: timeout --signal=TERM --kill-after=10s 240s npm test
+        run: timeout --signal=TERM --kill-after=10s 240s node --import tsx --test --test-concurrency=4 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./scripts/test-evidence.mjs --test-reporter-destination="$RUNNER_TEMP/test-evidence.json" tests/unit/*.test.ts tests/integration/*.test.ts
       - name: Offline v2 capacity measurement (no provider/deployment)
         env:
           BENCHMARK_HISTORIES: "0"
@@ -65,18 +52,24 @@ jobs:
             ${{ runner.temp }}/remediation-legacy.json
           if-no-files-found: error
           retention-days: 30
-      - name: Enumerate atomic requirements (strict release gate remains separate)
+      - name: Report actual conformance cases (transition, not release qualification)
+        if: always()
         env:
-          # GITHUB_SHA is often the synthetic PR merge commit even when checkout
-          # explicitly selects the source head. Validate against that head.
           PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          node scripts/audit-requirements.mjs --out "$RUNNER_TEMP/requirement-coverage.json"
-      - name: Publish atomic requirement inventory
+          if test -f "$RUNNER_TEMP/test-evidence.json"; then
+            node scripts/audit-conformance.mjs --evidence "$RUNNER_TEMP/test-evidence.json" --out "$RUNNER_TEMP/conformance.json"
+          else
+            node scripts/audit-conformance.mjs --out "$RUNNER_TEMP/conformance.json"
+          fi
+      - name: Publish conformance evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: perch-mcp-requirement-inventory
-          path: ${{ runner.temp }}/requirement-coverage.json
+          name: perch-mcp-conformance
+          path: |
+            ${{ runner.temp }}/test-evidence.json
+            ${{ runner.temp }}/conformance.json
           if-no-files-found: error
           retention-days: 30
       - name: Build Firefox XPI, Worker and agent knowledge

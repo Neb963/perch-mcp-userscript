@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFile } from 'node:fs/promises';
 import {
   approvalRequiredForTool, assertNoPathCollisions, canonicalPath, defaultPermissions, developmentPermissions,
   helperToolNames, parseEnvelopeJson, permissionsForTool, sha256, toolByName,
@@ -17,15 +16,14 @@ function assertStrictObjects(schema: JsonSchema): void {
   if (schema.items) assertStrictObjects(schema.items as JsonSchema);
 }
 
-test('catalog covers all 22 mandatory helper capabilities and the documented product additions', async () => {
+test('historical contract decoder retains unique known names while migration readers remain', () => {
   assert.equal(helperToolNames.length, 22);
   const names = new Set(toolDefinitions.map(definition => definition.name));
   assert.equal(names.size, toolDefinitions.length);
   assert.equal(names.has('platform_bug_report'), false);
   for (const name of helperToolNames) assert(names.has(name), name);
-  const doc = await readFile(new URL('../../docs/TOOLS.md', import.meta.url), 'utf8');
   const productNames = ['workspace_status', 'workspace_snapshot', 'put_files', 'save_b64_file', 'read_b64_file', 'capture_page_image', 'list_files', 'rename_file', 'delete_file', 'checkpoint_create', 'checkpoint_list', 'checkpoint_restore', 'save_generator', 'generator_info', 'create_generator', 'rename_generator', 'duplicate_generator', 'set_listing', 'delete_generator', 'list_skills', 'list_workflows', 'get_workflow', 'get_instructions', 'search_documentation', 'read_documentation', 'operation_status', 'cancel_operation', 'editor_undo', 'editor_redo', 'preview_diagnostics'];
-  for (const name of productNames) { assert(doc.includes(name)); assert(names.has(name), name); }
+  for (const name of productNames) { assert(names.has(name), name); }
 });
 
 for (const definition of toolDefinitions) {

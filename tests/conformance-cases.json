@@ -1,0 +1,632 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "MCP-001:authenticated-wire",
+      "clauses": [
+        "MCP-001",
+        "SYS-005",
+        "AUTH-005",
+        "MCP-003"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/connector-initialize-v2.test.ts",
+      "name": "ChatGPT-style v2 OAuth connection initializes MCP and lists tools before Workspace Binding"
+    },
+    {
+      "id": "AUTH-006:oauth-replay",
+      "clauses": [
+        "AUTH-006",
+        "AUTH-008"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/connector-initialize-v2.test.ts",
+      "name": "real SDK replay revokes issued OAuth tokens and records the exact reason"
+    },
+    {
+      "id": "SYS-004:endpoint-upgrade",
+      "clauses": [
+        "SYS-004"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/assignment-contract.test.ts",
+      "name": "v1 Connector upgrade preserves the endpoint and native Binding while requiring fresh consent"
+    },
+    {
+      "id": "SCOPE-001:assigned-discovery",
+      "clauses": [
+        "SCOPE-001",
+        "AUTH-005",
+        "ID-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/assignment-contract.test.ts",
+      "name": "A01 S02-012 S02-024 exact owned targets, isolated discovery trace, 50-Workspace pagination and stale cursor"
+    },
+    {
+      "id": "SCOPE-004:binding-fence",
+      "clauses": [
+        "SCOPE-002",
+        "SCOPE-003",
+        "SCOPE-004",
+        "SCOPE-006",
+        "AUTH-003"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/assignment-contract.test.ts",
+      "name": "Binding transition holds dispatched effects, preserves original Grant access and publishes once"
+    },
+    {
+      "id": "AUTH-004:original-scope",
+      "clauses": [
+        "AUTH-004",
+        "ID-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/result-scope-v2.test.ts",
+      "name": "W2 v2 result and cancel enforce original Grant/Target at Workspace before releasing or mutating"
+    },
+    {
+      "id": "AUTH-003:revocation",
+      "clauses": [
+        "AUTH-003"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-scoped-authorize.test.ts",
+      "name": "R04 v2 single authorization still fails closed after suspension and explicit Grant revoke"
+    },
+    {
+      "id": "OP-001:receipt-retry",
+      "clauses": [
+        "OP-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "F05 A27-lost-admission-ack A27-retry-same A27-retry-changed retain exact correlation through the pinned SDK"
+    },
+    {
+      "id": "OP-002:receipt-expiry",
+      "clauses": [
+        "OP-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "F05 A24-successful-large-result A24-partial-large-result A24-expiry retain terminal phase without result bytes"
+    },
+    {
+      "id": "OP-002:projection-revocation",
+      "clauses": [
+        "OP-002",
+        "AUTH-004"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "F05 A09-revoked-during-projection revocation before the final result ACL withholds the hydrated receipt"
+    },
+    {
+      "id": "OP-003:restart-outbox",
+      "clauses": [
+        "OP-003",
+        "STORE-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/optimization-faults.test.ts",
+      "name": "lost Registry terminal acknowledgement survives Workspace restart without duplicated Activity or replay"
+    },
+    {
+      "id": "OP-006:lost-permit-ack",
+      "clauses": [
+        "OP-006"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/optimization-faults.test.ts",
+      "name": "lost consumed dispatch permit acknowledgement becomes UNKNOWN and never replays after restart"
+    },
+    {
+      "id": "STORE-001:native-receipt",
+      "clauses": [
+        "STORE-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/workspace-native.test.ts",
+      "name": "native Workspace complete ingress preserves lifecycle, exact terminal receipts after TTL and restart"
+    },
+    {
+      "id": "STORE-002:pre-index-migration",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/workspace-native.test.ts",
+      "name": "pinned workerd pre-index corpus migration processes bounded records without creating legacy projection"
+    },
+    {
+      "id": "STORE-002:migration-retry",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/workspace-native.test.ts",
+      "name": "operator migration actions are exactly idempotent and cannot change action for an existing key"
+    },
+    {
+      "id": "STORE-004:archive-readonly",
+      "clauses": [
+        "STORE-004"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-resource-retirement.test.ts",
+      "name": "UI-LIB-01 historical Resource bytes remain exportable but no longer mutable after v2 adoption"
+    },
+    {
+      "id": "STORE-004:no-lazy-seed",
+      "clauses": [
+        "STORE-004"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-resource-retirement.test.ts",
+      "name": "UI-LIB-01 v2 fresh installation refuses legacy Resource authoring without lazy initialization"
+    },
+    {
+      "id": "CAP-004:wire-chunks",
+      "clauses": [
+        "CAP-004"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/image-transfer.test.ts",
+      "name": "actual local SQLite gateway transfers >512 KiB image through bounded lease requests and enforces read scope"
+    },
+    {
+      "id": "CAP-004:policy-recheck",
+      "clauses": [
+        "CAP-004"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/image-transfer.test.ts",
+      "name": "actual gateway revalidates Workspace policy before accepting the next image chunk"
+    },
+    {
+      "id": "PERF-002:activity-index",
+      "clauses": [
+        "PERF-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/activity-storage.test.ts",
+      "name": "real workerd canonical Activity counters stay bounded at capacity and deep keyset pages seek"
+    },
+    {
+      "id": "PERF-003:cost-dimensions",
+      "clauses": [
+        "PERF-003"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/optimization-ingress.test.ts",
+      "name": "hermetic real OAuth/MCP ingress exposes separate SQL, DO, Worker, KV and alarm dimensions"
+    },
+    {
+      "id": "PERF-004:fault-isolation",
+      "clauses": [
+        "PERF-004"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/optimization-faults.test.ts",
+      "name": "50-editor synthetic stress isolates one failed Workspace from 49 independent lifecycles"
+    },
+    {
+      "id": "ID-003:exact-bytes",
+      "clauses": [
+        "ID-003",
+        "FS-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/browser-core.test.ts",
+      "name": "source/scratch replacement preserves binary, empty, unrelated files and reload state"
+    },
+    {
+      "id": "FS-001:invalid-paths",
+      "clauses": [
+        "FS-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/browser-core.test.ts",
+      "name": "unsafe paths, Unicode aliases and casing collisions rejected before effect"
+    },
+    {
+      "id": "FS-002:atomic-preflight",
+      "clauses": [
+        "FS-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "exact multi-file preflight, zero-byte scratch and protected native rename"
+    },
+    {
+      "id": "FS-003:bounded-range",
+      "clauses": [
+        "FS-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "long minified lines continue with digest and same-size edits invalidate the requested range"
+    },
+    {
+      "id": "FS-004:metadata-only",
+      "clauses": [
+        "FS-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "panel reads and metadata list use zero unrelated native content reads"
+    },
+    {
+      "id": "FS-005:exact-retry",
+      "clauses": [
+        "FS-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "binary transfer retry is scoped, exact and cannot commit twice"
+    },
+    {
+      "id": "FS-005:lost-commit",
+      "clauses": [
+        "FS-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "F02 terminal transfer acknowledgement loss reads durable success and preserves original commit identity"
+    },
+    {
+      "id": "SCOPE-007:foreign-storage",
+      "clauses": [
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "broker denies foreign get/set/delete/list and retains current functionality and old Epoch Holds"
+    },
+    {
+      "id": "SCOPE-007:revoked-read",
+      "clauses": [
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "revocation during delayed read discards secret before content receives it"
+    },
+    {
+      "id": "STORE-003:historical-storage",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-storage.test.ts",
+      "name": "F06 admission counts encoded historical bytes and reserves the exact transient key peak"
+    },
+    {
+      "id": "STORE-003:historical-hold",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/historical-recovery.test.ts",
+      "name": "F03 a stage-only lost acknowledgement is resolved offline without rewriting the current pointer"
+    },
+    {
+      "id": "MCP-001:closed-input",
+      "clauses": [
+        "MCP-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "S03-002/003/004/005/006: malformed standalone requests fail before admission; valid Unicode and bytes pass"
+    },
+    {
+      "id": "MCP-001:bounded-input",
+      "clauses": [
+        "MCP-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "S03-007/008 admission rejects excessive nesting and UTF-8 serialized bytes before durable effects"
+    },
+    {
+      "id": "MCP-002:permission-ceiling",
+      "clauses": [
+        "MCP-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "R15 guarded filesystem and compute authorization enforce exact capability ceilings"
+    },
+    {
+      "id": "OP-005:batch-preflight",
+      "clauses": [
+        "OP-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "Invalid batch tail has zero effects. Valid batch reports partial on a failing subsequent action."
+    },
+    {
+      "id": "AUTH-001:persistent-consent",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/oauth-lifetime.test.ts",
+      "name": "F16 persistent Grants have no age-based expiry or cleanup; old finite and revoked records fail closed"
+    },
+    {
+      "id": "AUTH-001:access-lifetime",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/oauth-lifetime.test.ts",
+      "name": "F16 finite access lifetime candidates are explicit and bounded"
+    },
+    {
+      "id": "COMPUTE-001:no-ambient",
+      "clauses": [
+        "COMPUTE-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution.test.ts",
+      "name": "QuickJS has no ambient DOM, networking, manager or host process capabilities"
+    },
+    {
+      "id": "COMPUTE-002:pinned-module",
+      "clauses": [
+        "COMPUTE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "F09 exact scoped pinned module loads through immutable view without granting guest file access"
+    },
+    {
+      "id": "COMPUTE-003:bounded-view",
+      "clauses": [
+        "COMPUTE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "F09 100 repeated reads of one PJS use no unrelated native content or per-file permits"
+    },
+    {
+      "id": "COMPUTE-003:stale-publication",
+      "clauses": [
+        "COMPUTE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "F09 same-size selected native edit between view and publication discards staged bytes"
+    },
+    {
+      "id": "COMPUTE-004:budget",
+      "clauses": [
+        "COMPUTE-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution.test.ts",
+      "name": "infinite loops and allocation are bounded; the next runtime remains usable"
+    },
+    {
+      "id": "COMPUTE-004:output-budget",
+      "clauses": [
+        "COMPUTE-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "F09 console and result share one serialized output budget before staged writes publish"
+    },
+    {
+      "id": "PREVIEW-001:frame-correlation",
+      "clauses": [
+        "PREVIEW-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "actual native evaluateJs wire format maps results and rejects forged replies"
+    },
+    {
+      "id": "PREVIEW-004:diagnostic-truth",
+      "clauses": [
+        "PREVIEW-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "native syntax unknown object cannot claim a clean or captured result"
+    },
+    {
+      "id": "PREVIEW-005:reset-geometry",
+      "clauses": [
+        "PREVIEW-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution.test.ts",
+      "name": "viewport reset rejects false success when live child remains at emulated width"
+    },
+    {
+      "id": "CAP-003:png-integrity",
+      "clauses": [
+        "CAP-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-png.test.ts",
+      "name": "Firefox PNG parser verifies exact image dimensions, digest and one MCP image block"
+    },
+    {
+      "id": "CAP-003:invalid-image",
+      "clauses": [
+        "CAP-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-png.test.ts",
+      "name": "Firefox PNG parser refuses invalid, wrong rectangle, oversized and corrupted images"
+    },
+    {
+      "id": "CAP-004:revocation",
+      "clauses": [
+        "CAP-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/image-transfer.test.ts",
+      "name": "Grant revocation and lease replacement at asynchronous authorization stop transfer"
+    },
+    {
+      "id": "FETCH-001:network-denial",
+      "clauses": [
+        "FETCH-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution.test.ts",
+      "name": "public fetch restricts exact trusted hosts and denies redirects/private addresses"
+    },
+    {
+      "id": "FETCH-002:post-uncertainty",
+      "clauses": [
+        "FETCH-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution.test.ts",
+      "name": "public fetch bounds streamed bytes and treats uncertain POST as unknown"
+    },
+    {
+      "id": "FETCH-003:immutable-imports",
+      "clauses": [
+        "FETCH-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "F12 immutable snapshots retain prior public revisions while advancing only current Slug"
+    },
+    {
+      "id": "UI-001:offline-shell",
+      "clauses": [
+        "UI-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/operator-console.test.ts",
+      "name": "first load uses neutral loading state and does not flash an unavailable error"
+    },
+    {
+      "id": "UI-003:stale-management",
+      "clauses": [
+        "UI-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/operator-console.test.ts",
+      "name": "gateway refresh failure revokes stale management controls without hiding offline Settings"
+    },
+    {
+      "id": "OBS-001:redaction",
+      "clauses": [
+        "OBS-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/diagnostics-report.test.ts",
+      "name": "diagnostic export contains OAuth trace and transport failure but no credentials, handles, bodies or source"
+    },
+    {
+      "id": "OP-004:waiter-races",
+      "clauses": [
+        "OP-004"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify waitMs defaults, zero and maximum; timeout preserves exact handle; terminal, cancellation, revocation and restart races; bounded waiter cleanup."
+    },
+    {
+      "id": "CAP-003:all-formats",
+      "clauses": [
+        "CAP-003"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Verify actual supported PNG/JPEG/WebP and exact MIME, bytes, dimensions, scale, digest and bounds."
+    },
+    {
+      "id": "CAP-001:privileged-rect",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify exact authorized sender/document, one-shot rectangle acquisition, revoked or stale scope denial and post-image fence."
+    },
+    {
+      "id": "CAP-002:privacy-geometry",
+      "clauses": [
+        "CAP-002"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify clipped, hidden, overlaid, transparent and changed frame rejection including native document and viewport change."
+    },
+    {
+      "id": "FETCH-002:governed-src",
+      "clauses": [
+        "FETCH-002"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify explicitly authorized src destination preflight and exact atomic bytes, stale post-network preconditions, and no-effect denial."
+    },
+    {
+      "id": "AUTH-002:development-profile",
+      "clauses": [
+        "AUTH-002"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify explicit Development permissions and separate effect opt-ins; no silent widening of existing Grants."
+    },
+    {
+      "id": "AUTH-006:code-expiry",
+      "clauses": [
+        "AUTH-006"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Pinned SDK authorization code expires after retained lifetime, rejects reuse and emits exact redacted failure classification."
+    },
+    {
+      "id": "SYS-005:no-retired-dispatch",
+      "clauses": [
+        "SYS-005"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Normal catalog always 19; retired tools cannot dispatch or bypass scope; historical reader remains operator-only."
+    },
+    {
+      "id": "REL-001:artifact-allowlist",
+      "clauses": [
+        "REL-001"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify exact standalone XPI/Worker/knowledge packages, checksums, wire and source identity."
+    },
+    {
+      "id": "REL-002:exact-head-qualification",
+      "clauses": [
+        "REL-002"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify complete offline suite, packaged Worker health and dry-run with exact current head evidence."
+    }
+  ]
+}

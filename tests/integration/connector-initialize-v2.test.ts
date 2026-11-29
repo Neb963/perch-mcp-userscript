@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createHash} from "node:crypto";
+import {readFileSync} from "node:fs";
 import {createCapacityHarness} from "./gateway-capacity-harness.js";
 import {authorizeSyntheticOfflineAccess,settleSyntheticOAuthTasks} from "../fixtures/oauth-refresh-client.js";
 
@@ -111,17 +111,13 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
     }
     // Public descriptors only: no OAuth tokens, account identifiers or fixture state.
     const full=tools.result!.tools!;
+    const expected=JSON.parse(readFileSync(new URL("../fixtures/mcp-wire-v2.json",import.meta.url),"utf8"));
+    assert.deepEqual(full,expected.tools,"Actual authenticated SDK wire must match the independent corrected fixture");
     assert.equal(new Set(full.map(t=>t.name)).size,19);
     assert.deepEqual(JSON.parse(olderList.raw).result?.tools,full);
-    for(const tool of full){
-      const json=JSON.stringify(tool);
-      console.log('CATALOG_DESCRIPTOR '+tool.name+' '+json);
-      console.log('CATALOG_SHA256 '+tool.name+' '+createHash('sha256').update(json).digest('hex'));
-    }
     const fetchDescriptor=full.find(t=>t.name==='fetch_url');
     assert.ok(fetchDescriptor);
     const wire=JSON.parse(JSON.stringify(fetchDescriptor));
-    console.log('FETCH_URL_WIRE '+JSON.stringify(wire));
     const alternatives=wire.inputSchema.properties.requests.anyOf;
     assert.equal(alternatives.length,2);
     for(const [index,max] of [[0,8],[1,1]] as const){
