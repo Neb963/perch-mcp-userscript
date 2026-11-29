@@ -34,12 +34,13 @@ function syntheticPng(width:number,height:number):Uint8Array {
   ]);
 }
 function fixture(){
-  const dom=new JSDOM("<!doctype html><html><body><iframe id='outputIframeEl' style='background-color:white;transform:none'></iframe></body></html>",{
+  const dom=new JSDOM("<!doctype html><html><body><iframe id='outputIframeEl' style='background-color:white;transform:none;border:0px;padding:0px'></iframe></body></html>",{
     pretendToBeVisual:true,url:"https://perchance.org/sample-generator",
   });
   const doc=dom.window.document,frame=doc.querySelector("iframe")!;
   for(let parent=frame.parentElement;parent;parent=parent.parentElement)
     parent.setAttribute("style","transform:none");
+  Object.defineProperties(frame,{clientWidth:{configurable:true,value:640},clientHeight:{configurable:true,value:480}});
   Object.defineProperty(frame,"getBoundingClientRect",{
     configurable:true,value:()=>new dom.window.DOMRect(11,23,640,480),
   });
@@ -78,7 +79,7 @@ test("extension capture port binds exact current Grant, revision and iframe rect
     assert.equal(request.scope.previewRevision,"r");
     assert.equal(request.scope.previewEpoch,2);
     assert.deepEqual(request.region,{x:11,y:23,width:640,height:480,
-      viewportWidth:1024,viewportHeight:768});
+      viewportWidth:1024,viewportHeight:768,scrollX:0,scrollY:0,dpr:1,displayScale:1,logicalWidth:640,logicalHeight:480});
     return {ok:true,requestId:request.requestId,
       content:[{type:"image",mimeType:"image/png",data}],
       sha256,byteLength:raw.length,width:640,height:480};

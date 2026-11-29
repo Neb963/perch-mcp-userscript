@@ -51,14 +51,18 @@ function deny(message: string,code="CAPTURE_DENIED"):never {
 function validRegion(value:unknown,max:number):value is PreviewPixelRegion{
   if(!value||typeof value!=="object"||Array.isArray(value))return false;
   const r=value as Partial<PreviewPixelRegion>;
-  return [r.x,r.y,r.width,r.height,r.viewportWidth,r.viewportHeight]
+  return [r.x,r.y,r.width,r.height,r.viewportWidth,r.viewportHeight,
+    r.scrollX,r.scrollY,r.dpr,r.displayScale,r.logicalWidth,r.logicalHeight]
     .every(x=>typeof x==="number"&&Number.isFinite(x)) &&
-    Object.keys(r).length===6 &&
-    r.x!>=0&&r.y!>=0&&r.width!>=1&&r.height!>=1&&
+    Object.keys(r).length===12 &&
+    [r.x,r.y,r.width,r.height,r.logicalWidth,r.logicalHeight].every(Number.isSafeInteger)&&
+    r.scrollX!>=0&&r.scrollY!>=0&&r.x!>=r.scrollX!&&r.y!>=r.scrollY!&&
+    r.width!>=1&&r.height!>=1&&r.logicalWidth!>=1&&r.logicalHeight!>=1&&
+    r.dpr!>0&&r.displayScale!>0&&r.displayScale!<=1&&
     r.viewportWidth!>=1&&r.viewportHeight!>=1&&
     r.width!<=max&&r.height!<=max&&
-    r.x!+r.width!<=r.viewportWidth!+0.001&&
-    r.y!+r.height!<=r.viewportHeight!+0.001;
+    r.x!+r.width!<=r.scrollX!+r.viewportWidth!&&
+    r.y!+r.height!<=r.scrollY!+r.viewportHeight!;
 }
 function matchingScope(a:CaptureScope,b:CaptureScope):boolean{
   const keys=Object.keys(a) as (keyof CaptureScope)[];

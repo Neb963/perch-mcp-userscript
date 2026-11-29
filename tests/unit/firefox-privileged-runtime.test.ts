@@ -143,7 +143,7 @@ test("rect-only screenshot requires owner gate and exact document proofs",async(
     deadlineMs:Date.now()+20000,
   };
   const region={x:1,y:2,width:1,height:1,
-    viewportWidth:1024,viewportHeight:768};
+    viewportWidth:1024,viewportHeight:768,scrollX:0,scrollY:0,dpr:1,displayScale:1,logicalWidth:1,logicalHeight:1};
   h.setProof({scope,region});
   const input={type:"PERCH_PREVIEW_CAPTURE_V1",
     requestId:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",

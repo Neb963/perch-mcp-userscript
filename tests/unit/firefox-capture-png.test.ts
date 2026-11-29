@@ -33,6 +33,7 @@ test("Firefox PNG parser refuses invalid, wrong rectangle, oversized and corrupt
     original.slice(0,-5),original.replace("data:image/png","data:image/jpeg"),
     original.slice(0,-8)+"AAAAA===",
   ])await assert.rejects(()=>verifyCapturedPng(candidate,{width:1,height:1},async()=>({width:1,height:1})));
+  await assert.rejects(()=>verifyCapturedPng(original,{width:2,height:1},async()=>({width:1,height:1})),/dimensions/);
   await assert.rejects(()=>verifyCapturedPng(original,{width:8,height:1},async()=>({width:1,height:1})),/dimensions/);
   await assert.rejects(()=>verifyCapturedPng(makePng(2050,1),{width:2050,height:1,maxDimension:2048},async()=>({width:2050,height:1})),/dimensions/);
   await assert.rejects(()=>verifyCapturedPng(makePng(1025,1),{width:1025,height:1},async()=>({width:1025,height:1})),/dimensions/);

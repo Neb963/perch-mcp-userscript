@@ -14,7 +14,7 @@ const sender:ExtensionSender={
   tab:{id:7,url:"https://perchance.org/capture-probe"},
 };
 const region:PreviewPixelRegion={x:1,y:2,width:1,height:1,
-  viewportWidth:1024,viewportHeight:768};
+  viewportWidth:1024,viewportHeight:768,scrollX:0,scrollY:0,dpr:1,displayScale:1,logicalWidth:1,logicalHeight:1};
 function request():CaptureRequest{
   const scope:CaptureScope={
     target:"w2.ws1.1.1",workspaceId:"ws1",connectorId:"connector",
