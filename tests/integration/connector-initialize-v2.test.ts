@@ -61,6 +61,17 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
     assert.equal(await standalone.text(),"");
     const unauthGet=await h.mf.dispatchFetch("https://capacity.test/mcp/"+agentId,{method:"GET",headers:{Accept:"text/event-stream"}});
     assert.equal(unauthGet.status,401);
+    // Same exact endpoint, OAuth token, protocol and transport. Change only
+    // the server-side catalog projection; default and rollback are identical.
+    const readCatalog=async()=>JSON.parse((await send({jsonrpc:"2.0",id:7,method:"tools/list"})).raw).result.tools as {name:string}[];
+    let current=await h.get("/api/v1/admin/connectors/"+agentId);
+    const profiles=[["minimal",1],["without-batch",18],["full",19]] as const;
+    for(const [catalogProfile,count] of profiles){
+      current=await h.request("/api/v1/admin/connectors/"+agentId,{expectedRevision:current.revision,catalogProfile},undefined,"PATCH");
+      const visible=await readCatalog();
+      assert.equal(visible.length,count);
+      assert.deepEqual(visible,tools.result!.tools!.filter(t=>catalogProfile==="full"||catalogProfile==="minimal"&&t.name==="workspace_status"||catalogProfile==="without-batch"&&t.name!=="batch"));
+    }
     const challenge=await send({jsonrpc:"2.0",id:6,method:"tools/list"},"",null);
     assert.equal(challenge.status,401,challenge.raw);
     // No matching editor Binding is a separate operational state; it must

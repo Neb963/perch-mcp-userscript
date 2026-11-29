@@ -22,3 +22,15 @@ export const branchGuidance:Record<string,string>={
   write:" Inline mode: supply files (and omit mode or use inline). Binary modes: start requires path, totalBytes, sha256 and encoding; chunk requires transferId, offset and data; commit/abort require transferId. Never mix fields from different modes. The exact mode-specific contract is enforced at runtime.",
   set_viewport_size:" Supply either reset=true or both width and height, never both alternatives. The exact contract is enforced at runtime.",
 };
+
+/** Operator-selected diagnostic visibility only. Never changes Grant,
+ * authorization, permissions, invocation validation or Workspace routing. */
+export type DiscoveryProfile="full"|"without-batch"|"minimal";
+export function isDiscoveryProfile(value:unknown):value is DiscoveryProfile{
+  return value==="full"||value==="without-batch"||value==="minimal";
+}
+export function selectDiscoveryTools<T extends {name:string}>(tools:readonly T[],profile:DiscoveryProfile):T[]{
+  return tools.filter(tool=>profile==="full"||
+    (profile==="without-batch"&&tool.name!=="batch")||
+    (profile==="minimal"&&tool.name==="workspace_status"));
+}
