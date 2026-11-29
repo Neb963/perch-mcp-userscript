@@ -1,6 +1,6 @@
 import { BrowserError, type KeyValueStore } from "./native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
-import { classifyScopedKey, filterScopedKeys, type VerifiedStorageScope } from "./storage-scope.js";
+import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope } from "./storage-scope.js";
 import { SCOPE_CHANNEL } from "./protocol.js";
 import { StorageProofError, type ClaimedLease } from "./storage-lease-authority.js";
 import {physicalLocalKey,logicalLocalKey,
@@ -244,6 +244,21 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded transfer cap.");
           await postflight(false);
           return {ok:true,requestId:req.requestId,keys:allowed};
+        }
+        const predecessor=req.op==="set"?historicalFenceEpoch(key,req.value,verified):undefined;
+        if(predecessor!==undefined&&verified&&ownedInstallationKey(key,installationId)){
+          // Revalidate after asynchronous storage/authority reads and insert
+          // atomically; competing newer Epochs must never rewrite a fence.
+          if(!store.setIfAbsent)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic historical fence unavailable.");
+          await postflight(false);
+          const inserted=await store.setIfAbsent(key,req.value);
+          const observed=await store.get<{version?:unknown;supersedingEpoch?:unknown}>(key);
+          if(!observed||observed.version!==1||typeof observed.supersedingEpoch!=="number"||
+             !Number.isSafeInteger(observed.supersedingEpoch)||observed.supersedingEpoch<=predecessor||
+             observed.supersedingEpoch>verified.epoch)
+            throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Historical fence readback was not verified.");
+          await postflight(inserted);
+          return {ok:true,requestId:req.requestId};
         }
         if (!ownedInstallationKey(key,installationId) ||
             (!operatorStop&&!operatorReceipt(key) && classifyScopedKey(key,req.op,verified)==="deny"))

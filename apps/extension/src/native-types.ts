@@ -4,7 +4,7 @@ export interface NativeSnapshot { identity: NativeIdentity; files: Record<string
 export interface FileWrite { path: string; bytes: Uint8Array | null }
 export interface MutationResult { status: 'SUCCEEDED' | 'PARTIAL' | 'UNKNOWN'; revision: string; nativeRevision?: string; committed: string[]; uncertainPaths?: string[]; error?: { code: string; message: string; recovery: string } }
 export interface CapabilityReport { adapterVersion: 1; ready: boolean; identity?: NativeIdentity; sourceRead: boolean; sourceWrite: boolean; sourceWriteBlocked: string[]; nativeSave: boolean; preview: boolean; dirty: boolean; blocked: string[]; liveExternalWritesEnabled: boolean }
-export interface KeyValueStore { get<T>(key: string): Promise<T | undefined>; set<T>(key: string, value: T): Promise<void>; delete(key: string): Promise<void>; list(): Promise<string[]> }
+export interface KeyValueStore { get<T>(key: string): Promise<T | undefined>; set<T>(key: string, value: T): Promise<void>; /** Privileged atomic insert, not exposed as a general content RPC. */ setIfAbsent?<T>(key: string, value: T): Promise<boolean>; delete(key: string): Promise<void>; list(): Promise<string[]> }
 export class BrowserError extends Error {
   constructor(public readonly code: string, message: string, public readonly recovery = 'Inspect workspace_status and reconcile before retrying.') { super(message); this.name = 'BrowserError'; }
 }

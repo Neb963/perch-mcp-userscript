@@ -147,13 +147,16 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
   }
   async set<T>(key: string, value: T): Promise<void> {
     const bytes=encodedEntryBytes(key,value);
-    return this.mutate(key,{key,value,bytes});
+    await this.mutate(key,{key,value,bytes});
+  }
+  async setIfAbsent<T>(key: string,value:T):Promise<boolean>{
+    return this.mutate(key,{key,value,bytes:encodedEntryBytes(key,value)},true);
   }
   async delete(key: string): Promise<void> {
     encodedEntryBytes(key,null);
-    return this.mutate(key,null);
+    await this.mutate(key,null);
   }
-  private async mutate(key: string, next: Entry | null): Promise<void> {
+  private async mutate(key: string, next: Entry | null, insertOnly=false): Promise<boolean> {
     const db=await this.db();
     return new Promise((resolve,reject)=>{
       let tx: IDBTransaction;
@@ -179,11 +182,14 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
       let usage: UsageRow | undefined;
       let ready=0;
       let failure: unknown;
+      let changed=false;
       const stage=()=>{
         if (++ready!==2)return;
         try {
           if (!usage) throw new BrowserError("STORAGE_CORRUPT","No quota ledger.");
+          if(insertOnly&&previous!==null)return; // No write or quota mutation on conflict.
           const updated=nextUsage(usage,previous?.bytes??null,next?.bytes??null);
+          changed=true;
           if (next) entries.put(next);
           else entries.delete(key);
           meta.put({key:"usage",...updated} satisfies UsageRow);
@@ -199,7 +205,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
         try { usage=parseUsage(metaReq.result);stage(); }
         catch(error) { failure=error;tx.abort(); }
       };
-      tx.oncomplete=()=>resolve();
+      tx.oncomplete=()=>resolve(changed);
       tx.onabort=()=>reject(failure??badTransaction());
       tx.onerror=()=>reject(failure??badTransaction());
     });

@@ -106,3 +106,8 @@ test("operator install signing key is neither foreign-accessible nor a wildcard 
   assert.equal(classifyScopedKey("perch:backup-signing-key:other","get",scope),"deny");
   assert.equal(classifyScopedKey("perch:backup-signing-key:"+own,"get",null),"deny");
 });
+
+test("normal storage operations cannot create, replace or delete an Epoch fence",()=>{
+  for(const epoch of [6,7,8])for(const op of ["set","delete"] as const)
+    assert.equal(classifyScopedKey(key(own,"workspaceA",3,5,hash,epoch,"superseded"),op,scope),"deny");
+});

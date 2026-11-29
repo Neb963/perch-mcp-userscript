@@ -264,3 +264,26 @@ test("raw broker requests cannot read, mutate or enumerate Workspace-only legacy
   }
   for(const key of legacy)assert.deepEqual(await store.get(key),{private:"original"});
 });
+
+test("only a fresh newer Epoch can atomically insert an exact immutable predecessor fence",async()=>{
+  const store=new MemoryStore();await store.set("perch:installation-id",currentScope.installationId);
+  let scope={...currentScope,epoch:3};
+  let handler:((m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>{handler=f;}},sendMessage:async m=>handler?.(m,sender)};
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>scope);
+  const client=new BackgroundStateClient(runtime);
+  const prefix="perch:binding-v2:"+scope.installationId+":workspace:1:1:"+"a".repeat(64)+":epoch:";
+  const prior=prefix+"1:superseded",current=prefix+"3:superseded";
+  for(const [key,value] of [[prior,{version:1,supersedingEpoch:2}],[prior,{version:1,supersedingEpoch:3,extra:true}],
+      [current,{version:1,supersedingEpoch:3}],[prefix+"4:superseded",{version:1,supersedingEpoch:3}],
+      [prior.replace(":workspace:",":foreign:"),{version:1,supersedingEpoch:3}]] as const)
+    await assert.rejects(()=>client.set(key,value),(e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="SCOPE_DENIED");
+  await Promise.all([client.set(prior,{version:1,supersedingEpoch:3}),client.set(prior,{version:1,supersedingEpoch:3})]);
+  assert.deepEqual(await store.get(prior),{version:1,supersedingEpoch:3});
+  await assert.rejects(()=>client.delete(prior));
+  scope={...scope,epoch:4};await client.set(prior,{version:1,supersedingEpoch:4});
+  assert.deepEqual(await store.get(prior),{version:1,supersedingEpoch:3},"first independently proven fence stays immutable");
+  await assert.rejects(()=>client.set(prefix+"1:journal:held",{forged:true}));
+  scope={...scope,permissions:[]};await assert.rejects(()=>client.set(prefix+"2:superseded",{version:1,supersedingEpoch:4}));
+  assert.equal(await store.get(prefix+"2:superseded"),undefined);
+});

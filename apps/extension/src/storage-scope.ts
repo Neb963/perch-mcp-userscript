@@ -77,6 +77,9 @@ export function classifyScopedKey(
        !Number.isSafeInteger(epoch)||epoch<1||!suffix||
        suffix.length>512)return "deny";
     if(epoch>scope.epoch)return "deny";
+    // Epoch supersession is immutable background control metadata. A normal
+    // storage write/delete may never forge, replace or erase the fence.
+    if(suffix==="superseded"&&op!=="get"&&op!=="list")return "deny";
     if(suffix.startsWith("compat:")){
       const stable=epoch===1&&(suffix.startsWith("compat:lifecycle:")||
         suffix==="compat:backup-signing-key:"+scope.installationId);
@@ -102,6 +105,18 @@ export function classifyScopedKey(
   // No wildcard allowance for future keys; the broker must be updated
   // with a new separately reviewed format and negative fixtures.
   return "deny";
+}
+
+/** A newer independently authenticated lease may insert, but never update,
+ * the exact predecessor's supersession fence. Values/keys cannot supply
+ * authority and no other historical mutation is admitted by this exception. */
+export function historicalFenceEpoch(key:string,value:unknown,scope:VerifiedStorageScope|null):number|undefined{
+  if(!scope||classifyScopedKey(key,"get",scope)!=="historical-read")return undefined;
+  const match=bound.exec(key);
+  if(!match||match[7]!=="superseded"||!value||typeof value!=="object"||Array.isArray(value))return undefined;
+  const row=value as Record<string,unknown>;
+  if(Object.keys(row).sort().join(",")!=="supersedingEpoch,version"||row.version!==1||row.supersedingEpoch!==scope.epoch)return undefined;
+  return Number(match[6]);
 }
 
 /** Returns only key names belonging to the verified current scope. Listing
