@@ -9,7 +9,7 @@ import { CAPTURE_PROOF_MESSAGE } from "./capture-client.js";
 import { decodePngInFirefox } from "./capture-png.js";
 import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL } from "./protocol.js";
 import { FirefoxStorageLeaseAuthority, SCOPE_CHANNEL,
-  PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
+  PAIRING_APPROVAL_CHANNEL, type LeaseFetcher } from "./storage-lease-authority.js";
 import { installExtensionRecoveryReader } from "./recovery-handler.js";
 
 export interface PrivilegedBrowser {
@@ -67,9 +67,10 @@ const CAPTURE="PERCH_PREVIEW_CAPTURE_V1";
  */
 export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   store:KeyValueStore,
-  decoder:typeof decodePngInFirefox=decodePngInFirefox):ExtensionActivation{
+  decoder:typeof decodePngInFirefox=decodePngInFirefox,
+  leaseFetcher?:LeaseFetcher):ExtensionActivation{
   const activation=new ExtensionActivation(store);
-  const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store);
+  const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
   installExtensionRecoveryReader(api.runtime,store);
   installExtensionActivationHandler(api.runtime,activation,async()=>{
     leaseAuthority.clearAll();

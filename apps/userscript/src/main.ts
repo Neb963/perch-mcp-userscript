@@ -393,14 +393,22 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       browserInstallationId: await transport.installationId(),
     }),
     attach: async (workspace) => {
-      manualConnectionEpoch++;
+      const epoch=++manualConnectionEpoch;
       reconnectWorkspace=undefined;clearReconnect();reconnectAttempt=0;
       if(bootstrapTimer)clearTimeout(bootstrapTimer);
       bootstrapTimer=undefined;
       await requireLocalPairingApproval();
-      if(typeof workspace.id==="string")
-        await store.delete(await stopKey(workspace.id));
-      await connect(workspace, false, manualConnectionEpoch);
+      if(platform&&workspace.contractVersion===2&&!workspace.connectorId)
+        throw new Error('Assign a Connector to this Workspace before connecting.');
+      if(closing||manualConnectionEpoch!==epoch)
+        throw Object.assign(new Error('Connection superseded.'),{code:'CONNECTION_CANCELLED'});
+      if(typeof workspace.id==="string") {
+        const key=await stopKey(workspace.id);
+        if(closing||manualConnectionEpoch!==epoch)
+          throw Object.assign(new Error('Connection superseded.'),{code:'CONNECTION_CANCELLED'});
+        await store.delete(key);
+      }
+      await connect(workspace, false, epoch);
       if(controller.diagnostics().connection!=='connected')
         throw new Error('The editor did not receive a verified lease. Check the connection status.');
       if (typeof workspace.id === "string") {
@@ -581,6 +589,12 @@ async function start(platform?: BrowserPlatform): Promise<void> {
       }
       matchedWorkspaceId = typeof candidate.id === 'string' ? candidate.id : undefined;
       bootstrapWorkspace=matchedWorkspaceId??null;
+      if(platform&&candidate.contractVersion===2&&!candidate.connectorId){
+        bootstrapCode='CONNECTOR_REQUIRED';
+        manager?.setStatus({connection:'offline',workspace:matchedWorkspaceId,
+          reason:'Assign a Connector to this Workspace before connecting.'});
+        return;
+      }
       await requireLocalPairingApproval();
       if (await store.get<boolean>(await stopKey(candidate.id))) {
         bootstrapCode='OPERATOR_STOP';

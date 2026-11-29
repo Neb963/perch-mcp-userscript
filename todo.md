@@ -1041,3 +1041,5 @@ Final CI provenance correction: offline PR checkout explicitly selects pull_requ
 - Negative tests: wrong generator, changing native source, unavailable native readback, v2 isolation, missing operator evidence, zero duplicate native effects. The old user-script-only scratch files remain external and uninspected.
 - Operator still must inspect/acknowledge the particular historical operation before legacy reset, and verify the native editor directly. This does **not** qualify live production until user installs the exact matching XPI and Worker.
 
+
+- [ ] Verify recovered pairing → trusted Firefox approval → durable rebind receipt → real XPI scope admission → OAuth initialize/tools/list → idempotent scratch write → Stop/reconnect with a single real cross-component fixture. Also prevent unassigned Workspace lease attempts and fence superseded manual connects.

@@ -362,6 +362,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     // does not claim the binding failed or replay the mutation.
     if(client.attach){
       const updated=asRow(await client.request("GET",ADMIN+"/workspaces/"+encodeURIComponent(str(w.id))));
+      if(!updated.connectorId||updated.paused===true||current?.state.paused===true)return;
       try{await client.attach(updated);}catch(e){
         throw new Error("Workspace linked, but editor connection failed: "+errorOf(e));
       }
@@ -414,6 +415,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(current?.state.paused===true)
       throw new Error("All Workspaces are paused. Resume them from Settings first.");
     if(live.paused===true)throw new Error("Resume this Workspace before connecting.");
+    if(!live.connectorId)throw new Error("Assign a Connector to this Workspace before connecting.");
     await client.attach(live);
   }
   function renderEmpty(message:string):void{
@@ -821,9 +823,11 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(config.paired&&localApproval!=="approved"&&client.openPairingSetup){
       const approval=section(main,"Approve this gateway in Firefox","card warning");
       text(approval,"Your gateway credentials are valid locally. Firefox requires one approval on its trusted extension Setup page before Workspace linking and connection can work. Do not recover again.","small");
-      actions(approval,actionButton("Open Firefox pairing setup",async()=>{
-        setupOpened=true;await client.openPairingSetup!();return false;
-      },"primary",false));
+      actions(approval,button("Open Firefox pairing setup",()=>{
+        if(busy)return;
+        setupOpened=true;
+        void client.openPairingSetup!().then(()=>feedback("Approve the displayed gateway in Firefox Setup, then return here.")).catch(e=>{setupOpened=false;feedback(errorOf(e),true);});
+      },"primary"));
     }
     actions(card,actionButton("Check gateway",async()=>{
       const result=asRow(await client.health(origin.input.value));
