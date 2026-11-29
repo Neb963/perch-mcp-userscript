@@ -174,8 +174,9 @@ test("pre-Binding operator receipts use the approved pairing namespace, never ar
     id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
     sendMessage:async message=>handler?.(message,activeSender),
   };
-  installExtensionStateBroker(runtime,store,async()=>true,async()=>null,
-    async()=>approved?prefix:null);
+  installExtensionStateBroker(runtime,store,
+    async(current)=>current.documentId===sender.documentId,
+    async()=>null,async()=>approved?prefix:null);
   const client=new BackgroundStateClient(runtime);
   assert.deepEqual(await client.list(),[]);
   await client.set(key,{workspaceId:"w1",action:"assign",key:key.slice(prefix.length)});
@@ -190,7 +191,7 @@ test("pre-Binding operator receipts use the approved pairing namespace, never ar
   assert.equal(await store.get(foreign),undefined);
   activeSender={...sender,documentId:"different-document"};
   await assert.rejects(()=>client.get(key),
-    (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="SENDER_DENIED");
+    (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="SCOPE_DENIED");
   activeSender={...sender};approved=false;
   assert.ok(!(await client.list()).includes(key));
   await assert.rejects(()=>client.get(key),
