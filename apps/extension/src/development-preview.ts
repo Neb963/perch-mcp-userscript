@@ -55,6 +55,7 @@ export class DevelopmentPreview {
   private epoch = 0;
   private sequence = 0;
   private dropped = 0;
+  private collectorDropped = 0;
   private retainedBytes = 0;
   private readonly previousDiagnostics = new Map<string, string[]>();
   constructor(page: unknown, private readonly document: Document,
@@ -73,6 +74,7 @@ export class DevelopmentPreview {
       this.epoch = epoch;
       this.sequence = 0;
       this.dropped = 0;
+      this.collectorDropped = 0;
       this.retainedBytes = 0;
       this.diagnostics = [];
       this.previousDiagnostics.clear();
@@ -81,21 +83,29 @@ export class DevelopmentPreview {
   }
   private record(result: Record<string,unknown>) {
     this.observeEpoch();
+    if (Number.isSafeInteger(result.diagnosticsDropped) && Number(result.diagnosticsDropped)>=0)
+      this.collectorDropped=Math.max(this.collectorDropped,Number(result.diagnosticsDropped));
     for (const channel of ['consoleOutput','perchanceErrors','syntaxErrors','warnings']) {
       const input = result[channel];
       if (!Array.isArray(input)) continue;
       const rows = input.flatMap(entry => {
         const raw = typeof entry === 'string' ? entry : JSON.stringify(entry);
         return typeof raw === 'string' ? [raw.replace(/Bearer +[A-Za-z0-9._~+=/-]+/gi,'Bearer [redacted]')
-          .replace(/(https?:\/\/[^\s?]+)\?[^\s]+/g,'$1?[redacted]').slice(0,1024)] : [];
+          .replace(/(https?:\/\/[^\s?]+)\?[^\s]+/g,'$1?[redacted]')
+          .replace(/(https?:\/\/)[^/\s@]+@/gi,'$1[redacted]@')
+          .replace(/(["']?(?:access_token|refresh_token|client_secret|bootstrap_secret|authorization|password|api[_-]?key)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,'$1[redacted]')
+          .slice(0,1024)] : [];
       });
       const prior = this.previousDiagnostics.get(channel) ?? [];
       let overlap = Math.min(prior.length, rows.length);
       while (overlap && !rows.slice(0, overlap).every((row, i) => row === prior[prior.length-overlap+i])) overlap--;
       this.previousDiagnostics.set(channel, rows);
       for (const content of rows.slice(overlap)) {
-        const bytes = utf8.encode(content).length;
-        this.diagnostics.push({sequence:++this.sequence,channel,content,bytes});
+        // Account for entry metadata and JSON escaping, not just raw text.
+        const sequence=++this.sequence;
+        const bytes=utf8.encode(JSON.stringify({sequence,channel,content})).length+32;
+        if (bytes>4096) { this.dropped++; continue; }
+        this.diagnostics.push({sequence,channel,content,bytes});
         this.retainedBytes += bytes;
         while (this.diagnostics.length > 1000 || this.retainedBytes > 262_144) {
           this.retainedBytes -= this.diagnostics.shift()!.bytes;
@@ -214,15 +224,46 @@ export class DevelopmentPreview {
       if ((args.previewEpoch !== undefined && args.previewEpoch !== initialEpoch) ||
           (cursor && cursor.previewEpoch !== initialEpoch))
         throw new BrowserError('STALE_EPOCH','Preview document changed. Restart diagnostics with the current epoch.');
-      const receipt = await this.preview.call(name,{}) as Record<string,unknown>;
+
+      if (cursor && cursor.lastSequence>this.sequence)
+        throw new BrowserError('INVALID_INPUT','Diagnostics cursor is ahead of the current preview sequence.');
+      const remaining=Math.min(10_000,context.envelope.deadlineMs-Date.now());
+      if (remaining<1) throw new BrowserError('TIMEOUT','Diagnostics deadline expired.');
+      const signal=AbortSignal.any([context.signal,AbortSignal.timeout(remaining)]);
+      const assertCurrent=async()=>{
+        await context.assertCurrent();
+        if (signal.aborted) throw new BrowserError(signal.reason?.name==='TimeoutError'?'TIMEOUT':'CANCELLED','Diagnostics observation ended.');
+        if (this.observeEpoch()!==initialEpoch) throw new BrowserError('STALE_EPOCH','Preview document changed while collecting diagnostics.');
+      };
+      await assertCurrent();
+      let receipt:Record<string,unknown>;
+      try {
+        receipt=await this.preview.call(name,{timeoutMs:remaining},{
+          signal,assertCurrent,onDispatch:()=>undefined,
+        }) as Record<string,unknown>;
+      } catch (error) {
+        // This fixed native read is not an externally visible mutation.
+        if (error instanceof ExecutionError) throw new ExecutionError(error.code,error.message);
+        throw error;
+      }
+      await assertCurrent();
       this.record(receipt);
-      if (this.epoch !== initialEpoch)
-        throw new BrowserError('STALE_EPOCH','Preview document changed while collecting diagnostics.');
-      const entries = this.diagnostics.filter(entry=>entry.sequence>(cursor?.lastSequence??0)).slice(0,Number(args.limit??100));
-      return {previewEpoch:this.epoch,entries,dropped:this.dropped,capabilities:this.preview.availability(),
+      const entries:Diagnostic[]=[];
+      let bytes=0;
+      for (const entry of this.diagnostics) {
+        if (entry.sequence<=(cursor?.lastSequence??0)) continue;
+        if (entries.length>=Number(args.limit??100) || bytes+entry.bytes>192*1024) break;
+        entries.push(entry);bytes+=entry.bytes;
+      }
+      const expected=(cursor?.lastSequence??0)+1;
+      const gap=entries.some((entry,i)=>entry.sequence!==(i===0?expected:entries[i-1]!.sequence+1)) ||
+        (!entries.length && expected<=this.sequence);
+      return {previewEpoch:this.epoch,entries,dropped:this.dropped+this.collectorDropped,capabilities:this.preview.availability(),
         diagnosticsAvailability:receipt.diagnosticsAvailability,diagnosticScope:receipt.diagnosticScope,
-        gap:!!cursor && cursor.lastSequence+1 < (this.diagnostics[0]?.sequence??1),
-        nextCursor:{previewEpoch:this.epoch,lastSequence:entries.at(-1)?.sequence??cursor?.lastSequence??0}};
+        diagnosticChannels:receipt.diagnosticChannels,sourceRevision:receipt.sourceRevision,
+        previewRevision:receipt.previewRevision,pendingSrcChanges:receipt.pendingSrcChanges,
+        pageFreshnessUnknown:receipt.pageFreshnessUnknown,gap,
+        nextCursor:{previewEpoch:this.epoch,lastSequence:entries.at(-1)?.sequence??this.sequence}};
     }
     const expected = await context.vfs.adapter.snapshot();
     if (name==='page_refresh' && args.intendedSourceRevision!==undefined && args.intendedSourceRevision!==expected.revision)

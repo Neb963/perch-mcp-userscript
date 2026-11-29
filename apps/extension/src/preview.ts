@@ -1,7 +1,7 @@
 import { ExecutionError } from './compute.js';
 
 export interface PreviewDiagnostics { consoleOutput: string[]; perchanceErrors: unknown[]; syntaxErrors: unknown[] }
-export interface PreviewReceipt extends PreviewDiagnostics { appliedRevision?: string; previewGeneration?: string; result?: unknown; warnings?:unknown[]; diagnosticsAvailability?:Record<string,string>; diagnosticChannels?:Record<string,string> }
+export interface PreviewReceipt extends PreviewDiagnostics { appliedRevision?: string; previewGeneration?: string; result?: unknown; warnings?:unknown[]; diagnosticsAvailability?:Record<string,string>; diagnosticChannels?:Record<string,string>; diagnosticsDropped?:number }
 export interface PreviewEffectScope {
   signal: AbortSignal;
   assertCurrent(): Promise<void>;
@@ -14,7 +14,7 @@ export interface PreviewBridge {
   status?(): Record<string, boolean>;
   refresh(preambleJs?: string, effect?: PreviewEffectScope): Promise<PreviewReceipt>;
   evaluate(js: string, timeoutMs: number, effect?: PreviewEffectScope): Promise<PreviewReceipt>;
-  diagnostics?(): Promise<PreviewReceipt>;
+  diagnostics?(signal?:AbortSignal): Promise<PreviewReceipt>;
   measureViewport?(timeoutMs: number, signal?: AbortSignal): Promise<unknown>;
   capture?(): Promise<{ dataUrl: string; width: number; height: number }>;
 }
@@ -38,7 +38,7 @@ function checkedReceipt(value: unknown): PreviewReceipt {
   return { consoleOutput: (r.consoleOutput as string[]).slice(0, 500), perchanceErrors: r.perchanceErrors.slice(0, 500), syntaxErrors: r.syntaxErrors.slice(0, 500), ...(typeof r.appliedRevision === 'string' ? { appliedRevision: r.appliedRevision } : {}), ...(typeof r.previewGeneration === 'string' ? { previewGeneration: r.previewGeneration } : {}), ...(Array.isArray(r.warnings)?{warnings:r.warnings.slice(0,500)}:{}),...(r.diagnosticsAvailability&&typeof r.diagnosticsAvailability==='object'?{diagnosticsAvailability:r.diagnosticsAvailability as Record<string,string>}:{}),...(r.diagnosticChannels&&typeof r.diagnosticChannels==='object'&&
     !Array.isArray(r.diagnosticChannels)&&
     Object.values(r.diagnosticChannels).every(x=>typeof x==='string'&&x.length<256)
-    ?{diagnosticChannels:r.diagnosticChannels as Record<string,string>}:{}),...(Object.hasOwn(r, 'result') ? { result: JSON.parse(JSON.stringify(r.result ?? null)) as unknown } : {}) };
+    ?{diagnosticChannels:r.diagnosticChannels as Record<string,string>}:{}),...(Number.isSafeInteger(r.diagnosticsDropped)&&Number(r.diagnosticsDropped)>=0?{diagnosticsDropped:Number(r.diagnosticsDropped)}:{}),...(Object.hasOwn(r, 'result') ? { result: JSON.parse(JSON.stringify(r.result ?? null)) as unknown } : {}) };
 }
 function body(args: Record<string, unknown>, key: string): string | undefined { const v = args[key]; if (v === undefined) return undefined; if (typeof v !== 'string' || new TextEncoder().encode(v).byteLength > 262_144) throw new ExecutionError('INVALID_INPUT', `${key} must be text no larger than 256 KiB.`); return v; }
 async function deadline<T>(promise: Promise<T>, timeout: number, signal?: AbortSignal): Promise<T> {
@@ -200,7 +200,9 @@ export class PreviewAdapter {
         args.width as number, args.height as number, args.reset === true, effect, args.timeoutMs as number | undefined);
       case 'preview_diagnostics': {
         if (!this.options.bridge?.diagnostics) throw new ExecutionError('UNSUPPORTED_INTERFACE', 'Native diagnostics are not available.');
-        const receipt = checkedReceipt(await deadline(this.options.bridge.diagnostics(), 10_000));
+        await effect?.assertCurrent();
+        const receipt = checkedReceipt(await deadline(this.options.bridge.diagnostics(effect?.signal), Math.min(10_000,Number(args.timeoutMs??10_000)),effect?.signal));
+        await effect?.assertCurrent();
         return {
           ...receipt, ...await this.freshness(),
           capabilities: this.availability(),
@@ -476,11 +478,11 @@ export interface NativePreviewProtocolOptions {
 }
 interface NativeSourceStamp { revision: string; panelHash: string; srcHash: string; pending: boolean }
 interface NativeRenderReceipt { revision: string; srcRevision: string; epoch: number; srcHasPending: boolean; srcChangedDuringRender: boolean }
-interface NativeDiagnosticSnapshot { receipt: NativeRenderReceipt | null; generation: string | null; consoleOutput: string[]; errors: unknown[]; warnings: unknown[]; preambleRan: boolean; }
+interface NativeDiagnosticSnapshot { receipt: NativeRenderReceipt | null; generation: string | null; consoleOutput: string[]; errors: unknown[]; warnings: unknown[]; preambleRan: boolean; dropped:number; }
 const NATIVE_DIAGNOSTIC_KEY = '__perchMcpPreviewDiagnosticsV1';
-const nativeDiagnosticRead = `return (() => { const p=document.__perchanceInternal||{}, d=document.${NATIVE_DIAGNOSTIC_KEY}; return { receipt:p.renderReceipt||null,generation:d?.generation||null,consoleOutput:d?.logs||[],errors:[...(d?.errors||[]),...(p.perchanceErrorString?[{message:String(p.perchanceErrorString)}]:[])],warnings:Array.isArray(window.codeWarningsArray)?window.codeWarningsArray.slice(0,500):[],preambleRan:p.agentPreambleRan===true }; })();`;
+const nativeDiagnosticRead = `return (() => { const p=document.__perchanceInternal||{}, d=document.${NATIVE_DIAGNOSTIC_KEY}; return { receipt:p.renderReceipt||null,generation:d?.generation||null,consoleOutput:d?.logs||[],errors:[...(d?.errors||[]),...(p.perchanceErrorString?[{message:String(p.perchanceErrorString)}]:[])],warnings:Array.isArray(window.codeWarningsArray)?window.codeWarningsArray.slice(0,500):[],preambleRan:p.agentPreambleRan===true,dropped:d?.dropped||0 }; })();`;
 function diagnosticPreamble(generation: string): string {
-  return `(() => { const key=${JSON.stringify(NATIVE_DIAGNOSTIC_KEY)}; if(document[key])return; const d={generation:${JSON.stringify(generation)},logs:[],errors:[],bytes:0};Object.defineProperty(document,key,{value:d,configurable:false});const format=v=>{try{return typeof v==='string'?v:(JSON.stringify(v)??String(v))}catch{return '[unserializable]'}};for(const level of ['log','info','warn','error','debug']){const original=console[level].bind(console);console[level]=(...args)=>{const text=level+': '+args.map(format).join(' ');if(d.logs.length<500&&d.bytes+text.length<=65536){d.logs.push(text.slice(0,8192));d.bytes+=text.length}return original(...args)}};window.addEventListener('error',e=>{if(d.errors.length<500)d.errors.push({message:String(e.message||'Runtime error').slice(0,2000),file:String(e.filename||'').slice(0,1000),line:e.lineno||null,column:e.colno||null})});window.addEventListener('unhandledrejection',e=>{if(d.errors.length<500)d.errors.push({message:format(e.reason).slice(0,2000),kind:'unhandledrejection'})});})();`;
+  return `(() => { const key=${JSON.stringify(NATIVE_DIAGNOSTIC_KEY)}; if(document[key])return; const d={generation:${JSON.stringify(generation)},logs:[],errors:[],bytes:0,dropped:0};Object.defineProperty(document,key,{value:d,configurable:false});const format=v=>{try{return typeof v==='string'?v:(JSON.stringify(v)??String(v))}catch{return '[unserializable]'}};const push=(rows,v)=>{const n=new TextEncoder().encode(JSON.stringify(v)).length;if(rows.length>=500||n>4096||d.bytes+n>96*1024){d.dropped++;return}rows.push(v);d.bytes+=n};for(const level of ['log','info','warn','error','debug']){const original=console[level].bind(console);console[level]=(...args)=>{const text=level+': '+args.map(format).join(' ');push(d.logs,text.slice(0,1024));return original(...args)}};window.addEventListener('error',e=>push(d.errors,{message:String(e.message||'Runtime error').slice(0,512),file:String(e.filename||'').slice(0,512),line:e.lineno||null,column:e.colno||null}));window.addEventListener('unhandledrejection',e=>push(d.errors,{message:format(e.reason).slice(0,1024),kind:'unhandledrejection'}));})();`;
 }
 async function nativeHash(value: unknown): Promise<string> { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(value))))].map(x=>x.toString(16).padStart(2,'0')).join(''); }
 function nativeDiagnostics(value: unknown): NativeDiagnosticSnapshot {
@@ -489,7 +491,7 @@ function nativeDiagnostics(value: unknown): NativeDiagnosticSnapshot {
   if(!Array.isArray(v.consoleOutput)||!v.consoleOutput.every(x=>typeof x==='string')||!Array.isArray(v.errors)||!Array.isArray(v.warnings)) throw new ExecutionError('UNSUPPORTED_INTERFACE','Native preview diagnostics changed shape.');
   const receipt=v.receipt as NativeRenderReceipt|null;
   if(receipt!==null&&(!receipt||typeof receipt.revision!=='string'||!/^[a-f0-9]{64}$/.test(receipt.revision)||typeof receipt.srcRevision!=='string'||!/^[a-f0-9]{64}$/.test(receipt.srcRevision)||!Number.isSafeInteger(receipt.epoch)||receipt.epoch<1||typeof receipt.srcHasPending!=='boolean'||typeof receipt.srcChangedDuringRender!=='boolean')) throw new ExecutionError('UNSUPPORTED_INTERFACE','Native render receipt changed shape.');
-  return {receipt,generation:typeof v.generation==='string'?v.generation:null,consoleOutput:(v.consoleOutput as string[]).slice(0,500),errors:v.errors.slice(0,500),warnings:v.warnings.slice(0,500),preambleRan:v.preambleRan===true};
+  return {receipt,generation:typeof v.generation==='string'?v.generation:null,consoleOutput:(v.consoleOutput as string[]).slice(0,500),errors:v.errors.slice(0,500),warnings:v.warnings.slice(0,500),preambleRan:v.preambleRan===true,dropped:Number.isSafeInteger(v.dropped)&&Number(v.dropped)>=0?Number(v.dropped):0};
 }
 /**
  * Sends only native evaluateJs to the exact current output WindowProxy/origin.
@@ -689,7 +691,7 @@ export class NativeProtocolPreviewBridge implements PreviewBridge {
     const native=d.receipt,applied=this.knownSource&&native&&native.revision===this.knownSource.panelHash&&native.srcRevision===this.knownSource.srcHash&&!native.srcChangedDuringRender?this.knownSource.revision:undefined;
     const generation=d.generation&&native?`${d.generation}:${native.epoch}`:undefined;
     if(this.previousGeneration&&generation!==this.previousGeneration)throw new ExecutionError('STALE_EPOCH','Native preview generation changed; refresh explicitly.');
-    return {consoleOutput:d.consoleOutput,perchanceErrors:d.errors,syntaxErrors:[],...(applied?{appliedRevision:applied}:{}),...(generation?{previewGeneration:generation}:{}),...(arguments.length>1?{result}:{}),warnings:d.warnings,diagnosticsAvailability:{console:d.generation?'captured':'unavailable',runtimeErrors:d.generation?'captured':'partial',syntax:'unavailable',warnings:'native'}} as PreviewReceipt;
+    return {consoleOutput:d.consoleOutput,perchanceErrors:d.errors,syntaxErrors:[],...(applied?{appliedRevision:applied}:{}),...(generation?{previewGeneration:generation}:{}),...(arguments.length>1?{result}:{}),warnings:d.warnings,diagnosticsDropped:d.dropped,diagnosticsAvailability:{console:d.generation?'captured':'unavailable',runtimeErrors:d.generation?'captured':'partial',syntax:'unavailable',warnings:'native'}} as PreviewReceipt;
   }
   async refresh(preambleJs?:string,effect?:PreviewEffectScope):Promise<PreviewReceipt> {
     if(this.busy)throw new ExecutionError('TAB_BUSY','A native preview operation is already active.');
@@ -744,7 +746,7 @@ export class NativeProtocolPreviewBridge implements PreviewBridge {
       throw new ExecutionError('STALE_EPOCH', 'Native preview generation changed during geometry verification.', 'PARTIAL');
     return result;
   }
-  async diagnostics():Promise<PreviewReceipt>{return this.withEditorSyntax(this.receipt(nativeDiagnostics(await this.request(nativeDiagnosticRead,5000))))}
+  async diagnostics(signal?:AbortSignal):Promise<PreviewReceipt>{return this.withEditorSyntax(this.receipt(nativeDiagnostics(await this.request(nativeDiagnosticRead,5000,undefined,signal))))}
 }
 
 /** Returns an exact protocol candidate; options are required to validate the native frame boundary. */

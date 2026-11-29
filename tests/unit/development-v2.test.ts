@@ -829,3 +829,30 @@ test('COMPUTE-003 successful guest publishes exactly once after Worker result an
   assert.deepEqual(f.permits,['read-view','source-publication']);
   assert.equal(result.effects[0]?.revision,view.revision.value);
 });
+
+
+test('C20 diagnostics fence revocation and epoch, retain explicit collector loss and reject future cursor',async()=>{
+  const {JSDOM}=await import('jsdom');
+  const {DevelopmentPreview}=await import('../../apps/extension/src/development-preview.js');
+  const dom=new JSDOM('<iframe id="outputIframeEl"></iframe>');
+  const p=new DevelopmentPreview({},dom.window.document,async()=> 'a'.repeat(64));
+  try {
+    const f=await fixture('preview_diagnostics',{});
+    const scope={target:f.context.envelope.target,grantId:'grant',operationId:'operation',
+      assertCurrent:()=>undefined,authorizePublication:async()=>{throw Error('Unexpected publication');}};
+    let revoked=false;
+    f.context.assertCurrent=async()=>{if(revoked)throw new Error('revoked');};
+    p.preview.call=async()=>{revoked=true;return {consoleOutput:['must not persist']};};
+    await assert.rejects(p.run('preview_diagnostics',{},f.context,scope),/revoked/);
+    revoked=false;
+    p.preview.call=async()=>({consoleOutput:['Bearer secret','access_token=secret','https://example.org/?secret=1'],
+      diagnosticsDropped:7,diagnosticsAvailability:{syntax:'unavailable'},sourceRevision:'a'.repeat(64),pageFreshnessUnknown:true});
+    const result=await p.run('preview_diagnostics',{},f.context,scope) as {entries:{sequence:number;content:string}[];dropped:number;nextCursor:{previewEpoch:number;lastSequence:number}};
+    assert.equal(result.entries.length,3);
+    assert.equal(result.dropped,7);
+    assert.ok(result.entries.every(e=>!e.content.includes('secret')));
+    await assert.rejects(p.run('preview_diagnostics',{cursor:{...result.nextCursor,lastSequence:999}},f.context,scope),{code:'INVALID_INPUT'});
+    p.preview.call=async()=>{dom.window.document.querySelector('iframe')!.dispatchEvent(new dom.window.Event('load'));return {consoleOutput:['stale']};};
+    await assert.rejects(p.run('preview_diagnostics',{},f.context,scope),{code:'STALE_EPOCH'});
+  } finally {p.dispose();dom.window.close();}
+});

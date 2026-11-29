@@ -53,7 +53,17 @@ export class RuntimeTools implements AdditionalTools {
           this.capturePort);
         this.developmentPreviews.set(key,preview);
       }
-      return preview.run(name,args,context,scope);
+      const started=Date.now();
+      try {
+        const result=await preview.run(name,args,context,scope);
+        this.recordPreview({at:started,tool:name,durationMs:Date.now()-started,code:'OK',outcome:'ok'});
+        return result;
+      } catch(error) {
+        const code=error instanceof BrowserError||error instanceof ExecutionError
+          ? (/^[A-Z][A-Z0-9_]{0,47}$/.test(error.code)?error.code:'PREVIEW_FAILED'):'PREVIEW_FAILED';
+        this.recordPreview({at:started,tool:name,durationMs:Date.now()-started,code,outcome:'error'});
+        throw error;
+      }
     }},this.compute);
   }
   capabilityReport(context: RuntimeContext): Record<string, unknown> {

@@ -59,7 +59,8 @@ test('F09 exact scoped pinned module loads through immutable view without granti
       return {value:m.value,denied};`, access:{},modules:[module]});
   const response = await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
   assert.deepEqual(response.result,{value:42,denied:true});
-  assert.deepEqual(f.readAssets,['lib/module.js','lib/module.js']);
+  assert.deepEqual(f.readAssets,['lib/module.js','lib/module.js','lib/module.js','lib/module.js'],
+    'Only the selected module is read twice for the initial view and twice for final revision proof.');
   const {args, target, operationKey} = f.context.envelope;
   for (const invalid of [[{...module,specifier:'math@1'}],[{...module,specifier:'math@1.02.3'}],
     [module,{...module,specifier:'other@1.2.3'}],[module,{...module,path:'src/lib/second.js'}]]) {
@@ -123,4 +124,17 @@ test('F09 console and result share one serialized output budget before staged wr
     (e:unknown)=>e instanceof ExecutionError&&e.code==='LIMIT_EXCEEDED'&&e.effectState==='NONE');
   assert.deepEqual((await f.context.vfs.localView()).files,[]);
   assert.deepEqual(f.permits,['read-view']);
+});
+
+
+test('F09 selected module edit before read-only compute result rejects the stale receipt', async () => {
+  const module={specifier:'math@1.2.3',path:'src/lib/module.js',sha256:await digest('export const value=42')};
+  const f=await fixture({js:'return (await import("math@1.2.3")).value;',access:{},modules:[module]});
+  await assert.rejects(executeDevelopment(f.context,{execute:async opts=>{
+    const receipt=await executeCompute(opts);
+    f.native.set('lib/module.js',utf8.encode('export const value=43'));
+    return receipt;
+  }}),(error:unknown)=>error instanceof ExecutionError && error.code==='STALE_REVISION');
+  assert.deepEqual(f.permits,['read-view']);
+  assert.deepEqual(f.readAssets,['lib/module.js','lib/module.js','lib/module.js','lib/module.js']);
 });
