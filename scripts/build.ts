@@ -61,6 +61,7 @@ await build({
   entryPoints: ["apps/gateway/src/index.ts"],
   bundle: true,
   outfile: "dist/cloudflare/worker.mjs",
+  define: {__PERCH_GATEWAY_BUILD_COMMIT__:JSON.stringify(execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim())},
   format: "esm",
   platform: "neutral",
   target: "es2022",

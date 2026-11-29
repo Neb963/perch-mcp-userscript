@@ -102,3 +102,19 @@ test('preview diagnostics export exact failure codes and timing but never user J
  assert.equal(events[2]?.tool,'other');
  assert.equal(events[2]?.code,'UNKNOWN');
 });
+
+
+test("privileged storage diagnostics and Worker deployment evidence are bounded and secret-free",async()=>{
+  const client=fixture(async()=>({events:[]}));
+  const traceId="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  client.health=async()=>({version:"0.3.0",sourceCommit:"a".repeat(40),sourceCommitOrigin:"EMBEDDED",
+    deploymentVersionId:traceId,xpiStorageDiagnosticsVersion:2,secret:"PRIVATE_HEALTH"});
+  client.diagnostics=()=>({storage:{failures:[{at:1,operation:"bind",category:"LEASE_SCOPE",
+    code:"SCOPE_ORIGIN_DENIED",status:403,elapsedMs:60,traceId,body:"PRIVATE_BODY",credential:"PRIVATE_TOKEN"}]}});
+  const report=await buildDiagnosticReport(client,"0.3.0",{connection:"offline",reason:"Storage rejected (SCOPE_HTTP_403)"});
+  assert.equal((report.health as Record<string,unknown>).sourceCommit,"a".repeat(40));
+  assert.equal((report.manager as Record<string,unknown>).reasonCode,"SCOPE_HTTP_403");
+  const failures=(report.storage as {failures:Record<string,unknown>[]}).failures;
+  assert.deepEqual(failures,[{at:1,operation:"bind",category:"LEASE_SCOPE",code:"SCOPE_ORIGIN_DENIED",status:403,elapsedMs:60,traceId}]);
+  assert.doesNotMatch(JSON.stringify(report),/PRIVATE_/);
+});

@@ -386,7 +386,7 @@ export async function buildDiagnosticReport(
       workspaceSelected: !!current?.workspace,
       // Exact errors are projected to stable codes, not raw native/provider text.
       reasonCode: (()=>{
-        const match=/\(([A-Z_]{3,48})\)/.exec(current?.reason??'');
+        const match=/\(([A-Z][A-Z0-9_]{2,47})\)/.exec(current?.reason??'');
         return match?match[1]:null;
       })(),
     },
@@ -398,6 +398,10 @@ export async function buildDiagnosticReport(
         configured: safeHealth.configured === true,
         paired: safeHealth.paired === true,
         providerWritesEnabled: safeHealth.providerWritesEnabled === true,
+        sourceCommit:/^[a-f0-9]{40}$/.test(str(safeHealth.sourceCommit))?safeHealth.sourceCommit:null,
+        sourceCommitOrigin:["EMBEDDED","DEPLOYMENT_VARIABLE"].includes(str(safeHealth.sourceCommitOrigin))?safeHealth.sourceCommitOrigin:"UNKNOWN",
+        deploymentVersionId:/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(str(safeHealth.deploymentVersionId))?safeHealth.deploymentVersionId:null,
+        xpiStorageDiagnosticsVersion:Number.isSafeInteger(safeHealth.xpiStorageDiagnosticsVersion)?safeHealth.xpiStorageDiagnosticsVersion:null,
       }),
     },
     registry: {

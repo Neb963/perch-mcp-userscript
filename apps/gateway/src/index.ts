@@ -39,6 +39,7 @@ import {
   bearer,
   MAX_BODY,
   VERSION,
+  gatewayBuildIdentity,
   errorResponse,
   json,
   omitDevelopmentResult,
@@ -516,7 +517,11 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
     });
     server.setRequestHandler('tools/list',()=>({tools:selectDiscoveryTools(developmentToolDefinitions,catalogProfile).map(tool=>({
       ...tool,inputSchema:discoveryInputSchema(tool.inputSchema),
+      title:tool.name.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase()),
       description:tool.description+(branchGuidance[tool.name]??''),
+      // Current OpenAI tool descriptor convention plus the legacy mirror.
+      // Neither is authorization; the resource server verifies every call.
+      securitySchemes:[{type:"oauth2",scopes:["mcp"]}],
       _meta:{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]},
     })) as unknown as Tool[]}));
     server.setRequestHandler('tools/call',async (incoming)=>{
@@ -622,7 +627,8 @@ async function route(
   if (path === "/live")
     return json({ ok: true, version: VERSION, role: "worker-liveness",
       automaticRetirementSupported:true,
-      xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1 });
+      xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1,
+      xpiStorageDiagnosticsVersion:2,...gatewayBuildIdentity(env) });
   if (path === "/health") {
     const probe = await probeRegistryHealth(() => registry(env).fetch(
       new Request("https://internal/internal/health") as never,
@@ -630,7 +636,12 @@ async function route(
     if (probe.failure?.error)
       reportIncident(env, ctx, incident("worker", "/health", 503,
         probe.failure.error, probe.failure.traceId));
-    return probe.response;
+    // Provenance is attached at the Worker boundary, not inferred from DO
+    // state, and remains available even when Registry health is degraded.
+    const health=await probe.response.json() as Record<string,unknown>;
+    return json({...health,...gatewayBuildIdentity(env),
+      xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1,
+      xpiStorageDiagnosticsVersion:2},probe.response.status);
   }
   if (path === "/setup")
     return html(
