@@ -988,7 +988,7 @@ async function route(
     if (!config.resources.includes(resource))
       throw new ApiError("NOT_FOUND", "Agent endpoint is unavailable.", 404);
     const host = new OAuthResourceServer<Env, AuthProps>({
-      resourceMetadata: { resource, authorization_servers: [config.issuer], scopes_supported:["mcp"] },
+      resourceMetadata: { resource, authorization_servers: [config.issuer] },
       requiredScopes: ["mcp"],
       validateToken: () => async (resource, token) => {
         const result = await authorizationServer.validateToken<AuthProps>(
@@ -1012,41 +1012,20 @@ async function route(
 type AuditRoute = "authorize" | "authorize_complete" | "token" | "register" | "mcp_initialize" | "mcp_initialized" | "mcp_discover" | "mcp_tools_list" | "mcp_get" | "mcp_unknown";
 const ingressAdmission=new IngressAdmission();
 const oauthAuditAdmission=new OAuthAuditAdmission();
-// Diagnose only MCP lifecycle traffic, not tool payloads/results. For
-// classic clients without Mcp-Method, read a bounded request prefix from a
-// clone. Never await cancellation of the tee; the main request must proceed.
-async function auditMcpRoute(request:Request):Promise<AuditRoute|null>{
+// Never consume or clone an MCP request for observability. Modern clients
+// identify the method in the header; legacy POST is deliberately coarse.
+function auditMcpRoute(request:Request):AuditRoute|null {
   if(!/^\/mcp\/[A-Za-z0-9_-]{1,128}$/.test(new URL(request.url).pathname))return null;
   if(request.method==="GET")return "mcp_get";
   if(request.method!=="POST")return null;
-  const classify=(method:unknown):AuditRoute|null=>{
-    switch(method){
-      case "initialize":return "mcp_initialize";
-      case "notifications/initialized":return "mcp_initialized";
-      case "server/discover":return "mcp_discover";
-      case "tools/list":return "mcp_tools_list";
-      case "tools/call":return null;
-      default:return "mcp_unknown";
-    }
-  };
-  const header=request.headers.get("Mcp-Method");
-  if(header)return classify(header);
-  if(!request.body)return "mcp_unknown";
-  const reader=request.clone().body!.getReader();
-  let total=0;const chunks:Uint8Array[]=[];
-  try{
-    while(true){
-      const next=await reader.read();if(next.done)break;
-      total+=next.value.byteLength;
-      if(total>16384){void reader.cancel().catch(()=>{});return null;}
-      chunks.push(next.value);
-    }
-    const bytes=new Uint8Array(total);let offset=0;
-    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
-    const body=JSON.parse(new TextDecoder().decode(bytes)) as {method?:unknown};
-    return classify(body?.method);
-  }catch{return "mcp_unknown";}
-  finally{reader.releaseLock();}
+  switch(request.headers.get("Mcp-Method")){
+    case "initialize":return "mcp_initialize";
+    case "notifications/initialized":return "mcp_initialized";
+    case "server/discover":return "mcp_discover";
+    case "tools/list":return "mcp_tools_list";
+    case "tools/call":return null;
+    default:return "mcp_unknown";
+  }
 }
 function auditRoute(path: string): AuditRoute | null {
   if (path === "/authorize") return "authorize";
@@ -1073,6 +1052,7 @@ function auditOAuth(
   traceId: string,
   mcpRoute?:AuditRoute|null,
 ): void {
+  try {
   const routeName = mcpRoute??auditRoute(new URL(request.url).pathname);
   if (!routeName || !["GET", "POST"].includes(request.method)) return;
   if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,code))return;
@@ -1088,6 +1068,7 @@ function auditOAuth(
       traceId,
     }).then(() => undefined).catch(() => undefined),
   );
+  } catch { /* Observability must not alter request delivery. */ }
 }
 export default {
   async fetch(
@@ -1100,7 +1081,7 @@ export default {
     let mcpAudit:AuditRoute|null=null;
     try {
       if(request.method!=='OPTIONS') {validateIngress(request,env);auditEligible=true;}
-      mcpAudit=await auditMcpRoute(request);
+      mcpAudit=auditMcpRoute(request);
       if (!allowedOrigin(request, env, issuer))
         throw new ApiError("SCOPE_DENIED", "Origin is not allowed.", 403);
       if (request.method === "OPTIONS")

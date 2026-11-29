@@ -331,7 +331,7 @@ export class BackgroundStateClient implements KeyValueStore {
       this.failures.push({at:Date.now(),operation:op,category,code});
       if(this.failures.length>32)this.failures.shift();
       throw new BrowserError(code,"Firefox storage "+op+" failed ("+category+"): "+
-        (code==="PAIRING_APPROVAL_REQUIRED"?"Approve the current gateway in Firefox Setup.":"Operation denied or unconfirmed; inspect the diagnostic report."));
+        (code==="PAIRING_APPROVAL_REQUIRED"?"Approve the current gateway in Firefox Setup.":code==="SCOPE_UNBOUND"?"Bind the exact current Workspace before accessing local browser state.":"Operation denied or unconfirmed; inspect the diagnostic report."));
     }
   }
   private async askRaw(op: StorageOperation,key?:string,value?:unknown): Promise<StateResponse> {

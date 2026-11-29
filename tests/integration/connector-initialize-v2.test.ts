@@ -21,7 +21,7 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
       const response=await h.mf.dispatchFetch("https://capacity.test/mcp/"+agentId,{
         method:"POST",
         headers:{
-          Authorization:"Bearer "+accessToken,
+          ...(accessToken?{Authorization:"Bearer "+accessToken}:{}),
           "Content-Type":"application/json",
           Accept:"application/json, text/event-stream",
           ...(protocolVersion?{"MCP-Protocol-Version":protocolVersion}:{}),
