@@ -1,5 +1,7 @@
 import { persistentAccessTokenTTL } from './oauth-lifetime.js';
-import { isScopedDevelopmentCall } from './mcp-scope.js';
+import { inspectDevelopmentCall } from './mcp-scope.js';
+import { discoveryInputSchema,branchGuidance } from './tool-catalog-compat.js';
+import { inspectWireBody,wireNeedsBody } from './wire-diagnostics.js';
 import { developmentToolDefinitions, hasEffectV2, parseDevelopmentCall, requiredPermissionsV2,
   type developmentToolArgs } from '../../../packages/contracts/src/development-v2.js';
 import { parseTarget } from '../../../packages/contracts/src/target.js';
@@ -189,10 +191,10 @@ function manualCallback(url: string): Response {
   // User-initiated navigation is a fallback when an extension suppresses an
   // HTTP 302; no script, open redirect, cross-origin fetch or token in logs.
   const result = html(
-    '<h1>Authorization ready</h1><p>The gateway issued the ChatGPT callback, but the browser did not finish navigating. ' +
-      'Use the link below to finish the same authorization. Do not create another approval.</p>' +
+    '<h1>Authorization ready</h1><p>The gateway already issued the client callback. It cannot verify whether the client consumed the one-time code. ' +
+      'Use the link below only if the client never opened. If the client opened or reported a connection error, do not reuse this callback: start a fresh authorization from that client.</p>' +
       '<p><a rel="noreferrer" referrerpolicy="no-referrer" href="' +
-      escape(url) + '">Continue to ChatGPT</a></p>' +
+      escape(url) + '">Continue to the OAuth client</a></p>' +
       '<p>If this link is blocked, inspect the browser extension or persona routing policy for ChatGPT. ' +
       'Allow only the intended route; do not turn off privacy enforcement globally. ' +
       'If the code has expired, restart the ChatGPT connector authorization.</p>',
@@ -275,6 +277,7 @@ async function mcp(
   env: Env,
   props: AuthProps,
   agentId: string,
+  audit:{route:AuditRoute|null},
 ): Promise<Response> {
   if (props.contractVersion === 2) {
     // A well-formed, validated tools/call will perform the fresh authoritative
@@ -282,8 +285,9 @@ async function mcp(
     // permissions. Do not issue a redundant generic check on the same request.
     // Unknown protocol messages, invalid calls and tools/list still fail closed
     // under the original generic Grant check before reaching the MCP handler.
-    if (env.DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED !== 'true' ||
-        !(await isScopedDevelopmentCall(request))) {
+    const inspection=await inspectDevelopmentCall(request);
+    if(inspection.method!==null)audit.route=classifyMcpMethod(inspection.method);
+    if (env.DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED !== 'true' || !inspection.scoped) {
       await rpc(registry(env), '/internal/authorize', {
         props, agentId, resource: new URL('/mcp/' + agentId, request.url).href,
       });
@@ -464,6 +468,10 @@ async function mcp(
   return transportMcp(request,factory);
 }
 async function transportMcp(request: Request, factory: () => Server): Promise<Response> {
+  // A fresh Server per request is stateless. No standalone stream can
+  // receive events from another request, and there is no session to delete.
+  if(request.method==='GET'||request.method==='DELETE')
+    return new Response(null,{status:405,headers:{Allow:'POST'}});
   // The SDK's classifier owns malformed-modern behavior; never guess from one header.
   if (
     await isLegacyRequest(request, undefined, { maxRequestBodySize: MAX_BODY })
@@ -492,7 +500,9 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
       jsonSchemaValidator:new CfWorkerJsonSchemaValidator(),
     });
     server.setRequestHandler('tools/list',()=>({tools:developmentToolDefinitions.map(tool=>({
-      ...tool,_meta:{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]},
+      ...tool,inputSchema:discoveryInputSchema(tool.inputSchema),
+      description:tool.description+(branchGuidance[tool.name]??''),
+      _meta:{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]},
     })) as unknown as Tool[]}));
     server.setRequestHandler('tools/call',async (incoming)=>{
       let data: Record<string,unknown>, images: McpImageBlock[] = [], isError = false;
@@ -589,6 +599,7 @@ async function route(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
+  audit:{route:AuditRoute|null},
 ): Promise<Response> {
   const u = new URL(request.url),
     path = u.pathname;
@@ -1000,7 +1011,7 @@ async function route(
         return result;
       },
       handler: {
-        fetch: (req, _env, context) => mcp(req, env, context.props, agentId),
+        fetch: (req, _env, context) => mcp(req, env, context.props, agentId,audit),
       },
     });
     return host.fetch(request, env, ctx as never);
@@ -1018,7 +1029,10 @@ function auditMcpRoute(request:Request):AuditRoute|null {
   if(!/^\/mcp\/[A-Za-z0-9_-]{1,128}$/.test(new URL(request.url).pathname))return null;
   if(request.method==="GET")return "mcp_get";
   if(request.method!=="POST")return null;
-  switch(request.headers.get("Mcp-Method")){
+  return classifyMcpMethod(request.headers.get("Mcp-Method"));
+}
+function classifyMcpMethod(method:string|null):AuditRoute|null{
+  switch(method){
     case "initialize":return "mcp_initialize";
     case "notifications/initialized":return "mcp_initialized";
     case "server/discover":return "mcp_discover";
@@ -1027,6 +1041,7 @@ function auditMcpRoute(request:Request):AuditRoute|null {
     default:return "mcp_unknown";
   }
 }
+
 function auditRoute(path: string): AuditRoute | null {
   if (path === "/authorize") return "authorize";
   if (path === "/authorize/complete") return "authorize_complete";
@@ -1051,23 +1066,26 @@ function auditOAuth(
   code: string,
   traceId: string,
   mcpRoute?:AuditRoute|null,
+  response?:Response,
 ): void {
   try {
   const routeName = mcpRoute??auditRoute(new URL(request.url).pathname);
   if (!routeName || !["GET", "POST"].includes(request.method)) return;
+  // Admission runs before clone/parse, preserving the existing cost ceiling.
   if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,code))return;
-  // Audit is best effort; a logging outage must never prevent authorization.
-  // Do not persist raw URL, Origin, query, OAuth credentials, handles or bodies.
-  ctx.waitUntil(
-    rpc(registry(env), "/internal/diagnostic-event", {
-      route: routeName,
-      method: request.method,
-      originClass: originClass(request),
-      status,
-      code,
-      traceId,
-    }).then(() => undefined).catch(() => undefined),
-  );
+  const origin=originClass(request);
+  let copy:Response|undefined;
+  if(response&&wireNeedsBody(routeName,status)){
+    try{copy=response.clone();}catch{/* No observation may affect delivery. */}
+  }
+  const fallback=routeName.startsWith("mcp_")&&status===401
+    ?request.headers.has("Authorization")?"MCP_AUTH_REJECTED":"MCP_AUTH_MISSING":
+    routeName==="mcp_get"&&status===405?"MCP_STATELESS_GET_UNSUPPORTED":code;
+  ctx.waitUntil((async()=>{
+    const outcome=copy?await inspectWireBody(routeName,copy):fallback;
+    await rpc(registry(env),"/internal/diagnostic-event",{route:routeName,
+      method:request.method,originClass:origin,status,code:outcome,traceId});
+  })().catch(()=>undefined));
   } catch { /* Observability must not alter request delivery. */ }
 }
 export default {
@@ -1078,10 +1096,10 @@ export default {
   ): Promise<Response> {
     const issuer: string | null = env.ISSUER_URL ?? null;
     let auditEligible=false;
-    let mcpAudit:AuditRoute|null=null;
+    const mcpAudit:{route:AuditRoute|null}={route:null};
     try {
       if(request.method!=='OPTIONS') {validateIngress(request,env);auditEligible=true;}
-      mcpAudit=auditMcpRoute(request);
+      mcpAudit.route=auditMcpRoute(request);
       if (!allowedOrigin(request, env, issuer))
         throw new ApiError("SCOPE_DENIED", "Origin is not allowed.", 403);
       if (request.method === "OPTIONS")
@@ -1089,7 +1107,7 @@ export default {
       auditEligible=false;
       ingressAdmission.check(request);
       auditEligible=true;
-      const response = await route(request, env, ctx);
+      const response = await route(request, env, ctx,mcpAudit);
       if (response.status >= 500) {
         const body = await response.clone().json().catch(() => null) as
           { traceId?: unknown } | null;
@@ -1099,13 +1117,13 @@ export default {
       }
       if(auditEligible)auditOAuth(
         request, env, ctx, response.status,
-        (mcpAudit?(response.status===401?"MCP_AUTH_CHALLENGE":response.status>=400?"MCP_HTTP_REJECTED":response.status===202?"MCP_NOTIFICATION_ACCEPTED":"MCP_HTTP_ACCEPTED"):undefined) ??
+        (mcpAudit.route?(response.status===401?"MCP_AUTH_CHALLENGE":response.status>=400?"MCP_HTTP_REJECTED":response.status===202?"MCP_NOTIFICATION_ACCEPTED":"MCP_HTTP_ACCEPTED"):undefined) ??
         response.headers.get("X-Perch-OAuth-Outcome") ??
           (new URL(request.url).pathname === "/token" && response.ok
             ? "TOKEN_EXCHANGE_SUCCEEDED"
             : response.status === 302 ? "REDIRECT_ISSUED" :
               response.status >= 400 ? "HTTP_ERROR" : "PENDING_OR_INFO"),
-        crypto.randomUUID(),mcpAudit,
+        crypto.randomUUID(),mcpAudit.route,response,
       );
       return cors(response, request, env, issuer);
     } catch (error) {
@@ -1117,7 +1135,7 @@ export default {
       if(auditEligible)auditOAuth(
         request, env, ctx, response.status,
         error instanceof ApiError ? error.code : "INTERNAL_ERROR",
-        traceId,mcpAudit,
+        traceId,mcpAudit.route,response,
       );
       return cors(response, request, env, issuer);
     }

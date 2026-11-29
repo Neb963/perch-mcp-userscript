@@ -1,5 +1,6 @@
 import { errorCodes } from "../../../packages/contracts/src/errors.js";
 import { SqlRecords } from "./sql.js";
+import { WIRE_CODES } from "./wire-diagnostics.js";
 
 const DAY = 86400000;
 const RETENTION = 7 * DAY;
@@ -7,7 +8,7 @@ export const OAUTH_DIAGNOSTIC_DAILY_CAP = 256;
 export const OAUTH_DIAGNOSTIC_VISIBLE_CAP = 100;
 const ROUTES = ["authorize", "authorize_complete", "token", "register","mcp_initialize","mcp_initialized","mcp_discover","mcp_tools_list","mcp_get","mcp_unknown"] as const;
 const ORIGINS = ["missing", "null", "same", "perchance", "chatgpt", "other"] as const;
-const CODES = new Set<string>([...errorCodes,
+const CODES = new Set<string>([...errorCodes,...WIRE_CODES,
   "CALLBACK_REDIRECT_ISSUED", "CALLBACK_RECOVERY_AVAILABLE", "TOKEN_EXCHANGE_SUCCEEDED",
   "REDIRECT_ISSUED", "HTTP_ERROR", "PENDING_OR_INFO", "INTERNAL_ERROR", "SETUP_REQUIRED",
   "CONFLICT", "EXPIRED", "INVALID_TARGET", "PAUSED", "GATEWAY_DEGRADED",

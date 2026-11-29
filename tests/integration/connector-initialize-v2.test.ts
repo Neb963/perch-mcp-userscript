@@ -42,6 +42,8 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
     assert.equal(tools.result?.tools?.length,19);
     assert.ok(tools.result?.tools?.some(tool=>tool.name==="workspace_status"));
     for(const tool of tools.result!.tools!){
+      const schema=(tool as unknown as {inputSchema:Record<string,unknown>}).inputSchema;
+      assert.equal(schema.type,'object');assert.ok(schema.properties);assert.equal(schema.anyOf,undefined);
       assert.deepEqual((tool as unknown as {_meta:unknown})._meta,{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]});
     }
     const older=await send({jsonrpc:"2.0",id:4,method:"initialize",
@@ -53,6 +55,12 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
     const olderList=await send({jsonrpc:"2.0",id:5,method:"tools/list"},oauth.accessToken,null);
     assert.equal(olderList.status,200,olderList.raw);
     assert.equal(JSON.parse(olderList.raw).result?.tools?.length,19,olderList.raw);
+    const standalone=await h.mf.dispatchFetch("https://capacity.test/mcp/"+agentId,{method:"GET",headers:{
+      Authorization:"Bearer "+oauth.accessToken,Accept:"text/event-stream","MCP-Protocol-Version":"2025-11-25"}});
+    assert.equal(standalone.status,405);assert.equal(standalone.headers.get("Allow"),"POST");
+    assert.equal(await standalone.text(),"");
+    const unauthGet=await h.mf.dispatchFetch("https://capacity.test/mcp/"+agentId,{method:"GET",headers:{Accept:"text/event-stream"}});
+    assert.equal(unauthGet.status,401);
     const challenge=await send({jsonrpc:"2.0",id:6,method:"tools/list"},"",null);
     assert.equal(challenge.status,401,challenge.raw);
     // No matching editor Binding is a separate operational state; it must
