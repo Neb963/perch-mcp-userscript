@@ -478,3 +478,272 @@ docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#UI-OFFLINE-01.16	Audit 
 docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A30-socket-ticket-replay	§12 A30	MERGE	SCOPE-006	Reject consumed or stale notification ticket
 docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A30-missed-wake	§12 A30	MERGE	SCOPE-006	Bounded authoritative HTTP fallback discovers same operation
 docs/verification/v0.3-remediation/ACCEPTANCE-TRACEABILITY.md#A30-simulated-hibernation	§12 A30	MERGE	SCOPE-006	Durable authority after in-memory signal loss; deny stale Epoch
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-001	Unified §3, l. 118	MERGE	MCP-001	Strict shared schema.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-002	Unified §3, l. 118	MERGE	MCP-001	Unknown fields rejected.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-003	Unified §3, l. 118	MERGE	MCP-001	Ambiguous unions rejected.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-004	Unified §3, l. 118	MERGE	MCP-001	Unknown enums rejected.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-005	Unified §3, l. 118	MERGE	MCP-001	Invalid Unicode rejected.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-006	Unified §3, l. 118	MERGE	MCP-001	Invalid encodings rejected.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-007	Unified §3, l. 118	MERGE	MCP-001	Input depth limits.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-008	Unified §3, l. 118	MERGE	MCP-001	Input byte limits.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-009	Unified §3, l. 118	MERGE	MCP-001	Browser revalidation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-010	Unified §3, l. 118	MERGE	MCP-001	Result validation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-011	Unified §3, l. 118	MERGE	MCP-001	Stable public catalog.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-012	Unified §3, l. 118	MERGE	MCP-001	Honest capture metadata.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-013	Unified §3, l. 118	MERGE	MCP-001	Capability discovery.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-014	Unified §3, l. 118	MERGE	MCP-001	Conservative annotations.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-015	Unified §3, l. 118	MERGE	MCP-001	Closed batch schema.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-016	Unified §3, l. 118	MERGE	MCP-003	Standard image projection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-017	Unified §3, l. 118	MERGE	MCP-003	Structured client output.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-018	Unified §3, l. 118	MERGE	MCP-003	Bounded text fallback.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-019	Unified §3, l. 118	MERGE	MCP-003	Redacted tool errors.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-020	Unified §3, l. 118	MERGE	OP-004	Delivery wait input.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-021	Unified §3, l. 118	MERGE	OP-001	Operation key for effects.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-022	Unified §3, l. 118	MERGE	OP-001	Optional pure read key.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-023	Unified §3, l. 118	MERGE	OP-005	Nested delivery fields rejected.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-024	Unified §3, l. 122	MERGE	MCP-002	Workspace_status schema.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-025	Unified §3, l. 122	MERGE	MCP-002	Workspace_status permissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-026	Unified §3, l. 123	MERGE	MCP-002	Generator_info projection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-027	Unified §3, l. 123	MERGE	MCP-002	Generator_info permission and default read.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-028	Unified §3, l. 124	MERGE	MCP-002	Read shape and selected response.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-029	Unified §3, l. 124	MERGE	MCP-002	Read permission.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-030	Unified §3, l. 125	MERGE	MCP-002	Write modes.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-031	Unified §3, l. 125	MERGE	MCP-002	Write permissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-032	Unified §3, l. 126	MERGE	MCP-002	Delete paths.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-033	Unified §3, l. 126	MERGE	MCP-002	Delete permissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-034	Unified §3, l. 127	MERGE	MCP-002	Rename paths.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-035	Unified §3, l. 127	MERGE	MCP-002	Rename permissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-036	Unified §3, l. 128	MERGE	MCP-002	List_files metadata limits.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-037	Unified §3, l. 128	MERGE	MCP-002	List_files permission.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-038	Unified §3, l. 129	MERGE	MCP-002	Page_refresh schema.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-039	Unified §3, l. 129	MERGE	MCP-002	Page_refresh permissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-040	Unified §3, l. 130	MERGE	MCP-002	Page_eval argument exclusivity.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-041	Unified §3, l. 130	MERGE	MCP-002	Page_eval permissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-042	Unified §3, l. 131	MERGE	MCP-002	Preview_diagnostics scope.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-043	Unified §3, l. 131	MERGE	MCP-002	Preview_diagnostics permission.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-044	Unified §3, l. 132	MERGE	MCP-002	Set_viewport_size shape.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-045	Unified §3, l. 132	MERGE	MCP-002	Set_viewport_size permission.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-046	Unified §3, l. 133	MERGE	MCP-002	Capture_page_image input.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-047	Unified §3, l. 133	MERGE	MCP-002	Capture_page_image permission.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-048	Unified §3, l. 134	MERGE	MCP-002	Execute_js input.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-049	Unified §3, l. 134	MERGE	MCP-002	Execute_js permissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-050	Unified §3, l. 135	MERGE	MCP-002	Fetch_url request composition.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-051	Unified §3, l. 135	MERGE	MCP-002	Fetch_url permissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-052	Unified §3, l. 136	MERGE	MCP-002	Fetch_generator selectors.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-053	Unified §3, l. 136	MERGE	MCP-002	Fetch_generator permissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-054	Unified §3, l. 137	MERGE	MCP-002	Save_generator intent.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-055	Unified §3, l. 137	MERGE	MCP-002	Save_generator permissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-056	Unified §3, l. 138	MERGE	MCP-002	Operation_status selector.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-057	Unified §3, l. 139	MERGE	MCP-002	Cancel_operation selector.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-058	Unified §3, l. 140	MERGE	MCP-002	Batch composition and permission union.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-059	Unified §3, l. 142	MERGE	MCP-001	Legacy catalog removal manifest.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-060	Unified §3, l. 142	MERGE	MCP-001	Operator checkpoint controls.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-061	Unified §3, l. 142	MERGE	MCP-001	Native undo redo.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-062	Unified §3, l. 142	MERGE	MCP-001	Delete permissions not inherited.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-063	Unified §3, l. 142	MERGE	MCP-001	Retired capability classes.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-064	Unified §3, l. 142	MERGE	MCP-002	Default permissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-065	Unified §3, l. 142	MERGE	MCP-002	Permission opt-ins.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-066	Unified §3, l. 142	MERGE	MCP-002	Permission narrowing preserves evidence.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S03-067	Unified §3, l. 142	MERGE	MCP-002	Retired permissions cannot elevate.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-001	Unified §4.1, l. 148	MERGE	OP-001	Canonical operationKey.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-002	Unified §4.1, l. 148	MERGE	OP-001	Transport ID isolation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-003	Unified §4.1, l. 148	MERGE	OP-001	Read keys optional.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-004	Unified §4.1, l. 148	MERGE	OP-001	Clock correction field.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-005	Unified §4.1, l. 148	MERGE	OP-001	Unseen key age bounds.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-006	Unified §4.1, l. 148	MERGE	OP-001	Retained lookup precedes age check.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-007	Unified §4.1, l. 148	MERGE	OP-001	Expired unseen key after cleanup.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-008	Unified §4.1, l. 148	MERGE	OP-001	Retention minimums.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-009	Unified §4.1, l. 148	MERGE	OP-001	Clock does not authorize.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-010	Unified §4.1, l. 148	MERGE	OP-001	Key scope and canonical digest.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-011	Unified §4.1, l. 148	MERGE	OP-001	Exact duplicate no replay.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-012	Unified §4.1, l. 148	MERGE	OP-001	Conflicting duplicate.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-013	Unified §4.1, l. 148	MERGE	OP-001	Foreign duplicate.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-014	Unified §4.1, l. 148	MERGE	OP-001	Lost initial receipt recovery.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-015	Unified §4.1, l. 148	MERGE	OP-001	Pruned outcome nonretryable.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-016	Unified §4.1, l. 148	MERGE	OP-001	New key is new intent.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-017	Unified §4.1, l. 148	MERGE	OP-001	Secret-free key telemetry.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-018	Unified §4.1, l. 151–165	MERGE	OP-002	Response shape.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-019	Unified §4.1, l. 168	MERGE	OP-002	Canonical lifecycle enums.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-020	Unified §4.1, l. 168	MERGE	OP-002	Terminal effect stable.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-021	Unified §4.1, l. 168	MERGE	OP-002	Step ledger shape.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-022	Unified §4.1, l. 168	MERGE	OP-002	Activity summary privacy.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-023	Unified §4.1, l. 168	MERGE	OP-002	Oversize/expired projection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-024	Unified §4.1, l. 168	MERGE	OP-002	Operation ID projection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-025	Unified §4.1, l. 168	MERGE	OP-002	Typed redacted errors.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-026	Unified §4.1, l. 168	MERGE	OP-002	Size accounting.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-027	Unified §4.2, l. 174	MERGE	OP-003	Pre-admission checks.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-028	Unified §4.2, l. 175	MERGE	OP-003	Durable admission.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-029	Unified §4.2, l. 175	MERGE	OP-003	Undispatched cancellation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-030	Unified §4.2, l. 176	MERGE	OP-003	Permit consumed before dispatch.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-031	Unified §4.2, l. 176	MERGE	OP-003	Dispatch acknowledgement loss.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-032	Unified §4.2, l. 177	MERGE	OP-003	Browser local intent.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-033	Unified §4.2, l. 177	MERGE	OP-003	Pre-effect classification.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-034	Unified §4.2, l. 178	MERGE	OP-003	Per-effect mutation checks.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-035	Unified §4.2, l. 178	MERGE	OP-003	Dispatch fence precedes native call.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-036	Unified §4.2, l. 178	MERGE	OP-003	Native call unknown or partial.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-037	Unified §4.2, l. 179	MERGE	OP-003	Verification before terminal.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-038	Unified §4.2, l. 179	MERGE	OP-003	Restart at verification.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-039	Unified §4.2, l. 180	MERGE	OP-003	Durable success before delivery.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-040	Unified §4.2, l. 181	MERGE	OP-003	Cooperative cancel delivery.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-041	Unified §4.2, l. 181	MERGE	OP-003	Cancel before all effects.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-042	Unified §4.2, l. 181	MERGE	OP-003	Cancel after earlier effects.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-043	Unified §4.2, l. 182	MERGE	OP-003	Expired result preserves outcome.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-044	Unified §4.2, l. 184	MERGE	OP-003	Bounded Workspace queue.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-045	Unified §4.2, l. 184	MERGE	OP-003	Admission establishes deadline.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-046	Unified §4.2, l. 184	MERGE	OP-003	Independent Workspace queues.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-047	Unified §4.2, l. 184	MERGE	OP-003	Unknown external effect retains writer.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-048	Unified §4.2, l. 184	MERGE	OP-003	Nonconflicting work policy.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-049	Unified §4.2, l. 184	MERGE	OP-003	Transition waits on unresolved work.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-050	Unified §4.2, l. 184	MERGE	OP-003	Manual edits never blindly rolled back.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-051	Unified §4.2, l. 184	MERGE	OP-003	No Registry lock over remote await.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-052	Unified §4.2, l. 184	MERGE	OP-003	Outbox safety retained.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-053	Unified §4.3, l. 188	MERGE	OP-004	Delivery wait bounds.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-054	Unified §4.3, l. 188	MERGE	OP-004	Wait overhead bounds.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-055	Unified §4.3, l. 188	MERGE	OP-004	Direct terminal result.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-056	Unified §4.3, l. 188	MERGE	OP-004	Slow result returns handle.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-057	Unified §4.3, l. 188	MERGE	OP-004	Status wait and lost wake.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-058	Unified §4.3, l. 188	MERGE	OP-004	Restart loses only waiter.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-059	Unified §4.3, l. 188	MERGE	OP-004	Duration and handle fallback.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-060	Unified §4.3, l. 188	MERGE	OP-004	Client disconnect is not effect cancellation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-061	Unified §4.3, l. 188	MERGE	OP-004	Direct and status ACL.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-062	Unified §4.3, l. 188	MERGE	OP-004	Dual result image paths.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-063	Unified §4.3, l. 188	MERGE	OP-004	Projection fault preserves terminal.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-064	Unified §4.4, l. 192	MERGE	OP-005	Action count and unique IDs.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-065	Unified §4.4, l. 192	MERGE	OP-005	Nested action transport excluded.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-066	Unified §4.4, l. 192	MERGE	OP-005	Allowed nested actions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-067	Unified §4.4, l. 192	MERGE	OP-005	Forbidden nested actions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-068	Unified §4.4, l. 192	MERGE	OP-005	Whole-plan validation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-069	Unified §4.4, l. 192	MERGE	OP-005	Stage-relative dynamic preconditions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-070	Unified §4.4, l. 192	MERGE	OP-005	Fixed order and stop-on-error.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-071	Unified §4.4, l. 192	MERGE	OP-005	Coherent adjacent mutations.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-072	Unified §4.4, l. 192	MERGE	OP-005	Previous base scope.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-073	Unified §4.4, l. 192	MERGE	OP-005	First-write precondition.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-074	Unified §4.4, l. 192	MERGE	OP-005	Staged work not committed.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-075	Unified §4.4, l. 192	MERGE	OP-005	One ledger identity.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-076	Unified §4.4, l. 192	MERGE	OP-005	Batch amortizes admissions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-077	Unified §4.4, l. 192	MERGE	OP-005	Step evidence precedes effects.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-078	Unified §4.4, l. 192	MERGE	OP-005	Bounded Gateway step projection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-079	Unified §4.4, l. 192	MERGE	OP-005	Mixed outcome projection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-080	Unified §4.4, l. 192	MERGE	OP-005	Batch effect semantics.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-081	Unified §4.5, l. 196	MERGE	OP-006	Permission plan immutable.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-082	Unified §4.5, l. 196	MERGE	OP-006	One read-only staging permit.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-083	Unified §4.5, l. 196	MERGE	OP-006	Local checks per read.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-084	Unified §4.5, l. 196	MERGE	OP-006	Revocation and consumed permits.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-085	Unified §4.5, l. 196	MERGE	OP-006	Fresh native publication permit.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-086	Unified §4.5, l. 196	MERGE	OP-006	Fresh effectful preview permit.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-087	Unified §4.5, l. 196	MERGE	OP-006	Fresh POST permit.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-088	Unified §4.5, l. 196	MERGE	OP-006	Fresh Save permit.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-089	Unified §4.5, l. 196	MERGE	OP-006	Capture permission and surface proof.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-090	Unified §4.5, l. 196	MERGE	OP-006	Permit scope and TTL.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-091	Unified §4.5, l. 196	MERGE	OP-006	Guest scope cannot expand.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-092	Unified §4.5, l. 196	MERGE	OP-006	Verified final write-set.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-093	Unified §4.5, l. 196	MERGE	OP-006	Last effect boundary rechecks.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-094	Unified §4.5, l. 196	MERGE	OP-006	Revoke while computing.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-095	Unified §4.5, l. 196	MERGE	OP-006	Safety unaffected by optimization.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S04-096	Unified §4.5, l. 196	MERGE	OP-006	Narrow filesystem broker.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-001	Unified §5.1, l. 204	MERGE	FS-001	Native panel reads.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-002	Unified §5.1, l. 204	MERGE	FS-001	Native panel mutations.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-003	Unified §5.1, l. 205	MERGE	FS-001	Src namespace.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-004	Unified §5.1, l. 205	MERGE	FS-001	No recursive src deletion.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-005	Unified §5.1, l. 206	MERGE	FS-001	Scratch namespace.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-006	Unified §5.1, l. 207	MERGE	FS-001	Imports publication authority.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-007	Unified §5.1, l. 209	MERGE	FS-001	Canonical path rejection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-008	Unified §5.1, l. 209	MERGE	FS-001	Path collision rejection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-009	Unified §5.1, l. 209	MERGE	FS-001	Full manifest preflight.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-010	Unified §5.1, l. 209	MERGE	FS-001	Cross-namespace rename denial.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-011	Unified §5.1, l. 209	MERGE	FS-001	Rename conflict matrix.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-012	Unified §5.1, l. 209	MERGE	FS-001	Exact empty and binary bytes.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-013	Unified §5.1, l. 209	MERGE	FS-001	Strict text decoding.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-014	Unified §5.1, l. 209	MERGE	FS-001	Native byte normalization.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-015	Unified §5.1, l. 209	MERGE	FS-001	MIME evidence.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-016	Unified §5.1, l. 209	MERGE	FS-002	Creation requires expected absence.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-017	Unified §5.1, l. 209	MERGE	FS-002	Existing mutation precondition.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-018	Unified §5.1, l. 209	MERGE	FS-002	Mutually exclusive proof forms.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-019	Unified §5.1, l. 209	MERGE	FS-002	Mixed scope revision proof.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-020	Unified §5.1, l. 209	MERGE	FS-002	Stale unknown proof rejection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-021	Unified §5.2, l. 213	MERGE	FS-003	Read range shape.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-022	Unified §5.2, l. 213	MERGE	FS-003	UTF-8 default and binary guidance.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-023	Unified §5.2, l. 213	MERGE	FS-003	Ranged read metadata.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-024	Unified §5.2, l. 213	MERGE	FS-003	UTF-8 byte range boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-025	Unified §5.2, l. 213	MERGE	FS-003	Minified long line.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-026	Unified §5.2, l. 213	MERGE	FS-003	Whole-file capped continuation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-027	Unified §5.2, l. 213	MERGE	FS-003	Continuation stale proof.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-028	Unified §5.2, l. 213	MERGE	FS-003	Multi-file consistent local selection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-029	Unified §5.2, l. 213	MERGE	FS-003	File-level errors remain visible.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-030	Unified §5.2, l. 213	MERGE	FS-003	Fence failure aborts read view.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-031	Unified §5.2, l. 215	MERGE	FS-004	List defaults and input bounds.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-032	Unified §5.2, l. 215	MERGE	FS-004	List limit and order.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-033	Unified §5.2, l. 215	MERGE	FS-004	List metadata and unknown states.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-034	Unified §5.2, l. 215	MERGE	FS-004	List cursor scope.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-035	Unified §5.2, l. 215	MERGE	FS-003	Panel read amplification.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-036	Unified §5.2, l. 215	MERGE	FS-003	Src read amplification.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-037	Unified §5.2, l. 215	MERGE	FS-003	Targeted read proof boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-038	Unified §5.2, l. 215	MERGE	FS-004	Unchanged observation cost.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-039	Unified §5.2, l. 215	MERGE	FS-004	Summary VFS amplification.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-040	Unified §5.3, l. 221	MERGE	FS-002	Inline count and aggregate envelope.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-041	Unified §5.3, l. 221	MERGE	FS-002	Inline precondition alternatives.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-042	Unified §5.3, l. 221	MERGE	FS-002	Inline single publication.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-043	Unified §5.3, l. 222	MERGE	FS-005	Start limits and proof.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-044	Unified §5.3, l. 222	MERGE	FS-005	Start Scope and TTL.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-045	Unified §5.3, l. 222	MERGE	FS-005	Start idempotency.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-046	Unified §5.3, l. 222	MERGE	FS-005	Capacity and privacy.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-047	Unified §5.3, l. 223	MERGE	FS-005	Chunk envelope limits.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-048	Unified §5.3, l. 223	MERGE	FS-005	Chunk offset and replay.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-049	Unified §5.3, l. 223	MERGE	FS-005	Chunk scope expiry and budget.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-050	Unified §5.3, l. 224	MERGE	FS-005	Commit completeness.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-051	Unified §5.3, l. 224	MERGE	FS-005	Commit current proof.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-052	Unified §5.3, l. 224	MERGE	FS-005	Commit readback and replay.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-053	Unified §5.3, l. 224	MERGE	FS-005	Commit failure retention.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-054	Unified §5.3, l. 225	MERGE	FS-005	Abort known stages.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-055	Unified §5.3, l. 225	MERGE	FS-005	Abort after dispatch.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-056	Unified §5.3, l. 227	MERGE	FS-005	Staging catalog.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-057	Unified §5.3, l. 227	MERGE	FS-005	Operator private import.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-058	Unified §5.3, l. 227	MERGE	FS-005	Aggregate budget.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-059	Unified §5.3, l. 227	MERGE	FS-005	Native upload effect classification.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-060	Unified §5.4, l. 231	MERGE	FS-006	Canonical SourceRevision serialization.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-061	Unified §5.4, l. 231	MERGE	FS-006	Generation and digest separation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-062	Unified §5.4, l. 231	MERGE	FS-006	Separate LocalRevision.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-063	Unified §5.4, l. 231	MERGE	FS-006	Current verification evidence.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-064	Unified §5.4, l. 231	MERGE	FS-006	Preview and Save native bases.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-065	Unified §5.4, l. 231	MERGE	FS-006	Independent SavedRevision.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-066	Unified §5.4, l. 231	MERGE	FS-006	Unchanged source generation stability.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-067	Unified §5.4, l. 231	MERGE	FS-006	Observation invalidation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-068	Unified §5.4, l. 233	MERGE	FS-006	Read optimization independent of writes.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-069	Unified §5.4, l. 233	MERGE	FS-006	Fast-write proof gate.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-070	Unified §5.4, l. 233	MERGE	FS-006	Fence and precondition at each setter.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-071	Unified §5.4, l. 233	MERGE	FS-006	Verify each setter before next.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-072	Unified §5.4, l. 233	MERGE	FS-006	Full readback fallback.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-073	Unified §5.4, l. 233	MERGE	FS-006	Equivalent copy optimizations.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-074	Unified §5.4, l. 233	MERGE	FS-006	No unverified Save authorization.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-075	Unified §5.4, l. 233	MERGE	FS-006	Known unsafe editing refusal.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-076	Unified §5.4, l. 233	MERGE	FS-006	Post-effect mismatch retains evidence.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-077	Unified §5.4, l. 233	MERGE	FS-006	Compensation requires evidence.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-078	Unified §5.4, l. 233	MERGE	FS-006	Scratch-only mutation cost.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-079	Unified §5.4, l. 233	MERGE	FS-006	Rename write then verify then delete.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-080	Unified §5.4, l. 233	MERGE	FS-006	Rename partial safety.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-081	Unified §5.4, l. 233	MERGE	FS-006	Coalescing only with actual guarantees.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-082	Unified §5.5, l. 237	MERGE	FS-007	Canonical namespace isolation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-083	Unified §5.5, l. 237	MERGE	FS-007	No changed Target inheritance.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-084	Unified §5.5, l. 237	MERGE	FS-007	Safe reconnect adoption.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-085	Unified §5.5, l. 237	MERGE	FS-007	Dedup boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-086	Unified §5.5, l. 237	MERGE	FS-007	Legacy exact provenance.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-087	Unified §5.5, l. 237	MERGE	FS-007	Retained metadata.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-088	Unified §5.5, l. 237	MERGE	FS-007	Canonical resolver callers.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-089	Unified §5.5, l. 237	MERGE	FS-007	Migration never deletes native drafts.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-090	Unified §5.5, l. 239	MERGE	FS-007	Trusted immutable object store.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-091	Unified §5.5, l. 239	MERGE	FS-007	Verified stage before publish.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-092	Unified §5.5, l. 239	MERGE	FS-007	Exact writer and pointer order.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-093	Unified §5.5, l. 239	MERGE	FS-007	Durable native pre-state.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-094	Unified §5.5, l. 239	MERGE	FS-007	Physical dedup and bounds.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-095	Unified §5.5, l. 239	MERGE	FS-007	Roots and retention.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-096	Unified §5.5, l. 239	MERGE	FS-007	Required checkpoint cannot fit.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-097	Unified §5.5, l. 239	MERGE	FS-007	Bounded reachable-root GC.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-098	Unified §5.5, l. 239	MERGE	FS-007	Read cost independent of archive.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-099	Unified §5.5, l. 239	MERGE	FS-007	Durable transition fault injection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-100	Unified §5.5, l. 239	MERGE	FS-007	No cross-tab CAS assumption.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-101	Unified §5.5, l. 239	MERGE	FS-007	Unsettled writer blocks adoption.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-102	Unified §5.5, l. 239	MERGE	FS-007	Retained unresolved visibility.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-103	Unified §5.5, l. 239	MERGE	FS-007	Operator checkpoint management.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S05-104	Unified §5.5, l. 239	MERGE	FS-007	Checkpoint restore fence.
+docs/verification/v0.3-remediation/fetch-url-schema/baseline-catalog.json#wire	Actual observed pre-fix SDK descriptors	EVIDENCE_ONLY	MCP-001	19 names; compare observed corrected-head digests, 18 unchanged; fetch_url only corrected
+packages/contracts/src/development-v2.ts#fetch_url	Accepted PR #45 correction	RETAIN	MCP-002	Homogeneous singleton POST array minItems=maxItems=1, preserve all runtime checks
