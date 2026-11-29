@@ -1,4 +1,5 @@
 import { startPerchMcpExtension, pausePerchMcpExtension,
+  openPerchMcpExtensionManager,
   type BrowserPlatform } from "../../userscript/src/main.js";
 import { BrowserError } from "../../userscript/src/native-types.js";
 import { BackgroundStateClient,type ExtensionRuntime,
@@ -7,7 +8,7 @@ import { BOOT_CHANNEL } from "./activation-handler.js";
 import { INSTALLATION_KEY } from "./activation.js";
 import { APP_VERSION } from "../../../packages/contracts/src/index.js";
 import { createFirefoxPreviewCapturePort } from "./capture-client.js";
-import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE } from "./protocol.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, OPEN_MANAGER_MESSAGE } from "./protocol.js";
 
 interface Runtime extends ExtensionRuntime {
   getURL(path:string):string;
@@ -35,6 +36,13 @@ browser.runtime.onMessage.addListener((message,sender)=>{
       return undefined;
     return Promise.resolve({ok:true,requestId:value.requestId,
       origin:location.origin});
+  }
+  if(value.type===OPEN_MANAGER_MESSAGE) {
+    if(Object.keys(value).length!==2 || typeof value.requestId!=="string" ||
+       !validIdentity.test(value.requestId))return undefined;
+    const opened=openPerchMcpExtensionManager();
+    return Promise.resolve({ok:opened,requestId:value.requestId,
+      ...(opened?{}:{code:"OPERATOR_NOT_READY"})});
   }
   if(value.type===PAUSE_MESSAGE) {
     if(Object.keys(value).length!==2||typeof value.requestId!=="string"||
