@@ -15,6 +15,10 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
     return adapter;
   });
   assert.deepEqual((await client.execute({js:'return Array.from(await fs.readFile("scratch/binary"));',files:broker})).result,[0,255]);
+  const access={read:[],write:[],maxReads:0,maxWrites:0};
+  const globals=await client.execute({js:'globalThis.fixtureMarker=42; return [typeof window,typeof fetch,typeof browser,typeof GM_getValue,typeof process,typeof require,typeof postMessage];',files:broker,fileAccess:access});
+  assert.deepEqual(globals.result,Array(7).fill('undefined'));
+  assert.equal((await client.execute({js:'return typeof fixtureMarker;',files:broker,fileAccess:access})).result,'undefined');
   let publications = 0;
   const limited = {...broker, writeBatch:async () => { publications++; return {revision:'r2'}; }};
   await assert.rejects(client.execute({

@@ -224,3 +224,26 @@ test('viewport verification cannot certify a replaced native frame even with mat
   assert.equal(frames[1]?.getAttribute('style'),null);
   dom.window.close();
 });
+
+test('COMPUTE-004 guest cannot catch a read/write/console/broker limit and publish',async()=>{
+  for(const js of [
+    'await fs.writeTextFile("scratch/staged","x");try{await fs.readTextFile("main.pjs")}catch{}return 1;',
+    'await fs.writeTextFile("scratch/staged","x");try{await fs.writeTextFile("scratch/staged","y")}catch{}return 1;',
+    'await fs.writeTextFile("scratch/staged","x");try{console.log("x".repeat(65537))}catch{}return 1;',
+    'await fs.writeTextFile("scratch/staged","x");for(let i=0;i<1001;i++)fs.list().catch(()=>{});return 1;',
+  ]){
+    const f=fixture();
+    await assert.rejects(executeCompute({js,files:f.broker,
+      fileAccess:{read:['main.pjs'],write:['scratch/staged'],maxReads:0,maxWrites:1}}),
+      (error:ExecutionError)=>error.code==='LIMIT_EXCEEDED'&&error.effectState==='NONE');
+    assert.equal(f.files.has('scratch/staged'),false);
+  }
+});
+
+test('COMPUTE-001 failed Worker startup message terminates immediately and reports unavailable',async()=>{
+  const f=fixture();let terminated=0;
+  const client=createComputeWorkerClient('fixed',()=>({onmessage:null,onerror:null,
+    postMessage(){throw new Error('synthetic startup failure');},terminate(){terminated++;}}));
+  await assert.rejects(client.execute({js:'return 1;',files:f.broker}),{code:'UNSUPPORTED_INTERFACE'});
+  assert.equal(terminated,1);
+});

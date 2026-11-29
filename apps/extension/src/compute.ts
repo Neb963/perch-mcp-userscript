@@ -103,8 +103,11 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   if (!Number.isInteger(maxStaged) || maxStaged < 1 || maxStaged > 16 * 1024 * 1024) throw new ExecutionError('INVALID_INPUT', 'Compute staging budget must be 1 byte–16 MiB.');
   const modules = options.modules ?? {};
   const access = options.fileAccess;
-  let reads = 0;
-  if (Object.keys(modules).length > 32 || Object.entries(modules).some(([id, source]) => !moduleSpecifierPattern.test(id) || typeof source !== 'string' || textEncoder.encode(source).byteLength > MAX_MESSAGE_BYTES)) throw new ExecutionError('INVALID_INPUT', 'Compute modules must be explicit, version-pinned, and bounded.');
+  let reads = 0,writesAttempted=0;
+  const moduleEntries=Object.entries(modules);
+  if (moduleEntries.length > (access?16:32) || moduleEntries.some(([id, source]) => !moduleSpecifierPattern.test(id) || typeof source !== 'string' || textEncoder.encode(source).byteLength > MAX_MESSAGE_BYTES) ||
+    (access&&moduleEntries.reduce((total,[,source])=>total+textEncoder.encode(source).byteLength,0)>512*1024))
+    throw new ExecutionError('INVALID_INPUT', 'Compute modules must be explicit, version-pinned, and bounded.');
   const initialRevision = await options.files.revision();
   const controller = new AbortController();
   const onAbort = () => controller.abort();
@@ -118,10 +121,16 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   let logBytes = 0;
   let closed = false;
   let calls = 0;
+  let fatal:ExecutionError|undefined;
+  const failBudget=(message:string):never=>{
+    fatal??=new ExecutionError('LIMIT_EXCEEDED',message);
+    throw fatal;
+  };
   let activeTool: string | undefined;
   let uncertain = false;
   let baseRevision = initialRevision;
   function assertActive() {
+    if(fatal)throw fatal;
     if (uncertain) throw new ExecutionError('EFFECT_UNKNOWN', 'A child effect requires reconciliation before further computation.', 'UNKNOWN', effects);
     if (controller.signal.aborted) throw new ExecutionError('CANCELLED', 'Compute was cancelled.');
     if (Date.now() >= deadline) throw new ExecutionError('TIMEOUT', 'Compute deadline expired.');
@@ -141,15 +150,16 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   function stage(p: string, value: Uint8Array | null) {
     if (access && !pathMatchesRules(p, access.write))
       throw new ExecutionError('SCOPE_DENIED', 'Guest write is outside declared access.');
+    if(access&&++writesAttempted>access.maxWrites)failBudget('Guest write count exceeded.');
     const maxFiles = access?.maxWrites ?? 500;
     let total = value?.byteLength ?? 0;
     for (const [other, b] of staged) if (other !== p) total += b?.byteLength ?? 0;
-    if (total > maxStaged || staged.size >= maxFiles && !staged.has(p)) throw new ExecutionError('LIMIT_EXCEEDED', 'Compute staging exceeds its byte or file limit.');
+    if (total > maxStaged || staged.size >= maxFiles && !staged.has(p)) failBudget('Compute staging exceeds its byte or file limit.');
     staged.set(p, value);
   }
   function countRead() {
     if (access && ++reads > access.maxReads)
-      throw new ExecutionError('LIMIT_EXCEEDED', 'Guest read count exceeded.');
+      failBudget('Guest read count exceeded.');
   }
   async function read(p: string): Promise<Uint8Array> {
     countRead();
@@ -162,7 +172,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   }
   async function broker(raw: string): Promise<string> {
     assertActive();
-    if (++calls > MAX_BROKER_CALLS || textEncoder.encode(raw).byteLength > MAX_MESSAGE_BYTES) throw new ExecutionError('LIMIT_EXCEEDED', 'Compute broker call budget exceeded.');
+    // The native callback enforces this bound before enqueueing host work.
     const request = JSON.parse(raw) as { kind?: unknown; name?: unknown; args?: unknown };
     if (!Array.isArray(request.args) || typeof request.name !== 'string') throw new ExecutionError('INVALID_INPUT', 'Malformed compute broker request.');
     const args = request.args;
@@ -202,7 +212,13 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     }
     return json({ ok: true, value });
   }
-  const QuickJS = await (modulePromise ??= newQuickJSWASMModuleFromVariant(variant));
+  let QuickJS:Awaited<NonNullable<typeof modulePromise>>;
+  try{QuickJS=await (modulePromise??=newQuickJSWASMModuleFromVariant(variant));}
+  catch{
+    modulePromise=undefined;
+    options.signal?.removeEventListener('abort',onAbort);
+    throw new ExecutionError('UNSUPPORTED_INTERFACE','Packaged QuickJS WASM initialization failed.');
+  }
   const runtime = QuickJS.newRuntime();
   runtime.setMemoryLimit(memoryLimit);
   runtime.setMaxStackSize(512 * 1024);
@@ -218,14 +234,27 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   let wake: (() => void) | undefined;
   function notify() { wake?.(); wake = undefined; }
   const hostBroker = vm.newFunction('__perchBroker', rawHandle => {
+    if(fatal||++calls>MAX_BROKER_CALLS){
+      fatal??=new ExecutionError('LIMIT_EXCEEDED','Compute broker call budget exceeded.');
+      return {error:vm.newError(fatal.message)};
+    }
     const raw = vm.getString(rawHandle);
+    if(raw.length>MAX_MESSAGE_BYTES||textEncoder.encode(raw).byteLength>MAX_MESSAGE_BYTES){
+      fatal=new ExecutionError('LIMIT_EXCEEDED','Compute broker message exceeds its byte budget.');
+      return {error:vm.newError(fatal.message)};
+    }
     const promise = vm.newPromise();
     deferred.add(promise);
     pending++;
     serial = serial.then(async () => {
       let reply: string;
       try { if (closed) throw new ExecutionError('CANCELLED', 'Compute has ended.'); reply = await broker(raw); }
-      catch (error) { reply = json({ ok: false, error: safeError(error) }); }
+      catch (error) {
+        const failure=safeError(error);
+        if(access&&['LIMIT_EXCEEDED','REVOKED','STALE_REVISION','STALE_EPOCH','TIMEOUT','CANCELLED'].includes(failure.code))
+          fatal??=new ExecutionError(failure.code,failure.message);
+        reply=json({ok:false,error:failure});
+      }
       if (!closed) { const handle = vm.newString(reply); promise.resolve(handle); handle.dispose(); }
       pending--;
       notify();
@@ -236,7 +265,10 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   const hostLog = vm.newFunction('__perchLog', value => {
     const raw = vm.getString(value);
     logBytes += textEncoder.encode(raw).byteLength;
-    if (logBytes > 65_536) return { error: vm.newError('Console output exceeds 64 KiB.') };
+    if (logBytes > 65_536){
+      fatal??=new ExecutionError('LIMIT_EXCEEDED','Console output exceeds 64 KiB.');
+      return {error:vm.newError(fatal.message)};
+    }
     logs.push(raw.slice(0, 8192));
     return vm.undefined;
   });
@@ -265,13 +297,14 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
       }
       await new Promise<void>(resolve => { const timer = setTimeout(() => { if (wake === wrapped) wake = undefined; resolve(); }, Math.min(10, Math.max(1, deadline - Date.now()))); const wrapped = () => { clearTimeout(timer); resolve(); }; wake = wrapped; });
     }
+    assertActive();
     if (access && textEncoder.encode(JSON.stringify({result, consoleOutput:logs})).byteLength > V2_OUTPUT_BYTES)
       throw new ExecutionError('LIMIT_EXCEEDED', 'Compute result and console exceed their shared 192 KiB payload budget.');
     await flush();
     return { result, consoleOutput: logs, filesWritten: [...written].sort(), effects };
   } catch (error) {
     controller.abort();
-    const info = error instanceof ExecutionError ? error : new ExecutionError('PROVIDER_REJECTED', 'Compute could not complete.');
+    const info = fatal??(error instanceof ExecutionError ? error : new ExecutionError('PROVIDER_REJECTED', 'Compute could not complete.'));
     if (activeTool) effects.push({ kind: 'tool', tool: activeTool, outcome: 'unknown' });
     const state = info.effectState !== 'NONE' ? info.effectState
       : effects.some(e => e.outcome === 'unknown') ? 'UNKNOWN' : effects.length ? 'PARTIAL' : 'NONE';
@@ -297,6 +330,7 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
   });
   endpoint.onmessage = event => {
     const message = event.data as Record<string, unknown>;
+    if(!message||typeof message!=='object'||Array.isArray(message))return;
     if (message.type === 'reply') {
       const entry = pending.get(Number(message.id));
       if (!entry) return;
@@ -332,9 +366,18 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
     const active = new Set<string>();
     const controller = new AbortController();
     let done = false;
-    const deadline = Date.now() + (options.timeoutMs ?? 120_000);
+    const timeout=options.timeoutMs??120_000;
+    if(!Number.isInteger(timeout)||timeout<1||timeout>3_600_000){
+      reject(new ExecutionError('INVALID_INPUT','Compute timeout exceeds the documented limit.'));return;
+    }
+    const deadline = Date.now() + timeout;
+    let lastRequestId=0;
     const finish = (error?: ExecutionError, value?: ComputeResult) => {
-      if (done) return; done = true; clearTimeout(timer); options.signal?.removeEventListener('abort', abort); controller.abort(); worker.terminate();
+      if (done) return; done = true; clearTimeout(timer); options.signal?.removeEventListener('abort', abort); controller.abort();
+      worker.onmessage=null;worker.onerror=null;
+      try{worker.terminate();}catch{
+        error??=new ExecutionError('UNSUPPORTED_INTERFACE','Compute Worker termination failed.');
+      }
       error ? reject(error) : resolve(value!);
     };
     const stop = (code: string, message: string) => {
@@ -342,7 +385,7 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
       finish(new ExecutionError(code, message, active.size ? 'UNKNOWN' : effects.length ? 'PARTIAL' : 'NONE', all));
     };
     const abort = () => stop('CANCELLED', 'Compute Worker was cancelled; dispatched child effects require reconciliation.');
-    const timer = setTimeout(() => stop('TIMEOUT', 'Compute Worker exceeded its deadline; dispatched child effects require reconciliation.'), options.timeoutMs ?? 120_000);
+    const timer = setTimeout(() => stop('TIMEOUT', 'Compute Worker exceeded its deadline; dispatched child effects require reconciliation.'), timeout);
     try {
       if (createWorker) worker = createWorker(source);
       else { const url = URL.createObjectURL(new Blob([source], { type: 'application/javascript' })); try { worker = new Worker(url) as unknown as ComputeWorkerLike; } finally { URL.revokeObjectURL(url); } }
@@ -355,10 +398,26 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
     worker.onmessage = event => {
       if (done) return;
       const message = event.data as Record<string, unknown>;
-      if (message.type === 'result') { finish(undefined, message.result as unknown as ComputeResult); return; }
+      if(!message||typeof message!=='object'||Array.isArray(message)){
+        stop('INVALID_INPUT','Compute Worker sent a malformed message.');return;
+      }
+      if (message.type === 'result') {
+        const result=message.result as ComputeResult|undefined;
+        if(!result||typeof result!=='object'||!Object.hasOwn(result,'result')||
+          !Array.isArray(result.consoleOutput)||!Array.isArray(result.filesWritten)||!Array.isArray(result.effects)){
+          stop('INVALID_INPUT','Compute Worker sent a malformed result.');return;
+        }
+        finish(undefined,result);return;
+      }
       if (message.type === 'error') { finish(new ExecutionError(String(message.code), String(message.message), message.effectState as ExecutionError['effectState'], message.effects as ComputeEffect[])); return; }
       if (message.type !== 'broker' || !Number.isSafeInteger(message.id) || typeof message.name !== 'string' || !Array.isArray(message.args)) { stop('INVALID_INPUT', 'Compute Worker sent a malformed broker request.'); return; }
       const id = Number(message.id), name = message.name, args = message.args;
+      // Guest broker calls are bounded in the Worker; independently reject
+      // duplicate/out-of-order protocol IDs and unbounded host message floods.
+      if(id!==lastRequestId+1||id>MAX_BROKER_CALLS+2){
+        stop('LIMIT_EXCEEDED','Compute Worker exceeded its broker protocol budget.');return;
+      }
+      lastRequestId=id;
       const key = `${message.kind}:${name}:${id}`;
       const effectCapable = message.kind === 'tool' || message.kind === 'fs' && name === 'writeBatch';
       if (effectCapable) active.add(key);
@@ -386,6 +445,8 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
         if (!done) worker.postMessage({ type: 'reply', id, ok: true, value });
       }).catch(error => { if (!done) worker.postMessage({ type: 'reply', id, ok: false, ...safeError(error, effectCapable) }); }).finally(() => active.delete(key));
     };
-    worker.postMessage({ type: 'start', js: options.js, timeoutMs: options.timeoutMs ?? 120_000, modules: options.modules ?? {}, allowTools: !!options.tools, fileAccess: options.fileAccess, memoryLimitBytes: options.memoryLimitBytes ?? 32 * 1024 * 1024, maxStagedBytes: options.maxStagedBytes ?? 2 * 1024 * 1024 });
+    try{
+      worker.postMessage({ type: 'start', js: options.js, timeoutMs: timeout, modules: options.modules ?? {}, allowTools: !!options.tools, fileAccess: options.fileAccess, memoryLimitBytes: options.memoryLimitBytes ?? 32 * 1024 * 1024, maxStagedBytes: options.maxStagedBytes ?? 2 * 1024 * 1024 });
+    }catch{stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its startup message.');}
   }) };
 }
