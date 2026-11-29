@@ -383,6 +383,18 @@ export class Registry {
         }),
       );
     }
+    if (path === "/internal/tab-active") {
+      if (request.method !== "POST")
+        throw new ApiError("INVALID_INPUT", "POST required.", 405);
+      const body=await parseBody(request,256);
+      fields(body,["workspaceId"]);
+      const workspaceId=id(body.workspaceId,"workspaceId");
+      // Canonical Registry existence is the deletion/revocation barrier for
+      // already-issued browser leases. No cached Workspace DO lease can
+      // outlive an explicit legacy retirement and continue to poll/reply.
+      return json({active:this.db.get<WorkspaceRecord|undefined>(
+        "workspace/"+workspaceId)!==undefined});
+    }
     if (path === "/internal/config") {
       const c = this.core();
       const scope = request.method === "POST" ? await request.json() as {agentId?:unknown} : undefined;
