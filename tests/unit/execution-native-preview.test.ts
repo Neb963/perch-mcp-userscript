@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {createNativePreviewBridge,NativeProtocolPreviewBridge,PreviewAdapter,type PreviewReceipt} from '../../apps/userscript/src/preview.js';
-import {ExecutionError} from '../../apps/userscript/src/compute.js';
-import {NativeAdapter} from '../../apps/userscript/src/adapter.js';
-import {DevelopmentPreview} from '../../apps/userscript/src/development-preview.js';
-import type {DevelopmentContext} from '../../apps/userscript/src/development-v2.js';
-import {BrowserError,utf8} from '../../apps/userscript/src/native-types.js';
-import {MemoryStore} from '../../apps/userscript/src/storage.js';
-import {VirtualFileSystem} from '../../apps/userscript/src/vfs.js';
+import {createNativePreviewBridge,NativeProtocolPreviewBridge,PreviewAdapter,type PreviewReceipt} from '../../apps/extension/src/preview.js';
+import {ExecutionError} from '../../apps/extension/src/compute.js';
+import {NativeAdapter} from '../../apps/extension/src/adapter.js';
+import {DevelopmentPreview} from '../../apps/extension/src/development-preview.js';
+import type {DevelopmentContext} from '../../apps/extension/src/development-v2.js';
+import {BrowserError,utf8} from '../../apps/extension/src/native-types.js';
+import {MemoryStore} from '../../apps/extension/src/storage.js';
+import {VirtualFileSystem} from '../../apps/extension/src/vfs.js';
 import {requiredPermissionsV2} from '../../packages/contracts/src/development-v2.js';
 
 const publicId='b95e4473dace29730b4433ad33b4c64c';

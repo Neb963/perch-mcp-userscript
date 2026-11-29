@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {NativeAdapter} from "../../apps/userscript/src/adapter.js";
+import {NativeAdapter} from "../../apps/extension/src/adapter.js";
 test("unsettled native Draft ID times out without duplicate calls; late completion cannot reuse stale generator",{timeout:7000},async()=>{
   let calls=0,settle!:(value:string)=>void;
   const pending=new Promise<string>(resolve=>{settle=resolve;});

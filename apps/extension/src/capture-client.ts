@@ -1,7 +1,7 @@
-import { BrowserError, base64ToBytes, digest } from "../../userscript/src/native-types.js";
+import { BrowserError, base64ToBytes, digest } from "./native-types.js";
 import { decodePngInFirefox, verifyCapturedPng,
   type PngPixelDecoder } from "./capture-png.js";
-import type { PreviewCapturePort } from "../../userscript/src/development-preview.js";
+import type { PreviewCapturePort } from "./development-preview.js";
 import { measurePreviewPixelRegion,
   samePreviewPixelRegion } from "./capture-geometry.js";
 import type { ExtensionSender } from "./state-broker.js";

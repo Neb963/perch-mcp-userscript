@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {MemoryStore} from "../../apps/userscript/src/storage.js";
-import {clearManualStopMarker} from "../../apps/userscript/src/autoconnect.js";
+import {MemoryStore} from "../../apps/extension/src/storage.js";
+import {clearManualStopMarker} from "../../apps/extension/src/autoconnect.js";
 
 test("manual connection does not delete nonexistent stop metadata",async()=>{
   const store=new MemoryStore();let deletes=0;

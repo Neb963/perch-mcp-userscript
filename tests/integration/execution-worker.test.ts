@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { build } from 'esbuild';
-import { createComputeWorkerClient, type ComputeFileBroker, type ExecutionError } from '../../apps/userscript/src/compute.js';
+import { createComputeWorkerClient, type ComputeFileBroker, type ExecutionError } from '../../apps/extension/src/compute.js';
 
 test('real dedicated Worker runs the bundled engine and timeout cannot freeze the controller', async () => {
-  const built = await build({ entryPoints:['apps/userscript/src/compute-worker.ts'],bundle:true,format:'iife',platform:'browser',target:'firefox128',write:false,logLevel:'silent' });
+  const built = await build({ entryPoints:['apps/extension/src/compute-worker.ts'],bundle:true,format:'iife',platform:'browser',target:'firefox128',write:false,logLevel:'silent' });
   const source = built.outputFiles[0]!.text;
   const broker: ComputeFileBroker = { revision:async()=>'r1',read:async()=>new Uint8Array([0,255]),list:async()=>['scratch/binary'],writeBatch:async()=>({revision:'r2'}) };
   const client = createComputeWorkerClient(source, code => {

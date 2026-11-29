@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { installPrivilegedExtensionServices,verifyActiveEditorDocument,
   type PrivilegedBrowser } from "../../apps/extension/src/background-runtime.js";
 import { MANAGER_CHANNEL } from "../../apps/extension/src/activation-handler.js";
@@ -170,7 +170,7 @@ test("actual privileged runtime separates local readiness/navigation from truste
   const pin={type:PAIRING_APPROVAL_CHANNEL,action:"approve",requestId:id,expectedOrigin:origin,expectedInstanceId:instance};
   assert.equal((await h.send(pin,editor)).code,"SENDER_DENIED");
   const stateClient=new BackgroundStateClient({...h.api.runtime,sendMessage:m=>h.send(m)});
-  const {digest}=await import("../../apps/userscript/src/native-types.js");
+  const {digest}=await import("../../apps/extension/src/native-types.js");
   const hash=await digest(JSON.stringify([origin,install]));
   const receipt="perch:manager-transition:"+hash+":"+crypto.randomUUID();
   await assert.rejects(()=>stateClient.set(receipt,{intent:true}),/Approve the current gateway/);

@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { RuntimeTools, readImage } from "../../apps/userscript/src/runtime-tools.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
-import { digest } from "../../apps/userscript/src/native-types.js";
-import type { RuntimeContext } from "../../apps/userscript/src/controller.js";
-import type { ComputeOptions } from "../../apps/userscript/src/compute.js";
+import { RuntimeTools, readImage } from "../../apps/extension/src/runtime-tools.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
+import { digest } from "../../apps/extension/src/native-types.js";
+import type { RuntimeContext } from "../../apps/extension/src/controller.js";
+import type { ComputeOptions } from "../../apps/extension/src/compute.js";
 function fixture() {
   const doc = new JSDOM("<body>").window.document;
   const tools = new RuntimeTools({}, new MemoryStore(), doc, "unused");

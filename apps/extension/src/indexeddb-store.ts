@@ -1,4 +1,4 @@
-import { BrowserError, utf8, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { BrowserError, utf8, type KeyValueStore } from "./native-types.js";
 
 /** Transaction-backed extension-origin persistent state.
  * IMPORTANT: instantiate only in the privileged extension background page,

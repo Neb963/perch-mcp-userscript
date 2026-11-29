@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { uploadCaptureImageResult } from "../../apps/userscript/src/image-transfer.js";
+import { uploadCaptureImageResult } from "../../apps/extension/src/image-transfer.js";
 
 const operation={
   operationId:"d43f4e78-73f1-43b7-8b09-a3a5949cc06c",

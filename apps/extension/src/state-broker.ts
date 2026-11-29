@@ -1,4 +1,4 @@
-import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { BrowserError, type KeyValueStore } from "./native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
 import { classifyScopedKey, filterScopedKeys, type VerifiedStorageScope } from "./storage-scope.js";
 import { SCOPE_CHANNEL } from "./protocol.js";

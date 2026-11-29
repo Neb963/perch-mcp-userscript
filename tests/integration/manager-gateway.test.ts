@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
 import { JSDOM } from 'jsdom';
-import { mountManager, type ManagerClient } from '../../apps/userscript/src/manager.js';
+import { mountManager, type ManagerClient } from '../../apps/extension/src/editor-manager.js';
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 10));
 async function until(predicate: () => boolean) { for (let i = 0; i < 1500; i++) {
     if (predicate())
@@ -122,7 +122,7 @@ test('bundled manager shows 30 scoped Workspaces and rebinds a clean Workspace w
       const lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:old.id,binding:oldBinding,
         tabInstanceId:'old-doc',adapterVersion:'2'});
       await h.request('/api/v1/tab/heartbeat',{workspaceId:old.id,epoch:lease.epoch,tabInstanceId:'old-doc',dirty:false},String(lease.leaseCredential));
-      const compiled=await build({stdin:{contents:'export {mountManager} from "./apps/userscript/src/manager.ts";',resolveDir:process.cwd()},
+      const compiled=await build({stdin:{contents:'export {mountManager} from "./apps/extension/src/editor-manager.ts";',resolveDir:process.cwd()},
         bundle:true,write:false,platform:'browser',format:'iife',globalName:'FixtureManager',target:'firefox128'});
       Object.assign(dom.window,{TextEncoder,TextDecoder});
       dom.window.eval(compiled.outputFiles[0]!.text);

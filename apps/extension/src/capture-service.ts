@@ -1,4 +1,4 @@
-import { BrowserError } from "../../userscript/src/native-types.js";
+import { BrowserError } from "./native-types.js";
 import { parseTarget, validGeneration } from "../../../packages/contracts/src/target.js";
 import { authorizeStorageSender, type ExtensionSender } from "./state-broker.js";
 import { type PreviewPixelRegion, samePreviewPixelRegion } from "./capture-geometry.js";

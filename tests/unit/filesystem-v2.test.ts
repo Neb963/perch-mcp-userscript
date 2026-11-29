@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { FilesystemV2, type FilesystemCallScope } from '../../apps/userscript/src/filesystem-v2.js';
-import { BrowserError, bytesToBase64, digest } from '../../apps/userscript/src/native-types.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
+import { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { FilesystemV2, type FilesystemCallScope } from '../../apps/extension/src/filesystem-v2.js';
+import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 
 async function fixture(n = 4, store = new MemoryStore()) {
   let pjs = 'output\n  line\n';

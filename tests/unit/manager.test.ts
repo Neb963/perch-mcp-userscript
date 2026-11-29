@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { mountManager, exportSafeSettings, renderResourcePreview, lineDiff, approvalPollingDelay, type ManagerClient } from '../../apps/userscript/src/manager';
-import { managerStyles } from '../../apps/userscript/src/manager.css';
+import { mountManager, exportSafeSettings, renderResourcePreview, lineDiff, approvalPollingDelay, type ManagerClient } from '../../apps/extension/src/editor-manager';
+import { managerStyles } from '../../apps/extension/src/manager.css';
 function fixture(overrides: Partial<ManagerClient> = {}, synthetic = true) {
     const dom = new JSDOM('<!doctype html><html><body><input id="native-editor" value="untouched"></body></html>', { url: 'https://perchance.org/synthetic#edit', pretendToBeVisual: true });
     const requests: {

@@ -1,4 +1,4 @@
-import { BrowserError } from "../../userscript/src/native-types.js";
+import { BrowserError } from "./native-types.js";
 import { ExtensionActivation,type ActivationAcknowledgment } from "./activation.js";
 import { authorizeStorageSender,type ExtensionSender } from "./state-broker.js";
 

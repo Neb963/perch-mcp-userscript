@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { PublicMedia, PublicMediaError, decodeDataUrl, type PublicMediaOptions } from '../../apps/userscript/src/public-media.ts';
+import { PublicMedia, PublicMediaError, decodeDataUrl, type PublicMediaOptions } from '../../apps/extension/src/public-media.ts';
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=', 'base64'));
 const publicUrl = 'https://user.uploads.dev/file/0123456789abcdef0123456789abcdef.png';
 const privateDeletion = 'https://upload.perchance.org/api/delete?key=synthetic-private-deletion-capability';

@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { BrowserError } from "../../apps/userscript/src/native-types.js";
-import { DevelopmentPreview } from "../../apps/userscript/src/development-preview.js";
-import type { DevelopmentContext } from "../../apps/userscript/src/development-v2.js";
-import type { FilesystemCallScope } from "../../apps/userscript/src/filesystem-v2.js";
+import { BrowserError } from "../../apps/extension/src/native-types.js";
+import { DevelopmentPreview } from "../../apps/extension/src/development-preview.js";
+import type { DevelopmentContext } from "../../apps/extension/src/development-v2.js";
+import type { FilesystemCallScope } from "../../apps/extension/src/filesystem-v2.js";
 
 /** The real DevelopmentPreview.run capture branch is used. The native
  * adapter, Firefox pixel port and Registry permits remain synthetic; these

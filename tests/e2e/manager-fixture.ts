@@ -1,4 +1,4 @@
-import { mountManager } from '../../apps/userscript/src/manager.js';
+import { mountManager } from '../../apps/extension/src/editor-manager.js';
 const w = Array.from({ length: 20 }, (_, i) => ({ id: `w-${i}`, label: `Workspace ${i + 1}`, revision: 1, bindingRevision: 1, permissions: ['READ_SOURCE', 'WRITE_SOURCE'], paused: i === 3, binding: { generatorId: `generator-${i}`, slug: `synthetic-${i}`, draftId: '', browserInstallationId: 'install' }, currentRevision: 'a12b34c56d78', lastHeartbeat: '2026-11-26T13:30:00Z' }));
 const a = Array.from({ length: 10 }, (_, i) => ({ id: `a-${i}`, label: `Agent ${i + 1}`, revision: 1, workspaceId: `w-${i}`, suspended: false }));
 const resources = Array.from({ length: 13 }, (_, i) => ({ id: `resource-${i}`, kind: i < 11 ? 'skill' : 'workflow', title: `Resource ${i + 1}`, description: 'Original synthetic reference', body: '# Synthetic skill\n' + Array.from({ length: 50 }, (_, n) => `Line ${n + 1}: This fixture validates single-scroll editing.`).join('\n'), files: { 'reference.txt': 'Reference text' }, revision: 1, enabled: true, dependencies: [], provenance: 'original synthetic', license: 'MIT' }));

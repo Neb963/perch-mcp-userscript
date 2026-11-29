@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NotificationChannel, type NotificationSocket } from "../../apps/userscript/src/notifications.js";
+import { NotificationChannel, type NotificationSocket } from "../../apps/extension/src/notifications.js";
 
 class FakeSocket implements NotificationSocket {
   readyState = 0;

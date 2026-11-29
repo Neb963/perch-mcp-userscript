@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {MemoryStore} from "../../apps/userscript/src/storage.js";
+import {MemoryStore} from "../../apps/extension/src/storage.js";
 import {BackgroundStateClient,installExtensionStateBroker,
  type ExtensionRuntime,type ExtensionSender} from "../../apps/extension/src/state-broker.js";
 import {SCOPE_CHANNEL} from "../../apps/extension/src/protocol.js";

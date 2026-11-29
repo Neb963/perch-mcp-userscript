@@ -1,7 +1,7 @@
 import { startPerchMcpExtension, pausePerchMcpExtension,
   openPerchMcpExtensionManager,
-  type BrowserPlatform } from "../../userscript/src/main.js";
-import { BrowserError } from "../../userscript/src/native-types.js";
+  type BrowserPlatform } from "./main.js";
+import { BrowserError } from "./native-types.js";
 import { BackgroundStateClient,type ExtensionRuntime,
   type ExtensionSender } from "./state-broker.js";
 import { BOOT_CHANNEL } from "./activation-handler.js";

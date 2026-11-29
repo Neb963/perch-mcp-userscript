@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { executeCompute, createComputeWorkerClient, runComputeWorker, ExecutionError, type ComputeFileBroker, type ComputeWrite } from '../../apps/userscript/src/compute.js';
-import { PreviewAdapter, createNativePreviewBridge } from '../../apps/userscript/src/preview.js';
-import { fetchPublic, validatePublicFetchUrl } from '../../apps/userscript/src/public-fetch.js';
+import { executeCompute, createComputeWorkerClient, runComputeWorker, ExecutionError, type ComputeFileBroker, type ComputeWrite } from '../../apps/extension/src/compute.js';
+import { PreviewAdapter, createNativePreviewBridge } from '../../apps/extension/src/preview.js';
+import { fetchPublic, validatePublicFetchUrl } from '../../apps/extension/src/public-fetch.js';
 
 function fixture() {
   const files = new Map<string, Uint8Array>([['main.pjs', new TextEncoder().encode('hello')], ['scratch/binary', new Uint8Array([0, 255, 128])]]);

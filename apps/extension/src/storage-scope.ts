@@ -1,4 +1,4 @@
-import { BrowserError } from "../../userscript/src/native-types.js";
+import { BrowserError } from "./native-types.js";
 
 /** A verified capability originates in the privileged extension background
  * after independent gateway lease/Registry checks. Never construct it from

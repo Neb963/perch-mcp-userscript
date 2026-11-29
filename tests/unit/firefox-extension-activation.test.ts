@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { ExtensionActivation,ACTIVATION_KEY,INSTALLATION_KEY } from "../../apps/extension/src/activation.js";
 
 const ack={legacyUserscriptStopped:true,existingEffectsReconciled:true,

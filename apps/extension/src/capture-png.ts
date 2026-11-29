@@ -1,4 +1,4 @@
-import { BrowserError, base64ToBytes, bytesToBase64, digest } from "../../userscript/src/native-types.js";
+import { BrowserError, base64ToBytes, bytesToBase64, digest } from "./native-types.js";
 
 /** Only actual Firefox captureTab pixels are accepted. No DOM rendering,
  * arbitrary data URLs, image paths, editor screenshots or gallery storage.

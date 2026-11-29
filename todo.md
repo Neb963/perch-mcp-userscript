@@ -1,15 +1,11 @@
 # Current work
 
-Phase: C09 — coordinated cutover verification
+Phase: C10 — extension runtime relocation
 Branch: consolidation
 
 ## Active checklist
-- [x] Current operator guide and 11-domain-skill knowledge source prepared; package reads current knowledge directly, not build-time legacy text substitution. Historical runtime Resource sources retained until reader/retirement phases.
-- [x] Removed obsolete normal documentation after inventory of executable consumers; historical material remains in Git history; independent wire fixture preserved.
-- [x] Replaced release builder and artifact verification with XPI/Worker/current knowledge, exact SHA/tree/spec/fixture/checksums and allowlists. Exact-head transition CI passed; final conformance qualification remains pending.
-- [x] C08 transition evidence harness: actual Node runner outcomes, exact source/spec/wire identity, stable case mappings, explicit missing and pending tiers, strict failure; independent SDK fixture assertion and broad PR triggers. Replaced obsolete historical document tests; runtime regression tests retained.
-- [ ] Review all remaining clause/case gaps against SPEC and extend in C10–C22; strict qualification must reject missing mandatory cases.
-- [ ] Complete coordinated cutover and exact-head offline checks (C09); retain extraction map until final review.
+- [x] Relocate 35 runtime source files into apps/extension/src, rename detailed editor manager to editor-manager.ts to avoid options manager collision, update imports/build/test paths mechanically.
+- [ ] Verify exact-head typecheck, tests, build, source/attach/recovery and unchanged 19-tool wire fixture; correct only relocation regressions.
 
 ## Completed phases
 C00: baseline main b3b7877cd7f961fcfc44245f8602961e045acc47 / tree 8f6a849998ef3a8454bd1a10b72abac15c8e20a1; [CI 46292688782](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46292688782) 895 passed, 0 failed, 1 historical F16 expiry skip. Baseline inventory and descriptor digests in .consolidation/baseline.json; not exact-head qualification.
@@ -25,6 +21,8 @@ C05: SPEC.md adopted as sole normative prose. All 1,337 original register IDs an
 
 C06–C08: transition CI [46310167967](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46310167967) at 4c12d8bcfb40d88f9af96837c67ed43d84ee1ecb passed typecheck, 873 tests (0 failed, 1 historical skip), synthetic capacity, package build, artifact checks and Worker dry-run. Conformance report: 73 clauses, 67 cases, 124 unresolved, offlineComplete=false. Obsolete normal documentation removed in C09 candidate; verify new head before completing C09.
 
+C09: removed 141 superseded documentation files, checked current links, kept temporary extraction for final review; exact-head [CI 46310503150](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46310503150) at e9e47b49b74d310ff93be0a7d28e46d7252625e6 passed all offline workflow steps. No full qualification claim.
+
 ## Baseline protected identities
 - Firefox manifest source `apps/extension/src/manifest.ts`: Gecko ID `perch-mcp@neb963.local`, minimum Firefox 153.0, MV2, event background, static compute-worker.js. Gateway origin `https://perch-mcp-userscript.peterconemannn.workers.dev`; preserve issuer/audience/redirect identity, not just version.
 - `apps/gateway/wrangler.jsonc`: Registry and Workspace classes; REGISTRY, WORKSPACES, OAUTH_KV bindings; SQLite migration tag v1. V2 assignment/execution and binary payloads enabled, storage prepare, push/admission budget/provider writes disabled. Do not mutate deployment flags.
@@ -39,4 +37,4 @@ C06–C08: transition CI [46310167967](https://github.com/Neb963/perch-mcp-users
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: verify C09 exact-head CI and current documentation links, then C10 extension relocation. Transition report is not qualification; missing mandatory cases remain explicit. Runtime conformance still incomplete.
+Next action: verify C10 exact-head CI; then C11 remove standalone bootstrap/GM fallback after proving extension independence. C13 public contract convergence is independently eligible after C09.

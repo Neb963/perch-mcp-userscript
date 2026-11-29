@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isRetryableGatewayFailure } from '../../apps/userscript/src/connection-failures.js';
+import { isRetryableGatewayFailure } from '../../apps/extension/src/connection-failures.js';
 
 test('gateway-wide HTTP 500/503 and transport errors recover; ownership/security failures do not',()=>{
   for(const code of ['INTERNAL_ERROR','GATEWAY_DEGRADED','GATEWAY_TIMEOUT',

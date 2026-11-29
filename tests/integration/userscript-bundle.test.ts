@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { JSDOM } from "jsdom";
 test("single bundled userscript starts offline without blocking or changing the native editor", async () => {
   const bundled = await build({
-    entryPoints: ["apps/userscript/src/main.ts"],
+    entryPoints: ["apps/extension/src/main.ts"],
     bundle: true,
     write: false,
     platform: "browser",

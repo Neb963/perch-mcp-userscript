@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { installExtensionRecoveryReader,RECOVERY_CHANNEL } from "../../apps/extension/src/recovery-handler.js";
 import type { ExtensionSender } from "../../apps/extension/src/state-broker.js";
 import type { OperatorRuntime } from "../../apps/extension/src/activation-handler.js";

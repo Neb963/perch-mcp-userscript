@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
-import { GatewayTransport } from "../../apps/userscript/src/transport.js";
-import { BrowserController } from "../../apps/userscript/src/controller.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
-import { NativeAdapter } from "../../apps/userscript/src/adapter.js";
+import { GatewayTransport } from "../../apps/extension/src/transport.js";
+import { BrowserController } from "../../apps/extension/src/controller.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
+import { NativeAdapter } from "../../apps/extension/src/adapter.js";
 test(
   "actual controller transports durable read and draft write through local SQLite gateway",
   { timeout: 30000 },
@@ -234,8 +234,8 @@ test('bundled v2 controller obtains one permit and publishes through the real lo
     h.mf.dispatchFetch(String(url),init as never)) as unknown as typeof fetch);
   await transport.initialize();
   const { default: vm }=await import('node:vm');
-  const bundled=await build({stdin:{contents:`export {BrowserController} from './apps/userscript/src/controller.ts';
-    export {NativeAdapter} from './apps/userscript/src/adapter.ts';`,resolveDir:process.cwd()},
+  const bundled=await build({stdin:{contents:`export {BrowserController} from './apps/extension/src/controller.ts';
+    export {NativeAdapter} from './apps/extension/src/adapter.ts';`,resolveDir:process.cwd()},
     bundle:true,write:false,format:'iife',globalName:'V2Fixture',platform:'browser',target:'firefox128'});
   const realm=vm.createContext({TextEncoder,TextDecoder,crypto,console,fetch:()=>{throw new Error('NO_NETWORK');},
     setTimeout,clearTimeout,setInterval,clearInterval,AbortController,AbortSignal,structuredClone,atob,btoa,URL,

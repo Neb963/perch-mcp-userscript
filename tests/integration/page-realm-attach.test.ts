@@ -6,7 +6,7 @@ import { JSDOM } from "jsdom";
 
 test("bundled Violentmonkey content script reads real Firefox page identity without unisolating credentials", async () => {
   const bundled = await build({
-    entryPoints: ["apps/userscript/src/main.ts"],
+    entryPoints: ["apps/extension/src/main.ts"],
     bundle: true,
     write: false,
     platform: "browser",

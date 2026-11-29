@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { uploadImageResult } from '../../apps/userscript/src/image-transfer.js';
+import { uploadImageResult } from '../../apps/extension/src/image-transfer.js';
 import { activateSyntheticNative, issueSyntheticToken, type Harness } from '../fixtures/optimization-client.js';
 import { createCapacityHarness, type CapacityFixture } from './gateway-capacity-harness.js';
 

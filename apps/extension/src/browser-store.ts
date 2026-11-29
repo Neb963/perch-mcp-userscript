@@ -1,4 +1,4 @@
-import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { BrowserError, type KeyValueStore } from "./native-types.js";
 
 /** Extension-owned storage.local, never page localStorage or legacy GM.
  * Per-key writes are independently published. Multi-key writes are not

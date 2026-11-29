@@ -29,7 +29,7 @@ export async function buildFirefoxShell(version: string): Promise<void> {
   // Run QuickJS in an extension-origin static Worker. No Blob-worker CSP
   // exception and no duplicate embedded worker source in content.js.
   await build({
-    entryPoints:["apps/userscript/src/compute-worker.ts"],
+    entryPoints:["apps/extension/src/compute-worker.ts"],
     bundle:true,
     outfile:directory+"/compute-worker.js",
     format:"iife",

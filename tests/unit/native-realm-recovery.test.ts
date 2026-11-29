@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { nativeBytes, NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { BrowserController } from '../../apps/userscript/src/controller.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import { BrowserError } from '../../apps/userscript/src/native-types.js';
-import { SourceTools } from '../../apps/userscript/src/source-tools.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
-import type { GatewayTransport } from '../../apps/userscript/src/transport.js';
+import { nativeBytes, NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { BrowserController } from '../../apps/extension/src/controller.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { BrowserError } from '../../apps/extension/src/native-types.js';
+import { SourceTools } from '../../apps/extension/src/source-tools.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
+import type { GatewayTransport } from '../../apps/extension/src/transport.js';
 
 test('page-realm ArrayBuffer preserves binary and empty bytes, rejecting stale declared lengths', async () => {
   const context = vm.createContext({});

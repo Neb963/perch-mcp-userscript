@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ImageTransferHandler, isImageTransferTool, IMAGE_MAX_BYTES, IMAGE_CHUNK_BYTES, IMAGE_TTL_MS, type ImageLease, type ImageOperation } from "../../apps/gateway/src/image-transfer.js";
-import { uploadImageResult } from "../../apps/userscript/src/image-transfer.js";
+import { uploadImageResult } from "../../apps/extension/src/image-transfer.js";
 import { projectMcpImages } from "../../apps/gateway/src/mcp-media.js";
 
 class MemoryRecords {

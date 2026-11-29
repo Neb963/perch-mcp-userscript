@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { BrowserError, digest, snapshotRevision, utf8, type FileWrite, type NativeIdentity } from '../../apps/userscript/src/native-types.js';
-import { SourceTools } from '../../apps/userscript/src/source-tools.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
+import { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { BrowserError, digest, snapshotRevision, utf8, type FileWrite, type NativeIdentity } from '../../apps/extension/src/native-types.js';
+import { SourceTools } from '../../apps/extension/src/source-tools.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 
 function fixture() {
   const identity:NativeIdentity={generatorId:'g-1',slug:'synthpin',draftId:''};

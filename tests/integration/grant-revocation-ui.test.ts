@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { mountManager, type ManagerClient } from "../../apps/userscript/src/manager.js";
+import { mountManager, type ManagerClient } from "../../apps/extension/src/editor-manager.js";
 
 async function waitFor(condition: () => boolean): Promise<void> {
   const deadline = Date.now() + 8000;

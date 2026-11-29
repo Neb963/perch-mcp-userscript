@@ -17,7 +17,7 @@ import {
   type ManagerClient,
   type ManagerHandle,
   type WorkspaceTransitionReceipt,
-} from "./manager.js";
+} from "./editor-manager.js";
 
 declare const unsafeWindow: Window;
 declare const cloneInto:

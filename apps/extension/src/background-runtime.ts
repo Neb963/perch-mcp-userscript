@@ -1,4 +1,4 @@
-import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { BrowserError, type KeyValueStore } from "./native-types.js";
 import { ExtensionActivation, ACTIVATION_KEY, INSTALLATION_KEY } from "./activation.js";
 import { installExtensionActivationHandler, type OperatorRuntime } from "./activation-handler.js";
 import { installExtensionStateBroker, authorizeStorageSender,

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const { chromium, firefox } = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright-core');
 const engine = process.env.BROWSER_ENGINE === 'firefox' ? firefox : chromium;
 if (!process.env.BROWSER_EXECUTABLE) throw new Error('Set BROWSER_EXECUTABLE to an installed browser.');
-const bundle = await build({ stdin: { contents: 'export {readImage} from "./apps/userscript/src/runtime-tools.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', globalName: 'perchImageTest', platform: 'browser', logLevel: 'silent' });
+const bundle = await build({ stdin: { contents: 'export {readImage} from "./apps/extension/src/runtime-tools.ts";', resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', globalName: 'perchImageTest', platform: 'browser', logLevel: 'silent' });
 const browser = await engine.launch({ headless: true, executablePath: process.env.BROWSER_EXECUTABLE, ...(process.env.BROWSER_ENGINE === 'firefox' ? {} : { args: ['--no-sandbox', '--disable-dev-shm-usage'] }) });
 try {
   const page = await browser.newPage();

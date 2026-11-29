@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveNativePageRealm } from "../../apps/userscript/src/page-context.js";
+import { resolveNativePageRealm } from "../../apps/extension/src/page-context.js";
 
 test("Violentmonkey Firefox content mode resolves real page instead of isolated unsafeWindow", () => {
   const page = {

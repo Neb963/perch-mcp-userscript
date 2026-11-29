@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { boundEpochChunkKeys, BoundObjectStore, exportWorkspaceEvidence, hasQuarantinedWorkspaceData, inspectBoundStage,
-  readBoundCheckpoint, resolveBindingStorage } from '../../apps/userscript/src/binding-storage.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import { bytesToBase64, digest } from '../../apps/userscript/src/native-types.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
-import type { NativeAdapter } from '../../apps/userscript/src/adapter.js';
+  readBoundCheckpoint, resolveBindingStorage } from '../../apps/extension/src/binding-storage.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
+import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
 
 const tuple = { workspaceId: 'workspace-1', installationId: 'inst-1', assignmentGeneration: 1,
   bindingGeneration: 2, epoch: 3, generatorId: 'id-1', draftId: '' };

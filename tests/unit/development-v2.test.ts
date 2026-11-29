@@ -4,12 +4,12 @@ import { z } from 'zod/v4';
 import { discoveryInputSchema } from '../../apps/gateway/src/tool-catalog-compat.js';
 import { browserToolSchemas, developmentToolDefinitions, parseDevelopmentCall, requiredPermissionsV2 } from '../../packages/contracts/src/development-v2.js';
 import { ToolError } from '../../packages/contracts/src/errors.js';
-import { executeDevelopment, type DevelopmentContext } from '../../apps/userscript/src/development-v2.js';
-import { executeCompute } from '../../apps/userscript/src/compute.js';
-import { BrowserError, digest } from '../../apps/userscript/src/native-types.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
-import type { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
+import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
+import { executeCompute } from '../../apps/extension/src/compute.js';
+import { BrowserError, digest } from '../../apps/extension/src/native-types.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
+import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
 
 async function fixture(tool: string, args: Record<string,unknown>) {
   const store = new MemoryStore();
@@ -423,7 +423,7 @@ test('Invalid batch tail has zero effects. Valid batch reports partial on a fail
 
 test('actual-pixel capture reports an unavailable interface and opens no surface',async()=>{
   const {JSDOM}=await import('jsdom');
-  const {DevelopmentPreview}=await import('../../apps/userscript/src/development-preview.js');
+  const {DevelopmentPreview}=await import('../../apps/extension/src/development-preview.js');
   const dom = new JSDOM('<iframe id="outputIframeEl"></iframe>');
   try {
     const f=await fixture('capture_page_image',{});
@@ -439,7 +439,7 @@ test('actual-pixel capture reports an unavailable interface and opens no surface
 
 test('preview proof is cleared on document load and failed refresh',async()=>{
   const {JSDOM}=await import('jsdom');
-  const {PreviewAdapter}=await import('../../apps/userscript/src/preview.js');
+  const {PreviewAdapter}=await import('../../apps/extension/src/preview.js');
   const dom=new JSDOM('<iframe id="outputIframeEl"></iframe>');
   try {
     const frame=dom.window.document.querySelector('iframe')!;
@@ -467,7 +467,7 @@ test('preview proof is cleared on document load and failed refresh',async()=>{
 });
 
 test('Save uses the native revision and independent saved base, leaving a hold after uncertainty',async()=>{
-  const {saveDevelopment}=await import('../../apps/userscript/src/development-save.js');
+  const {saveDevelopment}=await import('../../apps/extension/src/development-save.js');
   const f=await fixture('save_generator',{});
   f.context.envelope.permissions.push('SAVE');
   const identity={generatorId:'generator',slug:'fixture',draftId:''};

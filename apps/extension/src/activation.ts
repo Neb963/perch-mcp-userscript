@@ -1,4 +1,4 @@
-import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { BrowserError, type KeyValueStore } from "./native-types.js";
 
 /** Extension-owned operator gate. Only the privileged background/manager may
  * mutate this record. Never expose these keys through the content store RPC.

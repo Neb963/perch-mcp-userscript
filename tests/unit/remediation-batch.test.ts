@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { ExecutionError } from '../../apps/userscript/src/compute.js';
-import { executeDevelopment, type DevelopmentContext } from '../../apps/userscript/src/development-v2.js';
-import { digest, BrowserError } from '../../apps/userscript/src/native-types.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
+import { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { ExecutionError } from '../../apps/extension/src/compute.js';
+import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
+import { digest, BrowserError } from '../../apps/extension/src/native-types.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import { batchResultBudget, parseDevelopmentCall } from '../../packages/contracts/src/development-v2.js';
 
 const fixtureTarget = 'w2.fixture.1.1';

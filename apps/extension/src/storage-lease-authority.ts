@@ -1,4 +1,4 @@
-import { BrowserError, digest, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import { type ExtensionSender, authorizeStorageSender } from "./state-broker.js";
 import type { VerifiedStorageScope } from "./storage-scope.js";
 

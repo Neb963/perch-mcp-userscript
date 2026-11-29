@@ -1,4 +1,4 @@
-import { BrowserError } from "../../userscript/src/native-types.js";
+import { BrowserError } from "./native-types.js";
 import { MANAGER_CHANNEL } from "./activation-handler.js";
 import { PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
 import { RECOVERY_CHANNEL } from "./recovery-handler.js";

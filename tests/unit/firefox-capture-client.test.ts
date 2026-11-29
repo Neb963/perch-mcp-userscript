@@ -5,7 +5,7 @@ import { deflateSync } from "node:zlib";
 import { JSDOM } from "jsdom";
 import { createFirefoxPreviewCapturePort } from "../../apps/extension/src/capture-client.js";
 import type { BrowserEnvelopeV2 } from "../../packages/contracts/src/operations-v2.js";
-import type { NativeIdentity } from "../../apps/userscript/src/native-types.js";
+import type { NativeIdentity } from "../../apps/extension/src/native-types.js";
 
 /** Synthetic, CRC-valid and deflated RGBA PNG; no browser compositor is mocked
  * as a successful real Firefox proof by this fixture. */

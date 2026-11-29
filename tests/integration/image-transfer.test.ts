@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createCapacityHarness } from "./gateway-capacity-harness.js";
-import { uploadImageResult } from "../../apps/userscript/src/image-transfer.js";
+import { uploadImageResult } from "../../apps/extension/src/image-transfer.js";
 import { projectMcpImages } from "../../apps/gateway/src/mcp-media.js";
 
 test("actual local SQLite gateway transfers >512 KiB image through bounded lease requests and enforces read scope", async () => {

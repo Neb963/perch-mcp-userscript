@@ -1,11 +1,11 @@
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
-import { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
-import { SourceTools, parsePatch } from '../../apps/userscript/src/source-tools.js';
-import { ChunkStore, MemoryStore } from '../../apps/userscript/src/storage.js';
-import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, copyArrayBuffer, decodeText, equalBytes, isUint8Array, utf8, type NativeSnapshot } from '../../apps/userscript/src/native-types.js';
+import { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
+import { SourceTools, parsePatch } from '../../apps/extension/src/source-tools.js';
+import { ChunkStore, MemoryStore } from '../../apps/extension/src/storage.js';
+import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, copyArrayBuffer, decodeText, equalBytes, isUint8Array, utf8, type NativeSnapshot } from '../../apps/extension/src/native-types.js';
 function fixture(){let pjs='animal\n  otter\n';let html='<h1>Fixture</h1>\n';let draft='';const files=new Map<string,Uint8Array>([['empty.bin',new Uint8Array()],['bytes.bin',new Uint8Array([0,255,1,128,10])]]);const page={userOwnsThisGenerator:true,userCanSaveThisGenerator:()=>true,app:{data:{generator:{id:123,name:'fixture',publicId:'public-fixture'}},userOwnsThisGenerator:true,saveGenerator:async()=>({status:'saved'})},modelTextEditor:{state:{readOnly:false},getValue:()=>pjs,setValue:(v:string)=>{pjs=v;},isClean:()=>false},outputTemplateEditor:{state:{readOnly:false},getValue:()=>html,setValue:(v:string)=>{html=v;},isClean:()=>false},srcState:{ready:async()=>{},idle:async()=>{},getDraftId:()=>draft,list:()=>Object.fromEntries([...files.entries()].map(([path,bytes])=>[path,{size:bytes.length}])),readFile:(path:string)=>files.get(path)!,writeFile:(path:string,bytes:Uint8Array)=>{files.set(path,bytes.slice());},deleteFile:(path:string)=>{files.delete(path);},isDirty:()=>true,hasPending:()=>false},aiAgentActivityState:()=>({active:false,unknown:false,reason:'',queueHeldOnly:false}),__aiGeneratorGuard:{blocked:()=>false},__editorReady:true,__draftChoiceSettled:true,currentInterfaceMode:'edit',perchanceSaveState:'unsaved'};const adapter=new NativeAdapter(page);const store=new MemoryStore();const vfs=new VirtualFileSystem(adapter,store,'fixture');return{page,files,adapter,vfs,store,tools:new SourceTools(vfs,adapter),manualPjs:(v:string)=>{pjs=v;},switchDraft:(v:string)=>{draft=v;}};}
 const rejectsCode=(code:string)=>(error:unknown)=>error instanceof BrowserError&&error.code===code;
 test('read-only probe projects identifiers without native store credentials',async()=>{const f=fixture();(f.page.app as unknown as {store:unknown}).store={sessionToken:'SENSITIVE'};const report=await f.adapter.probe();assert.equal(report.ready,true);assert.equal(report.identity?.generatorId,'123');assert.equal(report.identity?.draftId,'');assert.ok(!JSON.stringify(report).includes('SENSITIVE'));});
@@ -129,12 +129,12 @@ test('successful text/base64 write receipts include byte-accurate SHA-256; faile
  assert.equal(written.status,'SUCCEEDED');
  assert.equal(written.path,'scratch/utf8.txt');
  assert.equal(written.bytes,utf8.encode(contents).length);
- assert.equal(written.sha256,await import('../../apps/userscript/src/native-types.js').then(m=>m.digest(utf8.encode(contents))));
+ assert.equal(written.sha256,await import('../../apps/extension/src/native-types.js').then(m=>m.digest(utf8.encode(contents))));
  const empty=await f.tools.call('save_b64_file',{path:'scratch/empty.bin',data:''}) as {
   status:string;bytes:number;sha256:string;
  };
  assert.equal(empty.bytes,0);
- assert.equal(empty.sha256,await import('../../apps/userscript/src/native-types.js').then(m=>m.digest(new Uint8Array())));
+ assert.equal(empty.sha256,await import('../../apps/extension/src/native-types.js').then(m=>m.digest(new Uint8Array())));
  const before=await f.vfs.snapshot();
  await assert.rejects(f.tools.call('write',{
   path:'scratch/fail.txt',content:'new',expectedRevision:'stale'

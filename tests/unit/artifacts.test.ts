@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ArtifactStore } from "../../apps/userscript/src/artifacts.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
+import { ArtifactStore } from "../../apps/extension/src/artifacts.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
 test("artifacts capture exact immutable bytes and enforce binding scope", async () => {
   const store = new ArtifactStore(new MemoryStore());
   const bytes = new Uint8Array([0, 255, 1, 128, 10]);

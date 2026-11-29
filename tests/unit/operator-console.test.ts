@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {JSDOM} from "jsdom";
-import {mountManager, type ManagerClient} from "../../apps/userscript/src/manager.js";
-import {operatorGate} from "../../apps/userscript/src/operator-console.js";
-import {operatorConsoleStyles} from "../../apps/userscript/src/operator-console.css.js";
+import {mountManager, type ManagerClient} from "../../apps/extension/src/editor-manager.js";
+import {operatorGate} from "../../apps/extension/src/operator-console.js";
+import {operatorConsoleStyles} from "../../apps/extension/src/operator-console.css.js";
 
 const tick=()=>new Promise<void>(r=>setTimeout(r,10));
 async function until(predicate:()=>boolean,tries=150):Promise<void>{

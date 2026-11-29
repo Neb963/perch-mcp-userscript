@@ -6,7 +6,7 @@ import { JSDOM } from "jsdom";
 
 test("bundled bootstrap stops automatic retries on classified Registry corruption", { timeout: 16000 }, async () => {
   const bundled = await build({
-    entryPoints: ["apps/userscript/src/main.ts"],
+    entryPoints: ["apps/extension/src/main.ts"],
     bundle: true, write: false, platform: "browser", format: "iife",
     target: "firefox128",
     define: { __COMPUTE_WORKER_SOURCE__: JSON.stringify("/* compute not invoked */") },

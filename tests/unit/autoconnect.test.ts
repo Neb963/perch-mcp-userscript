@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reconnectCandidate } from "../../apps/userscript/src/autoconnect.js";
+import { reconnectCandidate } from "../../apps/extension/src/autoconnect.js";
 
 const identity = {
   generatorId: "6b085395dda8641ac074535f",

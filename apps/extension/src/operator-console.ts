@@ -1,5 +1,5 @@
-import type {ManagerClient, ManagerHandle, ManagerIdentity, ManagerOptions, ManagerStatus, WorkspaceTransitionReceipt} from "./manager.js";
-import {buildDiagnosticReport} from "./manager.js";
+import type {ManagerClient, ManagerHandle, ManagerIdentity, ManagerOptions, ManagerStatus, WorkspaceTransitionReceipt} from "./editor-manager.js";
+import {buildDiagnosticReport} from "./editor-manager.js";
 import {operatorConsoleStyles} from "./operator-console.css.js";
 
 declare const __PERCH_RELEASE_COMMIT__:string;

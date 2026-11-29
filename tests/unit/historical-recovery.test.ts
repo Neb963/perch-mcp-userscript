@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { BoundObjectStore, resolveBindingStorage } from '../../apps/userscript/src/binding-storage.js';
-import { BrowserController } from '../../apps/userscript/src/controller.js';
-import { bytesToBase64, digest, snapshotRevision, utf8 } from '../../apps/userscript/src/native-types.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import type { GatewayTransport } from '../../apps/userscript/src/transport.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
+import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { BoundObjectStore, resolveBindingStorage } from '../../apps/extension/src/binding-storage.js';
+import { BrowserController } from '../../apps/extension/src/controller.js';
+import { bytesToBase64, digest, snapshotRevision, utf8 } from '../../apps/extension/src/native-types.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import type { GatewayTransport } from '../../apps/extension/src/transport.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 
 const tuple = {workspaceId:'workspace-recovery', installationId:'install-recovery',
   assignmentGeneration:1, bindingGeneration:1, epoch:1, generatorId:'generator-recovery', draftId:''};

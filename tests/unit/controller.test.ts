@@ -4,15 +4,15 @@ import {
   BrowserController,
   type AdditionalTools,
   type RuntimeContext,
-} from "../../apps/userscript/src/controller.js";
-import { NativeAdapter } from "../../apps/userscript/src/adapter.js";
-import { GatewayTransport } from "../../apps/userscript/src/transport.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
+} from "../../apps/extension/src/controller.js";
+import { NativeAdapter } from "../../apps/extension/src/adapter.js";
+import { GatewayTransport } from "../../apps/extension/src/transport.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
 import type {
   KeyValueStore,
   NativeIdentity,
-} from "../../apps/userscript/src/native-types.js";
-import type { SourceTools } from "../../apps/userscript/src/source-tools.js";
+} from "../../apps/extension/src/native-types.js";
+import type { SourceTools } from "../../apps/extension/src/source-tools.js";
 import { toolResultSchema } from "../../packages/contracts/src/index.js";
 import type {
   Envelope,

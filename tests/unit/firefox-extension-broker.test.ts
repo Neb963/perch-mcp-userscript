@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BackgroundStateClient,authorizeStorageSender,installExtensionStateBroker,
   parseStateRequest,type ExtensionRuntime,type ExtensionSender } from "../../apps/extension/src/state-broker.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
 import type { VerifiedStorageScope } from "../../apps/extension/src/storage-scope.js";
 const currentScope:VerifiedStorageScope={
   installationId:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",

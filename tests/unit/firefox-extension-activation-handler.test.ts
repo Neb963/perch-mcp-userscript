@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { ExtensionActivation } from "../../apps/extension/src/activation.js";
 import { installExtensionActivationHandler,
   MANAGER_CHANNEL,BOOT_CHANNEL,type OperatorRuntime } from "../../apps/extension/src/activation-handler.js";

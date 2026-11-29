@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { BoundObjectStore, resolveBindingStorage } from '../../apps/userscript/src/binding-storage.ts';
-import { MemoryStore } from '../../apps/userscript/src/storage.ts';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.ts';
+import { BoundObjectStore, resolveBindingStorage } from '../../apps/extension/src/binding-storage.ts';
+import { MemoryStore } from '../../apps/extension/src/storage.ts';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.ts';
 
 const store = new MemoryStore();
 const binding = {

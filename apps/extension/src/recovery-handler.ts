@@ -1,6 +1,6 @@
-import { BrowserError,type KeyValueStore } from "../../userscript/src/native-types.js";
+import { BrowserError,type KeyValueStore } from "./native-types.js";
 import { listHistoricalRecoveryScopes,requireHistoricalRecoveryScope,
-  readHistoricalJournal } from "../../userscript/src/historical-recovery.js";
+  readHistoricalJournal } from "./historical-recovery.js";
 import type { ExtensionSender } from "./state-broker.js";
 import type { OperatorRuntime } from "./activation-handler.js";
 

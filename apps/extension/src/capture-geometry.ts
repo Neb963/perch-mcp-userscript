@@ -1,4 +1,4 @@
-import { BrowserError } from "../../userscript/src/native-types.js";
+import { BrowserError } from "./native-types.js";
 
 /** Conservative side-effect-free DOM checks performed by the isolated
  * content controller before and after Firefox browser.tabs.captureTab(rect).
