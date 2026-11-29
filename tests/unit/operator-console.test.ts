@@ -149,7 +149,9 @@ test("old records have a visible, independently confirmed delete path",async()=>
     await f.manager.open("Settings");
     assert.match(f.root.textContent??"",/Delete previous configuration/);
     f.input("Type DELETE to confirm").value="DELETE";
-    f.click("Delete old configuration");
+    f.click("Delete previous configuration");
+    await until(()=>f.root.textContent?.includes("Confirm change")??false);
+    f.click("Confirm change");
     await until(()=>f.oldCount()===0);
     assert.ok(f.calls.some(c=>c.path.endsWith("/legacy/reset")&&c.method==="POST"));
     assert.doesNotMatch(f.root.textContent??"",/Delete previous configuration/);
@@ -277,5 +279,63 @@ test("gateway refresh failure revokes stale management controls without hiding o
     f.click("Settings");
     assert.match(f.root.textContent??"",/Export debug report/);
     assert.match(f.root.textContent??"",/HTTPS gateway/);
+  }finally{f.close();}
+});
+
+test("operator home completes first Workspace, Connector, assignment, Binding and URL",async()=>{
+  let copied="";
+  const f=setup({copy:async text=>{copied=text;}});
+  try{
+    await f.manager.open();
+    assert.match(f.root.textContent??"",/Connect this editor/);
+    assert.equal(f.input("Workspace name").value,"generator");
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1&&
+      !!f.root.querySelector('[aria-label="Connector name"]'));
+    assert.equal(f.input("Connector name").value,"ChatGPT");
+    f.click("Create Connector");
+    await until(()=>f.connectors.length===1&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Assign Connector"&&!b.disabled));
+    f.click("Assign Connector");
+    await until(()=>f.ws[0]?.connectorId==="c1"&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Link this editor"&&!b.disabled));
+    f.click("Link this editor");
+    await until(()=>!!f.ws[0]?.binding&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Copy MCP URL"&&!b.disabled));
+    f.click("Copy MCP URL");
+    await until(()=>copied==="https://gateway.test/mcp/c1");
+    assert.equal(f.dom.window.document.querySelector<HTMLTextAreaElement>("#draft")!.value,"Original");
+  }finally{f.close();}
+});
+
+test("legacy retirement with unresolved effects requires explicit typed and checked consent",async()=>{
+  const f=setup();
+  const original=f.client.request;
+  let retired=0;
+  f.client.request=async(method,path,body,options)=>{
+    if(method==="GET"&&path.endsWith("/legacy"))
+      return {expectedRevision:1,legacyWorkspaces:3,legacyConnectors:2,
+        blockedWorkspaces:1,canDelete:false,canRetireWithAcknowledgement:true};
+    if(method==="POST"&&path.endsWith("/legacy/reset")){
+      assert.equal((body as any).confirm,"DELETE_LEGACY_WITH_UNCERTAIN_EFFECTS");
+      assert.equal((body as any).acknowledgeUncertainEffects,true);
+      retired++;
+      return {deletedWorkspaces:3,deletedConnectors:2,retiredUncertainWorkspaces:1};
+    }
+    return original(method,path,body,options);
+  };
+  try{
+    await f.manager.open("Settings");
+    assert.match(f.root.textContent??"",/unresolved operations/);
+    f.input("Type DELETE to confirm").value="DELETE";
+    f.click("Delete previous configuration");
+    await until(()=>f.root.textContent?.includes("Acknowledge unresolved old operations")??false);
+    assert.equal(retired,0);
+    const check=f.root.querySelector<HTMLInputElement>('[aria-label="Accept unresolved old operations"]')!;
+    assert.ok(check);check.checked=true;
+    f.click("Delete previous configuration");
+    await until(()=>f.root.textContent?.includes("Confirm change")??false);
+    f.click("Confirm change");
+    await until(()=>retired===1);
   }finally{f.close();}
 });
