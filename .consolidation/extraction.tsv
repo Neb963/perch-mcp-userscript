@@ -1669,3 +1669,33 @@ docs/v0.3/XPI-FIRST-RUN.md#L5-L34	baseline source	MERGE	REL-002	Exact package/ga
 docs/v0.3/USER-READY-PLAN.md#L1-L43	baseline source	MERGE	REL-002	Practical first run and diagnostics; prior cost numbers advisory for that iteration, consolidation retains earlier target measurement; one-second storage proof cache superseded by fresh proof.
 docs/RESOURCE_IMPLEMENTATION.md#archive and provenance	baseline source	MERGE	STORE-004	Retain original archival format/bytes, bounds and scope; active seeding/edit/import/export-to-active workflows retired.
 docs/RELEASE_VERIFICATION.md#historical record	baseline source	MERGE	REL-002	Historical tests are evidence not current qualification; legacy media/lifecycle and installer gates superseded.
+docs/optimization/STORAGE-MIGRATION.md#L7-L48	baseline source	MERGE	STORE-002	Independent exact flags, binary fences, authenticated migration receipt and rollback.
+docs/optimization/STORAGE-MIGRATION.md#L49-L85	baseline source	MERGE	STORE-001	Activity ordering, bounded stages, generation invalidation and cursor rules.
+docs/optimization/STORAGE-MIGRATION.md#L86-L119	baseline source	MERGE	STORE-004	Historical Resource storage and archive reader, active mutation superseded; no seed to retire.
+docs/optimization/STORAGE-MIGRATION.md#L120-L157	baseline source	MERGE	STORE-002	Bidirectional verification, pre-index outage branch, bounded progress and no stale fallback.
+docs/optimization/PERCH-MCP-OPTIMIZATION-PLAN.md#L131-L142	baseline source	MERGE	PERF-001	Advisory socket, explicit ticket, subscribe/fetch, rescan, hibernation, fallback.
+docs/optimization/PERCH-MCP-OPTIMIZATION-PLAN.md#L143-L152	baseline source	MERGE	CAP-004	Exact bounded BLOB/image wire chunks and archival readers, no active paid effect.
+docs/optimization/PERCH-MCP-OPTIMIZATION-PLAN.md#L153-L164	baseline source	MERGE	PERF-004	Estimate versus actual consumption, recovery reserve, ingress and incident containment.
+docs/optimization/PERCH-MCP-OPTIMIZATION-PLAN.md#L165-L217	baseline source	MERGE	REL-002	Migration fault and exact-head qualification, version and package supersession.
+docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md#L30-L39	baseline source	MERGE	STORE-003	Freeze/verify GM import provenance, physical durability and no dual writer.
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#L44-L49	baseline source	MERGE	PERF-001	Exact-origin transport and background suspension; explicit verified state transition.
+docs/v0.3/PERCH-MCP-V0.3-DESIGN-PROPOSAL.md#L59-L133	baseline source	MERGE	SYS-002	Retain security, consistency, metering, isolation and risk exits; rationale does not override normative amendments.
+OPERATOR-ACCEPTANCE.md#L1-L66	baseline source	MERGE	REL-002	All four owner gates remain independent; historical userscript package descriptions superseded.
+docs/TEST_PLAN.md#L5-L17	baseline source	MERGE	REL-002	Current evidence tiers and exact-head build, actual image/readback distinct.
+docs/TEST_PLAN.md#L19-L46	baseline source	MERGE	PERF-003	Retain applicable historical regression and capacity/soak targets; legacy provider and Resource parity retired.
+docs/TEST_PLAN.md#L47-L56	baseline source	MERGE	PERF-003	Hermetic O01–O07 workload and actual SQL, no production CI.
+docs/INSTALLATION.md#L1-L5	baseline source	MERGE	REL-001	Single-XPI supported package, explicit authorization and compatible reader.
+docs/INSTALLATION.md#L26-L60	baseline source	MERGE	REL-002	Dashboard-first authorized deploy, exact config identities, deployment-only Wrangler, no legacy bundle.
+docs/DEFAULT_WORKFLOW.md#L1-L17	baseline source	MERGE	REL-001	Agent-side guidance updated to 19 tools and explicit safe workflow, no active Resource engine.
+docs/VIOLENTMONKEY.md#L7-L13	baseline source	RETIRE	SYS-001	Owner EXT and IMPLEMENTATION §5 supersede legacy metadata/GM platform; retain isolation/transport invariants separately.
+docs/VIOLENTMONKEY.md#L25-L28	baseline source	MERGE	PERF-001	Advisory push/fallback and isolated credentials, not VM dependency.
+docs/HANDOFF.md#L3-L31	baseline source	RETIRE	REL-002	Historical phase and multiple-authority handoff superseded by IMPLEMENTATION and current SPEC; retain test/rollback obligations.
+docs/EVIDENCE.md#L5-L77	baseline source	EVIDENCE_ONLY	REL-002	Prior measurements, provider citations and feasibility, not exact candidate qualification.
+docs/PARITY_IMPLEMENTATION.md#legacy provider outcome matrix	baseline source	RETIRE	STORE-004	Unified 19-tool scope and tool disposition retire active provider media/state/lifecycle; preserve scoped uncertain intent/artifact readers.
+docs/v0.3/OPERATOR-QUICKSTART.md#L5-L46	baseline source	MERGE	AUTH-008	Current installed pairing retained; exact secret recovery explicit, version/provenance diagnosis not reset.
+docs/v0.3/OPERATOR-QUICKSTART.md#L48-L69	baseline source	MERGE	SCOPE-005	Latest automatic retirement without confirmation, nonblocking failure and stable key.
+docs/v0.3/OPERATOR-QUICKSTART.md#L70-L98	baseline source	MERGE	UI-002	Create/assign/link, pause/connect, exact approval; separate connection evidence.
+docs/v0.3/OPERATOR-QUICKSTART.md#L99-L113	baseline source	MERGE	MCP-001	Wire diagnostics/callback safety retained, subset diagnostic catalog retired by IMPLEMENTATION after compatibility qualification, exact Worker provenance.
+docs/GATEWAY_IMPLEMENTATION.md#L75-L79	baseline source	MERGE	AUTH-007	Validated configurable Registry and DCR budgets, no capacity promise.
+docs/SETUP.md#L18-L38	baseline source	MERGE	UI-001	Dashboard setup, exact copy, operator readiness and recovery; obsolete library/Agent flows superseded.
+README.md#L1-L45	baseline source	RETIRE	REL-001	Replace competing authority links and legacy artifact/status narrative with current SPEC and operator guide.
