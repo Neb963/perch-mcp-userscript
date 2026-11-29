@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Perch MCP — Firefox extension</title>
+<title>Perch MCP — extension setup</title>
 <style>
 :root{color-scheme:light dark;font:14px/1.45 system-ui,sans-serif}
 body{max-width:740px;margin:2.5rem auto;padding:0 1.5rem}
@@ -22,8 +22,10 @@ label input{margin-right:.55rem}
 <script src="manager.js" defer></script>
 </head>
 <body>
-<h1>Perch MCP</h1>
-<p class="muted">Firefox extension operator manager · workspace actions remain in the native Perchance editor</p>
+<h1>Perch MCP · Setup</h1>
+<p class="muted">Use this page only to activate the extension, approve pairing and inspect recovery.
+To manage Workspaces and Connectors, open your generator in Perchance Edit mode and
+click the Perch MCP Firefox toolbar button.</p>
 <section class="panel" aria-labelledby="status-heading">
 <h2 id="status-heading">Connection and identity</h2>
 <p id="state" role="status" aria-live="polite">Inactive — checking extension runtime</p>
@@ -31,7 +33,7 @@ label input{margin-right:.55rem}
 <div class="row"><button id="refresh" type="button">Refresh status</button></div>
 </section>
 <section class="panel" aria-labelledby="activation-heading">
-<h2 id="activation-heading">Fresh-pairing activation</h2>
+<h2 id="activation-heading">Activate the extension</h2>
 <p>No Violentmonkey compatibility data is imported automatically. A new XPI
 installation has an independent browser identity and must be paired again.
 The previous userscript must be stopped before enabling another writer.</p>
@@ -45,7 +47,7 @@ The previous userscript must be stopped before enabling another writer.</p>
 <p id="status-error" role="alert"></p>
 </section>
 <section class="panel" aria-labelledby="pairing-heading">
-<h2 id="pairing-heading">Approve paired gateway authority</h2>
+<h2 id="pairing-heading">Approve the gateway</h2>
 <p>After pairing inside the Perchance editor, inspect the exact HTTPS origin
 shown below. Grant extension background access only to that specific pairing.
 Replacing or recovering pairing requires renewed approval.</p>
@@ -58,7 +60,7 @@ Replacing or recovering pairing requires renewed approval.</p>
 <p id="pairing-error" role="alert"></p>
 </section>
 <section class="panel" aria-labelledby="recovery-heading">
-<h2 id="recovery-heading">Historical Holds and checkpoints (read-only)</h2>
+<h2 id="recovery-heading">Historical Holds and checkpoints</h2>
 <p>Inspect preserved recovery records from previous Bindings or Epochs.
 This does not resolve, discard, replay, save or restore an operation.</p>
 <button id="recovery-inspect" type="button">Inspect retained recovery</button>
