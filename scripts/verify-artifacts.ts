@@ -53,7 +53,7 @@ assert.deepEqual(release.firefoxExtension, {
   status: "XPI_OWNER_GATED_OFFLINE_CANDIDATE",
   operatorAccepted: false,
 });
-assert.match(new TextDecoder().decode(extensionFiles["manager.html"]!), /fresh-pairing activation/i);
+assert.match(new TextDecoder().decode(extensionFiles["manager.html"]!), /<h2 id="activation-heading">Activate the extension<\/h2>/i);
 assert.match(new TextDecoder().decode(extensionFiles["background.js"]!), /installPrivilegedExtensionServices/);
 assert.ok(extensionManifest.web_accessible_resources.includes("compute-worker.js"));
 assert.match(extensionManifest.content_security_policy, /wasm-unsafe-eval/);
