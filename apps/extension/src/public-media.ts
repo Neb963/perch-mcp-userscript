@@ -1,4 +1,4 @@
-import { validateToolCall } from '../../../packages/contracts/src/index.js';
+import { validateLegacyToolCall } from '../../../packages/contracts/src/index.js';
 import { base64ToBytes, bytesToBase64, canonicalPath, digest } from './native-types.js';
 
 export interface PublicMediaOperation { operationId: string; deadlineMs: number; signal?: AbortSignal }
@@ -57,7 +57,7 @@ export class PublicMedia {
   private async clean(key: string): Promise<void> { try { await this.options.evaluate(`delete globalThis[${quoted(key)}]; return {cleaned:true};`, 2000) } catch { /* Native navigation/reload also discards the unprivileged staging data. */ } }
   async generateImage(raw: Record<string, unknown>, operation: PublicMediaOperation): Promise<unknown> {
     this.gate(operation);
-    const args = validateToolCall('generate_image', raw), expectedRevision = await this.options.revision();
+    const args = validateLegacyToolCall('generate_image', raw), expectedRevision = await this.options.revision();
     const path = writableBinaryPath(typeof args.outputPath === 'string' ? args.outputPath : `scratch/images/${operation.operationId}.png`), key = '__perchMcpImage_' + crypto.randomUUID().replaceAll('-', '');
     const probe = await this.evaluate('return {available:typeof root!=="undefined" && typeof root.generateImage==="function"};', operation);
     if (probe.available !== true) throw new PublicMediaError('UNSUPPORTED_INTERFACE', 'Import the public text-to-image-plugin as generateImage in this preview; no source was changed automatically.');
@@ -86,7 +86,7 @@ export class PublicMedia {
     } finally { await this.clean(key) }
   }
   async uploadFile(raw: Record<string, unknown>, operation: PublicMediaOperation): Promise<unknown> {
-    this.gate(operation); const args = validateToolCall('upload_file', raw), expectedRevision = await this.options.revision();
+    this.gate(operation); const args = validateLegacyToolCall('upload_file', raw), expectedRevision = await this.options.revision();
     let bytes: Uint8Array, contentType = 'application/octet-stream';
     if (typeof args.path === 'string') bytes = (await this.options.readFile(canonicalPath(args.path))).slice();
     else if (typeof args.text === 'string') { bytes = new TextEncoder().encode(args.text); contentType = 'text/plain;charset=utf-8' }

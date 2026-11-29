@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { errorCodes, ToolError } from './errors.js';
-import { permissions, validateToolCall } from './tools.js';
+import { permissions, validateLegacyToolCall } from './legacy-tools.js';
 
 export const PROTOCOL_VERSION = 1;
 export const APP_VERSION = '0.3.0';
@@ -104,7 +104,7 @@ export function validateEnvelope(value: unknown, now = Date.now()): Envelope {
   if (!parsed.success) throw new ToolError('INVALID_INPUT', 'Invalid operation envelope.');
   if (parsed.data.deadlineMs <= now) throw new ToolError('TIMEOUT', 'Operation deadline expired before execution.');
   if (parsed.data.deadlineMs - now > LIMITS.maximumDeadlineMs) throw new ToolError('LIMIT_EXCEEDED', 'Operation deadline exceeds one hour.');
-  parsed.data.args = validateToolCall(parsed.data.tool, parsed.data.args);
+  parsed.data.args = validateLegacyToolCall(parsed.data.tool, parsed.data.args);
   return parsed.data;
 }
 

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  approvalRequiredForTool, assertNoPathCollisions, canonicalPath, defaultPermissions, developmentPermissions,
-  helperToolNames, parseEnvelopeJson, permissionsForTool, sha256, toolByName,
-  ToolError, toolDefinitions, toolResultSchema, validateEnvelope, validateGlob, validateToolCall,
+  legacyApprovalRequiredForTool, assertNoPathCollisions, canonicalPath, defaultPermissions, developmentPermissions,
+  legacyHelperToolNames, parseEnvelopeJson, legacyPermissionsForTool, sha256, legacyToolByName,
+  ToolError, legacyToolDefinitions, toolResultSchema, validateEnvelope, validateGlob, validateLegacyToolCall,
   type JsonSchema,
 } from '../../packages/contracts/src/index.js';
 
-const rejects = (name: string, input: unknown) => assert.throws(() => validateToolCall(name, input), (error: unknown) => error instanceof ToolError && error.code === 'INVALID_INPUT');
+const rejects = (name: string, input: unknown) => assert.throws(() => validateLegacyToolCall(name, input), (error: unknown) => error instanceof ToolError && error.code === 'INVALID_INPUT');
 function assertStrictObjects(schema: JsonSchema): void {
   if (schema.type === 'object') {
     assert.equal(schema.additionalProperties, false);
@@ -17,18 +17,18 @@ function assertStrictObjects(schema: JsonSchema): void {
 }
 
 test('historical contract decoder retains unique known names while migration readers remain', () => {
-  assert.equal(helperToolNames.length, 22);
-  const names = new Set(toolDefinitions.map(definition => definition.name));
-  assert.equal(names.size, toolDefinitions.length);
+  assert.equal(legacyHelperToolNames.length, 22);
+  const names = new Set(legacyToolDefinitions.map(definition => definition.name));
+  assert.equal(names.size, legacyToolDefinitions.length);
   assert.equal(names.has('platform_bug_report'), false);
-  for (const name of helperToolNames) assert(names.has(name), name);
+  for (const name of legacyHelperToolNames) assert(names.has(name), name);
   const productNames = ['workspace_status', 'workspace_snapshot', 'put_files', 'save_b64_file', 'read_b64_file', 'capture_page_image', 'list_files', 'rename_file', 'delete_file', 'checkpoint_create', 'checkpoint_list', 'checkpoint_restore', 'save_generator', 'generator_info', 'create_generator', 'rename_generator', 'duplicate_generator', 'set_listing', 'delete_generator', 'list_skills', 'list_workflows', 'get_workflow', 'get_instructions', 'search_documentation', 'read_documentation', 'operation_status', 'cancel_operation', 'editor_undo', 'editor_redo', 'preview_diagnostics'];
   for (const name of productNames) { assert(names.has(name), name); }
 });
 
-for (const definition of toolDefinitions) {
+for (const definition of legacyToolDefinitions) {
   test(`${definition.name}: representative input passes; routing overrides and unknown fields reject`, () => {
-    assert.doesNotThrow(() => validateToolCall(definition.name, definition.example));
+    assert.doesNotThrow(() => validateLegacyToolCall(definition.name, definition.example));
     rejects(definition.name, { ...definition.example, workspaceId: 'another-workspace' });
     rejects(definition.name, { ...definition.example, agentId: 'another-agent' });
     rejects(definition.name, { ...definition.example, confirm: true });
@@ -46,12 +46,12 @@ for (const definition of toolDefinitions) {
 test('exclusive inputs enforce both zero-input and multi-input branches', () => {
   rejects('page_eval', {});
   rejects('page_eval', { js: 'return 1', path: 'scratch/eval.js' });
-  assert.deepEqual(validateToolCall('page_eval', { js: 'return 1' }), { js: 'return 1', reload: false, timeoutMs: 120000 });
-  assert.equal(validateToolCall('page_eval', { path: 'scratch/eval.js' }).path, 'scratch/eval.js');
+  assert.deepEqual(validateLegacyToolCall('page_eval', { js: 'return 1' }), { js: 'return 1', reload: false, timeoutMs: 120000 });
+  assert.equal(validateLegacyToolCall('page_eval', { path: 'scratch/eval.js' }).path, 'scratch/eval.js');
   rejects('upload_file', {});
   rejects('upload_file', { text: 'x', path: 'scratch/x.txt' });
-  assert.equal(validateToolCall('upload_file', { text: '' }).text, '');
-  assert.deepEqual(validateToolCall('upload_server_plugin_state', {}), {});
+  assert.equal(validateLegacyToolCall('upload_file', { text: '' }).text, '');
+  assert.deepEqual(validateLegacyToolCall('upload_server_plugin_state', {}), {});
   rejects('upload_server_plugin_state', { path: 'scratch/state.bin', recoverReplaced: 'backup-id' });
 });
 
@@ -94,7 +94,7 @@ test('paths deny traversal, absolute names, ambiguity, imports writes and case c
 });
 
 test('binary and batch validation preserves empty bytes and refuses partial or ambiguous payloads', () => {
-  assert.equal(validateToolCall('save_b64_file', { path: 'scratch/empty.bin', data: '' }).data, '');
+  assert.equal(validateLegacyToolCall('save_b64_file', { path: 'scratch/empty.bin', data: '' }).data, '');
   rejects('save_b64_file', { path: 'scratch/a', data: 'AP8' });
   rejects('save_b64_file', { path: 'scratch/a', data: '!!!!' });
   rejects('save_b64_file', { path: 'scratch/a', data: 'AAAA'.repeat(87382) });
@@ -105,31 +105,31 @@ test('binary and batch validation preserves empty bytes and refuses partial or a
 });
 
 test('dynamic permission intersection covers child writes, POST, preview seeds and file reads', () => {
-  assert(permissionsForTool('fetch_url', { method: 'POST' }).includes('FETCH_POST'));
-  assert(!permissionsForTool('fetch_url', { method: 'GET' }).includes('FETCH_POST'));
-  assert(permissionsForTool('page_eval', { path: 'scratch/x.js', resultPath: 'scratch/x.png' }).includes('WRITE_SOURCE'));
-  assert(permissionsForTool('page_eval', { path: 'scratch/x.js' }).includes('READ_SOURCE'));
-  assert(permissionsForTool('page_refresh', { preambleJs: 'window.test=true' }).includes('PREVIEW_EXECUTE'));
-  assert(permissionsForTool('upload_file', { path: 'scratch/x' }).includes('READ_SOURCE'));
-  assert(permissionsForTool('download_server_plugin_state', { seedEmulator: true }).includes('PREVIEW_EXECUTE'));
+  assert(legacyPermissionsForTool('fetch_url', { method: 'POST' }).includes('FETCH_POST'));
+  assert(!legacyPermissionsForTool('fetch_url', { method: 'GET' }).includes('FETCH_POST'));
+  assert(legacyPermissionsForTool('page_eval', { path: 'scratch/x.js', resultPath: 'scratch/x.png' }).includes('WRITE_SOURCE'));
+  assert(legacyPermissionsForTool('page_eval', { path: 'scratch/x.js' }).includes('READ_SOURCE'));
+  assert(legacyPermissionsForTool('page_refresh', { preambleJs: 'window.test=true' }).includes('PREVIEW_EXECUTE'));
+  assert(legacyPermissionsForTool('upload_file', { path: 'scratch/x' }).includes('READ_SOURCE'));
+  assert(legacyPermissionsForTool('download_server_plugin_state', { seedEmulator: true }).includes('PREVIEW_EXECUTE'));
   assert(!defaultPermissions.includes('SAVE'));
   assert(!defaultPermissions.includes('PREVIEW_EXECUTE'));
   assert(developmentPermissions.includes('SAVE'));
-  assert(toolByName.get('set_listing')?.requiresApproval);
-  assert(toolByName.get('delete_generator')?.requiresApproval);
-  assert.deepEqual(permissionsForTool('upload_server_plugin_state', {}), ['PRODUCTION_READ']);
-  assert.equal(approvalRequiredForTool('upload_server_plugin_state', {}), false);
-  assert.equal(approvalRequiredForTool('upload_server_plugin_state', { path: 'scratch/backup' }), true);
+  assert(legacyToolByName.get('set_listing')?.requiresApproval);
+  assert(legacyToolByName.get('delete_generator')?.requiresApproval);
+  assert.deepEqual(legacyPermissionsForTool('upload_server_plugin_state', {}), ['PRODUCTION_READ']);
+  assert.equal(legacyApprovalRequiredForTool('upload_server_plugin_state', {}), false);
+  assert.equal(legacyApprovalRequiredForTool('upload_server_plugin_state', { path: 'scratch/backup' }), true);
 });
 
 test('compute imports require explicit integrity-pinned module mappings and READ_SOURCE', () => {
   const module = { specifier: 'fixture-math@1.2.3', path: 'scratch/modules/math.js', sha256: 'a'.repeat(64) };
-  const args = validateToolCall('execute_js', { js: 'return (await import("fixture-math@1.2.3")).twice(2)', modules: [module] });
+  const args = validateLegacyToolCall('execute_js', { js: 'return (await import("fixture-math@1.2.3")).twice(2)', modules: [module] });
   assert.deepEqual(args.modules, [module]);
-  assert(permissionsForTool('execute_js', args).includes('READ_SOURCE'));
-  assert(!permissionsForTool('execute_js', validateToolCall('execute_js', { js: 'return 1' })).includes('READ_SOURCE'));
-  assert(!permissionsForTool('execute_js', validateToolCall('execute_js', { js: 'return 1', modules: [] })).includes('READ_SOURCE'));
-  assert.doesNotThrow(() => validateToolCall('execute_js', { js: 'return 1', modules: [{ ...module, specifier: '@fixture/math@1.0.0', path: 'imports/approved/math.js' }] }));
+  assert(legacyPermissionsForTool('execute_js', args).includes('READ_SOURCE'));
+  assert(!legacyPermissionsForTool('execute_js', validateLegacyToolCall('execute_js', { js: 'return 1' })).includes('READ_SOURCE'));
+  assert(!legacyPermissionsForTool('execute_js', validateLegacyToolCall('execute_js', { js: 'return 1', modules: [] })).includes('READ_SOURCE'));
+  assert.doesNotThrow(() => validateLegacyToolCall('execute_js', { js: 'return 1', modules: [{ ...module, specifier: '@fixture/math@1.0.0', path: 'imports/approved/math.js' }] }));
   for (const specifier of ['fixture-math@latest', 'fixture-math@^1.2.3', 'fixture-math@~1.2.3', 'fixture-math@1.2', 'fixture-math@01.2.3', 'fixture-math@1.2.3-beta', '../fixture@1.2.3', 'https://example.com/module@1.2.3', 'fixture/name@1.2.3']) rejects('execute_js', { js: 'return 1', modules: [{ ...module, specifier }] });
   for (const pin of ['a'.repeat(63), 'a'.repeat(65), 'A'.repeat(64), 'z'.repeat(64), 'sha256:' + 'a'.repeat(64)]) rejects('execute_js', { js: 'return 1', modules: [{ ...module, sha256: pin }] });
   for (const path of ['/tmp/math.js', 'scratch/../math.js', 'scratch//math.js', '../math.js']) rejects('execute_js', { js: 'return 1', modules: [{ ...module, path }] });
@@ -145,7 +145,7 @@ test('compute imports bound count and reject duplicate specifiers or case-aliase
   rejects('execute_js', { js: 'return 1', modules: [module, { ...module, specifier: 'other@1.0.0' }] });
   rejects('execute_js', { js: 'return 1', modules: [module, { ...module, specifier: 'other@1.0.0', path: 'scratch/modules/Math.js' }] });
   const sixteen = Array.from({ length: 16 }, (_, index) => ({ ...module, specifier: `module-${index}@1.0.0`, path: `scratch/modules/module-${index}.js` }));
-  assert.doesNotThrow(() => validateToolCall('execute_js', { js: 'return 1', modules: sixteen }));
+  assert.doesNotThrow(() => validateLegacyToolCall('execute_js', { js: 'return 1', modules: sixteen }));
   rejects('execute_js', { js: 'return 1', modules: [...sixteen, { ...module, specifier: 'extra@1.0.0' }] });
 });
 

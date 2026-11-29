@@ -1,7 +1,7 @@
 import { ApiError, canonical, digest, fields, id } from '../common.js';
 import { BinaryPayloads, readMediaMetadata, type MediaRecordStore, type PayloadFormat } from '../binary-payloads.js';
 import { mediaCatalog, type MediaCatalog } from '../media-catalog.js';
-import { validateToolCall } from '../../../../packages/contracts/src/index.js';
+import { validateLegacyToolCall } from '../../../../packages/contracts/src/index.js';
 import { generateElevenLabsMusic, MusicProviderError, type MusicInput, type MusicOutput, type MusicProviderOptions } from './elevenlabs.js';
 
 export const MUSIC_CHUNK_BYTES = 192 * 1024;
@@ -125,7 +125,7 @@ export class MusicHandler<T extends MusicOperation = MusicOperation> {
     if (path === '/api/v1/tab/music-result' && (!Number.isSafeInteger(body.offset) || (body.offset as number) < 0 || (body.offset as number) > MAX_BYTES || (body.ackSha256 !== undefined && (typeof body.ackSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(body.ackSha256))))) throw new ApiError('INVALID_INPUT', 'Music result range or acknowledgement digest is invalid.');
     this.prune([this.key(operationId)]);
     if (path === '/api/v1/tab/music-result') return this.readChunk(operation, body);
-    const args = validateToolCall('generate_music', operation.args), requestDigest = await digest(canonical(args));
+    const args = validateLegacyToolCall('generate_music', operation.args), requestDigest = await digest(canonical(args));
     const fresh = this.operation(operationId, lease);
     if (canonical(fresh.args) !== canonical(args)) throw new ApiError('CONFLICT', 'Music operation arguments changed.', 409);
     let existing: Journal | undefined;

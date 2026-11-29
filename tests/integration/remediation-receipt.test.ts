@@ -282,3 +282,16 @@ test('F05 F08 A16-net-zero-expiry retains the exact no-effect receipt across res
       });
     }
   });
+
+// The public Worker rejects legacy Grants before tool dispatch. The DO must
+// independently fence an in-flight request from a pre-cutover Worker too.
+test("enabled v2 execution rejects new legacy admission at the Workspace boundary",async()=>{
+  const h=await createCapacityHarness(1,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true'});
+  try{
+    const old=h.fixtures[0]!;
+    await assert.rejects(h.admit(old),error=>
+      error instanceof Error&&/UPGRADE_REQUIRED/.test(error.message));
+    const poll=await h.browser(old,"poll",{waitMs:0});
+    assert.deepEqual(poll.operations,[]);
+  }finally{await h.mf.dispose();}
+});

@@ -8,9 +8,9 @@ import {
   errorCodes,
   toolErrorSchema,
   validateEnvelope,
-  validateToolCall,
-  permissionsForTool,
-  toolByName,
+  validateLegacyToolCall,
+  legacyPermissionsForTool,
+  legacyToolByName,
   type Envelope,
 } from "../../../packages/contracts/src/index.js";
 import { NativeAdapter } from "./adapter.js";
@@ -25,7 +25,7 @@ import {
   readHistoricalJournal, requireHistoricalRecoveryScope, unresolvedHistoricalStages,
   type HistoricalRecoveryInspection, type HistoricalRecoveryRecord, type HistoricalRecoveryScope,
 } from './historical-recovery.js';
-import { SourceTools } from "./source-tools.js";
+import { SourceTools } from "./source-legacy-tools.js";
 import { NativeLifecycle, SavedSourceReader, lifecycleApprovalDigest, type LifecycleApproval } from "./lifecycle.js";
 import { GatewayTransport, TransportError } from "./transport.js";
 import { ArtifactStore } from "./artifacts.js";
@@ -1549,7 +1549,7 @@ export class BrowserController {
         (e.effectState !== "NONE" && code === "EFFECT_UNKNOWN") ||
         (e.effectState !== "NONE" &&
           !knownNoEffect.includes(code ?? "") &&
-          toolByName.get(envelope.tool)?.mutating);
+          legacyToolByName.get(envelope.tool)?.mutating);
       const partial = e.effectState === "PARTIAL";
       // Only expose bounded, code-authored public API errors. Never forward
       // arbitrary native/preview/provider messages, source, URLs or tokens.
@@ -1755,9 +1755,9 @@ export class BrowserController {
       throw Object.assign(new Error("Execution context expired."), {
         code: "TAB_OFFLINE",
       });
-    const checked = validateToolCall(name, args);
+    const checked = validateLegacyToolCall(name, args);
     if (
-      !permissionsForTool(name, checked).every(
+      !legacyPermissionsForTool(name, checked).every(
         (p) =>
           lease.permissions.includes(p) &&
           context.envelope.permissions.includes(p),
@@ -1778,7 +1778,7 @@ export class BrowserController {
     )) as { permissions?: string[] };
     if (
       !Array.isArray(permit.permissions) ||
-      !permissionsForTool(name, checked).every((p) =>
+      !legacyPermissionsForTool(name, checked).every((p) =>
         permit.permissions!.includes(p),
       )
     )
@@ -1802,9 +1802,9 @@ export class BrowserController {
       throw Object.assign(new Error("Lease/deadline expired."), {
         code: "TAB_OFFLINE",
       });
-    const args = validateToolCall(name, rawArgs);
+    const args = validateLegacyToolCall(name, rawArgs);
     if (
-      !permissionsForTool(name, args).every(
+      !legacyPermissionsForTool(name, args).every(
         (p) =>
           lease.permissions.includes(p) &&
           context.envelope.permissions.includes(p),

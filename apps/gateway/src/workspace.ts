@@ -27,10 +27,10 @@ import { MaintenanceIndex } from "./maintenance-index.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
 import {
-  toolDefinitions,
-  validateToolCall,
+  legacyToolDefinitions,
+  validateLegacyToolCall,
   toolResultSchema,
-  permissionsForTool,
+  legacyPermissionsForTool,
 } from "../../../packages/contracts/src/index.js";
 import { operationKeySchema, segmentRequestSchema } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope, OperationKeys } from './operation-keys.js';
@@ -754,6 +754,11 @@ export class Workspace {
       if(this.operations.blocked)throw new ApiError("GATEWAY_DEGRADED", "Operation migration is blocked; inspect storage-migration status and repair the recorded fixture before resuming.",503);
       const w = b.workspace as WorkspaceRecord,
         l = this.db.get<Lease>("lease");
+      // Reject a pre-cutover Worker request that reached this Durable Object
+      // after v2 execution was enabled. Existing journal readers and terminal
+      // acknowledgements remain independent of new admission.
+      if (this.env.DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED === 'true' && w.contractVersion !== 2)
+        throw new ApiError('UPGRADE_REQUIRED', 'Legacy operation admission is retired.', 409);
       const tool = str(b.tool, "tool", 100), args = b.args as Record<string, unknown>;
       if (!args || typeof args !== "object" || Array.isArray(args))
         throw new ApiError("INVALID_INPUT", "Tool arguments required.");
@@ -1471,9 +1476,9 @@ export class Workspace {
           "Child tool is not allowlisted.",
           403,
         );
-      const args = validateToolCall(tool, b.args);
-      const definition = toolDefinitions.find((d) => d.name === tool)!;
-      const needed: string[] = permissionsForTool(tool, args);
+      const args = validateLegacyToolCall(tool, b.args);
+      const definition = legacyToolDefinitions.find((d) => d.name === tool)!;
+      const needed: string[] = legacyPermissionsForTool(tool, args);
       if (!needed.every((p) => op.permissions.includes(p)))
         throw new ApiError(
           "SCOPE_DENIED",
