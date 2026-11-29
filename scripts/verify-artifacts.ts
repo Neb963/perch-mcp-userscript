@@ -131,8 +131,11 @@ try {
   const health = (await response.json()) as {
     schemaVersion: number;
     protocolVersions: string[];
+    automaticRetirementSupported?: boolean;
   };
   assert.equal(health.schemaVersion, 1);
+  assert.equal(health.automaticRetirementSupported,true,
+    "Packaged Worker must implement no-confirmation automatic legacy cleanup");
   assert.ok(health.protocolVersions.includes("2026-07-28"));
 } finally {
   await mf.dispose();
