@@ -136,6 +136,29 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
     assert.deepEqual(wire.annotations,{readOnlyHint:false,destructiveHint:true,openWorldHint:true});
     assert.deepEqual(wire.securitySchemes,[{type:"oauth2",scopes:["mcp"]}]);
     assert.deepEqual(wire._meta,{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]});
+    // Current contract rejects malformed modern envelopes and retired tool names.
+    const invalidModern=async(methodHeader:string,includeMeta:boolean)=>{
+      const r=await h.mf.dispatchFetch("https://capacity.test/mcp/"+agentId,{
+        method:"POST",headers:{Authorization:"Bearer "+oauth.accessToken,"Content-Type":"application/json",
+          Accept:"application/json, text/event-stream","MCP-Protocol-Version":"2026-07-28","Mcp-Method":methodHeader},
+        body:JSON.stringify({jsonrpc:"2.0",id:82,method:"tools/list",params:includeMeta?{_meta:{
+          "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+          "io.modelcontextprotocol/clientInfo":{name:"Malformed header fixture",version:"1"},
+          "io.modelcontextprotocol/clientCapabilities":{},
+        }}:{}}),
+      });
+      return {status:r.status,body:await r.json() as {error?:{code:number}}};
+    };
+    const mismatch=await invalidModern("tools/call",true);
+    assert.equal(mismatch.status,400);assert.equal(mismatch.body.error?.code,-32020);
+    assert.equal((await invalidModern("tools/list",false)).status,400);
+    for(const [name,args] of [["list_skills",{}],["skill",{id:"perchance-platform"}],["read",{files:[{path:"main.pjs"}]}]] as const){
+      const denied=await send({jsonrpc:"2.0",id:83,method:"tools/call",params:{name,arguments:args}});
+      assert.equal(denied.status,200,denied.raw);
+      const result=JSON.parse(denied.raw).result;
+      assert.equal(result.isError,true,denied.raw);
+      assert.equal(result.structuredContent.error.code,"INVALID_INPUT");
+    }
     const modernStatus=await modern("tools/call",{name:"workspace_status",arguments:{}});
     assert.equal(modernStatus.isError,false);
     assert.ok(Array.isArray((modernStatus.structuredContent as {workspaces:unknown[]}).workspaces));

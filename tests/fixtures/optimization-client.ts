@@ -81,3 +81,25 @@ export function metricDelta(before:Record<string,Record<string,number>>,after:Re
     return [key,delta];
   }))]));
 }
+
+/** Test-only migration of historical fixture authority to the current public contract.
+ * Seeded historical records remain available to internal recovery fixtures.
+ * Public callers use the newly authorized Connector and exact Target.
+ */
+export const developmentFixtureFlags={
+  DEVELOPMENT_CONTRACT_V2_ENABLED:'true',
+  DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true',
+};
+export async function upgradeSyntheticDevelopment(h:Harness,f:CapacityFixture) {
+  const workspace=await h.get('/api/v1/admin/workspaces/'+f.workspaceId);
+  const connector=await h.get('/api/v1/admin/agents/'+f.agentId);
+  const updated=await h.request('/api/v1/admin/connectors/'+f.agentId+'/upgrade',{
+    expectedRevision:connector.revision,expectedWorkspaceRevision:workspace.revision,
+    acknowledgeReauthorization:true,
+  });
+  const w=updated.workspace as Record<string,unknown>;
+  const target='w2.'+f.workspaceId+'.'+w.assignmentGeneration+'.'+w.bindingGeneration;
+  f.lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:f.workspaceId,
+    binding:f.binding,adapterVersion:'2',tabInstanceId:'development-fixture-'+crypto.randomUUID()});
+  return target;
+}

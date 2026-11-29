@@ -26,15 +26,8 @@ import {
   type Tool,
 } from "@modelcontextprotocol/server";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
+import { ToolError } from "../../../packages/contracts/src/errors.js";
 import {
-  toolDefinitions,
-  validateToolCall,
-  ToolError,
-  permissionsForTool,
-} from "../../../packages/contracts/src/index.js";
-import {
-  HAR_NATIVE_ACTIONS,
-  permitsHarNativeAction,
   ApiError,
   bearer,
   MAX_BODY,
@@ -263,28 +256,6 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
     onError: (info) => { audit.oauthReason=oauthSdkReason(info.internal); return undefined; },
   });
 }
-function capabilityAvailable(name: string, env: Env): boolean {
-  if (Object.prototype.hasOwnProperty.call(HAR_NATIVE_ACTIONS,name))
-    return env.PROVIDER_WRITES_ENABLED === "true" ||
-      permitsHarNativeAction(env,name,[HAR_NATIVE_ACTIONS[name]]);
-  if (name === "generate_music")
-    return (
-      env.PAID_MEDIA_ENABLED === "true" &&
-      !!env.ELEVENLABS_API_KEY &&
-      env.PROVIDER_WRITES_ENABLED === "true"
-    );
-  return ![
-    "generate_music",
-    "download_server_plugin_state",
-    "upload_server_plugin_state",
-    "capture_page_image",
-    "create_generator",
-    "duplicate_generator",
-    "delete_generator",
-    "upload_file",
-    "generate_image",
-  ].includes(name);
-}
 async function mcp(
   request: Request,
   env: Env,
@@ -309,176 +280,11 @@ async function mcp(
       throw new ApiError('UPGRADE_REQUIRED', 'The v2 tool catalog is disabled during rollout.', 409);
     return mcpDevelopment(request,env,props,agentId);
   }
-  const authorized = await rpc<{
-    workspace: WorkspaceRecord;
-    agent: AgentRecord;
-    grant: { permissions: string[] };
-  }>(registry(env), "/internal/authorize", { props, agentId, permissions: [] });
-  const factory = () => {
-    const server = new Server(
-      { name: "perch-mcp", version: VERSION },
-      {
-        capabilities: { tools: {} },
-        supportedProtocolVersions: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
-        instructions:
-          "Call workspace_status then get_instructions and list_skills. Browser tools return durable operation handles; poll operation_status until terminal. Unknown effects must be reconciled, never replayed. Tools marked unavailable remain release blockers.",
-        jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
-      },
-    );
-    server.setRequestHandler("tools/list", () => ({
-      tools: toolDefinitions.map(
-        (t) =>
-          ({
-            name: t.name,
-            description:
-              t.description +
-              (capabilityAvailable(t.name, env)
-                ? t.browser
-                  ? " Requires a connected matching Workspace and native feature detection; inspect workspace_status. Gateway enablement is not external acceptance evidence."
-                  : ""
-                : " UNAVAILABLE in this candidate: authorized provider interface remains unverified. Do not call expecting success."),
-            inputSchema: t.inputSchema,
-            annotations: t.annotations,
-            _meta: t.browser
-              ? {
-                  gatewayEnabled: capabilityAvailable(t.name, env),
-                  availability: capabilityAvailable(t.name, env)
-                    ? "workspace-probe-required"
-                    : "unavailable",
-                }
-              : { available: true },
-          }) as unknown as Tool,
-      ),
-    }));
-    server.setRequestHandler("tools/call", async (req) => {
-      let data: unknown;
-      let isError = false;
-      let imageContent: McpImageBlock[] = [];
-      try {
-        const args = validateToolCall(
-            req.params.name,
-            req.params.arguments ?? {},
-          ),
-          definition = toolDefinitions.find((t) => t.name === req.params.name)!;
-        const needed = permissionsForTool(req.params.name, args);
-        // This immutable snapshot belongs to this MCP request only. Registry
-        // already checked grant/assignment/revocation; dispatch/child permits
-        // still obtain fresh Registry authority after asynchronous boundaries.
-        const auth = authorized;
-        if (!needed.every((permission) =>
-          auth.grant.permissions.includes(permission) &&
-          auth.workspace.permissions.includes(permission)))
-          throw new ApiError("SCOPE_DENIED", "Required permission was not granted.", 403);
-        if (definition.mutating && needed.some((p) =>
-          ["SAVE", "CREATE", "RENAME", "DUPLICATE", "LISTING", "DELETE",
-            "UPLOAD_PUBLIC", "MEDIA", "PRODUCTION_RESTORE"].includes(p)) &&
-          env.PROVIDER_WRITES_ENABLED !== "true" &&
-          !permitsHarNativeAction(env, req.params.name, needed))
-          throw new ApiError("UNSUPPORTED_INTERFACE",
-            "External provider effects remain disabled until live adapter acceptance.",409);
-        if (
-          req.params.name === "operation_status" ||
-          req.params.name === "cancel_operation"
-        )
-          data = await rpc(
-            workspace(env, auth.workspace.id),
-            req.params.name === "operation_status"
-              ? "/internal/status"
-              : "/internal/cancel",
-            {
-              workspaceId: auth.workspace.id,
-              operationId: args.operationId,
-              bindingRevision: auth.workspace.bindingRevision,
-              agentId,
-            },
-          );
-        else if (!definition.browser)
-          data = await rpc(registry(env), "/internal/resource-tool", {
-            props,
-            agentId,
-            permissions: needed,
-            tool: req.params.name,
-            args,
-          });
-        else if (!capabilityAvailable(req.params.name, env))
-          throw new ApiError(
-            "UNSUPPORTED_INTERFACE",
-            "Capability is unavailable pending an authorized verified native/provider implementation.",
-            409,
-            "See the release evidence report; do not substitute a non-equivalent result.",
-          );
-        else
-          data = await rpc(
-            workspace(env, auth.workspace.id),
-            "/internal/admit",
-            {
-              workspace: auth.workspace,
-              props,
-              agentId,
-              tool: req.params.name,
-              args,
-              permissions: auth.grant.permissions.filter((p) =>
-                auth.workspace.permissions.includes(p),
-              ),
-              requiredPermissions: needed,
-              mutating: definition.mutating,
-            },
-          );
-        if (req.params.name === "operation_status") {
-          const projected = projectMcpImages(data);
-          data = projected.data;
-          imageContent = projected.images;
-        }
-      } catch (error) {
-        imageContent = [];
-        isError = true;
-        data = {
-          status: "REJECTED",
-          effectState: "NONE",
-          error: {
-            code:
-              error instanceof ApiError || error instanceof ToolError
-                ? error.code
-                : "INTERNAL_ERROR",
-            message:
-              error instanceof ApiError || error instanceof ToolError
-                ? error.message
-                : "Tool request failed.",
-            retryable: false,
-            recovery:
-              error instanceof ApiError || error instanceof ToolError ? error.recovery :
-                "Inspect workspace_status and operation_status; do not replay an unknown effect.",
-          },
-        };
-      }
-      if (new TextEncoder().encode(JSON.stringify(data)).byteLength > 262144) {
-        isError = true;
-        imageContent = [];
-        data = {
-          status: "REJECTED",
-          effectState: "NONE",
-          error: {
-            code: "LIMIT_EXCEEDED",
-            message:
-              "Result exceeds inline MCP budget; use paged reads or local artifact download.",
-            retryable: false,
-            recovery:
-              "Use read_documentation offset/limit or the manager artifact download.",
-          },
-        };
-      }
-      return {
-        content: [
-          { type: "text" as const, text: JSON.stringify(data) },
-          ...imageContent,
-        ],
-        structuredContent: data as Record<string, unknown>,
-        isError,
-      };
-    });
-    return server;
-  };
-  return transportMcp(request,factory);
+  // Old Grants are not current development authority. Check the original
+  // Registry scope first so a revoked Grant remains revoked; never fall back
+  // to the historical public catalog, resource library or execution route.
+  await rpc(registry(env), "/internal/authorize", { props, agentId, permissions: [] });
+  throw new ApiError("UPGRADE_REQUIRED", "This Connector uses the retired contract. Upgrade the Connector and authorize it again.", 409);
 }
 async function transportMcp(request: Request, factory: () => Server): Promise<Response> {
   // A fresh Server per request is stateless. No standalone stream can

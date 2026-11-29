@@ -10,7 +10,7 @@ Branch: consolidation
 - [ ] C12: remaining settings import/disconnect, checkpoint restore, activity/export and bounded archived data UI; explicit recovery consent, stale view/action fences, actual authority; migrate legacy manager fixture consumers before removal.
 - [x] C13 checkpoint: eliminate mutable diagnostic discovery subsets from v2 gateway, Registry edit route and operator UI; retain diagnostic observation of actual unexpected wire counts; reject stale profile writes and compare modern/legacy wire to 19-tool fixture.
 - [x] C13 fixed catalog checkpoint [CI 46311250930](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46311250930) at 17c98a6a429160a3e53038ee17d67426409df7f9 passed all offline steps.
-- [ ] C13 remains open until retired public dispatch and resource tools are fenced, then independently verify strict Target and denial cases.
+- [ ] C13 candidate: removed historical public MCP server and tool/resource dispatch; exact original Grant check precedes UPGRADE_REQUIRED. Ported actual SDK ingress/cost/quota fixtures to v2, retain legacy durable queue/image cases as internal historical fixtures, test retired and targetless calls plus malformed modern envelopes. Verify exact-head CI; internal legacy admission/resource storage remains for C14 migration/recovery inventory.
 - [ ] C12 one task-first console; C14 storage and retirement; later phases remain as specified in project IMPLEMENTATION.md.
 
 ## Completed phases
