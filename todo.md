@@ -1,3 +1,12 @@
+## 2026-11-29 — NO-CONFIRMATION AUTOMATIC V1 RETIREMENT + OPERATOR REBUILD
+
+- Owner explicitly rejects all legacy confirmation and wants old Workspace/Connector management removed without an extra action. Supersedes the prior explicit manual reset section in the previous PR #39/#41 implementation.
+- Gateway exposes `automaticRetirementSupported: true` in authenticated legacy preview. Paired operator issues one authenticated, idempotency-keyed, revision-fenced `POST /api/v1/admin/legacy/reset` with only `expectedRevision` when old records exist. No confirmation property, typed prompt or consent checkbox.
+- Registry transaction revokes old Grants/approvals, removes v1 Workspace/Agent records and only their own writer reservations, preserves v2 records and pairing. An already-dispatched old native effect is not replayed or considered successful. Retired uncertain operation evidence is sealed; unrelated v2 bindings must not be touched.
+- Client refresh performs readback after cleanup and keeps v2 creation and local diagnostics usable on cleanup failure or mixed-version Gateway. A failure surfaces an actionable compact status; its original idempotency key is retained for the same revision.
+- Rebuilt Firefox toolbar routing to the in-editor console, compact Firefox Setup page, new four-step first-run flow (Workspace → Connector → link editor → MCP URL) and single-scroll light/dark design.
+- Required validation: no-prompt legacy cleanup (including unresolved operation), CAS/idempotency, old Grant denial, v2 creation/binding after retirement, copied MCP URL, no flashing stale remote UI, exact-head tests/packaging/Worker dry-run. Firefox profile and deployed Worker acceptance remain separate from offline CI.
+
 ## 2026-11-29 — Firefox toolbar opens the actual v2 operator console (draft, not deployed)
 
 - **Observed root cause:** the `browserAction` always opened `apps/extension/manager.html`, a pre-v2 activation/pairing page. PR #39's new Workspace/Connector console was available only through the Perchance in-editor launcher. This made the owner see an effectively unchanged UI after updating the XPI.
