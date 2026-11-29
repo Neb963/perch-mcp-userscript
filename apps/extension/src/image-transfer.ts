@@ -53,6 +53,10 @@ export async function uploadImageResult(result: unknown, options: ImageUploadOpt
   for (const image of images) {
     checkSignal(options.signal);
     const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", image.bytes as Uint8Array<ArrayBuffer>)), (n) => n.toString(16).padStart(2, "0")).join("");
+    if(options.capture&&((result.sha256!==undefined&&result.sha256!==sha256)||
+      (result.byteLength!==undefined&&result.byteLength!==image.bytes.length)||
+      (result.mimeType!==undefined&&result.mimeType!==image.mimeType)))
+      fail("Capture metadata differs from the bytes supplied for upload.","INVALID_IMAGE");
     const send = async (action: string, body: Record<string, unknown> = {}) => {
       checkSignal(options.signal);
       const response = await options.send({ ...options.operation, action, index: image.index, ...body });
@@ -73,7 +77,10 @@ export async function uploadImageResult(result: unknown, options: ImageUploadOpt
     if (!state.committed) fail("Gateway did not commit image bytes.");
     content.push({ type: "image", mimeType: image.mimeType, imageTransfer: { operationId: options.operation.operationId, index: image.index, byteLength: image.bytes.length, sha256 } });
   }
-  return { ...result, content };
+  const first=content[0];
+  const ref=first?.imageTransfer as {sha256:string;byteLength:number}|undefined;
+  return { ...result, ...(options.capture&&first&&ref?
+    {mimeType:first.mimeType,sha256:ref.sha256,byteLength:ref.byteLength}:{}), content };
 }
 
 

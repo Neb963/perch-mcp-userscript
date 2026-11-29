@@ -358,7 +358,7 @@ export class ImageTransferHandler<T extends ImageOperation = ImageOperation> {
     return bytes;
   }
   /** Caller MUST first authorize the current Grant; read scope comes from that authorization, never model input. */
-  async read(value: unknown, mimeType: unknown, scope: ImageReadScope, captureStepIndex?:number): Promise<{ type: "image"; mimeType: string; data: string }> {
+  async read(value: unknown, mimeType: unknown, scope: ImageReadScope, captureStepIndex?:number, captureMetadata?:Record<string,unknown>): Promise<{ type: "image"; mimeType: string; data: string }> {
     const ref = reference(value), op = this.dependencies.getOperation(scope.operationId);
     if (!op || ref.operationId !== op.operationId || op.workspaceId !== scope.workspaceId || op.bindingRevision !== scope.bindingRevision || op.agentId !== scope.agentId || !this.terminalImageOperation(op))
       throw new ApiError("NOT_FOUND", "Image result is outside the current Agent binding.", 404);
@@ -369,6 +369,12 @@ export class ImageTransferHandler<T extends ImageOperation = ImageOperation> {
     if (manifest.state !== "READY" || manifest.byteLength !== ref.byteLength || manifest.sha256 !== ref.sha256 || manifest.mimeType !== mimeType||
       manifest.captureStepIndex!==captureStepIndex)
       throw new ApiError("INVALID_INPUT", "Image reference does not match a committed manifest.");
+    if(captureMetadata&&(manifest.width===undefined||manifest.height===undefined||
+      captureMetadata.width!==manifest.width||captureMetadata.height!==manifest.height||
+      captureMetadata.byteLength!==manifest.byteLength||captureMetadata.sha256!==manifest.sha256||
+      captureMetadata.mimeType!==manifest.mimeType||
+      (captureMetadata.target!==undefined&&captureMetadata.target!==op.target)))
+      throw new ApiError('INVALID_IMAGE','Capture result metadata differs from its committed manifest.');
     const bytes = this.bytes(manifest);
     if (await sha256(bytes) !== ref.sha256 || !signature(bytes, manifest.mimeType))
       throw new ApiError("INVALID_INPUT", "Stored image bytes failed integrity verification.");
@@ -386,6 +392,23 @@ export class ImageTransferHandler<T extends ImageOperation = ImageOperation> {
     this.pinned(manifest, current);
     return { type: "image", mimeType: manifest.mimeType, data: encode(bytes) };
   }
+  /** Current capture data can only come from a committed exact-scope manifest.
+   * Inline bytes are not proof, even when they have a valid image signature.
+   */
+  private async hydrateCapture(result:Record<string,unknown>,scope:ImageReadScope,index:number,stepIndex?:number){
+    const content=result.content;
+    if(!Array.isArray(content)||content.length!==1)
+      throw new ApiError('INVALID_IMAGE','Current capture requires exactly one committed image reference.');
+    const block=content[0];
+    if(!object(block)||block.type!=='image'||!object(block.imageTransfer))
+      throw new ApiError('INVALID_IMAGE','Current capture requires a scoped image reference.');
+    fields(block,['type','mimeType','imageTransfer']);
+    const ref=reference(block.imageTransfer);
+    if(ref.index!==index)
+      throw new ApiError('INVALID_IMAGE','Capture reference position is invalid.');
+    const image=await this.read(ref,block.mimeType,scope,stepIndex,result);
+    return {result:{...result,content:[image]},byteLength:ref.byteLength};
+  }
   /** Hydrate only the fixed succeeded image-tool terminal shape, before standard MCP projection. */
   async hydrate(summary: unknown, scope: ImageReadScope): Promise<unknown> {
     const batch=batchImageResults(summary);
@@ -395,24 +418,28 @@ export class ImageTransferHandler<T extends ImageOperation = ImageOperation> {
       let bytes=0;
       const results:Record<string,unknown>[]=[];
       for(const item of batch.captures){
-        const block=(item.result.content as unknown[])[0];
-        if(!object(block)||block.type!=='image'||!object(block.imageTransfer))
-          throw new ApiError('INVALID_IMAGE','Batch capture requires one scoped image reference.');
-        fields(block,['type','mimeType','imageTransfer']);
-        const ref=reference(block.imageTransfer);
-        bytes+=ref.byteLength;
-        if(ref.index!==item.imageIndex||bytes>IMAGE_MAX_BYTES)
-          throw new ApiError('LIMIT_EXCEEDED','Batch capture reference position or size is invalid.');
-        const image=await this.read(ref,block.mimeType,scope,item.stepIndex);
-        results.push({...item.result,content:[image]});
+        const hydrated=await this.hydrateCapture(item.result,scope,item.imageIndex,item.stepIndex);
+        bytes+=hydrated.byteLength;
+        if(bytes>IMAGE_MAX_BYTES)
+          throw new ApiError('LIMIT_EXCEEDED','Batch capture aggregate exceeds its byte budget.');
+        results.push(hydrated.result);
       }
       return replaceBatchImageResults(batch,results);
     }
     if (!object(summary) || summary.status !== "SUCCEEDED" || !isImageTransferTool(String(summary.tool))) return summary;
     const terminal = summary.data;
-    if (!object(terminal) || !object(terminal.data) || !Array.isArray(terminal.data.content)) return summary;
+    const currentCapture=summary.tool==='capture_page_image'&&
+      !!this.dependencies.getOperation(scope.operationId)?.target;
+    if (!object(terminal) || !object(terminal.data) || !Array.isArray(terminal.data.content)){
+      if(currentCapture)throw new ApiError('INVALID_IMAGE','Current capture terminal lacks a scoped image result.');
+      return summary;
+    }
     if (summary.operationId !== scope.operationId || terminal.operationId !== scope.operationId || terminal.status !== "SUCCEEDED")
       throw new ApiError("INVALID_INPUT", "Image terminal handle is inconsistent.");
+    if(currentCapture){
+      const hydrated=await this.hydrateCapture(terminal.data,scope,0);
+      return {...summary,data:{...terminal,data:hydrated.result}};
+    }
     if (terminal.data.content.length > 4) throw new ApiError("LIMIT_EXCEEDED", "Too many image result blocks.");
     const content: unknown[] = [];
     let total = 0;

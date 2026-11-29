@@ -353,3 +353,63 @@ test('OP-004 SDK delivery waits observe one durable operation and preserve immed
       assert.deepEqual((await h.browser(f, 'poll', {waitMs: 0})).operations, []);
     } finally { await h.close(); }
   });
+
+test('CAP-004 actual SDK projects two committed batch capture slots without duplicate bytes',
+  {timeout:30_000},async()=>{
+    const fixture=await scopedFixture(true);
+    const {h,f,call}=fixture;
+    try{
+      const key=operationKey();
+      const admitted=await call('batch',{operationKey:key,actions:[
+        {tool:'capture_page_image',args:{format:'jpeg'}},
+        {tool:'capture_page_image',args:{format:'webp'}}]});
+      assert.equal(admitted.structuredContent.phase,'ADMITTED',JSON.stringify(admitted));
+      const id=String(admitted.structuredContent.operationId);
+      const poll=await h.browser(f,'poll',{waitMs:0});
+      assert.equal((poll.operations as Record<string,unknown>[])[0]?.operationId,id);
+      await h.browser(f,'reply',{operationId:id,phase:'RUNNING'});
+      const options={operation:{operationId:id,workspaceId:f.workspaceId,
+        epoch:Number(f.lease.epoch),bindingRevision:Number(f.lease.bindingRevision),
+        tabInstanceId:String(f.lease.tabInstanceId)},send:(body:Record<string,unknown>)=>h.browser(f,'image',body)};
+      const capture=(mime:keyof typeof captureFixtures)=>({width:2,height:3,mimeType:mime,
+        content:[{type:'image',mimeType:mime,data:captureFixtures[mime]}]});
+      await assert.rejects(uploadCaptureImageResult(capture('image/png'),options,0),/INVALID_IMAGE/);
+      await assert.rejects(uploadCaptureImageResult(capture('image/webp'),options,2),/SCOPE_DENIED/);
+      const first=await uploadCaptureImageResult(capture('image/jpeg'),options,0);
+      const second=await uploadCaptureImageResult(capture('image/webp'),options,1);
+      const steps=[first,second].map((result,index)=>({index,stepId:id+':'+index,
+        tool:'capture_page_image',status:'SUCCEEDED',effectState:'NONE',result}));
+      await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',result:{
+        operationId:id,status:'SUCCEEDED',effectState:'NONE',data:{status:'SUCCEEDED',effectState:'NONE',steps}}});
+      const expected=[capture('image/jpeg').content[0],capture('image/webp').content[0]];
+      for(const receipt of [await call('operation_status',{operationId:id}),
+        await call('batch',{operationKey:key,actions:[
+          {tool:'capture_page_image',args:{format:'jpeg'}},
+          {tool:'capture_page_image',args:{format:'webp'}}]})]){
+        assert.equal(receipt.structuredContent.operationId,id);
+        assert.equal(receipt.structuredContent.phase,'SUCCEEDED');
+        assert.deepEqual(receipt.content.slice(1),expected);
+        for(const image of expected)assert.equal(JSON.stringify(receipt.structuredContent).includes(image.data),false);
+      }
+      assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+    }finally{await h.close();}
+  });
+
+test('CAP-004 valid inline PNG cannot bypass committed capture manifest through SDK status or cancel',
+  {timeout:30_000},async()=>{
+    const fixture=await scopedFixture(true);
+    const {h,call}=fixture;
+    try{
+      const admitted=await call('capture_page_image',{operationKey:operationKey()});
+      const id=String(admitted.structuredContent.operationId);
+      const pixels=captureFixtures['image/png'];
+      await finish(fixture,id,{width:2,height:3,content:[{type:'image',mimeType:'image/png',data:pixels}]});
+      for(const tool of ['operation_status','cancel_operation']){
+        const receipt=await call(tool,{operationId:id});
+        assert.equal(receipt.structuredContent.phase,'SUCCEEDED');
+        assert.equal(receipt.structuredContent.resultAvailability,'UNAVAILABLE');
+        assert.deepEqual(receipt.content.map(block=>block.type),['text']);
+        assert.equal(JSON.stringify(receipt).includes(pixels),false);
+      }
+    }finally{await h.close();}
+  });

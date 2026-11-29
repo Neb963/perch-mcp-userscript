@@ -1000,7 +1000,7 @@ export class Workspace {
       // retain their explicit bindingRevision.
       const imageBindingRevision = authorizedBindingRevision ??
         (typeof b.bindingRevision === 'number' ? b.bindingRevision : undefined);
-      const mightHydrateImage = path === '/internal/status' &&
+      const mightHydrateImage = (path === '/internal/status'||(scoped&&!!op.terminalAt)) &&
         typeof b.agentId === 'string' && imageBindingRevision !== undefined &&
         (isImageTransferTool(op.tool)||hasBatchImageResults(summary));
       if (mightHydrateImage) {

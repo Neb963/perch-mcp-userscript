@@ -280,3 +280,18 @@ test('v2 capture refuses dimension mismatch and signature-only bytes before mani
     await assert.rejects(f.handler.read({operationId:f.op.operationId,index:0,byteLength:bytes.length,sha256:await hash(bytes)},'image/png',f.scope),{code:'INVALID_INPUT'});
   }
 });
+
+test('current direct capture hydration requires exact committed image and metadata, not inline bytes',async()=>{
+  const f=fixture();f.op.tool='capture_page_image';f.op.target='w2.ws.1.1';f.op.args={};
+  const original={width:2,height:3,mimeType:'image/png',
+    content:[{type:'image',mimeType:'image/png',data:captureFixtures['image/png']}]};
+  const uploaded=await uploadCaptureImageResult(original,{operation:f.operation,send:f.send}) as Record<string,unknown>;
+  f.op.phase='SUCCEEDED';
+  const terminal=(result:unknown)=>({...summary(result),tool:'capture_page_image',contractVersion:2});
+  assert.deepEqual(projectMcpImages(await f.handler.hydrate(terminal(uploaded),f.scope)).images,original.content);
+  for(const invalid of [original,{...uploaded,width:3},{...uploaded,height:2},
+    {...uploaded,sha256:'0'.repeat(64)},{...uploaded,byteLength:1},
+    {...uploaded,mimeType:'image/jpeg'},{...uploaded,target:'w2.other.1.1'}]){
+    await assert.rejects(f.handler.hydrate(terminal(invalid),f.scope),errorCode('INVALID_IMAGE'));
+  }
+});
