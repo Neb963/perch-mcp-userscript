@@ -2,6 +2,8 @@ import type {ManagerClient, ManagerHandle, ManagerIdentity, ManagerOptions, Mana
 import {buildDiagnosticReport} from "./manager.js";
 import {operatorConsoleStyles} from "./operator-console.css.js";
 
+declare const __PERCH_RELEASE_COMMIT__:string;
+const xpiBuildId=typeof __PERCH_RELEASE_COMMIT__==="string"?__PERCH_RELEASE_COMMIT__.slice(0,12):"development";
 type Row=Record<string,unknown>;
 type Tab="Home"|"Workspaces"|"Agents"|"Activity"|"Recovery"|"Settings";
 const ADMIN="/api/v1/admin";
@@ -741,6 +743,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         selected="Home";
       },"primary"));
     }else text(card,"Paired. Credentials are stored only in extension-owned storage.","small muted");
+    text(card,"XPI source commit: "+xpiBuildId,"small muted");
     if(s){
       const gate=operatorGate(s.state,true),rollout=asRow(s.state.rollout);
       const stateCard=section(main,"MCP status",gate==="READY"?"card good":"card error");
