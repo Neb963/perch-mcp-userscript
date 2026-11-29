@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { developmentToolDefinitions, parseDevelopmentCall } from '../../packages/contracts/src/development-v2.js';
+import { z } from 'zod/v4';
+import { discoveryInputSchema } from '../../apps/gateway/src/tool-catalog-compat.js';
+import { browserToolSchemas, developmentToolDefinitions, parseDevelopmentCall, requiredPermissionsV2 } from '../../packages/contracts/src/development-v2.js';
 import { ToolError } from '../../packages/contracts/src/errors.js';
 import { executeDevelopment, type DevelopmentContext } from '../../apps/userscript/src/development-v2.js';
 import { executeCompute } from '../../apps/userscript/src/compute.js';
@@ -586,4 +588,171 @@ test('F12 timeout aborts verified public snapshot before any imported bytes or p
     (error)=>(error as {code:string}).code==='TIMEOUT');
   assert.deepEqual(f.permits,['public-get']);
   assert.deepEqual((await f.vfs.localView()).files.map(x=>x.path),['scratch/input']);
+});
+
+test('fetch_url tuple and homogeneous singleton preserve the canonical JSON contract', () => {
+  const canonical = browserToolSchemas.fetch_url;
+  const [getAlternative, currentPost] = canonical.shape.requests.options;
+  // Use the actual method-specific item validators, not a handwritten copy.
+  const postAlternative: z.ZodType = currentPost;
+  const postItem = postAlternative instanceof z.ZodTuple ? postAlternative.def.items[0]
+    : postAlternative instanceof z.ZodArray ? postAlternative.element : undefined;
+  assert.ok(postItem);
+  const original = canonical.extend({requests: z.union([getAlternative, z.tuple([postItem])])});
+  const replacement = canonical.extend({requests: z.union([getAlternative, z.array(postItem).min(1).max(1)])});
+  const target = 'w2.workspace.1.1';
+  const operationKey = 'k2.1795968000000.550e8400-e29b-41d4-a716-446655440000';
+  const get = (i = 0) => ({url:'https://example.com/data',path:'scratch/get-'+i,ifAbsent:true});
+  const post = (i = 0) => ({method:'POST',url:'https://example.com/data',path:'scratch/post-'+i,body:'payload',ifAbsent:true});
+  const getWith = (fields: Record<string, unknown>) => ({...get(), ...fields});
+  const postWith = (fields: Record<string, unknown>) => ({...post(), ...fields});
+  const {body: _body, ...noBody} = post();
+  const {ifAbsent: _absent, ...noPrecondition} = get();
+  const fixtures: Array<[string, unknown, boolean]> = [
+    ['GET omitted', {requests:[get()]}, true],
+    ['GET explicit', {requests:[getWith({method:'GET'})]}, true],
+    ['eight GET', {requests:Array.from({length:8},(_,i)=>get(i))}, true],
+    ['nine GET', {requests:Array.from({length:9},(_,i)=>get(i))}, false],
+    ['POST', {requests:[post()]}, true],
+    ['empty body', {requests:[postWith({body:''})]}, true],
+    ['two POST', {requests:[post(),post(1)]}, false],
+    ['eight POST', {requests:Array.from({length:8},(_,i)=>post(i))}, false],
+    ['GET then POST', {requests:[get(),post()]}, false],
+    ['POST then GET', {requests:[post(),get()]}, false],
+    ['empty', {requests:[]}, false],
+    ['not array', {requests:get()}, false],
+    ['null array', {requests:null}, false],
+    ['null element', {requests:[null]}, false],
+    ['malformed element', {requests:[42]}, false],
+    ['unsupported method', {requests:[getWith({method:'PUT'})]}, false],
+    ['GET body', {requests:[getWith({body:'x'})]}, false],
+    ['POST missing body', {requests:[noBody]}, false],
+    ['POST nonstring body', {requests:[postWith({body:0})]}, false],
+    ['src destination', {requests:[getWith({path:'src/out'})]}, false],
+    ['traversal', {requests:[postWith({path:'scratch/../out'})]}, false],
+    ['missing precondition', {requests:[noPrecondition]}, false],
+    ['conflicting precondition', {requests:[getWith({ifSha256:'a'.repeat(64)})]}, false],
+    ['malformed hash', {requests:[{...noPrecondition,ifSha256:'X'.repeat(64)}]}, false],
+    ['false ifAbsent', {requests:[postWith({ifAbsent:false})]}, false],
+    ['digest precondition', {requests:[{...noPrecondition,ifSha256:'a'.repeat(64)}]}, true],
+    ['unknown property', {requests:[postWith({headers:{}})]}, false],
+    ['unknown root property', {requests:[get()],unknown:true}, false],
+    ['minimum timeout', {requests:[get()],timeoutMs:1}, true],
+    ['maximum timeout', {requests:[get()],timeoutMs:3_600_000}, true],
+    ['zero timeout', {requests:[get()],timeoutMs:0}, false],
+    ['excess timeout', {requests:[get()],timeoutMs:3_600_001}, false],
+    ['fractional timeout', {requests:[get()],timeoutMs:1.5}, false],
+  ];
+  for (const [label, raw, valid] of fixtures) {
+    const before = original.safeParse(raw), after = replacement.safeParse(raw), actual = canonical.safeParse(raw);
+    assert.equal(before.success,valid,label);
+    assert.equal(after.success,valid,label);
+    assert.equal(actual.success,valid,label);
+    const call = {...(raw as Record<string,unknown>), target, operationKey};
+    if (before.success && after.success && actual.success) {
+      assert.deepEqual(after.data,before.data,label);
+      assert.deepEqual(actual.data,before.data,label);
+      assert.equal(JSON.stringify(after.data),JSON.stringify(before.data),label);
+      const parsed = parseDevelopmentCall('fetch_url',call);
+      assert.deepEqual(parsed.args,before.data,label);
+      assert.equal(JSON.stringify(parsed.args),JSON.stringify(before.data),label);
+      const expected = ['FETCH_PUBLIC','WRITE_SOURCE',...((actual.data.requests.some(r=>r.method==='POST'))?['FETCH_POST']:[])];
+      assert.deepEqual(requiredPermissionsV2('fetch_url',before.data),expected,label);
+      assert.deepEqual(requiredPermissionsV2('fetch_url',after.data),expected,label);
+      assert.deepEqual(requiredPermissionsV2('fetch_url',parsed.args),expected,label);
+    } else {
+      assert.throws(()=>parseDevelopmentCall('fetch_url',call), (e:unknown)=>e instanceof ToolError && e.code==='INVALID_INPUT',label);
+    }
+  }
+  for (const delivery of [{operationKey},{target},{target:'invalid',operationKey},{target,operationKey:'invalid'}]) {
+    assert.throws(()=>parseDevelopmentCall('fetch_url',{requests:[get()],...delivery}),
+      (e:unknown)=>e instanceof ToolError && e.code==='INVALID_INPUT');
+  }
+  const boundaries: Array<[unknown,boolean]> = [
+    [{requests:[getWith({url:''})]},false],
+    [{requests:[getWith({url:'x'.repeat(2048)})]},true],
+    [{requests:[getWith({url:'x'.repeat(2049)})]},false],
+    [{requests:[getWith({path:'scratch/'+'a'.repeat(504)})]},true],
+    [{requests:[getWith({path:'scratch/'+'a'.repeat(505)})]},false],
+    [{requests:[postWith({body:'x'.repeat(262144)})]},true],
+    [{requests:[postWith({body:'x'.repeat(262145)})]},false],
+  ];
+  for (const [raw,valid] of boundaries) {
+    assert.equal(original.safeParse(raw).success,valid);
+    assert.equal(replacement.safeParse(raw).success,valid);
+    assert.equal(canonical.safeParse(raw).success,valid);
+  }
+  const maxBody = {requests:[postWith({body:'x'.repeat(262144)})]};
+  assert.equal(parseDevelopmentCall('fetch_url',{...maxBody,target,operationKey}).name,'fetch_url');
+  const envelopeOverflow = {requests:[postWith({body:'é'.repeat(262144)})]};
+  assert.ok(canonical.safeParse(envelopeOverflow).success);
+  assert.throws(()=>parseDevelopmentCall('fetch_url',{...envelopeOverflow,target,operationKey}),
+    (e:unknown)=>e instanceof ToolError && e.code==='LIMIT_EXCEEDED');
+});
+
+test('fetch_url invalid requests and missing POST authorization cannot reach network or effect permits',async()=>{
+  const get = (i=0)=>({url:'https://example.com/data',path:'scratch/get-'+i,ifAbsent:true});
+  const post = (i=0)=>({method:'POST',url:'https://example.com/data',path:'scratch/post-'+i,body:'',ifAbsent:true});
+  const f=await fixture('fetch_url',{requests:[get()]});
+  await f.store.set('perch:fetch-approved-hosts',['example.com']);
+  const calls: Array<{method:string|undefined;body:unknown}>=[];
+  const fetcher: typeof fetch = async (_input,init)=>{
+    calls.push({method:init?.method,body:init?.body});
+    return new Response('fixture');
+  };
+  const before=(await f.vfs.localView()).revision.value;
+  f.context.envelope.permissions.push('FETCH_POST');
+  for(const requests of [[get(),post()],[post(),get()],[post(),post(1)],[],Array.from({length:9},(_,i)=>get(i))]){
+    f.context.envelope.args={requests};
+    await assert.rejects(executeDevelopment(f.context,undefined,fetcher),
+      (e:unknown)=>e instanceof BrowserError && e.code==='INVALID_INPUT');
+  }
+  f.context.envelope.tool='batch';
+  f.context.envelope.args={actions:[{tool:'fetch_url',args:{requests:[post()]}}]};
+  await assert.rejects(executeDevelopment(f.context,undefined,fetcher),
+    (e:unknown)=>e instanceof BrowserError && e.code==='INVALID_INPUT');
+  f.context.envelope.tool='fetch_url';
+  f.context.envelope.args={requests:[post()]};
+  f.context.envelope.permissions=f.context.envelope.permissions.filter(p=>p!=='FETCH_POST');
+  await assert.rejects(executeDevelopment(f.context,undefined,fetcher),
+    (e:unknown)=>e instanceof BrowserError && e.code==='SCOPE_DENIED');
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(f.permits,[]);
+  assert.equal((await f.vfs.localView()).revision.value,before);
+  f.context.envelope.args={requests:[get()]};
+  await executeDevelopment(f.context,undefined,fetcher);
+  assert.deepEqual(calls,[{method:'GET',body:undefined}]);
+  assert.deepEqual(f.permits,['public-get','source-publication']);
+  f.context.envelope.permissions.push('FETCH_POST');
+  f.context.envelope.operationId='post-operation';
+  f.context.envelope.args={requests:[post()]};
+  await executeDevelopment(f.context,undefined,fetcher);
+  assert.deepEqual(calls,[{method:'GET',body:undefined},{method:'POST',body:''}]);
+  assert.deepEqual(f.permits,['public-get','source-publication','public-post','source-publication']);
+});
+
+test('fetch_url generated and projected discovery schema uses homogeneous arrays',()=>{
+  const tool=developmentToolDefinitions.find(t=>t.name==='fetch_url');
+  assert.ok(tool);
+  const projected=discoveryInputSchema(tool.inputSchema);
+  console.log('FETCH_URL_GENERATED '+JSON.stringify(tool.inputSchema));
+  console.log('FETCH_URL_PROJECTED '+JSON.stringify(projected));
+  const props=JSON.parse(JSON.stringify(projected)).properties;
+  assert.ok(props);
+  const alternatives=props.requests.anyOf;
+  assert.equal(alternatives.length,2);
+  for(const [index,max] of [[0,8],[1,1]] as const){
+    const array=alternatives[index];
+    assert.equal(array.type,'array');
+    assert.equal(array.minItems,1);
+    assert.equal(array.maxItems,max);
+    assert.ok(array.items && typeof array.items==='object' && !Array.isArray(array.items),
+      'fetch_url requests.anyOf['+index+'].items must be a schema object');
+    assert.equal(array.items.type,'object');
+    assert.equal(array.items.properties.method.const,index===0?'GET':'POST');
+    assert.equal(Object.hasOwn(array.items.properties,'body'),index===1);
+    assert.equal(array.items.required.includes('method'),index===1);
+    assert.equal(array.items.required.includes('body'),index===1);
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(projected)).required,['target','requests','operationKey']);
 });

@@ -1,3 +1,10 @@
+## 2026-11-29 — surgical fetch_url MCP schema compatibility
+
+- Owner evidence: ChatGPT backend reports `mcp_validation` specifically for `fetch_url`; Full (19) and Without batch (18) fail, Minimal (1) invokes successfully. OAuth/browser connectivity are not the primary investigation.
+- Current main verified at `3d9be3cc93f1919037ea514640cd59968f2b9043`. Work on isolated `fix/v03-fetch-url-schema-compat` (PR #25 already merged); no production operations, deploy, preview, merge, reset, or credential changes.
+- Plan: test-only baseline first. Locked offline PR CI generates canonical, projected, and serialized real MCP catalogs and executes runtime equivalence/security fixtures; the new homogeneous-array shape assertion is intentionally expected to fail on the unchanged tuple. Preserve actual red evidence before replacing the tuple. Then apply only the singleton-array replacement, compare all 19 descriptors and run exact-head checks. Real ChatGPT acceptance remains owner-only.
+- Local shell: Node 22.16.0 available, but github.com/npm registry resolution unavailable and no cached Zod; use repository's existing nondeploying CI. No baseline execution or compatibility success claimed before CI evidence.
+
 ## 2026-11-29 — independent ChatGPT and Gemini failure after successful OAuth (wire-level follow-up)
 
 - Reports 8/9: both OAuth token exchanges return 200 and subsequent MCP requests reach the deployed Worker. ChatGPT sequence includes modern discover/tools/list HTTP 200 followed by token HTTP 400; Gemini sequence includes legacy POST 200/202 and standalone GET 200 followed by GET 401. Exact client-side rejection is still unknown. Both reports show offline editor; connector handshake must not depend on editor lease.

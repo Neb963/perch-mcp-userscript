@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {createCapacityHarness} from "./gateway-capacity-harness.js";
 import {authorizeSyntheticOfflineAccess,settleSyntheticOAuthTasks} from "../fixtures/oauth-refresh-client.js";
 
@@ -108,6 +109,37 @@ test("ChatGPT-style v2 OAuth connection initializes MCP and lists tools before W
         assert.deepEqual(tool._meta,{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]});
       }
     }
+    // Public descriptors only: no OAuth tokens, account identifiers or fixture state.
+    const full=tools.result!.tools!;
+    assert.equal(new Set(full.map(t=>t.name)).size,19);
+    assert.deepEqual(JSON.parse(olderList.raw).result?.tools,full);
+    for(const tool of full){
+      const json=JSON.stringify(tool);
+      console.log('CATALOG_DESCRIPTOR '+tool.name+' '+json);
+      console.log('CATALOG_SHA256 '+tool.name+' '+createHash('sha256').update(json).digest('hex'));
+    }
+    const fetchDescriptor=full.find(t=>t.name==='fetch_url');
+    assert.ok(fetchDescriptor);
+    const wire=JSON.parse(JSON.stringify(fetchDescriptor));
+    console.log('FETCH_URL_WIRE '+JSON.stringify(wire));
+    const alternatives=wire.inputSchema.properties.requests.anyOf;
+    assert.equal(alternatives.length,2);
+    for(const [index,max] of [[0,8],[1,1]] as const){
+      const array=alternatives[index];
+      assert.equal(array.type,'array');
+      assert.equal(array.minItems,1);
+      assert.equal(array.maxItems,max);
+      assert.ok(array.items && typeof array.items==='object' && !Array.isArray(array.items),
+        'fetch_url requests.anyOf['+index+'].items must be a schema object');
+      assert.equal(array.items.type,'object');
+      assert.equal(array.items.properties.method.const,index===0?'GET':'POST');
+      assert.equal(Object.hasOwn(array.items.properties,'body'),index===1);
+      assert.equal(array.items.required.includes('body'),index===1);
+    }
+    assert.deepEqual(wire.inputSchema.required,['target','requests','operationKey']);
+    assert.deepEqual(wire.annotations,{readOnlyHint:false,destructiveHint:true,openWorldHint:true});
+    assert.deepEqual(wire.securitySchemes,[{type:"oauth2",scopes:["mcp"]}]);
+    assert.deepEqual(wire._meta,{securitySchemes:[{type:"oauth2",scopes:["mcp"]}]});
     const modernStatus=await modern("tools/call",{name:"workspace_status",arguments:{}});
     assert.equal(modernStatus.isError,false);
     assert.ok(Array.isArray((modernStatus.structuredContent as {workspaces:unknown[]}).workspaces));
