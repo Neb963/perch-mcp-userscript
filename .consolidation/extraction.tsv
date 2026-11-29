@@ -365,3 +365,48 @@ docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-02.02	Unified imp
 docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-02.03	Unified implementation specification §§12–13 / OWNER-02 and Audit rev. 3 §§9–11	MERGE	SYS-005	Verify cached external tool schema and one-time fresh OAuth setup
 docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-02.04	Unified implementation specification §§12–13 / OWNER-02 and Audit rev. 3 §§9–11	MERGE	AUTH-007	Verify actual long access TTL and refresh interoperability
 docs/verification/v0.3-remediation/AUDIT-TRACEABILITY.md#OWNER-02.05	Unified implementation specification §§12–13 / OWNER-02 and Audit rev. 3 §§9–11	MERGE	AUTH-004	Verify real client result and authorized image rendering when available
+docs/PROTOCOL.md#boundary-9	l.9	MERGE	AUTH-001	exact authority and version
+docs/PROTOCOL.md#boundary-10	l.10	MERGE	AUTH-005	scoped discovery
+docs/PROTOCOL.md#boundary-11	l.11	MERGE	ID-004	canonical Target
+docs/PROTOCOL.md#boundary-13	l.13	MERGE	AUTH-003	fresh permit
+docs/PROTOCOL.md#boundary-14	l.14	MERGE	AUTH-004	original scope result
+docs/PROTOCOL.md#boundary-15	l.15	MERGE	SCOPE-004	transition fence
+docs/PROTOCOL.md#boundary-16	l.16	MERGE	SYS-005	version mismatch and no fallback
+docs/PROTOCOL.md#lease-renewal	l.63	MERGE	SCOPE-006	matching server-time lease and document fencing
+docs/PROTOCOL.md#writer-reservation	l.63	MERGE	SCOPE-004	socket close does not release reservation
+docs/PROTOCOL.md#legacy-rebind-revocation	l.89	RETIRE	SCOPE-002	unified v2 §2.4 preserves same Connector Grant on rebind; obsolete fixed legacy Grant cannot follow new scope
+docs/PROTOCOL.md#page-message-boundary	l.92	MERGE	SYS-003	preview origin/window not privileged authority
+docs/PROTOCOL.md#issuer	l.95	MERGE	AUTH-001	trusted issuer configuration
+docs/PROTOCOL.md#operation-ceiling	l.98	RETAIN	AUTH-002	admission ceiling immutable except narrowing; child context
+docs/PROTOCOL.md#recovery-credentials	l.104	RETAIN	AUTH-008	credential recovery unbinds, pauses, revokes, inert old tuple only
+docs/PROTOCOL.md#trusted-ui	l.106	MERGE	SYS-003	closed shadow root and isolated native credential entry
+docs/CONNECTORS.md#connector	ll.5-10	MERGE	ID-001	explicit canonical identity, shared Connector authority
+docs/CONNECTORS.md#cached-catalog	ll.15-24	MERGE	SYS-005	same endpoint catalog refresh and no downgrade
+docs/CONNECTORS.md#legacy-rebind-revoke	historical v1	RETIRE	SCOPE-002	v2 rebind preserves Grant; original legacy scope cannot expand
+docs/CONNECTORS.md#legacy-resource-permissions	historical v1	RETIRE	SYS-005	removed normal Resource surface
+docs/CONNECTORS.md#public-origin	l.52	MERGE	AUTH-008	public OAuth/MCP only, never private admin/tab origin grant
+docs/CONNECTORS.md#opaque-origin-completion	l.58	MERGE	AUTH-008	exact route, non-cross-site, handle and PKCE, no CORS grant
+docs/CONNECTORS.md#callback-repeat-link	§OAuth redirect recovery	RETIRE	AUTH-008	later verified security correction in baseline index.ts suppresses all repeated external callbacks; original code may have been redeemed; preserve one-time behavior under plan protected OAuth
+docs/CONNECTORS.md#callback-audit	§OAuth redirect recovery	MERGE	AUTH-008	302 distinct from client token exchange; redact sensitive identifiers
+docs/CONNECTORS.md#lease-timing	§Browser liveness	MERGE	SCOPE-006	180s lease, 60s heartbeat; transient fault not proof of revoked lease
+docs/CONNECTORS.md#reload-stop	§Browser liveness	MERGE	SCOPE-006	20s unique binding probe and explicit Stop/Reconnect
+docs/CONNECTORS.md#revocation	§Browser liveness	MERGE	AUTH-007	explicit scoped revoke and authoritative readback
+CLIENT_SPEC.md#native-identity	ll.34-39	MERGE	ID-001	canonical Generator/Draft identity, separate Tab Instance and browser tab
+CLIENT_SPEC.md#authority	ll.7-9	MERGE	SYS-002	single client, native source and explicit Save
+CLIENT_SPEC.md#legacy-fixed-grant	l.42	RETIRE	ID-001	v2 Grant binds Connector, not single Workspace
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#platform-adapters	ll.48-53	MERGE	SYS-003	narrow realm and preserve storage/transport boundaries
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-015	§5	MERGE	SCOPE-006	exact HTTPS/WSS and background suspension
+docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md#durability	ll.32-35	MERGE	SCOPE-005	freeze old writes, verified explicit migration and rollback; detailed storage clauses C04
+docs/v0.3/FIREFOX-EXTENSION-VERIFICATION.md#activation	l.39	MERGE	SYS-001	operator activation and no resident background requirement
+docs/v0.3/XPI-FIRST-RUN.md#pairing-recovery	l.16	MERGE	AUTH-008	consumed bootstrap and separate recovery impact
+docs/v0.3/XPI-FIRST-RUN.md#pause-rollback	ll.34-38	MERGE	SCOPE-005	stop old writer, compatible rollback, no storage deletion
+apps/extension/src/storage-lease-authority.ts#STORAGE_SCOPE_REFRESH_MS	ll.103-150,274-324	EVIDENCE_ONLY	SCOPE-007	current 1s local-only monotonic cache; preserve pending remaining authority review, not a requirement merely because implemented
+apps/gateway/src/index.ts#callbackAlreadySubmitted	ll.208-218	EVIDENCE_ONLY	AUTH-008	baseline working replay suppression; protected security behavior, not independently normative
+apps/gateway/src/registry.ts#approval-expiry	l.589	EVIDENCE_ONLY	AUTH-006	five-minute baseline matches connector authority
+apps/gateway/src/registry.ts#leaseMs	l.1754	EVIDENCE_ONLY	SCOPE-006	180s current baseline matches connector guidance
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-016	8 L278	RETIRE	AUTH-001	OAUTH-PERSIST-02 replaces fixed 900s default
+docs/verification/v0.3-remediation/SPEC-06-13.md#S08-033	8 L282	MERGE	SCOPE-006	expired lease fences effects and never proves cancellation
+docs/verification/v0.3-remediation/SPEC-06-13.md#S09-014	9 L311	MERGE	AUTH-002	retired permission labels cannot enlarge existing Grants
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-013	11 L326	MERGE	AUTH-003	negative assignment/Target/compatibility qualification
+docs/verification/v0.3-remediation/SPEC-06-13.md#S11-016	11 L337	MERGE	SCOPE-005	explicit execution activation
+docs/verification/v0.3-remediation/SPEC-06-13.md#S13-008	13 L384	MERGE	SYS-005	compatible rollback only, no stale grant resurrection
