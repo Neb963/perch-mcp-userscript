@@ -974,7 +974,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(!s.grants.length){text(box,"No Grants.","small muted");return;}
     for(const g of s.grants){
       const permanent=g.contractVersion===2&&g.expiresAt===null;
-      const card=item(box,str(g.clientId)||str(g.id),"Connector "+str(g.agentId)+" · "+str(g.state)+(permanent?" · Until explicitly revoked":""));
+      const state=g.state==="revoked"?"Revoked — no further authorization":str(g.state);
+      const card=item(box,str(g.clientId)||str(g.id),"Connector "+str(g.agentId)+" · "+state+(permanent&&g.state==="active"?" · Until explicitly revoked":""));
       if(str(g.audience))text(card,"Audience: "+str(g.audience),"small muted");
       text(card,"Grant "+str(g.id)+" · "+(Array.isArray(g.permissions)?g.permissions.join(", "):"Permissions unavailable"),"small muted");
       if(g.state!=="active"||!str(g.id)||!Number.isSafeInteger(g.revision))continue;
