@@ -202,6 +202,9 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             "Extension-owned installation identity is invalid.");
         const installationId=rawInstallation as string|undefined;
         const verified=controlRequest||globalRequest?null:await currentScope(sender);
+        // The active document may have navigated during the independent network proof.
+        if(!(await authorize(sender,req)))
+          return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
         if(req.op==="list"&&req.scopeRequired===true&&!verified)
           return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
         if(req.op!=="list"&&!verified &&
@@ -218,7 +221,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             if(!(await authorize(sender,req))||
                ((controlRequest||req.op==="list")&&operatorPrefix!==await operatorReceiptPrefix())||
                (verified&&(await store.get<unknown>(PRIVATE_INSTALLATION_ID))!==verified.installationId)||
-               (!controlRequest&&!globalRequest&&!sameStorageAuthority(verified,await currentScope(sender))))
+               (!controlRequest&&!globalRequest&&!sameStorageAuthority(verified,await currentScope(sender)))||
+               !(await authorize(sender,req)))
               throw new BrowserError("SCOPE_DENIED",
                 "Extension storage authority changed during the operation.");
           }catch{

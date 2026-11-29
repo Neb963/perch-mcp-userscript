@@ -44,6 +44,7 @@ class FixtureObject {
   private readonly plan:Plan={sqlSkip:0,sqlFailures:0,alarmFailures:0,sqlFaults:0,alarmFaults:0,starts:1,dropAcks:0,droppedAcks:0};
   private readonly state:DurableObjectState;
   private inner:Inner;
+  private legacySeed=false;
   private cumulativeMetrics:Record<string,number>={};
   private grantRevocation?: {beforeAuthorization: number; grantId: string; revision: number; adminCredential: string};
   constructor(state:DurableObjectState,private readonly env:Env,private readonly kind:'registry'|'workspace') {
@@ -51,10 +52,18 @@ class FixtureObject {
     this.inner=this.create();
   }
   private create():Inner {
-    return this.kind==='registry'?new MeasuredRegistry(this.state,this.env):new MeasuredWorkspace(this.state,this.env);
+    return this.kind==='registry'?new MeasuredRegistry(this.state,this.env):new MeasuredWorkspace(this.state,this.legacySeed?{...this.env,DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'false'}:this.env);
   }
   async fetch(request:Request):Promise<Response> {
     const path=new URL(request.url).pathname;
+    // Test-only cutover: seed a pre-v2 in-flight operation in the actual durable store,
+    // then reopen the same state under the real enabled-v2 configuration.
+    if(path==='/__fixture_legacy_seed'&&request.method==='POST'&&this.kind==='workspace') {
+      const body=await request.json() as {enabled:boolean};
+      if(typeof body.enabled!=='boolean')return new Response(null,{status:400});
+      this.legacySeed=body.enabled;this.inner=this.create();
+      return Response.json({enabled:this.legacySeed});
+    }
     if(path==='/__fixture_faults') {
       if(request.method==='POST') {
         const body=await request.json() as Partial<Plan>&{clearAlarm?:boolean};

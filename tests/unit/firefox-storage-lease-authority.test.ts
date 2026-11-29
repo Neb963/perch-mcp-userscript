@@ -37,7 +37,7 @@ async function setup(){
     adminCredential:"a".repeat(48),executionCredential:"e".repeat(48),
   });
   let response={...live,storageScope:{...live.storageScope}};
-  let requests=0,fail=false;
+  let requests=0,fail=false,requestEpoch=7;
   let hold:Promise<void>|undefined;
   const fetcher=async (url:string,init:RequestInit)=>{
     requests++;
@@ -48,7 +48,7 @@ async function setup(){
     assert.equal(init.cache,"no-store");
     assert.ok(String((init.headers as Record<string,string>).Authorization).startsWith("Bearer lease-secret-"));
     assert.deepEqual(JSON.parse(String(init.body)),{
-      workspaceId:"workspaceA",epoch:response.storageScope.epoch,tabInstanceId:"tabA",
+      workspaceId:"workspaceA",epoch:requestEpoch,tabInstanceId:"tabA",
     });
     await hold;
     return new Response(fail ? "{}" : JSON.stringify(response),{
@@ -57,7 +57,7 @@ async function setup(){
   };
   const authority=new FirefoxStorageLeaseAuthority(sender.id!,store,fetcher);
   return {store,authority,setRemote:(scope:typeof response)=>{response=scope;},
-    revoke:()=>{fail=true;},requests:()=>requests,
+    revoke:()=>{fail=true;},requests:()=>requests,setRequestEpoch:(epoch:number)=>{requestEpoch=epoch;},
     delay:(promise:Promise<void>|undefined)=>{hold=promise;},fetcher};
 }
 test("operator review pins exact independently stored gateway; silent pairing replacement revokes scope",async()=>{
@@ -233,6 +233,7 @@ test("duplicate document cannot inherit an expired publication proof, but indepe
     await assert.rejects(()=>h.authority.bind(other,lease),{code:"TAB_BUSY"});
   }finally{Date.now=original;}
   h.setRemote({...live,storageScope:{...live.storageScope,epoch:8}});
+  h.setRequestEpoch(8);
   const next=await h.authority.bind(other,{...lease,epoch:8});
   assert.equal(next.epoch,8);assert.equal(await h.authority.current(sender),null);
 });
