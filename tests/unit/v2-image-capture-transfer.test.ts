@@ -58,15 +58,15 @@ test("v2 capture uploads one 192KiB-chunked image and retains compact MCP refere
   assert.ok(JSON.stringify(uploaded).length<1024);
 });
 
-test("v2 screenshot fails closed on empty, multi-block or non-PNG success",async()=>{
+test("v2 screenshot fails closed on empty, multi-block or unsupported MIME success",async()=>{
   let sent=0;
   const send=async()=>{sent++;return {};};
   const args={operation,send};
   for(const invalid of [null,{}, {content:[]},
     {content:[{type:"image",mimeType:"image/png",data:"eA=="},{type:"image",mimeType:"image/png",data:"eA=="}]},
-    {content:[{type:"image",mimeType:"image/jpeg",data:"eA=="}]},
+    {content:[{type:"image",mimeType:"image/gif",data:"eA=="}]},
     {content:[{type:"text",text:"image unavailable"}]},
-  ])await assert.rejects(()=>uploadCaptureImageResult(invalid,args),/exactly one PNG/);
+  ])await assert.rejects(()=>uploadCaptureImageResult(invalid,args),/exactly one supported capture image/);
   assert.equal(sent,0);
 });
 

@@ -5,6 +5,8 @@ import type { DevelopmentContext } from './development-v2.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
 import { BrowserError, bytesToBase64, digest, utf8, type NativeIdentity } from './native-types.js';
 import { createNativePreviewBridge, PreviewAdapter } from './preview.js';
+import type { CaptureFormat,EncodedCapture } from './capture-encoding.js';
+import type { PreviewPixelRegion } from './capture-geometry.js';
 
 /** Inject only from a trusted Firefox extension isolated content entry.
  * No privileged page RPC or fallback renderer.
@@ -19,12 +21,13 @@ export interface PreviewCapturePort {
     previewRevision: string;
     previewEpoch: number;
     maxDimension: 1024 | 2048;
+    format?: CaptureFormat;
+    quality?: number;
     maxWidth?: number;
     maxHeight?: number;
     signal: AbortSignal;
     verifyCurrent: () => Promise<void>;
-  }): Promise<{ content: [{type:'image'; mimeType:'image/png'; data:string}];
-    sha256:string; byteLength:number; width:number; height:number }>;
+  }): Promise<EncodedCapture & {capturedAt:number;region:PreviewPixelRegion}>;
 }
 export function requireExactPreviewForCapture(current: {
   sourceRevision:string; previewRevision?:string; pendingSrcChanges:boolean;
@@ -108,12 +111,11 @@ export class DevelopmentPreview {
       if (!this.capturePort) throw new BrowserError('UNSUPPORTED_INTERFACE',CAPTURE_UNAVAILABLE);
       if (!context.envelope.permissions.includes('CAPTURE_PREVIEW') || !context.envelope.permissions.includes('PREVIEW_CONTROL'))
         throw new BrowserError('REVOKED','Preview screenshot Grant is unavailable.');
-      if (args.format !== undefined && args.format !== 'png')
-        throw new BrowserError('UNSUPPORTED_INTERFACE',
-          'Firefox preview capture currently supports verified PNG only.');
-      if (args.quality !== undefined)
-        throw new BrowserError('INVALID_INPUT',
-          'PNG capture has no quality parameter.');
+      const format=(args.format??'png') as CaptureFormat;
+      const quality=args.quality as number|undefined;
+      if (!['png','jpeg','webp'].includes(format)||quality!==undefined&&
+          (format==='png'||!Number.isFinite(quality)||quality<0.1||quality>1))
+        throw new BrowserError('INVALID_INPUT','Capture format or quality is invalid.');
       const before = await this.preview.freshness();
       const sourceRevision = (await context.vfs.adapter.snapshot()).revision;
       if (sourceRevision !== before.sourceRevision)
@@ -143,7 +145,7 @@ export class DevelopmentPreview {
       const pixels=await this.capturePort.capture({
         envelope:context.envelope,identity,frame,document:this.document,
         sourceRevision,previewRevision,previewEpoch,
-        maxDimension,maxWidth,maxHeight,signal:context.signal,
+        maxDimension,maxWidth,maxHeight,format,quality,signal:context.signal,
         verifyCurrent: async () => {
           await context.assertCurrent();
           if (context.signal.aborted)
@@ -193,15 +195,19 @@ export class DevelopmentPreview {
         throw new BrowserError('CANCELLED','Screenshot was cancelled during Grant validation.');
       if (!pixels || pixels.content?.length!==1 ||
           pixels.content[0]?.type!=='image' ||
-          pixels.content[0].mimeType!=='image/png' ||
+          pixels.content[0].mimeType!==('image/'+format) ||
           typeof pixels.content[0].data!=='string' ||
           typeof pixels.sha256!=='string' ||
           !Number.isInteger(pixels.byteLength) || pixels.byteLength<1 ||
-          pixels.byteLength>1024*1024)
+          pixels.byteLength>1024*1024 || !Number.isSafeInteger(pixels.capturedAt) ||
+          pixels.capturedAt>Date.now()||!pixels.region||pixels.width!==pixels.region.width||pixels.height!==pixels.region.height)
         throw new BrowserError('INVALID_IMAGE','Extension screenshot result failed validation.');
       return {content:pixels.content,sha256:pixels.sha256,
         byteLength:pixels.byteLength,width:pixels.width,height:pixels.height,
-        sourceRevision,previewRevision,previewEpoch};
+        target:e.target,capturedAt:pixels.capturedAt,format,mimeType:pixels.content[0].mimeType,
+        logicalViewport:{width:pixels.region.logicalWidth,height:pixels.region.logicalHeight},
+        devicePixelRatio:pixels.region.dpr,displayScale:pixels.region.displayScale,
+        previewFreshness:'FRESH',sourceRevision,previewRevision,previewEpoch};
     }
     if (name==='preview_diagnostics') {
       const cursor = args.cursor as {previewEpoch:number;lastSequence:number} | undefined;

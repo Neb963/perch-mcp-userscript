@@ -1,6 +1,7 @@
 import { BrowserError, base64ToBytes, digest } from "./native-types.js";
 import { decodePngInFirefox, verifyCapturedPng,
   type PngPixelDecoder } from "./capture-png.js";
+import { encodeVerifiedCapture } from './capture-encoding.js';
 import type { PreviewCapturePort } from "./development-preview.js";
 import { measurePreviewPixelRegion,
   samePreviewPixelRegion } from "./capture-geometry.js";
@@ -82,6 +83,7 @@ export function createFirefoxPreviewCapturePort(
       sourceRevision,previewRevision,previewEpoch,
       deadlineMs:Math.min(envelope.deadlineMs,Date.now()+30000),
     };
+    const requestedAt=Date.now();
     const request=parseCaptureRequest({
       type:"PERCH_PREVIEW_CAPTURE_V1",requestId:crypto.randomUUID(),
       scope,region,maxDimension,
@@ -116,7 +118,8 @@ export function createFirefoxPreviewCapturePort(
       result.byteLength!>1024*1024||
       !Number.isSafeInteger(result.width)||!Number.isSafeInteger(result.height)||
       result.width!<1||result.height!<1||
-      result.width!>maxDimension||result.height!>maxDimension)
+      result.width!>maxDimension||result.height!>maxDimension||
+      !Number.isSafeInteger(result.capturedAt)||result.capturedAt!<requestedAt||result.capturedAt!>Date.now())
       denied("Screenshot response did not verify the bound operation.","INVALID_IMAGE");
     const encoded=result.content[0].data;
     if(encoded.length===0 || encoded.length>Math.ceil(1024*1024/3)*4 ||
@@ -139,6 +142,7 @@ export function createFirefoxPreviewCapturePort(
        verified.width!==result.width ||
        verified.height!==result.height)
       denied("Screenshot metadata differs from decoded preview pixels.","INVALID_IMAGE");
+    const encodedImage=await encodeVerifiedCapture(verified,input.format,input.quality);
     // The background already checks before/after capture; this last content
     // fence closes the race between its response and result publication.
     await input.verifyCurrent();
@@ -146,8 +150,6 @@ export function createFirefoxPreviewCapturePort(
     const finalRegion=measurePreviewPixelRegion(frame,document,maxDimension);
     if(!samePreviewPixelRegion(finalRegion,region))
       denied("Preview geometry changed after screenshot response.","STALE_REVISION");
-    return {content:verified.content,
-      sha256:verified.sha256,byteLength:verified.length,
-      width:verified.width,height:verified.height};
+    return {...encodedImage,capturedAt:result.capturedAt!,region};
   } };
 }

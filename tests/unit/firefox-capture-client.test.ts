@@ -82,7 +82,7 @@ test("extension capture port binds exact current Grant, revision and iframe rect
       viewportWidth:1024,viewportHeight:768,scrollX:0,scrollY:0,dpr:1,displayScale:1,logicalWidth:640,logicalHeight:480});
     return {ok:true,requestId:request.requestId,
       content:[{type:"image",mimeType:"image/png",data}],
-      sha256,byteLength:raw.length,width:640,height:480};
+      sha256,byteLength:raw.length,width:640,height:480,capturedAt:Date.now()};
   }},async()=>({width:640,height:480}));
   const result=await port.capture({
     envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
@@ -92,6 +92,9 @@ test("extension capture port binds exact current Grant, revision and iframe rect
   });
   assert.equal(calls,1);
   assert.equal(result.content[0].data,data);
+  assert.equal(result.region.logicalWidth,640);
+  assert.equal(result.region.displayScale,1);
+  assert.ok(result.capturedAt<=Date.now());
   v.dom.window.close();
 });
 test("extension capture client rejects mismatched digest and requested resizing",async()=>{
@@ -106,7 +109,7 @@ test("extension capture client rejects mismatched digest and requested resizing"
     const request=input as Record<string,any>;
     return {ok:true,requestId:request.requestId,
       content:[{type:"image",mimeType:"image/png",data:"eA=="}],
-      sha256:"0".repeat(64),byteLength:1,width:640,height:480};
+      sha256:"0".repeat(64),byteLength:1,width:640,height:480,capturedAt:Date.now()};
   }});
   const input={
     envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
@@ -170,7 +173,7 @@ test("capture boundary rejects correctly hashed non-PNG bytes and mismatched dim
       const request=raw as {requestId:string};
       return {ok:true,requestId:request.requestId,
         content:[{type:"image",mimeType:"image/png",data:invalidData}],
-        sha256:invalidSha,byteLength:invalid.length,width:640,height:480};
+        sha256:invalidSha,byteLength:invalid.length,width:640,height:480,capturedAt:Date.now()};
     },
   },async()=>({width:640,height:480}));
   const input={
@@ -191,7 +194,7 @@ test("capture boundary rejects correctly hashed non-PNG bytes and mismatched dim
       const request=raw as {requestId:string};
       return {ok:true,requestId:request.requestId,
         content:[{type:"image",mimeType:"image/png",data}],
-        sha256,byteLength:png.length,width:639,height:480};
+        sha256,byteLength:png.length,width:639,height:480,capturedAt:Date.now()};
     },
   },async()=>({width:640,height:480}));
   await assert.rejects(()=>mismatched.capture(input),/metadata differs/);
@@ -220,7 +223,7 @@ test("capture response is discarded when native revision or frame changes after 
       }
       return {ok:true,requestId:request.requestId,
         content:[{type:"image",mimeType:"image/png",data}],
-        sha256,byteLength:png.length,width:640,height:480};
+        sha256,byteLength:png.length,width:640,height:480,capturedAt:Date.now()};
     },
   },async()=>({width:640,height:480}));
   const input={

@@ -84,8 +84,8 @@ export async function uploadCaptureImageResult(
   if (!object(result) || !Array.isArray(result.content) ||
       result.content.length !== 1 ||
       !object(result.content[0]) || result.content[0].type !== "image" ||
-      result.content[0].mimeType !== "image/png" ||
+      !["image/png","image/jpeg","image/webp"].includes(String(result.content[0].mimeType)) ||
       typeof result.content[0].data !== "string")
-    fail("A successful screenshot must contain exactly one PNG image block.");
+    fail("A successful screenshot must contain exactly one supported capture image block.");
   return uploadImageResult(result, options);
 }

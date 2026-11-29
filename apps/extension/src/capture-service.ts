@@ -43,6 +43,7 @@ export interface CaptureServiceResult {
   byteLength: number;
   width: number;
   height: number;
+  capturedAt: number;
 }
 function deny(message: string,code="CAPTURE_DENIED"):never {
   throw new BrowserError(code,message,
@@ -143,6 +144,7 @@ export class FirefoxCaptureService {
         if(error instanceof BrowserError && error.code==="TIMEOUT")throw error;
         return deny("Firefox could not provide an authorized preview screenshot.","CAPTURE_FAILED");
       }finally {clearTimeout(timerId);}
+      const capturedAt=Date.now();
       const png=await verifyCapturedPng(imageUrl,
         {width:rect.width,height:rect.height,
           maxDimension:request.maxDimension??1024},this.decoder);
@@ -150,7 +152,7 @@ export class FirefoxCaptureService {
       if(Date.now()-start>MAX_CAPTURE_MS)
         deny("Screenshot operation took longer than its authorization scope.","TIMEOUT");
       return {ok:true,requestId:request.requestId,content:png.content,
-        sha256:png.sha256,byteLength:png.length,width:png.width,height:png.height};
+        sha256:png.sha256,byteLength:png.length,width:png.width,height:png.height,capturedAt};
     }finally{
       if(captureSettled)this.inFlight.delete(tabId);
       else if(captureTask)
