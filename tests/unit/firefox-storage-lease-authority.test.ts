@@ -319,7 +319,29 @@ test("privileged proof transport failure is distinguished from revoked authoriza
   const unavailable=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async()=>new Response("{}",{status:503}));
   await assert.rejects(unavailable.bind(sender,lease),{code:"SCOPE_HTTP_503"});
   const rejected=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async()=>new Response("{}",{status:403}));
-  await assert.rejects(rejected.bind(sender,lease),{code:"REVOKED"});
+  await assert.rejects(rejected.bind(sender,lease),{code:"SCOPE_HTTP_403",status:403});
   const malformed=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async()=>new Response("not-json",{status:200}));
   await assert.rejects(malformed.bind(sender,lease),{code:"SCOPE_RESPONSE_INVALID"});
+});
+
+test("storage proof preserves only allowlisted HTTP rejection and correlation evidence",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  const traceId="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  for(const [wire,expected] of [["SCOPE_ORIGIN_DENIED","SCOPE_ORIGIN_DENIED"],["REVOKED","REVOKED"],["PRIVATE_SECRET_CODE","SCOPE_HTTP_403"]]){
+    const authority=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async()=>Response.json({
+      code:wire,traceId,message:"PRIVATE_RAW_MESSAGE",leaseCredential:"PRIVATE_LEASE",
+    },{status:403}));
+    await assert.rejects(authority.bind(sender,lease),(error:unknown)=>{
+      const e=error as Error & {code:string;status:number;traceId:string};
+      assert.equal(e.code,expected);assert.equal(e.status,403);assert.equal(e.traceId,traceId);
+      assert.doesNotMatch(JSON.stringify(e)+e.message,/PRIVATE_/);return true;
+    });
+    assert.equal(await authority.current(sender),null);
+  }
+  const mismatch=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async()=>Response.json({
+    ...live,storageScope:{...live.storageScope,installationId:"other-installation"},
+  }));
+  await assert.rejects(mismatch.bind(sender,lease),{code:"SCOPE_INSTALLATION_MISMATCH",status:200});
+  assert.equal(await mismatch.current(sender),null);
 });

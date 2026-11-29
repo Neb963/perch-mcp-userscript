@@ -87,6 +87,14 @@ export function allowedOrigin(
       .includes(o)
   ) return true;
   const pathname = new URL(request.url).pathname;
+  // A privileged Firefox background request can carry an opaque or
+  // installation-specific Origin. This endpoint is non-renewing and
+  // independently authenticates the exact XPI lease; Origin is not proof.
+  // Do not extend this exception to admin, claim, heartbeat or native effects.
+  if (pathname === "/api/v1/tab/storage-scope" && request.method === "POST" &&
+      (o === "null" || /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o))) {
+    return /^Bearer [^\s]+$/i.test(request.headers.get("authorization") ?? "");
+  }
   // Firefox and Chromium may send Origin:null for ordinary HTML form POSTs
   // under a no-referrer policy. An OAuth completion is authorized by its
   // one-use 256-bit handle and exact server-side approval, not by Origin.
@@ -1113,7 +1121,8 @@ export default {
       if(request.method!=='OPTIONS') {validateIngress(request,env);auditEligible=true;}
       mcpAudit.route=auditMcpRoute(request);
       if (!allowedOrigin(request, env, issuer))
-        throw new ApiError("SCOPE_DENIED", "Origin is not allowed.", 403);
+        throw new ApiError(new URL(request.url).pathname === "/api/v1/tab/storage-scope"
+          ? "SCOPE_ORIGIN_DENIED" : "SCOPE_DENIED", "Origin is not allowed.", 403);
       if (request.method === "OPTIONS")
         return cors(new Response(null, { status: 204 }), request, env, issuer);
       auditEligible=false;

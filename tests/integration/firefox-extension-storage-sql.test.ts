@@ -59,6 +59,21 @@ test("XPI cutover rejects active legacy lease and measured current Registry scop
   }
   const afterNine=await fixtureSnapshot(h,fixture);
   const eight=metricDelta(afterOne,afterNine);
+  // Real Worker ingress with the exact current XPI lease, varying only Origin.
+  const proof=async(origin:string,credential=String(fixture.lease.leaseCredential),path="storage-scope")=>
+    h.mf.dispatchFetch("https://capacity.test/api/v1/tab/"+path,{
+      method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+credential,Origin:origin},
+      body:JSON.stringify({workspaceId:fixture.workspaceId,epoch:fixture.lease.epoch,
+        tabInstanceId:fixture.lease.tabInstanceId}),
+    });
+  for(const origin of ["null","moz-extension://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"]){
+    const accepted=await proof(origin);assert.equal(accepted.status,200,await accepted.clone().text());
+    assert.equal((await accepted.json() as {storageScope:{connectorId:string}}).storageScope.connectorId,fixture.agentId);
+    const unauthorized=await proof(origin,"x".repeat(64));assert.notEqual(unauthorized.status,200);await unauthorized.text();
+    const outside=await proof(origin,undefined,"heartbeat");assert.equal(outside.status,403);await outside.text();
+  }
+  const hostile=await proof("https://foreign.example");assert.equal(hostile.status,403);
+  assert.equal((await hostile.json() as {code:string}).code,"SCOPE_ORIGIN_DENIED");
   console.log("PERCH_EXTENSION_SCOPE_SQL_COST "+
     JSON.stringify({denominator:"1 authenticated scope request vs 8 repeated",
       single,eight,source:"local Miniflare/SDK, no production call"}));

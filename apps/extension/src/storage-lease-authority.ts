@@ -28,6 +28,33 @@ interface Heartbeat {
   expiresAt:number;permissions:string[];storageScope:ServerScope;
 }
 export type LeaseFetcher=(input:string,init:RequestInit)=>Promise<Response>;
+/** Only fixed, non-secret diagnostics cross the background message boundary. */
+export class StorageProofError extends BrowserError {
+  constructor(code:string,readonly status:number,readonly elapsedMs:number,readonly traceId?:string){
+    super(code,"Privileged extension storage authority cannot be verified.");
+  }
+}
+const proofErrorCodes=new Set(["REVOKED","STALE_EPOCH","SCOPE_DENIED","SCOPE_ORIGIN_DENIED",
+  "AUTH_REQUIRED","PAUSED","UPGRADE_REQUIRED","CONNECTOR_REQUIRED","TRANSITION_BLOCKED",
+  "GATEWAY_DEGRADED","QUOTA_EXCEEDED","INTERNAL_ERROR","INVALID_INPUT"]);
+async function boundedProofBody(response:Response):Promise<unknown>{
+  const max=16*1024;
+  const size=Number(response.headers.get("content-length")||0);
+  if(size>max || !response.body)throw new Error("Invalid proof body");
+  const reader=response.body.getReader();
+  const decoder=new TextDecoder("utf-8",{fatal:true});
+  let total=0,body="";
+  try{
+    for(;;){
+      const part=await reader.read();
+      if(part.done)break;
+      total+=part.value.byteLength;
+      if(total>max)throw new Error("Proof body limit");
+      body+=decoder.decode(part.value,{stream:true});
+    }
+    return JSON.parse(body+decoder.decode());
+  }finally{void reader.cancel().catch(()=>{});}
+}
 function denied(code="SCOPE_DENIED"):never {
   throw new BrowserError(code,"Privileged extension storage authority cannot be verified.");
 }
@@ -303,6 +330,11 @@ export class FirefoxStorageLeaseAuthority {
     const abort=new AbortController();
     const timeout=setTimeout(()=>abort.abort(),10000);
     let result:Heartbeat;
+    let status=0;
+    const started=performance.now();
+    const fail=(code:string,traceId?:string):never=>{
+      throw new StorageProofError(code,status,Math.max(0,Math.round(performance.now()-started)),traceId);
+    };
     try {
       const response=await this.fetcher(pairing.origin+"/api/v1/tab/storage-scope",{
         method:"POST",credentials:"omit",redirect:"error",cache:"no-store",
@@ -312,23 +344,27 @@ export class FirefoxStorageLeaseAuthority {
         body:JSON.stringify({workspaceId:claim.workspaceId,epoch:claim.epoch,
           tabInstanceId:claim.tabInstanceId}),
       });
-      if(!response.ok)denied(response.status===401||response.status===403?"REVOKED":"SCOPE_HTTP_"+response.status);
-      const size=Number(response.headers.get("content-length")||0);
-      if(size>16*1024)denied();
-      const body=await response.text();
-      if(body.length>16*1024)denied();
-      try{result=JSON.parse(body) as Heartbeat;}catch{return denied("SCOPE_RESPONSE_INVALID");}
-    }catch(error){if(error instanceof BrowserError)throw error;return denied(abort.signal.aborted?"SCOPE_FETCH_TIMEOUT":"SCOPE_FETCH_FAILED");}
+      status=response.status;
+      let body:unknown;
+      try{body=await boundedProofBody(response);}
+      catch{return fail(abort.signal.aborted?"SCOPE_FETCH_TIMEOUT":response.ok?"SCOPE_RESPONSE_INVALID":"SCOPE_HTTP_"+status);}
+      if(!response.ok){
+        const row=body&&typeof body==="object"&&!Array.isArray(body)?body as Record<string,unknown>:{};
+        const code=typeof row.code==="string"&&proofErrorCodes.has(row.code)?row.code:"SCOPE_HTTP_"+status;
+        const traceId=typeof row.traceId==="string"&&/^[a-f0-9-]{36}$/.test(row.traceId)?row.traceId:undefined;
+        return fail(code,traceId);
+      }
+      result=body as Heartbeat;
+    }catch(error){if(error instanceof BrowserError)throw error;return fail(abort.signal.aborted?"SCOPE_FETCH_TIMEOUT":"SCOPE_FETCH_FAILED");}
     finally{clearTimeout(timeout);}
-    if(!result||!validServerScope(result.storageScope)||
-      result.storageScope.workspaceId!==claim.workspaceId||
-      result.storageScope.epoch!==claim.epoch||
-      result.storageScope.bindingRevision!==claim.bindingRevision||
-      result.storageScope.installationId!==pairing.browserInstallationId||
-      !Number.isSafeInteger(result.expiresAt)||result.expiresAt<=Date.now()||
-      !Array.isArray(result.permissions)||
-      !result.permissions.every(x=>typeof x==="string"))
-      denied("REVOKED");
+    if(!result||!validServerScope(result.storageScope))return fail("SCOPE_RESPONSE_INVALID");
+    if(result.storageScope.workspaceId!==claim.workspaceId)return fail("SCOPE_WORKSPACE_MISMATCH");
+    if(result.storageScope.epoch!==claim.epoch)return fail("STALE_EPOCH");
+    if(result.storageScope.bindingRevision!==claim.bindingRevision)return fail("SCOPE_BINDING_MISMATCH");
+    if(result.storageScope.installationId!==pairing.browserInstallationId)return fail("SCOPE_INSTALLATION_MISMATCH");
+    if(!Number.isSafeInteger(result.expiresAt)||result.expiresAt<=Date.now())return fail("SCOPE_EXPIRED");
+    if(!Array.isArray(result.permissions)||!result.permissions.every(x=>typeof x==="string"))
+      return fail("SCOPE_RESPONSE_INVALID");
     const s=result.storageScope;
     return {
       installationId:s.installationId,workspaceId:s.workspaceId,

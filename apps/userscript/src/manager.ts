@@ -456,6 +456,9 @@ export async function buildDiagnosticReport(
       at:num(row.at),operation:["get","set","delete","list","bind"].includes(str(row.operation))?row.operation:"other",
       category:["LIST","STOP_MARKER","TRANSITION_RECEIPT","BINDING_DATA","PAIRING","INSTALLATION_ID","LEASE_SCOPE","OTHER"].includes(str(row.category))?row.category:"OTHER",
       code:/^[A-Z][A-Z0-9_]{1,47}$/.test(str(row.code))?row.code:"UNKNOWN",
+      ...(typeof row.status==="number"&&Number.isInteger(row.status)&&row.status>=0&&row.status<=599?{status:row.status}:{}),
+      ...(typeof row.elapsedMs==="number"&&Number.isFinite(row.elapsedMs)&&row.elapsedMs>=0?{elapsedMs:Math.min(60000,row.elapsedMs)}:{}),
+      ...(/^[a-f0-9-]{36}$/.test(str(row.traceId))?{traceId:row.traceId}:{}),
     })):[]},
     native: (()=>{
       const n=record(local.native);

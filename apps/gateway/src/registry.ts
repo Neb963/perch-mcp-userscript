@@ -958,7 +958,14 @@ export class Registry {
           if (w.transition) throw new ApiError('TRANSITION_BLOCKED', 'Workspace transition is pending.', 409);
           if (w.contractVersion === 2) {
             this.requireDevelopmentContract(c);
-            requireAssignment(w);
+            const assignment=requireAssignment(w);
+            if(b.clientKind==="firefox-xpi"){
+              if(!assignment.connectorId)
+                throw new ApiError("CONNECTOR_REQUIRED","Assign a Connector before claiming an XPI storage lease.",409);
+              const connector=this.getAgent(assignment.connectorId);
+              if(connector.contractVersion!==2||connector.suspended)
+                throw new ApiError("REVOKED","Active Connector authority is unavailable.",403);
+            }
             if (b.adapterVersion !== '2')
               throw new ApiError('UPGRADE_REQUIRED', 'Adapter protocol version 2 required.', 409);
           } else if (b.adapterVersion === '2') {

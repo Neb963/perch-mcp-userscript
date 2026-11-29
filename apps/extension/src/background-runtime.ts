@@ -8,7 +8,7 @@ import { FirefoxCaptureService, type CaptureRequest, type CaptureServiceResult,
 import { CAPTURE_PROOF_MESSAGE } from "./capture-client.js";
 import { decodePngInFirefox } from "./capture-png.js";
 import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL } from "./protocol.js";
-import { FirefoxStorageLeaseAuthority, SCOPE_CHANNEL,
+import { FirefoxStorageLeaseAuthority, StorageProofError, SCOPE_CHANNEL,
   PAIRING_APPROVAL_CHANNEL, type LeaseFetcher } from "./storage-lease-authority.js";
 import { installExtensionRecoveryReader } from "./recovery-handler.js";
 
@@ -130,7 +130,9 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
         return {ok:true,requestId,epochPrefix,epoch:scope.epoch};
       }catch(error){
         return {ok:false,requestId,
-          code:error instanceof BrowserError?error.code:"SCOPE_UNAVAILABLE"};
+          code:error instanceof BrowserError?error.code:"SCOPE_UNAVAILABLE",
+          ...(error instanceof StorageProofError?{proof:{status:error.status,elapsedMs:error.elapsedMs,
+            ...(error.traceId?{traceId:error.traceId}:{})}}:{})};
       }
     })();
   });
