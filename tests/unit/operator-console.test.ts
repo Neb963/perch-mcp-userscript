@@ -577,3 +577,32 @@ test("retained recovery cannot acknowledge a Hold after selection changes",async
     assert.equal(acknowledged,0);
   }finally{f.close();}
 });
+
+test("offline Settings exports source and validates the exact local host list without Gateway calls",async()=>{
+  let hosts=["example.com"],saved=0;
+  const downloads:string[]=[];
+  const f=setup({request:async()=>{throw new Error("Gateway offline");},
+    fetchHosts:async()=>hosts,setFetchHosts:async values=>{hosts=values;saved++;},
+    sourceBackup:async()=>({version:2,files:{}}),download:name=>{downloads.push(name);}
+  });
+  try{
+    await f.manager.open("Settings");
+    f.click("Load approved fetch hosts");
+    const area=f.root.querySelector<HTMLTextAreaElement>('[aria-label="Exact approved public hostnames"]')!;
+    await until(()=>!area.disabled);
+    assert.equal(area.value,"example.com");
+    area.value="https://example.com";
+    f.click("Save approved fetch hosts");
+    await until(()=>f.root.textContent?.includes("Enter exact public hostnames only")??false);
+    assert.equal(saved,0);
+    area.value="EXAMPLE.NET\nexample.net";
+    f.click("Save approved fetch hosts");
+    await until(()=>saved===1);
+    assert.deepEqual(hosts,["example.net"]);
+    f.click("Export source backup separately");
+    f.click("Confirm change");
+    await until(()=>downloads.length===1);
+    assert.deepEqual(downloads,["perch-mcp-source-backup.json"]);
+    assert.equal(f.calls.length,0);
+  }finally{f.close();}
+});

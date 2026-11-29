@@ -5,7 +5,8 @@ Branch: consolidation
 
 ## Active checklist
 - [ ] C12: retained local recovery, exact scope inspection, evidence/checkpoint export, pin and guarded Hold acknowledgement ported to task-first console; verify offline and selection-change tests on exact-head CI.
-- [ ] C12: port remaining backup/restore, private-file, allowlist, activity and diagnostic functions; review actual live authority and stale view fences; retire detailed manager only after all current consumers and tests are migrated.
+- [ ] C12: local source backup and guarded restore, quarantine/stage and explicit private import, read-only native probe, retained draft export, exact allowlist and private Workspace evidence ported; verify CI.
+- [ ] C12: remaining settings import/disconnect, checkpoint restore, activity/export and bounded archived data UI; explicit recovery consent, stale view/action fences, actual authority; migrate legacy manager fixture consumers before removal.
 - [x] C13 checkpoint: eliminate mutable diagnostic discovery subsets from v2 gateway, Registry edit route and operator UI; retain diagnostic observation of actual unexpected wire counts; reject stale profile writes and compare modern/legacy wire to 19-tool fixture.
 - [x] C13 fixed catalog checkpoint [CI 46311250930](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46311250930) at 17c98a6a429160a3e53038ee17d67426409df7f9 passed all offline steps.
 - [ ] C13 remains open until retired public dispatch and resource tools are fenced, then independently verify strict Target and denial cases.

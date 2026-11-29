@@ -1,5 +1,6 @@
 import type {ManagerClient, ManagerHandle, ManagerIdentity, ManagerOptions, ManagerStatus, WorkspaceTransitionReceipt} from "./editor-manager.js";
-import {buildDiagnosticReport} from "./editor-manager.js";
+import {buildDiagnosticReport,exportSafeSettings} from "./editor-manager.js";
+import {validatePublicFetchUrl} from "./public-fetch.js";
 import {operatorConsoleStyles} from "./operator-console.css.js";
 
 declare const __PERCH_RELEASE_COMMIT__:string;
@@ -868,6 +869,13 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       const box=item(main,str(w.label)||"Workspace",isV2(w)?"Current v2 Workspace":"Previous Workspace");
       if(!isV2(w))text(box,
         "This extension cannot read retired userscript-local files. For an old operation, the operator must verify the current native generator source; acknowledging uncertainty does not recover or delete old local files.","small muted");
+      if(client.exportWorkspaceEvidence)actions(box,actionButton("Export private Workspace evidence",async()=>{
+        if(!await confirmOperator("Download retained source and operation evidence for Workspace "+id+"? Keep it private."))return false;
+        if(!opened||destroyed||selected!=="Recovery"||!main.contains(box))return false;
+        const data=await client.exportWorkspaceEvidence!(id);
+        if(!opened||destroyed||selected!=="Recovery"||!main.contains(box))return false;
+        client.download("perch-workspace-evidence.json",data,"application/json");
+      },"",false));
       const inspected=recoveryDetails.get(id);
       actions(box,actionButton("Inspect operations",async()=>{
         const remote=asRow(await client.request("GET",
@@ -945,6 +953,166 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(status==="RECONNECT"&&client.attach&&exactEditor(w,s.identity)){
         actions(box,actionButton("Connect this editor",async()=>connect(w),"primary"));
       }
+    }
+  }
+  /** Local maintenance stays available on outage. Programmatic publication
+   * is enabled only for the observed connected v2 Binding; the controller
+   * independently checks the exact lease, revision and live write authority.
+   */
+  function renderLocalMaintenance():void{
+    const panel=section(main,"Local files and recovery");
+    const config=client.configuration();
+    const active=()=>opened&&!destroyed&&selected==="Settings"&&main.contains(panel)&&
+      client.configuration().origin===config.origin&&
+      client.configuration().browserInstallationId===config.browserInstallationId;
+    const connected=()=>{
+      const s=current;
+      const w=s?.workspaces.find(w=>w.id===status.workspace&&isV2(w));
+      return active()&&!!s&&!!w&&localApproval==="approved"&&status.connection==="connected"&&
+        w.paused!==true&&s.state.paused!==true&&exactEditor(w,s.identity);
+    };
+    const writer=()=>{
+      if(!connected())throw new OperatorInputError("Reconnect the exact current Workspace before publishing files.");
+      const s=current!,id=s.identity!,w=s.workspaces.find(w=>w.id===status.workspace)!;
+      const fingerprint=JSON.stringify([config.origin,config.browserInstallationId,w.id,w.revision,
+        w.bindingGeneration,w.assignmentGeneration,id.generatorId,id.draftId,id.browserInstallationId]);
+      return {description:"Workspace "+str(w.id)+" · Generator "+id.generatorId+
+        " · Draft "+JSON.stringify(id.draftId),valid:()=>connected()&&current===s&&
+        fingerprint===JSON.stringify([client.configuration().origin,client.configuration().browserInstallationId,
+          w.id,w.revision,w.bindingGeneration,w.assignmentGeneration,id.generatorId,id.draftId,id.browserInstallationId])&&
+        status.workspace===w.id};
+    };
+    actions(panel,actionButton("Export settings",async()=>{
+      if(!active())return false;
+      client.download("perch-mcp-settings.json",exportSafeSettings(client.configuration(),options.version),"application/json");
+    },"",false));
+    if(client.sourceBackup)actions(panel,actionButton("Export source backup separately",async()=>{
+      if(!active()||!await confirmOperator("Download the current native source backup? Keep the private source archive local."))return false;
+      if(!active())return false;
+      const data=await client.sourceBackup!();
+      if(!active())return false;
+      client.download("perch-mcp-source-backup.json",JSON.stringify(data,null,2),"application/json");
+    },"",false));
+    if(client.probe)actions(panel,actionButton("Read-only editor probe",async()=>{
+      const probe=asRow(await client.probe!());
+      if(!active())return false;
+      const id=await client.currentIdentity().catch(()=>undefined);
+      if(!active())return false;
+      const result={ready:probe.ready===true,sourceRead:probe.sourceRead===true,
+        identity:id?{generatorId:id.generatorId,draftId:id.draftId,slug:id.slug}:null};
+      const output=node("pre",JSON.stringify(result,null,2));panel.append(output);
+    },"",false));
+    if(client.restoreSourceBackup&&client.previewSourceRestore){
+      const restore=section(panel,"Restore source backup");
+      text(restore,"Requires a connected, authorized current Binding. No native Save is performed.","small muted");
+      const file=field("Source backup file","","file");file.input.accept=".json";
+      const mode=select("Restore scope",[
+        {value:"exact-binding",label:"Exact Binding with verified private files"},
+        {value:"source-only",label:"Native source only"}]);
+      restore.append(file.label,mode.label);
+      actions(restore,actionButton("Inspect backup restore",async()=>{
+        const source=file.input.files?.[0],requestedMode=mode.input.value==="source-only"?"source-only":"exact-binding";
+        if(!source||source.size>64*1024*1024)throw new OperatorInputError("Choose a source backup within the 64 MiB input budget.");
+        const authority=writer();
+        const valid=()=>authority.valid()&&file.input.files?.[0]===source&&mode.input.value===requestedMode;
+        const archive:unknown=JSON.parse(await source.text());
+        if(!valid())return false;
+        const intent=await client.previewSourceRestore!(archive,requestedMode);
+        if(!valid()||!await confirmOperator("Restore "+intent.fileCount+" "+requestedMode+" files in "+
+          authority.description+" at revision "+intent.expectedRevision+" · archive "+intent.archiveSha256+"?"))return false;
+        if(!valid())return false;
+        await client.restoreSourceBackup!(archive,intent);
+        if(active())file.input.value="";
+      },"",false));
+      file.input.addEventListener("change",()=>pendingConfirm?.cancel());
+      mode.input.addEventListener("change",()=>pendingConfirm?.cancel());
+    }
+    if(client.stagePrivateFile&&client.listPrivateFiles){
+      const files=section(panel,"Private files");
+      text(files,"Stage bytes locally, including offline. Only a verified current Binding can import them into scratch/; unbound files remain quarantined.","small muted");
+      const file=field("Private file","","file"),path=field("Scratch path","scratch/");
+      const inventory=node("div");files.append(file.label,path.label,inventory);
+      file.input.addEventListener("change",()=>{
+        pendingConfirm?.cancel();
+        const name=file.input.files?.[0]?.name;
+        if(name&&path.input.value==="scratch/")path.input.value="scratch/"+name;
+      });
+      async function listFiles(){
+        const rows=await client.listPrivateFiles!();
+        if(!active())return false;
+        inventory.replaceChildren();
+        if(!rows.length)text(inventory,"No staged private files.","small muted");
+        for(const entry of rows){
+          const row=item(inventory,entry.path,entry.bytes+" bytes · "+entry.state);
+          text(row,"SHA-256 "+entry.sha256,"small muted");
+          if(client.previewPrivateFileImport&&client.importPrivateFile)
+            actions(row,actionButton("Review private import",async()=>{
+              const authority=writer();
+              const intent=await client.previewPrivateFileImport!(entry.id);
+              if(!authority.valid()||!inventory.contains(row))return false;
+              if(!await confirmOperator("Import "+intent.bytes+" verified bytes to "+intent.path+
+                " in "+authority.description+" · SHA-256 "+intent.sha256+
+                " · local revision "+intent.expectedLocalRevision+"?"))return false;
+              if(!authority.valid()||!inventory.contains(row))return false;
+              await client.importPrivateFile!(entry.id,intent.expectedLocalRevision);
+              if(active())await listFiles();
+            },"",false));
+        }
+      }
+      actions(files,actionButton("List staged files",listFiles,"",false),
+        actionButton("Stage private file",async()=>{
+          const source=file.input.files?.[0],destination=path.input.value;
+          if(!source||source.size>16*1024*1024)throw new OperatorInputError("Choose a private file within the 16 MiB file limit.");
+          const bytes=new Uint8Array(await source.arrayBuffer());
+          if(!active()||file.input.files?.[0]!==source||path.input.value!==destination)return false;
+          await client.stagePrivateFile!(destination,bytes);
+          if(active()){file.input.value="";await listFiles();}
+        },"",false));
+    }
+    if(client.localDrafts){
+      actions(panel,actionButton("Inspect retained unpublished drafts",async()=>{
+        const result=asRow(await client.localDrafts!());
+        if(!active())return false;
+        const rows=Array.isArray(result.drafts)?result.drafts:Array.isArray(result.documents)?result.documents:[];
+        const prior=panel.querySelector("[data-retained-drafts]");prior?.remove();
+        const box=node("div");box.dataset.retainedDrafts="1";panel.append(box);
+        if(!rows.length){text(box,"No retained unpublished drafts.","small muted");return;}
+        text(box,rows.length+" retained unpublished drafts. Read-only recovery; no Resource editor or publication.");
+        actions(box,actionButton("Export unpublished Resource drafts",async()=>{
+          if(!active()||!box.isConnected||!await confirmOperator("Download private retained unpublished drafts?"))return false;
+          if(!active()||!box.isConnected)return false;
+          const data=await client.localDrafts!();
+          if(!active()||!box.isConnected)return false;
+          client.download("perch-mcp-resource-drafts.json",JSON.stringify(data,null,2),"application/json");
+        },"",false));
+      },"",false));
+    }
+    if(client.fetchHosts&&client.setFetchHosts){
+      const hosts=section(panel,"Approved public fetch hosts");
+      text(hosts,"One exact trusted public hostname per line. No schemes, paths, ports, IP literals, credentials, local names or wildcards. Empty denies all. Browser JavaScript cannot independently attest DNS; permissions and POST consent still apply.","small muted");
+      const label=node("label","Exact approved public hostnames","field"),area=node("textarea");
+      area.setAttribute("aria-label","Exact approved public hostnames");area.spellcheck=false;area.disabled=true;area.rows=5;
+      label.append(area);hosts.append(label);
+      let loaded=false;
+      actions(hosts,actionButton("Load approved fetch hosts",async()=>{
+        const values=await client.fetchHosts!();
+        if(!active())return false;
+        area.value=values.join("\n");area.disabled=false;loaded=true;
+      },"",false),actionButton("Save approved fetch hosts",async()=>{
+        if(!loaded)throw new OperatorInputError("Load the current approved host list first.");
+        const entries=[...new Set(area.value.split(/\r?\n/).map(s=>s.trim().toLowerCase()).filter(Boolean))];
+        if(entries.length>64)throw new OperatorInputError("The approved-host budget is 64 exact hostnames.");
+        for(const host of entries){
+          try{
+            const parsed=validatePublicFetchUrl("https://"+host+"/",[host]);
+            if(parsed.hostname!==host||parsed.host!==host||parsed.pathname!=="/"||
+              parsed.search||parsed.hash||host.split(".").some(label=>label.length>63))throw new Error();
+          }catch{throw new OperatorInputError("Enter exact public hostnames only, without schemes, paths, ports or credentials.");}
+        }
+        if(!active())return false;
+        await client.setFetchHosts!(entries);
+        if(active())area.value=entries.join("\n");
+      },"",false));
     }
   }
   function renderSettings(s:Snapshot|undefined):void{
@@ -1034,9 +1202,10 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     const diag=section(main,"Diagnostics","card");
     text(diag,"Export sanitized connection and OAuth diagnostics. Source, screenshots and credentials are excluded.","small muted");
     actions(diag,actionButton("Export debug report",async()=>{
-      const report=await buildDiagnosticReport(client,options.version,status,false);
+      const report=await buildDiagnosticReport(client,options.version,status,!s||localApproval!=="approved");
       client.download("perch-mcp-diagnostics.json",JSON.stringify(report,null,2),"application/json");
     },"",false));
+    renderLocalMaintenance();
     const advanced=node("details",undefined,"advanced");advanced.append(node("summary","Advanced recovery and maintenance"));
     actions(advanced,button("Open recovery",()=>navigate("Recovery")));
     if(client.pauseLocal)actions(advanced,actionButton("Stop this tab",async()=>{
