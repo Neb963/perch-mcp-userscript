@@ -97,7 +97,11 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
          request.key?.startsWith("perch:extension:") ||
          (request.key===INSTALLATION_KEY && request.op!=="get"))return false;
       return verifyActiveEditorDocument(api,sender,activation);
-    },sender=>leaseAuthority.current(sender));
+    },sender=>leaseAuthority.current(sender),
+    async()=>{
+      try{return await leaseAuthority.operatorReceiptPrefix();}
+      catch{return null;} // Missing/rotated approval never grants receipt access.
+    });
   // Fixed, internal-only session binding. Browser-supplied tab/document
   // identity is checked independently; the gateway derives the scope.
   api.runtime.onMessage.addListener((raw,sender)=>{

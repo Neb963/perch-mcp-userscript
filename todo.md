@@ -991,3 +991,21 @@ Final measured source f99b0f313603084cc720c83be974d7fd24f05e49, clean for all ei
 Release handoff: docs/verification/gateway-optimization-report.md and twelve machine evidence/assumption files committed; mandatory TXT/JS, Worker/source/candidate archives, internal/external manifests and OPERATOR-ACCEPTANCE packaged by build. Local preflight318files verified, clean source, TXTidentical, packagedsyntheticWorkerhealthPASS;Wrangler--dry-runPASS. Final delivery must inspect exact-head offlineCI, rebuild/verify the committed documentation snapshot and supply a qualification receipt with exactcommit/CI/hashlinks. Main stillfb998f8; productionworkflow unchanged; all production/realFirefox/provider/physicalbilling acceptance DEFERRED_LIVE. No merge/deploy/preview/prodprobe authorized.
 
 Final CI provenance correction: offline PR checkout explicitly selects pull_request.head.sha (manualdispatch uses github.sha). Package/source manifest must identify the actual reviewed candidate commit rather than a synthetic PR merge commit. Productionworkflow/trigger unchanged.
+
+
+## 2026-11-29 — Operator binding, Recovery UI, connection triage
+
+- **Reported evidence:** owner v0.3 XPI activated and pairing approved; gateway admin state enables v2, but `/health` returned `GATEWAY_DEGRADED` 503 (trace `92c020b2-50e0-447e-832e-f1da207ae06f`). OAuth grant/callback and token exchange were observed; client connection was not independently verified. Browser bootstrap stopped at `NO_UNIQUE_BINDING` and no lease. Old v1 records remain held by an uncertain operation. Owner also observed `SCOPE_UNBOUND` on both Workspace assignment and editor linkage and old manager still appearing.
+- **Root cause (pre-binding transition):** management `transitionReceipts.retain()` writes `perch:manager-transition:...` before there is an authenticated Binding, while the XPI aliases *all* transition receipts into Binding-only storage. No initial assignment or Binding can complete.
+- **Implementation:** exempt only the authenticated administrative receipt key class from Binding-scoped storage, deriving exact namespace from the privileged background's approved pairing and installation; forbid foreign prefixes; revalidate authority across reads, writes and list operations. Preserve all native source and operation-journal Binding/Epoch protection. Add revoke/document/foreign tests.
+- **One UI:** remove the XPI Recovery button's legacy-manager modal; render remote original-operation and local-journal inspection and guarded acknowledgment inside the operator console. Never bypass blocked legacy reset or replay uncertain Save.
+- **Verification:** run exact-head nondeploying PR CI (typecheck, unit+integration, offline benchmark, build, artifact integrity and Wrangler dry-run). Any failures require root fixes and repeat; operator-only Firefox/Cloudflare/ChatGPT end-to-end acceptance remains pending. Do not merge, deploy, manipulate live generators or delete legacy configuration.
+- **Open investigation:** 503 health is not equivalent to failed OAuth—token exchange succeeded in gateway audit. Verify with exact head and classify any remaining client-init error on next owner-supplied diagnostics; no invented root cause.
+
+
+### Legacy v1 Hold recovery qualification (2026-11-29)
+- New XPI cannot import old Violentmonkey GM storage; old Workspace evidence must not be silently adopted under a new v2 Binding.
+- Add **human-acknowledged native-only** v1 recovery only when the original local VFS read returns `SCOPE_UNBOUND` or `SCOPE_DENIED`: exact old generator identity, two stable native source snapshots, SHA-256 digest, explicit provenance in the Gateway resolution, no local journal replay/deletion. Retain the full VFS path whenever accessible; v2 exact-binding recovery must never take this fallback.
+- Negative tests: wrong generator, changing native source, unavailable native readback, v2 isolation, missing operator evidence, zero duplicate native effects. The old user-script-only scratch files remain external and uninspected.
+- Operator still must inspect/acknowledge the particular historical operation before legacy reset, and verify the native editor directly. This does **not** qualify live production until user installs the exact matching XPI and Worker.
+

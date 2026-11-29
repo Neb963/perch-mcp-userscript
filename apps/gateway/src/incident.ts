@@ -226,7 +226,7 @@ export async function probeRegistryHealth(read: () => Promise<Response>): Promis
           !Array.isArray(protocols)||protocols.length===0||protocols.length>8||
           protocols.some(value=>typeof value!=='string'||!['2026-07-28','2025-11-25','2025-06-18'].includes(value))||
           typeof body.providerWritesEnabled!=='boolean'||typeof body.nativeActionsEnabled!=='boolean'||
-          (body.storageSchemaVersion!==undefined&&(typeof body.storageSchemaVersion!=='number'||![1,2].includes(body.storageSchemaVersion)))) {
+          (body.storageSchemaVersion!==undefined&&(typeof body.storageSchemaVersion!=='number'||![1,2,3].includes(body.storageSchemaVersion)))) {
         const traceId=crypto.randomUUID();
         return {response:degraded(traceId,'REGISTRY_STORAGE_CORRUPT','UNKNOWN','CORE_VALIDATE','unavailable'),failure:{traceId}};
       }

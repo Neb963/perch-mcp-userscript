@@ -39,6 +39,8 @@ function setup(overrides:Partial<ManagerClient>={},flags=true){
       if(method==="GET"&&path.endsWith("/legacy"))return {
         expectedRevision:revision,legacyWorkspaces:oldCount,legacyConnectors:legacyAgents,
         blockedWorkspaces:0,canDelete:true};
+      if(method==="GET"&&path.endsWith("/workspaces/w1/recovery"))
+        return {action:"RECONNECT",blockingOperations:[]};
       if(method==="GET"&&path.includes("/workspaces/")){
         const w=ws.find(w=>path.endsWith(String(w.id)));
         if(!w)throw Object.assign(new Error("Not found"),{code:"NOT_FOUND"});
@@ -204,17 +206,20 @@ test("cancelled destructive changes do not mutate or claim success",async()=>{
   }finally{f.close();}
 });
 
-test("advanced Recovery opens without creating a second visible Perch MCP launcher",async()=>{
+test("Recovery remains in the sole new operator UI and inspects the original Workspace",async()=>{
   const f=setup();
   try{
     await f.manager.open("Workspaces");
+    f.input("Workspace name").value="Recovery fixture";
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1);
     f.click("Recovery");
-    f.click("Open recovery tools");
-    const other=f.dom.window.document.querySelector<HTMLElement>("[data-perch-mcp-manager]");
-    assert.ok(other,"Advanced recovery manager must remain available.");
-    const second=other.shadowRoot?.querySelector<HTMLButtonElement>(".launcher");
-    assert.ok(second);
-    assert.equal(second.hidden,true,"Only one launcher may be visible.");
+    await until(()=>f.root.textContent?.includes("Inspect operations")??false);
+    assert.equal(f.dom.window.document.querySelector("[data-perch-mcp-manager]"),null,
+      "Legacy manager must never be created by the Firefox operator");
+    f.click("Inspect operations");
+    await until(()=>f.calls.some(c=>c.path.endsWith("/workspaces/w1/recovery")));
+    assert.equal(f.dom.window.document.querySelectorAll("[data-perch-mcp-operator]").length,1);
   }finally{f.close();}
 });
 

@@ -11,7 +11,6 @@ test("legacy local lifecycle/manager/artifact/operation keys map to current veri
     "perch:artifact:11111111-1111-1111-1111-111111111111",
     "perch:artifacts:manifest:some:uuid",
     "perch:manager-draft:v2:foo:docA",
-    "perch:manager-transition:hash:uuid",
     "perch:operation:wsA:uuid","perch:workspace:wsA:journal:uuid",
   ]){
     const physical=physicalLocalKey(key,current);
@@ -20,6 +19,14 @@ test("legacy local lifecycle/manager/artifact/operation keys map to current veri
     assert.equal(logicalLocalKey(physical,current),key);
     assert.equal(logicalLocalKey(physical,older),undefined);
   }
+});
+test("operator transition receipts never enter a Binding-scoped alias",()=>{
+  const key="perch:manager-transition:"+("a".repeat(64))+":11111111-1111-4111-8111-111111111111";
+  assert.equal(physicalLocalKey(key,undefined),key);
+  assert.equal(physicalLocalKey(key,current),key);
+  assert.equal(logicalLocalKey(key,current),key);
+  // The independent privileged broker enforces pairing and an exact
+  // receipt grammar; this mapper cannot confer authorization.
 });
 test("lifecycle Holds and signing provenance are stable across same-Binding epoch rotations",()=>{
   for(const key of ["perch:lifecycle:effect-uuid",

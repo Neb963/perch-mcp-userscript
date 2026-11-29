@@ -149,6 +149,17 @@ export class FirefoxStorageLeaseAuthority {
     gatewayOrigin(p.origin);
     return p as unknown as PairingRecord;
   }
+  /** Control-plane receipts must be written BEFORE a Workspace has a
+   * Binding. Restrict their namespace to the exact approved Gateway pairing
+   * and installation, independently of content-supplied Workspace fields.
+   * This authority permits no native source, provider, or bound IDB access.
+   */
+  async operatorReceiptPrefix():Promise<string> {
+    const pairing=await this.pairing();
+    return "perch:manager-transition:"+await digest(JSON.stringify([
+      pairing.origin,pairing.browserInstallationId,
+    ]))+":";
+  }
   /** Only invoked by the same verified manager.html sender as operator
    * activation. No content-supplied URL, credential or installation ID.
    */

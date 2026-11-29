@@ -17,6 +17,12 @@ const PRIVATE_INSTALLATION_ID = "perch:installation-id";
 const BINDING_DATA_PREFIX = "perch:binding-v2:";
 const BACKUP_SIGNING_PREFIX = "perch:backup-signing-key:";
 const INSTALLATION_ID = /^[a-f0-9-]{36}$/;
+/** Administrative idempotency receipts are the only pre-Binding storage
+ * exception. They contain intent metadata, never source or credentials.
+ * An independent privileged pairing authority supplies the exact prefix.
+ */
+const OPERATOR_RECEIPT=/^perch:manager-transition:[a-f0-9]{64}:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+
 /** A privileged active-document proof alone cannot grant access to state
  * explicitly stamped with a DIFFERENT extension installation identity.
  * This is a narrower fence, not a substitute for Connector/Workspace/Grant
@@ -129,6 +135,8 @@ export type StateAuthorization = (
 ) => Promise<boolean>;
 export type CurrentStorageScope = (sender: ExtensionSender) =>
   Promise<VerifiedStorageScope | null>;
+/** Background-derived approved pairing prefix; null means no authority. */
+export type OperatorReceiptPrefix = () => Promise<string|null>;
 /** Compare only immutable authority and current rights, never untrusted keys.
  * A browser document switch or loss of either lease invalidates the response.
  */
@@ -143,7 +151,8 @@ function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope
 }
 export function installExtensionStateBroker(runtime: ExtensionRuntime,
     store: KeyValueStore, authorize: StateAuthorization,
-    currentScope: CurrentStorageScope): void {
+    currentScope: CurrentStorageScope,
+    operatorReceiptPrefix: OperatorReceiptPrefix=async()=>null): void {
   runtime.onMessage.addListener((message,sender) => {
     if (!message || typeof message!=="object" || Array.isArray(message) ||
         (message as {type?:unknown}).type!==REQUEST_TYPE) return undefined;
@@ -161,6 +170,9 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // claimed inside a page-origin or content message. Missing/corrupt
         // identity must not expose historical foreign-installation data.
         const verified=await currentScope(sender);
+        const operatorPrefix=await operatorReceiptPrefix();
+        const operatorReceipt=(key:string)=>!!operatorPrefix &&
+          OPERATOR_RECEIPT.test(key) && key.startsWith(operatorPrefix);
         if(req.op==="list"&&req.scopeRequired===true&&!verified)
           return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
         if(req.op!=="list"&&!verified &&
@@ -185,7 +197,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const postflight=async(mutated:boolean):Promise<void>=>{
           try {
             if(!(await authorize(sender,req))||
-               !sameStorageAuthority(verified,await currentScope(sender)))
+               !sameStorageAuthority(verified,await currentScope(sender)) ||
+               operatorPrefix!==await operatorReceiptPrefix())
               throw new BrowserError("SCOPE_DENIED",
                 "Extension storage authority changed during the operation.");
             if(verified &&
@@ -200,17 +213,21 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           }
         };
         if (req.op==="list") {
-          const keys=filterScopedKeys((await store.list()).filter(key=>
+          const keys=(await store.list()).filter(key=>
             key!==PRIVATE_INSTALLATION_ID && !key.startsWith(PRIVATE_KEY_PREFIX) &&
-            ownedInstallationKey(key,installationId)),verified);
-          if (new TextEncoder().encode(JSON.stringify(keys)).byteLength>MAX_RESULT_BYTES)
+            ownedInstallationKey(key,installationId));
+          const allowed=filterScopedKeys(keys,verified);
+          // This list is control-plane metadata scoped to the approved
+          // pairing, not a wildcard over other Workspaces or old identities.
+          allowed.push(...keys.filter(operatorReceipt));
+          if (new TextEncoder().encode(JSON.stringify(allowed)).byteLength>MAX_RESULT_BYTES)
             throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded transfer cap.");
           await postflight(false);
-          return {ok:true,requestId:req.requestId,keys};
+          return {ok:true,requestId:req.requestId,keys:allowed};
         }
         const key=req.key!;
         if (!ownedInstallationKey(key,installationId) ||
-            classifyScopedKey(key,req.op,verified)==="deny")
+            (!operatorReceipt(key) && classifyScopedKey(key,req.op,verified)==="deny"))
           return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
         if (req.op==="get") {
           const value=await store.get<unknown>(key);
