@@ -1,0 +1,57 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {createCapacityHarness,type CapacityFixture} from './gateway-capacity-harness.js';
+import {issueSyntheticToken,syntheticMcp,developmentFixtureFlags} from '../fixtures/optimization-client.js';
+import {browserEnvelopeV2,capturePermitPayload,type CaptureScope} from '../../packages/contracts/src/operations-v2.js';
+import {encodeTarget} from '../../packages/contracts/src/target.js';
+
+test('XPI capture proof requires original running SDK operation, exact consumed segment and current Grant',async()=>{
+  const h=await createCapacityHarness(0,developmentFixtureFlags);
+  try{
+    const permissions=['READ_SOURCE','WRITE_SOURCE','PREVIEW_CONTROL','CAPTURE_PREVIEW'];
+    const connector=await h.request('/api/v1/admin/connectors',{
+      expectedRevision:(await h.get('/api/v1/admin/state')).revision,label:'Capture',permissionCeiling:permissions});
+    const w=await h.request('/api/v1/admin/workspaces',{label:'Capture',contractVersion:2,
+      connectorId:connector.id,expectedConnectorRevision:connector.revision,permissions});
+    const binding={generatorId:'capture-fixture',slug:'capture-fixture',draftId:'',browserInstallationId:'capacity-browser'};
+    const tabInstanceId='capture-fixture';
+    const rebind=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId:w.id,
+      expectedRevision:w.revision,binding,tabInstanceId,adapterVersion:'2'});
+    const bound=await h.request('/api/v1/admin/workspaces/'+w.id+'/rebind',{
+      expectedRevision:w.revision,expectedConnectorRevision:connector.revision,binding,bindingProof:rebind.proof});
+    const lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:w.id,binding,
+      tabInstanceId,adapterVersion:'2',clientKind:'firefox-xpi'});
+    const f:CapacityFixture={workspaceId:String(w.id),agentId:String(connector.id),binding,lease,props:{},permissions};
+    const token=await issueSyntheticToken(h,f);
+    const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),
+      bindingGeneration:Number(bound.bindingGeneration)});
+    const admitted=await syntheticMcp(h,f,token,'capture_page_image',{target,
+      operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),waitMs:0});
+    const poll=await h.browser(f,'poll',{waitMs:0});
+    const e=browserEnvelopeV2.parse((poll.operations as unknown[])[0]);
+    assert.equal(e.operationId,admitted.operationId);
+    const revision='a'.repeat(64);
+    const scope:CaptureScope={target,workspaceId:e.workspaceId,connectorId:e.connectorId,grantId:e.grantId,
+      assignmentGeneration:e.assignmentGeneration,bindingGeneration:e.bindingGeneration,bindingRevision:e.bindingRevision,
+      permissionRevision:e.permissionRevision,policyRevision:e.policyRevision,epoch:e.epoch,tabInstanceId:e.tabInstanceId,
+      operationId:e.operationId,generatorId:binding.generatorId,draftId:binding.draftId,
+      sourceRevision:revision,previewRevision:revision,previewEpoch:1,deadlineMs:Math.min(e.deadlineMs,Date.now()+20000)};
+    const proof=(s=scope,maxDimension:1024|2048=1024)=>h.browser(f,'storage-scope',{capture:{scope:s,maxDimension}});
+    await assert.rejects(proof(),/SCOPE_DENIED/);
+    await h.browser(f,'reply',{operationId:e.operationId,phase:'RUNNING'});
+    await assert.rejects(proof(),/SCOPE_DENIED/);
+    const digest=createHash('sha256').update(capturePermitPayload(scope,1024)).digest('hex');
+    await h.browser(f,'segment',{operationId:e.operationId,segment:{sequence:0,kind:'capture',digest}});
+    const accepted=await proof();
+    assert.equal(accepted.operationId,e.operationId);assert.equal(accepted.digest,digest);
+    assert.ok(Number(accepted.expiresAt)>Date.now()&&Number(accepted.expiresAt)<=scope.deadlineMs);
+    await assert.rejects(proof({...scope,grantId:'other-grant'}),/SCOPE_DENIED/);
+    await assert.rejects(proof({...scope,draftId:'other-draft'}),/SCOPE_DENIED/);
+    await assert.rejects(proof({...scope,previewEpoch:2}),/SCOPE_DENIED/);
+    await assert.rejects(proof(scope,2048),/SCOPE_DENIED/);
+    await assert.rejects(proof({...scope,deadlineMs:Date.now()-1}),/SCOPE_DENIED/);
+    await h.request('/api/v1/admin/grants/'+e.grantId+'/revoke',{expectedRevision:1});
+    await assert.rejects(proof(),/REVOKED|SCOPE_DENIED/);
+  }finally{await h.close();}
+});

@@ -1,6 +1,6 @@
 # Current work
 
-Phase: C13 verification and C14 — public contract and storage authority
+Phase: C14 storage / C16 consent / C17 capture authority and geometry
 Branch: consolidation
 
 ## Active checklist
@@ -9,8 +9,8 @@ Branch: consolidation
 - [x] C14: privileged options-page offline exact-scope export (no lease); per-record and whole archive digest, readback, signing-key redaction. Real Firefox message-size qualification remains pending.
 - [x] C14: exact historical Epoch supersession fence via privileged atomic insert-only path; no normal historical mutation, no overwrite or delete. Real IDB strict durability remains browser qualification. Combined [CI 46321666143](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46321666143) at e6755ed8431a9d3489a7ac7a7b4edc987cc764ce / e1198a7797e5226c9e71199afb90e3f3bb57e9fa: 876 passed, 0 failed, 1 historical skip; all offline steps passed, 124 unresolved conformance cases.
 - [ ] C14: inventory persisted namespaces, original-scope offline recovery for ambiguous/retired bytes, legacy claim/dispatch fences, migration/retained Hold/receipt readers, quota/restart. Editor historical recovery still uses current-scope broker; stopped/no-lease acknowledgement requires narrow authority. Epoch fence metadata now has a separate insert-only path. Ambiguous raw Workspace-only bytes remain sealed without original provenance. Measure fresh-proof traffic and optimize only within authorized segments.
-- [ ] C16: explicit Development profile selection without consent/default expansion; generation-fenced heartbeat observations; conservative scoped capability state (DENIED/OFFLINE/TEMPORARY_FAILURE/UNQUALIFIED), corrected capture descriptor and reviewed fixture. Verify CI; operation/browser qualification evidence and full readiness projection remain open.
-- [ ] C17: independent original-Grant, exact consumed capture segment and current running operation proof in background before/after acquisition via fixed non-renewing storage-scope variant; empty Draft ID, both permissions, classified failure and deadline fences. CI and actual gateway proof integration test pending. Geometry/crop and browser qualification remain open.
+- [ ] C16: explicit Development profile selection without consent/default expansion; generation-fenced heartbeat observations; conservative scoped capability state (DENIED/OFFLINE/TEMPORARY_FAILURE/UNQUALIFIED), corrected capture descriptor and reviewed fixture. [CI 46322070366](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46322070366) at 2af7f6f078964d67a777462a4f934beb7101bddb / 2970e94bdeaa9d19cb82606e490f13807d56ab60 passed all offline steps (878 pass, 0 fail, 1 historical skip); operation/browser qualification evidence and full readiness projection remain open.
+- [ ] C17: independent original-Grant, exact consumed capture segment and current running operation proof in background before/after acquisition via fixed non-renewing storage-scope variant; empty Draft ID, both permissions, classified failure and deadline fences. CI 46322551939 at d8e9aeb6fb839ff3811f8b974e9118cd3028a0c2 typecheck passed; 878 pass, 1 stale message assertion failed, 1 skip; corrected assertion retains exact error code, added actual offline Worker/SDK proof test, and fenced proof expiry after final document ping. New CI pending. Geometry/crop and browser qualification remain open.
 - [ ] C18–C21 independent phases after listed dependencies; C17–C19 priority before optimization.
 - [ ] C22–C24 remaining conformance, exact-head qualification and handoff; C25 owner-only.
 
@@ -50,4 +50,4 @@ C10: 35 runtime source files relocated to apps/extension/src; old editor manager
 - Retain quota/completion reserve, UI/cache and transport/cost obligations. retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: verify C17 exact capture authorization and add actual gateway proof integration test; qualify crop/geometry; continue stopped historical acknowledgement, retained legacy routes and scoped capability qualification. No physical deletion.
+Next action: verify C17 gateway proof integration in CI; correct document-coordinate crop and qualify scaled geometry; continue stopped historical acknowledgement, retained legacy routes and scoped capability qualification. No physical deletion.

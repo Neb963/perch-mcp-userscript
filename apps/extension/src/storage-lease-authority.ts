@@ -293,17 +293,17 @@ export class FirefoxStorageLeaseAuthority {
   /** Independent original-Grant/Operation proof using the background-owned
    * lease and approved pairing. No caller chooses a credential or endpoint.
    * This read-only proof does not renew leases or consume another segment. */
-  async captureCurrent(sender:ExtensionSender,raw:CaptureProof):Promise<boolean>{
-    if(!authorizeStorageSender(sender,this.extensionId))return false;
+  async captureCurrent(sender:ExtensionSender,raw:CaptureProof):Promise<number|null>{
+    if(!authorizeStorageSender(sender,this.extensionId))return null;
     const parsed=captureProofSchema.safeParse(raw);
-    if(!parsed.success)return false;
+    if(!parsed.success)return null;
     const {scope,maxDimension}=parsed.data,key=sessionKey(sender),saved=this.sessions.get(key);
-    if(!saved)return false;
+    if(!saved)return null;
     const e=saved.established;
     if(scope.workspaceId!==e.workspaceId||scope.connectorId!==e.connectorId||
       scope.assignmentGeneration!==e.assignmentGeneration||scope.bindingGeneration!==e.bindingGeneration||
       scope.bindingRevision!==e.bindingRevision||scope.epoch!==e.epoch||scope.tabInstanceId!==saved.claim.tabInstanceId||
-      scope.deadlineMs<=Date.now())return false;
+      scope.deadlineMs<=Date.now())return null;
     const abort=new AbortController();
     const timeout=setTimeout(()=>abort.abort(),Math.max(1,Math.min(10000,scope.deadlineMs-Date.now())));
     try{
@@ -311,20 +311,20 @@ export class FirefoxStorageLeaseAuthority {
       const identityDigest=await digest(JSON.stringify([scope.generatorId,scope.draftId]));
       const expectedDigest=await digest(capturePermitPayload(scope,maxDimension));
       if(identityDigest!==e.nativeIdentityDigest||this.sessions.get(key)!==saved||
-        !samePairing(saved.pairing,pairing)||abort.signal.aborted)return false;
+        !samePairing(saved.pairing,pairing)||abort.signal.aborted)return null;
       const response=await this.fetcher(pairing.origin+"/api/v1/tab/storage-scope",{
         method:"POST",credentials:"omit",redirect:"error",cache:"no-store",signal:abort.signal,
         headers:{"Authorization":"Bearer "+saved.claim.leaseCredential,"Content-Type":"application/json"},
         body:JSON.stringify({workspaceId:saved.claim.workspaceId,epoch:saved.claim.epoch,
           tabInstanceId:saved.claim.tabInstanceId,capture:parsed.data}),
       });
-      if(!response.ok)return false;
+      if(!response.ok)return null;
       const proof=await boundedProofBody(response) as {operationId?:unknown;digest?:unknown;expiresAt?:number};
       if(!samePairing(saved.pairing,await this.pairing())||this.sessions.get(key)!==saved||
         abort.signal.aborted||!proof||proof.operationId!==scope.operationId||proof.digest!==expectedDigest||
-        !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt!<=Date.now()||proof.expiresAt!>scope.deadlineMs)return false;
-      return true;
-    }catch{return false;}finally{clearTimeout(timeout);}
+        !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt!<=Date.now()||proof.expiresAt!>scope.deadlineMs)return null;
+      return proof.expiresAt!;
+    }catch{return null;}finally{clearTimeout(timeout);}
   }
   private async verify(claim:ClaimedLease,sender:ExtensionSender,pairing:VerifiedPairing):Promise<VerifiedStorageScope>{
     const abort=new AbortController();

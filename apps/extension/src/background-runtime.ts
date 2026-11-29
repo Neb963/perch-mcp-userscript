@@ -209,8 +209,8 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       const proof=raw as Record<string,unknown>;
       if(proof.ok!==true||proof.requestId!==request.requestId||
          !proof.scope||!proof.region)return null;
-      if(!await leaseAuthority.captureCurrent(sender,{scope:request.scope,maxDimension:request.maxDimension??1024}))return null;
-      if(!await verifyActiveEditorDocument(api,sender,activation))return null;
+      const expiresAt=await leaseAuthority.captureCurrent(sender,{scope:request.scope,maxDimension:request.maxDimension??1024});
+      if(expiresAt===null||!await verifyActiveEditorDocument(api,sender,activation)||expiresAt<=Date.now())return null;
       return {
         scope:proof.scope as CaptureRequest["scope"],
         region:proof.region as CaptureRequest["region"],

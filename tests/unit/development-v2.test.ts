@@ -431,7 +431,7 @@ test('actual-pixel capture reports an unavailable interface and opens no surface
     await assert.rejects(preview.run('capture_page_image',{},f.context,{
       target:f.context.envelope.target,grantId:'grant',operationId:'operation',assertCurrent:()=>undefined,
       authorizePublication:async()=>{throw new Error('Unexpected publication');},
-    }),/No verified userscript interface/);
+    }),{code:'UNSUPPORTED_INTERFACE',message:/No document-bound Firefox pixel capture port/});
     assert.deepEqual(f.permits,[]);
     preview.dispose();
   } finally { dom.window.close(); }
