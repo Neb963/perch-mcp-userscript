@@ -25,7 +25,7 @@ import {
   readHistoricalJournal, requireHistoricalRecoveryScope, unresolvedHistoricalStages,
   type HistoricalRecoveryInspection, type HistoricalRecoveryRecord, type HistoricalRecoveryScope,
 } from './historical-recovery.js';
-import { SourceTools } from "./source-legacy-tools.js";
+import { SourceTools } from "./source-tools.js";
 import { NativeLifecycle, SavedSourceReader, lifecycleApprovalDigest, type LifecycleApproval } from "./lifecycle.js";
 import { GatewayTransport, TransportError } from "./transport.js";
 import { ArtifactStore } from "./artifacts.js";

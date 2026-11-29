@@ -4,6 +4,7 @@ Phase: C12 and independently eligible C13 — operator console and public contra
 Branch: consolidation
 
 ## Active checklist
+- [x] C13 CI 46319742380 typecheck caught an overly broad import rewrite (`source-legacy-tools.js`); corrected to actual `source-tools.js`. No runtime tests executed on that failed head. Verify replacement head.
 - [ ] C13 verify exact 19-tool SDK fixture and no normal legacy admission: isolate retained legacy adapter schemas/permission vocabulary, remove obsolete exporter, enforce Workspace DO admission fence against pre-cutover Worker requests. Retain recovery readers and acknowledgements for C14/C15.
 - [ ] C14 storage and retirement: inventory exact persisted namespaces, legacy admission/claim/dispatch fences, independent storage authorization, migration/retained Hold/receipt readers, quota/restart.
 - [ ] C16–C21 independent phases after listed dependencies; C17–C19 priority before optimization.
