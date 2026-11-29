@@ -1848,7 +1848,10 @@ export class Registry {
           this.db.put('legacy-retired/' + w.id, {
             schemaVersion:1, workspaceId:w.id, recordRevision:w.revision,
             binding:w.binding, epoch:w.epoch, bindingRevision:w.bindingRevision,
-            transition:w.transition??null, retiredAt:Date.now(),
+            transition:w.transition??null,
+            writerReservation:w.binding?
+              this.db.get('reservation/' + w.binding.generatorId)??null:null,
+            retiredAt:Date.now(),
             effectState:'UNKNOWN', resolution:'NOT_RECONCILED',
           });
           retiredUncertainWorkspaces++;
@@ -1859,6 +1862,14 @@ export class Registry {
         if (w.binding) {
           const owner = this.db.get<{workspaceId:string}|undefined>(bindingOwnerKey(w.binding.generatorId));
           if (owner?.workspaceId === w.id) this.db.delete(bindingOwnerKey(w.binding.generatorId));
+          // An explicit uncertain retirement releases only this legacy
+          // Workspace's writer reservation after persisting its exact evidence.
+          // Never delete a reservation belonging to a different Workspace.
+          if (explicitUncertainRetirement) {
+            const key='reservation/'+w.binding.generatorId;
+            const held=this.db.get<{workspaceId:string}|undefined>(key);
+            if (held?.workspaceId===w.id) this.db.delete(key);
+          }
         }
       }
       const oldAgentIds = new Set(agents.map(a => a.id));
