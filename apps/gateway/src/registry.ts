@@ -1744,6 +1744,7 @@ export class Registry {
       return json({ schemaVersion: 1, expectedRevision: c.revision,
         legacyWorkspaces: old.length, legacyConnectors: agents.length,
         blockedWorkspaces: blocked.length, canDelete: blocked.length === 0,
+        canRetireWithAcknowledgement: blocked.length > 0,
         currentAssignmentContract: c.assignmentContractVersion ?? 1,
       });
     }
@@ -1813,25 +1814,45 @@ export class Registry {
     if (path === prefix + 'legacy/reset') {
       if (this.env.DEVELOPMENT_CONTRACT_V2_ENABLED !== 'true')
         throw new ApiError('UPGRADE_REQUIRED', 'Enable the v2 contract before resetting old configuration.', 409);
-      fields(b, ['expectedRevision','confirm']);
+      fields(b, ['expectedRevision','confirm','acknowledgeUncertainEffects']);
       revision(b.expectedRevision, c.revision);
-      if (b.confirm !== 'DELETE_LEGACY_CONFIGURATION')
+      const explicitUncertainRetirement=b.confirm==='DELETE_LEGACY_WITH_UNCERTAIN_EFFECTS';
+      if (b.confirm !== 'DELETE_LEGACY_CONFIGURATION' && !explicitUncertainRetirement)
         throw new ApiError('APPROVAL_REQUIRED', 'Explicit legacy configuration deletion confirmation required.', 409);
+      if (b.acknowledgeUncertainEffects !== undefined &&
+          typeof b.acknowledgeUncertainEffects !== 'boolean')
+        throw new ApiError('INVALID_INPUT', 'Uncertain-effect acknowledgement must be a boolean.');
+      if (explicitUncertainRetirement !== (b.acknowledgeUncertainEffects === true))
+        throw new ApiError('APPROVAL_REQUIRED', 'Uncertain effects require separate, explicit acknowledgement.', 409);
       const old = this.db.keys('workspace/').map(key => this.db.get<WorkspaceRecord>(key))
         .filter(w => w.contractVersion !== 2);
       const oldIds = new Set(old.map(w => w.id));
       const agents = this.db.keys('agent/').map(key => this.db.get<AgentRecord>(key))
         .filter(a => a.contractVersion !== 2);
-      // Never destroy a v2 reference or an unresolved native effect.
+      // v2 references are never retired by the legacy endpoint.
       for (const a of agents) {
         if (a.workspaceId && !oldIds.has(a.workspaceId))
           throw new ApiError('TRANSITION_BLOCKED', 'Legacy Connector references an unexpected Workspace.', 409);
       }
+      let retiredUncertainWorkspaces=0;
       for (const w of old) {
-        if (w.transition || this.catalog.bindingBlocked(w.id) ||
-            (w.binding && this.db.get('reservation/' + w.binding.generatorId)))
+        const uncertain=!!w.transition || this.catalog.bindingBlocked(w.id) ||
+          (!!w.binding && !!this.db.get('reservation/' + w.binding.generatorId));
+        if (uncertain && !explicitUncertainRetirement)
           throw new ApiError('TRANSITION_BLOCKED',
-            'A legacy Workspace has an active or uncertain effect. Reconcile it before deletion.', 409);
+            'A legacy Workspace has an active or uncertain effect. Reconcile it or explicitly retire uncertain legacy configuration.', 409);
+        if (uncertain) {
+          // Preserve exact pre-retirement identity and transition evidence in
+          // the authenticated Registry transaction. No native effect is replayed,
+          // acknowledged as successful, or physically deleted here.
+          this.db.put('legacy-retired/' + w.id, {
+            schemaVersion:1, workspaceId:w.id, recordRevision:w.revision,
+            binding:w.binding, epoch:w.epoch, bindingRevision:w.bindingRevision,
+            transition:w.transition??null, retiredAt:Date.now(),
+            effectState:'UNKNOWN', resolution:'NOT_RECONCILED',
+          });
+          retiredUncertainWorkspaces++;
+        }
       }
       for (const w of old) {
         this.revokeWorkspace(w.id);
@@ -1863,6 +1884,7 @@ export class Registry {
       c.assignmentContractVersion = 2;
       return {schemaVersion:1, deletedWorkspaces:old.length,
         deletedConnectors:agents.length, deletedGrants, deletedApprovals,
+        retiredUncertainWorkspaces,
         assignmentContractVersion:2, historicalOperationEvidenceRetained:true};
     }
     // Operator removes accidental empty v2 records without leaving ghost
@@ -1919,8 +1941,9 @@ export class Registry {
         throw new ApiError('UPGRADE_REQUIRED', 'The v2 assignment contract is disabled.', 409);
       fields(b, ['expectedRevision', 'label', 'permissionCeiling']);
       revision(b.expectedRevision, c.revision);
-      if (this.catalog.count('agent') >= 50)
-        throw new ApiError('QUOTA_EXCEEDED', 'Connector count exceeds installation budget.', 429);
+      if (this.db.keys('agent/').filter(key =>
+        this.db.get<AgentRecord>(key).contractVersion===2).length >= 50)
+        throw new ApiError('QUOTA_EXCEEDED', 'Connector count exceeds v2 installation budget.', 429);
       const connectorId = crypto.randomUUID();
       const connector: AgentRecord = {
         id: connectorId, label: str(b.label, 'label'), revision: 1, suspended: false,
@@ -1958,7 +1981,9 @@ export class Registry {
       if (isV2 && this.env.DEVELOPMENT_CONTRACT_V2_ENABLED !== 'true')
         throw new ApiError('UPGRADE_REQUIRED','The v2 assignment contract is disabled.',409);
       if (
-        this.catalog.count("workspace") >=
+        (isV2 ? this.db.keys("workspace/").filter(key =>
+          this.db.get<WorkspaceRecord>(key).contractVersion===2).length
+          : this.catalog.count("workspace")) >=
         configuredBudget(this.env.REGISTRY_WORKSPACE_BUDGET, isV2 ? 50 : 1000)
       )
         throw new ApiError(
