@@ -441,7 +441,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       "Workspace configuration is available; MCP execution is disabled on the Worker.","small muted");
     if(s.state.paused===true){
       const paused=section(main,"Gateway paused","card warning");
-      text(paused,"Credential recovery pauses execution and revokes old access. Resume before connecting an editor.","hint");
+      text(paused,"If you just recovered, approve the new pairing in Firefox extension Preferences, then resume gateway execution before connecting an editor.","hint");
       actions(paused,actionButton("Resume gateway",resumeGateway,"primary"));
     }
     const ws=s.workspaces.filter(isV2),cs=s.connectors.filter(isV2);
@@ -796,7 +796,12 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
             throw new OperatorInputError("Enter the HTTPS gateway origin before pairing.");
           const secret=await client.promptSecret("bootstrap");
           if(secret===null)return false;
-          await client.pair(origin.input.value,secret);
+          try{await client.pair(origin.input.value,secret);}
+          catch(e){
+            if(codeOf(e)==="BOOTSTRAP_CONSUMED")
+              throw new OperatorInputError("This gateway is already paired. Use Recover existing gateway instead.");
+            throw e;
+          }
           selected="Home";
         }),
         ...(client.recover&&client.promptSecret?
@@ -812,7 +817,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         card.append(recovery);
       }
     }
-    if(client.recover){
+    if(client.recover&&(!config.paired||recoveredHere)){
       const instructions=section(main,"Gateway recovery","card");
       if(recoveredHere){
         text(instructions,"Credentials recovered. Previous Grants and leases were revoked. Open Firefox about:addons → Perch MCP → Preferences → Gateway approval; inspect and approve this new pairing. Then resume the gateway, resume paused Workspaces, rebind editors and authorize MCP clients again.","small");
@@ -835,7 +840,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         "Enable the missing v2 Worker variable and redeploy. You do not need to pair again.","small");
       if(s.state.paused===true){
         const paused=section(main,"Execution paused","card warning");
-        text(paused,"Recovery revoked the old credentials and paused Workspaces. Resume gateway execution before connecting an editor.","small muted");
+        text(paused,"Recovery revoked old credentials and paused Workspaces. If you just recovered, first approve the new pairing in Firefox about:addons → Perch MCP → Preferences → Gateway approval. Then resume the gateway and rebind editors.","small muted");
         actions(paused,actionButton("Resume gateway",resumeGateway,"primary"));
       }
       const oldCount=count(s.legacy.legacyWorkspaces)+count(s.legacy.legacyConnectors);
