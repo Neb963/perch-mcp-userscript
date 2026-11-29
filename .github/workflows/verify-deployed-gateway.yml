@@ -68,7 +68,8 @@ jobs:
                       "stage": data.get("stage") if data.get("stage") in ["DO_STUB", "SQL_INIT", "CORE_READ", "CORE_VALIDATE", "REGISTRY_RESPONSE"] else None,
                       "signal": data.get("signal") if isinstance(data.get("signal"), str) and re.fullmatch(r"[a-z_ ]{1,320}", data["signal"]) else None,
                       "paired": data.get("paired") is True,
-                      "configured": data.get("configured") is True}
+                      "configured": data.get("configured") is True,
+                      "automaticRetirementSupported": data.get("automaticRetirementSupported") is True}
 
           print("Expected Worker version:", expected, flush=True)
           for attempt in range(1, 25):
@@ -79,6 +80,8 @@ jobs:
               if (live_status == health_status == 200 and live.get("ok") is True
                   and live.get("version") == health.get("version") == expected
                   and health.get("schemaVersion") == 1
+                  and live.get("automaticRetirementSupported") is True
+                  and health.get("automaticRetirementSupported") is True
                   and health.get("paired") is True and health.get("configured") is True):
                   metadata_status, metadata = probe("/.well-known/oauth-authorization-server")
                   print(json.dumps({"oauthMetadataStatus": metadata_status,
