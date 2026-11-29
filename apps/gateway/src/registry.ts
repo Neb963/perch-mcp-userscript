@@ -383,6 +383,18 @@ export class Registry {
         }),
       );
     }
+    if (path === "/internal/tab-active") {
+      if (request.method !== "POST")
+        throw new ApiError("INVALID_INPUT", "POST required.", 405);
+      const body=await parseBody(request,256);
+      fields(body,["workspaceId"]);
+      const workspaceId=id(body.workspaceId,"workspaceId");
+      // Canonical Registry existence is the deletion/revocation barrier for
+      // already-issued browser leases. No cached Workspace DO lease can
+      // outlive an explicit legacy retirement and continue to poll/reply.
+      return json({active:this.db.get<WorkspaceRecord|undefined>(
+        "workspace/"+workspaceId)!==undefined});
+    }
     if (path === "/internal/config") {
       const c = this.core();
       const scope = request.method === "POST" ? await request.json() as {agentId?:unknown} : undefined;
@@ -406,6 +418,7 @@ export class Registry {
         ok: true,
         version: VERSION,
         schemaVersion: 1,
+        automaticRetirementSupported:true,
         storageSchemaVersion: c.schemaVersion,
         paired: c.paired,
         configured: !!c.issuer,
@@ -1743,7 +1756,8 @@ export class Registry {
         (!!w.binding && !!this.db.get('reservation/' + w.binding.generatorId)));
       return json({ schemaVersion: 1, expectedRevision: c.revision,
         legacyWorkspaces: old.length, legacyConnectors: agents.length,
-        blockedWorkspaces: blocked.length, canDelete: blocked.length === 0,
+        blockedWorkspaces: blocked.length, canDelete: true,
+        automaticRetirementSupported: true,
         currentAssignmentContract: c.assignmentContractVersion ?? 1,
       });
     }
@@ -1813,31 +1827,48 @@ export class Registry {
     if (path === prefix + 'legacy/reset') {
       if (this.env.DEVELOPMENT_CONTRACT_V2_ENABLED !== 'true')
         throw new ApiError('UPGRADE_REQUIRED', 'Enable the v2 contract before resetting old configuration.', 409);
-      fields(b, ['expectedRevision','confirm']);
+      // The paired operator has authorized retiring all legacy management.
+      // The optimistic revision and management idempotency token still fence
+      // duplicate/concurrent requests; no additional prompt or confirmation.
+      fields(b, ['expectedRevision']);
       revision(b.expectedRevision, c.revision);
-      if (b.confirm !== 'DELETE_LEGACY_CONFIGURATION')
-        throw new ApiError('APPROVAL_REQUIRED', 'Explicit legacy configuration deletion confirmation required.', 409);
       const old = this.db.keys('workspace/').map(key => this.db.get<WorkspaceRecord>(key))
         .filter(w => w.contractVersion !== 2);
       const oldIds = new Set(old.map(w => w.id));
       const agents = this.db.keys('agent/').map(key => this.db.get<AgentRecord>(key))
         .filter(a => a.contractVersion !== 2);
-      // Never destroy a v2 reference or an unresolved native effect.
-      for (const a of agents) {
-        if (a.workspaceId && !oldIds.has(a.workspaceId))
-          throw new ApiError('TRANSITION_BLOCKED', 'Legacy Connector references an unexpected Workspace.', 409);
-      }
+      // Only v1 entities are deleted. Any malformed historical relationship
+      // must never authorize deletion of an unrelated v2 entity.
+      let retiredUncertainWorkspaces=0;
       for (const w of old) {
-        if (w.transition || this.catalog.bindingBlocked(w.id) ||
-            (w.binding && this.db.get('reservation/' + w.binding.generatorId)))
-          throw new ApiError('TRANSITION_BLOCKED',
-            'A legacy Workspace has an active or uncertain effect. Reconcile it before deletion.', 409);
+        const uncertain=!!w.transition || this.catalog.bindingBlocked(w.id) ||
+          (!!w.binding && !!this.db.get('reservation/' + w.binding.generatorId));
+        if (uncertain) {
+          // Preserve exact pre-retirement identity and transition evidence in
+          // the authenticated Registry transaction. No native effect is replayed,
+          // acknowledged as successful, or physically deleted here.
+          this.db.put('legacy-retired/' + w.id, {
+            schemaVersion:1, workspaceId:w.id, recordRevision:w.revision,
+            binding:w.binding, epoch:w.epoch, bindingRevision:w.bindingRevision,
+            transition:w.transition??null,
+            writerReservation:w.binding?
+              this.db.get('reservation/' + w.binding.generatorId)??null:null,
+            retiredAt:Date.now(),
+            effectState:'UNKNOWN', resolution:'NOT_RECONCILED',
+          });
+          retiredUncertainWorkspaces++;
+        }
       }
       for (const w of old) {
         this.revokeWorkspace(w.id);
         if (w.binding) {
           const owner = this.db.get<{workspaceId:string}|undefined>(bindingOwnerKey(w.binding.generatorId));
           if (owner?.workspaceId === w.id) this.db.delete(bindingOwnerKey(w.binding.generatorId));
+          // Preserve uncertain-effect evidence before freeing this legacy
+          // writer. No reservation owned by another Workspace is removed.
+          const key='reservation/'+w.binding.generatorId;
+          const held=this.db.get<{workspaceId:string}|undefined>(key);
+          if (held?.workspaceId===w.id) this.db.delete(key);
         }
       }
       const oldAgentIds = new Set(agents.map(a => a.id));
@@ -1856,13 +1887,14 @@ export class Registry {
       }
       for (const w of old) this.db.delete('workspace/' + w.id);
       for (const a of agents) this.db.delete('agent/' + a.id);
-      // The owner explicitly retired v1. Preserve sealed historical
-      // operation evidence/Workspace DO bytes rather than risking a partial
-      // cross-DO deletion; they no longer confer an active authorization.
+      // Registry authority is removed transactionally. Historical Workspace
+      // Durable Object bytes may remain inaccessible until separate GC. Such
+      // bytes do not authorize an old MCP client or editor to resume.
       c.schemaVersion = 3;
       c.assignmentContractVersion = 2;
       return {schemaVersion:1, deletedWorkspaces:old.length,
         deletedConnectors:agents.length, deletedGrants, deletedApprovals,
+        retiredUncertainWorkspaces,
         assignmentContractVersion:2, historicalOperationEvidenceRetained:true};
     }
     // Operator removes accidental empty v2 records without leaving ghost
@@ -1919,8 +1951,9 @@ export class Registry {
         throw new ApiError('UPGRADE_REQUIRED', 'The v2 assignment contract is disabled.', 409);
       fields(b, ['expectedRevision', 'label', 'permissionCeiling']);
       revision(b.expectedRevision, c.revision);
-      if (this.catalog.count('agent') >= 50)
-        throw new ApiError('QUOTA_EXCEEDED', 'Connector count exceeds installation budget.', 429);
+      if (this.db.keys('agent/').filter(key =>
+        this.db.get<AgentRecord>(key).contractVersion===2).length >= 50)
+        throw new ApiError('QUOTA_EXCEEDED', 'Connector count exceeds v2 installation budget.', 429);
       const connectorId = crypto.randomUUID();
       const connector: AgentRecord = {
         id: connectorId, label: str(b.label, 'label'), revision: 1, suspended: false,
@@ -1958,7 +1991,9 @@ export class Registry {
       if (isV2 && this.env.DEVELOPMENT_CONTRACT_V2_ENABLED !== 'true')
         throw new ApiError('UPGRADE_REQUIRED','The v2 assignment contract is disabled.',409);
       if (
-        this.catalog.count("workspace") >=
+        (isV2 ? this.db.keys("workspace/").filter(key =>
+          this.db.get<WorkspaceRecord>(key).contractVersion===2).length
+          : this.catalog.count("workspace")) >=
         configuredBudget(this.env.REGISTRY_WORKSPACE_BUDGET, isV2 ? 50 : 1000)
       )
         throw new ApiError(

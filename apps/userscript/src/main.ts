@@ -61,6 +61,11 @@ export interface BrowserPlatform {
   };
 }
 let extensionStopRequested=false;
+let activeExtensionManagerOpen:(()=>boolean)|undefined;
+/** Open an already-activated in-editor UI; never activate or pair implicitly. */
+export function openPerchMcpExtensionManager():boolean {
+  return !extensionStopRequested && (activeExtensionManagerOpen?.() ?? false);
+}
 let extensionPause: (()=>Promise<void>)|undefined;
 /** Content-side pause is local first: no pending storage ack or network
  * heartbeat may keep a deactivated extension writer running.
@@ -471,6 +476,10 @@ async function start(platform?: BrowserPlatform): Promise<void> {
   };
   manager = mountManager({ version: APP_VERSION, client,
     ...(platform ? {operatorUi:true as const} : {}) });
+  activeExtensionManagerOpen=platform ? () => {
+    if(closing || extensionStopRequested || !manager)return false;
+    void manager.open();return true;
+  } : undefined;
   if (initializationError)
     manager.setStatus({
       connection: "blocked",

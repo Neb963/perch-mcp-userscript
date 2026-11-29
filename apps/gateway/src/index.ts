@@ -593,6 +593,7 @@ async function route(
   // Liveness must remain available when the Registry Durable Object is failing.
   if (path === "/live")
     return json({ ok: true, version: VERSION, role: "worker-liveness",
+      automaticRetirementSupported:true,
       xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1 });
   if (path === "/health") {
     const probe = await probeRegistryHealth(() => registry(env).fetch(
@@ -700,6 +701,10 @@ async function route(
       if(values.length!==1||[...u.searchParams.keys()].some(key=>key!=='workspaceId')||
           !/^[A-Za-z0-9_-]{1,128}$/.test(values[0]!))
         throw new ApiError('INVALID_INPUT','Exact Workspace ID required.');
+      const active=await rpc<{active:boolean}>(registry(env),"/internal/tab-active",
+        {workspaceId:values[0]});
+      if(active.active!==true)throw new ApiError("REVOKED",
+        "Workspace configuration was removed.",403);
       return await workspace(env,values[0]!).fetch(request as never) as unknown as Response;
     }
     const clone = request.clone(),
@@ -709,6 +714,14 @@ async function route(
       !/^[A-Za-z0-9_-]{1,128}$/.test(body.workspaceId)
     )
       throw new ApiError("INVALID_INPUT", "Workspace ID required.");
+    // A cached Workspace-DO lease is not authoritative after Registry
+    // retirement. Fence every tab request, including poll, heartbeat and
+    // reply, before reaching the old DO. Never rely on an untrusted version
+    // field in the content request to skip this check.
+    const active=await rpc<{active:boolean}>(registry(env),"/internal/tab-active",
+      {workspaceId:body.workspaceId});
+    if(active.active!==true)throw new ApiError("REVOKED",
+      "Workspace configuration was removed.",403);
     const waitMs = path === "/api/v1/tab/poll" ? pollWaitMs(body.waitMs) : 0;
     const response = await workspace(env, body.workspaceId).fetch(
       request as never,

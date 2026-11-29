@@ -9,11 +9,27 @@ This is the normal operator workflow. The old Violentmonkey/userscript interface
 3. Disable the old Perch MCP userscript. The extension and old userscript must not run as simultaneous editors.
 4. Open a Perchance generator in **Edit** mode, open Perch MCP. Existing pairing credentials should remain in extension-owned storage if the same installation/profile persisted. **Do not rotate BOOTSTRAP_SECRET or RECOVERY_SECRET** just for this update. If pairing is genuinely missing, diagnose it before resetting anything.
 
-## 2. Remove the old management configuration
+## 2. Old configuration is removed automatically
 
-In **Settings → Delete previous configuration**, review the number of old Workspaces and Connectors, type **DELETE**, and choose **Delete old configuration**. This revokes their active Grants and removes their v1 Workspace/Connector records; it does **not** delete your generators, native drafts or source, nor does it pretend to purge sealed historical operation evidence. A pending/uncertain operation blocks deletion and must be reconciled from Recovery rather than overwritten.
+Once the browser is paired and the deployed Gateway advertises
+`automaticRetirementSupported: true`, the operator console calls
+`POST /api/v1/admin/legacy/reset` automatically when v1 records exist.
+No `DELETE` entry, acknowledgement, manual reconciliation, or confirmation
+is required. The operation uses a stable idempotency key and a current
+Registry revision. It revokes old Grants and removes obsolete Workspace/Agent
+configuration, not Perchance generator source, native drafts or pairing credentials.
 
-The reset requires a fresh Registry revision and is idempotent. If the Registry changes while the panel is open, refresh and inspect again. The default update does **not** run a destructive reset automatically.
+An uncertain, already-dispatched old native effect can still have occurred.
+The Registry may retain inaccessible historical Durable Object bytes and sealed
+recovery evidence; the automatic cleanup is not proof of physical erasure
+across storage domains. New v2 Workspace/Connector management proceeds even
+if cleanup fails. A concise diagnostic in Settings explains any remaining
+failure; refresh safely retries with the original idempotency key for the
+same Registry revision.
+
+Do not attempt to fix a failed legacy cleanup by re-pairing or rotating secrets.
+The Worker must be deployed with the matching automatic-cleanup contract.
+
 
 ## 3. Start working
 

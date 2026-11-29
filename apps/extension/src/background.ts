@@ -1,4 +1,5 @@
 import { FirefoxIndexedDbStore } from "./indexeddb-store.js";
+import { openToolbar, type ToolbarTab } from "./toolbar.js";
 import { installPrivilegedExtensionServices,
   type PrivilegedBrowser } from "./background-runtime.js";
 
@@ -7,15 +8,17 @@ import { installPrivilegedExtensionServices,
  */
 declare const browser:PrivilegedBrowser & {
   browserAction:{
-    onClicked:{addListener(listener:()=>void):void};
+    onClicked:{addListener(listener:(tab?:ToolbarTab)=>void):void};
   };
   runtime:PrivilegedBrowser["runtime"] & {
     openOptionsPage():Promise<void>;
   };
 };
 installPrivilegedExtensionServices(browser,new FirefoxIndexedDbStore(indexedDB));
-browser.browserAction.onClicked.addListener(()=>{
-  void browser.runtime.openOptionsPage().catch(()=>{
-    // The toolbar click cannot grant permissions or change provider state.
+browser.browserAction.onClicked.addListener(tab=>{
+  // Editor tasks open in the task-first console, not the legacy setup page.
+  // Inactive/unready tabs fall back to the extension setup/approval page.
+  void openToolbar(browser,tab).catch(()=>{
+    // A toolbar navigation failure cannot change provider or extension state.
   });
 });

@@ -2,6 +2,8 @@ import type {ManagerClient, ManagerHandle, ManagerIdentity, ManagerOptions, Mana
 import {buildDiagnosticReport} from "./manager.js";
 import {operatorConsoleStyles} from "./operator-console.css.js";
 
+declare const __PERCH_RELEASE_COMMIT__:string;
+const xpiBuildId=typeof __PERCH_RELEASE_COMMIT__==="string"?__PERCH_RELEASE_COMMIT__.slice(0,12):"development";
 type Row=Record<string,unknown>;
 type Tab="Home"|"Workspaces"|"Agents"|"Activity"|"Recovery"|"Settings";
 const ADMIN="/api/v1/admin";
@@ -10,12 +12,14 @@ const str=(v:unknown):string=>typeof v==="string"?v:"";
 const count=(v:unknown):number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0?v:0;
 const codeOf=(v:unknown):string=>v&&typeof v==="object"&&"code" in v?str((v as Row).code):"";
 const errorOf=(v:unknown):string=>v instanceof Error?v.message:"The operation could not be verified.";
+/** Input failure cannot have committed a gateway effect; preserve the form. */
+class OperatorInputError extends Error {}
 const isV2=(w:Row):boolean=>w.contractVersion===2;
-export function operatorGate(state:Row,paired:boolean):"PAIR"|"DEPLOY_V2"|"READY" {
+export function operatorGate(state:Row,paired:boolean):"PAIR"|"DEPLOY_V2"|"CONFIGURE_V2"|"READY" {
   if(!paired)return "PAIR";
   const rollout=asRow(state.rollout);
-  return rollout.developmentContractV2Enabled===true&&
-    rollout.developmentContractV2ExecutionEnabled===true?"READY":"DEPLOY_V2";
+  if(rollout.developmentContractV2Enabled!==true)return "DEPLOY_V2";
+  return rollout.developmentContractV2ExecutionEnabled===true?"READY":"CONFIGURE_V2";
 }
 interface Snapshot {
   state:Row;
@@ -64,19 +68,54 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
   let opened=false,destroyed=false,busy=false,requestSerial=0,abort:AbortController|undefined;
   let lastRefreshSucceeded=false;
   let current:Snapshot|undefined,selected:Tab=client.configuration().paired?"Home":"Settings";
+  let chosenWorkspaceId="",chosenConnectorId="";
+  let legacyRetirementKey:string|undefined,legacyRetirementRevision:number|undefined;
+  let legacyRetirementInFlight:Promise<void>|undefined;
+  let legacyRetirementError:string|undefined;
+  /** A management write is retried only using its original idempotency key.
+   * Each new Registry revision gets an independent intent.
+   */
+  async function retireLegacy(record:Row):Promise<boolean>{
+    const total=count(record.legacyWorkspaces)+count(record.legacyConnectors);
+    if(!total){legacyRetirementError=undefined;legacyRetirementKey=undefined;return false;}
+    if(record.automaticRetirementSupported!==true){
+      legacyRetirementError="Gateway update required for automatic legacy cleanup.";
+      return false;
+    }
+    if(!Number.isSafeInteger(record.expectedRevision)){
+      legacyRetirementError="Legacy cleanup needs a valid Registry revision.";
+      return false;
+    }
+    if(!legacyRetirementKey||legacyRetirementRevision!==record.expectedRevision){
+      legacyRetirementKey=crypto.randomUUID();
+      legacyRetirementRevision=Number(record.expectedRevision);
+    }
+    if(!legacyRetirementInFlight){
+      const key=legacyRetirementKey,expectedRevision=legacyRetirementRevision;
+      legacyRetirementInFlight=client.request("POST",ADMIN+"/legacy/reset",
+        {expectedRevision},{idempotencyKey:key}).then(()=>{
+          legacyRetirementError=undefined;
+        }).catch(e=>{
+          legacyRetirementError="Old configuration cleanup was not confirmed ("+
+            (codeOf(e)||"NETWORK_OR_GATEWAY_FAILURE")+").";
+        }).finally(()=>{legacyRetirementInFlight=undefined;});
+    }
+    await legacyRetirementInFlight;
+    return !legacyRetirementError;
+  }
   let status:ManagerStatus={connection:client.configuration().paired?"offline":"unpaired"};
   const recoveryDetails=new Map<string,{remote:Row;local?:Row;localError?:string}>();
   let pendingConfirm:{cancel:()=>void}|undefined;
-  const tabs:Tab[]=["Home","Workspaces","Agents","Activity","Recovery","Settings"];
+  const tabs:Tab[]=["Home","Workspaces","Agents","Recovery","Settings"];
   const tabButtons=new Map<Tab,HTMLButtonElement>();
   function feedback(message:string,failed=false):void {
     notice.textContent=message;notice.className="notice"+(failed?" error":" success");
     options.onError?.(failed?new Error(message):undefined);
   }
-  function actionButton(label:string,callback:()=>Promise<void|boolean>,kind="" ):HTMLButtonElement{
+  function actionButton(label:string,callback:()=>Promise<void|boolean>,kind="",refreshAfter=true):HTMLButtonElement{
     const b=node("button",label,kind);
     b.type="button";b.disabled=busy;
-    b.addEventListener("click",()=>{void execute(callback);});
+    b.addEventListener("click",()=>{void execute(callback,refreshAfter);});
     return b;
   }
   function button(label:string,callback:()=>void,kind=""):HTMLButtonElement{
@@ -163,7 +202,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     pendingConfirm?.cancel();abort?.abort();const serial=++requestSerial;
     const signal=(abort=new AbortController()).signal,scope=client.configuration();
     refreshButton.disabled=true;
-    feedback("Checking current state…");
+    if(!current)feedback("Loading connection…");
     try{
       if(!scope.paired){
         if(serial!==requestSerial)return;
@@ -171,49 +210,70 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         lastRefreshSucceeded=true;feedback("Pair your gateway to continue.");
         return;
       }
-      const state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
-      const [workspaces,connectors,legacy,identity,pending]=await Promise.all([
+      let state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
+      let legacy=await setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),
+        {previewError:"LEGACY_PREVIEW_UNAVAILABLE"});
+      // User-approved legacy retirement is automatic once pairing and the
+      // deployed v2 cleanup contract are verified. It never blocks v2 setup.
+      if(legacy.previewError)legacyRetirementError="Legacy inventory unavailable; v2 setup remains enabled.";
+      else if(count(legacy.legacyWorkspaces)+count(legacy.legacyConnectors)>0){
+        if(await retireLegacy(legacy)){
+          // The write may have committed before its HTTP response. Canonical
+          // readback, not optimistic UI state, establishes successful deletion.
+          state=asRow(await client.request("GET",ADMIN+"/state",undefined,{signal}));
+          legacy=await setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),
+            {previewError:"LEGACY_PREVIEW_UNAVAILABLE"});
+          if(count(legacy.legacyWorkspaces)+count(legacy.legacyConnectors)>0)
+            legacyRetirementError="Old configuration remains; refresh to retry cleanup.";
+        }
+      }else legacyRetirementError=undefined;
+      const [workspaces,connectors,identity,pending]=await Promise.all([
         loadList(ADMIN+"/workspaces",signal),
         asRow(state.rollout).developmentContractV2Enabled===true?
           loadList(ADMIN+"/connectors",signal):Promise.resolve([]),
-        setting(()=>client.request("GET",ADMIN+"/legacy",undefined,{signal}).then(asRow),{}),
         setting(()=>client.currentIdentity(),undefined),
         setting(()=>client.transitionReceipts?.list()??Promise.resolve([]),[]),
       ]);
       if(serial!==requestSerial||destroyed||!opened||
         client.configuration().origin!==scope.origin)return;
       const [approvals,activity]=await Promise.all([
-        selected==="Agents"&&operatorGate(state,true)==="READY"?
+        (selected==="Agents"||selected==="Home")&&operatorGate(state,true)==="READY"?
           setting(()=>loadList(ADMIN+"/approvals",signal),[]):Promise.resolve([]),
-        selected==="Activity"?
+        (selected==="Activity"||selected==="Recovery")?
           setting(async()=>arr(asRow(await client.request("GET",ADMIN+"/activity",undefined,{signal})).items),[]):Promise.resolve([]),
       ]);
       if(serial!==requestSerial||destroyed||!opened)return;
       current={state,workspaces,connectors,legacy,identity,pending,approvals,activity};
-      render();lastRefreshSucceeded=true;feedback("Up to date.");
+      render();lastRefreshSucceeded=true;
+      feedback(legacyRetirementError??"Up to date.",!!legacyRetirementError);
     }catch(e){
       if(serial!==requestSerial||!opened||destroyed)return;
-      if(!current)renderEmpty("Could not load gateway status.");
+      // Never retain actionable remote state after an unsuccessful refresh.
+      // Settings/diagnostics remain available without a gateway snapshot.
+      current=undefined;render();
       feedback(errorOf(e),true);
     }finally{
       if(serial===requestSerial)refreshButton.disabled=false;
     }
   }
-  async function execute(work:()=>Promise<void|boolean>):Promise<void>{
+  async function execute(work:()=>Promise<void|boolean>,refreshAfter=true):Promise<void>{
     if(busy||destroyed||!opened)return;
     busy=true;for(const b of main.querySelectorAll("button"))b.disabled=true;
     try{
       const outcome=await work();
       if(outcome===false){feedback("Cancelled.");return;}
       if(opened&&!destroyed){
-        await refresh();
-        if(lastRefreshSucceeded)feedback("Completed.");
+        if(refreshAfter){
+          await refresh();
+          if(lastRefreshSucceeded)feedback("Completed.");
+        }else feedback("Completed.");
       }
     }catch(e){
+      if(e instanceof OperatorInputError){feedback(e.message,true);return;}
       // A remote mutation can commit before a response fails. Re-read current
       // authoritative state, then retain the real error without inventing
       // a successful action or replaying an uncertain write.
-      if(opened&&!destroyed)await refresh().catch(()=>{});
+      if(opened&&!destroyed&&refreshAfter)await refresh().catch(()=>{});
       const code=codeOf(e);feedback(code?code+": "+errorOf(e):errorOf(e),true);
     }finally{busy=false;for(const b of main.querySelectorAll("button"))b.disabled=false;}
   }
@@ -306,25 +366,30 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     const h=node("div");h.append(node("h2",title));if(subtitleText)text(h,subtitleText,"lead");
     top.append(h);main.append(top);
   }
-  function createWorkspace(parent:HTMLElement):void{
+  function createWorkspace(parent:HTMLElement,initialName=""):void{
     const form=node("form",undefined,"inline-form");
-    const name=field("Workspace name");name.input.maxLength=80;name.input.required=true;
+    const name=field("Workspace name",initialName);name.input.maxLength=80;name.input.required=true;
     const create=actionButton("Create Workspace",async()=>{
       if(!name.input.value.trim())throw new Error("Enter a Workspace name.");
-      await client.request("POST",ADMIN+"/workspaces",{contractVersion:2,label:name.input.value.trim()});
+      const result=asRow(await client.request("POST",ADMIN+"/workspaces",
+        {contractVersion:2,label:name.input.value.trim()}));
+      if(!str(result.id))throw new Error("Workspace creation outcome is unverified. Refresh before retrying.");
+      chosenWorkspaceId=str(result.id);
     },"primary");
     form.append(name.label,create);
     form.addEventListener("submit",e=>{e.preventDefault();create.click();});
     parent.append(form);
   }
-  function createConnector(parent:HTMLElement):void{
+  function createConnector(parent:HTMLElement,initialName=""):void{
     const form=node("form",undefined,"inline-form");
-    const name=field("Connector name");name.input.maxLength=80;name.input.required=true;
+    const name=field("Connector name",initialName);name.input.maxLength=80;name.input.required=true;
     const create=actionButton("Create Connector",async()=>{
       if(!name.input.value.trim())throw new Error("Enter a Connector name.");
       const state=asRow(await client.request("GET",ADMIN+"/state"));
-      await client.request("POST",ADMIN+"/connectors",
-        {expectedRevision:state.revision,label:name.input.value.trim()});
+      const result=asRow(await client.request("POST",ADMIN+"/connectors",
+        {expectedRevision:state.revision,label:name.input.value.trim()}));
+      if(!str(result.id))throw new Error("Connector creation outcome is unverified. Refresh before retrying.");
+      chosenConnectorId=str(result.id);
     },"primary");
     form.append(name.label,create);form.addEventListener("submit",e=>{e.preventDefault();create.click();});
     parent.append(form);
@@ -333,56 +398,102 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     pendingConfirm?.cancel();selected=target;render();
     if(target==="Agents"||target==="Activity")void refresh();
   }
+  /** Ordinary operator path: one current project, one Connector, one link.
+   * No legacy workspace/agent controls or background polling in this view.
+   * Every step commits independently and refreshes canonical Registry state.
+   */
   function renderHome(s:Snapshot):void{
-    headline("Your workspace","Connect an editor, choose a Connector, and start using the MCP.");
+    headline("Connect this editor",s.identity?.slug??"Open a Perchance generator in Edit mode");
     const gate=operatorGate(s.state,true);
-    if(gate==="DEPLOY_V2"){
-      const warn=section(main,"Gateway needs the current v2 configuration","card error");
-      text(warn,"This Worker is running the old assignment mode. Update the Cloudflare deployment; pairing alone cannot enable MCP tools.");
-      const details=node("details",undefined,"advanced");
-      details.append(node("summary","Required Worker settings"),
-        node("pre","DEVELOPMENT_CONTRACT_V2_ENABLED=true\nDEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED=true\nBINARY_PAYLOADS_ENABLED=true"));
-      warn.append(details);
-      return;
-    }
-    const legacyW=count(s.legacy.legacyWorkspaces),legacyC=count(s.legacy.legacyConnectors);
-    if(legacyW+legacyC>0){
-      const old=section(main,"Old configuration found","card warning");
-      text(old,legacyW+" previous Workspaces and "+legacyC+" previous Connectors are not used by the new MCP.");
-      actions(old,button("Remove old setup",()=>navigate("Settings")));
-    }
+    if(gate==="DEPLOY_V2"){renderGate();return;}
+    if(gate==="CONFIGURE_V2")text(main,
+      "Workspace configuration is available; MCP execution is disabled on the Worker.","small muted");
     const ws=s.workspaces.filter(isV2),cs=s.connectors.filter(isV2);
-    const statusCard=section(main,"Current editor",status.connection==="connected"?"card good":"card emphasis");
-    const name=s.identity?s.identity.slug:"Editor not detected";
-    text(statusCard,name+" · "+statusMessage(),"muted");
-    if(status.reason) {
-      const explanation=status.reason.includes("BINDING_MISMATCH")?
-        "Choose a Workspace and select Link this editor below. Existing links are never overwritten automatically.":
-        status.reason.includes("INCOMPATIBLE_VERSION")?
-        "The deployed Worker still requires the v2 settings shown above.":
-        "If connection fails, inspect the connection and Recovery sections.";
-      text(statusCard,explanation,"small muted");
+    const matched=ws.filter(w=>exactEditor(w,s.identity));
+    const active=ws.find(w=>w.id===chosenWorkspaceId)??(matched.length===1?matched[0]:ws.length===1?ws[0]:undefined);
+    const connector=cs.find(c=>c.id===chosenConnectorId)??
+      (active?.connectorId?cs.find(c=>c.id===active.connectorId):undefined)??
+      (cs.length===1?cs[0]:undefined);
+    const selectedW=str(active?.id),selectedC=str(connector?.id);
+    const layout=node("div",undefined,"setup-stack");main.append(layout);
+    const w=section(layout,"1 · Workspace","card setup-card");
+    if(!ws.length){
+      text(w,"Create a Workspace for this generator.","hint");
+      createWorkspace(w,s.identity?.slug??"");
+    }else{
+      if(ws.length>1){
+        const picker=select("Workspace",[{value:"",label:"Select Workspace"},
+          ...ws.map(w=>({value:str(w.id),label:str(w.label)}))]);
+        picker.input.value=selectedW;
+        picker.input.addEventListener("change",()=>{
+          chosenWorkspaceId=picker.input.value;chosenConnectorId="";render();
+        });
+        w.append(picker.label);
+      }else text(w,str(active?.label),"item-name");
+      actions(w,button("Manage Workspaces",()=>navigate("Workspaces"),"subtle"));
     }
-    actions(statusCard,button("Manage Workspaces",()=>navigate("Workspaces"),"primary"),
-      button("Connectors",()=>navigate("Agents")));
-    const grid=node("div",undefined,"grid");main.append(grid);
-    const w=section(grid,"Workspaces","card");
-    text(w,ws.length+" configured","muted");
-    if(!ws.length){text(w,"Start by creating a Workspace for your generator.");
-      createWorkspace(w);
-    }else actions(w,button("Open Workspaces",()=>navigate("Workspaces")));
-    const c=section(grid,"Connectors","card");
-    text(c,cs.length+" configured","muted");
-    if(!cs.length){text(c,"Each Connector provides a separate OAuth URL for an agent.");
-      createConnector(c);
-    }else actions(c,button("Manage Connectors",()=>navigate("Agents")));
-    if(ws.length>0&&cs.length>0)text(main,
-      "Next: assign a Workspace to a Connector, link this editor, then copy the Connector URL into your MCP client.",
-      "small muted");
+    const c=section(layout,"2 · Connector","card setup-card");
+    if(!cs.length){
+      text(c,"Create a Connector for your MCP client.","hint");
+      createConnector(c,"ChatGPT");
+    }else{
+      if(cs.length>1){
+        const picker=select("Connector",[{value:"",label:"Select Connector"},
+          ...cs.map(c=>({value:str(c.id),label:str(c.label)}))]);
+        picker.input.value=selectedC;
+        picker.input.addEventListener("change",()=>{chosenConnectorId=picker.input.value;render();});
+        c.append(picker.label);
+      }else text(c,str(connector?.label),"item-name");
+      actions(c,button("Manage Connectors",()=>navigate("Agents"),"subtle"));
+    }
+    const link=section(layout,"3 · Editor","card setup-card");
+    if(!active)text(link,ws.length>1?
+      "Select the Workspace to connect.":"Create a Workspace to continue.","hint");
+    else if(!connector)text(link,cs.length>1?
+      "Select the Connector to authorize.":"Create a Connector to continue.","hint");
+    else if(!active.connectorId){
+      text(link,"Assign "+str(active.label)+" to "+str(connector.label)+".","hint");
+      actions(link,actionButton("Assign Connector",async()=>{
+        await pendingTransition(active,"assign",{
+          connectorId:connector.id,expectedDestinationConnectorRevision:connector.revision});
+      },"primary"));
+    }else if(active.connectorId!==connector.id){
+      text(link,"This Workspace already belongs to another Connector. Change it in Workspaces.","hint");
+      actions(link,button("Manage Workspace",()=>navigate("Workspaces")));
+    }else if(gate==="CONFIGURE_V2"){
+      text(link,"MCP execution is disabled. Linking resumes after the Worker enables v2 execution.","hint");
+    }else if(!s.identity){
+      text(link,"Open a generator in Edit mode, then refresh.","hint");
+    }else if(!exactEditor(active,s.identity)){
+      text(link,active.binding?
+        "This Workspace belongs to another editor. Linking here replaces its Binding.":
+        "Link the current editor; no Save is performed.","hint");
+      actions(link,actionButton(active.binding?"Replace editor link":"Link this editor",
+        async()=>bindEditor(active,!!active.binding),"primary"));
+    }else if(status.connection!=="connected"||status.workspace!==active.id){
+      text(link,statusMessage(),"hint");
+      actions(link,actionButton("Connect editor",async()=>connect(active),"primary"));
+    }else text(link,"Connected to "+str(s.identity.slug),"connected-line");
+    const ready=!!active&&!!connector&&active.connectorId===connector.id&&
+      exactEditor(active,s.identity);
+    const use=section(layout,"4 · MCP connection","card setup-card");
+    if(ready&&connector){
+      const endpoint=str(connector.endpoint);
+      if(!/^https:\/\/[^/]+\/mcp\/[A-Za-z0-9_-]+$/.test(endpoint)){
+        text(use,"The gateway returned an invalid Connector URL. Refresh; do not copy a guessed address.","hint");
+      }else{
+        text(use,"Paste this URL into your MCP client.","hint");
+        const display=node("code",endpoint,"endpoint");use.append(display);
+        actions(use,actionButton("Copy MCP URL",async()=>client.copy(endpoint),"primary",false),
+          button("Review approvals",()=>navigate("Agents")));
+      }
+    }else text(use,"Complete the setup above to reveal the Connector URL.","hint");
+    if(legacyRetirementError)text(main,legacyRetirementError,"small muted");
+
   }
   function renderWorkspaces(s:Snapshot):void{
     headline("Workspaces","Each Workspace is one generator project. Connectors grant agents access to selected Workspaces.");
-    if(operatorGate(s.state,true)!=="READY"){
+    if(operatorGate(s.state,true)==="DEPLOY_V2"){
       renderGate();return;
     }
     createWorkspace(main);
@@ -398,10 +509,11 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         "pill"+(connected?" success":""));box.append(pill);
       if(w.transition)text(box,"A previous change is waiting for recovery. No new binding actions can start.","small muted");
       const mainActions=node("div",undefined,"actions");box.append(mainActions);
-      if(s.identity){
+      if(s.identity && operatorGate(s.state,true)==="READY"){
         mainActions.append(actionButton(hasBinding?"Link a different editor":"Link this editor",
           async()=>bindEditor(w,hasBinding),"primary"));
-      }
+      }else if(s.identity && operatorGate(s.state,true)==="CONFIGURE_V2")
+        text(box,"Editor linking waits for Worker v2 execution.","small muted");
       if(hasBinding)mainActions.append(actionButton("Connect",async()=>connect(w)));
       const options=connectors.filter(c=>!c.suspended);
       if(!w.connectorId&&options.length){
@@ -439,13 +551,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     }
   }
   function renderGate():void {
-    const box=section(main,"Gateway v2 unavailable","card error");
-    text(box,"This Worker is still in the old mode. Update the deployment to enable the 19-tool contract.");
+    const box=section(main,"Gateway needs the current v2 configuration","card error");
+    text(box,"Workspace creation is disabled by the deployed Worker settings, not Firefox pairing. Check Settings; do not pair again.");
     actions(box,button("View connection settings",()=>navigate("Settings"),"primary"));
   }
   function renderConnectors(s:Snapshot):void{
     headline("Connectors","Give each MCP client its own Connector URL. Authorize requests here.");
-    if(operatorGate(s.state,true)!=="READY"){renderGate();return;}
+    if(operatorGate(s.state,true)==="DEPLOY_V2"){renderGate();return;}
+    if(operatorGate(s.state,true)==="CONFIGURE_V2")text(main,
+      "Create Connectors now. OAuth execution is disabled on the Worker.","small muted");
     const requests=s.approvals.filter(a=>a.state==="pending"&&count(a.expiresAt)>Date.now());
     if(requests.length){
       const box=section(main,"Requests awaiting approval","card emphasis");
@@ -475,7 +589,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       const assignments=s.workspaces.filter(w=>w.connectorId===c.id);
       const box=item(main,str(c.label),assignments.length+" Workspaces · "+(c.suspended?"Suspended":"Enabled"));
       const url=str(c.endpoint)||client.configuration().origin+"/mcp/"+str(c.id);
-      actions(box,actionButton("Copy MCP URL",async()=>client.copy(url),"primary"),
+      actions(box,actionButton("Copy MCP URL",async()=>client.copy(url),"primary",false),
         actionButton(c.suspended?"Resume":"Suspend",async()=>{
           await client.request("PATCH",ADMIN+"/connectors/"+encodeURIComponent(str(c.id)),
             {expectedRevision:c.revision,suspended:!c.suspended});
@@ -626,8 +740,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     const origin=field("HTTPS gateway",config.origin,"url");card.append(origin.label);
     actions(card,actionButton("Check gateway",async()=>{
       const result=asRow(await client.health(origin.input.value));
-      feedback(result.ok===true?"Gateway is responding.":"Gateway did not report healthy status.",result.ok!==true);
-    }));
+      if(result.ok!==true)throw new Error("Gateway did not report healthy status.");
+    },"",false));
     if(!config.paired){
       actions(card,actionButton("Pair",async()=>{
         if(!client.promptSecret)throw new Error("Isolated secret prompt unavailable.");
@@ -637,41 +751,33 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         selected="Home";
       },"primary"));
     }else text(card,"Paired. Credentials are stored only in extension-owned storage.","small muted");
+    text(card,"XPI source commit: "+xpiBuildId,"small muted");
     if(s){
       const gate=operatorGate(s.state,true),rollout=asRow(s.state.rollout);
       const stateCard=section(main,"MCP status",gate==="READY"?"card good":"card error");
-      text(stateCard,gate==="READY"?"19-tool v2 contract enabled":"Gateway v2 contract is disabled");
+      text(stateCard,gate==="READY"?"19-tool v2 contract enabled":
+        gate==="CONFIGURE_V2"?"Workspace management enabled; MCP execution disabled":
+        "Gateway v2 contract is disabled");
       text(stateCard,"Execution: "+(rollout.developmentContractV2ExecutionEnabled===true?"Enabled":"Disabled")+
         " · Binary screenshots: "+(rollout.binaryPayloadsEnabled===true?"Enabled":"Disabled"),"small muted");
       if(gate!=="READY")text(stateCard,
-        "Update Cloudflare Worker variables and redeploy the current version. You do not need to pair again.","small");
+        "Enable the missing v2 Worker variable and redeploy. You do not need to pair again.","small");
       const oldCount=count(s.legacy.legacyWorkspaces)+count(s.legacy.legacyConnectors);
-      if(oldCount>0){
-        const old=section(main,"Delete previous configuration","card warning");
-        text(old,count(s.legacy.legacyWorkspaces)+" old Workspaces and "+
-          count(s.legacy.legacyConnectors)+" old Connectors. Deletion revokes their Grants and removes their configuration; sealed operation evidence may remain for recovery.");
-        if(s.legacy.canDelete!==true)
-          text(old,"Deletion is blocked by an unresolved old operation. Use Recovery first.","small");
-        else{
-          const confirmation=field("Type DELETE to confirm");
-          old.append(confirmation.label);
-          actions(old,actionButton("Delete old configuration",async()=>{
-            if(confirmation.input.value!=="DELETE")throw new Error("Type DELETE first.");
-            const latest=asRow(await client.request("GET",ADMIN+"/legacy"));
-            if(latest.expectedRevision!==s.legacy.expectedRevision)
-              throw new Error("Gateway changed. Refresh this view before deletion.");
-            await client.request("POST",ADMIN+"/legacy/reset",
-              {expectedRevision:latest.expectedRevision,confirm:"DELETE_LEGACY_CONFIGURATION"});
-          },"danger"));
-        }
+      if(oldCount>0||legacyRetirementError){
+        const old=section(main,"Previous configuration","card");
+        text(old,legacyRetirementError??
+          "Retiring "+oldCount+" previous Workspace/Connector records automatically.",
+          "small muted");
+        if(legacyRetirementError)actions(old,button("Retry cleanup",()=>{void refresh();}));
       }
+
     }
     const diag=section(main,"Diagnostics","card");
     text(diag,"Export sanitized connection and OAuth diagnostics. Source, screenshots and credentials are excluded.","small muted");
     actions(diag,actionButton("Export debug report",async()=>{
       const report=await buildDiagnosticReport(client,options.version,status,false);
       client.download("perch-mcp-diagnostics.json",JSON.stringify(report,null,2),"application/json");
-    }));
+    },"",false));
     const advanced=node("details",undefined,"advanced");advanced.append(node("summary","Advanced recovery and maintenance"));
     actions(advanced,button("Open recovery",()=>navigate("Recovery")));
     if(client.pauseLocal)actions(advanced,actionButton("Stop this tab",async()=>{
@@ -685,7 +791,11 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     for(const [tab,b] of tabButtons)b.setAttribute("aria-selected",String(tab===selected));
     subtitle.textContent=statusMessage();
     if(!client.configuration().paired){renderSettings(undefined);return;}
-    if(!current){renderEmpty("No current gateway snapshot is available.");return;}
+    if(!current){
+      if(selected==="Settings"){renderSettings(undefined);return;}
+      renderEmpty("Gateway status is unavailable. Remote changes are disabled until a fresh snapshot succeeds.");
+      return;
+    }
     const s=current;
     switch(selected){
       case "Home":renderHome(s);break;

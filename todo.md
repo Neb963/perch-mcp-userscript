@@ -1,3 +1,20 @@
+## 2026-11-29 — NO-CONFIRMATION AUTOMATIC V1 RETIREMENT + OPERATOR REBUILD
+
+- Owner explicitly rejects all legacy confirmation and wants old Workspace/Connector management removed without an extra action. Supersedes the prior explicit manual reset section in the previous PR #39/#41 implementation.
+- Gateway exposes `automaticRetirementSupported: true` in authenticated legacy preview. Paired operator issues one authenticated, idempotency-keyed, revision-fenced `POST /api/v1/admin/legacy/reset` with only `expectedRevision` when old records exist. No confirmation property, typed prompt or consent checkbox.
+- Registry transaction revokes old Grants/approvals, removes v1 Workspace/Agent records and only their own writer reservations, preserves v2 records and pairing. An already-dispatched old native effect is not replayed or considered successful. Retired uncertain operation evidence is sealed; unrelated v2 bindings must not be touched.
+- Client refresh performs readback after cleanup and keeps v2 creation and local diagnostics usable on cleanup failure or mixed-version Gateway. A failure surfaces an actionable compact status; its original idempotency key is retained for the same revision.
+- Rebuilt Firefox toolbar routing to the in-editor console, compact Firefox Setup page, new four-step first-run flow (Workspace → Connector → link editor → MCP URL) and single-scroll light/dark design.
+- Required validation: no-prompt legacy cleanup (including unresolved operation), CAS/idempotency, old Grant denial, v2 creation/binding after retirement, copied MCP URL, no flashing stale remote UI, exact-head tests/packaging/Worker dry-run. Firefox profile and deployed Worker acceptance remain separate from offline CI.
+
+## 2026-11-29 — Firefox toolbar opens the actual v2 operator console (draft, not deployed)
+
+- **Observed root cause:** the `browserAction` always opened `apps/extension/manager.html`, a pre-v2 activation/pairing page. PR #39's new Workspace/Connector console was available only through the Perchance in-editor launcher. This made the owner see an effectively unchanged UI after updating the XPI.
+- **Implementation:** fixed background-to-top-frame UI-only message on an eligible Perchance tab; content handler accepts it exclusively from the verified extension background and only after the in-editor manager has initialized. Preserve options page as the fallback for inactive, unsupported or unavailable editor contexts. Options now identifies itself as Setup, not Workspace management.
+- **Offline fail-closed UI:** an unsuccessful gateway refresh now invalidates its stale actionable snapshot, keeps Settings and diagnostic export usable, and requires a fresh successful read before remote changes. A new regression test covers this outage path.
+- **Verification:** new unit tests check exact top-frame request, editor success, unsupported/malformed tab URLs, inactive editor, rejected/dropped messages, and response correlation. Exact-head CI and visual Firefox owner acceptance are not yet complete.
+- **Safety:** no gateway/SQL/OAuth change; no pairing reset; no live mutation or production deployment. PR stays draft pending tests and operator acceptance. The PR #40 XPI artifact remains the current verified handoff.
+
 ## 2026-11-28 — v0.3 personal-use Workspace/Connector and UI repair (PR #39)
 
 - **Observed live defect:** Paired v0.3 XPI, but Gateway persisted assignment v1 and deployed v2 flags off. Manager used obsolete legacy UI; `/api/v1/tab/claim` returned `INCOMPATIBLE_VERSION` and old bindings confused operators. Uploaded diagnostics observed 3 old Workspaces and 3 old Agents; *no evidence of integrated v2 runtime from that session*.

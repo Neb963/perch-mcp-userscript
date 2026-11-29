@@ -1,11 +1,14 @@
 import { build } from "esbuild";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { zipSync } from "fflate";
+import { execFileSync } from "node:child_process";
 import { createFirefoxManifest } from "../apps/extension/src/manifest.js";
 
 /** Deterministic owner-gated XPI candidate; NOT owner-accepted. */
 export async function buildFirefoxShell(version: string): Promise<void> {
   const directory = "dist/firefox";
+  const exactCommit=execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim();
+  if(!/^[0-9a-f]{40}$/.test(exactCommit))throw new Error("Cannot establish XPI source commit.");
   await mkdir(directory, { recursive: true });
   for (const entry of ["background", "content", "manager"] as const) {
     await build({
@@ -19,6 +22,7 @@ export async function buildFirefoxShell(version: string): Promise<void> {
       define: {
         __COMPUTE_WORKER_SOURCE__: '""',
         __PERCH_EXTENSION_BUILD__: "true",
+        __PERCH_RELEASE_COMMIT__: JSON.stringify(exactCommit),
       },
     });
   }

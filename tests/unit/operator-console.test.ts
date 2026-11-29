@@ -38,7 +38,7 @@ function setup(overrides:Partial<ManagerClient>={},flags=true){
       if(method==="GET"&&path.endsWith("/connectors"))return {items:[...connectors],revision};
       if(method==="GET"&&path.endsWith("/legacy"))return {
         expectedRevision:revision,legacyWorkspaces:oldCount,legacyConnectors:legacyAgents,
-        blockedWorkspaces:0,canDelete:true};
+        blockedWorkspaces:0,canDelete:true,automaticRetirementSupported:true};
       if(method==="GET"&&path.endsWith("/workspaces/w1/recovery"))
         return {action:"RECONNECT",blockingOperations:[]};
       if(method==="GET"&&path.includes("/workspaces/")){
@@ -50,8 +50,9 @@ function setup(overrides:Partial<ManagerClient>={},flags=true){
       if(method==="GET"&&path.endsWith("/approvals"))return {items:[],revision};
       if(method==="GET"&&path.endsWith("/activity"))return {items:[],revision};
       if(method==="POST"&&path.endsWith("/legacy/reset")){
-        assert.equal((body as any).confirm,"DELETE_LEGACY_CONFIGURATION");
+        assert.deepEqual(Object.keys(body as Record<string,unknown>),["expectedRevision"]);
         assert.equal((body as any).expectedRevision,revision);
+        assert.match(options?.idempotencyKey??"",/^[0-9a-f-]{36}$/);
         oldCount=0;legacyAgents=0;revision++;
         return {deletedWorkspaces:3,deletedConnectors:2,assignmentContractVersion:2};
       }
@@ -113,6 +114,8 @@ test("operator gate distinguishes deploy mismatch from pairing and actual v2 rea
   assert.equal(operatorGate({},false),"PAIR");
   assert.equal(operatorGate({rollout:{}},true),"DEPLOY_V2");
   assert.equal(operatorGate({rollout:{developmentContractV2Enabled:true,
+    developmentContractV2ExecutionEnabled:false}},true),"CONFIGURE_V2");
+  assert.equal(operatorGate({rollout:{developmentContractV2Enabled:true,
     developmentContractV2ExecutionEnabled:true}},true),"READY");
 });
 test("Firefox operator UI creates Workspace, Connector, assignment and editor link without legacy flow",async()=>{
@@ -143,16 +146,13 @@ test("Firefox operator UI creates Workspace, Connector, assignment and editor li
     assert.match(f.root.textContent??"",/Copy MCP URL/);
   }finally{f.close();}
 });
-test("old records have a visible, independently confirmed delete path",async()=>{
+test("paired gateway automatically removes legacy records without any user confirmation",async()=>{
   const f=setup();
   try{
     await f.manager.open("Settings");
-    assert.match(f.root.textContent??"",/Delete previous configuration/);
-    f.input("Type DELETE to confirm").value="DELETE";
-    f.click("Delete old configuration");
     await until(()=>f.oldCount()===0);
     assert.ok(f.calls.some(c=>c.path.endsWith("/legacy/reset")&&c.method==="POST"));
-    assert.doesNotMatch(f.root.textContent??"",/Delete previous configuration/);
+    assert.doesNotMatch(f.root.textContent??"",/Type DELETE|Delete previous configuration|Accept unresolved/);
   }finally{f.close();}
 });
 test("disabled v2 shows actionable deployment instruction, not confusing legacy Workspace controls",async()=>{
@@ -167,7 +167,7 @@ test("single-scroll layout and no raw source leak",async()=>{
   const f=setup();
   try{
     await f.manager.open("Workspaces");
-    assert.match(operatorConsoleStyles,/\.content\{[^}]*overflow:auto/);
+    assert.match(operatorConsoleStyles,/\.content\{[^}]*overflow-y:auto/);
     assert.match(operatorConsoleStyles,/dialog\{[^}]*overflow:hidden/);
     assert.doesNotMatch(f.root.textContent??"",/Original/);
   }finally{f.close();}
@@ -262,5 +262,92 @@ test("navigating away cancels pending confirmation and cannot mutate a Workspace
     await tick();
     assert.ok(f.ws[0]?.binding,"View switch must cancel the pending destructive action");
     assert.equal(f.calls.filter(c=>c.path.endsWith("/detach")).length,0);
+  }finally{f.close();}
+});
+
+test("gateway refresh failure revokes stale management controls without hiding offline Settings",async()=>{
+  const f=setup();
+  try{
+    await f.manager.open("Workspaces");
+    assert.ok(f.root.querySelector('[aria-label="Workspace name"]'));
+    f.client.request=async()=>{throw new Error("Gateway offline");};
+    await f.manager.refresh();
+    assert.match(f.root.textContent??"",/Remote changes are disabled/);
+    assert.equal(f.root.querySelector('[aria-label="Workspace name"]'),null);
+    f.click("Settings");
+    assert.match(f.root.textContent??"",/Export debug report/);
+    assert.match(f.root.textContent??"",/HTTPS gateway/);
+  }finally{f.close();}
+});
+
+test("operator home completes first Workspace, Connector, assignment, Binding and URL",async()=>{
+  let copied="";
+  const f=setup({copy:async text=>{copied=text;}});
+  try{
+    await f.manager.open();
+    assert.match(f.root.textContent??"",/Connect this editor/);
+    assert.equal(f.input("Workspace name").value,"generator");
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1&&
+      !!f.root.querySelector('[aria-label="Connector name"]')&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Create Connector"&&!b.disabled));
+    assert.equal(f.input("Connector name").value,"ChatGPT");
+    f.click("Create Connector");
+    await until(()=>f.connectors.length===1&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Assign Connector"&&!b.disabled));
+    f.click("Assign Connector");
+    await until(()=>f.ws[0]?.connectorId==="c1"&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Link this editor"&&!b.disabled));
+    f.click("Link this editor");
+    await until(()=>!!f.ws[0]?.binding&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Copy MCP URL"&&!b.disabled));
+    f.click("Copy MCP URL");
+    await until(()=>copied==="https://gateway.test/mcp/c1");
+    assert.equal(f.dom.window.document.querySelector<HTMLTextAreaElement>("#draft")!.value,"Original");
+  }finally{f.close();}
+});
+
+test("unresolved legacy configuration retires automatically with no confirmation",async()=>{
+  const f=setup();
+  const original=f.client.request;
+  let retired=0;
+  f.client.request=async(method,path,body,options)=>{
+    if(method==="GET"&&path.endsWith("/legacy"))
+      return {expectedRevision:1,legacyWorkspaces:retired?0:3,legacyConnectors:retired?0:2,
+        blockedWorkspaces:retired?0:1,automaticRetirementSupported:true};
+    if(method==="POST"&&path.endsWith("/legacy/reset")){
+      assert.deepEqual(body,{expectedRevision:1});
+      assert.ok(options?.idempotencyKey);
+      retired++;
+      return {deletedWorkspaces:3,deletedConnectors:2,retiredUncertainWorkspaces:1};
+    }
+    return original(method,path,body,options);
+  };
+  try{
+    await f.manager.open("Home" as "Workspaces");
+    await until(()=>retired===1);
+    assert.doesNotMatch(f.root.textContent??"",/Type DELETE|Confirm change|Acknowledge unresolved/);
+    assert.ok(f.root.querySelector('[aria-label="Workspace name"]'));
+  }finally{f.close();}
+});
+
+test("v2 Workspaces can be configured while execution is disabled",async()=>{
+  const f=setup();
+  const original=f.client.request;
+  f.client.request=async(method,path,body,options)=>{
+    const value=await original(method,path,body,options);
+    if(method==="GET"&&path.endsWith("/state"))
+      return {...value as Record<string,unknown>,rollout:{
+        developmentContractV2Enabled:true,
+        developmentContractV2ExecutionEnabled:false,binaryPayloadsEnabled:false}};
+    return value;
+  };
+  try{
+    await f.manager.open("Home" as "Workspaces");
+    assert.match(f.root.textContent??"",/MCP execution is disabled/);
+    assert.ok(f.root.querySelector('[aria-label="Workspace name"]'));
+    f.click("Create Workspace");
+    await until(()=>f.ws.length===1);
+    assert.equal((f.ws[0] as any).contractVersion,2);
   }finally{f.close();}
 });
