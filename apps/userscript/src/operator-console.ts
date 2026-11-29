@@ -371,7 +371,14 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       throw new OperatorInputError("Enter the HTTPS gateway origin before recovery.");
     const secret=await client.promptSecret("recovery");
     if(secret===null)return false;
-    await client.recover(origin,secret);
+    try{await client.recover(origin,secret);}
+    catch(e){
+      if(codeOf(e)==="AUTH_REQUIRED")
+        throw new OperatorInputError("Recovery secret rejected. Set or rotate RECOVERY_SECRET in Cloudflare, deploy it, then enter that secret here.");
+      if(codeOf(e)==="RECOVERY_CONSUMED")
+        throw new OperatorInputError("This recovery secret has already been used. Rotate RECOVERY_SECRET in Cloudflare and deploy a fresh value.");
+      throw e;
+    }
     recoveredHere=true;
     selected="Settings";
   }
