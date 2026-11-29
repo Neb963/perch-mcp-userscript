@@ -6,7 +6,8 @@ Branch: consolidation
 ## Active checklist
 - [x] Draft STORE/UI clauses from unified requirements, migration/optimization plans and manager source contracts.
 - [x] Draft PERF/OBS/REL clauses, preserve old cost comparators and strict qualification gates; map remaining S08–S13 and all EXT register rows.
-- [ ] Account for all remaining register and source clauses; check forward and inverse coverage and explicit supersessions before C05.
+- [x] Reconcile S00, all remaining acceptance and audit rows, owner gates, and selected older storage/console/recovery/release source clauses.
+- [ ] Complete review of remaining older source obligations and migration details; distinguish current setup from historic migrations; verify full source dispositions and exact bounds before C05.
 
 ## Completed phases
 C00: baseline main b3b7877cd7f961fcfc44245f8602961e045acc47 / tree 8f6a849998ef3a8454bd1a10b72abac15c8e20a1; [CI 46292688782](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46292688782) 895 passed, 0 failed, 1 historical F16 expiry skip. Baseline inventory and descriptor digests in .consolidation/baseline.json; not exact-head qualification.
@@ -30,4 +31,4 @@ C03: COMPUTE/PREVIEW/CAP/FETCH/SAVE drafted; 90 S06–S07 rows accounted for, hi
 - C04: extract quota/completion reserve, full UI/cache and transport/cost obligations (including A28 and remaining F/UI rows); no relaxation of those requirements. C03/C05: retain accepted png/jpeg/webp formats (current capture implementation PNG only, qualify others or explicit owner narrowing); F12.01 requires governed src fetch, current scratch-only schema is a conformance defect. Preserve corrected homogeneous POST items; validate schema correction independently. C16 consent profile and C21 wait are implementation gates.
 
 ## Resume
-Next action: reconcile remaining acceptance/audit/S00 rows and older source documents, including exact storage modes, scope of archive/knowledge and release conflicts; then perform C05 full audit. Draft clauses: 73; temporary map locators 1415. No runtime changes. [Draft PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46).
+Next action: finish C04 source review and C05 numeric/authority audit (all actual register requirement IDs mapped, source-document coverage still pending). Draft 73 clauses, 1670 locators; forward/inverse map structural checks passed. No runtime change, no current-head CI. [Draft PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46).
