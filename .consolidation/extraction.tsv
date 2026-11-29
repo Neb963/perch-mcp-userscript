@@ -1204,3 +1204,22 @@ docs/v0.3/CAPTURE.md#probe	Firefox owner probe	EVIDENCE_ONLY	CAP-002	Standalone 
 docs/v0.3/CAPTURE.md#userscript-feasibility	Firefox extension authority supersedes historical feasibility	RETIRE	CAP-001	No companion, Chromium Element Capture or picker fallback; actual Firefox rect required
 docs/EXECUTION_IMPLEMENTATION.md#child-tool-broker	Unified §6.1	RETIRE	COMPUTE-001	No v2 generic child tool broker or guest commit loop
 docs/EXECUTION_IMPLEMENTATION.md#capture-unavailable	Firefox extension authority	RETIRE	CAP-001	Superseded architecture; unavailable reason only for real failed qualification
+docs/TOOL_PARITY_DETAILS.md#L15	historical parity	RETAIN	PREVIEW-003	Explicit freshness and bounded eval; newer v2 deadline and schema supersede legacy bounds.
+docs/TOOL_PARITY_DETAILS.md#L16	historical parity	RETAIN	PREVIEW-002	Once-only startup preamble and verified applied source.
+docs/TOOL_PARITY_DETAILS.md#L17	historical parity	RETAIN	PREVIEW-005	Persistence and reset; accepted v2 geometry bounds supersede older maxima.
+docs/TOOL_PARITY_DETAILS.md#L18	historical parity	RETAIN	COMPUTE-001	Isolated execution; v2 broker and timeout supersede legacy general tool facade.
+docs/TOOL_PARITY_DETAILS.md#L19	historical parity	RETAIN	FETCH-002	Exact byte effect and result; accepted v2 limits supersede historical provider ceilings.
+docs/TOOL_PARITY_DETAILS.md#L20	historical parity	RETAIN	FETCH-003	Verified immutable imports and explicit dependency fetch; v2 namespace and limits govern.
+docs/TOOL_PARITY_DETAILS.md#L29-L30	historical parity	RETAIN	COMPUTE-003	Retain ACL/staging/read-your-writes; general nested tools superseded by v2 explicit broker.
+docs/TOOL_PARITY_DETAILS.md#L37-L47	additive accepted decision	RETAIN	COMPUTE-002	Exact version pins, strict UTF-8, digest, permissions, module count and byte budgets.
+docs/TOOL_PARITY_DETAILS.md#L62	additive accepted decision	RETAIN	COMPUTE-002	Never strip unsupported input; mappings cannot change routing or privileges.
+docs/PARITY_NOTES.md#L11-L14	historical parity	RETAIN	PREVIEW-001	Explicit freshness, actual pixels not approximation, qualify native startup hook.
+docs/PARITY_NOTES.md#L15-L17	historical parity	RETAIN	COMPUTE-003	Native exact draft and staged write-set safeguards, no ambient access.
+docs/PARITY_NOTES.md#L25-L26	historical parity	RETAIN	CAP-002	Actual pixels; bounded approved host policy retained in FETCH-001.
+docs/PERCHANCE_ADAPTER.md#L45	native candidate	RETAIN	PREVIEW-001	Exact native context, correlation, readiness, diagnostics, no Helper access.
+docs/PERCHANCE_ADAPTER.md#L48	native candidate	RETAIN	FETCH-003	Public dependency/source routes; saved screenshot not preview proof.
+docs/BROWSER_IMPLEMENTATION.md#L64	implemented driver	RETAIN	SAVE-002	Independent saved readback, exact bytes and stable manifest.
+docs/BROWSER_IMPLEMENTATION.md#L66	implemented candidate	RETAIN	SAVE-001	Trusted controller-only Save context, durable intent and no replay.
+docs/BROWSER_IMPLEMENTATION.md#L68	implemented candidate	RETAIN	FETCH-003	Atomic immutable import snapshot, no agent mutation.
+docs/IMAGE_TRANSFER.md#L128-L143	transport contract	RETAIN	CAP-004	Exact scope, committed terminal refs, expiry, hydration and no replay.
+docs/EXECUTION_IMPLEMENTATION.md#L60-L69	historical evidence	EVIDENCE	PREVIEW-002	Static native source inspection is not real-browser qualification.
