@@ -60,6 +60,7 @@ export async function issueSyntheticToken(h:Harness,f:CapacityFixture):Promise<s
   return (await exchange.json() as {access_token:string}).access_token;
 }
 export async function syntheticMcp(h:Harness,f:CapacityFixture,token:string,name:string,args:Record<string,unknown>={}) {
+  if(name!=='workspace_status'&&name!=='cancel_operation')args={waitMs:0,...args};
   const r=await h.mf.dispatchFetch(base+'/mcp/'+f.agentId,{method:'POST',headers:{
     Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json, text/event-stream',
     'MCP-Protocol-Version':'2025-11-25'},body:JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',params:{name,arguments:args}})});

@@ -350,6 +350,7 @@ export async function rpc<T = Record<string, unknown>>(
   path: string,
   body?: unknown,
   headers: HeadersInit = {},
+  signal?: AbortSignal,
 ): Promise<T> {
   const r = await stub.fetch(
     new Request("https://internal" + path, {
@@ -359,6 +360,7 @@ export async function rpc<T = Record<string, unknown>>(
         ...Object.fromEntries(new Headers(headers)),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(signal ? {signal} : {}),
     }) as never,
   );
   const data = (await r.json()) as Record<string, unknown>;

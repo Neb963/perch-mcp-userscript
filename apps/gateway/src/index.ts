@@ -358,7 +358,8 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
             data = await rpc(stub, call.name === 'operation_status' ? '/internal/status' : '/internal/cancel', {
               ...inputScope,workspaceId:requested.workspaceId,
               operationId:call.args.operationId,operationKey:call.args.operationKey,
-            });
+              ...(call.name==='operation_status'?{waitMs:call.args.waitMs??5000}:{}),
+            },{},request.signal);
           } else {
             const needed = verifiedStatus ? ['READ_SOURCE'] : requiredPermissionsV2(name,call.args);
             const auth = await rpc<{ workspace: WorkspaceRecord; grant: {permissions:string[]}; policyRevision:number }>(
@@ -371,6 +372,14 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
               operationKey,mutating:!verifiedStatus&&hasEffectV2(name,call.args),
               requiredPermissions:needed,permissions:auth.grant.permissions.filter(permission=>auth.workspace.permissions.includes(permission)),
             });
+            operationId=typeof data.operationId==='string'?data.operationId:undefined;
+            const waitMs=call.delivery?.waitMs??5000;
+            // A terminal replay uses the same scoped status projection as
+            // ordinary completion (including committed image hydration).
+            const active=['ADMITTED','DISPATCHED','RUNNING'].includes(String(data.phase));
+            if(operationId&&data.resultAvailability!=='EXPIRED'&&(!active||waitMs>0))
+              data=await rpc(stub,'/internal/status',{...inputScope,workspaceId:requested.workspaceId,
+                operationId,waitMs:active?waitMs:0},{},request.signal);
           }
           const availability = data.resultAvailability;
           if (availability === 'TOO_LARGE' || availability === 'EXPIRED' || availability === 'UNAVAILABLE') {
@@ -401,7 +410,7 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
           (error.status === 429 && ['QUOTA_EXCEEDED', 'QUEUE_FULL'].includes(error.code)) ||
           (error.status === 503 && error.code === 'TAB_OFFLINE')
         );
-        const uncertain = resultOp || (submitted && !rejectedAdmission);
+        const uncertain = resultOp || operationId !== undefined || (submitted && !rejectedAdmission);
         data = {contractVersion:2,target:target ?? null,operationId:operationId ?? null,
           operationKey:operationKey ?? null,serverTimeMs:Date.now(),traceId:crypto.randomUUID(),
           phase:uncertain ? 'UNKNOWN' : 'REJECTED',effectState:uncertain ? 'UNKNOWN' : 'NONE',result:null,

@@ -1,4 +1,5 @@
 import { withSqlUsage } from "./sql-meter.js";
+import { DeliveryWaiters } from "./delivery-wait.js";
 import { ImageTransferHandler, isImageTransferTool } from "./image-transfer.js";
 import {hasBatchImageResults} from './image-result-shape.js';
 import { MusicHandler } from "./media/handler.js";
@@ -103,6 +104,12 @@ export class Workspace {
   private images: ImageTransferHandler<Operation>;
   private terminalDrain?: Promise<void>;
   private keysV2?: OperationKeys;
+  private readonly deliveryWaiters=new DeliveryWaiters();
+  private putOperation(key:string,op:Operation):void {
+    this.operations.put(key,op);
+    if((op.terminalAt!==undefined||op.cancelRequested)&&this.deliveryWaiters.has(op.operationId))
+      this.db.afterCommit(()=>this.deliveryWaiters.notify(op.operationId));
+  }
   private operationKeys(): OperationKeys {
     // Installation of the new table never touches a v1 operation.
     return this.keysV2 ??= new OperationKeys(this.db);
@@ -165,7 +172,7 @@ export class Workspace {
     this.music = new MusicHandler<Operation>(this.db, this.env, {
       getLease: () => this.db.get<Lease>("lease"),
       getOperation:operationId=>this.operations.get("operation/"+operationId),
-      putOperation:op=>this.operations.put("operation/"+op.operationId,op),
+      putOperation:op=>this.putOperation("operation/"+op.operationId,op),
       binaryPayloadsEnabled:()=>this.env.BINARY_PAYLOADS_ENABLED==="true"&&this.operations.native,
       onStoragePreparationPending:()=>this.requestMediaPreparation(),
       authorize: async (op, action) => {
@@ -314,7 +321,7 @@ export class Workspace {
           if (current && current.phase === op.phase && current.terminalAt === op.terminalAt &&
               canonical(current.resolution) === canonical(op.resolution) && !current.terminalNotified) {
             current.terminalNotified = true;
-            this.operations.put("operation/" + current.operationId, current);
+            this.putOperation("operation/" + current.operationId, current);
             if (current.tool === operatorRestoreTool && !['UNKNOWN', 'PARTIAL'].includes(current.phase) &&
                 this.db.get(operatorRestoreKey) === current.operationId)
               this.db.delete(operatorRestoreKey);
@@ -375,7 +382,7 @@ export class Workspace {
       /^[A-Z][A-Z0-9_]{0,63}$/.test(terminalCode)
     ) {
       op.terminalErrorCode = terminalCode;
-      this.operations.put("operation/" + op.operationId, op);
+      this.putOperation("operation/" + op.operationId, op);
     }
     if (
       ![
@@ -409,7 +416,7 @@ export class Workspace {
       op.terminalErrorCode = op.phase === "UNKNOWN" ? "EFFECT_UNKNOWN" : "TIMEOUT";
       op.terminalResultDigest = operationReceiptDigest(op.result);
       delete op.args;
-      this.operations.put("operation/" + op.operationId, op);
+      this.putOperation("operation/" + op.operationId, op);
     } else if (
       op.terminalAt &&
       op.terminalAt + 600000 <= now &&
@@ -419,7 +426,7 @@ export class Workspace {
       if (op.target && op.phase === 'SUCCEEDED')
         op.terminalEffectState ??= this.successfulEffect(op);
       delete op.result;
-      this.operations.put("operation/" + op.operationId, op);
+      this.putOperation("operation/" + op.operationId, op);
     }
     if (op.terminalAt && op.terminalNotified &&
         (!["UNKNOWN","PARTIAL"].includes(op.phase) || op.resolution || isTerminalViewportEffect(op)) &&
@@ -489,7 +496,7 @@ export class Workspace {
         const sequence = this.db.get<number>('sequence', 0) + 1, now = Date.now();
         this.db.put('sequence', sequence);
         this.db.put(operatorRestoreKey, operationId);
-        this.operations.put(operationKey, {
+        this.putOperation(operationKey, {
           operationId, sequence, argsDigest:digest, workspaceId:lease.workspaceId, epoch:lease.epoch,
           bindingRevision:lease.bindingRevision, tabInstanceId:lease.tabInstanceId, deadlineMs: now + 120_000,
           tool:operatorRestoreTool, permissions:['WRITE_SOURCE'], requiredPermissions:['WRITE_SOURCE'], mutating:true,
@@ -512,7 +519,7 @@ export class Workspace {
           const op = this.operations.get(operationKey);
           if (!op || !matching(op)) return;
           op.phase = 'REJECTED'; op.terminalAt = Date.now(); op.terminalErrorCode = error.code;
-          this.operations.put(operationKey, op);
+          this.putOperation(operationKey, op);
         });
       throw error;
     });
@@ -532,7 +539,7 @@ export class Workspace {
     op.terminalAt = Date.now();
     delete op.args;
     delete op.dispatchAttempt;
-    this.operations.put('operation/' + op.operationId, op);
+    this.putOperation('operation/' + op.operationId, op);
   }
   private async authorizeScopedResult(op: Operation, b: Record<string, unknown>): Promise<number> {
     const props = b.props as AuthProps | undefined;
@@ -569,7 +576,8 @@ export class Workspace {
         effectState: op.phase === 'UNKNOWN' || inFlightEffect ? 'UNKNOWN' : op.phase === 'PARTIAL' ? 'PARTIAL' :
           op.phase === 'SUCCEEDED' ? this.successfulEffect(op) : 'NONE',
         ...(resultAvailability ? {resultAvailability} : {}),
-        ...(op.cancelRequested ? {cancelRequested: true} : {})} : {}),
+        ...(op.cancelRequested ? {cancelRequested: true} : {}),
+        ...(op.terminalAt===undefined ? {recommendedPollMs:1000} : {})} : {}),
       status: op.phase,
       workspaceId: op.workspaceId,
       tool: op.tool,
@@ -887,7 +895,7 @@ export class Workspace {
         this.db.put("sequence", op.sequence);
         if (keys && scope && operationKey && requestDigest)
           keys.add(scope, operationKey, requestDigest, op.operationId, op.createdAt);
-        this.operations.put("operation/" + op.operationId, op);
+        this.putOperation("operation/" + op.operationId, op);
         return {committedLease: current} as const;
       });
       if ('existing' in admission) {
@@ -936,6 +944,27 @@ export class Workspace {
           throw new ApiError('NOT_FOUND', 'Operation not found in this scope.', 404);
         op = current;
       }
+      if(b.waitMs!==undefined&&(!scoped||path!=='/internal/status'||
+          !Number.isInteger(b.waitMs)||Number(b.waitMs)<0||Number(b.waitMs)>10000))
+        throw new ApiError('INVALID_INPUT','Invalid scoped delivery wait.');
+      const waitMs=Number(b.waitMs??0);
+      if(waitMs>0&&!op.terminalAt&&!op.cancelRequested&&op.deadlineMs>Date.now()&&
+          (!op.dispatchAttempt||op.dispatchAttempt.reconcileAt>Date.now())) {
+        const original=op;
+        const end=Math.min(Date.now()+waitMs,op.deadlineMs,op.dispatchAttempt?.reconcileAt??Infinity);
+        await this.deliveryWaiters.wait(operationId,end-Date.now(),request.signal,()=>{
+          const current=this.operations.get('operation/'+operationId);
+          return !current||!!current.terminalAt||!!current.cancelRequested;
+        });
+        // No authority cached across the wait, including a capacity fallback
+        // or disconnect. Recheck the original Grant before any projection.
+        authorizedBindingRevision=await this.authorizeScopedResult(original,b);
+        const current=this.operations.get('operation/'+operationId);
+        if(!current||current.props.grantId!==original.props.grantId||current.target!==original.target||
+            current.bindingRevision!==original.bindingRevision)
+          throw new ApiError('NOT_FOUND','Operation not found in this scope.',404);
+        op=current;
+      }
       const authorizedOperation = op;
       // Ordinary status has no history maintenance dependency. Only this
       // operation's exact deadline/result TTL may change its canonical state.
@@ -946,7 +975,7 @@ export class Workspace {
           this.db.transaction(() => this.cancelUndispatched(authorizedOperation, 'Queued operation cancelled before dispatch.'));
         } else if (!op.terminalAt && scoped) {
           op.cancelRequested = true;
-          this.operations.put('operation/' + operationId, op);
+          this.putOperation('operation/' + operationId, op);
         } else if (!op.terminalAt)
           throw new ApiError(
             "EFFECT_UNKNOWN",
@@ -1139,7 +1168,7 @@ export class Workspace {
         );
       if (!op.resolution) {
         op.resolution = b.resolution;
-        this.operations.put("operation/" + op.operationId, op);
+        this.putOperation("operation/" + op.operationId, op);
         if (op.tool === operatorRestoreTool && this.db.get(operatorRestoreKey) === op.operationId)
           this.db.delete(operatorRestoreKey);
         const current = this.db.get<Lease>("lease");
@@ -1338,7 +1367,7 @@ export class Workspace {
         if(!fresh||fresh.phase!=="ADMITTED"||fresh.dispatchAttempt)
           throw new ApiError("CONFLICT","Operation dispatch is already in progress.",409);
         fresh.dispatchAttempt=attempt;
-        this.operations.put("operation/"+fresh.operationId,fresh);
+        this.putOperation("operation/"+fresh.operationId,fresh);
       });
       let dispatchPermissions=op.permissions;
       try {
@@ -1382,7 +1411,7 @@ export class Workspace {
           }};
           current.terminalResultDigest=operationReceiptDigest(current.result);
           delete current.args;
-          this.operations.put("operation/" + current.operationId, current);
+          this.putOperation("operation/" + current.operationId, current);
         });
         return json({ operations: [], expiresAt: l.expiresAt });
       }
@@ -1410,7 +1439,7 @@ export class Workspace {
         fresh.phase = "DISPATCHED";
         fresh.permissions=dispatchPermissions;
         delete fresh.dispatchAttempt;
-        this.operations.put("operation/" + fresh.operationId, fresh);
+        this.putOperation("operation/" + fresh.operationId, fresh);
         return fresh;
       });
       if (!dispatched || dispatched.phase !== "DISPATCHED")
@@ -1603,7 +1632,7 @@ export class Workspace {
         if (op.terminalAt) {
           if (op.phase === "UNKNOWN" && phase !== "RUNNING") {
             op.lateObservation = b.result;
-            this.operations.put("operation/" + operationId, op);
+            this.putOperation("operation/" + operationId, op);
             return;
           }
           if (
@@ -1648,7 +1677,7 @@ export class Workspace {
           op.terminalAt = Date.now();
           delete op.args;
         }
-        this.operations.put("operation/" + operationId, op);
+        this.putOperation("operation/" + operationId, op);
       });
       if(refusedLateRunningAck)
         throw new ApiError("CONFLICT","Operation expired or finished before RUNNING acknowledgement.",409,
