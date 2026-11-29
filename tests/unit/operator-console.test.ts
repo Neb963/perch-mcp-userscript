@@ -287,7 +287,8 @@ test("operator home completes first Workspace, Connector, assignment, Binding an
     assert.equal(f.input("Workspace name").value,"generator");
     f.click("Create Workspace");
     await until(()=>f.ws.length===1&&
-      !!f.root.querySelector('[aria-label="Connector name"]'));
+      !!f.root.querySelector('[aria-label="Connector name"]')&&
+      [...f.root.querySelectorAll("button")].some(b=>b.textContent==="Create Connector"&&!b.disabled));
     assert.equal(f.input("Connector name").value,"ChatGPT");
     f.click("Create Connector");
     await until(()=>f.connectors.length===1&&
