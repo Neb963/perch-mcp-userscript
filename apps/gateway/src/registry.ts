@@ -1743,8 +1743,8 @@ export class Registry {
         (!!w.binding && !!this.db.get('reservation/' + w.binding.generatorId)));
       return json({ schemaVersion: 1, expectedRevision: c.revision,
         legacyWorkspaces: old.length, legacyConnectors: agents.length,
-        blockedWorkspaces: blocked.length, canDelete: blocked.length === 0,
-        canRetireWithAcknowledgement: blocked.length > 0,
+        blockedWorkspaces: blocked.length, canDelete: true,
+        automaticRetirementSupported: true,
         currentAssignmentContract: c.assignmentContractVersion ?? 1,
       });
     }
@@ -1814,33 +1814,22 @@ export class Registry {
     if (path === prefix + 'legacy/reset') {
       if (this.env.DEVELOPMENT_CONTRACT_V2_ENABLED !== 'true')
         throw new ApiError('UPGRADE_REQUIRED', 'Enable the v2 contract before resetting old configuration.', 409);
-      fields(b, ['expectedRevision','confirm','acknowledgeUncertainEffects']);
+      // The paired operator has authorized retiring all legacy management.
+      // The optimistic revision and management idempotency token still fence
+      // duplicate/concurrent requests; no additional prompt or confirmation.
+      fields(b, ['expectedRevision']);
       revision(b.expectedRevision, c.revision);
-      const explicitUncertainRetirement=b.confirm==='DELETE_LEGACY_WITH_UNCERTAIN_EFFECTS';
-      if (b.confirm !== 'DELETE_LEGACY_CONFIGURATION' && !explicitUncertainRetirement)
-        throw new ApiError('APPROVAL_REQUIRED', 'Explicit legacy configuration deletion confirmation required.', 409);
-      if (b.acknowledgeUncertainEffects !== undefined &&
-          typeof b.acknowledgeUncertainEffects !== 'boolean')
-        throw new ApiError('INVALID_INPUT', 'Uncertain-effect acknowledgement must be a boolean.');
-      if (explicitUncertainRetirement !== (b.acknowledgeUncertainEffects === true))
-        throw new ApiError('APPROVAL_REQUIRED', 'Uncertain effects require separate, explicit acknowledgement.', 409);
       const old = this.db.keys('workspace/').map(key => this.db.get<WorkspaceRecord>(key))
         .filter(w => w.contractVersion !== 2);
       const oldIds = new Set(old.map(w => w.id));
       const agents = this.db.keys('agent/').map(key => this.db.get<AgentRecord>(key))
         .filter(a => a.contractVersion !== 2);
-      // v2 references are never retired by the legacy endpoint.
-      for (const a of agents) {
-        if (a.workspaceId && !oldIds.has(a.workspaceId))
-          throw new ApiError('TRANSITION_BLOCKED', 'Legacy Connector references an unexpected Workspace.', 409);
-      }
+      // Only v1 entities are deleted. Any malformed historical relationship
+      // must never authorize deletion of an unrelated v2 entity.
       let retiredUncertainWorkspaces=0;
       for (const w of old) {
         const uncertain=!!w.transition || this.catalog.bindingBlocked(w.id) ||
           (!!w.binding && !!this.db.get('reservation/' + w.binding.generatorId));
-        if (uncertain && !explicitUncertainRetirement)
-          throw new ApiError('TRANSITION_BLOCKED',
-            'A legacy Workspace has an active or uncertain effect. Reconcile it or explicitly retire uncertain legacy configuration.', 409);
         if (uncertain) {
           // Preserve exact pre-retirement identity and transition evidence in
           // the authenticated Registry transaction. No native effect is replayed,
@@ -1862,14 +1851,11 @@ export class Registry {
         if (w.binding) {
           const owner = this.db.get<{workspaceId:string}|undefined>(bindingOwnerKey(w.binding.generatorId));
           if (owner?.workspaceId === w.id) this.db.delete(bindingOwnerKey(w.binding.generatorId));
-          // An explicit uncertain retirement releases only this legacy
-          // Workspace's writer reservation after persisting its exact evidence.
-          // Never delete a reservation belonging to a different Workspace.
-          if (explicitUncertainRetirement) {
-            const key='reservation/'+w.binding.generatorId;
-            const held=this.db.get<{workspaceId:string}|undefined>(key);
-            if (held?.workspaceId===w.id) this.db.delete(key);
-          }
+          // Preserve uncertain-effect evidence before freeing this legacy
+          // writer. No reservation owned by another Workspace is removed.
+          const key='reservation/'+w.binding.generatorId;
+          const held=this.db.get<{workspaceId:string}|undefined>(key);
+          if (held?.workspaceId===w.id) this.db.delete(key);
         }
       }
       const oldAgentIds = new Set(agents.map(a => a.id));
@@ -1888,9 +1874,9 @@ export class Registry {
       }
       for (const w of old) this.db.delete('workspace/' + w.id);
       for (const a of agents) this.db.delete('agent/' + a.id);
-      // The owner explicitly retired v1. Preserve sealed historical
-      // operation evidence/Workspace DO bytes rather than risking a partial
-      // cross-DO deletion; they no longer confer an active authorization.
+      // Registry authority is removed transactionally. Historical Workspace
+      // Durable Object bytes may remain inaccessible until separate GC. Such
+      // bytes do not authorize an old MCP client or editor to resume.
       c.schemaVersion = 3;
       c.assignmentContractVersion = 2;
       return {schemaVersion:1, deletedWorkspaces:old.length,
