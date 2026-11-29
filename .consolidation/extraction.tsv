@@ -1,0 +1,174 @@
+locator	authority	disposition	clause	basis
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-001	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 21	MERGE	SYS-002	Client owns intent.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-002	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 21	MERGE	SYS-002	Client owns knowledge.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-003	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 21	MERGE	SYS-003	Client credential isolation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-004	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 21	MERGE	SYS-003	Client lacks browser authority.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-005	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 21	MERGE	SYS-003	Client lacks policy authority.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-006	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 22	MERGE	SYS-002	Worker OAuth boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-007	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 22	MERGE	SYS-002	Worker validation boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-008	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 22	MERGE	SYS-002	Worker projection boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-009	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 22	MERGE	SYS-002	Worker execution boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-010	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 23	MERGE	SYS-002	Registry policy authority.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-011	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 23	MERGE	SYS-002	Registry data boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-012	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 23	MERGE	SYS-002	Registry Assignment authority.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-013	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 24	MERGE	SYS-002	Workspace execution authority.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-014	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 24	MERGE	SYS-002	Workspace transient result boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-015	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 24	MERGE	SYS-002	Workspace routing boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-016	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 25	MERGE	SYS-002	Trusted browser fences.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-017	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 25	MERGE	SYS-002	Trusted browser storage.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-018	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 25	MERGE	SYS-002	Trusted browser capabilities.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-019	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 25	MERGE	SYS-003	Trusted browser privilege boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-020	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 25,26	MERGE	SYS-002	Native Save ownership.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-021	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 26	MERGE	SYS-002	Native editor policy boundary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-022	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 27	MERGE	SYS-002	Operator ownership.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-023	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 27	MERGE	SYS-002	Operator authority separation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-024	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 29	MERGE	SYS-004	Retained deployment identity.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-025	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 29	MERGE	SYS-004	Retained credentials and pinned profiles.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-026	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 29	MERGE	SYS-004	Target infrastructure.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-027	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 29	MERGE	SYS-004	Service budget.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-028	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 29	MERGE	SYS-004	Active surface retirement.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-029	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 29	MERGE	SYS-004	Source assets.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-030	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 29	MERGE	SYS-004	Generator lifecycle owner.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-031	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 29	MERGE	SYS-004	Explicit verified Save.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-032	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1, l. 29	MERGE	SYS-003	Knowledge cannot grant access.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-033	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 35	MERGE	ID-001	Connector identity.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-034	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 36	MERGE	ID-001	Grant ceiling.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-035	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 36	MERGE	AUTH-001	OAUTH-PERSIST-01 supersedes finite consent; persistent rule retained
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-036	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 36	RETIRE	SYS-005	CLEAN-INSTALL-01 removes active legacy Grant continuity
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-037	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 37	MERGE	ID-001	Workspace stable identity.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-038	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 38	MERGE	ID-001	Assignment cardinality.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-039	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 39	MERGE	ID-001	Binding identity.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-040	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 40	MERGE	ID-001	Epoch meaning.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-041	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 41	MERGE	ID-001	Target authority.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-042	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 42	MERGE	ID-003	SourceRevision bytes.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-043	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 43	MERGE	ID-003	LocalRevision bytes.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-044	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 44	MERGE	ID-003	FileDigest bytes.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-045	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 45	MERGE	ID-003	PreviewRevision evidence.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-046	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 46	MERGE	ID-003	SavedRevision evidence.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-047	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 47	MERGE	ID-003	Operation identity.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-048	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 48	MERGE	ID-003	DispatchPermit identity.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-049	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 49	MERGE	ID-003	Hold retention.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-050	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 51	MERGE	ID-001	Forbidden routing inputs.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-051	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 51	MERGE	ID-001	Same Connector shared scope.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S01-052	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §1.1, l. 51	MERGE	ID-001	Distinct Connector isolation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-001	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 57	MERGE	ID-002	Canonical marker preservation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-002	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 57	MERGE	ID-002	Malformed authority.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-003	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 57	MERGE	ID-002	Explicit migration tags.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-004	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 60	MERGE	ID-002	Connector persistent shape.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-005	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 61–62	MERGE	ID-002	Grant persistent shape.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-006	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 63–65	MERGE	ID-002	Workspace persistent shape.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-007	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 66	MERGE	ID-002	Binding persistent shape.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-008	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 67–69	MERGE	ID-002	OperationScope persistent shape.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-009	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 72	MERGE	ID-002	Generation boundaries.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-010	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 72	MERGE	ID-002	Opaque ID entropy.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-011	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 72	MERGE	ID-001	Exact endpoint.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-012	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 72	MERGE	SCOPE-001	Bounded index.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-013	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 72	MERGE	SCOPE-001	Atomic assignment index.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-014	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 72	MERGE	SCOPE-001	Keyed exact-Target evaluation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-015	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 72	MERGE	AUTH-005	Stale summary.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-016	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 72	MERGE	SCOPE-001	Configured cardinalities.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-017	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 72	MERGE	SCOPE-001	Writer exclusivity.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-018	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.1, l. 72	MERGE	SCOPE-001	Writer takeover.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-019	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 78	MERGE	AUTH-001	OAuth ingress exact matching.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-020	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 79	MERGE	AUTH-005	Discovery with no Assignment.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-021	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 79	MERGE	AUTH-005	Paused/offline discovery.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-022	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 79	MERGE	AUTH-005	Suspended/revoked discovery.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-023	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 80	MERGE	AUTH-003	Foreign Target denial.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-024	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 80	MERGE	AUTH-003	Owned stale Target denial.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-025	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 80	MERGE	AUTH-003	Unverified Binding denial.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-026	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 80	MERGE	AUTH-002	Permission intersection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-027	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 80	MERGE	AUTH-003	Paused and offline exact failures.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-028	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 81	MERGE	AUTH-003	Admission predicates.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-029	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 81	MERGE	AUTH-003	Admission serializes with transitions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-030	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 82	MERGE	AUTH-003	Current dispatch permit.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-031	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 83	MERGE	AUTH-003	Browser effect fence.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-032	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 84	MERGE	AUTH-004	Original result scope.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-033	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 84	MERGE	AUTH-004	Terminal retrieval without lease.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-034	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 86	MERGE	AUTH-001	Refresh original scope.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-035	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 86	MERGE	AUTH-002	Fresh authority on continued execution.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-036	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 86	MERGE	AUTH-002	No implicit Assignment.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-037	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 86	MERGE	AUTH-002	Permission expansion.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-038	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 86	MERGE	AUTH-002	Lease ceiling.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-039	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 86	MERGE	AUTH-002	No cross-request cache.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-040	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 86	MERGE	AUTH-004	Late revocation withholds effects data.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-041	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 86	MERGE	AUTH-004	Authorized recovery under pause/offline.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-042	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 86	MERGE	AUTH-004	Recovery after scope change.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-043	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.2, l. 86	MERGE	AUTH-004	Operation permission determines cancel.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-044	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 90	MERGE	ID-004	Canonical ASCII syntax.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-045	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 90	MERGE	ID-004	Only bound assigned Targets.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-046	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 90	MERGE	ID-004	Target required for execution.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-047	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 90	MERGE	ID-004	Nested Target rejected.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-048	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 90	MERGE	ID-004	Canonical response routing metadata.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-049	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 90	MERGE	ID-004	Agent Target choice.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-050	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 92	MERGE	AUTH-005	Only owned Workspace page.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-051	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 92	MERGE	AUTH-005	Page limit bounds.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-052	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 92	MERGE	AUTH-005	Cursor binding.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-053	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 92	MERGE	AUTH-005	Exact Target status replies.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-054	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 92	MERGE	AUTH-005	Detailed status costs.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-055	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 92	MERGE	AUTH-005	Explicit verified source.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-056	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 92	MERGE	AUTH-005	Summary is Registry-only.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-057	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 92	MERGE	AUTH-005	No READ_SOURCE projection.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-058	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 92	MERGE	AUTH-005	Unknown explicitly labeled.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-059	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.3, l. 92	MERGE	AUTH-005	Stale is not authority.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-060	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 96	MERGE	SCOPE-002	Rebind semantics.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-061	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 96	MERGE	SCOPE-002	Transfer same native tuple.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-062	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 96	MERGE	SCOPE-002	Detach vs Unassign.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-063	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 96	MERGE	SCOPE-002	Reconnect vs Rebind.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-064	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 96	MERGE	SCOPE-002	Admin authentication.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-065	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 96	MERGE	SCOPE-002	Current entity revisions.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-066	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 96	MERGE	SCOPE-002	Required key/digest.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-067	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 96	MERGE	SCOPE-002	Authorized exact replay.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-068	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 96	MERGE	SCOPE-002	Admin credential isolation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-069	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 96	MERGE	SCOPE-002	Old draft preservation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-070	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 96	MERGE	SCOPE-002	Destination proof.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-071	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 100	MERGE	SCOPE-003	Clean transition atomicity.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-072	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 100	MERGE	SCOPE-003	Normal clean click path.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-073	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 101	MERGE	SCOPE-003	Dirty acknowledgment.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-074	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 102	MERGE	SCOPE-003	Offline-old draft acknowledgment.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-075	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 103	MERGE	SCOPE-003	Queued operation disposition.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-076	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 104	MERGE	SCOPE-003	Running or held operation disposition.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-077	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 105	MERGE	SCOPE-003	Invalid destination preserves original.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-078	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 106	MERGE	SCOPE-003	Transfer/Unassign generation security.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-079	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 106	MERGE	SCOPE-003	No private inheritance.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-080	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 107	MERGE	SCOPE-003	Failed destination claim.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-081	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 108	MERGE	SCOPE-003	Lost transition acknowledgement.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-082	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 110	MERGE	SCOPE-004	Persist fence before remote checks.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-083	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 110	MERGE	SCOPE-004	Atomic publication revalidation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-084	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 110	MERGE	SCOPE-004	Old lease effects denied.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-085	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 110	MERGE	SCOPE-004	Socket closure retains writer.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-086	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 110	MERGE	SCOPE-004	Safe precommit abort.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-087	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 110	MERGE	SCOPE-004	No committed Target rollback.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-088	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 110	MERGE	AUTH-002	Pending consent exact version.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-089	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 110	MERGE	AUTH-002	Informed v2 consent.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-090	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.4, l. 110	MERGE	SCOPE-002	Management intent display.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-091	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SCOPE-005	Retained canonical readers.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-092	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	RETIRE	SYS-005	CLEAN-INSTALL-01 removes mandatory legacy OAuth migration
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-093	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SCOPE-005	Retained storage schema verification.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-094	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	Legacy token preservation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-095	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	RETIRE	SYS-005	CLEAN-INSTALL-01 and single normal catalog replace active legacy catalog
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-096	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	V2 catalog isolation.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-097	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	Legacy cutover safeguards.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-098	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	Atomic old credentials retirement.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-099	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	RETIRE	SYS-005	CLEAN-INSTALL-01 disables incompatible legacy execution pending fresh consent
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-100	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	Stable audience after clean setup.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-101	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	Cached catalog recovery.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-102	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	No mixed targeting authority.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-103	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	Incompatible runtimes.
+docs/verification/v0.3-remediation/SPEC-00-05.md#S02-104	docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md §2.5, l. 114	MERGE	SYS-005	Rollback safe for authority.
+AGENTS.md#owner-2026-11-29	AGENTS.md l.1	RETAIN	SCOPE-005	automatic authenticated no-confirmation retirement; overrides earlier confirmation/reconciliation prerequisite
+AGENTS.md#owner-2026-11-28-single-XPI	AGENTS.md l.3	MERGE	SYS-001	single XPI only
+AGENTS.md#owner-2026-11-28-19-tools	AGENTS.md l.3	MERGE	SYS-005	single v2 normal contract
+AGENTS.md#owner-2026-11-28-legacy-confirmation	AGENTS.md l.3	RETIRE	SCOPE-005	later explicit automatic retirement instruction
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-001	§5	MERGE	SYS-001	one installable XPI
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-002	§5	MERGE	SYS-001	one shared controller; temporary build only during migration, not final distribution
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-003	§5	MERGE	SYS-003	isolated native seam
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-014	§5	MERGE	SYS-003	secret isolation
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-016	§5	MERGE	SCOPE-005	verified migration or honest fresh pairing
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-017	§5	MERGE	SCOPE-005	dual execution prevention
+docs/v0.3/FIREFOX-EXTENSION-AUTHORITY.md#EXT-020	§5	MERGE	SCOPE-005	never lose Holds or restore revoked access
+docs/v0.3/REMEDIATION-AUTHORITY.md#OAUTH-PERSIST-01	l.9	RETAIN	AUTH-001	permanent revocable authorization
+docs/v0.3/REMEDIATION-AUTHORITY.md#OAUTH-PERSIST-02	l.10	RETAIN	AUTH-001	finite token candidate qualification
+docs/v0.3/REMEDIATION-AUTHORITY.md#CLEAN-INSTALL-01	l.11	MERGE	SYS-005	clean explicit consent; preserve old evidence
+docs/v0.3/OAUTH-LIFETIME.md#Authority	Authority	MERGE	AUTH-001	persistent Grant and finite access
+docs/v0.3/OAUTH-LIFETIME.md#Decision	Decision	MERGE	AUTH-001	24-day default, 60s–10y override and retry/quota
+docs/v0.3/OAUTH-LIFETIME.md#Acceptance	Acceptance	MERGE	AUTH-001	ten SDK TTL values and OWNER-02/04

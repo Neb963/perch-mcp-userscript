@@ -4,8 +4,8 @@ Phase: C01 — Authority, identities, lifecycle
 Branch: consolidation
 
 ## Active checklist
-- [ ] Read effective owner decisions, Firefox authority, remediation authority, implementation-spec identity/authorization/lifecycle sections and applicable historical register rows.
-- [ ] Create temporary clause/row extraction map and draft SYS/ID/AUTH/SCOPE clauses; record exact conflicts and source locators. Commit bounded slices.
+- [x] Read AGENTS owner decisions, Firefox/remediation authority, OAuth lifetime, unified spec §§1–2, and all 156 S01/S02 register rows. Drafted 19 SYS/ID/AUTH/SCOPE clauses and mapped each of those rows plus 17 direct authority locators in `.consolidation/extraction.tsv`. This is a first slice, not completed C01.
+- [ ] Continue C01: inspect acceptance and audit rows for identities/authorization/lifecycle; map remaining applicable primary/legacy source clauses, extension verification/setup and existing authorized scoped local cache vs fresh effect checks; add missing requirements. Review draft against exact expected results, not just row names.
 - [ ] Check forward/inverse coverage for C01, especially revocation, restart and concurrent Binding. Do not cut over authority before C05.
 
 ## Completed phases
@@ -25,4 +25,4 @@ C00 — baseline reproduced by GitHub tree identity. Main `b3b7877cd7f961fcfc442
 - Capture format/availability, compute/consent, delivery, cost and historical obligation conflicts are to be resolved in C01–C05, not guessed from existing code.
 
 ## Resume
-Next action: C01 first extraction slice from AGENTS.md and primary authority documents; retain all historical sources until C05. IMPLEMENTATION.md is supplied in the project, not permanent product authority. Branch checkpoint is the remote source of truth.
+Next action: C01 acceptance/audit and remaining primary-source extraction; draft SPEC is explicitly noncanonical pending C05. Keep all historical sources until cutover. Draft [PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46). IMPLEMENTATION.md is supplied in the project, not permanent product authority. Branch checkpoint is the remote source of truth.
