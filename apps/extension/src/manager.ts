@@ -8,6 +8,8 @@ declare const browser: {
   runtime: { sendMessage(message:unknown):Promise<unknown>;
     getManifest():{version:string} };
 };
+declare const __PERCH_RELEASE_COMMIT__:string;
+const sourceId=typeof __PERCH_RELEASE_COMMIT__==="string"?__PERCH_RELEASE_COMMIT__.slice(0,12):"development";
 type View={revision:number;enabled:boolean;hasInstallationId:boolean;
   mode:"UNINITIALIZED"|"INACTIVE"|"ACTIVE"};
 type Reply={ok:boolean;requestId:string;view?:View;code?:string;
@@ -65,6 +67,7 @@ function render():void{
   else state.textContent=current.enabled?"Active — open Perchance and inspect gateway pairing":
     "Inactive (EX1) — activation requires owner consent";
   details.textContent=current?[
+    "XPI source commit: "+sourceId,
     "Revision: "+current.revision,
     "Identity: "+(current.hasInstallationId?"extension-owned":"not initialized"),
     "Operational mode: "+current.mode,
