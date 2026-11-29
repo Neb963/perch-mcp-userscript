@@ -55,6 +55,8 @@ assert.deepEqual(release.firefoxExtension, {
 });
 assert.match(new TextDecoder().decode(extensionFiles["manager.html"]!), /<h2 id="activation-heading">Activate the extension<\/h2>/i);
 assert.match(new TextDecoder().decode(extensionFiles["background.js"]!), /installPrivilegedExtensionServices/);
+assert.ok(new TextDecoder().decode(extensionFiles["content.js"]!).includes(release.sourceCommit));
+assert.ok(new TextDecoder().decode(extensionFiles["manager.js"]!).includes(release.sourceCommit));
 assert.ok(extensionManifest.web_accessible_resources.includes("compute-worker.js"));
 assert.match(extensionManifest.content_security_policy, /wasm-unsafe-eval/);
 assert.doesNotMatch(extensionManifest.content_security_policy, /blob:|unsafe-eval(?!')/);
