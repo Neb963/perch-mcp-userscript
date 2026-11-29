@@ -368,7 +368,8 @@ test("OAuth S256 approval, exact resource audience and MCP tool-only library", a
   assert.equal(replay.status, 200);
   assert.equal(replay.headers.get("X-Perch-OAuth-Outcome"), "CALLBACK_RECOVERY_AVAILABLE");
   const recoveryPage = await replay.text();
-  assert.match(recoveryPage, /Continue to ChatGPT/);
+  assert.match(recoveryPage, /Continue to the OAuth client/);
+  assert.match(recoveryPage,/do not reuse this callback/);
   assert.match(recoveryPage, /referrerpolicy="no-referrer"/);
   assert.match(recoveryPage, /rel="noreferrer"/);
   assert.ok(recoveryPage.includes(callback.href.replaceAll("&", "&amp;")), "replay must offer the exact original OAuth callback");
@@ -423,6 +424,13 @@ test("OAuth S256 approval, exact resource audience and MCP tool-only library", a
     "diagnostic audit must never expose authorization codes");
   token = issued.access_token;
   assert.ok(token);
+  const afterExchange=await mf.dispatchFetch(base+"/authorize/complete",{
+    method:"POST",headers:{Origin:base,"Content-Type":"application/x-www-form-urlencoded"},
+    body:new URLSearchParams({id:approvalId,handle}),redirect:"manual"});
+  assert.equal(afterExchange.status,200);
+  const afterExchangePage=await afterExchange.text();
+  assert.match(afterExchangePage,/Authorization already submitted/);
+  assert.ok(!afterExchangePage.includes(callback.searchParams.get("code")!),"A potentially used code must never be shown again");
   const initialized = await request(
     "/mcp/" + a.id,
     {

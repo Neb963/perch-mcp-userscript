@@ -1,7 +1,43 @@
 /** Fixed vocabulary only. Never retain raw OAuth responses, tokens, state,
  * client IDs, URLs, JSON-RPC IDs, tool arguments, results or error messages.
  * Response observation is bounded and runs outside delivery. */
-export const WIRE_CODES = [
+const sdkReasons:Record<string,string>={
+  "authorization-code-grant:code_replayed": "OAUTH_CODE_REPLAYED",
+  "authorization-code-grant:grant_not_found": "OAUTH_CODE_GRANT_NOT_FOUND",
+  "authorization-code-grant:code_mismatch": "OAUTH_CODE_MISMATCH",
+  "authorization-code-grant:code_malformed": "OAUTH_CODE_MALFORMED",
+  "authorization-code-grant:code_missing": "OAUTH_CODE_MISSING",
+  "authorization-code-grant:client_mismatch": "OAUTH_CODE_CLIENT_MISMATCH",
+  "authorization-code-grant:code_verifier_mismatch": "OAUTH_PKCE_MISMATCH",
+  "authorization-code-grant:code_verifier_missing": "OAUTH_PKCE_MISSING",
+  "authorization-code-grant:pkce_method_invalid": "OAUTH_PKCE_METHOD_INVALID",
+  "authorization-code-grant:redirect_uri_invalid": "OAUTH_REDIRECT_INVALID",
+  "authorization-code-grant:redirect_uri_mismatch": "OAUTH_REDIRECT_MISMATCH",
+  "authorization-code-grant:redirect_uri_missing": "OAUTH_REDIRECT_MISSING",
+  "refresh-token-grant:grant_not_found": "OAUTH_REFRESH_GRANT_NOT_FOUND",
+  "refresh-token-grant:refresh_token_expired": "OAUTH_REFRESH_EXPIRED",
+  "refresh-token-grant:refresh_token_mismatch": "OAUTH_REFRESH_MISMATCH",
+  "refresh-token-grant:refresh_token_malformed": "OAUTH_REFRESH_MALFORMED",
+  "refresh-token-grant:refresh_token_missing": "OAUTH_REFRESH_MISSING",
+  "refresh-token-grant:client_mismatch": "OAUTH_REFRESH_CLIENT_MISMATCH",
+  "resource-indicator:resource_grant_mismatch": "OAUTH_RESOURCE_GRANT_MISMATCH",
+  "resource-indicator:resource_not_configured": "OAUTH_RESOURCE_NOT_CONFIGURED",
+  "resource-indicator:resource_invalid": "OAUTH_RESOURCE_INVALID",
+  "resource-indicator:grant_audience_unbound": "OAUTH_GRANT_AUDIENCE_UNBOUND",
+  "client-authentication:client_not_found": "OAUTH_CLIENT_NOT_FOUND",
+  "client-authentication:client_secret_mismatch": "OAUTH_CLIENT_SECRET_MISMATCH",
+  "client-authentication:client_secret_missing": "OAUTH_CLIENT_SECRET_MISSING",
+  "client-authentication:token_endpoint_auth_method_mismatch": "OAUTH_CLIENT_AUTH_METHOD_MISMATCH",
+  "client-authentication:client_assertion_invalid": "OAUTH_CLIENT_ASSERTION_INVALID",
+  "token-endpoint-request:grant_type_not_supported": "OAUTH_GRANT_TYPE_UNSUPPORTED"
+};
+export function oauthSdkReason(internal:unknown):string|undefined{
+  const v=internal&&typeof internal==="object"?internal as Record<string,unknown>:{};
+  if(typeof v.category!=="string"||typeof v.reason!=="string")return;
+  const key=v.category+":"+v.reason;
+  return Object.hasOwn(sdkReasons,key)?sdkReasons[key]:undefined;
+}
+export const WIRE_CODES = [...Object.values(sdkReasons),
   "TOKEN_ERROR_INVALID_GRANT","TOKEN_ERROR_INVALID_CLIENT","TOKEN_ERROR_INVALID_REQUEST",
   "TOKEN_ERROR_INVALID_SCOPE","TOKEN_ERROR_INVALID_TARGET","TOKEN_ERROR_UNSUPPORTED_GRANT",
   "TOKEN_ERROR_UNAUTHORIZED_CLIENT","TOKEN_ERROR_TEMPORARY","TOKEN_ERROR_OTHER",

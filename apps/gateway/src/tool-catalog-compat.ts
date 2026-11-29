@@ -19,6 +19,6 @@ export function discoveryInputSchema(schema:Record<string,unknown>):Record<strin
   return {type:"object",properties,required,additionalProperties:false};
 }
 export const branchGuidance:Record<string,string>={
-  write:" Inline mode: supply files (and omit mode or use inline). Binary modes: begin requires path, totalBytes, sha256 and encoding; chunk requires transferId, offset and data; commit/abort require transferId. Never mix fields from different modes. The exact mode-specific contract is enforced at runtime.",
+  write:" Inline mode: supply files (and omit mode or use inline). Binary modes: start requires path, totalBytes, sha256 and encoding; chunk requires transferId, offset and data; commit/abort require transferId. Never mix fields from different modes. The exact mode-specific contract is enforced at runtime.",
   set_viewport_size:" Supply either reset=true or both width and height, never both alternatives. The exact contract is enforced at runtime.",
 };

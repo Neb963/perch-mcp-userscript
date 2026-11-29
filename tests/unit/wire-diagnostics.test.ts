@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {classifyWireJson,inspectWireBody} from "../../apps/gateway/src/wire-diagnostics.js";
+import {classifyWireJson,inspectWireBody,oauthSdkReason} from "../../apps/gateway/src/wire-diagnostics.js";
 import {discoveryInputSchema} from "../../apps/gateway/src/tool-catalog-compat.js";
 import {developmentToolDefinitions,parseDevelopmentCall} from "../../packages/contracts/src/development-v2.js";
 test("wire classification distinguishes OAuth and JSON-RPC failures from HTTP 200 without leaking bodies",async()=>{
@@ -36,4 +36,10 @@ test("discovery projections expose all branch fields without weakening canonical
   }
   const target="w2.workspace.1.1",operationKey="k2."+Date.now()+"."+crypto.randomUUID();
   assert.throws(()=>parseDevelopmentCall("set_viewport_size",{target,operationKey,reset:true,width:640,height:480}));
+});
+
+test("SDK replay and refresh failures use distinct allowlisted reasons, never raw details",()=>{
+  assert.equal(oauthSdkReason({category:"authorization-code-grant",reason:"code_replayed",detail:"private"}),"OAUTH_CODE_REPLAYED");
+  assert.equal(oauthSdkReason({category:"refresh-token-grant",reason:"grant_not_found"}),"OAUTH_REFRESH_GRANT_NOT_FOUND");
+  assert.equal(oauthSdkReason({category:"authorization-code-grant",reason:"unknown-secret"}),undefined);
 });

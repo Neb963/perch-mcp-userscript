@@ -1,7 +1,7 @@
 import { persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { inspectDevelopmentCall } from './mcp-scope.js';
 import { discoveryInputSchema,branchGuidance } from './tool-catalog-compat.js';
-import { inspectWireBody,wireNeedsBody } from './wire-diagnostics.js';
+import { inspectWireBody,wireNeedsBody,oauthSdkReason } from './wire-diagnostics.js';
 import { developmentToolDefinitions, hasEffectV2, parseDevelopmentCall, requiredPermissionsV2,
   type developmentToolArgs } from '../../../packages/contracts/src/development-v2.js';
 import { parseTarget } from '../../../packages/contracts/src/target.js';
@@ -203,7 +203,7 @@ function manualCallback(url: string): Response {
   headers.set("X-Perch-OAuth-Outcome", "CALLBACK_RECOVERY_AVAILABLE");
   return new Response(result.body, { status: result.status, headers });
 }
-function oauthServer(config: Configuration, env: Env) {
+function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string}) {
   const persistent = config.assignmentContractVersion === 2 || env.DEVELOPMENT_CONTRACT_V2_ENABLED === 'true';
   const accessTokenTTL = persistent ? persistentAccessTokenTTL(env.OAUTH_ACCESS_TOKEN_TTL_SECONDS) : 900;
   if (!config.issuer)
@@ -233,6 +233,7 @@ function oauthServer(config: Configuration, env: Env) {
           agentId: options.props.agentId,
           ...(options.props.contractVersion === 2 ? { authenticatedClientId: options.clientId } : {}),
           permissions: [],
+          authorizationCodeExchange:options.grantType==='authorization_code',
         });
       } catch (error) {
         throw new OAuthError(
@@ -247,7 +248,7 @@ function oauthServer(config: Configuration, env: Env) {
         );
       }
     },
-    onError: () => undefined,
+    onError: (info) => { audit.oauthReason=oauthSdkReason(info.internal); return undefined; },
   });
 }
 function capabilityAvailable(name: string, env: Env): boolean {
@@ -599,7 +600,7 @@ async function route(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
-  audit:{route:AuditRoute|null},
+  audit:{route:AuditRoute|null;oauthReason?:string},
 ): Promise<Response> {
   const u = new URL(request.url),
     path = u.pathname;
@@ -754,7 +755,7 @@ async function route(
       "Gateway canonical issuer is not configured for this origin.",
       503,
     );
-  const authorizationServer = oauthServer(config, env);
+  const authorizationServer = oauthServer(config, env,audit);
   if (path === "/authorize") {
     const oauth = authorizationServer.getOAuthApi(env);
     let auth: AuthRequest;
@@ -902,6 +903,8 @@ async function route(
         );
       throw error;
     }
+    if (result.state === 'exchange_started')
+      return html('<h1>Authorization already submitted</h1><p>The client began exchanging this one-time authorization code. Return to the existing client tab. If it reports a connection error, start a fresh authorization there. Reusing the old callback could revoke the issued tokens.</p>');
     if (result.state === "completed" && result.redirectTo)
       return manualCallback(result.redirectTo);
     if (result.state === "processing")
@@ -1067,6 +1070,7 @@ function auditOAuth(
   traceId: string,
   mcpRoute?:AuditRoute|null,
   response?:Response,
+  sdkReason?:string,
 ): void {
   try {
   const routeName = mcpRoute??auditRoute(new URL(request.url).pathname);
@@ -1075,14 +1079,14 @@ function auditOAuth(
   if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,code))return;
   const origin=originClass(request);
   let copy:Response|undefined;
-  if(response&&wireNeedsBody(routeName,status)){
+  if(response&&!sdkReason&&wireNeedsBody(routeName,status)){
     try{copy=response.clone();}catch{/* No observation may affect delivery. */}
   }
   const fallback=routeName.startsWith("mcp_")&&status===401
     ?request.headers.has("Authorization")?"MCP_AUTH_REJECTED":"MCP_AUTH_MISSING":
     routeName==="mcp_get"&&status===405?"MCP_STATELESS_GET_UNSUPPORTED":code;
   ctx.waitUntil((async()=>{
-    const outcome=copy?await inspectWireBody(routeName,copy):fallback;
+    const outcome=sdkReason??(copy?await inspectWireBody(routeName,copy):fallback);
     await rpc(registry(env),"/internal/diagnostic-event",{route:routeName,
       method:request.method,originClass:origin,status,code:outcome,traceId});
   })().catch(()=>undefined));
@@ -1096,7 +1100,7 @@ export default {
   ): Promise<Response> {
     const issuer: string | null = env.ISSUER_URL ?? null;
     let auditEligible=false;
-    const mcpAudit:{route:AuditRoute|null}={route:null};
+    const mcpAudit:{route:AuditRoute|null;oauthReason?:string}={route:null};
     try {
       if(request.method!=='OPTIONS') {validateIngress(request,env);auditEligible=true;}
       mcpAudit.route=auditMcpRoute(request);
@@ -1123,7 +1127,7 @@ export default {
             ? "TOKEN_EXCHANGE_SUCCEEDED"
             : response.status === 302 ? "REDIRECT_ISSUED" :
               response.status >= 400 ? "HTTP_ERROR" : "PENDING_OR_INFO"),
-        crypto.randomUUID(),mcpAudit.route,response,
+        crypto.randomUUID(),mcpAudit.route,response,mcpAudit.oauthReason,
       );
       return cors(response, request, env, issuer);
     } catch (error) {
@@ -1135,7 +1139,7 @@ export default {
       if(auditEligible)auditOAuth(
         request, env, ctx, response.status,
         error instanceof ApiError ? error.code : "INTERNAL_ERROR",
-        traceId,mcpAudit.route,response,
+        traceId,mcpAudit.route,response,mcpAudit.oauthReason,
       );
       return cors(response, request, env, issuer);
     }
