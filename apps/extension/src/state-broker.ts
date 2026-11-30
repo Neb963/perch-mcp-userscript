@@ -503,7 +503,7 @@ export class BackgroundStateClient implements KeyValueStore {
     if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
       throw new BrowserError("SCOPE_DENIED","Operation maintenance requires the current exact Binding.");
     const result=await this.ask("prune_operations",bindingPrefix+":epoch:"+epoch);
-    if(typeof result.removed!=="number"||!Number.isSafeInteger(result.removed)||result.removed<0||result.removed>32)
+    if(!result.ok||typeof result.removed!=="number"||!Number.isSafeInteger(result.removed)||result.removed<0||result.removed>32)
       throw new BrowserError("STORAGE_CORRUPT","Invalid operation maintenance acknowledgement.");
     return result.removed;
   }
