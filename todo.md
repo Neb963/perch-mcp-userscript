@@ -5,7 +5,7 @@ Status: implementation incomplete; not offline ready or accepted.
 
 ## Verified checkpoint
 
-[CI 46344267598](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46344267598), commit `4a895bbf2cd43e3e237f602a88292deb95188735`, tree `603e7df7d79a200156ec005729b4eeb479016caa`: 934 passed, zero failed/skipped/cancelled; typecheck, capacity measurement, build, artifact integrity, bundled Worker health and offline Wrangler dry-run passed. Audit: 73 groups, 8 atomic obligations, 121 mapped cases, 175 unresolved tier entries, offlineComplete=false. Corrected workflow and new delivery gate executed; synthetic tests are not packaged Firefox evidence.
+[CI 46344868608](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46344868608), commit `37e3290a39a776d2fea6f7db3ffdc4f4810a8cb4`, tree `976fc6b21f9a82d0a67dad5357b171eae711fdea`: 936 passed, zero failed/skipped/cancelled; full transition workflow passed. Audit: 73 groups, 16 atomic obligations, 128 mapped cases, 174 unresolved tier entries, offlineComplete=false. Synthetic results are not packaged Firefox evidence.
 
 ## Completed phases and dependencies
 
@@ -26,7 +26,7 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Current candidate and verification
 
-Canonical six-clause retirement/qualification rewrite and explicit Development consent correction; mandatory gaps remain visible. C14 transfer integrity: reject corrupted acknowledged OPEN prefix and preserve contradictory terminal metadata even with expired settlement marker; independent regression tests and atomic FS-005 requirements added. Candidate CI pending. OP-004 disconnect/deadline and image parity remain explicit gaps. Handoff-only CI selection now runs; all uncertain impact remains full. No release claim.
+Canonical six-clause retirement/qualification rewrite and explicit Development consent correction; mandatory gaps remain visible. Gate rejects untracked/dirty sources and tests missing, skipped, ambiguous, wrong-tier/duplicate and wrong-tree evidence in an isolated synthetic repository. C14 transfer integrity: reject corrupted acknowledged OPEN prefix and preserve contradictory terminal metadata even with expired settlement marker; independent regression tests and atomic FS-005 requirements added. Transfer checkpoint verified; subsequent specification and gate candidates pending. OP-004 disconnect/deadline and image parity remain explicit gaps. Handoff-only CI selection now runs; all uncertain impact remains full. No release claim.
 
 ## Blockers / deferred qualification
 

@@ -1,7 +1,9 @@
 import {readFileSync,writeFileSync,mkdirSync,existsSync} from 'node:fs';
 import {dirname} from 'node:path';
+import {execFileSync} from 'node:child_process';
 import {sourceIdentity} from './conformance-source.mjs';
 const identity=sourceIdentity(),{sourceCommit,sourceTree}=identity;
+const trackedTests=new Set(execFileSync('git',['ls-files','-z','--','tests/unit','tests/integration'],{encoding:'utf8'}).split('\0'));
 const clauses=new Map();
 for(const m of readFileSync('SPEC.md','utf8').matchAll(/^\*\*([A-Z]+-\d+) —[^\n]*?\*\* \[([^\]]+)\]/gm)){
   if(clauses.has(m[1]))throw new Error('Duplicate clause '+m[1]);
@@ -31,7 +33,7 @@ for(const c of definitions.cases){
   for(const id of c.clauses)if(!clauses.get(id)?.includes(c.tier))throw new Error('Unknown clause/tier '+id+' '+c.tier+' in '+c.id);
   if(c.file===null&&c.name===null){if(!c.description)throw new Error('Missing planned case purpose '+c.id);continue;}
   const expectedDir=c.tier==='Unit'?'unit':c.tier==='Integration'?'integration':null;
-  if(!expectedDir||typeof c.file!=='string'||!new RegExp('^tests/'+expectedDir+'/[^/]+\\.test\\.ts$').test(c.file)||!existsSync(c.file)||typeof c.name!=='string'||!c.name.trim())throw new Error('Invalid case selector/tier '+c.id);
+  if(!expectedDir||typeof c.file!=='string'||!new RegExp('^tests/'+expectedDir+'/[^/]+\\.test\\.ts$').test(c.file)||!existsSync(c.file)||!trackedTests.has(c.file)||typeof c.name!=='string'||!c.name.trim())throw new Error('Invalid case selector/tier '+c.id);
   const key=c.file+'\0'+c.name;
   if(selectors.has(key))throw new Error('Duplicate test selector '+c.id);
   selectors.add(key);
@@ -49,7 +51,7 @@ if(evidencePath){
 }
 const outcomes=new Map();
 for(const c of evidence?.cases??[]){
-  if(!['PASS','FAIL','SKIPPED','TODO'].includes(c.status))throw new Error('Invalid test outcome');
+  if(typeof c.file!=='string'||!trackedTests.has(c.file)||typeof c.name!=='string'||!c.name||!['PASS','FAIL','SKIPPED','TODO'].includes(c.status))throw new Error('Invalid test outcome');
   const key=c.file+'\0'+c.name;
   const seen=outcomes.get(key)??[];seen.push(c.status);outcomes.set(key,seen);
 }

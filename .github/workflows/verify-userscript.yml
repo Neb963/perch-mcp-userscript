@@ -97,12 +97,10 @@ jobs:
         env:
           PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          strict=()
-          if [[ "${{ inputs.qualification }}" == "true" ]]; then strict=(--strict); fi
           if test -f "$RUNNER_TEMP/test-evidence.json"; then
-            node scripts/audit-conformance.mjs "${strict[@]}" --evidence "$RUNNER_TEMP/test-evidence.json" --out "$RUNNER_TEMP/conformance.json"
+            node scripts/audit-conformance.mjs --evidence "$RUNNER_TEMP/test-evidence.json" --out "$RUNNER_TEMP/conformance.json"
           else
-            node scripts/audit-conformance.mjs "${strict[@]}" --out "$RUNNER_TEMP/conformance.json"
+            node scripts/audit-conformance.mjs --out "$RUNNER_TEMP/conformance.json"
           fi
       - name: Publish conformance evidence
         if: always() && steps.scope.outputs.scope != 'handoff'
@@ -137,3 +135,9 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
+
+      - name: Require strict offline conformance for qualification
+        if: steps.scope.outputs.scope == 'full' && inputs.qualification == true
+        env:
+          PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/audit-conformance.mjs --strict --evidence "$RUNNER_TEMP/test-evidence.json"
