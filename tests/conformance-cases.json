@@ -840,6 +840,16 @@
       "name": "Binding publication fences pointer changes during permit acquisition and successful byte readback"
     },
     {
+      "id": "STORE-003:private-publication-revision-fence",
+      "clauses": [
+        "STORE-003",
+        "FS-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-storage.test.ts",
+      "name": "Private publication fences the original revision across intent persistence and complete manifest readback"
+    },
+    {
       "id": "OP-004:sdk-wait-cost-revocation",
       "clauses": [
         "OP-004"

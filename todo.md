@@ -11,7 +11,7 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification
 
 Last green full transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): 942 passed; typecheck, capacity, packaging and Worker dry-run passed. Not strict qualification.
 
-Latest completed [CI 46420502539](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46420502539), `d3c22f216d7653446114cf4a413dab9f1ec57d8b` / tree `a015a9e14a0be574017febe291f369f402331922`: typecheck passed; 957 passed, one failed (HTTP disconnect observer cleanup), zero skipped/cancelled tests. C19 explicit guest-local denial and module integrity, and C20 ring redaction passed. Capacity/build not run. Current source candidate `0c4e9f26` includes the shared private publication primitive and atomic compute obligations with staged visibility/discard tests; [CI 46420864603](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46420864603) in progress.
+Latest completed source [CI 46420864603](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46420864603), `0c4e9f2639e275f14dbdae6b5ae7251279da3a07` / tree `af6c8aff15c574e69819cbf7091c0687aeab079b`: typecheck passed; 959 passed, one failed (HTTP disconnect observer cleanup), zero skipped/cancelled; new staged visibility/discard passed. Capacity/build not run. Documentation-only HEAD `79018cf2` [targeted CI 46421331791](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46421331791) passed, not full qualification. Current source adds original LocalRevision and complete manifest publication fences; exact-head CI pending.
 
 ## Active checklist
 
@@ -34,4 +34,4 @@ Latest completed [CI 46420502539](https://github.com/Neb963/perch-mcp-userscript
 
 ## Resume
 
-Read exact remote HEAD/CI. Wire the extracted private publication primitive into operation-specific privileged preparation/publication; retain the VFS serialization and storage fences, not expanded source ACL. Separate internal before-image verification from guest-readable data; bind staged publication to exact Operation, Grant, Binding/Epoch, declared paths and one-use permit. Continue independent C17–C21/C05/C08 work past the disconnect blocker.
+Read exact remote HEAD/CI. Verify the new original-revision and complete-manifest race regression; wire the extracted private publication primitive into operation-specific privileged preparation/publication; retain the VFS serialization and storage fences, not expanded source ACL. Separate internal before-image verification from guest-readable data; bind staged publication to exact Operation, Grant, Binding/Epoch, declared paths and one-use permit. Continue independent C17–C21/C05/C08 work past the disconnect blocker.

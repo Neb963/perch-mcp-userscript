@@ -132,6 +132,8 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
   if (pending.some(row => row.paths.some(path => writes.some(write => write.path === path))))
     throw new BrowserError('NATIVE_CONFLICT', 'An unresolved local publication overlaps these files.');
   const local = await readLocalState(chunks);
+  if ((await chunks.localView()).revision.value !== expectedLocalRevision)
+    throw new BrowserError('STALE_REVISION', 'Private files changed during publication preparation.');
   const prefix = kind === 'SOURCE' ? 'scratch/' : 'imports/';
   for (const write of writes) {
     if (!canonicalPath(write.path).startsWith(prefix))
@@ -146,6 +148,15 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
     const parts = path.split('/');
     return parts.some((_part,index)=>index >= 2 && manifest.has(parts.slice(0,index).join('/')));
   })) throw new BrowserError('PATH_DENIED', 'Private publication had a case or file/directory collision.');
+  const expectedFiles = new Map(old.files.map(file => [file.path, file]));
+  for (const write of writes) {
+    if (write.bytes === null) expectedFiles.delete(write.path);
+    else expectedFiles.set(write.path, {path:write.path, bytes:write.bytes.length, sha256:await digest(write.bytes)});
+  }
+  const expectedHash = await digest(JSON.stringify([...expectedFiles.values()]
+    .map(file => [file.path, file.sha256, file.bytes])
+    .sort(([a],[b]) => String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0)));
+  const expectedResultRevision = local.generation + ':' + expectedHash;
   const journal: Journal = {id: crypto.randomUUID(), kind, state: 'INTENT',
     paths: writes.map(write => write.path), baseRevision: expectedLocalRevision, createdAt: Date.now(),
     gatewayOperationId};
@@ -155,9 +166,15 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
   try {
     await chunks.put('local', utf8.encode(JSON.stringify(local)), async () => {
       await assertOperationCurrent?.();
+      // A caller can race between the initial local view and put()'s own
+      // pointer snapshot. Fence the original precondition as well as that snapshot.
+      if ((await chunks.localView()).revision.value !== expectedLocalRevision)
+        throw new BrowserError('STALE_REVISION', 'Private files changed before publication.');
       started = true;
     });
     const updated = await chunks.localView();
+    if (updated.revision.value !== expectedResultRevision)
+      throw new BrowserError('EFFECT_UNKNOWN', 'Binding local readback differs from the complete planned manifest.');
     for (const write of writes) {
       const file = updated.files.find(file => file.path === write.path);
       if (write.bytes === null ? file !== undefined : file?.sha256 !== await digest(write.bytes))

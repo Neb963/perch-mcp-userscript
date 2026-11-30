@@ -5,7 +5,7 @@ import { boundEpochChunkKeys, BoundObjectStore, hasQuarantinedWorkspaceData, ins
 import { MemoryStore } from '../../apps/extension/src/storage.js';
 import { acknowledgeHistoricalStage, unresolvedHistoricalStages, exportHistoricalRecovery, listHistoricalRecoveryScopes } from '../../apps/extension/src/historical-recovery.js';
 import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
-import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
+import { VirtualFileSystem, publishBoundPrivateFiles } from '../../apps/extension/src/vfs.js';
 import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
 
 const tuple = { workspaceId: 'workspace-1', installationId: 'inst-1', assignmentGeneration: 1,
@@ -481,4 +481,60 @@ test('restricted current read-only Binding inherits verified earlier bytes witho
   const historical=await VirtualFileSystem.openBound({} as NativeAdapter,store,{...tuple,epoch:4},
     {assertCurrent:()=>undefined,readOnly:true});
   assert.deepEqual((await historical.localView()).files,[]);
+});
+
+
+test('Private publication fences the original revision across intent persistence and complete manifest readback', async () => {
+  class IntentRaceStore extends MemoryStore {
+    rootKey = '';
+    replacement: unknown;
+    race: 'intent'|'readback'|undefined;
+    published = false;
+    rootReads = 0;
+    override async set<T>(key:string,value:T):Promise<void> {
+      await super.set(key,value);
+      if (this.race==='intent' && key.includes(':journal:')) {
+        this.race=undefined;
+        await super.set(this.rootKey,this.replacement);
+      } else if (this.race==='readback' && key===this.rootKey) {
+        this.published=true;
+      }
+    }
+    override async get<T>(key:string):Promise<T|undefined> {
+      // The object store verifies the exact new pointer twice. Only then
+      // replace it, before the VFS projects the complete local revision.
+      if(this.race==='readback' && this.published && key===this.rootKey && ++this.rootReads===3) {
+        this.race=undefined;
+        await super.set(this.rootKey,this.replacement);
+      }
+      return super.get<T>(key);
+    }
+  }
+  const store=new IntentRaceStore();
+  const scope=await resolveBindingStorage(tuple,()=>undefined);
+  const objects=new BoundObjectStore(store,scope,4*1024*1024);
+  store.rootKey=scope.epochPrefix+':root:local';
+  const local=(generation:number,files:Record<string,string>)=>
+    encoder.encode(JSON.stringify({version:1,files,lastHash:'',generation}));
+  // Include the intended file in the competing manifest: checking only the
+  // written file would falsely project its unrelated revision as success.
+  const competing=local(3,{'scratch/other':'BAUG','scratch/intended':'BwgJ'});
+  await objects.put('local',competing);
+  store.replacement=await store.get(store.rootKey);
+  const initial=local(1,{'scratch/prior':'AQID'});
+  await objects.put('local',initial);
+  const initialRoot=await store.get(store.rootKey);
+  const before=(await objects.localView()).revision.value;
+  const writes=[{path:'scratch/intended',bytes:Uint8Array.of(7,8,9)}];
+  store.race='intent';
+  await assert.rejects(publishBoundPrivateFiles(objects,writes,before,'fixture-intent','SOURCE'),{code:'STALE_REVISION'});
+  assert.deepEqual(await objects.get('local'),competing);
+  const journals=async()=>Promise.all((await store.list()).filter(key=>key.includes(':journal:'))
+    .map(key=>store.get<{state:string;gatewayOperationId:string}>(key)));
+  assert.equal((await journals()).find(row=>row?.gatewayOperationId==='fixture-intent')?.state,'REJECTED');
+  await store.set(store.rootKey,initialRoot);
+  store.race='readback';
+  await assert.rejects(publishBoundPrivateFiles(objects,writes,before,'fixture-readback','SOURCE'),{code:'EFFECT_UNKNOWN'});
+  assert.deepEqual(await objects.get('local'),competing);
+  assert.equal((await journals()).find(row=>row?.gatewayOperationId==='fixture-readback')?.state,'UNKNOWN');
 });
