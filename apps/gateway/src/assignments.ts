@@ -96,12 +96,29 @@ export function projectAssignment(workspace: AssignedWorkspace, ceiling: readonl
     observation.observedAt <= now && observation.observedAt + 60_000 > now;
   const readinessReason=!binding?'UNBOUND':workspace.transition?'TRANSITION_PENDING':
     workspace.paused?'PAUSED':!observation?'NO_OBSERVATION':!fresh?'STALE_HEARTBEAT':'HEARTBEAT_NOT_SOURCE_PROOF';
-  const capability=(required:readonly string[])=>{
+  const capability=(key:'sourceRead'|'sourceWrite'|'preview'|'capture'|'compute'|'save',required:readonly string[])=>{
     const permitted=required.every(p=>effective.includes(p));
-    return {permitted, availability:!permitted?'DENIED':!binding||workspace.paused||!fresh?'OFFLINE':workspace.transition?'TEMPORARY_FAILURE':'UNQUALIFIED',
-      reason:!permitted?'MISSING_PERMISSION':readinessReason};
+    const state=observation?.capabilities?.[key];
+    const availability=!permitted?'DENIED':!binding||workspace.paused||!fresh?'OFFLINE':
+      workspace.transition?'TEMPORARY_FAILURE':
+      state==='READY'||state==='NOT_SUPPORTED'||state==='TEMPORARY_FAILURE'?state:'UNQUALIFIED';
+    const reason=!permitted?'MISSING_PERMISSION':availability==='OFFLINE'||workspace.transition?readinessReason:
+      availability==='READY'?'OBSERVED_CAPABILITY':availability==='NOT_SUPPORTED'?'INTERFACE_NOT_SUPPORTED':
+      availability==='TEMPORARY_FAILURE'?'OBSERVED_TEMPORARY_FAILURE':'NO_CURRENT_QUALIFICATION';
+    return {permitted,availability,reason};
+  };
+  const capabilities={
+    sourceRead:capability('sourceRead',['READ_SOURCE']),
+    sourceWrite:capability('sourceWrite',['WRITE_SOURCE']),
+    preview:capability('preview',['PREVIEW_CONTROL']),
+    capture:capability('capture',['PREVIEW_CONTROL','CAPTURE_PREVIEW']),
+    compute:capability('compute',['COMPUTE']),
+    save:capability('save',['READ_SOURCE','SAVE']),
   };
   const missingDevelopmentPermissions=developmentProfilePermissions.filter(p=>!effective.includes(p));
+  const developmentReady=missingDevelopmentPermissions.length===0&&
+    [capabilities.sourceRead,capabilities.sourceWrite,capabilities.preview,capabilities.capture,capabilities.compute]
+      .every(value=>value.availability==='READY');
   return {
     label: workspace.label,
     target: binding ? encodeTarget({
@@ -118,16 +135,9 @@ export function projectAssignment(workspace: AssignedWorkspace, ceiling: readonl
     observationAgeMs: observation ? Math.max(0,now-observation.observedAt) : null,
     freshness: fresh ? 'HEARTBEAT_OBSERVED' : observation ? 'STALE' : 'UNKNOWN',
     readinessReason,
-    capabilities: {
-      sourceRead: capability(['READ_SOURCE']),
-      sourceWrite: capability(['WRITE_SOURCE']),
-      preview: capability(['PREVIEW_CONTROL']),
-      capture: capability(['PREVIEW_CONTROL','CAPTURE_PREVIEW']),
-      compute: capability(['COMPUTE']),
-      save: capability(['READ_SOURCE','SAVE']),
-    },
-    developmentProfile:{permitted:missingDevelopmentPermissions.length===0,missingPermissions:missingDevelopmentPermissions,ready:false,
-      reason:missingDevelopmentPermissions.length?'MISSING_PERMISSION':readinessReason},
+    capabilities,
+    developmentProfile:{permitted:missingDevelopmentPermissions.length===0,missingPermissions:missingDevelopmentPermissions,ready:developmentReady,
+      reason:missingDevelopmentPermissions.length?'MISSING_PERMISSION':developmentReady?'OBSERVED_CAPABILITIES':readinessReason},
     permissions: effective,
   };
 }

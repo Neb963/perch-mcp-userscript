@@ -1293,7 +1293,7 @@ export class Workspace {
           epoch: l.epoch,
           bindingRevision: l.bindingRevision,
           credentialEpoch: l.credentialEpoch,
-          ...(l.contractVersion === 2 ? { adapterVersion: '2', dirty: b.dirty } : {}),
+          ...(l.contractVersion === 2 ? { adapterVersion: '2', dirty: b.dirty, capabilities:b.capabilities } : {}),
         },
       );}catch(error){
         const active=this.db.get<Lease>("lease");

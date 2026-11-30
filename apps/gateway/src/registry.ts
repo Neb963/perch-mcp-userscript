@@ -40,7 +40,7 @@ import {
   projectAssignment, currentAssignmentObservation, requireAssignment, resolveTarget,
 } from './assignments.js';
 import { capturePermitPayload, captureProofSchema, segmentRequestSchema, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
-import { nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
+import { capabilityObservationSchema, type CapabilityObservation, nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
 
 import {
   bindingOwnerKey, bindingProofKey, matchBindingTransition, parseTransitionInput,
@@ -55,7 +55,7 @@ export interface WorkspaceRecord {
   permissionRevision?: number;
   transition?: WorkspaceTransition;
   transitionSerial?: number;
-  observation?: { epoch: number; assignmentGeneration?: number; bindingGeneration?: number; dirty: boolean | null; observedAt: number };
+  observation?: { epoch: number; assignmentGeneration?: number; bindingGeneration?: number; dirty: boolean | null; observedAt: number; capabilities?:CapabilityObservation };
   id: string;
   label: string;
   revision: number;
@@ -922,10 +922,17 @@ export class Registry {
         if (b.adapterVersion !== '2') throw new ApiError('UPGRADE_REQUIRED', 'Adapter protocol version 2 required.', 409);
         if (b.dirty === null || typeof b.dirty === 'boolean') {
           const now = Date.now();
+          const parsed=capabilityObservationSchema.safeParse(b.capabilities);
+          if(b.capabilities!==undefined&&!parsed.success)
+            throw new ApiError('INVALID_INPUT','Invalid fixed capability observation.');
+          const capabilities=parsed.success?parsed.data:undefined;
           if (!currentAssignmentObservation(assignment) || !w.observation ||
-              w.observation.dirty !== b.dirty || w.observation.observedAt + 60_000 <= now) {
+              w.observation.dirty !== b.dirty ||
+              canonical(w.observation.capabilities??null)!==canonical(capabilities??null) ||
+              w.observation.observedAt + 60_000 <= now) {
             w.observation = { epoch: w.epoch, assignmentGeneration:assignment.assignmentGeneration,
-              bindingGeneration:assignment.bindingGeneration, dirty: b.dirty, observedAt: now };
+              bindingGeneration:assignment.bindingGeneration, dirty: b.dirty, observedAt: now,
+              ...(capabilities?{capabilities}:{}) };
             this.db.put('workspace/' + w.id, w);
           }
         }

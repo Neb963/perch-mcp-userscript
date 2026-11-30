@@ -1,5 +1,5 @@
 import { browserEnvelopeV2, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
-import { parseTarget } from '../../../packages/contracts/src/target.js';
+import { parseTarget, type CapabilityObservation } from '../../../packages/contracts/src/target.js';
 import { executeDevelopment, type DevelopmentContext } from './development-v2.js';
 import type { NotificationChannel } from "./notifications.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
@@ -102,6 +102,7 @@ export interface AdditionalTools {
   callDevelopment?(context: DevelopmentContext): Promise<unknown>;
   /** Read-only, no network or source effects; scoped to the bound Workspace. */
   capabilityReport?(context: RuntimeContext): Record<string, unknown>;
+  developmentCapabilities?(vfs:VirtualFileSystem):Pick<CapabilityObservation,'preview'|'capture'|'compute'>;
   preflightPreview?(context: RuntimeContext): Promise<void>;
   supports(name: string): boolean;
   call(
@@ -137,7 +138,7 @@ export class BrowserController {
   private viewportUncertain = false;
   private localRecoveryWarning: string | null = null;
   private localPendingHolds: number | null = null;
-  private sourceReadback: {state: 'not-checked'|'checking'|'verified'|'unavailable';code?:string} = {state:'not-checked'};
+  private sourceReadback: {state: 'not-checked'|'checking'|'verified'|'unavailable';code?:string;observedAt?:number} = {state:'not-checked'};
   private running?: Promise<void>;
   private abort?: AbortController;
   private scopedControl?: ScopedOperationControl;
@@ -352,7 +353,7 @@ export class BrowserController {
       this.sourceReadback = {state:'checking'};
       void connectedVfs.snapshot().then(()=>{
         if(this.lease!==claim || this.stopped)return;
-        this.sourceReadback = {state:'verified'};
+        this.sourceReadback = {state:'verified',observedAt:Date.now()};
       }).catch(error=>{
         if(this.lease!==claim || this.stopped)return;
         const code=error && typeof error==='object' && 'code' in error
@@ -450,8 +451,21 @@ export class BrowserController {
       let observation = {};
       if (lease.contractVersion === 2 && !controlOnly) {
         const current = await this.adapter.probe();
-        observation = {dirty: current.ready && current.identity && this.identity &&
-          equalIdentity(current.identity, this.identity) ? current.dirty ?? null : null};
+        const same=!!(current.identity&&this.identity&&equalIdentity(current.identity,this.identity));
+        const readable=same&&current.ready&&current.sourceRead;
+        const readback=this.sourceReadback.state==='verified'&&
+          Date.now()-(this.sourceReadback.observedAt??0)<120_000;
+        const readySource=readable&&readback;
+        const extra=this.vfs&&same&&current.ready?this.tools?.developmentCapabilities?.(this.vfs):undefined;
+        const capabilities:CapabilityObservation={
+          sourceRead:!same?'TEMPORARY_FAILURE':!current.sourceRead?'NOT_SUPPORTED':!current.ready?'TEMPORARY_FAILURE':
+            readySource?'READY':this.sourceReadback.state==='unavailable'?'TEMPORARY_FAILURE':'UNQUALIFIED',
+          sourceWrite:!same?'TEMPORARY_FAILURE':!current.sourceWrite?'TEMPORARY_FAILURE':
+            readySource&&!this.localPendingHolds&&!this.localRecoveryWarning?'READY':'UNQUALIFIED',
+          preview:extra?.preview??'UNQUALIFIED',capture:extra?.capture??'UNQUALIFIED',compute:extra?.compute??'UNQUALIFIED',
+          save:!current.nativeSave?'NOT_SUPPORTED':!current.liveExternalWritesEnabled?'UNQUALIFIED':'TEMPORARY_FAILURE',
+        };
+        observation = {dirty: same&&current.ready ? current.dirty??null:null,capabilities};
       }
       const state = (await this.transport.tab(
         "/api/v1/tab/heartbeat",
@@ -1266,6 +1280,8 @@ export class BrowserController {
     };
     try {
       let data = await (this.tools?.callDevelopment ? this.tools.callDevelopment(context) : executeDevelopment(context));
+      if(envelope.tool==='workspace_status_verified'||envelope.tool==='generator_info'&&envelope.args.verifySource===true)
+        this.sourceReadback={state:'verified',observedAt:Date.now()};
       if (envelope.tool === 'capture_page_image') {
         // The v2 terminal cannot hold raw image base64. Transfer exactly one
         // bounded screenshot through the original durable 192KiB gateway

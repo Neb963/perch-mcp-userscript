@@ -16,6 +16,8 @@ import {
 } from "./native-types.js";
 import { PublicMedia } from "./public-media.js";
 import { ArtifactStore } from "./artifacts.js";
+import type { CapabilityObservation } from '../../../packages/contracts/src/target.js';
+import type { VirtualFileSystem } from './vfs.js';
 import type { AdditionalTools, RuntimeContext } from "./controller.js";
 declare const __COMPUTE_WORKER_SOURCE__: string;
 /** Context stays in the controller closure. Agent code receives only bounded serialized broker values. */
@@ -23,6 +25,7 @@ export class RuntimeTools implements AdditionalTools {
   private previews = new Map<string, PreviewAdapter>();
   private developmentPreviews = new Map<string, DevelopmentPreview>();
   private compute: ReturnType<typeof createComputeWorkerClient>;
+  private readonly developmentProofs=new WeakMap<VirtualFileSystem,Partial<Record<'compute'|'capture'|'preview',{at:number;state:'READY'|'TEMPORARY_FAILURE'|'NOT_SUPPORTED';epoch?:number}>>>();
   private readonly previewOutcomes: { at: number; tool: string; durationMs: number; code: string; outcome: 'ok' | 'error' }[] = [];
   diagnostics() {
     return { previewEvents: this.previewOutcomes.map((event) => ({ ...event })) };
@@ -41,8 +44,11 @@ export class RuntimeTools implements AdditionalTools {
   ) {
     this.compute = createComputeWorkerClient(workerSource,createWorker);
   }
-  callDevelopment(context: DevelopmentContext): Promise<unknown> {
-    return executeDevelopment({...context, additional: async (name,args,scope) => {
+  async callDevelopment(context: DevelopmentContext): Promise<unknown> {
+    const proofs=this.developmentProofs.get(context.vfs)??{};
+    this.developmentProofs.set(context.vfs,proofs);
+    try {
+      const outcome=await executeDevelopment({...context, additional: async (name,args,scope) => {
       if (name==='generator_info') return developmentInfo(args,context);
       if (name==='save_generator') return saveDevelopment(args,context);
       const key = context.vfs.prefix;
@@ -57,14 +63,38 @@ export class RuntimeTools implements AdditionalTools {
       try {
         const result=await preview.run(name,args,context,scope);
         this.recordPreview({at:started,tool:name,durationMs:Date.now()-started,code:'OK',outcome:'ok'});
+        if(name==='capture_page_image')proofs.capture={at:Date.now(),state:'READY',epoch:preview.preview.currentEpoch()};
+        if(name==='page_refresh'||name==='page_eval'||name==='set_viewport_size')
+          proofs.preview={at:Date.now(),state:'READY',epoch:preview.preview.currentEpoch()};
         return result;
       } catch(error) {
         const code=error instanceof BrowserError||error instanceof ExecutionError
           ? (/^[A-Z][A-Z0-9_]{0,47}$/.test(error.code)?error.code:'PREVIEW_FAILED'):'PREVIEW_FAILED';
         this.recordPreview({at:started,tool:name,durationMs:Date.now()-started,code,outcome:'error'});
+        if(name==='capture_page_image')proofs.capture={at:Date.now(),state:code==='UNSUPPORTED_INTERFACE'?'NOT_SUPPORTED':'TEMPORARY_FAILURE',epoch:preview.preview.currentEpoch()};
+        if(name==='page_refresh'||name==='page_eval'||name==='set_viewport_size')
+          proofs.preview={at:Date.now(),state:code==='UNSUPPORTED_INTERFACE'?'NOT_SUPPORTED':'TEMPORARY_FAILURE',epoch:preview.preview.currentEpoch()};
         throw error;
       }
     }},this.compute);
+      if(context.envelope.tool==='execute_js')proofs.compute={at:Date.now(),state:'READY'};
+      return outcome;
+    }catch(error){
+      if(context.envelope.tool==='execute_js')proofs.compute={at:Date.now(),state:error instanceof ExecutionError&&error.code==='UNSUPPORTED_INTERFACE'?'NOT_SUPPORTED':'TEMPORARY_FAILURE'};
+      throw error;
+    }
+  }
+  developmentCapabilities(vfs:VirtualFileSystem):Pick<CapabilityObservation,'preview'|'capture'|'compute'>{
+    const proof=this.developmentProofs.get(vfs);
+    const preview=this.developmentPreviews.get(vfs.prefix);
+    const frame=this.doc.querySelector('#outputIframeEl');
+    const currentEpoch=preview?.preview.currentEpoch();
+    const observed=(key:'preview'|'capture'|'compute')=>{
+      const value=proof?.[key];
+      return value&&Date.now()-value.at<120_000&&(key==='compute'||value.epoch===currentEpoch)?value.state:'UNQUALIFIED';
+    };
+    return {preview:frame?observed('preview'):'TEMPORARY_FAILURE',
+      capture:!this.capturePort?'NOT_SUPPORTED':frame?observed('capture'):'TEMPORARY_FAILURE',compute:observed('compute')};
   }
   capabilityReport(context: RuntimeContext): Record<string, unknown> {
     return this.preview(context).availability();
