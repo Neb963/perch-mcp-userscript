@@ -1,9 +1,9 @@
 import type { BrowserToolV2 } from '../../../packages/contracts/src/development-v2.js';
 import { capturePermitPayload, type BrowserEnvelopeV2 } from '../../../packages/contracts/src/operations-v2.js';
 import { ExecutionError } from './compute.js';
-import type { DevelopmentContext } from './development-v2.js';
+import { publishViaRestrictedChannel, type DevelopmentContext } from './development-v2.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
-import { BrowserError, bytesToBase64, digest, utf8, type NativeIdentity } from './native-types.js';
+import { BrowserError, base64ToBytes, bytesToBase64, digest, utf8, type NativeIdentity } from './native-types.js';
 import { createNativePreviewBridge, PreviewAdapter, projectDiagnosticEntry } from './preview.js';
 import type { CaptureFormat,EncodedCapture } from './capture-encoding.js';
 import type { PreviewPixelRegion } from './capture-geometry.js';
@@ -112,7 +112,7 @@ export class DevelopmentPreview {
       }
     }
   }
-  async run(name: BrowserToolV2, args: Record<string,unknown>, context: DevelopmentContext, scope: FilesystemCallScope) {
+  async run(name: BrowserToolV2, args: Record<string,unknown>, context: DevelopmentContext, scope: FilesystemCallScope, stepIndex?: number) {
     await context.assertCurrent();
     const initialEpoch = this.observeEpoch();
     if (name==='capture_page_image') {
@@ -292,62 +292,93 @@ export class DevelopmentPreview {
       callArgs = {...args,path:undefined,js:result.content};
     }
     const resultPath = typeof args.resultPath === 'string' ? args.resultPath : undefined;
-    const local = resultPath?.startsWith('scratch/') ? await context.vfs.localView() : null;
+    const writePrivate = !context.envelope.permissions.includes('READ_SOURCE') && resultPath?.startsWith('scratch/')
+      ? context.vfs.store.writePrivate?.bind(context.vfs.store) : undefined;
+    const privateKey = writePrivate && context.vfs.scope
+      ? context.vfs.scope.epochPrefix + ':operation:' + context.envelope.operationId : null;
+    if (writePrivate && !privateKey)
+      throw new BrowserError('SCOPE_DENIED', 'Exact Binding required for restricted preview publication.');
+    const local = !writePrivate && resultPath?.startsWith('scratch/') ? await context.vfs.localView() : null;
     const destinationDigest = resultPath?.startsWith('src/') && expected.files[resultPath]
       ? await digest(expected.files[resultPath]!)
       : local?.files.find(file => file.path === resultPath)?.sha256;
     const inputDigest = await digest(JSON.stringify([name,callArgs,expected.revision,initialEpoch]));
     await context.permit('preview-effect',inputDigest);
+    let privateToken: string | null = null;
+    let publicationStarted = false;
+    if (writePrivate && privateKey) {
+      const preflight = await writePrivate(privateKey, {
+        action: 'preflight', tool: 'page_eval', args: context.envelope.args,
+        ...(stepIndex === undefined ? {} : { stepIndex }),
+      }) as { token?: unknown } | null;
+      if (typeof preflight?.token !== 'string' || !/^[a-f0-9-]{36}$/.test(preflight.token))
+        throw new BrowserError('STORAGE_CORRUPT', 'Restricted preview token is invalid.');
+      privateToken = preflight.token;
+    }
     let dispatched = false;
     let result: Record<string,unknown>;
     try {
-      result = await this.preview.call(name,{...callArgs,timeoutMs:timeout,resultPath:undefined},{
-        signal,
-        assertCurrent: async () => {
-          await assertActive();
-          if ((await context.vfs.adapter.snapshot()).revision !== expected.revision)
-            throw new BrowserError('STALE_REVISION','Native draft changed before preview dispatch.');
-          await assertActive();
-          if (name!=='page_refresh' && initialEpoch!==this.observeEpoch())
-            throw new BrowserError('STALE_EPOCH','Preview document changed before dispatch.');
-        },
-        onDispatch: () => { dispatched = true; },
-      }) as Record<string,unknown>;
-    } catch (error) {
-      if (!dispatched) {
-        if (error instanceof ExecutionError && error.effectState !== 'NONE')
-          throw new ExecutionError(error.code,error.message);
-        throw error;
-      }
-      if (error instanceof ExecutionError && error.effectState!=='NONE') throw error;
-      throw new ExecutionError('EFFECT_UNKNOWN','Preview call requires read-only reconciliation.','UNKNOWN');
-    }
-    this.record(result);
-    if (resultPath) {
       try {
-        const payload = typeof result.result==='string' ? /^data:[^;,]*(;base64)?,(.*)$/s.exec(result.result) : null;
-        if (!payload || payload[2]!.length > 1_400_000)
-          throw new BrowserError('INVALID_INPUT','Preview did not return a bounded data URL.');
-        const encoded = payload[1] ? payload[2]! : bytesToBase64(utf8.encode(decodeURIComponent(payload[2]!)));
-        const assertResultCurrent = async () => {
-          await assertActive();
-          if (initialEpoch !== this.observeEpoch())
-            throw new BrowserError('STALE_EPOCH', 'Preview document changed before result publication.');
-        };
-        await assertResultCurrent();
-        const publication = await new FilesystemV2(context.vfs).publishWrites({
-          ...(local ? {expectedLocalRevision: local.revision.value} : {expectedSourceRevision: expected.revision}),
-          files: [{path:resultPath, encoding:'base64', content:encoded,
-            ...(destinationDigest ? {ifSha256:destinationDigest} : {ifAbsent:true})}],
-        }, {...scope, assertCurrent: assertResultCurrent});
-        if (publication.status !== 'SUCCEEDED')
-          throw new BrowserError('EFFECT_UNKNOWN', 'Preview result publication requires reconciliation.');
-        const observed = 'sourceRevision' in publication ? publication.sourceRevision : undefined;
-        result = {...result, savedTo: resultPath,
-          ...(observed?.verified ? {sourceRevision: observed.value} : {})};
-      } catch {
-        throw new ExecutionError('PARTIAL_EFFECT','Preview ran but result file publication did not verify.','PARTIAL');
+        result = await this.preview.call(name,{...callArgs,timeoutMs:timeout,resultPath:undefined},{
+          signal,
+          assertCurrent: async () => {
+            await assertActive();
+            if ((await context.vfs.adapter.snapshot()).revision !== expected.revision)
+              throw new BrowserError('STALE_REVISION','Native draft changed before preview dispatch.');
+            await assertActive();
+            if (name!=='page_refresh' && initialEpoch!==this.observeEpoch())
+              throw new BrowserError('STALE_EPOCH','Preview document changed before dispatch.');
+          },
+          onDispatch: () => { dispatched = true; },
+        }) as Record<string,unknown>;
+      } catch (error) {
+        if (!dispatched) {
+          if (error instanceof ExecutionError && error.effectState !== 'NONE')
+            throw new ExecutionError(error.code,error.message);
+          throw error;
+        }
+        if (error instanceof ExecutionError && error.effectState!=='NONE') throw error;
+        throw new ExecutionError('EFFECT_UNKNOWN','Preview call requires read-only reconciliation.','UNKNOWN');
       }
+      this.record(result);
+      if (resultPath) {
+        try {
+          const payload = typeof result.result==='string' ? /^data:[^;,]*(;base64)?,(.*)$/s.exec(result.result) : null;
+          if (!payload || payload[2]!.length > 1_400_000)
+            throw new BrowserError('INVALID_INPUT','Preview did not return a bounded data URL.');
+          const encoded = payload[1] ? payload[2]! : bytesToBase64(utf8.encode(decodeURIComponent(payload[2]!)));
+          const assertResultCurrent = async () => {
+            await assertActive();
+            if (initialEpoch !== this.observeEpoch())
+              throw new BrowserError('STALE_EPOCH', 'Preview document changed before result publication.');
+          };
+          await assertResultCurrent();
+          if (writePrivate && privateKey && privateToken) {
+            await publishViaRestrictedChannel({
+              channel: writePrivate, key: privateKey, token: privateToken, context, versionOrTool: 'page_eval',
+              writes: [{ path: resultPath, bytes: base64ToBytes(encoded) }], beforeNative: null,
+              assertCurrent: assertResultCurrent, onStartPublication: () => { publicationStarted = true; },
+            });
+            result = {...result, savedTo: resultPath};
+          } else {
+            const publication = await new FilesystemV2(context.vfs).publishWrites({
+              ...(local ? {expectedLocalRevision: local.revision.value} : {expectedSourceRevision: expected.revision}),
+              files: [{path:resultPath, encoding:'base64', content:encoded,
+                ...(destinationDigest ? {ifSha256:destinationDigest} : {ifAbsent:true})}],
+            }, {...scope, assertCurrent: assertResultCurrent});
+            if (publication.status !== 'SUCCEEDED')
+              throw new BrowserError('EFFECT_UNKNOWN', 'Preview result publication requires reconciliation.');
+            const observed = 'sourceRevision' in publication ? publication.sourceRevision : undefined;
+            result = {...result, savedTo: resultPath,
+              ...(observed?.verified ? {sourceRevision: observed.value} : {})};
+          }
+        } catch {
+          throw new ExecutionError('PARTIAL_EFFECT','Preview ran but result file publication did not verify.','PARTIAL');
+        }
+      }
+    } finally {
+      if (writePrivate && privateKey && privateToken && !publicationStarted)
+        await writePrivate(privateKey, { action: 'abort', token: privateToken }).catch(() => undefined);
     }
     const previewFreshness = !result.previewRevision ? 'UNKNOWN'
       : result.previewRevision === result.sourceRevision ? 'FRESH' : 'STALE';

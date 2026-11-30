@@ -9,27 +9,27 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 obligations (atomic 
 
 ## Evidence
 
-[CI 46452702082](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46452702082), `5c56dfd386400d1ddf56c49f8102a8feb67aab4a` / tree `6ec431f48b96a9800fff6105a60507f3322e7515`: 979 pass, 0 fail, 0 skip, including the actual abortive HTTP socket close regression. Typecheck, capacity workload execution, artifact verification (23 files), exact-XPI Node Worker probe and Wrangler dry-run passed. Strict qualification not executed: 73 groups, 152 atomic obligations, 257 cases, 172 unresolved tiers; specificationComplete=false, offlineComplete=false. Packaged Firefox not verified. Tested packages are intermediate artifacts, not qualified release.
+Prior baseline `8b0078f53b917c396c5ae9962bd3e02e69948f28`: 981 pass, 0 fail, 0 skip; build and verify:artifacts passed; 73 groups, 152 obligations, 257 cases, 172 unresolved (49 `MISSING_CASE`, 116 `UNREVIEWED_OBLIGATIONS`, 1 `MISSING_RESULT`).
 
-Current checkpoint: seal canonical and retired Operation journals against generic get/set/delete/list, preserve privileged owner export and immutable scoped receipts, and retain full physical quota accounting through a fixed privileged Binding capacity check. New and extended negative regressions await exact-head CI (run 46455705326). Restricted scratch-only compute batch support now uses exact admitted outer argument digest, durable running child index and consecutive consumed segment proof; multiple publication steps retain the same canonical privileged VFS path. Unit negative and SDK/controller batch regression added; awaiting CI.
+C14 completed on this branch: shared VFS helpers (`vfs.ts`), restricted native & mixed (`COMPUTE + WRITE_SOURCE` without `READ_SOURCE`) publication in `private-compute.ts` & `development-v2.ts`, write-only (`WRITE_SOURCE` without `READ_SOURCE`) `page_eval` (`resultPath: scratch/...`), `fetch_url` (`scratch/...` & `src/...`), and `fetch_generator` (`imports/...`) via `writePublication`/`RestrictedPrivateWrite`, plus conformance selector fix for `COMPUTE-002:restricted-sdk-controller-journal`. Audited checkpoint/transfer/operation retention, original-scope recovery, and quota/CAS fences; full unit+integration+build+artifact verification executed locally.
 
 ## Active checklist
 
-- [ ] C14/C16: restricted publication for native/mixed COMPUTE+WRITE_SOURCE without READ_SOURCE; scratch-only batch implementation pending CI. Scratch broker and write-only transfer start/chunk/abort retained; commit requires READ_SOURCE per MCP-002. Audit original-scope recovery, migration, terminal retention, quota/restart/writer fences and lost acknowledgments.
-- [ ] C15: prove recovery/build consumers, retire duplicate Resource runtime/routes/adapters/dependencies and obsolete transport paths after C14.
+- [x] C14: restricted publication for native/mixed COMPUTE+WRITE_SOURCE and write-only page_eval/fetch_url/fetch_generator without READ_SOURCE; storage/recovery/retention/quota audit.
+- [ ] C15: retire duplicate Resource runtime/routes/adapters/dependencies, unused media handlers, and obsolete v1 execution paths/routes after C14 while preserving historical recovery and archival export.
 - [ ] C16: truthful scoped readiness, Development consent, restricted profiles and existing Grant ceilings.
-- [ ] C17–C18: capture failure-release/publication-deadline unit cases passed; packaged Firefox actual bound pixels, desktop/mobile, scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity, scoped MCP image delivery.
-- [ ] C19: verify exact-XPI Worker integration probe (not Firefox), then actual packaged Firefox QuickJS Worker, source-free/restricted access, declared modules/files, staged writes, interruption/cancellation/revocation/restart, no source ACL expansion.
+- [ ] C17–C18: packaged Firefox actual bound pixels, desktop/mobile, scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity, scoped MCP image delivery.
+- [ ] C19: actual packaged Firefox QuickJS Worker, source-free/restricted access, declared modules/files, staged writes, interruption/cancellation/revocation/restart, no source ACL expansion.
 - [ ] C20: scoped integration cursor, freshness/state convergence, native syntax/runtime telemetry and redaction.
-- [ ] C21: exact abortive HTTP disconnect regression passed on prior HEAD; retain 2.5s cleanup bound. Verify full wait/cancel/restart/revocation and cost obligations, including graceful close and production runtime qualification where required.
-- [ ] C05/C06/C08/C09: compress SPEC (atomic requirements, preserve bounds/branches), independent mandatory cases/tier, exact-tree evidence, repository/package hygiene, proportionate fail-closed CI. Temporary extraction remains until semantic verification.
-- [ ] C22: governed src fetch, native Save, receipts, completion reserve, OAuth code 60s, capacity targets and remaining mandatory cases. Do not close before prerequisites.
-- [ ] C23/C24: strict exact-head offline qualification, real isolated packaged Firefox where available, final tree/package audit and temporary extraction/plan removal.
+- [ ] C21: verify full wait/cancel/restart/revocation and cost obligations, including graceful close and bounded cleanup.
+- [ ] C05/C06/C08/C09: compress SPEC to 40–60 KB atomic obligations, complete repository/package hygiene, 100% conformance mapping + tests, proportionate fail-closed CI.
+- [ ] C22: governed src fetch, native Save, receipts, completion reserve, OAuth code 60s, capacity targets and remaining mandatory cases.
+- [ ] C23/C24: strict exact-head offline qualification, isolated packaged Firefox offline verification (`/usr/bin/firefox-devedition` 161.0b2), remove temporary extraction/plan artifacts, final clean verification & handoff.
 
 ## Blockers / deferred qualification
 
-Local checkout failed GitHub DNS; connector Git objects and offline PR CI only. Real packaged Firefox capture/compute unqualified; synthetic evidence is not browser evidence. Real ChatGPT/Perchance/Cloudflare and native Save acceptance owner-only. No merge/deploy/production/preview calls/live mutations/Grant changes.
+Real ChatGPT, Perchance and Cloudflare live production endpoints and native Save acceptance are owner-only (C25); offline verification uses isolated mocks/fixtures and offline packaged Firefox.
 
 ## Next action
 
-Inspect exact-head CI for Operation journal ACL, privileged quota checks and restricted scratch-only batch publication; then continue C14 restricted native/mixed publication without exposing source manifests/bytes, retaining canonical VFS serialization, original Grant proof and recovery fences. Review operator recovery and quota race/retention evidence. Continue independent C17–C21/C05/C08 work. Do not claim readiness with unresolved mandatory evidence.
+Run exact-head test-evidence & conformance audit on C14 commit and push checkpoint to `origin/consolidation`, then execute C15 retirement of duplicate Resource implementations, unused media handlers, and obsolete v1 routes/adapters.

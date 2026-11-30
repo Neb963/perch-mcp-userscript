@@ -10,9 +10,9 @@ export interface CheckpointSummary {
   id: string; revision: string; createdAt: number; label: string; pinned: boolean; bytes: number;
   sha256?: string; fileCount?: number; sourceBytes?: number; epoch?: number;
 }
-interface LocalState { version: 1; files: Record<string, string>; lastHash: string; generation: number }
+export interface LocalState { version: 1; files: Record<string, string>; lastHash: string; generation: number }
 type AssertOperationCurrent = () => void | Promise<void>;
-interface Journal { id: string; state: 'INTENT' | 'DISPATCHED' | 'SUCCEEDED' | 'PARTIAL' | 'UNKNOWN' | 'REJECTED'; paths: string[]; baseRevision: string; checkpointId?: string; kind?: 'SOURCE'|'IMPORT'|'SAVE'; createdAt: number; resolvedByOperator?: boolean; inspectedRevision?: string; resolvedAt?: number; operatorEvidence?: string;
+export interface Journal { id: string; state: 'INTENT' | 'DISPATCHED' | 'SUCCEEDED' | 'PARTIAL' | 'UNKNOWN' | 'REJECTED'; paths: string[]; baseRevision: string; checkpointId?: string; kind?: 'SOURCE'|'IMPORT'|'SAVE'; createdAt: number; resolvedByOperator?: boolean; inspectedRevision?: string; resolvedAt?: number; operatorEvidence?: string;
   gatewayOperationId?: string; plannedHash?: string; plannedPaths?: Record<string,string|null>; identity?: NativeIdentity;
   committed?: string[]; uncertainPaths?: string[]; verifiedNativeRevision?: string;
   resolvedByReadback?: boolean; resolutionMode?: 'VERIFIED_INTENDED_BYTES'|'ADOPTED_CURRENT_SAVED_SOURCE'|'ADOPTED_CURRENT_DRAFT'|'ADOPTED_CURRENT_IMPORT_CACHE'|'SUPERSEDED_BINDING';
@@ -100,9 +100,9 @@ async function readCheckpointData(store: KeyValueStore, prefix: string, id: stri
 export async function readHistoricalCheckpoint(store: KeyValueStore, prefix: string, id: string): Promise<StoredSource> {
   return readCheckpointData(store, prefix, id, await readBoundCheckpoint(store, prefix, id));
 }
-async function readLocalState(chunks:ChunkStore|BoundObjectStore): Promise<LocalState> { const raw = await chunks.get('local'); if (!raw) return { version: 1, files: {}, lastHash: '', generation: 0 }; try { const data = JSON.parse(new TextDecoder().decode(raw)) as LocalState; if (data.version !== 1 || !data.files || !Number.isSafeInteger(data.generation) || data.generation < 0) throw new Error(); for (const path of Object.keys(data.files)) if (!canonicalPath(path).startsWith('scratch/') && !path.startsWith('imports/')) throw new Error(); return data; } catch { throw new BrowserError('STORAGE_CORRUPT', 'Local filesystem manifest is invalid; export and recover it before writing.'); } }
+export async function readLocalState(chunks:ChunkStore|BoundObjectStore): Promise<LocalState> { const raw = await chunks.get('local'); if (!raw) return { version: 1, files: {}, lastHash: '', generation: 0 }; try { const data = JSON.parse(new TextDecoder().decode(raw)) as LocalState; if (data.version !== 1 || !data.files || !Number.isSafeInteger(data.generation) || data.generation < 0) throw new Error(); for (const path of Object.keys(data.files)) if (!canonicalPath(path).startsWith('scratch/') && !path.startsWith('imports/')) throw new Error(); return data; } catch { throw new BrowserError('STORAGE_CORRUPT', 'Local filesystem manifest is invalid; export and recover it before writing.'); } }
 
-async function readUnresolvedJournals(store:KeyValueStore,prefix:string,keys?:readonly string[]):Promise<Journal[]> {
+export async function readUnresolvedJournals(store:KeyValueStore,prefix:string,keys?:readonly string[]):Promise<Journal[]> {
   const result: Journal[] = [];
   for (const key of (keys ?? await store.list()).filter(k => k.startsWith(`${prefix}:journal:`))) {
     const row = await store.get<Journal>(key);
@@ -116,6 +116,226 @@ async function readUnresolvedJournals(store:KeyValueStore,prefix:string,keys?:re
         row.resolvedByOperator !== true && row.resolvedByReadback !== true) result.push(row);
   }
   return result;
+}
+
+export function computeConflictingJournals(unresolved: readonly Journal[], paths: readonly string[]): Journal[] {
+  const hasNative = paths.some(path => !path.startsWith('scratch/'));
+  const targetPaths = new Set(paths);
+  return unresolved.filter(j => j.kind !== 'IMPORT' &&
+    ((j.kind === 'SAVE' && hasNative) || j.paths.some(path => targetPaths.has(path))));
+}
+
+export async function planSourceWrites(
+  beforeFiles: Record<string, Uint8Array>,
+  writes: readonly FileWrite[],
+  maxBytes: number,
+): Promise<{ planned: Record<string, Uint8Array>; plannedPaths: Record<string, string | null> }> {
+  if (!writes.length || writes.length > 1000) throw new BrowserError('LIMIT_EXCEEDED', 'Batch requires 1–1000 files.');
+  const planned = { ...beforeFiles };
+  const seen = new Set<string>();
+  for (const write of writes) {
+    canonicalPath(write.path);
+    if (write.path.startsWith('imports/')) throw new BrowserError('PATH_DENIED', 'Imported source snapshots are read-only.');
+    const lower = write.path.toLowerCase();
+    if (seen.has(lower)) throw new BrowserError('PATH_DENIED', 'Duplicate path in batch.');
+    seen.add(lower);
+    if (Object.keys(planned).some(path => path !== write.path && path.toLowerCase() === lower))
+      throw new BrowserError('PATH_DENIED', 'Case-colliding path.');
+    if (write.bytes === null) {
+      if (write.path === 'main.pjs' || write.path === 'index.html')
+        throw new BrowserError('PATH_DENIED', 'Native panels cannot be deleted.');
+      if (!(write.path in planned)) throw new BrowserError('FILE_NOT_FOUND', 'Delete target missing.');
+      delete planned[write.path];
+    } else {
+      if (write.bytes.length > 16 * 1024 * 1024)
+        throw new BrowserError('QUOTA_EXCEEDED', 'File exceeds configured 16 MiB inline local file budget.');
+      if (write.path === 'main.pjs' || write.path === 'index.html')
+        new TextDecoder('utf-8', { fatal: true }).decode(write.bytes);
+      planned[write.path] = write.bytes.slice();
+    }
+  }
+  if (Object.values(planned).reduce((n, b) => n + b.length, 0) > maxBytes)
+    throw new BrowserError('QUOTA_EXCEEDED', 'Workspace exceeds configured total local budget.');
+  const plannedPaths: Record<string, string | null> = {};
+  for (const write of writes) plannedPaths[write.path] = write.bytes === null ? null : await digest(write.bytes);
+  return { planned, plannedPaths };
+}
+
+export async function observeWorkspaceRevision(
+  store: KeyValueStore,
+  prefix: string,
+  local: LocalState,
+  identity: NativeIdentity,
+  files: Record<string, Uint8Array>,
+  writeObservation: boolean,
+): Promise<{ hash: string; generation: number; revision: string }> {
+  const hash = await snapshotRevision(identity, files);
+  const key = `${prefix}:observation`;
+  const persisted = await store.get<{ generation: number; hash: string }>(key);
+  const observed = persisted ?? { generation: local.generation, hash: local.lastHash };
+  if (!Number.isSafeInteger(observed.generation) || observed.generation < 0 || typeof observed.hash !== 'string')
+    throw new BrowserError('STORAGE_CORRUPT', 'Invalid local revision observation.');
+  if (hash !== observed.hash) {
+    observed.generation++;
+    observed.hash = hash;
+    if (writeObservation) await store.set(key, observed);
+  }
+  return { hash, generation: observed.generation, revision: `${observed.generation}:${hash}` };
+}
+
+export async function matchesPlannedFiles(
+  files: Record<string, Uint8Array>,
+  plannedPaths: Record<string, string | null> | undefined,
+  plannedHash: string | undefined,
+): Promise<boolean> {
+  if (!plannedPaths || !plannedHash) return false;
+  for (const [path, hash] of Object.entries(plannedPaths)) {
+    const bytes = files[path];
+    if (hash === null ? bytes !== undefined : !bytes || await digest(bytes) !== hash) return false;
+  }
+  return true;
+}
+
+export async function listBindingCheckpoints(store: KeyValueStore, bindingPrefix: string): Promise<CheckpointSummary[]> {
+  const marker = bindingPrefix + ':epoch:';
+  const keys = (await store.list()).filter(key => key.startsWith(marker) &&
+    /^\d+:checkpoint:[a-f0-9-]{36}$/.test(key.slice(marker.length)));
+  if (keys.length > 4096) throw new BrowserError('LIMIT_EXCEEDED', 'Binding checkpoint retention is too large.');
+  const rows: CheckpointSummary[] = [];
+  for (const key of keys) {
+    const match = /^(\d+):checkpoint:([a-f0-9-]{36})$/.exec(key.slice(marker.length))!;
+    const epoch = Number(match[1]);
+    if (!Number.isSafeInteger(epoch) || epoch < 1)
+      throw new BrowserError('STORAGE_CORRUPT', 'Checkpoint Epoch metadata is malformed.');
+    rows.push(verifyCheckpointMetadata(await store.get(key), match[2]!, epoch));
+  }
+  return rows.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+}
+
+export async function createBoundCheckpointRecord(
+  store: KeyValueStore,
+  chunks: ChunkStore | BoundObjectStore,
+  prefix: string,
+  source: { identity: NativeIdentity; files: Record<string, Uint8Array>; revision: string },
+  label: string,
+  pinned: boolean,
+  assertWritable: () => Promise<void>,
+  checkNonBoundQuota?: (encodedLength: number) => Promise<void>,
+): Promise<{
+  id: string; revision: string; sha256: string; bytes: number;
+  identity: NativeIdentity; pinned: boolean; fileCount: number; sourceBytes: number;
+}> {
+  await assertWritable();
+  const id = crypto.randomUUID();
+  const entries = Object.entries(source.files);
+  const sourceBytes = entries.reduce((sum, [, bytes]) => sum + bytes.length, 0);
+  const data: StoredSource = {
+    version: 1, identity: source.identity,
+    files: Object.fromEntries(entries.map(([path, bytes]) => [path, bytesToBase64(bytes)])),
+    revision: source.revision, createdAt: Date.now(), label: label.slice(0, 200), pinned,
+  };
+  const encoded = utf8.encode(JSON.stringify(data));
+  const sha256 = await digest(encoded);
+  if (checkNonBoundQuota) await checkNonBoundQuota(encoded.length);
+  await chunks.put(`checkpoint:${id}`, encoded);
+  const observed = await chunks.get(`checkpoint:${id}`);
+  if (!observed || await digest(observed) !== sha256)
+    throw new BrowserError('STORAGE_CORRUPT',
+      'Checkpoint bytes did not survive readback. Source unchanged; do not rely on this checkpoint.');
+  await assertWritable();
+  await store.set(`${prefix}:checkpoint:${id}`, {
+    id, revision: data.revision, createdAt: data.createdAt, label: data.label,
+    pinned, bytes: encoded.length, sha256, fileCount: entries.length, sourceBytes,
+  });
+  return {
+    id, revision: source.revision, sha256, bytes: encoded.length,
+    identity: structuredClone(source.identity), pinned, fileCount: entries.length, sourceBytes,
+  };
+}
+
+export async function pruneRetainedCheckpointsAndJournals(
+  store: KeyValueStore,
+  chunks: ChunkStore | BoundObjectStore,
+  prefix: string,
+  scope: Pick<BindingStorageScope, 'bindingPrefix' | 'epoch'> | undefined,
+  assertWritable: () => Promise<void>,
+): Promise<void> {
+  await assertWritable();
+  const keys = await store.list();
+  const unresolved = await readUnresolvedJournals(store, prefix, keys);
+  const list = scope ? await listBindingCheckpoints(store, scope.bindingPrefix) : await listCheckpointMetadata(store, prefix, undefined, keys);
+  if (scope) {
+    const epochs = new Set(list.map(item => item.epoch).filter(epoch => epoch !== undefined && epoch < scope.epoch));
+    for (const epoch of epochs) {
+      unresolved.push(...await readUnresolvedJournals(store, `${scope.bindingPrefix}:epoch:${epoch}`, keys));
+    }
+  }
+  const pinnedByHold = new Set(unresolved.map(journal => journal.checkpointId));
+  if (scope && store.pruneBindingCheckpoints) {
+    // Privileged storage independently selects and atomically retires exact
+    // ordinary checkpoints, including earlier Epochs of this Binding.
+    await store.pruneBindingCheckpoints(scope.bindingPrefix, scope.epoch);
+  } else {
+    for (const item of list.filter(row => !row.pinned && !pinnedByHold.has(row.id)).slice(5, scope ? 13 : undefined)) {
+      const itemPrefix = scope ? `${scope.bindingPrefix}:epoch:${item.epoch}` : prefix;
+      const key = `${itemPrefix}:checkpoint:${item.id}`;
+      const metadata = verifyCheckpointMetadata(await store.get(key), item.id);
+      if (metadata.pinned) continue;
+      await assertWritable();
+      if (chunks instanceof BoundObjectStore && item.epoch !== undefined)
+        await chunks.retireCheckpoint(item.id, item.epoch);
+      else await chunks.delete(`checkpoint:${item.id}`);
+      await store.delete(key);
+    }
+  }
+  const journals: { key: string; row: Journal }[] = [];
+  for (const key of keys.filter(k => k.startsWith(`${prefix}:journal:`))) {
+    const row = await store.get<Journal>(key);
+    if (row) journals.push({ key, row });
+  }
+  const settled = journals.filter(x => ['SUCCEEDED', 'REJECTED'].includes(x.row.state) || x.row.resolvedByOperator === true);
+  for (const { key } of settled.sort((a, b) => b.row.createdAt - a.row.createdAt).slice(1000))
+    await store.delete(key);
+  await chunks.collectOrphans();
+}
+
+export async function publishBoundImportedFiles(
+  chunks: BoundObjectStore,
+  slugs: readonly string[],
+  files: Record<string, Uint8Array>,
+  expectedLocalRevision: string,
+  gatewayOperationId: string | undefined,
+  assertOperationCurrent?: AssertOperationCurrent,
+) {
+  const prefixes = slugs.map(slug => {
+    if (!/^[a-z0-9][a-z0-9-]{0,119}$/.test(slug)) throw new BrowserError('INVALID_INPUT', 'Invalid import Slug.');
+    return 'imports/' + slug + '/';
+  });
+  const old = await chunks.localView();
+  if (old.revision.value !== expectedLocalRevision)
+    throw new BrowserError('STALE_REVISION', 'Local import manifest changed before publication.');
+  const archives = prefixes.map(prefix => prefix + 'perch-revisions/');
+  const existing = new Map(old.files.map(file => [file.path, file]));
+  // Retain revision-addressed verified source: changing the current Slug
+  // pointer must never destroy a prior immutable snapshot. Conflicting bytes
+  // at a previously published revision address fail *before* any effect.
+  const writes: FileWrite[] = old.files.filter(file =>
+    prefixes.some(prefix => file.path.startsWith(prefix)) &&
+    !archives.some(prefix => file.path.startsWith(prefix)) &&
+    !Object.hasOwn(files, file.path)).map(file => ({ path: file.path, bytes: null }));
+  for (const [path, bytes] of Object.entries(files)) {
+    if (!prefixes.some(prefix => path.startsWith(prefix)))
+      throw new BrowserError('PATH_DENIED', 'Import outside the requested public namespace.');
+    if (archives.some(prefix => path.startsWith(prefix)) && existing.has(path)) {
+      const previous = existing.get(path)!;
+      if (previous.bytes !== bytes.length || previous.sha256 !== await digest(bytes) ||
+          !equalBytes(await old.read(path), bytes))
+        throw new BrowserError('STORAGE_CORRUPT', 'Immutable public source revision differs; original archived bytes preserved.');
+      continue;
+    }
+    writes.push({ path, bytes });
+  }
+  return publishBoundPrivateFiles(chunks, writes, expectedLocalRevision, gatewayOperationId, 'IMPORT', assertOperationCurrent);
 }
 
 /** Internal publication primitive. Only an independently authorized, serialized
@@ -275,15 +495,8 @@ export class VirtualFileSystem {
   async snapshot(): Promise<WorkspaceSnapshot> {
     const observe = async (): Promise<WorkspaceSnapshot> => {
       const native = await this.adapter.snapshot(); const local = await this.local(); const files = { ...native.files }; for (const [path, value] of Object.entries(local.files)) files[path] = base64ToBytes(value);
-      const hash = await snapshotRevision(native.identity, files);
-      const key = `${this.prefix}:observation`; const persisted = await this.store.get<{generation:number;hash:string}>(key);
-      const observed = persisted ?? {generation:local.generation,hash:local.lastHash};
-      if (!Number.isSafeInteger(observed.generation) || observed.generation < 0 || typeof observed.hash !== 'string') throw new BrowserError('STORAGE_CORRUPT','Invalid local revision observation.');
-      if (hash !== observed.hash) {
-        observed.generation++; observed.hash=hash;
-        if (!this.scope?.readOnly) await this.store.set(key,observed);
-      }
-      return { ...native, files, nativeRevision: native.revision, revision: `${observed.generation}:${hash}`, generation: observed.generation };
+      const { revision, generation } = await observeWorkspaceRevision(this.store, this.prefix, local, native.identity, files, !this.scope?.readOnly);
+      return { ...native, files, nativeRevision: native.revision, revision, generation };
     };
     const next = this.observationTail.then(observe,observe); this.observationTail=next.catch(()=>undefined); return next;
   }
@@ -296,35 +509,13 @@ export class VirtualFileSystem {
   }
   async publishImportedFiles(slugs: readonly string[], files: Record<string,Uint8Array>, expectedLocalRevision: string,
       gatewayOperationId: string, assertOperationCurrent?: AssertOperationCurrent) {
-    const prefixes = slugs.map(slug => {
-      if (!/^[a-z0-9][a-z0-9-]{0,119}$/.test(slug)) throw new BrowserError('INVALID_INPUT', 'Invalid import Slug.');
-      return 'imports/' + slug + '/';
+    return this.serial(async()=>{
+      if(!this.scope||!(this.chunks instanceof BoundObjectStore))
+        throw new BrowserError('INCOMPATIBLE_VERSION','Binding-local write requires a scoped store.');
+      const revision=await publishBoundImportedFiles(this.chunks,slugs,files,expectedLocalRevision,gatewayOperationId,assertOperationCurrent);
+      void this.serial(()=>this.trim()).catch(()=>undefined);
+      return revision;
     });
-    const old = await this.localView();
-    if (old.revision.value !== expectedLocalRevision)
-      throw new BrowserError('STALE_REVISION', 'Local import manifest changed before publication.');
-    const archives=prefixes.map(prefix=>prefix+'perch-revisions/');
-    const existing=new Map(old.files.map(file=>[file.path,file]));
-    // Retain revision-addressed verified source: changing the current Slug
-    // pointer must never destroy a prior immutable snapshot. Conflicting bytes
-    // at a previously published revision address fail *before* any effect.
-    const writes: FileWrite[] = old.files.filter(file=>
-      prefixes.some(prefix=>file.path.startsWith(prefix)) &&
-      !archives.some(prefix=>file.path.startsWith(prefix)) &&
-      !Object.hasOwn(files,file.path)).map(file=>({path:file.path,bytes:null}));
-    for (const [path,bytes] of Object.entries(files)) {
-      if (!prefixes.some(prefix=>path.startsWith(prefix)))
-        throw new BrowserError('PATH_DENIED', 'Import outside the requested public namespace.');
-      if (archives.some(prefix=>path.startsWith(prefix)) && existing.has(path)) {
-        const previous=existing.get(path)!;
-        if (previous.bytes !== bytes.length || previous.sha256 !== await digest(bytes) ||
-            !equalBytes(await old.read(path),bytes))
-          throw new BrowserError('STORAGE_CORRUPT', 'Immutable public source revision differs; original archived bytes preserved.');
-        continue;
-      }
-      writes.push({path,bytes});
-    }
-    return this.writePrivateFiles(writes, expectedLocalRevision, gatewayOperationId, 'IMPORT', assertOperationCurrent);
   }
   private writePrivateFiles(writes:FileWrite[],expectedLocalRevision:string,gatewayOperationId:string|undefined,
       kind:'SOURCE'|'IMPORT',assertOperationCurrent?:AssertOperationCurrent){
@@ -349,30 +540,16 @@ export class VirtualFileSystem {
     // native source and the requested optimistic revision are authoritative.
     // Only a recent overlapping write, which may still be executing, is held.
     const unresolved = await this.unresolved();
-    const nativePaths = new Set(writes.map(w=>w.path));
-    const conflicting = unresolved.filter(j=>j.kind!=='IMPORT' &&
-      ((j.kind==='SAVE' && writes.some(w=>!w.path.startsWith('scratch/'))) ||
-       j.paths.some(path=>nativePaths.has(path))));
+    const conflicting = computeConflictingJournals(unresolved, writes.map(w => w.path));
     if (conflicting.length) throw new BrowserError('NATIVE_CONFLICT',
       `A recent source operation may still be settling (${conflicting.map(j=>j.paths.join(', ')).join('; ')}). `+
       'Refresh Workspace status and retry after the native editor has settled.',
       'The agent can continue reading, previewing, and modifying unaffected paths. Do not repeat the uncertain operation.');
     const before = await this.snapshot(); if (expectedRevision && before.revision !== expectedRevision) throw new BrowserError('STALE_REVISION', 'Workspace revision changed.');
-    if (!writes.length || writes.length > 1000) throw new BrowserError('LIMIT_EXCEEDED', 'Batch requires 1–1000 files.');
-    const planned = { ...before.files }; const seen = new Set<string>();
-    for (const write of writes) {
-      canonicalPath(write.path); if (write.path.startsWith('imports/')) throw new BrowserError('PATH_DENIED', 'Imported source snapshots are read-only.');
-      const lower = write.path.toLowerCase(); if (seen.has(lower)) throw new BrowserError('PATH_DENIED', 'Duplicate path in batch.'); seen.add(lower);
-      if (Object.keys(planned).some(path => path !== write.path && path.toLowerCase() === lower)) throw new BrowserError('PATH_DENIED', 'Case-colliding path.');
-      if (write.bytes === null) { if (write.path === 'main.pjs' || write.path === 'index.html') throw new BrowserError('PATH_DENIED', 'Native panels cannot be deleted.'); if (!(write.path in planned)) throw new BrowserError('FILE_NOT_FOUND', 'Delete target missing.'); delete planned[write.path]; }
-      else { if (write.bytes.length > 16 * 1024 * 1024) throw new BrowserError('QUOTA_EXCEEDED', 'File exceeds configured 16 MiB inline local file budget.'); if (write.path === 'main.pjs' || write.path === 'index.html') new TextDecoder('utf-8', { fatal: true }).decode(write.bytes); planned[write.path] = write.bytes.slice(); }
-    }
-    if (Object.values(planned).reduce((n, b) => n + b.length, 0) > this.maxBytes) throw new BrowserError('QUOTA_EXCEEDED', 'Workspace exceeds configured total local budget.');
     // Precompute the *complete intended result* before dispatch. No native or
     // scratch bytes are embedded in the journal; only immutable SHA-256 proofs.
+    const { planned, plannedPaths } = await planSourceWrites(before.files, writes, this.maxBytes);
     const plannedHash = await snapshotRevision(before.identity, planned);
-    const plannedPaths: Record<string,string|null> = {};
-    for (const write of writes) plannedPaths[write.path] = write.bytes===null ? null : await digest(write.bytes);
     const checkpoint = await this.createCheckpoint('Before source mutation', false, before);
     const journal: Journal = { id: crypto.randomUUID(), state: 'INTENT', kind:'SOURCE',
       paths: writes.map(w => w.path), baseRevision: before.revision,
@@ -532,50 +709,21 @@ export class VirtualFileSystem {
   }> {
     await this.assertPublication();
     const source = snapshot ?? await this.snapshot();
-    const id = crypto.randomUUID();
-    const entries = Object.entries(source.files);
-    const sourceBytes = entries.reduce((sum,[,bytes]) => sum + bytes.length, 0);
-    const data: StoredSource = {
-      version: 1, identity: source.identity,
-      files: Object.fromEntries(entries.map(([path,bytes]) => [path,bytesToBase64(bytes)])),
-      revision: source.revision, createdAt: Date.now(), label: label.slice(0,200), pinned,
-    };
-    const encoded = utf8.encode(JSON.stringify(data));
-    const sha256 = await digest(encoded);
-    const checkpoints = await this.checkpointList();
-    const retainedBytes = checkpoints.reduce((sum,row) => sum + row.bytes, 0);
-    if (!this.scope && retainedBytes + encoded.length > this.maxBytes)
-      throw new BrowserError('QUOTA_EXCEEDED',
-        'Checkpoint budget exhausted. Export or delete unpinned checkpoints before mutation.');
-    await this.chunks.put(`checkpoint:${id}`, encoded);
-    const observed = await this.chunks.get(`checkpoint:${id}`);
-    if (!observed || await digest(observed) !== sha256)
-      throw new BrowserError('STORAGE_CORRUPT',
-        'Checkpoint bytes did not survive readback. Source unchanged; do not rely on this checkpoint.');
-    await this.assertPublication();
-    await this.store.set(`${this.prefix}:checkpoint:${id}`,{
-      id,revision:data.revision,createdAt:data.createdAt,label:data.label,
-      pinned,bytes:encoded.length,sha256,fileCount:entries.length,sourceBytes,
-    });
-    return {id,revision:source.revision,sha256,bytes:encoded.length,
-      identity:structuredClone(source.identity),pinned,fileCount:entries.length,sourceBytes};
+    return createBoundCheckpointRecord(
+      this.store, this.chunks, this.prefix, source, label, pinned, () => this.assertPublication(),
+      !this.scope ? async (encodedLength) => {
+        const checkpoints = await this.checkpointList();
+        const retainedBytes = checkpoints.reduce((sum, row) => sum + row.bytes, 0);
+        if (retainedBytes + encodedLength > this.maxBytes)
+          throw new BrowserError('QUOTA_EXCEEDED',
+            'Checkpoint budget exhausted. Export or delete unpinned checkpoints before mutation.');
+      } : undefined,
+    );
   }
 
   async checkpointList(): Promise<CheckpointSummary[]> {
     if (!this.scope) return listCheckpointMetadata(this.store, this.prefix);
-    const marker = this.scope.bindingPrefix + ':epoch:';
-    const keys = (await this.store.list()).filter(key => key.startsWith(marker) &&
-      /^\d+:checkpoint:[a-f0-9-]{36}$/.test(key.slice(marker.length)));
-    if (keys.length > 4096) throw new BrowserError('LIMIT_EXCEEDED', 'Binding checkpoint retention is too large.');
-    const rows: CheckpointSummary[] = [];
-    for (const key of keys) {
-      const match = /^(\d+):checkpoint:([a-f0-9-]{36})$/.exec(key.slice(marker.length))!;
-      const epoch = Number(match[1]);
-      if (!Number.isSafeInteger(epoch) || epoch < 1)
-        throw new BrowserError('STORAGE_CORRUPT', 'Checkpoint Epoch metadata is malformed.');
-      rows.push(verifyCheckpointMetadata(await this.store.get(key), match[2]!, epoch));
-    }
-    return rows.sort((a,b) => b.createdAt-a.createdAt || a.id.localeCompare(b.id));
+    return listBindingCheckpoints(this.store, this.scope.bindingPrefix);
   }
 
   async restore(id: string, expectedRevision: string, gatewayOperationId?: string): Promise<MutationResult> {
@@ -685,12 +833,7 @@ export class VirtualFileSystem {
     return this.serial(() => this.reconcileRetainedUnlocked());
   }
   private async matchesPlannedPaths(snapshot: WorkspaceSnapshot, journal: Journal): Promise<boolean> {
-    if (!journal.plannedPaths || !journal.plannedHash) return false;
-    for (const [path,hash] of Object.entries(journal.plannedPaths)) {
-      const bytes=snapshot.files[path];
-      if (hash===null ? bytes!==undefined : !bytes || await digest(bytes)!==hash) return false;
-    }
-    return true;
+    return matchesPlannedFiles(snapshot.files, journal.plannedPaths, journal.plannedHash);
   }
   /**
    * The current native draft is canonical once two independent snapshots
@@ -785,43 +928,6 @@ export class VirtualFileSystem {
   }
 
   private async trim(): Promise<void> {
-    await this.assertPublication();
-    const keys = await this.store.list();
-    const unresolved = await this.unresolved(keys);
-    const list = await this.checkpointList();
-    if (this.scope) {
-      const scope = this.scope;
-      const epochs = new Set(list.map(item => item.epoch).filter(epoch => epoch !== undefined && epoch < scope.epoch));
-      for (const epoch of epochs) {
-        const priorScope = await resolveBindingStorage({...scope, epoch: epoch!}, () => undefined, true);
-        const prior = new VirtualFileSystem(this.adapter, this.store, this.workspaceId, this.maxBytes, priorScope);
-        unresolved.push(...await prior.unresolved(keys));
-      }
-    }
-    const pinnedByHold = new Set(unresolved.map(journal => journal.checkpointId));
-    if(this.scope&&this.store.pruneBindingCheckpoints) {
-      // Privileged storage independently selects and atomically retires exact
-      // ordinary checkpoints, including earlier Epochs of this Binding.
-      await this.store.pruneBindingCheckpoints(this.scope.bindingPrefix,this.scope.epoch);
-    } else for (const item of list.filter(row => !row.pinned && !pinnedByHold.has(row.id)).slice(5, this.scope ? 13 : undefined)) {
-      const prefix = this.scope ? `${this.scope.bindingPrefix}:epoch:${item.epoch}` : this.prefix;
-      const key = `${prefix}:checkpoint:${item.id}`;
-      const metadata = verifyCheckpointMetadata(await this.store.get(key), item.id);
-      if (metadata.pinned) continue;
-      await this.assertPublication();
-      if (this.chunks instanceof BoundObjectStore && item.epoch !== undefined)
-        await this.chunks.retireCheckpoint(item.id, item.epoch);
-      else await this.chunks.delete(`checkpoint:${item.id}`);
-      await this.store.delete(key);
-    }
-    const journals: {key: string; row: Journal}[] = [];
-    for (const key of keys.filter(k => k.startsWith(`${this.prefix}:journal:`))) {
-      const row = await this.store.get<Journal>(key);
-      if (row) journals.push({key,row});
-    }
-    const settled = journals.filter(x => ['SUCCEEDED','REJECTED'].includes(x.row.state) || x.row.resolvedByOperator === true);
-    for (const {key} of settled.sort((a,b) => b.row.createdAt-a.row.createdAt).slice(1000))
-      await this.store.delete(key);
-    await this.chunks.collectOrphans();
+    await pruneRetainedCheckpointsAndJournals(this.store, this.chunks, this.prefix, this.scope, () => this.assertPublication());
   }
 }

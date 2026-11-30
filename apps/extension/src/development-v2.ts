@@ -4,9 +4,10 @@ import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { assertNoFilePathConflicts, pathMatchesRules } from '../../../packages/contracts/src/paths.js';
 import type { BrowserEnvelopeV2, SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
 import { filesystemV2Schemas, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
+import { NativeEffectNotInvoked } from './adapter.js';
 import { ExecutionError, type ComputeWorkerClient, type ComputeWrite, type ComputeResult } from './compute.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
-import { BrowserError, bytesToBase64, canonicalPath, digest, equalBytes } from './native-types.js';
+import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes, type NativeIdentity, type NativeSnapshot } from './native-types.js';
 import type { VirtualFileSystem } from './vfs.js';
 import { fetchPublic, validatePublicFetchUrl } from './public-fetch.js';
 import { readPublicGenerator } from './public-generator.js';
@@ -19,11 +20,150 @@ export interface DevelopmentContext {
   permit(kind: SegmentRequest['kind'], digest: string): Promise<void>;
   recordStep(step: Omit<BatchStep, 'result'>): Promise<void>;
   transferCapture?(result:unknown,index:number):Promise<unknown>;
-  additional(name: BrowserToolV2, args: Record<string, unknown>, scope: FilesystemCallScope): Promise<unknown>;
+  additional(name: BrowserToolV2, args: Record<string, unknown>, scope: FilesystemCallScope, stepIndex?: number): Promise<unknown>;
 }
 const utf8 = new TextEncoder();
 const native = (path: string) => !path.startsWith('scratch/') && !path.startsWith('imports/');
 const effectError = (code: string, message: string, effect: 'NONE' | 'PARTIAL' | 'UNKNOWN') => new ExecutionError(code,message,effect);
+
+export async function publishViaRestrictedChannel(opts: {
+  channel: (key: string, value: unknown) => Promise<unknown>;
+  key: string;
+  token: string;
+  context: DevelopmentContext;
+  versionOrTool: string;
+  writes: readonly { path: string; bytes: Uint8Array | null }[];
+  beforeNative: Pick<NativeSnapshot, 'identity' | 'revision' | 'files'> | null;
+  assertCurrent: () => Promise<void>;
+  onStartPublication: () => void;
+  allowUncertainReadback?: boolean;
+  wrapPermitError?: boolean;
+}): Promise<{ revision: string; nativeRevision?: string; committed: string[] }> {
+  const { channel, key, token, context, versionOrTool, writes, beforeNative, assertCurrent, onStartPublication } = opts;
+  const writeSet = await Promise.all(writes.map(async entry =>
+    [entry.path, entry.bytes === null ? null : await digest(entry.bytes)]));
+  const beforeNativeRevision = beforeNative?.revision ?? null;
+  const publication = await digest(JSON.stringify([versionOrTool, beforeNativeRevision, token, writeSet]));
+  try {
+    await context.permit('source-publication', publication);
+  } catch (error) {
+    if (!opts.wrapPermitError) throw error;
+    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'REVOKED';
+    throw new ExecutionError(code, 'Staged write publication was denied or unavailable.');
+  }
+  await assertCurrent();
+  const uploadChunks = async (phase: 'write' | 'native_before' | 'native_after', entries: readonly { bytes: Uint8Array | null }[]) => {
+    for (const [index, entry] of entries.entries()) {
+      if (!entry.bytes) continue;
+      for (let offset = 0; offset < entry.bytes.length; offset += 192 * 1024) {
+        await assertCurrent();
+        const chunk = entry.bytes.subarray(offset, offset + 192 * 1024);
+        const ack = await channel(key, { action: 'chunk', token, phase, index, offset, data: bytesToBase64(chunk) }) as { offset?: unknown } | null;
+        if (ack?.offset !== offset + chunk.length) throw new BrowserError('STORAGE_CORRUPT', 'Restricted staging offset is invalid.');
+      }
+    }
+  };
+  const buildNativeMeta = async (snapshot: Pick<NativeSnapshot, 'identity' | 'revision' | 'files'>) => {
+    const entries = Object.entries(snapshot.files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    return {
+      entries: entries.map(([, bytes]) => ({ bytes })),
+      meta: {
+        revision: snapshot.revision,
+        identity: snapshot.identity as NativeIdentity,
+        files: await Promise.all(entries.map(async ([path, bytes]) => ({ path, length: bytes.length, sha256: await digest(bytes) }))),
+      },
+    };
+  };
+  const fileHeaders = writes.map((entry, i) => ({ path: entry.path, length: entry.bytes?.length ?? null, sha256: writeSet[i]![1] }));
+  const paths = writes.map(entry => entry.path);
+  if (!beforeNative) {
+    const stage = await channel(key, { action: 'begin', token, files: fileHeaders }) as { staged?: unknown } | null;
+    if (stage?.staged !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted staging acknowledgement is invalid.');
+    await uploadChunks('write', writes);
+    await assertCurrent();
+    onStartPublication();
+    const result = await channel(key, { action: 'publish', token }) as { revision?: unknown } | null;
+    if (typeof result?.revision !== 'string' || !/^\d+:[a-f0-9]{64}$/.test(result.revision))
+      throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication acknowledgement is invalid.', 'UNKNOWN');
+    try { await assertCurrent(); } catch { throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication lost delivery authority.', 'UNKNOWN'); }
+    return { revision: result.revision, committed: paths };
+  }
+  const beforePayload = await buildNativeMeta(beforeNative);
+  const stage = await channel(key, { action: 'begin', token, files: fileHeaders, native: beforePayload.meta }) as { staged?: unknown } | null;
+  if (stage?.staged !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted staging acknowledgement is invalid.');
+  await uploadChunks('write', writes);
+  await uploadChunks('native_before', beforePayload.entries);
+  await assertCurrent();
+  const prepared = await channel(key, { action: 'prepare_native', token }) as { prepared?: unknown } | null;
+  if (prepared?.prepared !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted native checkpoint acknowledgement is invalid.');
+  const nativeWrites = writes.filter(w => native(w.path));
+  let nativeResult: Awaited<ReturnType<typeof context.vfs.adapter.applyFiles>>;
+  let dispatched = false;
+  try {
+    nativeResult = await context.vfs.adapter.applyFiles(nativeWrites, beforeNative.revision, async () => {
+      await assertCurrent();
+      dispatched = true;
+      const ack = await channel(key, { action: 'dispatch_native', token }) as { dispatched?: unknown } | null;
+      if (ack?.dispatched !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted dispatch record was not acknowledged.');
+    }, assertCurrent);
+  } catch (error) {
+    const noEffect = error instanceof NativeEffectNotInvoked || !dispatched;
+    if (noEffect) {
+      await channel(key, { action: 'fail_native', token, noNativeEffect: true }).catch(() => {
+        onStartPublication();
+        throw new ExecutionError('EFFECT_UNKNOWN', 'Native dispatch journal could not be settled after rejection.', 'UNKNOWN');
+      });
+      onStartPublication();
+      throw error instanceof NativeEffectNotInvoked ? error.cause : error;
+    }
+    onStartPublication();
+    await channel(key, { action: 'fail_native', token, noNativeEffect: false, status: 'UNKNOWN',
+      uncertainPaths: nativeWrites.map(w => w.path) }).catch(() => undefined);
+    throw new ExecutionError('EFFECT_UNKNOWN', 'Native effect was dispatched; inspect current bytes before retrying.', 'UNKNOWN');
+  }
+  onStartPublication();
+  const settleAfterNative = async (allowUncertain?: 'PARTIAL' | 'UNKNOWN', committed?: string[], uncertainPaths?: string[]) => {
+    const afterNative = await context.vfs.adapter.snapshot().catch(() => null);
+    if (!afterNative) return null;
+    const afterPayload = await buildNativeMeta(afterNative);
+    const ack = await channel(key, { action: 'begin_after_native', token, native: afterPayload.meta }) as { staged?: unknown } | null;
+    if (ack?.staged !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted post-commit staging acknowledgement is invalid.');
+    await uploadChunks('native_after', afterPayload.entries);
+    return await channel(key, {
+      action: 'publish_native', token,
+      ...(allowUncertain ? { allowUncertain } : {}),
+      ...(committed ? { committed } : {}),
+      ...(uncertainPaths ? { uncertainPaths } : {}),
+    }) as { status?: string; revision?: unknown; nativeRevision?: string } | null;
+  };
+  if (nativeResult.status !== 'SUCCEEDED') {
+    if (opts.allowUncertainReadback && nativeWrites.length === writes.length) {
+      const settled = await settleAfterNative(nativeResult.status, nativeResult.committed, nativeResult.uncertainPaths).catch(() => null);
+      if (settled?.status === 'SUCCEEDED' && typeof settled.revision === 'string' && /^\d+:[a-f0-9]{64}$/.test(settled.revision)) {
+        try { await assertCurrent(); } catch { throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication lost delivery authority.', 'UNKNOWN'); }
+        return { revision: settled.revision, nativeRevision: settled.nativeRevision, committed: paths };
+      }
+    } else {
+      await channel(key, {
+        action: 'fail_native', token, noNativeEffect: false,
+        status: nativeResult.status, committed: nativeResult.committed,
+        ...(nativeResult.uncertainPaths ? { uncertainPaths: nativeResult.uncertainPaths } : {}),
+      }).catch(() => undefined);
+    }
+    throw new ExecutionError(nativeResult.error?.code ?? 'EFFECT_UNKNOWN', 'Guest publication requires reconciliation.', nativeResult.status);
+  }
+  const published = await settleAfterNative(undefined, nativeResult.committed, nativeResult.uncertainPaths).catch(async () => {
+    await channel(key, { action: 'fail_native', token, noNativeEffect: false,
+      status: 'PARTIAL', committed: nativeResult.committed }).catch(() => undefined);
+    return null;
+  });
+  if (published?.status !== 'SUCCEEDED' || typeof published.revision !== 'string' || !/^\d+:[a-f0-9]{64}$/.test(published.revision)) {
+    const status = published?.status === 'UNKNOWN' ? 'UNKNOWN' : 'PARTIAL';
+    throw new ExecutionError('PARTIAL_EFFECT', 'Native bytes or durable scratch/journal record could not be verified.', status);
+  }
+  try { await assertCurrent(); } catch { throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication lost delivery authority.', 'UNKNOWN'); }
+  return { revision: published.revision, nativeRevision: published.nativeRevision, committed: paths };
+}
 
 async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: DevelopmentContext,
   engine: ComputeWorkerClient, stepIndex?:number) {
@@ -46,25 +186,17 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   // Pure computation and native read-only access do not authorize a private manifest read.
   // Publication needs the local revision, including for native writes.
   const needsLocalView = writeRules.length > 0 || viewRules.some(rule=>!native(rule));
-  // A restricted scratch-only guest never receives a local manifest.
-  // The privileged background retains the exact revision behind an opaque token.
+  // A restricted write guest never receives a local manifest or key-value storage read.
+  // The privileged background retains the exact local revision and checkpoint/journal
+  // control behind an opaque one-use preparation token.
   const privateCompute=context.vfs.store.privateCompute?.bind(context.vfs.store);
   const restricted=!!privateCompute&&['execute_js','batch'].includes(context.envelope.tool)&&
     !context.envelope.permissions.includes('READ_SOURCE')&&writeRules.length>0&&
-    !readRules.length&&!pins.length&&writeRules.every(rule=>rule.startsWith('scratch/'));
+    !readRules.length&&!pins.length;
   const privateKey=restricted&&context.vfs.scope?context.vfs.scope.epochPrefix+':operation:'+context.envelope.operationId:null;
   let privateToken:string|null=null;
-  if(restricted){
-    if(!privateKey)throw new BrowserError('SCOPE_DENIED','Exact Binding required for private computation.');
-    const prepared=await privateCompute!(privateKey,{action:'prepare',args:context.envelope.args,...(stepIndex===undefined?{}:{stepIndex})}) as {token?:unknown}|null;
-    if(typeof prepared?.token!=='string'||!/^[a-f0-9-]{36}$/.test(prepared.token))
-      throw new BrowserError('STORAGE_CORRUPT','Restricted preparation token is invalid.');
-    privateToken=prepared.token;
-  }
   let publicationStarted=false;
   try{
-  const localView = needsLocalView&&!restricted ? await context.vfs.localView() : null;
-  const publicationView=privateToken??localView?.revision.value??null;
   // Directory access grants visibility, not a request to hydrate every native
   // asset. Enumerate metadata only, then read explicitly requested bytes.
   const hasNativeAssets = nativeRules.some(rule => rule.startsWith('src/'));
@@ -73,6 +205,16 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     : [{path:'main.pjs'}, {path:'index.html'}];
   const nativePaths = nativeManifest.map(row => row.path)
     .filter(path => pathMatchesRules(path, nativeRules)).sort();
+  if(restricted){
+    if(!privateKey)throw new BrowserError('SCOPE_DENIED','Exact Binding required for private computation.');
+    const prepared=await privateCompute!(privateKey,{action:'prepare',args:context.envelope.args,
+      ...(stepIndex===undefined?{}:{stepIndex}),...(nativePaths.length?{nativePaths}:{})}) as {token?:unknown}|null;
+    if(typeof prepared?.token!=='string'||!/^[a-f0-9-]{36}$/.test(prepared.token))
+      throw new BrowserError('STORAGE_CORRUPT','Restricted preparation token is invalid.');
+    privateToken=prepared.token;
+  }
+  const localView = needsLocalView&&!restricted ? await context.vfs.localView() : null;
+  const publicationView=privateToken??localView?.revision.value??null;
   // The declared native view is bounded before the guest starts. Request an
   // exact path/subdirectory rather than an unbounded src/ grant when the
   // generator has more entries than the operation's read budget.
@@ -297,7 +439,9 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     if(error instanceof ExecutionError)throw error;
     throw new ExecutionError('INVALID_INPUT','Guest result is not serializable.');
   }
-  const before=writes.some(entry=>native(entry.path))?await context.vfs.snapshot():null;
+  const hasNativeWrite=writes.some(entry=>native(entry.path));
+  const before=hasNativeWrite?await (restricted?context.vfs.adapter.snapshot():context.vfs.snapshot()):null;
+  const beforeNativeRevision=before?((before as {nativeRevision?:string}).nativeRevision??before.revision):null;
   if(before){
     await assertNativeManifestUnchanged();
     assertNativeUnchanged(new Map<string,Uint8Array|null>(
@@ -313,44 +457,35 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     return {result:outcome.result,consoleOutput:outcome.consoleOutput,filesWritten:[],effects:[]};
   }
   if(publicationView===null)throw new ExecutionError('SCOPE_DENIED','Guest write has no authorized publication view.');
-  const writeSet=await Promise.all(writes.map(async entry=>
-    [entry.path,entry.bytes===null?null:await digest(entry.bytes)]));
-  const publication=await digest(JSON.stringify([version,before?.nativeRevision??null,publicationView,writeSet]));
-  try{await context.permit('source-publication',publication);}
-  catch(error){
-    const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
-    throw new ExecutionError(code,'Staged write publication was denied or unavailable.');
-  }
-  await assertComputeCurrent();
   let revision:string;
   if(privateToken&&privateKey){
-    const stage=await privateCompute!(privateKey,{action:'begin',token:privateToken,
-      files:writes.map((entry,i)=>({path:entry.path,length:entry.bytes?.length??null,sha256:writeSet[i]![1]}))}) as {staged?:unknown}|null;
-    if(stage?.staged!==true)throw new BrowserError('STORAGE_CORRUPT','Restricted staging acknowledgement is invalid.');
-    for(const [index,entry] of writes.entries()){
-      if(!entry.bytes)continue;
-      for(let offset=0;offset<entry.bytes.length;offset+=192*1024){
-        await assertComputeCurrent();
-        const chunk=entry.bytes.subarray(offset,offset+192*1024);
-        const ack=await privateCompute!(privateKey,{action:'chunk',token:privateToken,index,offset,data:bytesToBase64(chunk)}) as {offset?:unknown}|null;
-        if(ack?.offset!==offset+chunk.length)throw new BrowserError('STORAGE_CORRUPT','Restricted staging offset is invalid.');
-      }
+    const published=await publishViaRestrictedChannel({
+      channel:privateCompute!,key:privateKey,token:privateToken,context,versionOrTool:version,writes,
+      beforeNative:before?{identity:before.identity,revision:beforeNativeRevision!,files:before.files}:null,
+      assertCurrent:assertComputeCurrent,
+      onStartPublication:()=>{publicationStarted=true;},
+      allowUncertainReadback:true,wrapPermitError:true,
+    });
+    revision=published.revision;
+  }else{
+    const writeSet=await Promise.all(writes.map(async entry=>
+      [entry.path,entry.bytes===null?null:await digest(entry.bytes)]));
+    const publication=await digest(JSON.stringify([version,beforeNativeRevision,publicationView,writeSet]));
+    try{await context.permit('source-publication',publication);}
+    catch(error){
+      const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
+      throw new ExecutionError(code,'Staged write publication was denied or unavailable.');
     }
     await assertComputeCurrent();
-    publicationStarted=true;
-    const result=await privateCompute!(privateKey,{action:'publish',token:privateToken}) as {revision?:unknown}|null;
-    if(typeof result?.revision!=='string'||!/^\d+:[a-f0-9]{64}$/.test(result.revision))
-      throw new ExecutionError('EFFECT_UNKNOWN','Restricted publication acknowledgement is invalid.','UNKNOWN');
-    try{await assertComputeCurrent();}catch{throw new ExecutionError('EFFECT_UNKNOWN','Restricted publication lost delivery authority.','UNKNOWN');}
-    revision=result.revision;
-  }else if(before){
-    const result=await context.vfs.writeBatch(writes,before.revision,context.envelope.operationId,assertComputeCurrent);
-    if(result.status!=='SUCCEEDED')
-      throw new ExecutionError(result.error?.code??'EFFECT_UNKNOWN','Guest publication requires reconciliation.',result.status);
-    revision=result.revision;
-  }else{
-    const result=await context.vfs.writeLocalBatch(writes,publicationView,context.envelope.operationId,assertComputeCurrent);
-    revision=result.value;
+    if(before){
+      const result=await context.vfs.writeBatch(writes,before.revision,context.envelope.operationId,assertComputeCurrent);
+      if(result.status!=='SUCCEEDED')
+        throw new ExecutionError(result.error?.code??'EFFECT_UNKNOWN','Guest publication requires reconciliation.',result.status);
+      revision=result.revision;
+    }else{
+      const result=await context.vfs.writeLocalBatch(writes,publicationView,context.envelope.operationId,assertComputeCurrent);
+      revision=result.value;
+    }
   }
   return {result:outcome.result,consoleOutput:outcome.consoleOutput,filesWritten:paths,
     effects:[{kind:'files' as const,paths,revision,outcome:'verified' as const}]};
@@ -362,9 +497,14 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   }
 }
 async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: DevelopmentContext, fs: FilesystemV2,
-  scope: FilesystemCallScope, fetchImpl?: typeof fetch) {
+  scope: FilesystemCallScope, fetchImpl?: typeof fetch, stepIndex?: number) {
   await context.assertCurrent();
-  const local = await context.vfs.localView();
+  const writePrivate = !context.envelope.permissions.includes('READ_SOURCE')
+    ? context.vfs.store.writePrivate?.bind(context.vfs.store) : undefined;
+  const privateKey = writePrivate && context.vfs.scope
+    ? context.vfs.scope.epochPrefix + ':operation:' + context.envelope.operationId : null;
+  if (writePrivate && !privateKey) throw new BrowserError('SCOPE_DENIED', 'Exact Binding required for restricted retrieval.');
+  const local = writePrivate ? null : await context.vfs.localView();
   const hosts = await context.vfs.store.get<string[]>('perch:fetch-approved-hosts') ?? [];
   const destinations = args.requests.map(request=>request.path);
   const nativeDestinations = destinations.filter(path=>path.startsWith('src/'));
@@ -385,35 +525,51 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
     if(request.method==='POST' && utf8.encode(request.body).byteLength>262_144)
       throw new BrowserError('LIMIT_EXCEEDED','Fetch body exceeds 256 KiB.');
   }
-  let before: Awaited<ReturnType<VirtualFileSystem['snapshot']>>|null = null;
+  let beforeSnapshot: Awaited<ReturnType<VirtualFileSystem['snapshot']>>|null = null;
+  let beforeNative: NativeSnapshot|null = null;
   if(nativeDestinations.length) {
     const probe=await context.vfs.adapter.probe();
     if(!probe.ready||!probe.sourceRead||!probe.sourceWrite||probe.sourceWriteBlocked.length)
       throw new BrowserError('NATIVE_CONFLICT','Native source is not currently writable.');
-    before=await context.vfs.snapshot();
+    if(writePrivate) beforeNative = await context.vfs.adapter.snapshot();
+    else beforeSnapshot = await context.vfs.snapshot();
   }
-  const existing = new Set([...Object.keys(before?.files??{}),...local.files.map(file=>file.path)]);
+  const beforeFiles = beforeSnapshot?.files ?? beforeNative?.files ?? {};
+  const existing = new Set([...Object.keys(beforeFiles),...(local?.files.map(file=>file.path)??[])]);
   checkPaths([...new Set([...existing,...destinations])]);
   for (const request of args.requests) {
+    if(!request.path.startsWith('src/') && writePrivate) continue;
     const metadata = request.path.startsWith('src/')
-      ? (before && Object.hasOwn(before.files,request.path)
-        ? {sha256:await digest(before.files[request.path]!)} : undefined)
-      : local.files.find(file=>file.path === request.path);
+      ? (Object.hasOwn(beforeFiles,request.path)
+        ? {sha256:await digest(beforeFiles[request.path]!)} : undefined)
+      : local!.files.find(file=>file.path === request.path);
     if (request.ifAbsent ? metadata : metadata?.sha256 !== request.ifSha256)
       throw new BrowserError('STALE_REVISION','Retrieval destination precondition failed.');
   }
-  // A known conflicting retained effect is a preflight failure, not a
-  // reason to dispatch a fresh public POST and discover the Hold afterward.
-  const holds = await context.vfs.unresolved();
-  if(holds.some(row=>row.paths.some(path=>destinations.includes(path)) ||
-      (row.kind==='SAVE'&&nativeDestinations.length)))
-    throw new BrowserError('NATIVE_CONFLICT','Reconcile the conflicting retained destination effect before retrieval.');
-  await context.assertCurrent();
-  const effect = await digest(JSON.stringify(args.requests));
-  await context.permit(post ? 'public-post' : 'public-get', effect);
+  let privateToken: string | null = null;
+  let publicationStarted = false;
+  if(writePrivate && privateKey) {
+    const preflight = await writePrivate(privateKey, {
+      action: 'preflight', tool: 'fetch_url', args: context.envelope.args,
+      ...(stepIndex === undefined ? {} : { stepIndex }),
+    }) as { token?: unknown } | null;
+    if (typeof preflight?.token !== 'string' || !/^[a-f0-9-]{36}$/.test(preflight.token))
+      throw new BrowserError('STORAGE_CORRUPT', 'Restricted retrieval token is invalid.');
+    privateToken = preflight.token;
+  } else {
+    // A known conflicting retained effect is a preflight failure, not a
+    // reason to dispatch a fresh public POST and discover the Hold afterward.
+    const holds = await context.vfs.unresolved();
+    if(holds.some(row=>row.paths.some(path=>destinations.includes(path)) ||
+        (row.kind==='SAVE'&&nativeDestinations.length)))
+      throw new BrowserError('NATIVE_CONFLICT','Reconcile the conflicting retained destination effect before retrieval.');
+  }
   let transferred = 0;
-  const writes = [], receipts = [];
+  const writes = [], rawWrites: {path: string; bytes: Uint8Array}[] = [], receipts = [];
   try {
+    await context.assertCurrent();
+    const effect = await digest(JSON.stringify(args.requests));
+    await context.permit(post ? 'public-post' : 'public-get', effect);
     for (const request of args.requests) {
       await context.assertCurrent();
       const time = Math.min(args.timeoutMs ?? 30_000, context.envelope.deadlineMs - Date.now());
@@ -425,14 +581,28 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
         maxBytes:16 * 1024 * 1024 - transferred, signal:context.signal,
       });
       transferred += response.bytes.length;
+      rawWrites.push({path:request.path, bytes:response.bytes});
       writes.push({path:request.path, encoding:'base64' as const, content:bytesToBase64(response.bytes),
         ifAbsent:request.ifAbsent, ifSha256:request.ifSha256});
       receipts.push({path:request.path,status:response.status,bytes:response.bytes.length,
         mime:response.contentType.slice(0,128),sha256:await digest(response.bytes),
         ...(response.textPreview===undefined?{}:{textPreview:response.textPreview})});
     }
-    const result = await fs.publishWrites({files:writes,expectedLocalRevision:local.revision.value,
-      ...(before?{expectedSourceRevision:before.nativeRevision}:{})},scope);
+    if (writePrivate && privateKey && privateToken) {
+      const published = await publishViaRestrictedChannel({
+        channel: writePrivate, key: privateKey, token: privateToken, context, versionOrTool: 'fetch_url',
+        writes: rawWrites, beforeNative: beforeNative ? { identity: beforeNative.identity, revision: beforeNative.revision, files: beforeNative.files } : null,
+        assertCurrent: context.assertCurrent, onStartPublication: () => { publicationStarted = true; },
+      });
+      const publication = {
+        status: 'SUCCEEDED' as const, committed: published.committed,
+        ...(published.nativeRevision ? { nativeRevision: published.nativeRevision, sourceRevision: { value: published.nativeRevision, verified: true } } : {}),
+        localRevision: { value: published.revision, verified: true },
+      };
+      return { status: 'SUCCEEDED' as const, publication, receipts };
+    }
+    const result = await fs.publishWrites({files:writes,expectedLocalRevision:local!.revision.value,
+      ...(beforeSnapshot?{expectedSourceRevision:beforeSnapshot.nativeRevision}:{})},scope);
     // A nested publication receipt must never be promoted to a successful
     // terminal outcome. A verified POST response plus uncertain publication
     // is at least a partial external effect.
@@ -442,14 +612,34 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
     if (post && receipts.length)
       throw effectError('PARTIAL_EFFECT','Public POST completed but destination publication did not verify.','PARTIAL');
     throw error;
+  } finally {
+    if (writePrivate && privateKey && privateToken && !publicationStarted)
+      await writePrivate(privateKey, { action: 'abort', token: privateToken }).catch(() => undefined);
   }
 }
-async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: DevelopmentContext, fetchImpl?: typeof fetch) {
+async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: DevelopmentContext, fetchImpl?: typeof fetch, stepIndex?: number) {
   const names = args.generators.map(row=>row.slug);
   if (new Set(names).size !== names.length) throw new BrowserError('INVALID_INPUT','Duplicate public generator.');
   const revisions = [], imports: Record<string,Uint8Array> = Object.create(null);
   let transferred = 0;
-  const local = await context.vfs.localView();
+  const writePrivate = !context.envelope.permissions.includes('READ_SOURCE')
+    ? context.vfs.store.writePrivate?.bind(context.vfs.store) : undefined;
+  const privateKey = writePrivate && context.vfs.scope
+    ? context.vfs.scope.epochPrefix + ':operation:' + context.envelope.operationId : null;
+  if (writePrivate && !privateKey) throw new BrowserError('SCOPE_DENIED', 'Exact Binding required for restricted import.');
+  const local = writePrivate ? null : await context.vfs.localView();
+  let privateToken: string | null = null;
+  let publicationStarted = false;
+  if (writePrivate && privateKey) {
+    const preflight = await writePrivate(privateKey, {
+      action: 'preflight', tool: 'fetch_generator', args: context.envelope.args,
+      ...(stepIndex === undefined ? {} : { stepIndex }),
+    }) as { token?: unknown } | null;
+    if (typeof preflight?.token !== 'string' || !/^[a-f0-9-]{36}$/.test(preflight.token))
+      throw new BrowserError('STORAGE_CORRUPT', 'Restricted import token is invalid.');
+    privateToken = preflight.token;
+  }
+  try {
   await context.permit('public-get', await digest(JSON.stringify(args.generators)));
   for (const generator of args.generators) {
     await context.assertCurrent();
@@ -512,10 +702,24 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
     for(const path of paths) imports[versionPrefix + 'files/' + path]=first.files[path]!.slice();
     revisions.push({...receipt,paths});
   }
+  if (writePrivate && privateKey && privateToken) {
+    const entries = Object.entries(imports).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map(([path, bytes]) => ({ path, bytes }));
+    const published = await publishViaRestrictedChannel({
+      channel: writePrivate, key: privateKey, token: privateToken, context, versionOrTool: 'fetch_generator',
+      writes: entries, beforeNative: null, assertCurrent: context.assertCurrent,
+      onStartPublication: () => { publicationStarted = true; },
+    });
+    return { imports: revisions, localRevision: { value: published.revision, verified: true } };
+  }
   await context.permit('source-publication', await digest(JSON.stringify(revisions)));
-  const revision = await context.vfs.publishImportedFiles(names, imports, local.revision.value,
+  const revision = await context.vfs.publishImportedFiles(names, imports, local!.revision.value,
     context.envelope.operationId, context.assertCurrent);
   return {imports:revisions,localRevision:revision};
+  } finally {
+    if (writePrivate && privateKey && privateToken && !publicationStarted)
+      await writePrivate(privateKey, { action: 'abort', token: privateToken }).catch(() => undefined);
+  }
 }
 
 /** Admission describes possible effects; a successful receipt describes actual
@@ -598,9 +802,9 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
       if (!engine) throw new BrowserError('UNSUPPORTED_INTERFACE','Isolated compute worker unavailable.');
       return scopedCompute(browserToolSchemas.execute_js.parse(args),context,engine,stepIndex);
     }
-    if (name === 'fetch_url') return retrieve(browserToolSchemas.fetch_url.parse(args),context,fs,scope,fetchImpl);
-    if (name === 'fetch_generator') return importPublic(browserToolSchemas.fetch_generator.parse(args),context,fetchImpl);
-    return context.additional(name,args,scope);
+    if (name === 'fetch_url') return retrieve(browserToolSchemas.fetch_url.parse(args),context,fs,scope,fetchImpl,stepIndex);
+    if (name === 'fetch_generator') return importPublic(browserToolSchemas.fetch_generator.parse(args),context,fetchImpl,stepIndex);
+    return context.additional(name,args,scope,stepIndex);
   };
   if (tool !== 'batch') return run(tool,args);
   return executeBatch(args as unknown as BatchArgumentsV2, context, fs, scope, run);

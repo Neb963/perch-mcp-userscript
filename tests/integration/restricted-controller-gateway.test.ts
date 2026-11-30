@@ -242,3 +242,161 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
 
  }finally{await controller?.pause();await h.close();}
 });
+
+test('restricted controller publishes native/mixed execute_js and write-only page_eval/fetch_url/fetch_generator without READ_SOURCE',{timeout:60000},async()=>{
+ const installationId=crypto.randomUUID(),pairingInstanceId=crypto.randomUUID();
+ const h=await createCapacityHarness(0,developmentFixtureFlags,{installationId});
+ const store=new MemoryStore();
+ await store.set('perch:fetch-approved-hosts',['cdn.perchance.org']);
+ const id='perch-mcp@neb963.local',url='https://perchance.org/restricted-write#edit';
+ const sender:ExtensionSender={id,frameId:0,documentId:crypto.randomUUID(),documentLifecycle:'active',url,origin:'https://perchance.org',tab:{id:9,url}};
+ const listeners:((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)[]=[];
+ const dispatch=async(message:unknown,from:ExtensionSender)=>{
+   for(const listener of listeners){const reply=listener(message,from);if(reply!==undefined)return reply;}
+   throw Error('No fixture background listener');
+ };
+ const api:PrivilegedBrowser={
+   runtime:{id,getURL:path=>'moz-extension://fixture/'+path,onMessage:{addListener:handler=>listeners.push(handler)},sendMessage:message=>dispatch(message,sender)},
+   tabs:{get:async()=>({id:9,url}),query:async()=>[],captureTab:async()=>{throw Error('Unexpected capture');},
+     sendMessage:async(_tabId,message)=>{const req=message as {requestId:string};return {ok:true,requestId:req.requestId,origin:'https://perchance.org'};}},
+ };
+ const fetcher=((url:Parameters<typeof fetch>[0],init?:Parameters<typeof fetch>[1])=>h.mf.dispatchFetch(String(url),init as never)) as unknown as typeof fetch;
+ const publicId='b95e4473dace29730b4433ad33b4c64c';
+ const {JSDOM}=await import('jsdom');
+ const dom=new JSDOM(`<iframe id="outputIframeEl" src="https://${publicId}.perchance.org/restricted-write"></iframe>`,{url:'https://perchance.org/restricted-write#edit'});
+ const frame=dom.window.document.querySelector('#outputIframeEl')! as unknown as HTMLIFrameElement;
+ let modelText='initial main',templateText='<p>initial</p>',throwNativeSetter=false,generation:string|null=null,epoch=0;
+ const srcMap=new Map<string,Uint8Array>();
+ const page:Record<string,unknown>={
+   generatorPublicId:publicId,
+   app:{data:{generator:{id:'restricted-write',name:'restricted-write'}}},
+   modelTextEditor:{state:{readOnly:false},getValue:()=>modelText,setValue:(v:string)=>{if(throwNativeSetter)throw Error('native setter fault');modelText=v;}},
+   outputTemplateEditor:{state:{readOnly:false},getValue:()=>templateText,setValue:(v:string)=>{templateText=v;}},
+   hardReloadOutputIframe:async()=>{generation=/generation:"([^"]+)"/.exec(String(page.__aiAgentPreambleJs))?.[1]??null;epoch++;},
+   srcState:{ready:async()=>undefined,idle:async()=>undefined,getDraftId:()=>'',
+     list:()=>[...srcMap.keys()].sort(),
+     readFile:(k:string)=>srcMap.get(k)?.slice(),
+     writeFile:(k:string,b:Uint8Array)=>{srcMap.set(k,b.slice());},
+     deleteFile:(k:string)=>{srcMap.delete(k);},
+     manifestForIframe:()=>Object.fromEntries([...srcMap.entries()].map(([k,v])=>[k,{key:k,size:v.length}])),
+     hasPending:()=>false},
+   __editorReady:true,__draftChoiceSettled:true,currentInterfaceMode:'edit',
+   aiAgentActivityState:()=>({active:false,unknown:false,reason:''}),__aiGeneratorGuard:{blocked:()=>false},
+ };
+ const adapter=new NativeAdapter(page as never);
+ const {DevelopmentPreview}=await import('../../apps/extension/src/development-preview.js');
+ frame.contentWindow!.postMessage=((req:Record<string,unknown>)=>{
+   queueMicrotask(async()=>{
+     const isDiag=String(req.js).startsWith('return (() => { const p=document.__perchanceInternal');
+     const panelHash=await digest(JSON.stringify(['restricted-write',modelText,templateText]));
+     const srcHash=await digest(JSON.stringify([...srcMap.entries()].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>[k,k])));
+     const payload=isDiag?{receipt:{revision:panelHash,srcRevision:srcHash,epoch,srcHasPending:false,srcChangedDuringRender:false},
+       generation,consoleOutput:[],errors:[],warnings:[],preambleRan:!!generation}
+       :req.js==='return 6 * 7;'?42:'data:text/plain;base64,ZXZhbC1vayE=';
+     dom.window.dispatchEvent(new dom.window.MessageEvent('message',{source:frame.contentWindow as unknown as Window,
+       origin:`https://${publicId}.perchance.org`,data:{type:'evaluateJsResponse',callerId:req.callerId,result:payload,error:null}}));
+   });
+ }) as Window['postMessage'];
+ let preview:InstanceType<typeof DevelopmentPreview>|undefined;
+ const toolFetch=(async(urlInput:Parameters<typeof fetch>[0],init?:Parameters<typeof fetch>[1])=>{
+   const raw=String(urlInput);
+   if(raw==='https://cdn.perchance.org/data.txt')
+     return new Response(init?.method==='POST'?'posted:'+(init.body??''):'fetched-scratch',{status:200,headers:{'Content-Type':'text/plain'}});
+   if(raw==='https://cdn.perchance.org/src.txt')
+     return new Response('fetched-src',{status:200,headers:{'Content-Type':'text/plain'}});
+   if(raw==='https://perchance.org/api/getGeneratorPageData')
+     return new Response(JSON.stringify({generator:{id:'g-pub',name:'public-demo',modelText:'pub\n  item',outputTemplate:'<p>pub</p>',srcManifest:{}}}),
+       {status:200,headers:{'Content-Type':'application/json'}});
+   throw Error('Unexpected fetch URL: '+raw);
+ }) as unknown as typeof fetch;
+ let controller:BrowserController|undefined;
+ try{
+   await store.set('perch:installation-id',installationId);
+   await store.set('perch:pairing',{...h.syntheticPairing(),pairingInstanceId});
+   const activation=installPrivilegedExtensionServices(api,store,undefined,fetcher);
+   await activation.transition('activate',0,crypto.randomUUID(),{legacyUserscriptStopped:true,existingEffectsReconciled:true,freshPairingAccepted:true});
+   const approval=await dispatch({type:PAIRING_APPROVAL_CHANNEL,action:'approve',requestId:crypto.randomUUID(),expectedOrigin:'https://capacity.test',expectedInstanceId:pairingInstanceId},{id,frameId:0,url:api.runtime.getURL('manager.html')});
+   assert.equal((approval as {ok:boolean}).ok,true);
+   const permissions=['COMPUTE','WRITE_SOURCE','PREVIEW_CONTROL','PREVIEW_EXECUTE','FETCH_PUBLIC','FETCH_POST'];
+   const connector=await h.request('/api/v1/admin/connectors',{expectedRevision:(await h.get('/api/v1/admin/state')).revision,label:'WriteOnlyAll',permissionCeiling:permissions});
+   const w=await h.request('/api/v1/admin/workspaces',{label:'WriteOnlyAll',contractVersion:2,connectorId:connector.id,expectedConnectorRevision:connector.revision,permissions});
+   const binding={generatorId:'restricted-write',slug:'restricted-write',draftId:'',browserInstallationId:installationId};
+   const rebind=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId:w.id,expectedRevision:w.revision,binding,tabInstanceId:'restricted-write',adapterVersion:'2'});
+   const bound=await h.request('/api/v1/admin/workspaces/'+w.id+'/rebind',{expectedRevision:w.revision,expectedConnectorRevision:connector.revision,binding,bindingProof:rebind.proof});
+   const client=new BackgroundStateClient(api.runtime);
+   const transport=new GatewayTransport(client,fetcher);
+   await transport.initialize();
+   controller=new BrowserController(adapter,client,transport,{supports:()=>false,call:async()=>{throw Error('retired');},callDevelopment:context=>executeDevelopment({
+     ...context,additional:(name,args,scope,stepIndex)=>{
+       preview??=new DevelopmentPreview(page,dom.window.document,async()=>(await adapter.snapshot()).revision);
+       return preview.run(name,args,context,scope,stepIndex);
+     },
+   },{execute:executeCompute},toolFetch)},()=>{},undefined,undefined,client);
+   await controller.attach(bound);
+   const f:CapacityFixture={workspaceId:String(w.id),agentId:String(connector.id),binding,lease:{},props:{},permissions};
+   const token=await issueSyntheticToken(h,f);
+   const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),bindingGeneration:Number(bound.bindingGeneration)});
+   const callTool=async(tool:string,extra:Record<string,unknown>)=>{
+     const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+     const args={target,operationKey,waitMs:10000,...extra};
+     const first=await syntheticMcp(h,f,token,tool,args);
+     return ['SUCCEEDED','REJECTED','CANCELLED','PARTIAL','UNKNOWN'].includes(String(first.phase))
+       ? first : syntheticMcp(h,f,token,'operation_status',{target,operationKey,waitMs:10000});
+   };
+   const mixed=await callTool('execute_js',{js:'await fs.writeTextFile("main.pjs","native via compute"); await fs.writeTextFile("scratch/mixed.txt","mixed-ok"); return 99;',access:{write:['main.pjs','scratch/mixed.txt']}});
+   assert.equal(mixed.phase,'SUCCEEDED',JSON.stringify(mixed));
+   assert.equal(modelText,'native via compute');
+
+   const refreshRes=await callTool('page_refresh',{});
+   assert.equal(refreshRes.phase,'SUCCEEDED',JSON.stringify(refreshRes));
+
+   const evalRes=await callTool('page_eval',{js:'return "data:text/plain;base64,ZXZhbC1vayE=";',resultPath:'scratch/eval.txt'});
+   assert.equal(evalRes.phase,'SUCCEEDED',JSON.stringify(evalRes));
+
+   const fetchGet=await callTool('fetch_url',{requests:[
+     {url:'https://cdn.perchance.org/data.txt',path:'scratch/fetched.txt',ifAbsent:true},
+     {url:'https://cdn.perchance.org/src.txt',path:'src/fetched.txt',ifAbsent:true},
+   ],timeoutMs:5000});
+   assert.equal(fetchGet.phase,'SUCCEEDED',JSON.stringify(fetchGet));
+   assert.equal(new TextDecoder().decode(srcMap.get('fetched.txt')),'fetched-src');
+
+   const fetchPost=await callTool('fetch_url',{requests:[
+     {method:'POST',url:'https://cdn.perchance.org/data.txt',body:'hi',path:'scratch/posted.txt',ifAbsent:true},
+   ],timeoutMs:5000});
+   assert.equal(fetchPost.phase,'SUCCEEDED',JSON.stringify(fetchPost));
+
+   const fetchGen=await callTool('fetch_generator',{generators:[{slug:'public-demo'}],timeoutMs:5000});
+   assert.equal(fetchGen.phase,'SUCCEEDED',JSON.stringify(fetchGen));
+
+   const {BoundObjectStore,resolveBindingStorage}=await import('../../apps/extension/src/binding-storage.js');
+   const root=(await store.list()).find(k=>k.endsWith(':root:local'))!;
+   const epoch=Number(root.split(':epoch:')[1]!.split(':')[0]);
+   const readScope=await resolveBindingStorage({workspaceId:f.workspaceId,installationId,assignmentGeneration:Number(bound.assignmentGeneration),
+     bindingGeneration:Number(bound.bindingGeneration),epoch,generatorId:binding.generatorId,draftId:''},()=>undefined,true);
+   const view=await new BoundObjectStore(store,readScope,64*1024*1024).localView();
+   assert.equal(new TextDecoder().decode(await view.read('scratch/mixed.txt')),'mixed-ok');
+   assert.equal(new TextDecoder().decode(await view.read('scratch/eval.txt')),'eval-ok!');
+   assert.equal(new TextDecoder().decode(await view.read('scratch/fetched.txt')),'fetched-scratch');
+   assert.equal(new TextDecoder().decode(await view.read('scratch/posted.txt')),'posted:hi');
+   assert.ok(view.files.some(file=>file.path==='imports/public-demo/main.pjs'));
+   await assert.rejects(client.get(root));
+   assert.ok(!(await client.list()).includes(root));
+
+   // Post-dispatch native throw retains unresolved Hold & checkpoint and blocks new mutating work.
+   throwNativeSetter=true;
+   const faultRes=await callTool('execute_js',{js:'await fs.writeTextFile("main.pjs","should hold");',access:{write:['main.pjs']}});
+   assert.equal(faultRes.phase,'UNKNOWN',JSON.stringify(faultRes));
+   assert.equal(faultRes.effectState,'UNKNOWN');
+   const journals=await Promise.all((await store.list()).filter(k=>k.includes(':journal:')).map(k=>store.get<{state:string;checkpointId?:string;gatewayOperationId?:string}>(k)));
+   assert.ok(journals.some(j=>j?.gatewayOperationId===faultRes.operationId&&j?.state==='UNKNOWN'&&j?.checkpointId));
+   throwNativeSetter=false;
+   const heldResp=await h.mf.dispatchFetch('https://capacity.test/mcp/'+f.agentId,{method:'POST',
+     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+     body:JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',params:{name:'execute_js',
+       arguments:{target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),js:'await fs.writeTextFile("main.pjs","blocked");',access:{write:['main.pjs']},waitMs:10000}}})});
+   const heldJson=await heldResp.json() as {result:{isError:boolean;structuredContent:{phase:string;error?:{code:string}}}};
+   assert.equal(heldJson.result.isError,true);
+   assert.equal(heldJson.result.structuredContent.phase,'UNKNOWN');
+   assert.equal(heldJson.result.structuredContent.error?.code,'EFFECT_UNKNOWN');
+ }finally{await controller?.pause();await h.close();}
+});

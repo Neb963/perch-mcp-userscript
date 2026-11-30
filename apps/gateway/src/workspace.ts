@@ -1221,7 +1221,8 @@ export class Workspace {
         const mayProgress=(o:Operation)=>['DISPATCHED','RUNNING'].includes(o.phase)&&
           !o.cancelRequested&&o.deadlineMs>Date.now();
         const phase=op.phase,terminalDigest=op.terminalResultDigest??null,progress=mayProgress(op);
-        const proof=await rpc<{operationId:string;grantId:string;storageScope:unknown;permissions:string[];computeSegment?:unknown}>(registry(this.env),
+        const proof=await rpc<{operationId:string;grantId:string;storageScope:unknown;permissions:string[];
+          computeSegment?:unknown;writeAuthority?:boolean;writeSegment?:unknown}>(registry(this.env),
           '/internal/v2/operation-journal-proof',{props:op.props,agentId:op.agentId,target:op.target,
             operationId,phase,epoch:l.epoch,bindingRevision:l.bindingRevision,credentialEpoch:l.credentialEpoch,
             permissions:op.requiredPermissions,mutating:op.mutating,tool:op.tool});
@@ -1233,7 +1234,7 @@ export class Workspace {
           throw new ApiError('REVOKED','Operation journal authority changed.',403);
         const expiresAt=Math.min(active.expiresAt,Date.now()+5000,
           current.terminalAt===undefined?current.deadlineMs+(progress?0:600_000):current.terminalAt+600_000);
-        const {computeSegment,...journalProof}=proof;
+        const {computeSegment,writeAuthority,writeSegment,...journalProof}=proof;
         const segment=segmentRequestSchema.safeParse(computeSegment);
         const computePublication=progress&&phase==='RUNNING'&&['execute_js','batch'].includes(op.tool)&&op.mutating&&
           !op.transferRecoveryOnly&&current.argsDigest===op.argsDigest&&
@@ -1241,8 +1242,17 @@ export class Workspace {
           !proof.permissions.includes('READ_SOURCE')&&segment.success&&
           (segment.data.kind==='read-view'||segment.data.kind==='source-publication')
           ?{argsDigest:op.argsDigest,segment:segment.data}:undefined;
+        const parsedWriteSeg=segmentRequestSchema.safeParse(writeSegment);
+        const writePublication=progress&&phase==='RUNNING'&&['page_eval','fetch_url','fetch_generator','batch'].includes(op.tool)&&op.mutating&&
+          !op.transferRecoveryOnly&&current.argsDigest===op.argsDigest&&writeAuthority===true&&
+          op.requiredPermissions.includes('WRITE_SOURCE')&&proof.permissions.includes('WRITE_SOURCE')&&
+          !proof.permissions.includes('READ_SOURCE')&&
+          (writeSegment===undefined||(parsedWriteSeg.success&&
+            ['preview-effect','public-get','public-post','source-publication'].includes(parsedWriteSeg.data.kind)))
+          ?{argsDigest:op.argsDigest,segment:parsedWriteSeg.success?parsedWriteSeg.data:null}:undefined;
         return json({...journalProof,phase,tool:op.tool,deadlineMs:op.deadlineMs,terminalDigest,mayProgress:progress,expiresAt,
           ...(computePublication?{computePublication}:{}),
+          ...(writePublication?{writePublication}:{}),
           ...(op.tool==='write'&&op.operationKey?{staging:{argsDigest:op.argsDigest,operationKey:op.operationKey,
             recoveryOnly:op.transferRecoveryOnly===true}}:{})});
       }

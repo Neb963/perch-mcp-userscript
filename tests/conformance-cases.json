@@ -1061,7 +1061,7 @@
       ],
       "tier": "Integration",
       "file": "tests/integration/restricted-controller-gateway.test.ts",
-      "name": "COMPUTE-only XPI controller attaches and journals real isolated computation through SDK without source authority"
+      "name": "COMPUTE-only XPI controller executes exact admitted work through SDK without source authority"
     },
     {
       "id": "STORE-003:strict-operation-cas",

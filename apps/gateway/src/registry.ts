@@ -1055,7 +1055,14 @@ export class Registry {
           ['COMPUTE','WRITE_SOURCE'].every(p=>required.includes(p)&&permissions.includes(p))&&
           !permissions.includes('READ_SOURCE')&&
           (segment?.kind==='read-view'||segment?.kind==='source-publication')?segment:undefined;
+        const writeAuthority=['page_eval','fetch_url','fetch_generator','batch'].includes(String(b.tool))&&b.phase==='RUNNING'&&
+          parent.state==='consumed'&&!parent.transferRecoveryOnly&&
+          required.includes('WRITE_SOURCE')&&permissions.includes('WRITE_SOURCE')&&
+          !permissions.includes('READ_SOURCE');
+        const writeSegment=writeAuthority&&segment&&
+          ['preview-effect','public-get','public-post','source-publication'].includes(segment.kind)?segment:undefined;
         return {operationId,grantId:grant.id,permissions,...(computeSegment?{computeSegment}:{}),
+          ...(writeAuthority?{writeAuthority:true}:{}),...(writeSegment?{writeSegment}:{}),
           storageScope:{workspaceId:w.id,connectorId:agent.id,assignmentGeneration:w.assignmentGeneration,
             bindingGeneration:w.bindingGeneration,bindingRevision:w.bindingRevision,epoch:w.epoch,
             installationId:w.binding.browserInstallationId,generatorId:w.binding.generatorId,draftId:w.binding.draftId}};

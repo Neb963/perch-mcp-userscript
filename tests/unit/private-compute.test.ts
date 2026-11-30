@@ -169,3 +169,102 @@ test('restricted batch publication binds admitted action, running journal step a
   assert.deepEqual(await (await objects.localView()).read(path),bytes);
   await assert.rejects(broker.run(publishProof,{action:'publish',token},allow),{code:'STALE_REVISION'});
 });
+
+test('restricted native and mixed compute journals checkpoints, fences Holds, and preserves partial failures without READ_SOURCE',async()=>{
+  const {snapshotRevision,bytesToBase64:b64}=await import('../../apps/extension/src/native-types.js');
+  const {store,broker,objects,binding}=await fixture();
+  const target=encodeTarget(binding);
+  const nativeIdentity={generatorId:binding.generatorId,slug:'generator',draftId:binding.draftId};
+  const origMain=new TextEncoder().encode('original main');
+  const newMain=new TextEncoder().encode('updated main');
+  const scratchOut=new TextEncoder().encode('scratch out');
+  const beforeFiles={'main.pjs':origMain,'index.html':new TextEncoder().encode('<div></div>')};
+  const beforeRev=await snapshotRevision(nativeIdentity,beforeFiles);
+  const mixedArgs={js:'await fs.writeTextFile("main.pjs","updated main"); await fs.writeTextFile("scratch/out.txt","scratch out");',
+    access:{write:['main.pjs','scratch/out.txt']}};
+  const argsDigest=await digest(canonicalOperationValue(mixedArgs));
+  const readProof:VerifiedOperationJournal={
+    scope:{workspaceId:binding.workspaceId,installationId:binding.installationId,pairingInstanceId:'pair',connectorId:'connector',
+      assignmentGeneration:binding.assignmentGeneration,bindingGeneration:binding.bindingGeneration,bindingRevision:1,epoch:binding.epoch,
+      nativeIdentityDigest:await digest(JSON.stringify([nativeIdentity.generatorId,nativeIdentity.draftId])),
+      permissions:['COMPUTE','WRITE_SOURCE'],expiresAt:Date.now()+60_000,tabId:1,documentId:'document'},
+    operationId:crypto.randomUUID(),grantId:'grant',phase:'RUNNING',mayProgress:true,tool:'execute_js',
+    deadlineMs:Date.now()+60_000,terminalDigest:null,
+    computePublication:{argsDigest,segment:{sequence:0,kind:'read-view',
+      digest:await digest(JSON.stringify([target,{write:['main.pjs','scratch/out.txt']},[]]))}},
+  };
+  const {token}=await broker.run(readProof,{action:'prepare',args:mixedArgs,nativePaths:['main.pjs']},allow) as {token:string};
+  const version='view:'+await digest(JSON.stringify([target,token,['main.pjs']]));
+  const writeSet=[['main.pjs',await digest(newMain)],['scratch/out.txt',await digest(scratchOut)]];
+  const pubProof:VerifiedOperationJournal={...readProof,computePublication:{argsDigest,segment:{sequence:1,kind:'source-publication',
+    digest:await digest(JSON.stringify([version,beforeRev,token,writeSet]))}}};
+  await broker.run(pubProof,{action:'begin',token,
+    files:[{path:'main.pjs',length:newMain.length,sha256:writeSet[0]![1]},{path:'scratch/out.txt',length:scratchOut.length,sha256:writeSet[1]![1]}],
+    native:{revision:beforeRev,identity:nativeIdentity,files:[
+      {path:'index.html',length:beforeFiles['index.html'].length,sha256:await digest(beforeFiles['index.html'])},
+      {path:'main.pjs',length:origMain.length,sha256:await digest(origMain)},
+    ]}},allow);
+  await broker.run(pubProof,{action:'chunk',token,phase:'write',index:0,offset:0,data:b64(newMain)},allow);
+  await broker.run(pubProof,{action:'chunk',token,phase:'write',index:1,offset:0,data:b64(scratchOut)},allow);
+  await broker.run(pubProof,{action:'chunk',token,phase:'native_before',index:0,offset:0,data:b64(beforeFiles['index.html'])},allow);
+  await broker.run(pubProof,{action:'chunk',token,phase:'native_before',index:1,offset:0,data:b64(origMain)},allow);
+  assert.deepEqual(await broker.run(pubProof,{action:'prepare_native',token},allow),{prepared:true});
+  assert.deepEqual(await broker.run(pubProof,{action:'dispatch_native',token},allow),{dispatched:true});
+  const afterFiles={'index.html':beforeFiles['index.html'],'main.pjs':newMain};
+  const afterRev=await snapshotRevision(nativeIdentity,afterFiles);
+  assert.deepEqual(await broker.run(pubProof,{action:'begin_after_native',token,native:{revision:afterRev,identity:nativeIdentity,files:[
+    {path:'index.html',length:afterFiles['index.html'].length,sha256:await digest(afterFiles['index.html'])},
+    {path:'main.pjs',length:newMain.length,sha256:await digest(newMain)},
+  ]}},allow),{staged:true});
+  await broker.run(pubProof,{action:'chunk',token,phase:'native_after',index:0,offset:0,data:b64(afterFiles['index.html'])},allow);
+  await broker.run(pubProof,{action:'chunk',token,phase:'native_after',index:1,offset:0,data:b64(newMain)},allow);
+  const committed=await broker.run(pubProof,{action:'publish_native',token,committed:['main.pjs']},allow) as {status:string;revision:string};
+  assert.equal(committed.status,'SUCCEEDED');
+  assert.match(committed.revision,/^\d+:[a-f0-9]{64}$/);
+  assert.deepEqual(await (await objects.localView()).read('scratch/out.txt'),scratchOut);
+  const journals=await Promise.all((await store.list()).filter(k=>k.includes(':journal:')).map(k=>store.get<{state:string;checkpointId?:string}>(k)));
+  assert.equal(journals.length,1);
+  assert.equal(journals[0]?.state,'SUCCEEDED');
+  assert.ok((await store.list()).some(k=>k.includes(':checkpoint:'+journals[0]!.checkpointId)));
+
+  // Scratch-only prepare refuses native mutations before checkpoint creation.
+  const scratchOnlyArgs={js:'return 1;',access:{write:['scratch/only.txt']}};
+  const scratchDigest=await digest(canonicalOperationValue(scratchOnlyArgs));
+  const scratchReadProof:VerifiedOperationJournal={...readProof,operationId:crypto.randomUUID(),computePublication:{
+    argsDigest:scratchDigest,segment:{sequence:0,kind:'read-view',digest:await digest(JSON.stringify([target,{write:['scratch/only.txt']},[]]))}}};
+  const {token:scratchToken}=await broker.run(scratchReadProof,{action:'prepare',args:scratchOnlyArgs},allow) as {token:string};
+  const scratchPubProof:VerifiedOperationJournal={...scratchReadProof,computePublication:{argsDigest:scratchDigest,
+    segment:{sequence:1,kind:'source-publication',digest:await digest(JSON.stringify(['view:'+await digest(JSON.stringify([target,scratchToken,[]])),beforeRev,scratchToken,[['main.pjs',writeSet[0]![1]]]]))}}};
+  await assert.rejects(broker.run(scratchPubProof,{action:'begin',token:scratchToken,
+    files:[{path:'main.pjs',length:newMain.length,sha256:writeSet[0]![1]}],
+    native:{revision:beforeRev,identity:nativeIdentity,files:[{path:'main.pjs',length:origMain.length,sha256:await digest(origMain)}]}},allow),{code:'SCOPE_DENIED'});
+
+  // Post-dispatch partial failure persists Hold & checkpoint and blocks overlapping writes.
+  const failReadProof:VerifiedOperationJournal={...readProof,operationId:crypto.randomUUID()};
+  const {token:failToken}=await broker.run(failReadProof,{action:'prepare',args:mixedArgs,nativePaths:['main.pjs']},allow) as {token:string};
+  const failVersion='view:'+await digest(JSON.stringify([target,failToken,['main.pjs']]));
+  const failPubProof:VerifiedOperationJournal={...failReadProof,computePublication:{argsDigest,segment:{sequence:1,kind:'source-publication',
+    digest:await digest(JSON.stringify([failVersion,afterRev,failToken,writeSet]))}}};
+  await broker.run(failPubProof,{action:'begin',token:failToken,
+    files:[{path:'main.pjs',length:newMain.length,sha256:writeSet[0]![1]},{path:'scratch/out.txt',length:scratchOut.length,sha256:writeSet[1]![1]}],
+    native:{revision:afterRev,identity:nativeIdentity,files:[{path:'index.html',length:afterFiles['index.html'].length,sha256:await digest(afterFiles['index.html'])},{path:'main.pjs',length:newMain.length,sha256:await digest(newMain)}]}},allow);
+  await broker.run(failPubProof,{action:'chunk',token:failToken,phase:'write',index:0,offset:0,data:b64(newMain)},allow);
+  await broker.run(failPubProof,{action:'chunk',token:failToken,phase:'write',index:1,offset:0,data:b64(scratchOut)},allow);
+  await broker.run(failPubProof,{action:'chunk',token:failToken,phase:'native_before',index:0,offset:0,data:b64(afterFiles['index.html'])},allow);
+  await broker.run(failPubProof,{action:'chunk',token:failToken,phase:'native_before',index:1,offset:0,data:b64(newMain)},allow);
+  await broker.run(failPubProof,{action:'prepare_native',token:failToken},allow);
+  await broker.run(failPubProof,{action:'dispatch_native',token:failToken},allow);
+  assert.deepEqual(await broker.run(failPubProof,{action:'fail_native',token:failToken,noNativeEffect:false,status:'PARTIAL',committed:['main.pjs'],uncertainPaths:['scratch/out.txt']},allow),{status:'PARTIAL'});
+  const nextReadProof:VerifiedOperationJournal={...readProof,operationId:crypto.randomUUID()};
+  const {token:blockedToken}=await broker.run(nextReadProof,{action:'prepare',args:mixedArgs,nativePaths:['main.pjs']},allow) as {token:string};
+  const blockedPubProof:VerifiedOperationJournal={...nextReadProof,computePublication:{argsDigest,segment:{sequence:1,kind:'source-publication',
+    digest:await digest(JSON.stringify(['view:'+await digest(JSON.stringify([target,blockedToken,['main.pjs']])),afterRev,blockedToken,writeSet]))}}};
+  await broker.run(blockedPubProof,{action:'begin',token:blockedToken,
+    files:[{path:'main.pjs',length:newMain.length,sha256:writeSet[0]![1]},{path:'scratch/out.txt',length:scratchOut.length,sha256:writeSet[1]![1]}],
+    native:{revision:afterRev,identity:nativeIdentity,files:[{path:'index.html',length:afterFiles['index.html'].length,sha256:await digest(afterFiles['index.html'])},{path:'main.pjs',length:newMain.length,sha256:await digest(newMain)}]}},allow);
+  await broker.run(blockedPubProof,{action:'chunk',token:blockedToken,phase:'write',index:0,offset:0,data:b64(newMain)},allow);
+  await broker.run(blockedPubProof,{action:'chunk',token:blockedToken,phase:'write',index:1,offset:0,data:b64(scratchOut)},allow);
+  await broker.run(blockedPubProof,{action:'chunk',token:blockedToken,phase:'native_before',index:0,offset:0,data:b64(afterFiles['index.html'])},allow);
+  await broker.run(blockedPubProof,{action:'chunk',token:blockedToken,phase:'native_before',index:1,offset:0,data:b64(newMain)},allow);
+  await assert.rejects(broker.run(blockedPubProof,{action:'prepare_native',token:blockedToken},allow),{code:'NATIVE_CONFLICT'});
+});

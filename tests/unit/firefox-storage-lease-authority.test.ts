@@ -402,3 +402,35 @@ test("restricted compute proof parser rejects forged segment, permissions, and n
   proof={...base,computePublication:{...computePublication,segment:{sequence:1,kind:"source-publication",digest:"c".repeat(64)}}};
   assert.deepEqual((await authority.operationJournalCurrent(sender,operationId))?.computePublication,proof.computePublication);
 });
+
+test("restricted write publication proof validates page_eval/fetch_url/fetch_generator strictly without READ_SOURCE",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  const operationId=crypto.randomUUID(),grantId=crypto.randomUUID();
+  const writePublication={argsDigest:"a".repeat(64),segment:null as {sequence:number;kind:string;digest:string}|null};
+  const base={...live,permissions:["FETCH_PUBLIC","WRITE_SOURCE"],operationId,grantId,phase:"RUNNING",tool:"fetch_url",
+    deadlineMs:Date.now()+60_000,expiresAt:Date.now()+5000,mayProgress:true,terminalDigest:null,writePublication};
+  let proof:Record<string,unknown>=base;
+  const authority=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async(url,init)=>{
+    const body=JSON.parse(String(init.body));
+    if(body.operationJournal===undefined)return h.fetcher(url,init);
+    return new Response(JSON.stringify(proof));
+  });
+  await authority.bind(sender,lease);
+  assert.deepEqual((await authority.operationJournalCurrent(sender,operationId))?.writePublication,writePublication);
+  for(const invalid of [
+    {...base,permissions:["FETCH_PUBLIC"]},
+    {...base,permissions:["FETCH_PUBLIC","WRITE_SOURCE","READ_SOURCE"]},
+    {...base,mayProgress:false},
+    {...base,phase:"DISPATCHED"},
+    {...base,tool:"write"},
+    {...base,writePublication:{...writePublication,segment:{sequence:0,kind:"save",digest:"b".repeat(64)}}},
+    {...base,writePublication:{...writePublication,unexpected:true}},
+  ]){
+    proof=invalid;
+    assert.equal(await authority.operationJournalCurrent(sender,operationId),null);
+  }
+  proof={...base,tool:"page_eval",permissions:["PREVIEW_EXECUTE","WRITE_SOURCE"],
+    writePublication:{argsDigest:"a".repeat(64),segment:{sequence:1,kind:"source-publication",digest:"c".repeat(64)}}};
+  assert.deepEqual((await authority.operationJournalCurrent(sender,operationId))?.writePublication,proof.writePublication);
+});

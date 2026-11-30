@@ -362,6 +362,14 @@ export class FirefoxStorageLeaseAuthority {
         !/^[a-f0-9]{64}$/.test(computePublication.argsDigest)||
         !segmentRequestSchema.safeParse(computePublication.segment).success||
         !['read-view','source-publication'].includes(computePublication.segment.kind)))return null;
+      const writePublication=proof.writePublication;
+      if(writePublication!==undefined&&(!writePublication||
+        Object.keys(writePublication).sort().join(',')!=='argsDigest,segment'||
+        !['page_eval','fetch_url','fetch_generator','batch'].includes(proof.tool!)||proof.phase!=='RUNNING'||!proof.mayProgress||
+        !proof.permissions!.includes('WRITE_SOURCE')||proof.permissions.includes('READ_SOURCE')||
+        !/^[a-f0-9]{64}$/.test(writePublication.argsDigest)||
+        (writePublication.segment!==null&&(!segmentRequestSchema.safeParse(writePublication.segment).success||
+          !['preview-effect','public-get','public-post','source-publication'].includes(writePublication.segment.kind)))))return null;
       const active=proof.phase==="DISPATCHED"||proof.phase==="RUNNING";
       if(active?proof.terminalDigest!==null||proof.expiresAt!>proof.deadlineMs!+(proof.mayProgress?0:600_000):
         proof.mayProgress||!["SUCCEEDED","REJECTED","CANCELLED","UNKNOWN","PARTIAL"].includes(String(proof.phase))||
@@ -377,7 +385,7 @@ export class FirefoxStorageLeaseAuthority {
         this.sessions.get(key)!==saved||abort.signal.aborted||scope.expiresAt<=Date.now())return null;
       return {scope,operationId,grantId:proof.grantId,phase:proof.phase!,mayProgress:proof.mayProgress,tool:proof.tool,
         deadlineMs:proof.deadlineMs!,terminalDigest:proof.terminalDigest!,...(staging?{staging}:{}),
-        ...(computePublication?{computePublication}:{})};
+        ...(computePublication?{computePublication}:{}),...(writePublication?{writePublication}:{})};
     }catch{return null;}finally{clearTimeout(timer);}
   }
   private async verify(claim:ClaimedLease,sender:ExtensionSender,pairing:VerifiedPairing):Promise<VerifiedStorageScope>{
