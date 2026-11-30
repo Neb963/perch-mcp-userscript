@@ -1797,9 +1797,8 @@
         "COMPUTE-001"
       ],
       "tier": "Unit",
-      "file": null,
-      "name": null,
-      "description": "Cross the deadline between receipt and dispatch; prove no broker invocation."
+      "file": "tests/unit/execution.test.ts",
+      "name": "COMPUTE-001 deadline before queued broker dispatch prevents invocation and reports no effect"
     },
     {
       "id": "COMPUTE-001:failure-isolation",
@@ -1820,6 +1819,15 @@
       "file": null,
       "name": null,
       "description": "Run packaged QuickJS Worker in isolated Firefox; verify static startup, CSP/WASM, no ambient browser authority, interruption and termination."
+    },
+    {
+      "id": "COMPUTE-001:terminal-fence",
+      "clauses": [
+        "COMPUTE-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution.test.ts",
+      "name": "COMPUTE-001 terminal success cannot bypass deadline or unsettled broker work"
     }
   ]
 }

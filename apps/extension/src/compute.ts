@@ -372,6 +372,7 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
     }
     const deadline = Date.now() + timeout;
     let lastRequestId=0;
+    let pendingBroker=0;
     const finish = (error?: ExecutionError, value?: ComputeResult) => {
       if (done) return; done = true; clearTimeout(timer); options.signal?.removeEventListener('abort', abort); controller.abort();
       worker.onmessage=null;worker.onerror=null;
@@ -397,11 +398,14 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
     worker.onerror = () => stop('UNSUPPORTED_INTERFACE', 'The isolated compute Worker failed.');
     worker.onmessage = event => {
       if (done) return;
+      // A terminal message may win the task-queue race against the deadline timer.
+      if (Date.now() >= deadline) { stop('TIMEOUT','Compute Worker exceeded its deadline before message delivery.'); return; }
       const message = event.data as Record<string, unknown>;
       if(!message||typeof message!=='object'||Array.isArray(message)){
         stop('INVALID_INPUT','Compute Worker sent a malformed message.');return;
       }
       if (message.type === 'result') {
+        if (pendingBroker !== 0) { stop('INVALID_INPUT','Compute Worker returned before its broker requests settled.'); return; }
         const result=message.result as ComputeResult|undefined;
         if(!result||typeof result!=='object'||!Object.hasOwn(result,'result')||
           !Array.isArray(result.consoleOutput)||!Array.isArray(result.filesWritten)||!Array.isArray(result.effects)){
@@ -420,6 +424,7 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
       lastRequestId=id;
       const key = `${message.kind}:${name}:${id}`;
       const effectCapable = message.kind === 'tool' || message.kind === 'fs' && name === 'writeBatch';
+      pendingBroker++;
       // A message can be queued before cancellation but dispatched after it.
       // Only an actually started broker request can contribute an uncertain effect.
       Promise.resolve().then(async () => {
@@ -449,12 +454,18 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
         // Successful broker work is settled even if the Worker cannot receive
         // the reply. Do not attempt a second postMessage after transport failure.
         active.delete(key);
+        pendingBroker--;
         if (!done) {
+          if (Date.now() >= deadline) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker reply.'); return; }
           try { worker.postMessage({ type: 'reply', id, ok: true, value }); }
           catch { stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its broker reply.'); }
         }
       }).catch(error => {
+        pendingBroker--;
         if (done) return;
+        // Keep active effect authority until failure delivery: an elapsed deadline
+        // or failed reply must not report an unverified effect as absent.
+        if (Date.now() >= deadline) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker error reply.'); return; }
         try { worker.postMessage({ type: 'reply', id, ok: false, ...safeError(error, effectCapable) }); }
         catch { stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its broker error reply.'); }
       }).finally(() => active.delete(key));

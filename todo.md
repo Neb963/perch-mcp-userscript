@@ -11,7 +11,7 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification
 
 Last green full transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): 942 passed; typecheck, capacity, packaging and Worker dry-run passed. Not strict qualification.
 
-Previous candidate `d241b8b4f6cbe4ed55a91f324a1c51366e6f9b38` / tree `b0a3e69cfb23d5bec52e2899135f027c36533588` — [CI 46412325182](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46412325182): typecheck passed, 949 passed, one failed (direct workerd HTTP disconnect; neither ingress nor Workspace observes abort), zero skipped/cancelled. Capacity and packaging not run. Current checkpoint fixes queued compute broker cancellation and reply transport failure; synthetic regressions and atomic COMPUTE-001 requirements await exact-head CI. No claim of browser qualification.
+Previous candidate `d241b8b4f6cbe4ed55a91f324a1c51366e6f9b38` / tree `b0a3e69cfb23d5bec52e2899135f027c36533588` — [CI 46412325182](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46412325182): typecheck passed, 949 passed, one failed (direct workerd HTTP disconnect; neither ingress nor Workspace observes abort), zero skipped/cancelled. Capacity and packaging not run. [CI 46414688321](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46414688321) on `d3d7c5474c05d79e235a1d3cffa9f47127e39a45`: typecheck passed, 951 passed, one failed (same HTTP disconnect observer leak), zero skipped/cancelled. Capacity and packaging not run. Current checkpoint adds deadline and unsettled-broker terminal fencing and mapped synthetic regressions; awaits exact-head CI. No claim of browser qualification.
 
 ## Active checklist
 
@@ -19,7 +19,7 @@ Previous candidate `d241b8b4f6cbe4ed55a91f324a1c51366e6f9b38` / tree `b0a3e69cfb
 - [ ] C15: after C14, prove recovery/build consumers; prune duplicate Resource runtime/routes/adapters, dependencies and obsolete transport paths.
 - [ ] C16: scoped readiness, explicit Development consent, restricted permissions; preserve Grant ceilings.
 - [ ] C17–C18: actual packaged Firefox privileged acquisition/publication, desktop/mobile/scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity and standard MCP image delivery.
-- [ ] C19: verify queued broker cancellation/reply failure checkpoint; add deadline boundary, runtime lifecycle and module/declaration cases; packaged QuickJS Worker, staged writes, interruption/revocation/restart, source-free and restricted publication.
+- [ ] C19: verify deadline/terminal fencing checkpoint; add runtime lifecycle and module/declaration cases; packaged QuickJS Worker, staged writes, interruption/revocation/restart, source-free and restricted publication.
 - [ ] C20: preview freshness/state/diagnostics, syntax unavailable/error branches and native/Firefox paths.
 - [ ] C21: diagnose absent HTTP disconnect abort signal; preserve failing direct-socket test, investigate runtime response/SDK cancellation semantics; bound observer cleanup independently of execution deadline. Verify wait bounds, deadline, cancellation, restart, authorization and cost.
 - [ ] C05/C06/C08/C09: compact SPEC without losing obligations/limits; finish independent atomic mandatory cases and tiers, exact clean-tree evidence, repository/package hygiene and fail-closed targeted CI. Retain temporary extraction until semantic review.

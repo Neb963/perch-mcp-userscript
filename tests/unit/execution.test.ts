@@ -288,3 +288,57 @@ test('COMPUTE-001 failed broker reply terminates once without retry or unhandled
     assert.equal(invoked,1);assert.equal(replies,1);assert.equal(terminated,1);
   }
 });
+
+test('COMPUTE-001 deadline before queued broker dispatch prevents invocation and reports no effect',async()=>{
+  const f=fixture();let invoked=0,terminated=0;
+  f.broker.writeBatch=async()=>{invoked++;return {revision:'unexpected'};};
+  const now=Date.now;let clock=now();
+  try{
+    Date.now=()=>clock;
+    const client=createComputeWorkerClient('fixed',()=>{
+      const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+        postMessage(message:unknown){
+          if((message as {type:string}).type==='start'){
+            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+            clock+=1000;
+          }
+        },terminate(){terminated++;}};
+      return worker;
+    });
+    await assert.rejects(client.execute({js:'return 1;',files:f.broker,timeoutMs:1000}),
+      {code:'TIMEOUT',effectState:'NONE'});
+    assert.equal(invoked,0);assert.equal(terminated,1);
+  }finally{Date.now=now;}
+});
+
+test('COMPUTE-001 terminal success cannot bypass deadline or unsettled broker work',async()=>{
+  for(const mode of ['deadline','queued','active','reply'] as const){
+    const f=fixture();let invoked=0,terminated=0,replies=0;
+    const now=Date.now;let clock=now();
+    let release!: (value:{revision:string})=>void;
+    f.broker.writeBatch=async()=>{invoked++;
+      if(mode==='reply'){clock+=1000;return {revision:'2'};}
+      return new Promise<{revision:string}>(resolve=>{release=resolve;});
+    };
+    try{
+      Date.now=()=>clock;
+      const client=createComputeWorkerClient('fixed',()=>{
+        const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+          postMessage(message:unknown){
+            if((message as {type:string}).type!=='start'){replies++;return;}
+            const success=()=>worker.onmessage?.({data:{type:'result',result:{result:1,consoleOutput:[],filesWritten:[],effects:[]}}} as MessageEvent);
+            if(mode==='deadline'){clock+=1000;success();return;}
+            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+            if(mode==='queued')success();
+            if(mode==='active')queueMicrotask(success);
+          },terminate(){terminated++;}};
+        return worker;
+      });
+      await assert.rejects(client.execute({js:'return 1;',files:f.broker,timeoutMs:1000}),
+        {code:mode==='deadline'||mode==='reply'?'TIMEOUT':'INVALID_INPUT',
+          effectState:mode==='active'?'UNKNOWN':mode==='reply'?'PARTIAL':'NONE'});
+      assert.equal(invoked,mode==='active'||mode==='reply'?1:0);
+      assert.equal(terminated,1);assert.equal(replies,0);
+    }finally{release?.({revision:'2'});Date.now=now;}
+  }
+});
