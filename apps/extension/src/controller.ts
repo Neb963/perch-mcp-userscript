@@ -304,15 +304,18 @@ export class BrowserController {
           generatorId: identity.generatorId, draftId: identity.draftId};
         try {
           const storageScope = await resolveBindingStorage(storageIdentity, () => undefined, true);
-          candidateVfs = await VirtualFileSystem.openBound(this.adapter, this.store, storageIdentity, { assertCurrent: async () => {
+          const canRead=claim.permissions.includes('READ_SOURCE');
+          const canWrite=canRead&&claim.permissions.includes('WRITE_SOURCE');
+          candidateVfs = await VirtualFileSystem.openBound(this.adapter, this.store, storageIdentity, {
+            readOnly:!canWrite,attachReadOnly:canRead&&!canWrite,assertCurrent: async () => {
             if (this.lease !== claim || claimGeneration !== this.connectionGeneration || claim.expiresAt <= Date.now())
               throw new BrowserError('STALE_EPOCH', 'Binding storage writer has lost its lease.');
             await this.adapter.assertIdentity();
-            if (await hasHistoricalEpochFence(this.store, storageScope.epochPrefix, claim.epoch) ||
+            if ((canRead&&await hasHistoricalEpochFence(this.store, storageScope.epochPrefix, claim.epoch)) ||
                 this.lease !== claim || claimGeneration !== this.connectionGeneration || claim.expiresAt <= Date.now())
               throw new BrowserError('STALE_EPOCH', 'Binding storage writer changed during native identity verification.');
           } });
-          this.localPendingHolds = (await candidateVfs.unresolved()).length;
+          this.localPendingHolds = canRead ? (await candidateVfs.unresolved()).length : null;
         } catch (error) {
           let failure = error;
           if (error instanceof BrowserError && error.code === 'EFFECT_UNKNOWN') {
@@ -354,6 +357,8 @@ export class BrowserController {
       // Probe actual complete native bytes after obtaining the lease, without
       // turning readback failure into a transport failure. Agent status must be
       // truthful even when a platform-specific source bridge is unavailable.
+      if(scoped&&!claim.permissions.includes('READ_SOURCE'))this.sourceReadback={state:'unavailable',code:'SCOPE_DENIED'};
+      else {
       this.sourceReadback = {state:'checking'};
       void connectedVfs.snapshot().then(()=>{
         if(this.lease!==claim || this.stopped)return;
@@ -366,10 +371,11 @@ export class BrowserController {
         this.updateStatus({connection:'connected',workspace:workspaceId,dirty:probe.dirty,
           reason:'Source readback is unavailable ('+code+'). The agent stays connected; source writes remain disabled.'});
       });
+      }
       // Reconcile retained local source intents against two independent native
       // snapshots before consulting gateway Activity. Old local UUIDs are not
       // gateway Operation IDs. Neither readback nor storage outages drop the lease.
-      if (this.localPendingHolds) void connectedVfs.reconcileRetained()
+      if (this.localPendingHolds&&!connectedVfs.scope?.readOnly) void connectedVfs.reconcileRetained()
         .then(()=>this.syncResolvedLocal(connectedVfs,workspaceId))
         .then(async()=>{
           const remaining = (await connectedVfs.unresolved()).length;
@@ -1232,6 +1238,9 @@ export class BrowserController {
     };
     await assertCurrent();
     const key = this.operationPrefix(envelope.workspaceId) + operationId;
+    const dedicatedJournal=!!(this.store.getOperationJournal&&this.store.setOperationJournal);
+    const writeJournal=(row:LocalOperation)=>dedicatedJournal?
+      this.store.setOperationJournal!(key,row):this.store.set(key,row);
     const seal = await digest(JSON.stringify(envelope));
     const reply = (phase: string, result?: Record<string,unknown>) => this.transport.tab(
       '/api/v1/tab/reply', {...this.ids(lease),operationId,phase,...(result ? {result} : {})},lease.leaseCredential);
@@ -1241,9 +1250,9 @@ export class BrowserController {
          !['SUCCEEDED','REJECTED','CANCELLED'].includes(row.status)||row.result!==result)return;
       // A failed acknowledgement-marker write never causes effect replay.
       // Preserve the original terminal evidence if storage is unavailable.
-      await this.store.set(key,{...row,gatewayAcceptedAt:Date.now()}).catch(()=>undefined);
+      await writeJournal({...row,gatewayAcceptedAt:Date.now()}).catch(()=>undefined);
     };
-    const existing = await this.store.get<LocalOperation>(key);
+    const existing = dedicatedJournal?await this.store.getOperationJournal!<LocalOperation>(key):await this.store.get<LocalOperation>(key);
     if (existing) {
       if (existing.digest !== seal) throw new BrowserError('NATIVE_CONFLICT','Operation envelope changed on replay.');
       const retained = existing.result;
@@ -1257,12 +1266,12 @@ export class BrowserController {
     }
     // Compact only independently acknowledged ordinary records; never evict
     // unacknowledged or uncertain effects to make a new operation fit.
-    await this.store.pruneBindingOperations?.(vfs.scope.bindingPrefix,vfs.scope.epoch);
+    if(!dedicatedJournal)await this.store.pruneBindingOperations?.(vfs.scope.bindingPrefix,vfs.scope.epoch);
     await assertCurrent();
     const intent: LocalOperation & {segments: SegmentRequest[]; steps: Record<string,unknown>[]} = {
       operationId, digest:seal, epoch:envelope.epoch, tool:envelope.tool,status:'RUNNING',createdAt:Date.now(),deadlineMs:envelope.deadlineMs,segments:[],steps:[],
     };
-    await this.store.set(key,intent);
+    await writeJournal(intent);
     await reply('RUNNING');
     let result: Record<string,unknown>;
     const transferCapture=(data:unknown,index=0)=>uploadCaptureImageResult(data,{
@@ -1277,7 +1286,7 @@ export class BrowserController {
         await assertCurrent();
         const segment = {sequence:intent.segments.length,kind,digest:inputDigest};
         intent.segments.push(segment);
-        await this.store.set(key,intent);
+        await writeJournal(intent);
         const permit = await this.transport.tab('/api/v1/tab/segment', {
           ...this.ids(lease),operationId,segment,
         },lease.leaseCredential,{signal}) as {operationId?:unknown;sequence?:unknown;digest?:unknown;expiresAt?:number};
@@ -1288,7 +1297,7 @@ export class BrowserController {
       },
       recordStep: async step => {
         intent.steps[step.index]=step;
-        await this.store.set(key,intent);
+        await writeJournal(intent);
       },
       additional: async () => {
         throw new BrowserError('UNSUPPORTED_INTERFACE','The required v2 preview or native interface is unavailable.');
@@ -1327,7 +1336,7 @@ export class BrowserController {
     intent.status=String(result.status);
     intent.result=result;
     intent.resultExpiresAt=Date.now()+600_000;
-    await this.store.set(key,intent);
+    await writeJournal(intent);
     await acceptTerminal(intent,result);
   }
   private async executeOperation(raw: unknown, lease: Lease): Promise<void> {

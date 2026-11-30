@@ -43,6 +43,7 @@ function canonical(value:unknown):string{
     .map(([k,v])=>JSON.stringify(k)+':'+canonical(v)).join(',')+'}';
   return JSON.stringify(value)??'null';
 }
+const receiptDigest=(value:unknown)=>digest(canonical(JSON.parse(JSON.stringify(value))));
 export function validateJournalRead(value:unknown,p:VerifiedOperationJournal):void{
   if(value!==undefined&&!valid(value,p))throw new BrowserError('STORAGE_CORRUPT','Exact local operation journal is malformed.');
 }
@@ -58,7 +59,7 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Verif
   if(!['operationId','digest','epoch','tool','createdAt','deadlineMs'].every(k=>same(previous[k],next[k])))throw denied();
   if(!active(p)&&previous.status!=='RUNNING'){
     if(!ordinary.includes(p.phase)||previous.status!==p.phase||next.status!==p.phase||previous.gatewayAcceptedAt!==undefined||
-      next.gatewayAcceptedAt===undefined||await digest(canonical(previous.result))!==p.terminalDigest)throw denied();
+      next.gatewayAcceptedAt===undefined||await receiptDigest(previous.result)!==p.terminalDigest)throw denied();
     const {gatewayAcceptedAt:_,...rest}=next;
     if(!same(previous,rest))throw denied();
     return;
@@ -66,7 +67,7 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Verif
   if(previous.status!=='RUNNING'||next.gatewayAcceptedAt!==undefined||same(previous,next)||
     p.phase==='DISPATCHED'||(!p.mayProgress&&next.status==='RUNNING'))throw denied();
   if(!active(p)&&p.phase!=='UNKNOWN'&&
-    (next.status!==p.phase||await digest(canonical(next.result))!==p.terminalDigest))throw denied();
+    (next.status!==p.phase||await receiptDigest(next.result)!==p.terminalDigest))throw denied();
   const oldSegments=previous.segments as unknown[],newSegments=next.segments as unknown[];
   if(oldSegments.length>newSegments.length||!oldSegments.every((v,i)=>same(v,newSegments[i]))||
     !p.mayProgress&&oldSegments.length!==newSegments.length)throw denied();

@@ -462,3 +462,23 @@ test('unchanged publication, historical adoption and stage inspection reject poi
   assert.deepEqual(await store.get(stageKey), {objectName:'local',root:oldRoot});
   assert.equal(await store.get(scope.epochPrefix + ':stage-ack:' + stageId), undefined);
 });
+
+
+test('restricted current read-only Binding inherits verified earlier bytes without publication or mutation',async()=>{
+  const store=new MemoryStore();
+  const original=await resolveBindingStorage(tuple,()=>undefined);
+  const prior=new BoundObjectStore(store,original,256*1024);
+  await prior.put('local',payload({'scratch/fixture.bin':bytesToBase64(fixtureBytes)}));
+  const before=await store.list();
+  const snapshot=await Promise.all(before.map(async key=>[key,await store.get(key)]));
+  const current=await VirtualFileSystem.openBound({} as NativeAdapter,store,{...tuple,epoch:4},
+    {assertCurrent:()=>undefined,readOnly:true,attachReadOnly:true});
+  assert.deepEqual(await (await current.localView()).read('scratch/fixture.bin'),fixtureBytes);
+  assert.equal(current.scope?.readOnly,true);
+  await assert.rejects(current.writeLocalBatch([{path:'scratch/change.txt',bytes:fixtureBytes}],(await current.localView()).revision.value),/read-only/);
+  assert.deepEqual(await store.list(),before);
+  assert.deepEqual(await Promise.all(before.map(async key=>[key,await store.get(key)])),snapshot);
+  const historical=await VirtualFileSystem.openBound({} as NativeAdapter,store,{...tuple,epoch:4},
+    {assertCurrent:()=>undefined,readOnly:true});
+  assert.deepEqual((await historical.localView()).files,[]);
+});

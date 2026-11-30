@@ -272,16 +272,16 @@ export class BoundObjectStore {
   async adoptLocal(prior: BoundObjectStore): Promise<boolean> {
     if (prior.store !== this.store || prior.scope.bindingPrefix !== this.scope.bindingPrefix || prior.scope.epoch >= this.scope.epoch)
       throw new BrowserError('BINDING_MISMATCH', 'Local adoption requires an earlier Epoch of the exact Binding.');
-    await this.writable();
+    await this.scope.assertCurrent();
     const location = await prior.rootLocation('local');
     if (!location) return false;
     await prior.readRoot(location);
-    await this.writable();
+    await this.scope.assertCurrent();
     const priorKey = this.scope.bindingPrefix + ':epoch:' + location.epoch + ':root:local';
     if (JSON.stringify(await this.store.get(priorKey)) !== JSON.stringify(location.root) ||
         await this.store.get(this.rootKey('local')) !== undefined)
       throw new BrowserError('STALE_REVISION', 'Binding pointer changed during local adoption.');
-    await this.writable();
+    await this.scope.assertCurrent();
     this.inheritedLocal = location;
     return true;
   }

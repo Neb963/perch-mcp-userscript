@@ -229,6 +229,14 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           await validateJournalWrite(previous,req.value,proof);
           await verify(false);
           if(!store.compareAndSet)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic operation journal update unavailable.");
+          if(previous===undefined){
+            // Exact original operation authorizes internal bounded retention,
+            // not disclosure/enumeration of predecessor records to content.
+            const prefix=key.slice(0,key.lastIndexOf(':epoch:'));
+            if(!store.pruneBindingOperations)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic operation maintenance unavailable.");
+            await store.pruneBindingOperations(prefix,proof.scope.epoch);
+            await verify(false);
+          }
           if(!await store.compareAndSet(key,previous,req.value))
             throw new BrowserError("STALE_REVISION","Exact operation journal changed before commit.");
           await verify(true);

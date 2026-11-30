@@ -88,11 +88,14 @@ export class VirtualFileSystem {
     this.chunks = scope ? new BoundObjectStore(store, scope, maxBytes) : new ChunkStore(store, this.prefix, maxBytes);
   }
   static async openBound(adapter: NativeAdapter, store: KeyValueStore, identity: BindingStorageIdentity,
-      options: {assertCurrent: BindingStorageScope['assertCurrent']; maxBytes?: number; readOnly?: boolean}): Promise<VirtualFileSystem> {
+      options: {assertCurrent: BindingStorageScope['assertCurrent']; maxBytes?: number; readOnly?: boolean; attachReadOnly?: boolean}): Promise<VirtualFileSystem> {
     const scope = await resolveBindingStorage(identity, options.assertCurrent, options.readOnly);
     const current = new VirtualFileSystem(adapter, store, scope.workspaceId, options.maxBytes, scope);
-    if (scope.readOnly) return current;
-    await current.assertPublication();
+    if (scope.readOnly && !options.attachReadOnly) return current;
+    // Current restricted READ_SOURCE may inherit a verified immutable view,
+    // never publish a new root. Historical recovery keeps its isolated view.
+    if(scope.readOnly)await scope.assertCurrent();
+    else await current.assertPublication();
     const keys = (await store.list()).filter(key => key.startsWith(scope.bindingPrefix + ':epoch:'));
     if (keys.length > 4096) throw new BrowserError('QUOTA_EXCEEDED', 'Binding retention has reached its record limit.');
     const epochs = new Map<number, string[]>();
