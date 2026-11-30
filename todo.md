@@ -5,7 +5,7 @@ Status: implementation incomplete; not offline ready or accepted.
 
 ## Verified checkpoint
 
-[CI 46345478583](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46345478583), commit `15306a472de0cfabba4f4fada109b749366577db`, tree `18cb4de31a0c9a56a76b9233bd0db55022b706af`: 937 passed, zero failed/skipped/cancelled/todo; full transition workflow passed (typecheck, capacity, packaging, integrity, offline Worker dry-run). 73 groups, 48 atomic obligations, 128 cases, 174 unresolved tier entries, offlineComplete=false. No packaged Firefox or owner acceptance inferred.
+[CI 46346394488](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46346394488), commit `48737ac280d9071c706e9045d84067d5eeeb1348`, tree `3024bac849c23377f551f0675459c522e8600df5`: 938 passed, zero failed/skipped/cancelled/todo; full transition workflow passed (typecheck, capacity, packaging, integrity, offline Worker dry-run). 73 groups, 48 atomic obligations, 129 cases, 174 unresolved tier entries, offlineComplete=false. No packaged Firefox or owner acceptance inferred.
 
 ## Completed phases and dependencies
 
@@ -26,15 +26,15 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Current candidate and verification
 
-Candidate: C14 rejects zero-length chunks before storage mutation while preserving zero-byte file commit and exact completed-prefix retry; independent regression added. C08 gate denies whole-group qualification while unstructured normative content remains, even if atomic subset passes; fixture covers inline prose and table cases. Exact-head transition CI required. Earlier six-clause retirement rewrite, Development consent correction, transfer-prefix/receipt protections and source-evidence gate retained. OP-004 disconnect/deadline and image parity remain gaps. Handoff-only CI selection retained.
+Verified: C14 rejects empty transfer chunks before storage mutation; C08 gate rejects partial group coverage. Candidate: CAP-001–004 atomic requirements and mandatory cases, with directly reviewed synthetic tests mapped separately from actual packaged Firefox and owner gaps. Exact-head transition CI pending. No capture capability or tier elevated. OP-004 disconnect/deadline and image parity remain gaps. Handoff-only CI selection retained.
 
 ## Blockers / deferred qualification
 
 - Local checkout fails GitHub DNS; use connector Git objects and exact-head offline CI. No local test claim. No installed Firefox observed in local container.
 - Actual packaged Firefox local fixture evidence required separately from synthetic unit/integration; real ChatGPT, Perchance, deployed Cloudflare and native Save acceptance require owner authorization. Keep pending, not passed.
 - No merge, deployment, production/preview endpoint calls, real generator mutation, credential changes or live Grant changes.
-- Atomic review covers selected SYS/AUTH/SCOPE/STORE/PERF/REL groups, FS-005 and OP-004 only; green transition CI does not establish complete obligations.
+- Atomic review covers selected SYS/AUTH/SCOPE/STORE/PERF/REL groups, FS-005, OP-004 and CAP-001–004; green transition CI does not establish complete obligations.
 
 ## Resume
 
-Next action: audit WRITE_SOURCE-only private publication and historical recovery/retirement paths against SPEC (C14/C16), while independently hardening conformance and compressing canonical obligations; preserve exact wire fixture and protected identifiers. Verify current candidate CI before further qualification.
+Next action: audit WRITE_SOURCE-only private publication and historical recovery/retirement paths against SPEC (C14/C16), while independently hardening conformance and compressing canonical obligations; preserve exact wire fixture and protected identifiers. Verify current candidate CI; complete the operation-specific write-only staging/publication boundary before retirement. Exact project IMPLEMENTATION.md was not accessible through this checkout or project file search; follow the explicit directive and recorded dependencies without claiming phase exit.

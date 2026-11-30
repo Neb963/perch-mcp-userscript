@@ -1116,7 +1116,8 @@
     {
       "id": "OP-004:sdk-image-parity",
       "clauses": [
-        "OP-004"
+        "OP-004",
+        "CAP-004"
       ],
       "tier": "Integration",
       "file": null,
@@ -1196,6 +1197,279 @@
       "tier": "Unit",
       "file": "tests/unit/filesystem-v2.test.ts",
       "name": "zero-length transfer chunks reject without corrupting a valid empty or completed prefix"
+    },
+    {
+      "id": "CAP-001:sender-denial",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-service.test.ts",
+      "name": "capture denies forged sender before browser capture"
+    },
+    {
+      "id": "CAP-001:scope-denial",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-service.test.ts",
+      "name": "capture rejects wrong scope and expired request before any browser effect"
+    },
+    {
+      "id": "CAP-001:empty-draft",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-service.test.ts",
+      "name": "capture accepts exact empty native Draft ID without replacing identity"
+    },
+    {
+      "id": "CAP-001:single-rectangle",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-service.test.ts",
+      "name": "capture bound service requests Firefox pixels from exactly one rectangle"
+    },
+    {
+      "id": "CAP-001:post-image-fence",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-service.test.ts",
+      "name": "capture discards result when Grant or preview revision changes post-image"
+    },
+    {
+      "id": "CAP-001:original-permit",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/firefox-capture-proof.test.ts",
+      "name": "XPI capture proof requires original running SDK operation, exact consumed segment and current Grant"
+    },
+    {
+      "id": "CAP-002:geometry-exclusions",
+      "clauses": [
+        "CAP-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-geometry.test.ts",
+      "name": "preview geometry rejects pointer-events-none overlay, transparent frame and clipped rectangle"
+    },
+    {
+      "id": "CAP-001:sender-matrix",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Accept only a fixed typed command containing Operation ID, nonce, sender tab/frame/document binding, expected PreviewRevision, expiry and image limits. Verify own active top-frame https://perchance.org sender; reject preview frames, other pages/tabs/extensions, malformed or forged messages, wrong scope and expired requests before acquisition. Legitimate empty native Draft ID stays unchanged."
+    },
+    {
+      "id": "CAP-001:publication-fence",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Independently derive trusted sender and revalidate current tab URL/document, scope and permission at acquisition and result boundaries; discard bytes on changed proof. Request exactly one bounded rectangle; no generic screenshot/RPC, whole-tab fallback, screen/share picker, DOM reconstruction, persistent stream or implicit Save."
+    },
+    {
+      "id": "CAP-001:packaged-acquisition",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Use actual Firefox browser.tabs.captureTab for the current bound tab with bounded rectangle; independently enforce sender/document and application authority despite explicitly disclosed and consented <all_urls> browser permission."
+    },
+    {
+      "id": "CAP-001:owner-acquisition",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Owner",
+      "file": null,
+      "name": null,
+      "description": "Qualify unattended capture and disclosure/consent in the authorized real installation."
+    },
+    {
+      "id": "CAP-002:geometry-matrix",
+      "clauses": [
+        "CAP-002"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Measure current visible #outputIframeEl rectangle in captureTab API CSS-pixel coordinates, bounds, borders, transform, zoom, scroll, DPR, logical viewport and display scale. Permit only verified transform/crop; logical viewport is not output pixel dimensions."
+    },
+    {
+      "id": "CAP-002:acquisition-races",
+      "clauses": [
+        "CAP-002"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Independently verify actual child document, preview Epoch, PreviewRevision, tab/document and geometry before and after capture; before/after is not physically atomic, so use document-specific signals and discard uncertain pixels. Navigation, manual edit/stale revision, revoke, permission loss, timeout, cancellation or changed geometry after acquisition prevent publication."
+    },
+    {
+      "id": "CAP-002:pattern-exclusion",
+      "clauses": [
+        "CAP-002"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Never acquire full-editor pixels, persist, upload, log image bytes or fallback-crop; independent synthetic patterns must prove exclusion."
+    },
+    {
+      "id": "CAP-002:packaged-geometry",
+      "clauses": [
+        "CAP-002"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Verify actual compositor pixels in isolated packaged Firefox: desktop 1024x768 and mobile 390x844; zoom/scroll/DPR/transform/cross-origin/navigation/overlay/transparency, clipping, dimensions and unrelated pixel exclusion."
+    },
+    {
+      "id": "CAP-002:owner-geometry",
+      "clauses": [
+        "CAP-002"
+      ],
+      "tier": "Owner",
+      "file": null,
+      "name": null,
+      "description": "Confirm bound-preview-only capture in the authorized real generator environment."
+    },
+    {
+      "id": "CAP-003:metadata-integrity",
+      "clauses": [
+        "CAP-003"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Return actual verified image bytes with MIME, decoded dimensions, length, SHA-256, capture timestamp, Target, verified PreviewRevision/freshness, logical viewport, DPR and display scale separately. Reject malformed image bytes, MIME/dimension mismatch and integrity failure."
+    },
+    {
+      "id": "CAP-003:image-bounds",
+      "clauses": [
+        "CAP-003"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Default PNG and 1024px longest edge; maxWidth/maxHeight 1–2048, longest edge ≤2048px; decoded aggregate ≤1 MiB and ≤4 image blocks per Operation including batch."
+    },
+    {
+      "id": "CAP-003:sdk-image-delivery",
+      "clauses": [
+        "CAP-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Deliver standard MCP image content; no fabricated image or duplicate base64. Classify unsupported/denied/stale/unknown/changed surface/limit/transient failure; publish no bytes after privacy or authorization failure."
+    },
+    {
+      "id": "CAP-003:failure-classification",
+      "clauses": [
+        "CAP-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Deliver standard MCP image content; no fabricated image or duplicate base64. Classify unsupported/denied/stale/unknown/changed surface/limit/transient failure; publish no bytes after privacy or authorization failure."
+    },
+    {
+      "id": "CAP-003:packaged-codecs",
+      "clauses": [
+        "CAP-003"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Qualify all advertised codecs and actual Firefox capture, including decoded pixels, size and metadata, before release."
+    },
+    {
+      "id": "CAP-003:owner-rendering",
+      "clauses": [
+        "CAP-003"
+      ],
+      "tier": "Owner",
+      "file": null,
+      "name": null,
+      "description": "Verify real Firefox capture and actual ChatGPT image rendering."
+    },
+    {
+      "id": "CAP-004:scope-matrix",
+      "clauses": [
+        "CAP-004"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Use fixed authenticated BLOB start/chunk/commit for exact Workspace/Operation ID/Epoch/Binding/Tab Instance/image index 0–3, RUNNING and unexpired deadline; freshly check original Grant/permission per action and local fence after authorization."
+    },
+    {
+      "id": "CAP-004:quota-expiry",
+      "clauses": [
+        "CAP-004"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Reserve exact length/digest/MIME; ≤64 manifests and ≤8 MiB reserved per Workspace including incomplete transfers, TTL 600,000ms from first start with no retry extension. Expiry at now≥expiresAt; bounded cleanup and independent Workspace budgets."
+    },
+    {
+      "id": "CAP-004:chunk-retry",
+      "clauses": [
+        "CAP-004"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Require canonical base64; raw chunk ≤196,608 bytes (262,144 base64 chars), exact next full chunk or final short chunk, ≤6 chunks per 1 MiB image. Identical metadata/range retry resumes; changed/gap/overlap rejects."
+    },
+    {
+      "id": "CAP-004:commit-integrity",
+      "clauses": [
+        "CAP-004"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Commit verifies complete byte length, SHA-256, decoded dimensions, MIME signature and image integrity before READY; valid repeat idempotent."
+    },
+    {
+      "id": "CAP-004:lost-response-terminal-read",
+      "clauses": [
+        "CAP-004"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Lost response permits identical authorized transfer resume, never originating capture re-execution. READY while RUNNING is unreadable; hydrate only committed authorized terminal reference, including after browser lease expiry if still authorized."
+    },
+    {
+      "id": "CAP-004:expired-result-recovery",
+      "clauses": [
+        "CAP-004"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Direct and operation_status project identical verified bytes under current original Grant/scope; expiry/unavailability preserves terminal effect. No public URL, separate media catalog or duplicated image fields; archival MIME readers restricted to authorized historical data."
     }
   ]
 }
