@@ -1,5 +1,5 @@
 import { validGeneration } from '../../../packages/contracts/src/target.js';
-import { boundEpochChunkKeys, inspectBoundStage, resolveBindingStorage, type BindingStorageIdentity } from './binding-storage.js';
+import { boundEpochRecordChunkKeys, inspectBoundStage, resolveBindingStorage, type BindingStorageIdentity } from './binding-storage.js';
 import { BrowserError, canonicalPath, digest, utf8, type KeyValueStore } from './native-types.js';
 
 const opaqueId = /^[A-Za-z0-9_-]{1,128}$/;
@@ -270,13 +270,17 @@ export async function unresolvedHistoricalStages(store: KeyValueStore, prefix: s
 export async function exportHistoricalRecovery(store: KeyValueStore, scopeId: string): Promise<string> {
   const selected = await requireHistoricalRecoveryScope(store, scopeId);
   const referenced = new Set<string>();
+  const referenceFingerprints=new Map<string,string>();
   let metadataWarning: string | undefined;
   // A corrupt sibling must not hide independently valid historical references.
   // Ordinary adoption and GC still use the strict all-or-nothing parser.
   for (const key of selected.keys) {
     if (!key.startsWith(selected.prefix + ':root:') && !key.startsWith(selected.prefix + ':stage:')) continue;
+    const raw=await store.get(key);
+    if(raw===undefined)throw new BrowserError('STALE_REVISION','Historical manifest disappeared during export.');
+    referenceFingerprints.set(key,await digest(JSON.stringify(raw)));
     try {
-      for (const chunk of await boundEpochChunkKeys(store, selected.prefix, [key])) referenced.add(chunk);
+      for (const chunk of boundEpochRecordChunkKeys(selected.prefix,key,raw)) referenced.add(chunk);
     } catch (error) {
       if (!(error instanceof BrowserError) || error.code !== 'STORAGE_CORRUPT') throw error;
       metadataWarning = 'Some historical references could not be parsed. Raw records from the selected Epoch were retained.';
@@ -293,6 +297,9 @@ export async function exportHistoricalRecovery(store: KeyValueStore, scopeId: st
     if (row === undefined) throw new BrowserError('STORAGE_CORRUPT', 'The exact historical archive changed during export.');
     const encodedRow = JSON.stringify(row);
     const sha256 = await digest(encodedRow);
+    const expectedReference=referenceFingerprints.get(key);
+    if(expectedReference!==undefined&&expectedReference!==sha256)
+      throw new BrowserError('STALE_REVISION','Historical manifest changed after reference inspection.');
     fingerprints.set(key, sha256);
     const encoded = JSON.stringify({key, row, sha256});
     bytes += utf8.encode(encoded).length + 1;

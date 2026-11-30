@@ -122,17 +122,23 @@ function stageLocations(stage: StagingRoot, epoch: number): RootLocation[] {
   return [{root: stage.root, epoch}, ...(stage.previous ? [{root: stage.previous, epoch: stage.previousEpoch ?? epoch}] : [])];
 }
 
-/** Return only physical chunks referenced by exact Epoch roots or staged evidence. */
+/** Return only physical chunks referenced by one exact retained record.
+ * This pure parser also lets archive export fingerprint the very same bytes
+ * that supplied its reference closure. */
+export function boundEpochRecordChunkKeys(epochPrefix:string,key:string,raw:unknown):string[]{
+  const {bindingPrefix,epoch}=readOnlyScope(epochPrefix);
+  const locations=key.startsWith(epochPrefix+':root:')?[{root:parseRoot(raw,epoch),epoch}]:
+    key.startsWith(epochPrefix+':stage:')?stageLocations(parseStage(raw,epoch),epoch):[];
+  return [...new Set(locations.flatMap(location=>chunkReferences(location)
+    .map(ref=>blobKey(bindingPrefix,ref,location.epoch))))].sort();
+}
+/** Strict reference closure for current adoption and collection. */
 export async function boundEpochChunkKeys(store: KeyValueStore, epochPrefix: string, keys: readonly string[]): Promise<string[]> {
-  const {bindingPrefix, epoch} = readOnlyScope(epochPrefix);
-  const roots = epochPrefix + ':root:';
-  const stages = epochPrefix + ':stage:';
-  const output = new Set<string>();
-  for (const key of keys) {
-    const locations = key.startsWith(roots) ? [{root: parseRoot(await store.get(key), epoch), epoch}] :
-      key.startsWith(stages) ? stageLocations(parseStage(await store.get(key), epoch), epoch) : [];
-    for (const location of locations)
-      for (const ref of chunkReferences(location)) output.add(blobKey(bindingPrefix, ref, epoch));
+  readOnlyScope(epochPrefix);
+  const output=new Set<string>();
+  for(const key of keys){
+    if(!key.startsWith(epochPrefix+':root:')&&!key.startsWith(epochPrefix+':stage:'))continue;
+    for(const chunk of boundEpochRecordChunkKeys(epochPrefix,key,await store.get(key)))output.add(chunk);
   }
   return [...output].sort();
 }

@@ -238,3 +238,26 @@ test('historical archive enumerates operation-only Epochs and preserves valid cr
   assert.deepEqual(operationArchive.records.map(row=>row.key),[operationKey]);
   assert.deepEqual(f.paths,[]);
 });
+
+
+test('historical export rejects manifest replacement between reference inspection and archive serialization',async()=>{
+ const f=await fixture();f.offline();
+ const rootKey=f.scope.epochPrefix+':root:local';
+ const first=await f.store.get(rootKey);
+ const objects=new BoundObjectStore(f.store,f.scope,32*1024*1024);
+ await objects.put('local',utf8.encode(JSON.stringify({version:1,files:{'scratch/new.txt':bytesToBase64(utf8.encode('different bytes'))},lastHash:'',generation:2})));
+ const second=await f.store.get(rootKey);
+ await f.store.set(rootKey,first);
+ const selected=(await f.controller.localRecoveryScopes())[0]!;
+ const original=f.store.get.bind(f.store);
+ let swapped=false;
+ f.store.get=async<T>(key:string):Promise<T|undefined>=>{
+   const value=await original<T>(key);
+   if(key===rootKey&&!swapped){swapped=true;await f.store.set(rootKey,second);}
+   return value;
+ };
+ await assert.rejects(f.controller.exportLocalRecovery(selected.id),(error:unknown)=>!!error&&typeof error==='object'&&'code' in error&&error.code==='STALE_REVISION');
+ assert.equal(swapped,true);
+ assert.deepEqual(await original(rootKey),second);
+ assert.deepEqual(f.paths,[]);
+});

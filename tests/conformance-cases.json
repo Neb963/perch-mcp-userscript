@@ -968,6 +968,15 @@
       "tier": "Unit",
       "file": "tests/unit/firefox-storage-broker-scope.test.ts",
       "name": "operation retention broker accepts no caller-selected historical or deletion keys"
+    },
+    {
+      "id": "STORE-003:archive-reference-race",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/historical-recovery.test.ts",
+      "name": "historical export rejects manifest replacement between reference inspection and archive serialization"
     }
   ]
 }
