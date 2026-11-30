@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCapacityHarness,type CapacityFixture} from './gateway-capacity-harness.js';
 import {issueSyntheticToken,syntheticMcp,developmentFixtureFlags} from '../fixtures/optimization-client.js';
+import {digest} from '../../apps/extension/src/native-types.js';
 import {NativeAdapter} from '../../apps/extension/src/adapter.js';
 import {BrowserController} from '../../apps/extension/src/controller.js';
 import {GatewayTransport} from '../../apps/extension/src/transport.js';
@@ -13,7 +14,8 @@ import {executeDevelopment} from '../../apps/extension/src/development-v2.js';
 import {executeCompute} from '../../apps/extension/src/compute.js';
 import {encodeTarget} from '../../packages/contracts/src/target.js';
 
-test('COMPUTE-only XPI controller attaches and journals real isolated computation through SDK without source authority',{timeout:30000},async()=>{
+for(const profile of ['COMPUTE','WRITE_SOURCE'] as const)
+test(profile+'-only XPI controller executes exact admitted work through SDK without source authority',{timeout:60000},async()=>{
  const installationId=crypto.randomUUID(),pairingInstanceId=crypto.randomUUID();
  const h=await createCapacityHarness(0,developmentFixtureFlags,{installationId});
  const store=new MemoryStore();
@@ -42,7 +44,7 @@ test('COMPUTE-only XPI controller attaches and journals real isolated computatio
    await activation.transition('activate',0,crypto.randomUUID(),{legacyUserscriptStopped:true,existingEffectsReconciled:true,freshPairingAccepted:true});
    const approval=await dispatch({type:PAIRING_APPROVAL_CHANNEL,action:'approve',requestId:crypto.randomUUID(),expectedOrigin:'https://capacity.test',expectedInstanceId:pairingInstanceId},{id,frameId:0,url:api.runtime.getURL('manager.html')});
    assert.equal((approval as {ok:boolean}).ok,true,JSON.stringify(approval));
-   const permissions=['COMPUTE'];
+   const permissions=[profile];
    const connector=await h.request('/api/v1/admin/connectors',{expectedRevision:(await h.get('/api/v1/admin/state')).revision,label:'Restricted',permissionCeiling:permissions});
    const w=await h.request('/api/v1/admin/workspaces',{label:'Restricted',contractVersion:2,connectorId:connector.id,expectedConnectorRevision:connector.revision,permissions});
    const binding={generatorId:'restricted-fixture',slug:'restricted-fixture',draftId:'',browserInstallationId:installationId};
@@ -61,13 +63,48 @@ test('COMPUTE-only XPI controller attaches and journals real isolated computatio
    });
    // Real QuickJS engine and development execution, in a synthetic host rather
    // than the packaged dedicated Firefox Worker (which is a separate gate).
-   controller=new BrowserController(adapter,client,transport,{supports:name=>name==='execute_js',call:async()=>{throw Error('Unexpected retired tool');},callDevelopment:context=>executeDevelopment(context,{execute:executeCompute})},()=>{},undefined,undefined,client);
+   controller=new BrowserController(adapter,client,transport,{supports:name=>name===(profile==='COMPUTE'?'execute_js':'write'),call:async()=>{throw Error('Unexpected retired tool');},callDevelopment:context=>executeDevelopment(context,{execute:executeCompute})},()=>{},undefined,undefined,client);
    await controller.attach(bound);
    assert.equal(controller.diagnostics().connection,'connected');
    assert.equal(controller.diagnostics().sourceReadback.code,'SCOPE_DENIED');
    const f:CapacityFixture={workspaceId:String(w.id),agentId:String(connector.id),binding,lease:{},props:{},permissions};
    const token=await issueSyntheticToken(h,f);
    const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),bindingGeneration:Number(bound.bindingGeneration)});
+   if(profile==='WRITE_SOURCE'){
+     const run=async(args:Record<string,unknown>)=>{
+       const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+       const request={target,operationKey,waitMs:10000,...args};
+       const first=await syntheticMcp(h,f,token,'write',request);
+       const result=first.phase==='SUCCEEDED'?first:await syntheticMcp(h,f,token,'operation_status',{target,operationKey,waitMs:10000});
+       assert.equal(result.phase,'SUCCEEDED',JSON.stringify({result,controller:controller!.diagnostics()}));
+       assert.equal((await syntheticMcp(h,f,token,'write',request)).operationId,result.operationId);
+       return (result.data as {data:Record<string,unknown>}).data;
+     };
+     const bytes=new TextEncoder().encode('abc');
+     const begun=await run({mode:'start',path:'scratch/restricted.txt',totalBytes:bytes.length,
+       sha256:await digest(bytes),encoding:'utf8',ifAbsent:true});
+     assert.equal(begun.offset,0);
+     const transferId=String(begun.transferId);
+     assert.match(transferId,/^[a-f0-9-]{36}$/);
+     assert.deepEqual(await run({mode:'chunk',transferId,offset:0,data:'YWJj'}),{offset:3});
+     const keys=await store.list(),stageKey=keys.find(k=>k.endsWith(':transfer:'+transferId+':meta'));
+     assert.ok(stageKey);
+     assert.equal(await store.get(stageKey!.replace(/:meta$/,':chunk:0')),'YWJj');
+     await assert.rejects(()=>client.get(stageKey!));
+     assert.ok(!(await client.list()).includes(stageKey!));
+     const denied=await h.mf.dispatchFetch('https://capacity.test/mcp/'+f.agentId,{method:'POST',
+       headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json, text/event-stream',
+         'MCP-Protocol-Version':'2025-11-25'},
+       body:JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',params:{name:'write',
+         arguments:{target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),mode:'commit',transferId,waitMs:0}}})});
+     const rejected=await denied.json() as {result:{isError:boolean;structuredContent:{error?:{code:string}}}};
+     assert.equal(rejected.result.isError,true);
+     assert.equal(rejected.result.structuredContent.error?.code,'SCOPE_DENIED');
+     assert.deepEqual(await run({mode:'abort',transferId}),{aborted:true});
+     assert.equal((await store.get<{state:string}>(stageKey!))?.state,'ABORTED');
+     assert.ok(!(await store.list()).some(k=>k.endsWith(':root:local')));
+     return;
+   }
    const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
    const args={target,operationKey,js:'return 6*7;',access:{},waitMs:10000};
    const admitted=await syntheticMcp(h,f,token,'execute_js',args);

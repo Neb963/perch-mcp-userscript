@@ -515,7 +515,8 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     if (name==='write'&&['start','chunk','abort'].includes(String(args.mode))&&context.vfs.store.stageTransfer){
       if(!context.vfs.scope)throw new BrowserError('INCOMPATIBLE_VERSION','Private staging requires an exact Binding.');
       const result=await context.vfs.store.stageTransfer(context.vfs.scope.epochPrefix+':operation:'+operation.operationId,operation.args);
-      await context.assertCurrent();
+      try{await context.assertCurrent();}
+      catch{throw new BrowserError('STORAGE_EFFECT_UNKNOWN','Staging completed but the Operation lost its delivery authority.');}
       return result;
     }
     if (Object.hasOwn(filesystemV2Schemas,name)) return fs.run(name as FilesystemToolV2,args,scope);

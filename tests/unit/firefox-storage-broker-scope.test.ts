@@ -290,7 +290,8 @@ test("WRITE_SOURCE-only private staging is bound to admitted arguments and canno
  await store.set("perch:installation-id",installation);
  await store.set(key(),"private source");
  const restricted={...scope,permissions:["WRITE_SOURCE"]};
- const grantId=crypto.randomUUID(),deadlineMs=Date.now()+60000;
+ let grantId=crypto.randomUUID();
+ const deadlineMs=Date.now()+60000;
  let proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal|null=null;
  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>listeners.push(f)},
@@ -320,10 +321,24 @@ test("WRITE_SOURCE-only private staging is bound to admitted arguments and canno
  const commitKey=await admit(commit);
  await assert.rejects(()=>client.stageTransfer(commitKey,commit));
  const abort={mode:"abort",transferId:begun.transferId};
+ const originalGrant=grantId;
+ grantId=crypto.randomUUID();
+ const foreignKey=await admit(abort);
+ await assert.rejects(()=>client.stageTransfer(foreignKey,abort));
+ grantId=originalGrant;
  const abortKey=await admit(abort);
  assert.deepEqual(await client.stageTransfer(abortKey,abort),{aborted:true});
  assert.deepEqual(await client.stageTransfer(abortKey,abort),{aborted:true});
  assert.equal(await store.get(key()),"private source");
  proof=null;
  await assert.rejects(()=>client.stageTransfer(abortKey,abort));
+ const secondKey=await admit(start),second=await client.stageTransfer(secondKey,start) as {transferId:string};
+ const nextChunk={...chunk,transferId:second.transferId};
+ const nextChunkKey=await admit(nextChunk);
+ const durableKey=key().replace(/root:local$/,"transfer:"+second.transferId+":chunk:0");
+ const originalSet=store.set.bind(store);
+ store.set=async<T>(k:string,v:T)=>{await originalSet(k,v);if(k===durableKey)proof=null;};
+ await assert.rejects(()=>client.stageTransfer(nextChunkKey,nextChunk),(error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&error.code==="STORAGE_EFFECT_UNKNOWN");
+ assert.equal(await store.get(durableKey),"YWJj");
+ assert.equal(await store.get(key()),"private source");
 });

@@ -37,7 +37,7 @@ export async function executePrivateStaging(store:KeyValueStore,proof:VerifiedOp
     delete:async(key:string)=>{if(!writable(key))throw new BrowserError('SCOPE_DENIED','Private staging cannot delete source.');await fence();mutated=true;await store.delete(key);await fence();},
     pruneBindingTransfers:async(prefix:string,current:number)=>{
       if(prefix!==bindingPrefix||current!==epoch||!store.pruneBindingTransfers)throw new BrowserError('SCOPE_DENIED','Exact transfer retention authority unavailable.');
-      await fence();const count=await store.pruneBindingTransfers(prefix,current);mutated ||= count>0;await fence();return count;
+      await fence();mutated=true;const count=await store.pruneBindingTransfers(prefix,current);await fence();return count;
     }
   };
   const objects=new BoundObjectStore(restricted,namespace,64*1024*1024);
