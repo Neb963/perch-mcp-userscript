@@ -15,8 +15,20 @@ export class DeliveryWaiters {
     const set=this.entries.get(id)??new Set<()=>void>();
     this.entries.set(id,set);
     let timer:ReturnType<typeof setTimeout>|undefined;
-    let wake!:()=>void;
-    const promise=new Promise<void>(resolve=>{wake=resolve;});
+    let finished=false;
+    let resolveWait!:()=>void;
+    const promise=new Promise<void>(resolve=>{resolveWait=resolve;});
+    // Release capacity synchronously: a disconnected request may never
+    // resume its async continuation. Cleanup is idempotent on every path.
+    const cleanup=()=>{
+      if(finished)return;
+      finished=true;
+      if(timer!==undefined)clearTimeout(timer);
+      signal.removeEventListener('abort',wake);
+      set.delete(wake);this.count--;
+      if(!set.size)this.entries.delete(id);
+    };
+    const wake=()=>{cleanup();resolveWait();};
     set.add(wake);this.count++;
     try {
       signal.addEventListener('abort',wake,{once:true});
@@ -26,10 +38,7 @@ export class DeliveryWaiters {
       if(signal.aborted||recheck())wake();
       await promise;
     } finally {
-      if(timer!==undefined)clearTimeout(timer);
-      signal.removeEventListener('abort',wake);
-      set.delete(wake);this.count--;
-      if(!set.size)this.entries.delete(id);
+      cleanup();
     }
   }
 }

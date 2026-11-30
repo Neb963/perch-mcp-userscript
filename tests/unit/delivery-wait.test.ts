@@ -14,8 +14,12 @@ test('delivery waits are bounded, independent, and clean up on abort/timeout',as
   assert.equal(w.size,2);
   await w.wait('a',10000,a.signal,()=>{throw Error('unbounded waiter');});
   await w.wait('c',10000,a.signal,()=>{throw Error('unbounded waiter');});
-  w.notify('a');await p;assert.equal(w.size,1);
-  b.abort();await q;assert.equal(w.size,0);
+  w.notify('a');assert.equal(w.size,1);await p;assert.equal(w.size,1);
+  b.abort();assert.equal(w.size,0);
+  // Reuse the released slot before the aborted request resumes.
+  const replacement=w.wait('b',10000,new AbortController().signal,()=>false);
+  await q;assert.equal(w.size,1);
+  w.notify('b');await replacement;assert.equal(w.size,0);
   await w.wait('c',5,a.signal,()=>false);assert.equal(w.size,0);
   await w.wait('d',10000,b.signal,()=>{throw Error('already aborted');});
   assert.equal(w.size,0);

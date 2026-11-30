@@ -361,7 +361,7 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
               ...inputScope,workspaceId:requested.workspaceId,
               operationId:call.args.operationId,operationKey:call.args.operationKey,
               ...(call.name==='operation_status'?{waitMs:call.args.waitMs??5000}:{}),
-            },{},request.signal);
+            },{},call.name==='operation_status'?request.signal:undefined);
           } else {
             const needed = verifiedStatus ? ['READ_SOURCE'] : requiredPermissionsV2(name,call.args);
             const auth = await rpc<{ workspace: WorkspaceRecord; grant: {permissions:string[]}; policyRevision:number }>(

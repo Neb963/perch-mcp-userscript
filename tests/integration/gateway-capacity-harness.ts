@@ -32,7 +32,7 @@ export async function createCapacityHarness(
     modules: true,
     script: bundle.outputFiles[0]!.text,
     compatibilityDate: "2026-07-30",
-    compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
+    compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
     kvNamespaces: ["OAUTH_KV"],
     ...(fixtureOptions.persistDirectory ? {
       durableObjectsPersist: join(fixtureOptions.persistDirectory,"do"),
