@@ -82,12 +82,18 @@ for(const [id,tiers] of clauses)for(const tier of tiers){
   coverage.push({id,tier,status,obligations:atomic.map(o=>o.id),cases:mapped.map(c=>c.id)});
 }
 const counts=evidence?.summary?.counts;
-const runnerComplete=evidence?.summary?.success===true&&Number.isSafeInteger(counts?.tests)&&counts.tests>0&&
+// Count concrete test outcomes, not suite wrappers or an asserted runner summary.
+const outcomeCounts={PASS:0,FAIL:0,SKIPPED:0,TODO:0};
+for(const c of evidence?.cases??[])outcomeCounts[c.status]++;
+const evidenceConsistent=!!counts&&evidence.cases.length===counts.tests&&
+  outcomeCounts.PASS===counts.passed&&outcomeCounts.SKIPPED===counts.skipped&&
+  outcomeCounts.TODO===counts.todo&&outcomeCounts.FAIL===counts.failed+counts.cancelled;
+const runnerComplete=evidenceConsistent&&evidence?.summary?.success===true&&Number.isSafeInteger(counts?.tests)&&counts.tests>0&&
   counts.passed===counts.tests&&['failed','cancelled','skipped','todo'].every(k=>counts[k]===0);
 const offlineComplete=runnerComplete&&coverage.filter(x=>x.tier==='Unit'||x.tier==='Integration').every(x=>x.status==='PASS');
 const report={schemaVersion:2,...identity,nodeVersion:evidence?.nodeVersion??null,platform:evidence?.platform??null,testSummary:evidence?.summary??null,
-  offlineComplete,browserComplete:false,ownerAccepted:false,coverage,atomicResults,results};
+  offlineComplete,evidenceConsistent,browserComplete:false,ownerAccepted:false,coverage,atomicResults,results};
 const out=arg('--out');
 if(out){mkdirSync(dirname(out),{recursive:true});writeFileSync(out,JSON.stringify(report,null,2)+'\n');}
-console.log(JSON.stringify({sourceCommit,sourceTree,clauses:clauses.size,obligations:obligations.size,cases:results.length,offlineComplete,unresolved:coverage.filter(c=>c.status!=='PASS').length}));
+console.log(JSON.stringify({sourceCommit,sourceTree,clauses:clauses.size,obligations:obligations.size,cases:results.length,evidenceConsistent,offlineComplete,unresolved:coverage.filter(c=>c.status!=='PASS').length}));
 if(process.argv.includes('--strict')&&!offlineComplete)process.exitCode=1;

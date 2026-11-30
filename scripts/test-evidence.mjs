@@ -7,6 +7,8 @@ export default async function* evidence(source){
     const {type,data}=event;
     if(type==='test:summary'&&!data.file)summary=data;
     if(type!=='test:pass'&&type!=='test:fail')continue;
+    // A suite or file wrapper is not an independently executed test case.
+    if(data.details?.type!=='test')continue;
     if(typeof data.file!=='string'||typeof data.name!=='string')continue;
     const file=relative(process.cwd(),resolve(data.file)).replaceAll('\\','/');
     if(!file.startsWith('tests/'))continue;

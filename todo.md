@@ -5,7 +5,7 @@ Status: implementation incomplete; not offline ready or accepted.
 
 ## Verified checkpoint
 
-[CI 46347051000](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46347051000), commit `3751b5bb03a348538ca884317b0ee0a891e21515`, tree `814f0934af860593d55ed4a97844a60d3e273fe5`: 938 passed, zero failed/skipped/cancelled/todo; typecheck, capacity, packaging, artifact integrity and offline Worker dry-run passed. 73 groups, 72 atomic obligations, 157 cases, 176 unresolved tier entries, offlineComplete=false. No packaged Firefox or owner acceptance inferred.
+[CI 46348121381](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46348121381), commit `955fde56fe7b170ce6570be92c8f35b2a6acf7c5`, tree `6e71b5b4fd12346c1cfcc472cd3555231903759c`: 940 passed, zero failed/skipped/cancelled/todo; typecheck, capacity, packaging, integrity and Worker dry-run passed. 73 groups, 72 atomic obligations, 159 cases, 176 unresolved tier entries; offlineComplete=false.
 
 ## Completed phases and dependencies
 
@@ -26,7 +26,7 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Current candidate and verification
 
-Verified: CAP-001–004 decomposed, synthetic cases distinguished from real browser/owner gaps. Candidate (C14/OP-002/OP-005): classify privileged storage acknowledgement uncertainty as UNKNOWN/PARTIAL, not REJECTED/NONE; allow read-only compacted acknowledged ordinary journal metadata only under matching terminal proof. Added controller/SDK fault injection, batch stop/partial and compacted journal negative cases. Exact-head transition CI pending. OP-004 disconnect/deadline and image parity remain gaps.
+Verified: unknown privileged storage effects and compacted terminal journal proof. Candidate: SCOPE-007 atomic authorization/recovery cases; distinguish concrete test outcomes from suites and reconcile evidence counts with runner summary. Existing unit/SDK cases reused only for their asserted behavior; restricted private publication, proof cost and packaged recovery explicitly missing. Candidate CI pending; no new phase closure.
 
 ## Blockers / deferred qualification
 
@@ -37,4 +37,4 @@ Verified: CAP-001–004 decomposed, synthetic cases distinguished from real brow
 
 ## Resume
 
-Next action: audit WRITE_SOURCE-only private publication and historical recovery/retirement paths against SPEC (C14/C16), while independently hardening conformance and compressing canonical obligations; preserve exact wire fixture and protected identifiers. Verify current candidate CI; complete the operation-specific write-only staging/publication boundary before retirement. Project IMPLEMENTATION.md is available in the attached project file; follow its dependencies and the corrective directive. No phase exit claimed.
+Next action: implement operation-specific write-only staging/publication without expanding source ACL (C14/C16); continue independent C21 direct/status image delivery and disconnect verification, and atomic SPEC review. Verify candidate CI before recording new evidence. Project IMPLEMENTATION.md is available in the attached project file; follow its dependencies and the corrective directive. No phase exit claimed.
