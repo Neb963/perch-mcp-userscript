@@ -1068,10 +1068,9 @@
       "name": "strict operation CAS rejects stale expected values and preserves payload and quota ledger on abort"
     },
     {
-      "id": "OP-003:batch-journal-step-fence",
+      "id": "OP-005:batch-journal-step-fence",
       "clauses": [
-        "OP-003",
-        "OP-006"
+        "OP-005"
       ],
       "tier": "Unit",
       "file": "tests/unit/operation-journal-access.test.ts",
