@@ -165,13 +165,13 @@ export type CurrentOperationJournal = (sender:ExtensionSender,operationId:string
 /** Compare only immutable authority and current rights, never untrusted keys.
  * A browser document switch or loss of either lease invalidates the response.
  */
-function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope|null):boolean {
+function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope|null,requirePreviousFresh=true):boolean {
   if(!a||!b)return a===b;
   const fields=(["installationId","pairingInstanceId","workspaceId","connectorId",
     "assignmentGeneration","bindingGeneration","bindingRevision","epoch",
     "nativeIdentityDigest","tabId","documentId"] as const);
   return fields.every(key=>a[key]===b[key]) &&
-    a.expiresAt>Date.now()&&b.expiresAt>Date.now() &&
+    (!requirePreviousFresh||a.expiresAt>Date.now())&&b.expiresAt>Date.now() &&
     [...a.permissions].sort().join(",")===[...b.permissions].sort().join(",");
 }
 export function installExtensionStateBroker(runtime: ExtensionRuntime,
@@ -208,7 +208,10 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             return {ok:false,requestId,code:await currentScope(sender)?"SCOPE_DENIED":"SCOPE_UNBOUND"};
           }
           const sameProof=(next:VerifiedOperationJournal|null)=>!!next&&
-            sameStorageAuthority(proof.scope,next.scope)&&proof.operationId===next.operationId&&
+            // The original compute proof is only the immutable identity baseline.
+            // Each potentially long publication boundary independently fetches a
+            // fresh, unexpired proof; it never spends the earlier proof again.
+            sameStorageAuthority(proof.scope,next.scope,req.op!=="compute_private")&&proof.operationId===next.operationId&&
             proof.grantId===next.grantId&&proof.phase===next.phase&&proof.mayProgress===next.mayProgress&&proof.tool===next.tool&&
             proof.deadlineMs===next.deadlineMs&&proof.terminalDigest===next.terminalDigest&&
             JSON.stringify(proof.staging)===JSON.stringify(next.staging)&&

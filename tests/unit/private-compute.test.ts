@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {RestrictedPrivateCompute} from '../../apps/extension/src/private-compute.js';
 import {MemoryStore} from '../../apps/extension/src/storage.js';
 import {BoundObjectStore,resolveBindingStorage} from '../../apps/extension/src/binding-storage.js';
+import {publishBoundPrivateFiles} from '../../apps/extension/src/vfs.js';
 import {BrowserError,digest,bytesToBase64} from '../../apps/extension/src/native-types.js';
 import {canonicalOperationValue} from '../../apps/extension/src/operation-journal-access.js';
 import type {VerifiedOperationJournal} from '../../apps/extension/src/storage-scope.js';
@@ -65,7 +66,7 @@ test('restricted private compute fences declaration, Grant, chunk integrity, res
     await assert.rejects(broker.run(publication,publish,allow),{code:'STALE_REVISION'});
   }finally{await broker.run(publication,{action:'abort',token},allow).catch(()=>undefined);}
 });
-test('restricted compute rejects changed root and revoked publication before mutation',async()=>{
+test('restricted compute rejects revoked publication before mutation',async()=>{
   const {store,broker,objects,prepare}=await fixture();
   const {publication,begin,chunk,publish,token}=await prepare();
   try{
@@ -74,5 +75,20 @@ test('restricted compute rejects changed root and revoked publication before mut
     await assert.rejects(broker.run(publication,publish,async()=>{throw new BrowserError('REVOKED','fixture revoked');}),{code:'REVOKED'});
     assert.equal((await objects.localView()).files.length,0);
     assert.equal((await store.list()).some(key=>key.endsWith(':root:local')),false);
+  }finally{await broker.run(publication,{action:'abort',token},allow).catch(()=>undefined);}
+});
+
+test('restricted compute does not overwrite a changed local root',async()=>{
+  const {broker,objects,prepare}=await fixture();
+  const {publication,begin,chunk,publish,token}=await prepare();
+  try{
+    await broker.run(publication,begin,allow);
+    await broker.run(publication,chunk,allow);
+    const initial=await objects.localView();
+    const changed=await publishBoundPrivateFiles(objects,[{path:'scratch/other.txt',bytes}],initial.revision.value,undefined,'SOURCE');
+    await assert.rejects(broker.run(publication,publish,allow),{code:'STALE_REVISION'});
+    const view=await objects.localView();
+    assert.equal(view.revision.value,changed.value);
+    assert.deepEqual(view.files.map(file=>file.path),['scratch/other.txt']);
   }finally{await broker.run(publication,{action:'abort',token},allow).catch(()=>undefined);}
 });

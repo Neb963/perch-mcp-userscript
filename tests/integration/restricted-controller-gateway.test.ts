@@ -22,8 +22,17 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
  const id='perch-mcp@neb963.local',url='https://perchance.org/restricted-fixture#edit';
  const sender:ExtensionSender={id,frameId:0,documentId:crypto.randomUUID(),documentLifecycle:'active',url,origin:'https://perchance.org',tab:{id:7,url}};
  const listeners:((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)[]=[];
+ const privateCalls:{action:string;ok:boolean;code?:string}[]=[];
  const dispatch=async(message:unknown,from:ExtensionSender)=>{
-   for(const listener of listeners){const reply=listener(message,from);if(reply!==undefined)return reply;}
+   for(const listener of listeners){const reply=listener(message,from);if(reply!==undefined){
+     const response=await reply;
+     const row=message as {op?:string;value?:{action?:string}};
+     if(row.op==='compute_private'){
+       const result=response as {ok?:boolean;code?:string};
+       privateCalls.push({action:String(row.value?.action),ok:result.ok===true,code:result.code});
+     }
+     return response;
+   }}
    throw Error('No fixture background listener');
  };
  const api:PrivilegedBrowser={
@@ -76,7 +85,7 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
        access:{write:['scratch/restricted.txt']},waitMs:10000};
      const admitted=await syntheticMcp(h,f,token,'execute_js',args);
      const final=admitted.phase==='SUCCEEDED'?admitted:await syntheticMcp(h,f,token,'operation_status',{target,operationKey,waitMs:10000});
-     assert.equal(final.phase,'SUCCEEDED',JSON.stringify({final,controller:controller.diagnostics()}));
+     assert.equal(final.phase,'SUCCEEDED',JSON.stringify({final,controller:controller.diagnostics(),privateCalls,rootPresent:(await store.list()).some(k=>k.endsWith(':root:local'))}));
      assert.equal(final.effectState,'KNOWN');
      const {BoundObjectStore,resolveBindingStorage}=await import('../../apps/extension/src/binding-storage.js');
      const root=(await store.list()).find(k=>k.endsWith(':root:local'));
