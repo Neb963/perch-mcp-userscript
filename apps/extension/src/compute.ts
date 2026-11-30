@@ -88,7 +88,11 @@ const bootstrap = (scoped: boolean) => `
     list: p => invoke('fs','list',[p]), deleteFile: p => invoke('fs','deleteFile',[p]), stat: p => invoke('fs','stat',[p]),
     rename: (a,b) => invoke('fs','rename',[a,b]), delete: p => invoke('fs','delete',[p])
   });
-  if (!${scoped}) globalThis.tools = Object.freeze(Object.fromEntries(${JSON.stringify([...CHILD_TOOLS])}.map(name => [name, args => invoke('tool',name,[args])])));
+  // Scoped guests retain the explicit denial outcome without a host tool bridge.
+  const denyTool = async () => { const error = new Error('Child tool denied.'); error.code = 'SCOPE_DENIED'; throw error; };
+  globalThis.tools = ${scoped}
+    ? new Proxy(Object.freeze(Object.create(null)), {get: () => denyTool})
+    : Object.freeze(Object.fromEntries(${JSON.stringify([...CHILD_TOOLS])}.map(name => [name, args => invoke('tool',name,[args])])));
   globalThis.console = Object.freeze(Object.fromEntries(['log','info','warn','error','debug'].map(level => [level,(...args)=>nativeLog(JSON.stringify({level,args}))])));
   delete globalThis.__perchBroker; delete globalThis.__perchLog;
 })();`;

@@ -11,7 +11,7 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification
 
 Last green full transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): 942 passed; typecheck, capacity, packaging and Worker dry-run passed. Not strict qualification.
 
-Latest completed [CI 46417605458](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46417605458), `c82598929c1a7dabf2e83fe80b145bacd33b06b3` / tree `1ce2a0d767ccd972d4f54ff89b3c923dc2e3781c`: typecheck passed; 954 passed, two failed (HTTP disconnect observer cleanup; ring redaction), zero skipped. Capacity/build not run. [C20 CI 46419082893](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46419082893) on `625ef910` was in progress at inspection. Current candidate additionally denies scoped child-tool brokers, filters metadata at both Worker boundaries and adds module integrity regressions. Awaiting exact-head CI.
+Latest completed [CI 46419810833](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46419810833), `35e161afd5cc7d630203d069406cd59729c90bec` / tree `5c5303ff26e4b4b05f30bfd0e5674b3f8d72eec6`: typecheck passed; 956 passed, two failed (HTTP disconnect; scoped child call returned ReferenceError instead of SCOPE_DENIED), zero skipped/cancelled. New module integrity cases and C20 redaction regression passed. Capacity/build not run. Current candidate preserves explicit child-tool denial in guest without host dispatch. Await exact-head CI.
 
 ## Active checklist
 

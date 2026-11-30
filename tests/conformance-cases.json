@@ -1778,7 +1778,7 @@
       ],
       "tier": "Unit",
       "file": "tests/unit/execution.test.ts",
-      "name": "COMPUTE-001 scoped guest has no child-tool facade and cannot list undeclared host paths"
+      "name": "COMPUTE-001 scoped guest denies child tools locally and cannot list undeclared host paths"
     },
     {
       "id": "COMPUTE-001:queued-cancel",

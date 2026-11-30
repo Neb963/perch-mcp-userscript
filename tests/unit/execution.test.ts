@@ -343,17 +343,21 @@ test('COMPUTE-001 terminal success cannot bypass deadline or unsettled broker wo
   }
 });
 
-test('COMPUTE-001 scoped guest has no child-tool facade and cannot list undeclared host paths',async()=>{
+test('COMPUTE-001 scoped guest denies child tools locally and cannot list undeclared host paths',async()=>{
   const f=fixture(),fileAccess={read:['main.pjs'],write:[],maxReads:8,maxWrites:0};
-  const source='return {files:await fs.list(),ambient:[typeof tools,typeof window,typeof document,typeof fetch,typeof XMLHttpRequest,typeof WebSocket,typeof process,typeof require,typeof browser,typeof __perchBroker]};';
+  const source='return {files:await fs.list(),ambient:[typeof window,typeof document,typeof fetch,typeof XMLHttpRequest,typeof WebSocket,typeof process,typeof require,typeof browser,typeof __perchBroker]};';
   const client=createComputeWorkerClient('fixed source',()=>{
     const endpoint={onmessage:null as ((event:MessageEvent)=>void)|null,postMessage:(message:unknown)=>queueMicrotask(()=>worker.onmessage?.({data:message} as MessageEvent))};
     const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,postMessage:(message:unknown)=>queueMicrotask(()=>endpoint.onmessage?.({data:message} as MessageEvent)),terminate:()=>undefined};
     runComputeWorker(endpoint);return worker;
   });
-  const expected={files:['main.pjs'],ambient:Array(10).fill('undefined')};
+  const expected={files:['main.pjs'],ambient:Array(9).fill('undefined')};
   for(const execute of [executeCompute,client.execute]){
     assert.deepEqual((await execute({js:source,files:f.broker,fileAccess})).result,expected);
+    for(const name of ['page_eval','save','execute_js','arbitrary_host_rpc']){
+      await assert.rejects(execute({js:'return await tools['+JSON.stringify(name)+']({});',files:f.broker,fileAccess}),
+        (error:ExecutionError)=>error.code==='SCOPE_DENIED'&&error.effectState==='NONE');
+    }
     await assert.rejects(execute({js:'return await import("unapproved@1.0.0")',files:f.broker,fileAccess}),/approved pinned/);
     await assert.rejects(execute({js:'return 1;',files:f.broker,fileAccess,tools:{call:async()=>assert.fail('Child tool invoked')}}),{code:'SCOPE_DENIED'});
     await assert.rejects(execute({js:'return await fs.readTextFile("scratch/binary");',files:f.broker,fileAccess}),{code:'SCOPE_DENIED'});
