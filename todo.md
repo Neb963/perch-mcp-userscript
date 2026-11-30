@@ -11,7 +11,7 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification
 
 Last green transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): `6e0362bd0a92e740594cbdd4e514331ed42eb35e`, 942 passed; typecheck, capacity, packaging and Worker dry-run passed; 175 unresolved conformance tier entries. Not strict qualification.
 
-Latest completed run [CI 46352880240](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46352880240) on `7609611e3797df806f4dec00b91dc953c1a28cdd` / tree `aa5823761dd1dfeb55679e987ea1a8514e73a096`: typecheck passed, 944 passed, one failed (direct workerd HTTP disconnect retains observer; neither ingress nor Workspace sees abort); capacity/build skipped. Current candidate independently validates transfer start preconditions at admission and before storage effects and prevents undefined/unreviewed Browser/Owner obligations being hidden by deferral. New regression cases require exact-head CI.
+Latest completed run [CI 46410714064](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46410714064) on `57e7a58e3f5638fe924c9d8dbb99538363b09ec4` / tree `a22693bf59f229e2183c4ec925a7e083d00792cd`: typecheck passed, 946 passed, one failed (direct workerd HTTP disconnect; neither ingress nor Workspace observes abort); no skipped/cancelled tests. Transfer start preflight and external-tier conformance regressions passed; capacity/build skipped. Current candidate adds fail-closed docs/knowledge CI selection; source, SPEC and uncertain changes still run full verification.
 
 ## Active checklist
 

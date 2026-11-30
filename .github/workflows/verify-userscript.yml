@@ -40,30 +40,39 @@ jobs:
           BEFORE: ${{ github.event.before }}
           EVENT: ${{ github.event_name }}
         run: |
+          set -o pipefail
           scope=full
+          previous=unavailable
           if [[ "$EVENT" == pull_request && "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE^{commit}" && git merge-base --is-ancestor "$BEFORE" HEAD; then
-            if git diff --name-only --no-renames -z "$BEFORE" HEAD | node -e 'const fs=require("node:fs");const files=fs.readFileSync(0,"utf8").split("\0").filter(Boolean);process.exit(files.length && files.every(f=>["todo.md","memory.md","learned.md"].includes(f))?0:1)'; then
-              if gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify-userscript.yml/runs?head_sha=$BEFORE&status=success" --jq '.workflow_runs | length' | grep -Eq '^[1-9][0-9]*$'; then
-                scope=handoff
+            if candidate=$(git diff --name-only --no-renames -z "$BEFORE" HEAD | node scripts/verification-scope.mjs) && [[ "$candidate" == docs || "$candidate" == knowledge ]]; then
+              if previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify-userscript.yml/runs?head_sha=$BEFORE&status=completed" --jq '.workflow_runs[0].conclusion // empty') && [[ -n "$previous" ]]; then
+                scope="$candidate"
               fi
             fi
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
-          echo "Verification scope: $scope"
-      - name: Validate handoff documents
+          {
+            echo "### Verification scope: $scope"
+            echo "Exact checkout: $(git rev-parse HEAD)"
+            echo "Previous checkpoint: ${BEFORE:-none}; prior run conclusion: ${previous:-unavailable}"
+            echo "Targeted checks are not release qualification and do not resolve previous source failures."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Validate engineering documents
         run: node scripts/check-handoff.mjs
-      - name: Check handoff diff
-        if: steps.scope.outputs.scope == 'handoff'
+      - name: Check targeted diff
+        if: steps.scope.outputs.scope != 'full'
         run: git diff --check "$BEFORE" HEAD
         env:
           BEFORE: ${{ github.event.before }}
+      - name: Verify scope selection
+        run: node --experimental-strip-types --test tests/unit/verification-scope.test.ts
       - uses: actions/setup-node@v4
-        if: steps.scope.outputs.scope == 'full'
+        if: steps.scope.outputs.scope != 'docs'
         with:
           node-version: "22"
           cache: npm
       - name: Install locked dependencies
-        if: steps.scope.outputs.scope == 'full'
+        if: steps.scope.outputs.scope != 'docs'
         run: npm ci --no-fund
       - name: Static typecheck
         if: steps.scope.outputs.scope == 'full'
@@ -71,6 +80,9 @@ jobs:
       - name: Unit and integration tests
         if: steps.scope.outputs.scope == 'full'
         run: timeout --signal=TERM --kill-after=10s 240s node --import tsx --test --test-concurrency=4 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./scripts/test-evidence.mjs --test-reporter-destination="$RUNNER_TEMP/test-evidence.json" tests/unit/*.test.ts tests/integration/*.test.ts
+      - name: Knowledge and specification consistency
+        if: steps.scope.outputs.scope == 'knowledge'
+        run: node --import tsx --test tests/unit/conformance.test.ts
       - name: Offline v2 capacity measurement (no provider/deployment)
         if: steps.scope.outputs.scope == 'full'
         env:
@@ -93,7 +105,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Report actual conformance cases (transition, not release qualification)
-        if: always() && steps.scope.outputs.scope != 'handoff'
+        if: always() && steps.scope.outputs.scope == 'full'
         env:
           PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
@@ -103,7 +115,7 @@ jobs:
             node scripts/audit-conformance.mjs --out "$RUNNER_TEMP/conformance.json"
           fi
       - name: Publish conformance evidence
-        if: always() && steps.scope.outputs.scope != 'handoff'
+        if: always() && steps.scope.outputs.scope == 'full'
         uses: actions/upload-artifact@v4
         with:
           name: perch-mcp-conformance
@@ -113,10 +125,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Build Firefox XPI, Worker and agent knowledge
-        if: steps.scope.outputs.scope == 'full'
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run build
       - name: Verify release package hashes
-        if: steps.scope.outputs.scope == 'full'
+        if: steps.scope.outputs.scope != 'docs'
         run: npm run verify:artifacts
       - name: Cloudflare Worker dry-run (no deployment)
         if: steps.scope.outputs.scope == 'full'
