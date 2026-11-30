@@ -26,7 +26,7 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Current candidate and verification
 
-Checkpoint introduces conservative CI scope for non-normative handoff-only changes when preceding exact-head verification succeeded; unknown impact, source, SPEC, knowledge, build and manual dispatch run full verification. No release claim; candidate CI pending.
+Checkpoint introduces conservative CI scope for non-normative handoff-only changes when preceding exact-head verification succeeded; unknown impact, source, SPEC, knowledge, build and manual dispatch run full verification. CI 46343629937 rejected workflow syntax before jobs; fixed the generated YAML and added handoff validation to full runs. No release claim; corrected candidate CI pending.
 
 ## Blockers / deferred qualification
 
