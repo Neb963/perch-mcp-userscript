@@ -74,7 +74,7 @@ function bytes(value: unknown): Uint8Array {
   if (!Array.isArray(value) || value.length > MAX_MESSAGE_BYTES || value.some(x => !Number.isInteger(x) || x < 0 || x > 255)) throw new ExecutionError('INVALID_INPUT', 'File bytes must be an array of integers from 0 to 255.');
   return Uint8Array.from(value as number[]);
 }
-const bootstrap = `
+const bootstrap = (scoped: boolean) => `
 (() => {
   const nativeBroker = __perchBroker, nativeLog = __perchLog;
   const invoke = async (kind, name, args) => {
@@ -88,7 +88,7 @@ const bootstrap = `
     list: p => invoke('fs','list',[p]), deleteFile: p => invoke('fs','deleteFile',[p]), stat: p => invoke('fs','stat',[p]),
     rename: (a,b) => invoke('fs','rename',[a,b]), delete: p => invoke('fs','delete',[p])
   });
-  globalThis.tools = Object.freeze(Object.fromEntries(${JSON.stringify([...CHILD_TOOLS])}.map(name => [name, args => invoke('tool',name,[args])])));
+  if (!${scoped}) globalThis.tools = Object.freeze(Object.fromEntries(${JSON.stringify([...CHILD_TOOLS])}.map(name => [name, args => invoke('tool',name,[args])])));
   globalThis.console = Object.freeze(Object.fromEntries(['log','info','warn','error','debug'].map(level => [level,(...args)=>nativeLog(JSON.stringify({level,args}))])));
   delete globalThis.__perchBroker; delete globalThis.__perchLog;
 })();`;
@@ -103,6 +103,8 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   if (!Number.isInteger(maxStaged) || maxStaged < 1 || maxStaged > 16 * 1024 * 1024) throw new ExecutionError('INVALID_INPUT', 'Compute staging budget must be 1 byte–16 MiB.');
   const modules = options.modules ?? {};
   const access = options.fileAccess;
+  if (access && options.tools)
+    throw new ExecutionError('SCOPE_DENIED','Declared computation cannot receive a child-tool broker.');
   let reads = 0,writesAttempted=0;
   const moduleEntries=Object.entries(modules);
   if (moduleEntries.length > (access?16:32) || moduleEntries.some(([id, source]) => !moduleSpecifierPattern.test(id) || typeof source !== 'string' || textEncoder.encode(source).byteLength > MAX_MESSAGE_BYTES) ||
@@ -177,7 +179,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     if (!Array.isArray(request.args) || typeof request.name !== 'string') throw new ExecutionError('INVALID_INPUT', 'Malformed compute broker request.');
     const args = request.args;
     if (request.kind === 'tool') {
-      if (!CHILD_TOOLS.has(request.name) || !options.tools || args.length !== 1 || !args[0] || typeof args[0] !== 'object' || Array.isArray(args[0])) throw new ExecutionError('SCOPE_DENIED', 'This child tool is not available to compute.');
+      if (access || !CHILD_TOOLS.has(request.name) || !options.tools || args.length !== 1 || !args[0] || typeof args[0] !== 'object' || Array.isArray(args[0])) throw new ExecutionError('SCOPE_DENIED', 'This child tool is not available to compute.');
       await flush();
       assertActive();
       activeTool = request.name;
@@ -207,7 +209,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
       case 'deleteFile': case 'delete': stage(p, null); value = { path: p, staged: true }; break;
       case 'rename': { const target = path(args[1], true); if (target === p) throw new ExecutionError('INVALID_INPUT', 'Rename requires two different paths.'); if ((staged.has(target) ? staged.get(target) !== null : (await options.files.list()).includes(target))) throw new ExecutionError('INVALID_INPUT', 'Rename target already exists.'); const content = await read(p); const prior = new Map(staged); try { stage(target, content); stage(p, null); } catch (error) { staged.clear(); for (const entry of prior) staged.set(...entry); throw error; } value = { path: target, staged: true }; break; }
       case 'stat': { const content = await read(p); value = { path: p, size: content.byteLength }; break; }
-      case 'list': { countRead(); const all = new Set(await options.files.list()); for (const [s, b] of staged) { if (!access || pathMatchesRules(s, access.read)) b === null ? all.delete(s) : all.add(s); } value = [...all].filter(s => !p || s === p || s.startsWith(p + '/')).sort(); break; }
+      case 'list': { countRead(); const all = new Set((await options.files.list()).filter(file => !access || pathMatchesRules(path(file), access.read))); for (const [s, b] of staged) { if (!access || pathMatchesRules(s, access.read)) b === null ? all.delete(s) : all.add(s); } value = [...all].filter(s => !p || s === p || s.startsWith(p + '/')).sort(); break; }
       default: throw new ExecutionError('SCOPE_DENIED', 'Unknown compute file capability.');
     }
     return json({ ok: true, value });
@@ -276,7 +278,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   let resultHandle: QuickJSHandle | undefined;
   try {
     assertActive();
-    const initialized = vm.evalCode(bootstrap, 'perch-bootstrap.js');
+    const initialized = vm.evalCode(bootstrap(!!access), 'perch-bootstrap.js');
     if (initialized.error) { initialized.error.dispose(); throw new ExecutionError('UNSUPPORTED_INTERFACE', 'Compute environment could not initialize.'); }
     initialized.value.dispose();
     const evaluated = vm.evalCode(`(async () => { const value = await (async () => {\n${options.js}\n})(); return JSON.stringify({value}); })()`, 'workspace-compute.js');
@@ -366,6 +368,9 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
     const active = new Set<string>();
     const controller = new AbortController();
     let done = false;
+    if(options.fileAccess&&options.tools){
+      reject(new ExecutionError('SCOPE_DENIED','Declared computation cannot receive a child-tool broker.'));return;
+    }
     const timeout=options.timeoutMs??120_000;
     if(!Number.isInteger(timeout)||timeout<1||timeout>3_600_000){
       reject(new ExecutionError('INVALID_INPUT','Compute timeout exceeds the documented limit.'));return;
@@ -435,11 +440,20 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
         if (message.kind === 'fs') {
           switch (name) {
             case 'revision': value = await options.files.revision(); break;
-            case 'read': value = Array.from(await options.files.read(path(args[0]))); break;
-            case 'list': value = await options.files.list(); break;
+            case 'read': {
+              const selected=path(args[0]);
+              if(options.fileAccess&&!pathMatchesRules(selected,options.fileAccess.read))
+                throw new ExecutionError('SCOPE_DENIED','Worker read exceeds declared access.');
+              value = Array.from(await options.files.read(selected)); break;
+            }
+            case 'list': value = (await options.files.list()).filter(file=>!options.fileAccess||
+              pathMatchesRules(path(file),options.fileAccess.read)); break;
             case 'writeBatch': {
               if (!Array.isArray(args[0]) || args[0].length > 500 || typeof args[1] !== 'string') throw new ExecutionError('INVALID_INPUT', 'Invalid compute write batch.');
               const writes = args[0].map((item: { path?: unknown; bytes?: unknown }) => ({ path: path(item.path, true), bytes: item.bytes === null ? null : bytes(item.bytes) }));
+              if(options.fileAccess&&(writes.length>options.fileAccess.maxWrites||
+                writes.some(write=>!pathMatchesRules(write.path,options.fileAccess!.write))))
+                throw new ExecutionError('SCOPE_DENIED','Worker write exceeds declared access.');
               value = await options.files.writeBatch(writes, args[1]);
               effects.push({ kind: 'files', paths: writes.map(w => w.path), outcome: 'verified', revision: (value as { revision: string }).revision });
               break;
@@ -447,7 +461,7 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
             default: throw new ExecutionError('SCOPE_DENIED', 'Compute Worker requested an unknown file capability.');
           }
         } else {
-          if (message.kind !== 'tool' || !CHILD_TOOLS.has(name) || !options.tools || !args[0] || typeof args[0] !== 'object' || Array.isArray(args[0])) throw new ExecutionError('SCOPE_DENIED', 'Compute child tool denied.');
+          if (options.fileAccess || message.kind !== 'tool' || !CHILD_TOOLS.has(name) || !options.tools || !args[0] || typeof args[0] !== 'object' || Array.isArray(args[0])) throw new ExecutionError('SCOPE_DENIED', 'Compute child tool denied.');
           value = await options.tools.call(name, args[0] as Record<string, unknown>, { signal: controller.signal, deadline });
           effects.push({ kind: 'tool', tool: name, outcome: 'verified' });
         }

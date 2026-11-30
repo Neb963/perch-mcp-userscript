@@ -11,7 +11,7 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification
 
 Last green full transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): 942 passed; typecheck, capacity, packaging and Worker dry-run passed. Not strict qualification.
 
-Latest completed [CI 46417605458](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46417605458), `c82598929c1a7dabf2e83fe80b145bacd33b06b3` / tree `1ce2a0d767ccd972d4f54ff89b3c923dc2e3781c`: typecheck passed; 954 passed, two failed (HTTP disconnect observer cleanup; ring redaction), zero skipped. Capacity/build not run. Current candidate restores independent ring sanitization and extends the existing regression to structured diagnostics; awaiting exact-head CI.
+Latest completed [CI 46417605458](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46417605458), `c82598929c1a7dabf2e83fe80b145bacd33b06b3` / tree `1ce2a0d767ccd972d4f54ff89b3c923dc2e3781c`: typecheck passed; 954 passed, two failed (HTTP disconnect observer cleanup; ring redaction), zero skipped. Capacity/build not run. [C20 CI 46419082893](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46419082893) on `625ef910` was in progress at inspection. Current candidate additionally denies scoped child-tool brokers, filters metadata at both Worker boundaries and adds module integrity regressions. Awaiting exact-head CI.
 
 ## Active checklist
 
@@ -19,7 +19,7 @@ Latest completed [CI 46417605458](https://github.com/Neb963/perch-mcp-userscript
 - [ ] C15: after C14, prove recovery/build consumers; prune duplicate Resource runtime/routes/adapters, dependencies and obsolete transport paths.
 - [ ] C16: scoped readiness, explicit Development consent, restricted permissions; preserve Grant ceilings.
 - [ ] C17–C18: actual packaged Firefox privileged acquisition/publication, desktop/mobile/scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity and standard MCP image delivery.
-- [ ] C19: verify deadline/terminal fencing checkpoint; add runtime lifecycle and module/declaration cases; packaged QuickJS Worker, staged writes, interruption/revocation/restart, source-free and restricted publication.
+- [ ] C19: verify scoped guest and module integrity regressions; add runtime lifecycle and remaining declaration cases; packaged QuickJS Worker, staged writes, interruption/revocation/restart, source-free and restricted publication.
 - [ ] C20: verify restored independent ring redaction and structured regression; verify bounds; finish freshness/state, cursor gaps, syntax unavailable/error branches and native/Firefox paths.
 - [ ] C21: diagnose absent HTTP disconnect abort signal; preserve failing direct-socket test, investigate runtime response/SDK cancellation semantics; verify expired observer reclamation independently of execution deadline; immediate disconnect remains unqualified. Verify wait bounds, deadline, cancellation, restart, authorization and cost.
 - [ ] C05/C06/C08/C09: compact SPEC without losing obligations/limits; finish independent atomic mandatory cases and tiers, exact clean-tree evidence, repository/package hygiene and fail-closed targeted CI. Retain temporary extraction until semantic review.

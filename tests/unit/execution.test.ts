@@ -342,3 +342,21 @@ test('COMPUTE-001 terminal success cannot bypass deadline or unsettled broker wo
     }finally{release?.({revision:'2'});Date.now=now;}
   }
 });
+
+test('COMPUTE-001 scoped guest has no child-tool facade and cannot list undeclared host paths',async()=>{
+  const f=fixture(),fileAccess={read:['main.pjs'],write:[],maxReads:8,maxWrites:0};
+  const source='return {files:await fs.list(),ambient:[typeof tools,typeof window,typeof document,typeof fetch,typeof XMLHttpRequest,typeof WebSocket,typeof process,typeof require,typeof browser,typeof __perchBroker]};';
+  const client=createComputeWorkerClient('fixed source',()=>{
+    const endpoint={onmessage:null as ((event:MessageEvent)=>void)|null,postMessage:(message:unknown)=>queueMicrotask(()=>worker.onmessage?.({data:message} as MessageEvent))};
+    const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,postMessage:(message:unknown)=>queueMicrotask(()=>endpoint.onmessage?.({data:message} as MessageEvent)),terminate:()=>undefined};
+    runComputeWorker(endpoint);return worker;
+  });
+  const expected={files:['main.pjs'],ambient:Array(10).fill('undefined')};
+  for(const execute of [executeCompute,client.execute]){
+    assert.deepEqual((await execute({js:source,files:f.broker,fileAccess})).result,expected);
+    await assert.rejects(execute({js:'return await import("unapproved@1.0.0")',files:f.broker,fileAccess}),/approved pinned/);
+    await assert.rejects(execute({js:'return 1;',files:f.broker,fileAccess,tools:{call:async()=>assert.fail('Child tool invoked')}}),{code:'SCOPE_DENIED'});
+    await assert.rejects(execute({js:'return await fs.readTextFile("scratch/binary");',files:f.broker,fileAccess}),{code:'SCOPE_DENIED'});
+  }
+  assert.deepEqual([...f.files.keys()],['main.pjs','scratch/binary']);
+});

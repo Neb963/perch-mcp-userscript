@@ -1720,9 +1720,8 @@
         "COMPUTE-002"
       ],
       "tier": "Unit",
-      "file": null,
-      "name": null,
-      "description": "Verify absent, mismatched, malformed UTF-8, oversized and transitive undeclared pins reject before execution; enforce 256 KiB each, 512 KiB aggregate and read count."
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "COMPUTE-002 module integrity and aggregate budgets fail without guest publication"
     },
     {
       "id": "COMPUTE-002:packaged-declarations",
@@ -1778,9 +1777,8 @@
         "COMPUTE-001"
       ],
       "tier": "Unit",
-      "file": null,
-      "name": null,
-      "description": "Verify scoped computation denies generic privileged calls, nested computation, Save, POST, preview, host eval, credentials and unpinned loading."
+      "file": "tests/unit/execution.test.ts",
+      "name": "COMPUTE-001 scoped guest has no child-tool facade and cannot list undeclared host paths"
     },
     {
       "id": "COMPUTE-001:queued-cancel",

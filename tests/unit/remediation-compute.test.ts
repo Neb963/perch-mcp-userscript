@@ -184,3 +184,37 @@ test('COMPUTE-002 native write-only declaration does not consume the guest read 
   assert.equal(new TextDecoder().decode((await f.context.vfs.adapter.readSelectedSource(['main.pjs'])).get('main.pjs')!),'replacement');
   assert.deepEqual(f.permits,['read-view','source-publication']);
 });
+
+test('COMPUTE-002 module integrity and aggregate budgets fail without guest publication',async()=>{
+  const good=utf8.encode('export const value=42');
+  const malformed=new Uint8Array([0xff,0xfe]);
+  const oversized=utf8.encode(' '.repeat(262145));
+  const pin=async(path:string,bytes:Uint8Array,specifier='math@1.2.3')=>({path,sha256:await digest(bytes),specifier});
+  const path='src/lib/module.js';
+  const scenarios=[
+    {bytes:undefined,pin:await pin(path,good),code:'FILE_NOT_FOUND'},
+    {bytes:good,pin:{...await pin(path,good),sha256:'0'.repeat(64)},code:'STALE_REVISION'},
+    {bytes:malformed,pin:await pin(path,malformed),code:'INVALID_INPUT'},
+    {bytes:oversized,pin:await pin(path,oversized),code:'LIMIT_EXCEEDED'},
+  ];
+  for(const scenario of scenarios){
+    const f=await fixture({js:'return 1;',access:{},modules:[scenario.pin]});
+    if(scenario.bytes)f.native.set('lib/module.js',scenario.bytes);else f.native.delete('lib/module.js');
+    await assert.rejects(executeDevelopment(f.context,{execute:async()=>assert.fail('Invalid pin started a guest')}),{code:scenario.code});
+    assert.deepEqual(f.permits,['read-view']);
+    assert.deepEqual((await f.context.vfs.localView()).files,[]);
+  }
+  const bytes=utf8.encode(' '.repeat(180*1024)),paths=['src/lib/a.js','src/lib/b.js','src/lib/c.js'];
+  const pins=await Promise.all(paths.map((path,i)=>pin(path,bytes,'pkg'+i+'@1.0.0')));
+  const aggregate=await fixture({js:'return 1;',access:{},modules:pins});
+  for(const path of paths)aggregate.native.set(path.slice(4),bytes);
+  await assert.rejects(executeDevelopment(aggregate.context,{execute:async()=>assert.fail('Oversized aggregate started a guest')}),{code:'LIMIT_EXCEEDED'});
+  assert.deepEqual(aggregate.permits,['read-view']);
+  const transitive=utf8.encode('import "unapproved@1.0.0"; export const value=42;');
+  const f=await fixture({js:'await fs.writeTextFile("scratch/staged","x");return await import("math@1.2.3");',
+    access:{write:['scratch/staged']},modules:[await pin(path,transitive)]});
+  f.native.set('lib/module.js',transitive);
+  await assert.rejects(executeDevelopment(f.context,{execute:executeCompute}),/approved pinned/);
+  assert.deepEqual(f.permits,['read-view']);
+  assert.deepEqual((await f.context.vfs.localView()).files,[]);
+});
