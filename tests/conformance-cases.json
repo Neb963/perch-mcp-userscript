@@ -860,6 +860,15 @@
       "tier": "Unit",
       "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
       "name": "IndexedDB key inventory uses unfiltered bounded enumeration and rejects overflow or malformed keys"
+    },
+    {
+      "id": "STORE-003:unchanged-adoption-stage-race",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-storage.test.ts",
+      "name": "unchanged publication, historical adoption and stage inspection reject pointer changes during byte readback"
     }
   ]
 }

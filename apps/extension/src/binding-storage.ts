@@ -205,6 +205,11 @@ export class BoundObjectStore {
     if (!location) return false;
     await prior.readRoot(location);
     await this.writable();
+    const priorKey = this.scope.bindingPrefix + ':epoch:' + location.epoch + ':root:local';
+    if (JSON.stringify(await this.store.get(priorKey)) !== JSON.stringify(location.root) ||
+        await this.store.get(this.rootKey('local')) !== undefined)
+      throw new BrowserError('STALE_REVISION', 'Binding pointer changed during local adoption.');
+    await this.writable();
     this.inheritedLocal = location;
     return true;
   }
@@ -290,6 +295,12 @@ export class BoundObjectStore {
     const sourceHash = await digest(input);
     if (previous?.root.sourceHash === sourceHash) {
       await this.readRoot(previous);
+      await this.writable();
+      if (!samePointer(await this.store.get(key), previousPhysical) ||
+          (previous.epoch !== this.scope.epoch &&
+           !samePointer(await this.store.get(this.scope.bindingPrefix + ':epoch:' + previous.epoch + ':root:' + name), previous.root)))
+        throw new BrowserError('STALE_REVISION', 'Binding pointer changed during unchanged-object verification.');
+      await this.writable();
       return;
     }
     const raw = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(input)) as Record<string, unknown>;
@@ -443,14 +454,27 @@ export class BoundObjectStore {
     const base = {id, objectName, stageDigest, stagedSourceHash, previousSourceHash};
     if (!objectName) return {...base, observedRootDigest:null, observedSourceHash:null, observedState:'UNATTRIBUTED'};
     let observedEpoch = epoch;
-    let observed = await this.store.get(this.rootKey(objectName));
+    const currentKey = this.rootKey(objectName);
+    const currentPointer = await this.store.get(currentKey);
+    let observed = currentPointer;
     if (observed === undefined && objectName === 'local' && stage.previousEpoch && stage.previousEpoch < epoch) {
       observedEpoch = stage.previousEpoch;
       observed = await this.store.get(`${this.scope.bindingPrefix}:epoch:${observedEpoch}:root:local`);
     }
-    if (observed === undefined) return {...base, observedRootDigest:null, observedSourceHash:null, observedState:'MISSING_ROOT'};
+    const verifyPointers = async () => {
+      if (JSON.stringify(await this.store.get(currentKey)) !== JSON.stringify(currentPointer) ||
+          (observedEpoch !== epoch &&
+           JSON.stringify(await this.store.get(this.scope.bindingPrefix + ':epoch:' + observedEpoch + ':root:' + objectName)) !== JSON.stringify(observed)) ||
+          JSON.stringify(await this.store.get(this.prefix + 'stage:' + id)) !== JSON.stringify(raw))
+        throw new BrowserError('STALE_REVISION', 'Historical stage or observed pointer changed during inspection.');
+    };
+    if (observed === undefined) {
+      await verifyPointers();
+      return {...base, observedRootDigest:null, observedSourceHash:null, observedState:'MISSING_ROOT'};
+    }
     const root = parseRoot(observed, observedEpoch);
     await this.readRoot({root, epoch:observedEpoch});
+    await verifyPointers();
     const observedRootDigest = await digest(JSON.stringify(observed));
     const observedState = root.sourceHash === stagedSourceHash ? 'STAGED_ROOT' :
       root.sourceHash === previousSourceHash ? 'PREVIOUS_ROOT' : 'DIVERGED';

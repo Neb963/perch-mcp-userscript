@@ -409,3 +409,56 @@ test('Binding publication fences pointer changes during permit acquisition and s
   assert.equal((await store.get<{phase:string}>(retained[0]!))?.phase,'PUBLISHING');
   assert.equal(await objects.collectOrphans(),0,'Both staged and prior bytes remain protected');
 });
+
+test('unchanged publication, historical adoption and stage inspection reject pointer changes during byte readback', async () => {
+  class ReadRaceStore extends MemoryStore {
+    rootKey = '';
+    replacement: unknown;
+    armed = false;
+    override async get<T>(key: string): Promise<T|undefined> {
+      const value = await super.get<T>(key);
+      if (this.armed && key.includes(':chunk:')) {
+        this.armed = false;
+        await super.set(this.rootKey, this.replacement);
+      }
+      return value;
+    }
+  }
+  const store = new ReadRaceStore();
+  const scope = await resolveBindingStorage(tuple, () => undefined);
+  const objects = new BoundObjectStore(store, scope, 4 * 1024 * 1024);
+  store.rootKey = scope.epochPrefix + ':root:local';
+  const prior = payload({'scratch/prior':'AQID'});
+  const competing = payload({'scratch/competing':'BAUG'});
+  await objects.put('local', competing);
+  store.replacement = await store.get(store.rootKey);
+  await objects.put('local', prior);
+  const oldRoot = await store.get(store.rootKey);
+  const stale = (error: unknown) => error instanceof BrowserError && error.code === 'STALE_REVISION';
+
+  store.armed = true;
+  await assert.rejects(objects.put('local', prior), stale);
+  assert.deepEqual(await objects.get('local'), competing);
+  await store.set(store.rootKey, oldRoot);
+  const successorScope = await resolveBindingStorage({...tuple, epoch:4}, () => undefined);
+  const successor = new BoundObjectStore(store, successorScope, 4 * 1024 * 1024);
+  store.armed = true;
+  await assert.rejects(successor.adoptLocal(objects), stale);
+  assert.equal(await successor.get('local'), undefined);
+
+  // A stage read must not return evidence about a pointer replaced during
+  // the final observed-root readback, even when both byte sets are valid.
+  await store.set(store.rootKey, oldRoot);
+  const stageId = '12345678-1111-4111-8111-111111111111';
+  const stageKey = scope.epochPrefix + ':stage:' + stageId;
+  await store.set(stageKey, {objectName:'local',root:oldRoot});
+  let reads = 0;
+  const originalGet = store.get.bind(store);
+  store.get = async <T>(key:string): Promise<T|undefined> => {
+    if (key.includes(':chunk:') && ++reads === 2) store.armed = true;
+    return originalGet<T>(key);
+  };
+  await assert.rejects(inspectBoundStage(store,scope.epochPrefix,stageId), stale);
+  assert.deepEqual(await store.get(stageKey), {objectName:'local',root:oldRoot});
+  assert.equal(await store.get(scope.epochPrefix + ':stage-ack:' + stageId), undefined);
+});
