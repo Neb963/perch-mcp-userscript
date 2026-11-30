@@ -878,6 +878,24 @@
       "tier": "Integration",
       "file": "tests/integration/delivery-wait.test.ts",
       "name": "SDK delivery restart preserves admitted work and terminal receipt under the original Grant and operation key"
+    },
+    {
+      "id": "STORE-003:atomic-checkpoint-retention",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "strict checkpoint retention atomically removes only excess exact ordinary roots and metadata across Epochs"
+    },
+    {
+      "id": "STORE-003:checkpoint-retention-authority",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "checkpoint retention uses only fresh derived Binding authority and never accepts a caller-selected historical key"
     }
   ]
 }

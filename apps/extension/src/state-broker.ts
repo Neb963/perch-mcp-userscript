@@ -56,7 +56,7 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "get" | "set" | "delete" | "list";
+export type StorageOperation = "get" | "set" | "delete" | "list" | "prune_checkpoints";
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
   requestId: string;
@@ -67,7 +67,7 @@ export interface StateRequest {
   cursor?: string;
 }
 export type StateResponse =
-  | { ok: true; requestId: string; found?: boolean; value?: unknown; keys?: string[]; nextCursor?: string | null }
+  | { ok: true; requestId: string; found?: boolean; value?: unknown; keys?: string[]; nextCursor?: string | null; removed?: number }
   | { ok: false; requestId: string; code: string };
 export interface ExtensionRuntime {
   id: string;
@@ -112,18 +112,19 @@ export function parseStateRequest(value: unknown): StateRequest {
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
       !REQUEST_ID.test(row.requestId) ||
-      !["get","set","delete","list"].includes(String(row.op)))
+      !["get","set","delete","list","prune_checkpoints"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
   const allowed=op==="set" ? ["type","requestId","op","key","value"] :
     op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
+      op==="prune_checkpoints" ? ["type","requestId","op"] :
       ["type","requestId","op","key"];
   if (Object.keys(row).some(key=>!allowed.includes(key))) throw invalid();
   if (op==="list") {
     if (hasOwn(row,"key") || hasOwn(row,"value") ||
        (hasOwn(row,"scopeRequired")&&row.scopeRequired!==true)||
        (hasOwn(row,"cursor")&&(typeof row.cursor!=="string"||!LIST_CURSOR.test(row.cursor))))throw invalid();
-  } else {
+  } else if(op!=="prune_checkpoints") {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
     if (op==="set" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
@@ -184,7 +185,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const receiptRequest=OPERATOR_RECEIPT.test(key);
         const stopRequest=OPERATOR_STOP.exec(key);
         const controlRequest=receiptRequest||!!stopRequest;
-        const globalRequest=req.op!=="list"&&classifyScopedKey(key,req.op,null)==="global";
+        const globalRequest=req.op!=="list"&&req.op!=="prune_checkpoints"&&classifyScopedKey(key,req.op,null)==="global";
         // A stale lease must not prevent pairing recovery or exact
         // installation-owned operator metadata access. No bound data are
         // admitted through this path.
@@ -280,6 +281,17 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           }
           await postflight(false);
           return {ok:true,requestId:req.requestId,keys:page,nextCursor};
+        }
+        if(req.op==="prune_checkpoints"){
+          if(!verified||!verified.permissions.includes("READ_SOURCE")||!verified.permissions.includes("WRITE_SOURCE"))
+            return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
+          if(!store.pruneBindingCheckpoints)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint retention unavailable.");
+          const prefix=["perch","binding-v2",verified.installationId,verified.workspaceId,
+            verified.assignmentGeneration,verified.bindingGeneration,verified.nativeIdentityDigest].join(":");
+          await postflight(false);
+          const removed=await store.pruneBindingCheckpoints(prefix,verified.epoch);
+          await postflight(removed>0);
+          return {ok:true,requestId:req.requestId,removed};
         }
         const predecessor=req.op==="set"?historicalFenceEpoch(key,req.value,verified):undefined;
         if(predecessor!==undefined&&verified&&ownedInstallationKey(key,installationId)){
@@ -454,6 +466,14 @@ export class BackgroundStateClient implements KeyValueStore {
   }
   async set<T>(key:string,value:T):Promise<void> {await this.ask("set",key,value);}
   async delete(key:string):Promise<void> {await this.ask("delete",key);}
+  async pruneBindingCheckpoints(bindingPrefix:string,epoch:number):Promise<number>{
+    if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
+      throw new BrowserError("BINDING_MISMATCH","Checkpoint maintenance requires the exact current Binding.");
+    const result=await this.ask("prune_checkpoints");
+    if(!result.ok||typeof result.removed!=="number"||!Number.isInteger(result.removed)||result.removed<0||result.removed>8)
+      throw new BrowserError("STORAGE_CORRUPT","Invalid checkpoint retention response.");
+    return result.removed;
+  }
   async list():Promise<string[]> {
     const alias=this.alias;
     const physical:string[]=[];

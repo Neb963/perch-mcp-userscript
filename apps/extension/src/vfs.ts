@@ -750,7 +750,11 @@ export class VirtualFileSystem {
       }
     }
     const pinnedByHold = new Set(unresolved.map(journal => journal.checkpointId));
-    for (const item of list.filter(row => !row.pinned && !pinnedByHold.has(row.id)).slice(5, this.scope ? 13 : undefined)) {
+    if(this.scope&&this.store.pruneBindingCheckpoints) {
+      // Privileged storage independently selects and atomically retires exact
+      // ordinary checkpoints, including earlier Epochs of this Binding.
+      await this.store.pruneBindingCheckpoints(this.scope.bindingPrefix,this.scope.epoch);
+    } else for (const item of list.filter(row => !row.pinned && !pinnedByHold.has(row.id)).slice(5, this.scope ? 13 : undefined)) {
       const prefix = this.scope ? `${this.scope.bindingPrefix}:epoch:${item.epoch}` : this.prefix;
       const key = `${prefix}:checkpoint:${item.id}`;
       const metadata = verifyCheckpointMetadata(await this.store.get(key), item.id);

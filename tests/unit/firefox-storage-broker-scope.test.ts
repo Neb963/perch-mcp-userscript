@@ -147,3 +147,26 @@ test("client rejects changed scope or inventory during multi-page listing withou
  };
  await assert.rejects(h.client.list(),(error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&error.code==="STALE_REVISION");
 });
+
+
+test("checkpoint retention uses only fresh derived Binding authority and never accepts a caller-selected historical key",async()=>{
+ class PruneStore extends MemoryStore{
+   calls:Array<[string,number]>=[];
+   async pruneBindingCheckpoints(prefix:string,epoch:number){this.calls.push([prefix,epoch]);return 2;}
+ }
+ const store=new PruneStore();
+ await store.set("perch:installation-id",installation);
+ const h=harness(store);
+ const call=(extra:Record<string,unknown>={})=>h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"prune_checkpoints",...extra}) as Promise<{ok:boolean;removed?:number;code?:string}>;
+ const exact=key().split(":epoch:")[0]!;
+ assert.equal((await call({key:key("wsB",6)})).code,"INVALID_INPUT");
+ assert.equal((await call({value:{workspaceId:"wsB"}})).code,"INVALID_INPUT");
+ assert.equal(store.calls.length,0);
+ const result=await call();
+ assert.equal(result.ok,true);
+ assert.equal(result.removed,2);
+ assert.deepEqual(store.calls,[[exact,scope.epoch]]);
+ h.revoke();
+ assert.equal((await call()).code,"SCOPE_DENIED");
+ assert.equal(store.calls.length,1);
+});

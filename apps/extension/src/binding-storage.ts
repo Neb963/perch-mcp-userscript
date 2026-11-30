@@ -81,6 +81,13 @@ function parseRoot(root: unknown, epoch: number): ObjectRoot {
   return row;
 }
 
+/** Structural receipt check for atomic checkpoint retirement. No source bytes
+ * are reconstructed or deleted by this check. */
+export function checkpointRootReceipt(raw: unknown, epoch: number): {sha256:string; bytes:number} {
+  const root = parseRoot(raw,epoch);
+  return {sha256:root.sourceHash,bytes:root.sourceBytes};
+}
+
 function parseStage(raw: unknown, epoch: number): StagingRoot {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return failCorrupt('Invalid staged Binding manifest.');
   const stage = raw as StagingRoot;

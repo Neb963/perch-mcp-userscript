@@ -187,3 +187,39 @@ test("IndexedDB key inventory uses unfiltered bounded enumeration and rejects ov
  await assert.rejects(store.list(),(e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="STORAGE_CORRUPT");
  assert.equal(h.entries.size,4096,"Enumeration never deletes or repairs the inventory");
 });
+
+
+test("strict checkpoint retention atomically removes only excess exact ordinary roots and metadata across Epochs",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:inst:workspace:1:2:"+"a".repeat(64);
+ const ids=Array.from({length:10},(_,i)=>String(i+1).padStart(8,"0")+"-1111-4111-8111-111111111111");
+ const sha256="b".repeat(64);
+ const key=(epoch:number,id:string,root=false)=>prefix+":epoch:"+epoch+":"+(root?"root:":"")+"checkpoint:"+id;
+ for(let i=0;i<ids.length;i++){
+   const epoch=i<5?1:2,id=ids[i]!;
+   await store.set(key(epoch,id,true),{version:3,sourceHash:sha256,sourceBytes:12,fields:{},files:{}});
+   await store.set(key(epoch,id),{id,revision:"fixture",createdAt:i+1,label:"fixture",pinned:i===0,bytes:12,sha256});
+ }
+ const hold=prefix+":epoch:1:journal:retained";
+ await store.set(hold,{id:"retained",state:"UNKNOWN",paths:["main.pjs"],baseRevision:"fixture",checkpointId:ids[1]});
+ const foreign="perch:binding-v2:inst:other:1:2:"+"a".repeat(64)+":epoch:1:checkpoint:"+ids[2];
+ await store.set(foreign,{id:ids[2],pinned:false});
+ const before=structuredClone(h.meta.get("usage"));
+ h.fail();
+ await assert.rejects(store.pruneBindingCheckpoints(prefix,2));
+ assert.deepEqual(h.meta.get("usage"),before);
+ assert.ok(await store.get(key(1,ids[2]!)));
+ assert.ok(await store.get(key(1,ids[2]!,true)));
+ assert.equal(await store.pruneBindingCheckpoints(prefix,2),3);
+ for(let i=0;i<ids.length;i++){
+   const epoch=i<5?1:2,id=ids[i]!;
+   assert.equal(await store.get(key(epoch,id))!==undefined,i<2||i>=5);
+   assert.equal(await store.get(key(epoch,id,true))!==undefined,i<2||i>=5);
+ }
+ assert.ok(await store.get(hold));
+ assert.ok(await store.get(foreign));
+ assert.equal(await store.pruneBindingCheckpoints(prefix,2),0);
+ const usage=h.meta.get("usage") as {count:number;bytes:number};
+ assert.equal(usage.count,h.entries.size);
+ assert.equal(usage.bytes,[...h.entries.values()].reduce<number>((total,entry)=>total+(entry as {bytes:number}).bytes,0));
+});
