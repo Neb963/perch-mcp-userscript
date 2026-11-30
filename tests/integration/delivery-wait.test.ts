@@ -205,3 +205,58 @@ test('SDK delivery restart preserves admitted work and terminal receipt under th
     } finally {await h.close();}
   } finally {await rm(dir,{recursive:true,force:true});}
 });
+
+test('SDK HTTP disconnect releases only the delivery observer and preserves the admitted deadline',{timeout:30000},async()=>{
+  const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/delivery-wait-runtime.ts'});
+  try {
+    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f),token=await issueSyntheticToken(h,f);
+    const read={target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),files:[{path:'main.pjs'}]};
+    const admitted=await syntheticMcp(h,f,token,'read',read);
+    const operationId=String(admitted.operationId);
+    const ws=h.wns.get(h.wns.idFromName(f.workspaceId));
+    const observe=async()=>await h.internal(ws,'/__fixture_delivery_observer',{operationId}) as
+      {count:number;deadlineMs:number;phase:string;cancelRequested:boolean};
+    const before=await observe();
+    assert.equal(before.count,0);assert.equal(before.phase,'ADMITTED');
+    assert.ok(before.deadlineMs>Date.now());
+    const awaitCount=async(count:number)=>{
+      const limit=performance.now()+2500;
+      while(true){
+        const snapshot=await observe();
+        if(snapshot.count===count)return snapshot;
+        if(performance.now()>=limit)throw Error('Observer count did not reach '+count+': '+JSON.stringify(snapshot));
+        await delay(10);
+      }
+    };
+    const controller=new AbortController();
+    const waiting=h.mf.dispatchFetch('https://capacity.test/mcp/'+f.agentId,{
+      method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',
+        Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+      body:JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',
+        params:{name:'operation_status',arguments:{target,operationId,waitMs:10000}}}),
+      signal:controller.signal});
+    const settled=Promise.allSettled([waiting]);
+    try {
+      const attached=await awaitCount(1);
+      assert.equal(attached.deadlineMs,before.deadlineMs);
+      controller.abort();
+      const detached=await awaitCount(0);
+      assert.equal(detached.deadlineMs,before.deadlineMs);
+      assert.equal(detached.phase,'ADMITTED');
+      assert.equal(detached.cancelRequested,false);
+      assert.equal((await settled)[0]?.status,'rejected','HTTP caller must observe disconnect');
+    } finally {controller.abort();await settled;}
+    const replay=await syntheticMcp(h,f,token,'read',read);
+    assert.equal(replay.operationId,operationId);
+    const polled=await h.browser(f,'poll',{waitMs:0});
+    const operations=polled.operations as {operationId:string;deadlineMs:number}[];
+    assert.equal(operations.length,1);assert.equal(operations[0]?.operationId,operationId);
+    assert.equal(operations[0]?.deadlineMs,before.deadlineMs);
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',
+      result:{operationId,status:'SUCCEEDED',effectState:'NONE',data:{marker:'disconnect-completion'}}});
+    const terminal=await syntheticMcp(h,f,token,'operation_status',{target,operationId,waitMs:0});
+    assert.equal(terminal.phase,'SUCCEEDED');
+    assert.match(JSON.stringify(terminal.data),/disconnect-completion/);
+  } finally {await h.close();}
+});

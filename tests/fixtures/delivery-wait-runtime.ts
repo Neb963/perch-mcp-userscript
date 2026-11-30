@@ -1,7 +1,25 @@
 // Test-only exact Grant authorization observation and SQL instrumentation.
 // Never included in the release entrypoint.
-export {default,Workspace} from './optimization-runtime.js';
-import {Registry as MeasuredRegistry} from './optimization-runtime.js';
+export {default} from './optimization-runtime.js';
+import {Registry as MeasuredRegistry,Workspace as MeasuredWorkspace} from './optimization-runtime.js';
+import type {DeliveryWaiters} from '../../apps/gateway/src/delivery-wait.js';
+
+export class Workspace extends MeasuredWorkspace {
+  async fetch(request:Request):Promise<Response> {
+    if(new URL(request.url).pathname==='/__fixture_delivery_observer') {
+      const {operationId}=await request.json() as {operationId:string};
+      // Test-only snapshot of the actual runtime; no deployed diagnostic route.
+      const {deliveryWaiters,operations}=this as unknown as {
+        deliveryWaiters:DeliveryWaiters;
+        operations:{get(key:string):{deadlineMs:number;phase:string;cancelRequested?:boolean}|undefined};
+      };
+      const op=operations.get('operation/'+operationId);
+      return Response.json({count:deliveryWaiters.size,deadlineMs:op?.deadlineMs,
+        phase:op?.phase,cancelRequested:!!op?.cancelRequested});
+    }
+    return super.fetch(request);
+  }
+}
 
 export class Registry extends MeasuredRegistry {
   private readonly resultAuthorizations = new Map<string,number>();

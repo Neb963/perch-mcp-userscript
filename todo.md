@@ -5,7 +5,7 @@ Status: implementation incomplete; not offline ready or accepted.
 
 ## Verified checkpoint
 
-[CI 46349737957](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46349737957), commit `9db010842bf7dd96ea15320f5cf67f0cbc8a20bf`, tree `4b76f59d656edf348c6a26d03933f9109bd8d3c3`: 941 passed, zero failed/skipped/cancelled/todo; typecheck, capacity, packaging, integrity and Worker dry-run passed. 73 groups, 82 atomic obligations, 175 cases, 175 unresolved tier entries; evidenceConsistent=true, offlineComplete=false.
+[CI 46349940282](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46349940282), commit `9932e6b7daaa458e337fc240ca7a4378c1b0f8a7`, tree `e79da0f6db728eac4670e96af9a215e865c77be0`: 942 passed, zero failed/skipped/cancelled/todo; typecheck, capacity, packaging, integrity and Worker dry-run passed. 73 groups, 82 atomic obligations, 175 cases, 175 unresolved tier entries; evidenceConsistent=true, offlineComplete=false.
 
 ## Completed phases and dependencies
 
@@ -26,7 +26,7 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Current candidate and verification
 
-Verified: unknown privileged storage effects and compacted terminal journal proof. Candidate: SCOPE-007 atomic authorization/recovery cases; distinguish concrete test outcomes from suites and reconcile evidence counts with runner summary. Existing unit/SDK cases reused only for their asserted behavior; restricted private publication, proof cost and packaged recovery explicitly missing. Candidate also adds C21/C18 actual SDK direct/status image parity, same original Grant and exact Target, READY-before-terminal isolation, foreign/stale/revoked denial and no duplicate base64 (synthetic pixels only). Candidate includes C21 synchronous observer cleanup, explicit incoming request signal flag at pinned compatibility date, and disconnect fencing limited to observation (not explicit cancellation). Full SDK disconnect/deadline integration remains outstanding. Candidate CI pending; no new phase closure.
+Verified: unknown privileged storage effects and compacted terminal journal proof. Candidate: SCOPE-007 atomic authorization/recovery cases; distinguish concrete test outcomes from suites and reconcile evidence counts with runner summary. Existing unit/SDK cases reused only for their asserted behavior; restricted private publication, proof cost and packaged recovery explicitly missing. Candidate also adds C21/C18 actual SDK direct/status image parity, same original Grant and exact Target, READY-before-terminal isolation, foreign/stale/revoked denial and no duplicate base64 (synthetic pixels only). Candidate includes C21 synchronous observer cleanup, explicit incoming request signal flag at pinned compatibility date, and disconnect fencing limited to observation (not explicit cancellation). Added actual SDK HTTP disconnect/deadline fixture: observe one registered waiter, abort caller, require early observer release and unchanged durable deadline/phase, replay and complete original work. Exact CI must prove signal propagation; mapping is not evidence until the case passes. Candidate CI pending; no new phase closure.
 
 ## Blockers / deferred qualification
 

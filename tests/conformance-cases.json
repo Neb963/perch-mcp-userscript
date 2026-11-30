@@ -1114,8 +1114,8 @@
         "OP-004"
       ],
       "tier": "Integration",
-      "file": null,
-      "name": null,
+      "file": "tests/integration/delivery-wait.test.ts",
+      "name": "SDK HTTP disconnect releases only the delivery observer and preserves the admitted deadline",
       "description": "Prove disconnect does not cancel execution or extend deadline, and observer is released."
     },
     {
