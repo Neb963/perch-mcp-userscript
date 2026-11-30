@@ -1047,11 +1047,12 @@ export class Registry {
           throw new ApiError('SCOPE_DENIED','Exact operation journal authority unavailable.',403);
         const permissions=grant.permissions.filter(p=>w.permissions.includes(p));
         const segment=parent.segments?.at(-1);
+        const required=Array.isArray(b.permissions)?b.permissions:[];
         // This is evidence of an already-consumed segment, not a new permit.
         // Do not extend journal-only authority into a source-read capability.
         const computeSegment=b.tool==='execute_js'&&b.phase==='RUNNING'&&
           parent.state==='consumed'&&!parent.transferRecoveryOnly&&
-          Array.isArray(b.permissions)&&['COMPUTE','WRITE_SOURCE'].every(p=>b.permissions.includes(p)&&permissions.includes(p))&&
+          ['COMPUTE','WRITE_SOURCE'].every(p=>required.includes(p)&&permissions.includes(p))&&
           !permissions.includes('READ_SOURCE')&&
           (segment?.kind==='read-view'||segment?.kind==='source-publication')?segment:undefined;
         return {operationId,grantId:grant.id,permissions,...(computeSegment?{computeSegment}:{}),
