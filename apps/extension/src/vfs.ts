@@ -396,16 +396,21 @@ export class VirtualFileSystem {
         ...(this.scope?{nativeRevision:after.nativeRevision}:{}) };
     } catch (error) {
       const privateRejected = error instanceof BindingPublicationRejected;
-      journal.state = nativeWrites.length ? 'PARTIAL' : privateRejected ? 'REJECTED' : 'UNKNOWN';
+      if (privateRejected && !nativeWrites.length) {
+        journal.state='REJECTED';
+        try { await this.store.set(key,journal); }
+        catch { throw new BrowserError('EFFECT_UNKNOWN','Private rejection journal could not be verified.'); }
+        throw error; // Native MutationResult describes dispatched effects only.
+      }
+      journal.state = nativeWrites.length ? 'PARTIAL' : 'UNKNOWN';
       journal.committed = privatePublicationVerified ? [...nativeResult.committed, ...privatePaths] : nativeResult.committed;
       journal.uncertainPaths = privatePublicationAttempted && !privatePublicationVerified && !privateRejected ? privatePaths : undefined;
       await this.store.set(key,journal).catch(() => undefined);
       return { status: journal.state, revision: before.revision,
         committed: privatePublicationVerified ? [...nativeResult.committed, ...privatePaths] : nativeResult.committed,
         ...(journal.uncertainPaths ? {uncertainPaths: journal.uncertainPaths} : {}),
-        error: privateRejected && !nativeWrites.length ? {code:error.code,message:error.message} :
-          { code: 'PARTIAL_EFFECT', message: 'Native bytes or durable terminal record could not be verified.',
-            recovery: 'The journal retains planned byte hashes. Read-only reconciliation can settle an exact match.' } };
+        error: { code: 'PARTIAL_EFFECT', message: 'Native bytes or durable terminal record could not be verified.',
+          recovery: 'The journal retains planned byte hashes. Read-only reconciliation can settle an exact match.' } };
     }
   }
 
