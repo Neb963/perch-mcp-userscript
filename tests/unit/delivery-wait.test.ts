@@ -37,3 +37,25 @@ test('delivery wait immediately releases a terminal recheck and never subscribes
   await w.wait('zero',0,signal,()=>{throw Error('zero delivery must not subscribe');});
   assert.equal(w.size,0);
 });
+
+test('delivery waiter reclaims expired slots even when abort and timer callbacks never run',async()=>{
+  const w=new DeliveryWaiters(1,1),controller=new AbortController();
+  const realNow=Date.now;let now=realNow();
+  try{
+    Date.now=()=>now;
+    const abandoned=w.wait('first',10000,controller.signal,()=>false);
+    assert.equal(w.size,1);
+    // Advance the clock synchronously, without yielding to the real timer
+    // or aborting the caller. New observer admission must reclaim the slot.
+    now+=10000;
+    let rechecked=0;
+    const replacement=w.wait('second',10000,controller.signal,()=>{rechecked++;return false;});
+    assert.equal(rechecked,1);
+    assert.equal(w.has('first'),false);
+    assert.equal(w.has('second'),true);
+    await abandoned;
+    assert.equal(w.size,1);
+    controller.abort();await replacement;
+    assert.equal(w.size,0);
+  }finally{Date.now=realNow;controller.abort();}
+});

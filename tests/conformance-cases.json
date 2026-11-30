@@ -1828,6 +1828,15 @@
       "tier": "Unit",
       "file": "tests/unit/execution.test.ts",
       "name": "COMPUTE-001 terminal success cannot bypass deadline or unsettled broker work"
+    },
+    {
+      "id": "OP-004:abandoned-observer-expiry",
+      "clauses": [
+        "OP-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/delivery-wait.test.ts",
+      "name": "delivery waiter reclaims expired slots even when abort and timer callbacks never run"
     }
   ]
 }

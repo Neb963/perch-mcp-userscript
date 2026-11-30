@@ -1,18 +1,28 @@
 /** Ephemeral bounded delivery observers; the durable operation row is the authority.
  * No observer creates work, changes an execution deadline, or holds a transaction. */
 export class DeliveryWaiters {
-  private readonly entries = new Map<string,Set<()=>void>>();
+  private readonly entries = new Map<string,Map<()=>void,number>>();
   private count=0;
   constructor(private readonly capacity=64,private readonly perOperation=8){}
-  get size():number{return this.count;}
-  has(id:string):boolean{return this.entries.has(id);}
+  // A runtime may end an HTTP request without running its timer, abort
+  // callback or finally block. Reclaim expired slots on the next observer
+  // access; never schedule a polling loop or touch durable operation state.
+  private expire(now=Date.now()):void {
+    for(const set of this.entries.values())
+      for(const [wake,deadline] of set)if(deadline<=now)wake();
+  }
+  get size():number{this.expire();return this.count;}
+  has(id:string):boolean{this.expire();return this.entries.has(id);}
   notify(id:string):void {
-    for(const wake of this.entries.get(id)??[])wake();
+    this.expire();
+    for(const wake of this.entries.get(id)?.keys()??[])wake();
   }
   async wait(id:string,ms:number,signal:AbortSignal,recheck:()=>boolean):Promise<void>{
-    if(ms<=0||signal.aborted||this.count>=this.capacity||
+    const now=Date.now();
+    this.expire(now);
+    if(!Number.isFinite(ms)||ms<=0||signal.aborted||this.count>=this.capacity||
       (this.entries.get(id)?.size??0)>=this.perOperation)return;
-    const set=this.entries.get(id)??new Set<()=>void>();
+    const set=this.entries.get(id)??new Map<()=>void,number>();
     this.entries.set(id,set);
     let timer:ReturnType<typeof setTimeout>|undefined;
     let finished=false;
@@ -23,13 +33,15 @@ export class DeliveryWaiters {
     const cleanup=()=>{
       if(finished)return;
       finished=true;
-      if(timer!==undefined)clearTimeout(timer);
-      signal.removeEventListener('abort',wake);
+      // Release shared capacity before touching request-owned resources.
       set.delete(wake);this.count--;
       if(!set.size)this.entries.delete(id);
+      // The abandoned request's I/O context may no longer be usable.
+      try{if(timer!==undefined)clearTimeout(timer);}catch{/* Slot is already reclaimed. */}
+      try{signal.removeEventListener('abort',wake);}catch{/* Dead context cannot reattach this observer. */}
     };
     const wake=()=>{cleanup();resolveWait();};
-    set.add(wake);this.count++;
+    set.set(wake,now+ms);this.count++;
     try {
       signal.addEventListener('abort',wake,{once:true});
       timer=setTimeout(wake,ms);
