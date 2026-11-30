@@ -166,3 +166,23 @@ test("offline native journal acknowledgement requires exact readback and preserv
   assert.equal((await inspect()).journalEvidence[0].inspection,null);
   assert.equal((await h.send(command)).code,"SCOPE_DENIED");
 });
+
+
+test("native journal acknowledgement rejects vanished original evidence",async()=>{
+  let remove=false;
+  const key=scopePrefix+":journal:"+journalId;
+  const h=fixture(async()=>{
+    if(remove)await h.store.delete(key);
+    return {sourceRevision:"1".repeat(64),paths:{"main.pjs":"2".repeat(64)}};
+  });
+  await h.store.set("perch:installation-id",installation);
+  await h.store.set(key,{id:journalId,state:"UNKNOWN",kind:"SOURCE",paths:["main.pjs"],baseRevision:"base"});
+  await h.store.set(scopePrefix+":superseded",{version:1,supersedingEpoch:8});
+  const scopeId=await digest(scopePrefix);
+  const result=await h.send({type:RECOVERY_CHANNEL,action:"inspect",requestId,scopeId});
+  remove=true;
+  const ack=await h.send({type:RECOVERY_CHANNEL,action:"acknowledge-journal",requestId,scopeId,journalId,
+    inspection:result.journalEvidence[0].inspection,activationRevision:result.activationRevision,evidence:"Exact readback."});
+  assert.equal(ack.code,"STALE_REVISION");
+  assert.equal(await h.store.get(key),undefined);
+});

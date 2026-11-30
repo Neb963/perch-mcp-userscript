@@ -53,7 +53,7 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
              typeof raw.evidence!=="string"||!raw.evidence.trim()||raw.evidence.length>512)))
           throw new BrowserError("INVALID_INPUT","Invalid owner recovery command.");
         if(acknowledging){
-          return activation.runWhileInactive(Number(raw.activationRevision),async()=>{
+          return await activation.runWhileInactive(Number(raw.activationRevision),async()=>{
             const selected=await requireHistoricalRecoveryScope(store,raw.scopeId as string);
             if(journalAck){
               const journalId=raw.journalId as string;
@@ -71,7 +71,8 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
                 throw new BrowserError("SOURCE_READBACK_UNAVAILABLE","Native recovery proof is unavailable.");
               const observation=journalObservation(row,proof);
               const token=await digest(JSON.stringify([selected.scope.id,journalId,fingerprint,observation,raw.activationRevision]));
-              if(token!==raw.inspection||await digest(JSON.stringify(await store.get(key)))!==fingerprint||
+              const current=await store.get(key);
+              if(token!==raw.inspection||current===undefined||await digest(JSON.stringify(current))!==fingerprint||
                  await store.get("perch:installation-id")!==selected.scope.installationId)
                 throw new BrowserError("STALE_REVISION","Historical journal or native revision changed.");
               const settled={...row,resolvedByOperator:true,inspectedRevision:proof.sourceRevision,
