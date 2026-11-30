@@ -306,8 +306,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           try {
             if(!(await authorize(sender,req))||
                ((controlRequest||req.op==="list")&&operatorPrefix!==await operatorReceiptPrefix())||
-               (verified&&(await store.get<unknown>(PRIVATE_INSTALLATION_ID))!==verified.installationId)||
                (!controlRequest&&!globalRequest&&!sameStorageAuthority(verified,await currentScope(sender)))||
+               (verified&&(await store.get<unknown>(PRIVATE_INSTALLATION_ID))!==verified.installationId)||
                !(await authorize(sender,req)))
               throw new BrowserError("SCOPE_DENIED",
                 "Extension storage authority changed during the operation.");
@@ -426,9 +426,17 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           return {ok:true,requestId:req.requestId,found:value!==undefined,
             ...(value!==undefined ? {value} : {})};
         }
+        // The initial proof and installation read can straddle a pairing,
+        // document or Grant change. Revalidate immediately before a bound
+        // mutation, not only after a possibly committed storage effect.
+        if(verified||controlRequest)await postflight(false);
         if (req.op==="set") await store.set(key,req.value);
         else if (req.op==="delete") {
-          if(operatorStop)await store.delete("perch:autoconnect-stop:"+stopRequest![2]);
+          if(operatorStop){
+            await store.delete("perch:autoconnect-stop:"+stopRequest![2]);
+            // The first delete may have committed even if authority is now lost.
+            await postflight(true);
+          }
           await store.delete(key);
         }
         await postflight(true);

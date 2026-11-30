@@ -2072,6 +2072,15 @@
       "tier": "Integration",
       "file": "tests/integration/restricted-controller-gateway.test.ts",
       "name": "COMPUTE_WRITE-only XPI controller executes exact admitted work through SDK without source authority"
+    },
+    {
+      "id": "SCOPE-007:pre-effect-installation-fence",
+      "clauses": [
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "bound mutations reject installation changes during initial proof before writing or deleting"
     }
   ]
 }

@@ -21,7 +21,7 @@ const scope:VerifiedStorageScope={pairingInstanceId:'fixture-pairing',
 };
 const key=(ws="wsA",epoch=7)=>"perch:binding-v2:"+installation+":"+ws+
  ":2:3:"+scope.nativeIdentityDigest+":epoch:"+epoch+":root:local";
-function harness(store:MemoryStore) {
+function harness(store:MemoryStore,afterScope?:()=>Promise<void>) {
  let current:VerifiedStorageScope|null=scope,documentCurrent=true;
  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
  const runtime:ExtensionRuntime={id:sender.id!,
@@ -32,7 +32,7 @@ function harness(store:MemoryStore) {
    },
  };
  installExtensionStateBroker(runtime,store,async()=>documentCurrent,
-   async()=>current);
+   async()=>{const snapshot=current;await afterScope?.();return snapshot;});
  return {runtime,client:new BackgroundStateClient(runtime),revoke:()=>{current=null;},
    rotate:()=>{current={...scope,bindingGeneration:4};},
    navigate:()=>{documentCurrent=false;}};
@@ -89,6 +89,20 @@ test("revocation during delayed read discards secret before content receives it"
  await assert.rejects(()=>h.client.get(key()));
  assert.equal(seen,true);
  assert.equal(await original(key()),"sensitive");
+});
+test("bound mutations reject installation changes during initial proof before writing or deleting",async()=>{
+ for(const op of ["set","delete"] as const){
+   const store=new MemoryStore();
+   await store.set("perch:installation-id",installation);
+   await store.set(key(),"original");
+   let checks=0;
+   const h=harness(store,async()=>{
+     if(++checks===1)await store.set("perch:installation-id","cccccccc-cccc-cccc-cccc-cccccccccccc");
+   });
+   await assert.rejects(op==="set"?()=>h.client.set(key(),"unauthorized"):()=>h.client.delete(key()),
+     (error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&error.code==="SCOPE_DENIED");
+   assert.equal(await store.get(key()),"original",op+" must not affect the old installation");
+ }
 });
 test("revocation following committed local write yields UNKNOWN, not success or replay",async()=>{
  const store=new MemoryStore();

@@ -11,7 +11,7 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification
 
 Last green full transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): 942 passed; typecheck, capacity, packaging and Worker dry-run passed. Not strict qualification.
 
-Latest completed source [CI 46436565981](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46436565981), `d0569e53467b58c3e910d75bd50c1cadbb43f1e3` / tree `741f6a16485f04c8d2466f4b2dc052deeaeb4e6b`: typecheck passed; 967 passed, one failed (HTTP disconnect observer cleanup), zero skipped/cancelled. All four prior restricted scratch failures resolved. 175 unresolved conformance tiers; capacity/build not run. Next checkpoint requires exact correlated negative acknowledgement before automatic lease rebind/retry; adds restricted publication quota/atomic lost-ack and SDK transport lost-ack regressions. CI pending; no closure.
+Latest completed [CI 46437742129](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46437742129), `823353e7f86b242128f9b01af3e2d4859a610e0b` / tree `d3225b502556f466b3a626d96579173f9ba1d09e`: typecheck passed; 969 passed, one HTTP disconnect observer failure, zero skipped/cancelled; 175 unresolved conformance tiers; capacity/package not run. New C14 checkpoint revalidates installation/authority before ordinary bound mutations and between paired stop deletes; adds exact regression and mandatory mapping. CI pending; no closure.
 
 ## Active checklist
 
@@ -34,4 +34,4 @@ Latest completed source [CI 46436565981](https://github.com/Neb963/perch-mcp-use
 
 ## Resume
 
-Read exact remote HEAD/CI. Verify new restricted publication failure-injection regressions; if any fail diagnose from logs. Then extend exact restricted publication to native/mixed and batch writes without READ_SOURCE. Retain VFS serialization and storage fences, not expanded source ACL. Audit lost acknowledgment, quota, restart and stale proof; continue independent C17–C21/C05/C08 work past the disconnect blocker.
+Read exact remote HEAD/CI. Verify new bound-mutation authority regression and proof cost. The restricted publication failure-injection regressions passed in CI 46437742129. Extend exact restricted publication to native/mixed and batch writes without READ_SOURCE. Retain VFS serialization and storage fences, not expanded source ACL. Audit lost acknowledgment, quota, restart and stale proof; continue independent C17–C21/C05/C08 work past the disconnect blocker.
