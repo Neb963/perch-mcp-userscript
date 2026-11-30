@@ -1644,7 +1644,8 @@
     {
       "id": "SCOPE-007:packaged-storage-recovery",
       "clauses": [
-        "SCOPE-007"
+        "SCOPE-007",
+        "STORE-003"
       ],
       "tier": "Browser",
       "file": null,
@@ -2089,6 +2090,151 @@
       "tier": "Unit",
       "file": "tests/unit/execution-native-preview.test.ts",
       "name": "native diagnostic channel truncation reports discarded rows at both observation boundaries"
+    },
+    {
+      "id": "STORE-003:deduplication",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-storage.test.ts",
+      "name": "Binding objects deduplicate unchanged binary chunks and preserve bytes, including empty files"
+    },
+    {
+      "id": "STORE-003:epoch-adoption",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-storage.test.ts",
+      "name": "Epoch adoption verifies the old local snapshot and refuses uncertainty without crossing a Binding"
+    },
+    {
+      "id": "STORE-003:lost-publication-receipt",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-storage.test.ts",
+      "name": "F06 lost publication receipt preserves exact typed stage and prior inherited bytes"
+    },
+    {
+      "id": "STORE-003:offline-hold-resolution",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/historical-recovery.test.ts",
+      "name": "F03 rejected adoption fences the old Epoch and exact offline resolution preserves original outcome"
+    },
+    {
+      "id": "STORE-003:archive-isolation",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/historical-recovery.test.ts",
+      "name": "F03 offline archive isolates the exact local Epoch and quarantines malformed evidence"
+    },
+    {
+      "id": "STORE-003:physical-limits",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Exercise exact 4096-key and 64-MiB physical quota across Epochs, serialization and peak publication, including rollback and protected evidence."
+    },
+    {
+      "id": "STORE-003:save-pin-release",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Prove ordinary verified Save releases its pin only after safe independent verification; pending and unknown effects retain pins across restart."
+    },
+    {
+      "id": "STORE-003:historical-restore",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Reject offline programmatic restore, missing confirmation, stale revision, wrong identity, missing checkpoint or original operation correlation; prove exact authorized source restore without implicit Save."
+    },
+    {
+      "id": "STORE-003:migration-restart",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Exercise frozen predecessor writer, version/installation/namespace and per-key digest/size checks, redacted credentials, operation/Hold/revision provenance, durable prepare/commit markers across restart, collision/unknown publication denial and original GM byte retention."
+    },
+    {
+      "id": "STORE-003:source-only-import",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify explicit cross-Binding source-only import with provenance and current destination authority, no inherited private storage, and deny stale/foreign inputs."
+    },
+    {
+      "id": "STORE-003:offline-staging",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "In packaged Firefox stage selected offline files privately or quarantine with clear provenance; verify no active-scope publication."
+    },
+    {
+      "id": "STORE-003:paid-intent-recovery",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify historical unresolved paid intents and original local evidence remain read-only, cannot replay and are invisible to current tools."
+    },
+    {
+      "id": "STORE-003:backup-provenance",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify every backup/export contains installation, assignment and binding generations, epoch, native identity, format version and byte digest; reject wrong provenance."
+    },
+    {
+      "id": "STORE-003:no-cross-scope-dedup",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Write equal immutable content in independent Bindings; verify no cross-scope reuse or unauthorized adoption, including after restart."
+    },
+    {
+      "id": "STORE-003:unavailable-proof",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "On missing journal or lost receipt with unavailable gateway proof, retain uncertainty, both pointers and protected evidence across restart; reject new conflicting writer."
     }
   ]
 }
