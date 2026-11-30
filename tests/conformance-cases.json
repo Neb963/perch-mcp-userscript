@@ -851,6 +851,15 @@
       "tier": "Integration",
       "file": "tests/integration/delivery-wait.test.ts",
       "name": "SDK delivery wait does not poll SQL and reauthorizes the exact Grant before projecting a terminal result"
+    },
+    {
+      "id": "STORE-003:idb-key-inventory",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "IndexedDB key inventory uses unfiltered bounded enumeration and rejects overflow or malformed keys"
     }
   ]
 }

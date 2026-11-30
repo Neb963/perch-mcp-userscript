@@ -50,12 +50,15 @@ function transactionalFactory(){
              });
              return request;
            },
-           getAllKeys(limit:number){
+           getAllKeys(query?:string|number|null,count?:number){
              const request={result:[] as string[],
                onsuccess:undefined as (()=>void)|undefined};
              queueMicrotask(()=>{
                if(aborted)return;
-               request.result=[...source.keys()].slice(0,limit);
+               // Implement the native overload independently: a numeric
+               // first argument is an exact numeric key, not a row limit.
+               const keys=[...source.keys()].filter(key=>query===undefined||query===null||key===query);
+               request.result=keys.sort().slice(0,count??keys.length);
                request.onsuccess?.();schedule();
              });
              return request;
@@ -162,4 +165,25 @@ test("atomic insert-only fence never overwrites existing record or charges quota
  h.fail();await assert.rejects(()=>store.setIfAbsent("perch:next",{epoch:4}));
  assert.equal(await store.get("perch:next"),undefined);
  assert.deepEqual(h.meta.get("usage"),before);
+});
+
+test("IndexedDB key inventory uses unfiltered bounded enumeration and rejects overflow or malformed keys",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ assert.deepEqual(await store.list(),[]);
+ await store.set("perch:binding-v2:journal:retained",{state:"UNKNOWN"});
+ await store.set("perch:installation-id","fixture");
+ assert.deepEqual(await store.list(),["perch:binding-v2:journal:retained","perch:installation-id"]);
+ // Inject independently generated inventory, including the corruption boundary,
+ // without thousands of unrelated quota ledger mutation transactions.
+ for(let i=0;i<4094;i++)h.entries.set("perch:fixture:"+String(i).padStart(4,"0"),{});
+ const exact=await store.list();
+ assert.equal(exact.length,4096);
+ assert.ok(exact.includes("perch:binding-v2:journal:retained"));
+ h.entries.set("perch:overflow",{});
+ await assert.rejects(store.list(),(e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="STORAGE_CORRUPT");
+ h.entries.delete("perch:overflow");
+ h.entries.delete("perch:fixture:0000");
+ h.entries.set("perch:"+"x".repeat(507),{});
+ await assert.rejects(store.list(),(e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="STORAGE_CORRUPT");
+ assert.equal(h.entries.size,4096,"Enumeration never deletes or repairs the inventory");
 });

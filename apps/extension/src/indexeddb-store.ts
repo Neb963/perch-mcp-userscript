@@ -215,10 +215,14 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
     return new Promise((resolve,reject)=>{
       const tx=db.transaction("entries","readonly");
       let output: string[]=[];
-      const req=tx.objectStore("entries").getAllKeys(MAX_KEYS+1);
+      // The first argument is an IndexedDB key query, NOT the count.
+      // A numeric query would match only that numeric key and hide every
+      // string-keyed journal, checkpoint and retained recovery record.
+      const req=tx.objectStore("entries").getAllKeys(null,MAX_KEYS+1);
       req.onsuccess=()=>{
         if (!Array.isArray(req.result) || req.result.length>MAX_KEYS ||
-            req.result.some(k=>typeof k!=="string" || !k.startsWith("perch:"))) {
+            req.result.some(k=>typeof k!=="string" || !k.startsWith("perch:") ||
+              k.length>512 || k.includes("\0"))) {
           tx.abort();return;
         }
         output=(req.result as string[]).sort();
