@@ -111,7 +111,7 @@ test('XPI operation journal proof requires exact dispatched operation and origin
     const cancelledProof=await proof(cancelledId);
     assert.equal(cancelledProof.mayProgress,false);
     assert.equal(cancelledProof.phase,'RUNNING');
-    await h.browser(f,'reply',{operationId:cancelledId,phase:'CANCELLED',result:{operationId:cancelledId,status:'CANCELLED',effectState:'NONE'}});
+    await h.browser(f,'reply',{operationId:cancelledId,phase:'CANCELLED',result:{operationId:cancelledId,status:'CANCELLED',effectState:'NONE',error:{code:'CANCELLED',message:'Cancelled before effect.',retryable:false,recovery:'Inspect the original operation.'}}});
     assert.equal((await proof(cancelledId)).mayProgress,false);
     await h.request('/api/v1/admin/grants/'+e.grantId+'/revoke',{expectedRevision:1});
     await assert.rejects(proof(),/REVOKED|SCOPE_DENIED/);

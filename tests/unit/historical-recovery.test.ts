@@ -60,7 +60,7 @@ async function fixture() {
       if (path === '/api/v1/tab/release') return {};
       assert.equal(path, '/api/v1/tab/claim');
       return {contractVersion:2, ...tuple, epoch:2, expiresAt:Date.now()+120000,
-        tabInstanceId:body.tabInstanceId, leaseCredential:'fixture-secret-not-evidence', permissions:[]};
+        tabInstanceId:body.tabInstanceId, leaseCredential:'fixture-secret-not-evidence', permissions:['READ_SOURCE','WRITE_SOURCE']};
     },
   } as unknown as GatewayTransport);
   const scoped = await resolveBindingStorage(tuple, () => undefined);
