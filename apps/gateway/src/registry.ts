@@ -1,4 +1,4 @@
-import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantCleanupDue, grantIsActive, persistentAccessTokenTTL } from './oauth-lifetime.js';
+import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantCleanupDue, grantIsActive, persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
 import { appendOAuthDiagnostic, readOAuthDiagnostics } from "./oauth-diagnostics.js";
@@ -81,6 +81,8 @@ export interface GrantRecord {
   /** Set before SDK token issuance after its one-time code checks pass.
    * Once observed, never offer the potentially consumed callback again. */
   authorizationCodeExchangeStarted?: boolean;
+  /** Authoritative deadline from the first sealed callback publication, not a token lifetime. */
+  authorizationCodeExpiresAt?: number;
   contractVersion?: 2;
   audience?: string;
   credentialEpoch?: number;
@@ -741,6 +743,10 @@ export class Registry {
           throw new ApiError("REVOKED", "OAuth grant was invalidated.", 403);
         a.completionRedirect = redirectTo;
         this.db.put("approval/" + a.id, a);
+        // The pinned SDK retains an unredeemed code for 600 seconds. Apply
+        // the shorter contract deadline at the authoritative exchange
+        // boundary; never edit the SDK's encrypted KV records.
+        this.db.put("grant/"+g.id,{...g,authorizationCodeExpiresAt:Date.now()+AUTHORIZATION_CODE_TTL_MS});
         return { ok: true };
       }));
     }
@@ -791,13 +797,25 @@ export class Registry {
     if (path === "/internal/oauth/token-authorize") {
       const b = await parseBody(request);
       return json(this.db.transaction(() => {
-        const auth=(b.props as AuthProps | undefined)?.contractVersion === 2
+        const props=b.props as AuthProps|undefined;
+        // Only this internal route receives the pinned SDK's decrypted
+        // props after its PKCE, client, redirect and audience validation.
+        const original=b.authorizationCodeExchange===true&&props
+          ?this.db.get<GrantRecord|undefined>("grant/"+id(props.grantId)):undefined;
+        if(b.authorizationCodeExchange===true&&original){
+          if(original.authorizationCodeExchangeStarted===true)
+            throw new ApiError('OAUTH_CODE_REPLAYED','Authorization code exchange already started.',403);
+          if(!Number.isSafeInteger(original.authorizationCodeExpiresAt)||
+              original.authorizationCodeExpiresAt!<=Date.now())
+            throw new ApiError('OAUTH_CODE_EXPIRED','Authorization code expired or has no current issuance proof.',403);
+        }
+        const auth=props?.contractVersion === 2
           ?this.authenticateConnector(b,true):this.authorize(b);
         if(b.authorizationCodeExchange===true){
-          const grant=auth.grant;
-          if(grant.authorizationCodeExchangeStarted!==true){
-            this.db.put("grant/"+grant.id,{...grant,authorizationCodeExchangeStarted:true});
-          }
+          if(!original||original.id!==auth.grant.id)
+            throw new ApiError('REVOKED','Authorization code Grant is unavailable.',403);
+          // Never persist a projected/intersected permission snapshot here.
+          this.db.put("grant/"+original.id,{...original,authorizationCodeExchangeStarted:true});
         }
         return { ok: true };
       }));

@@ -219,3 +219,57 @@ test("real SDK replay revokes issued OAuth tokens and records the exact reason",
     for(const secret of [code,handle,verifier,tokens.access_token,tokens.refresh_token])assert.ok(!serialized.includes(secret));
   }finally{await h.close();}
 });
+
+test("pinned SDK exchange enforces exact 60-second Registry code deadline without rewriting OAuth KV",{timeout:30000},async()=>{
+  const base="https://capacity.test",admin="/api/v1/admin";
+  const h=await createCapacityHarness(0,{DEVELOPMENT_CONTRACT_V2_ENABLED:"true",DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:"true"},{entryPoint:"tests/fixtures/oauth-refresh-runtime.ts"});
+  try {
+    const connector=await h.request(admin+"/connectors",{expectedRevision:(await h.get(admin+"/state")).revision,label:"Code deadline"});
+    const resource=base+"/mcp/"+connector.id,redirect="https://client.test/callback";
+    const reg=await h.mf.dispatchFetch(base+"/register",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({client_name:"Deadline fixture",redirect_uris:[redirect],token_endpoint_auth_method:"none"})});
+    assert.equal(reg.status,201);
+    const client=await reg.json() as {client_id:string};
+    const verifier="synthetic-pkce-".padEnd(64,"v");
+    const challenge=Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier))).toString("base64url");
+    const secrets:string[]=[verifier];
+    const at=Date.now();
+    const clock=(now:number|null)=>h.internal(h.registry,"/__fixture_clock",{now});
+    const authorize=async()=>{
+      const auth=await h.mf.dispatchFetch(base+"/authorize?"+new URLSearchParams({client_id:client.client_id,redirect_uri:redirect,
+        response_type:"code",scope:"mcp offline_access",resource,state:"synthetic-state",code_challenge:challenge,code_challenge_method:"S256"}));
+      assert.equal(auth.status,200);
+      const html=await auth.text(),id=/name="id" value="([^"]+)"/.exec(html)?.[1],handle=/name="handle" value="([^"]+)"/.exec(html)?.[1];
+      assert.ok(id&&handle);secrets.push(handle);
+      const approval=((await h.get(admin+"/approvals")).items as Record<string,unknown>[]).find(x=>x.id===id)!;
+      await h.request(admin+"/approvals/"+id+"/decision",{expectedRevision:approval.revision,digest:approval.digest,decision:"approve"});
+      const callback=await h.mf.dispatchFetch(base+"/authorize/complete",{method:"POST",redirect:"manual",
+        headers:{"Content-Type":"application/x-www-form-urlencoded",Origin:base},body:new URLSearchParams({id,handle})});
+      assert.equal(callback.status,302);
+      const code=new URL(callback.headers.get("location")!).searchParams.get("code")!;
+      assert.ok(code);secrets.push(code);
+      return ()=>h.mf.dispatchFetch(base+"/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},
+        body:new URLSearchParams({grant_type:"authorization_code",client_id:client.client_id,redirect_uri:redirect,code,code_verifier:verifier,resource})});
+    };
+    await clock(at);
+    const justValid=await authorize(),expired=await authorize();
+    await clock(at+59_999);
+    const success=await justValid();assert.equal(success.status,200);
+    const tokens=await success.json() as {access_token:string;refresh_token:string};
+    secrets.push(tokens.access_token,tokens.refresh_token);
+    await clock(at+60_000);
+    const failure=await expired();assert.equal(failure.status,400);
+    assert.equal((await failure.json() as {error:string}).error,"invalid_grant");
+    const repeat=await expired();assert.equal(repeat.status,400);await repeat.text();
+    const listed=await h.mf.dispatchFetch(resource,{method:"POST",headers:{Authorization:"Bearer "+tokens.access_token,
+      "Content-Type":"application/json",Accept:"application/json, text/event-stream","MCP-Protocol-Version":"2025-11-25"},
+      body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})});
+    assert.equal(listed.status,200);
+    assert.equal((await listed.json() as {result:{tools:unknown[]}}).result.tools.length,19);
+    await settleSyntheticOAuthTasks(h);
+    const audit=await h.get(admin+"/diagnostics");
+    assert.ok((audit.events as {route:string;code:string;status:number}[]).some(e=>e.route==="token"&&e.code==="OAUTH_CODE_EXPIRED"&&e.status===400));
+    for(const secret of secrets)assert.ok(!JSON.stringify(audit).includes(secret));
+    await clock(null);
+  } finally {await h.close();}
+});

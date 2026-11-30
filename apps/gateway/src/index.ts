@@ -241,9 +241,11 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
           authorizationCodeExchange:options.grantType==='authorization_code',
         });
       } catch (error) {
+        if(error instanceof ApiError&&['OAUTH_CODE_EXPIRED','OAUTH_CODE_REPLAYED'].includes(error.code))
+          audit.oauthReason=error.code;
         throw new OAuthError(
           error instanceof ApiError &&
-            ["REVOKED", "AUTH_REQUIRED", "NOT_FOUND"].includes(error.code)
+            ["REVOKED", "AUTH_REQUIRED", "NOT_FOUND","OAUTH_CODE_EXPIRED","OAUTH_CODE_REPLAYED"].includes(error.code)
             ? "invalid_grant"
             : "temporarily_unavailable",
           {
@@ -253,7 +255,7 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
         );
       }
     },
-    onError: (info) => { audit.oauthReason=oauthSdkReason(info.internal); return undefined; },
+    onError: (info) => { audit.oauthReason=oauthSdkReason(info.internal)??audit.oauthReason; return undefined; },
   });
 }
 async function mcp(
