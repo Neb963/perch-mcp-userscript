@@ -55,6 +55,12 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   // generator has more entries than the operation's read budget.
   const selectedLocal = (localView?.files ?? []).filter(file=>pathMatchesRules(file.path,viewRules));
   const readOrModuleRules = [...readRules,...pins.map(pin=>pin.path)];
+  // Native before-images are internal mutation preconditions, not guest
+  // readable bytes. Keep the aggregate native observation independently
+  // bounded without charging write-only content to a tightened guest budget.
+  const nativeByteBudget = nativePaths.some(path =>
+    pathMatchesRules(path,writeRules) && !pathMatchesRules(path,readOrModuleRules))
+    ? 16 * 1024 * 1024 : maxBytes;
   const selectedReads = [...nativePaths,...selectedLocal.map(file=>file.path)]
     .filter(path=>pathMatchesRules(path,readOrModuleRules));
   // Internal before-images do not consume the guest read allowance. Bound
@@ -80,7 +86,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     })) throw new ExecutionError('STALE_REVISION', 'Selected native source changed during guest computation.');
   };
   const readNativeObserved = () => nativeView.size
-    ? context.vfs.adapter.readSourceView([...nativeView.keys()], [], nativeView.size, maxBytes)
+    ? context.vfs.adapter.readSourceView([...nativeView.keys()], [], nativeView.size, nativeByteBudget)
     : Promise.resolve(new Map<string, Uint8Array | null>());
   const assertNativeManifestUnchanged = async () => {
     if (!hasNativeAssets) return;
@@ -98,7 +104,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
       // Re-read earlier selected files inside the same bracketed native view.
       // A new read cannot silently combine bytes from two known revisions.
       const current = await context.vfs.adapter.readSourceView(
-        [...nativeView.keys(), path], [], nativeView.size + 1, maxBytes);
+        [...nativeView.keys(), path], [], nativeView.size + 1, nativeByteBudget);
       for (const [prior, expected] of nativeView) {
         const observed = current.get(prior);
         if (!expected || !observed || !equalBytes(expected, observed))
@@ -140,13 +146,15 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     args.access.maxBytes !== undefined && pathMatchesRules(path, readOrModuleRules));
   if (preflightNativePaths.length) {
     const baseline = await context.vfs.adapter.readSourceView(
-      preflightNativePaths, [], preflightNativePaths.length, maxBytes);
+      preflightNativePaths, [], preflightNativePaths.length, nativeByteBudget);
     for (const path of preflightNativePaths) {
       const bytes = baseline.get(path);
       if (!bytes) throw new ExecutionError('STALE_REVISION', 'Declared native source disappeared.');
-      loadedBytes += bytes.length;
-      if (loadedBytes > maxBytes)
-        throw new ExecutionError('LIMIT_EXCEEDED', 'Selected source exceeded its byte limit.');
+      if (pathMatchesRules(path,readOrModuleRules)) {
+        loadedBytes += bytes.length;
+        if (loadedBytes > maxBytes)
+          throw new ExecutionError('LIMIT_EXCEEDED', 'Selected source exceeded its byte limit.');
+      }
       nativeView.set(path, bytes.slice());
     }
     await assertNativeManifestUnchanged();

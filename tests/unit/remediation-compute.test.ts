@@ -183,6 +183,28 @@ test('COMPUTE-002 native write-only declaration does not consume the guest read 
   assert.deepEqual(result.filesWritten,['main.pjs']);
   assert.equal(new TextDecoder().decode((await f.context.vfs.adapter.readSelectedSource(['main.pjs'])).get('main.pjs')!),'replacement');
   assert.deepEqual(f.permits,['read-view','source-publication']);
+
+  // The write-only panel is larger than the explicit guest byte limit.
+  // A separate allowed one-byte read and one-byte staged write must fit.
+  const mixed=await fixture({
+    js:'const value=await fs.readTextFile("scratch/one"); await fs.writeTextFile("main.pjs",value); return value;',
+    access:{read:['scratch/one'],write:['main.pjs'],maxReads:1,maxBytes:1},
+  });
+  const local=await mixed.context.vfs.localView();
+  await mixed.context.vfs.writeLocalBatch([{path:'scratch/one',bytes:utf8.encode('x')}],local.revision.value,'setup');
+  const observed=await executeDevelopment(mixed.context,{execute:executeCompute}) as {result:unknown;filesWritten:string[]};
+  assert.equal(observed.result,'x');
+  assert.deepEqual(observed.filesWritten,['main.pjs']);
+  assert.equal(new TextDecoder().decode((await mixed.context.vfs.adapter.readSelectedSource(['main.pjs'])).get('main.pjs')!),'x');
+  assert.deepEqual(mixed.permits,['read-view','source-publication']);
+
+  const restricted=await fixture({js:'await fs.writeTextFile("main.pjs","z");return 42;',
+    access:{write:['main.pjs'],maxReads:0,maxBytes:1}});
+  restricted.context.envelope.permissions=['COMPUTE','WRITE_SOURCE'];
+  const writeOnly=await executeDevelopment(restricted.context,{execute:executeCompute}) as {result:unknown;filesWritten:string[]};
+  assert.equal(writeOnly.result,42);
+  assert.deepEqual(writeOnly.filesWritten,['main.pjs']);
+  assert.deepEqual(restricted.permits,['read-view','source-publication']);
 });
 
 test('COMPUTE-002 module integrity and aggregate budgets fail without guest publication',async()=>{

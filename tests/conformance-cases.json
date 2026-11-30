@@ -842,8 +842,7 @@
     {
       "id": "STORE-003:private-publication-revision-fence",
       "clauses": [
-        "STORE-003",
-        "FS-007"
+        "STORE-003"
       ],
       "tier": "Unit",
       "file": "tests/unit/binding-storage.test.ts",
