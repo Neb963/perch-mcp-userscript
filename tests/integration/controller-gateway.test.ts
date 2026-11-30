@@ -7,7 +7,7 @@ import { BrowserController } from "../../apps/extension/src/controller.js";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { NativeAdapter } from "../../apps/extension/src/adapter.js";
 test(
-  "actual controller transports durable read and draft write through local SQLite gateway",
+  "controller refuses retired non-v2 gateway dispatch without modifying native source",
   { timeout: 30000 },
   async () => {
     const result = await build({
@@ -101,119 +101,24 @@ test(
         expectedRevision: w.revision,
         binding,
       })) as Record<string, unknown>;
-      const a = (await transport.request("POST", "/api/v1/admin/agents", {
+      const lease = (await transport.tab("/api/v1/tab/claim", {
         workspaceId: w.id,
-        label: "Controller Agent",
-      })) as Record<string, unknown>;
-      const ns = await mf.getDurableObjectNamespace("REGISTRY"),
-        registry = ns.get(ns.idFromName("installation"));
-      const wsns = await mf.getDurableObjectNamespace("WORKSPACES"),
-        workspace = wsns.get(wsns.idFromName(String(w.id)));
-      async function internal(
-        stub: { fetch: typeof registry.fetch },
-        path: string,
-        body: unknown,
-      ) {
-        const r = await stub.fetch("https://internal" + path, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        const value = (await r.json()) as Record<string, unknown>;
-        assert.equal(r.status, 200, JSON.stringify(value));
-        return value;
-      }
-      // Trusted authorization-server fixture; actual PKCE/token exchange is tested separately in gateway.test.ts.
-      const pending = await internal(registry, "/internal/oauth/pending", {
-        request: {
-          clientId: "synthetic-client",
-          redirectUri: "https://client.test/callback",
-          scope: ["mcp"],
-          resource: a.endpoint,
-          responseType: "code",
-          state: "fixture",
-          codeChallenge: "fixture",
-          codeChallengeMethod: "S256",
-        },
-      });
-      const list = (await transport.request(
-        "GET",
-        "/api/v1/admin/approvals",
-      )) as { items: Record<string, unknown>[] };
-      const approval = list.items.find((x) => x.id === pending.id)!;
-      await transport.request(
-        "POST",
-        `/api/v1/admin/approvals/${pending.id}/decision`,
-        {
-          expectedRevision: approval.revision,
-          digest: approval.digest,
-          decision: "approve",
-        },
+        binding,
+        tabInstanceId: controller.tabInstanceId,
+        adapterVersion: "1",
+      })) as { epoch: number; bindingRevision: number; tabInstanceId: string; leaseCredential: string; expiresAt: number; permissions: string[] };
+      const leaseObj = { ...lease, workspaceId: String(w.id) };
+      const internal = controller as unknown as { lease: unknown; stopped: boolean; execute(raw: unknown, lease: unknown): Promise<void> };
+      internal.lease = leaseObj;
+      internal.stopped = false;
+      await assert.rejects(
+        internal.execute(
+          { version: 1, operationId: "op", workspaceId: w.id, epoch: lease.epoch, bindingRevision: bound.bindingRevision },
+          leaseObj,
+        ),
+        (error: unknown) => !!error && typeof error === "object" && "code" in error && error.code === "UPGRADE_REQUIRED",
       );
-      const grant = await internal(registry, "/internal/oauth/consume", {
-        id: pending.id,
-        handle: pending.handle,
-      });
-      await controller.attach(bound);
-      async function call(
-        tool: string,
-        args: Record<string, unknown>,
-        permissions: string[],
-        mutating: boolean,
-      ) {
-        const authorized = await internal(registry, "/internal/authorize", {
-          props: grant.props,
-          agentId: a.id,
-          permissions,
-          mutating,
-        });
-        const op = await internal(workspace, "/internal/admit", {
-          workspace: authorized.workspace,
-          props: grant.props,
-          agentId: a.id,
-          tool,
-          args,
-          permissions: [
-            "READ_SOURCE",
-            "WRITE_SOURCE",
-            "READ_RESOURCES",
-            "PREVIEW_CONTROL",
-          ],
-          requiredPermissions: permissions,
-          mutating,
-        });
-        let terminal: Record<string, unknown> = {};
-        for (let i = 0; i < 500; i++) {
-          terminal = await internal(workspace, "/internal/status", {
-            workspaceId: w.id,
-            operationId: op.operationId,
-          });
-          if (
-            ["SUCCEEDED", "REJECTED", "PARTIAL", "UNKNOWN"].includes(
-              String(terminal.status),
-            )
-          )
-            return terminal;
-          await new Promise((r) => setTimeout(r, 10));
-        }
-        throw new Error("Controller operation timed out.");
-      }
-      const read = await call(
-        "read",
-        { path: "main.pjs" },
-        ["READ_SOURCE"],
-        false,
-      );
-      assert.equal(read.status, "SUCCEEDED");
-      assert.match(JSON.stringify(read), /output = original/);
-      const write = await call(
-        "write",
-        { path: "main.pjs", content: "output = changed" },
-        ["WRITE_SOURCE"],
-        true,
-      );
-      assert.equal(write.status, "SUCCEEDED", JSON.stringify(write));
-      assert.equal(pjs, "output = changed");
+      assert.equal(pjs, "output = original");
     } finally {
       await controller.pause();
       await mf.dispose();

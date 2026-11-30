@@ -186,8 +186,7 @@ test('F04 the running browser controller ignores a mismatched cancellation and a
   }} as unknown as GatewayTransport;
   let acceptStart!: (signal: AbortSignal) => void;
   const started = new Promise<AbortSignal>(resolve => { acceptStart = resolve; });
-  const controller = new BrowserController(f.adapter, f.store, transport, {supports: () => false,
-    call: async () => { throw new Error('Unexpected legacy call'); },
+  const controller = new BrowserController(f.adapter, f.store, transport, {
     callDevelopment: async ({signal, assertCurrent}) => {
       acceptStart(signal);
       await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), {once: true}));

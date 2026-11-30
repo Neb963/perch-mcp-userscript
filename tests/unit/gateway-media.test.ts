@@ -24,7 +24,7 @@ function outcome(tool = "read_image", base64 = png, mimeType = "image/png") {
   };
 }
 test("known succeeded image outcomes become standard MCP blocks with one copy of base64", () => {
-  for (const tool of ["read_image", "capture_page_image", "generate_image"]) {
+  for (const tool of ["read_image", "capture_page_image"]) {
     const original = outcome(tool),
       projected = projectMcpImages(original);
     assert.equal(projected.images.length, 1);
@@ -32,6 +32,8 @@ test("known succeeded image outcomes become standard MCP blocks with one copy of
     assert.ok(!JSON.stringify(projected.data).includes(png));
     assert.ok(JSON.stringify(original).includes(png));
   }
+  const retired = projectMcpImages(outcome("generate_image"));
+  assert.equal(retired.images.length, 0);
 });
 test("ordinary tool results and unverified media outcomes remain unchanged", () => {
   for (const value of [

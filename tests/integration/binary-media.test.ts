@@ -16,43 +16,120 @@ finally {
 const bytesOf = (size: number) => { const b = Buffer.alloc(size, 37); Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(b); return b; };
 async function image(call: Call, bytes: Buffer) { const sha256 = createHash('sha256').update(bytes).digest('hex'); await call('/image', { action: 'start', index: 0, byteLength: bytes.length, sha256, mimeType: 'image/png' }); for (let offset = 0; offset < bytes.length; offset += 196608)
     await call('/image', { action: 'chunk', index: 0, offset, data: bytes.subarray(offset, offset + 196608).toString('base64') }); await call('/image', { action: 'commit', index: 0 }); return { operationId: 'image-op', index: 0, byteLength: bytes.length, sha256 }; }
-test('native full-size image and music use6/43 actual BLOB rows and survive flag disable/restart', { timeout: 15000 }, () => fixture(async (call) => { await call('/setup', { binary: true }); const bytes = bytesOf(1048576), reference = await image(call, bytes); let stats = await call('/stats'); assert.deepEqual(stats.binary, { count: 6, bytes: 1048576, type: 'blob' }); assert.equal(stats.legacyPayloadRows.count, 0); await call('/flag', { binary: false }); await call('/restart'); const read = await call('/read-image', { reference }); assert.equal(read.data, bytes.toString('base64')); await call('/flag', { binary: true }); const music = await call('/music'); stats = await call('/stats'); assert.equal(stats.binary.count, 49); assert.equal(stats.binary.bytes, 1048576 + 8388608); assert.equal(stats.legacyPayloadRows.count, 0); await call('/flag', { binary: false }); await call('/restart'); const chunk = await call('/music-result', { offset: 0 }); assert.equal(Buffer.from(chunk.base64, 'base64').length, 196608); await call('/music-result', { offset: music.bytes, ackSha256: music.sha256 }); assert.equal((await call('/music-result', { offset: music.bytes, ackSha256: music.sha256 })).status, 'DELIVERED'); await call('/advance', { now: 601000 }); await call('/expire'); stats = await call('/stats'); assert.equal(stats.binary.count, 0); assert.equal(stats.providerCalls, 1); assert.equal(stats.music.phase, 'DELIVERED'); }));
-test('legacy image and music stay byte-compatible after native activation and exact expiry', { timeout: 15000 }, () => fixture(async (call) => { await call('/setup', { binary: false }); const bytes = bytesOf(1048576), reference = await image(call, bytes); assert.equal((await call('/stats')).legacyPayloadRows.count, 48); const music = await call('/music'); await call('/flag', { binary: true }); await call('/restart'); assert.equal((await call('/read-image', { reference })).data, bytes.toString('base64')); assert.equal(Buffer.from((await call('/music-result', { offset: 196608 })).base64, 'base64').length, 196608); let stats = await call('/stats'); assert.equal(stats.binary.count, 0); assert.equal(stats.legacyPayloadRows.count, 432); console.log(JSON.stringify({kind:'o06-payload-rows',imageBytes:1048576,musicBytes:8388608,legacy:{image:48,music:384},native:{image:6,music:43},metadataAndIndexWrites:'excluded'})); await call('/advance', { now: 601000 }); await call('/expire'); stats = await call('/stats'); assert.equal(stats.legacyPayloadRows.count, 0); assert.equal(stats.music.phase, 'EXPIRED'); assert.equal(stats.providerCalls, 1); }));
-test('SQL quota fault rolls back an image chunk and preserves UNKNOWN after one paid intent', { timeout: 15000 }, () => fixture(async (call) => { await call('/setup', { binary: true }); const bytes = bytesOf(24), sha256 = createHash('sha256').update(bytes).digest('hex'); await call('/image', { action: 'start', index: 0, byteLength: bytes.length, sha256, mimeType: 'image/png' }); await call('/fault', { after: 1 }); await assert.rejects(call('/image', { action: 'chunk', index: 0, offset: 0, data: bytes.toString('base64') })); let stats = await call('/stats'); assert.equal(stats.binary.count, 0); assert.equal(stats.image.nextOffset, 0); await call('/image', { action: 'chunk', index: 0, offset: 0, data: bytes.toString('base64') }); await call('/fault', { after: 5 }); await assert.rejects(call('/music'), e => (e as {
-    code?: string;
-}).code === 'EFFECT_UNKNOWN'); stats = await call('/stats'); assert.equal(stats.binary.count, 1); assert.equal(stats.music.phase, 'UNKNOWN'); assert.equal(stats.music.bytes, 0); assert.equal(stats.providerCalls, 1); await assert.rejects(call('/music'), e => (e as {
-    code?: string;
-}).code === 'STALE_EPOCH'); assert.equal((await call('/stats')).providerCalls, 1); }));
-test('bounded catalog backfill resumes1000 legacy journals and catches old writes/deletes', { timeout: 15000 }, () => fixture(async (call) => { await call('/setup', { binary: true }); await call('/seed-history', { count: 1000 }); const first = await call('/prepare'); assert.equal(first.music, false); await call('/delete', { key: 'music/journal/history-0001' }); await call('/seed', { key: 'music/journal/history-0000', value: { operationId: 'history-0000', workspaceId: 'media-w', epoch: 1, bindingRevision: 1, tabInstanceId: 'media-tab', requestDigest: 'legacy-rewrite', phase: 'UNKNOWN', createdAt: 1000, bytes: 0, metadata: { unicode: '🚀'.repeat(20000) } } }); await call('/seed', { key: 'music/journal/history-0000a', value: { operationId: 'history-0000a', workspaceId: 'media-w', epoch: 1, bindingRevision: 1, tabInstanceId: 'media-tab', requestDigest: 'new-old-write', phase: 'UNKNOWN', createdAt: 1000, bytes: 0 } }); let steps = 1, progress = first; while (!progress.music && steps < 20) {
+test('native full-size image and historical music BLOB rows survive flag disable/restart and expire cleanly', { timeout: 15000 }, () => fixture(async (call) => {
+  await call('/setup', { binary: true });
+  const bytes = bytesOf(1048576), reference = await image(call, bytes);
+  let stats = await call('/stats');
+  assert.deepEqual(stats.binary, { count: 6, bytes: 1048576, type: 'blob' });
+  assert.equal(stats.legacyPayloadRows.count, 0);
+  await call('/flag', { binary: false });
+  await call('/restart');
+  const read = await call('/read-image', { reference });
+  assert.equal(read.data, bytes.toString('base64'));
+  await call('/flag', { binary: true });
+  await call('/seed-historical-music', { binary: true, phase: 'DELIVERED', expiresAt: 601000 });
+  stats = await call('/stats');
+  assert.equal(stats.binary.count, 49);
+  assert.equal(stats.binary.bytes, 1048576 + 8388608);
+  assert.equal(stats.legacyPayloadRows.count, 0);
+  await call('/flag', { binary: false });
+  await call('/restart');
+  const chunk = await call('/read-music-chunk', { offset: 0 });
+  assert.equal(Buffer.from(chunk.base64, 'base64').length, 196608);
+  await call('/advance', { now: 601000 });
+  await call('/expire');
+  stats = await call('/stats');
+  assert.equal(stats.binary.count, 0);
+  assert.equal(stats.music.phase, 'DELIVERED');
+}));
+test('legacy image and historical music stay byte-compatible after native activation and exact expiry', { timeout: 15000 }, () => fixture(async (call) => {
+  await call('/setup', { binary: false });
+  const bytes = bytesOf(1048576), reference = await image(call, bytes);
+  assert.equal((await call('/stats')).legacyPayloadRows.count, 48);
+  await call('/seed-historical-music', { binary: false, phase: 'READY', expiresAt: 601000 });
+  await call('/flag', { binary: true });
+  await call('/restart');
+  assert.equal((await call('/read-image', { reference })).data, bytes.toString('base64'));
+  assert.equal(Buffer.from((await call('/read-music-chunk', { offset: 196608 })).base64, 'base64').length, 196608);
+  let stats = await call('/stats');
+  assert.equal(stats.binary.count, 0);
+  assert.equal(stats.legacyPayloadRows.count, 432);
+  console.log(JSON.stringify({ kind: 'o06-payload-rows', imageBytes: 1048576, musicBytes: 8388608, legacy: { image: 48, music: 384 }, native: { image: 6, music: 43 }, metadataAndIndexWrites: 'excluded' }));
+  await call('/advance', { now: 601000 });
+  await call('/expire');
+  stats = await call('/stats');
+  assert.equal(stats.legacyPayloadRows.count, 0);
+  assert.equal(stats.music.phase, 'EXPIRED');
+}));
+test('SQL quota fault rolls back an image chunk cleanly without partial state', { timeout: 15000 }, () => fixture(async (call) => {
+  await call('/setup', { binary: true });
+  const bytes = bytesOf(24), sha256 = createHash('sha256').update(bytes).digest('hex');
+  await call('/image', { action: 'start', index: 0, byteLength: bytes.length, sha256, mimeType: 'image/png' });
+  await call('/fault', { after: 1 });
+  await assert.rejects(call('/image', { action: 'chunk', index: 0, offset: 0, data: bytes.toString('base64') }));
+  let stats = await call('/stats');
+  assert.equal(stats.binary.count, 0);
+  assert.equal(stats.image.nextOffset, 0);
+  await call('/image', { action: 'chunk', index: 0, offset: 0, data: bytes.toString('base64') });
+  await call('/image', { action: 'commit', index: 0 });
+  stats = await call('/stats');
+  assert.equal(stats.binary.count, 1);
+  assert.equal(stats.image.state, 'READY');
+}));
+test('bounded catalog backfill resumes 1000 legacy journals and catches old writes/deletes', { timeout: 15000 }, () => fixture(async (call) => {
+  await call('/setup', { binary: true });
+  await call('/seed-history', { count: 1000 });
+  const first = await call('/prepare');
+  assert.equal(first.music, false);
+  await call('/delete', { key: 'music/journal/history-0001' });
+  await call('/seed', { key: 'music/journal/history-0000', value: { operationId: 'history-0000', workspaceId: 'media-w', epoch: 1, bindingRevision: 1, tabInstanceId: 'media-tab', requestDigest: 'legacy-rewrite', phase: 'UNKNOWN', createdAt: 1000, bytes: 0, metadata: { unicode: '🚀'.repeat(20000) } } });
+  await call('/seed', { key: 'music/journal/history-0000a', value: { operationId: 'history-0000a', workspaceId: 'media-w', epoch: 1, bindingRevision: 1, tabInstanceId: 'media-tab', requestDigest: 'new-old-write', phase: 'UNKNOWN', createdAt: 1000, bytes: 0 } });
+  let steps = 1, progress = first;
+  while (!progress.music && steps < 20) {
     await call('/restart');
     progress = await call('/prepare');
     steps++;
-} assert.equal(progress.music, true); assert.ok(steps > 1 && steps < 20); const before = await call('/stats'); assert.equal(before.catalog.find((x: any) => x.kind === 'music').count, 1000); await assert.rejects(call('/music'), e => (e as {
-    code?: string;
-}).code === 'QUOTA_EXCEEDED'); const after = await call('/stats'); assert.equal(after.providerCalls, 0); assert.equal(after.catalog.find((x: any) => x.kind === 'music').count, 1000); }));
-test('native music point read costs stay independent of1000 unrelated retained journals', { timeout: 15000 }, () => fixture(async (call) => { await call('/setup', { binary: true }); await call('/music'); let before = await call('/usage'); await call('/music-result', { offset: 0 }); let after = await call('/usage'); const clean = { reads: after.reads - before.reads, writes: after.writes - before.writes }; await call('/seed-history', { count: 1000 }); let progress = { music: false }; for (let i = 0; i < 20 && !progress.music; i++)
-    progress = await call('/prepare'); assert.equal(progress.music, true); before = await call('/usage'); await call('/music-result', { offset: 0 }); after = await call('/usage'); const retained = { reads: after.reads - before.reads, writes: after.writes - before.writes }; assert.deepEqual(retained, clean); assert.equal(retained.writes, 0); console.log(JSON.stringify({ kind: 'o06-music-point-read', clean, retained, history: 1000, chunkBytes: 196608 })); }));
-test('rejected paid admission commits bounded preparation and requests background progress before INTENT', { timeout: 15000 }, () => fixture(async (call) => { await call('/setup', { binary: true }); await call('/seed-history', { count: 1000 }); await assert.rejects(call('/music'), e => (e as {
-    code?: string;
-}).code === 'TAB_BUSY'); let stats = await call('/stats'); assert.equal(stats.providerCalls, 0); assert.equal(stats.music, undefined); assert.equal(stats.preparationSignals, 1); assert.ok(stats.catalog.find((x: any) => x.kind === 'music').count > 0 && stats.catalog.find((x: any) => x.kind === 'music').count <= 128); let terminal = ''; for (let i = 0; i < 12; i++) {
-    try {
-        await call('/music');
-        throw new Error('Oversized journal admission unexpectedly succeeded');
-    }
-    catch (error) {
-        if ((error as {
-            code?: string;
-        }).code === 'QUOTA_EXCEEDED') {
-            terminal = (error as {
-                code: string;
-            }).code;
-            break;
-        }
-        assert.equal((error as {
-            code?: string;
-        }).code, 'TAB_BUSY');
-    }
-} assert.equal(terminal, 'QUOTA_EXCEEDED'); stats = await call('/stats'); assert.equal(stats.catalog.find((x: any) => x.kind === 'music').count, 1000); assert.equal(stats.providerCalls, 0); assert.equal(stats.music, undefined); }));
+  }
+  assert.equal(progress.music, true);
+  assert.ok(steps > 1 && steps < 20);
+  const stats = await call('/stats');
+  assert.equal(stats.catalog.find((x: any) => x.kind === 'music').count, 1000);
+}));
+test('native image point read costs stay independent of 1000 unrelated retained journals', { timeout: 15000 }, () => fixture(async (call) => {
+  await call('/setup', { binary: true });
+  const bytes = bytesOf(24), reference = await image(call, bytes);
+  await call('/read-image', { reference });
+  let before = await call('/usage');
+  await call('/read-image', { reference });
+  let after = await call('/usage');
+  const clean = { reads: after.reads - before.reads, writes: after.writes - before.writes };
+  await call('/seed-history', { count: 1000 });
+  let progress = { music: false };
+  for (let i = 0; i < 20 && !progress.music; i++) progress = await call('/prepare');
+  assert.equal(progress.music, true);
+  before = await call('/usage');
+  await call('/read-image', { reference });
+  after = await call('/usage');
+  const retained = { reads: after.reads - before.reads, writes: after.writes - before.writes };
+  assert.deepEqual(retained, clean);
+  assert.equal(retained.writes, 0);
+  console.log(JSON.stringify({ kind: 'o06-image-point-read', clean, retained, history: 1000, chunkBytes: 196608 }));
+}));
+test('bounded archival catalog preparation steps remain capped per wakeup and converge', { timeout: 15000 }, () => fixture(async (call) => {
+  await call('/setup', { binary: true });
+  await call('/seed-history', { count: 1000 });
+  const first = await call('/prepare');
+  assert.equal(first.music, false);
+  let stats = await call('/stats');
+  assert.ok(stats.catalog.find((x: any) => x.kind === 'music').count > 0 && stats.catalog.find((x: any) => x.kind === 'music').count <= 128);
+  assert.equal((await call('/storage-status')).music.metadata.stage, 'PREPARE');
+  for (let i = 0; i < 12; i++) {
+    if ((await call('/prepare')).music) break;
+  }
+  stats = await call('/stats');
+  assert.equal(stats.catalog.find((x: any) => x.kind === 'music').count, 1000);
+  assert.equal((await call('/storage-status')).music.metadata.stage, 'READY');
+}));
 
 
 test('pre-index maintenance startup and10000-journal convergence stay bounded across restart', { timeout: 15000 }, () => fixture(async call => {

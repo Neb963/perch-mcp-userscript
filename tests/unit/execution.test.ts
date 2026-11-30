@@ -136,7 +136,7 @@ test('preview revision/freshness, preamble, viewport/reset and frame generation 
 
 test('guest cannot swallow unknown child effect and commit later writes',async()=>{
   const f=fixture();
-  await assert.rejects(executeCompute({js:'try {await tools.upload_file({path:"scratch/a"})} catch {} await fs.writeTextFile("scratch/after","unsafe"); return "success";',files:f.broker,tools:{call:async()=>({status:'UNKNOWN'})}}),(e:ExecutionError)=>e.effectState==='UNKNOWN');
+  await assert.rejects(executeCompute({js:'try {await tools.page_eval({js:"return 1"})} catch {} await fs.writeTextFile("scratch/after","unsafe"); return "success";',files:f.broker,tools:{call:async()=>({status:'UNKNOWN'})}}),(e:ExecutionError)=>e.effectState==='UNKNOWN');
   assert.equal(f.files.has('scratch/after'),false);
 });
 

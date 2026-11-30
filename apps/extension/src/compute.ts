@@ -40,7 +40,7 @@ export class ExecutionError extends Error {
 const MAX_MESSAGE_BYTES = 262_144;
 const V2_OUTPUT_BYTES = 192 * 1024;
 const MAX_BROKER_CALLS = 1000;
-const CHILD_TOOLS = new Set(['page_eval', 'page_refresh', 'fetch_url', 'generate_image', 'upload_file', 'set_viewport_size', 'read', 'write', 'edit', 'patch', 'glob', 'grep', 'list_files', 'rename_file', 'delete_file', 'save_b64_file', 'read_b64_file']);
+const CHILD_TOOLS = new Set(['page_eval', 'page_refresh', 'fetch_url', 'set_viewport_size', 'read', 'write', 'edit', 'patch', 'glob', 'grep', 'list_files', 'rename_file', 'delete_file', 'save_b64_file', 'read_b64_file']);
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 let modulePromise: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;

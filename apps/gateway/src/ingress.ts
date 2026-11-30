@@ -1,6 +1,6 @@
 import {ApiError,bearer,MAX_BODY,type Env} from './common.js';
 import {WIRE_CODES} from './wire-diagnostics.js';
-const TAB=new Set(['claim','rebind-proof','poll','heartbeat','storage-scope','reply','release','permit','segment','operator-restore','image','music','music-result','ticket','socket']);
+const TAB=new Set(['claim','rebind-proof','poll','heartbeat','storage-scope','reply','release','segment','operator-restore','image','ticket','socket']);
 const OAUTH=new Set(['/authorize','/authorize/complete','/token','/register','/revoke']);
 /** Shape checks only. Authoritative credentials, grants and leases stay in their existing boundaries. */
 export function validateIngress(request:Request,env:Pick<Env,'PUSH_NOTIFICATIONS_ENABLED'>):void {
@@ -27,8 +27,7 @@ export function validateIngress(request:Request,env:Pick<Env,'PUSH_NOTIFICATIONS
     if(!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json'))
       throw new ApiError('INVALID_INPUT','JSON Content-Type required.',415);
     const size=request.headers.get('Content-Length');
-    const max=path.startsWith('/api/v1/admin/resources')?12*1024*1024:MAX_BODY;
-    if(size!==null&&(!/^\d+$/.test(size)||!Number.isSafeInteger(Number(size))||Number(size)>max))
+    if(size!==null&&(!/^\d+$/.test(size)||!Number.isSafeInteger(Number(size))||Number(size)>MAX_BODY))
       throw new ApiError('LIMIT_EXCEEDED','Request body exceeds transport limit.',413);
   }
 }

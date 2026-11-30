@@ -2,7 +2,7 @@ import { withSqlUsage } from "./sql-meter.js";
 import { DeliveryWaiters } from "./delivery-wait.js";
 import { ImageTransferHandler, isImageTransferTool } from "./image-transfer.js";
 import {hasBatchImageResults} from './image-result-shape.js';
-import { MusicHandler } from "./media/handler.js";
+import { HistoricalMusicArchive } from "./media-catalog.js";
 import type { DurableObjectState, WebSocket as DurableSocket } from "@cloudflare/workers-types";
 import {
   ApiError,
@@ -28,12 +28,7 @@ import {writerKind,canSupersedeLiveBrowserLease,
 import { MaintenanceIndex } from "./maintenance-index.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
-import {
-  legacyToolDefinitions,
-  validateLegacyToolCall,
-  toolResultSchema,
-  legacyPermissionsForTool,
-} from "../../../packages/contracts/src/index.js";
+import { toolResultSchema } from "../../../packages/contracts/src/index.js";
 import { captureProofSchema, operationKeySchema, segmentRequestSchema } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope, OperationKeys } from './operation-keys.js';
 import { encodeTarget } from '../../../packages/contracts/src/target.js';
@@ -98,7 +93,7 @@ export class Workspace {
   private operations: OperationStore<Operation>;
   private journal: OperationStore<Operation>;
   private maintenance: MaintenanceIndex;
-  private music: MusicHandler<Operation>;
+  private music: HistoricalMusicArchive;
   private push: PushNotifications;
   private mediaPreparing=false;
   private images: ImageTransferHandler<Operation>;
@@ -169,38 +164,7 @@ export class Workspace {
           );
       },
     });
-    this.music = new MusicHandler<Operation>(this.db, this.env, {
-      getLease: () => this.db.get<Lease>("lease"),
-      getOperation:operationId=>this.operations.get("operation/"+operationId),
-      putOperation:op=>this.putOperation("operation/"+op.operationId,op),
-      binaryPayloadsEnabled:()=>this.env.BINARY_PAYLOADS_ENABLED==="true"&&this.operations.native,
-      onStoragePreparationPending:()=>this.requestMediaPreparation(),
-      authorize: async (op, action) => {
-        const result = await rpc<{ workspace: WorkspaceRecord }>(
-          registry(this.env),
-          action === "start" ? "/internal/dispatch" : "/internal/authorize",
-          {
-            props: op.props,
-            agentId: op.agentId,
-            permissions: ["MEDIA", "WRITE_SOURCE"],
-            mutating: action === "start",
-            workspaceId: op.workspaceId,
-            bindingRevision: op.bindingRevision,
-            epoch: op.epoch,
-            operationId: op.operationId,
-          },
-        );
-        if (
-          result.workspace.epoch !== op.epoch ||
-          result.workspace.bindingRevision !== op.bindingRevision
-        )
-          throw new ApiError(
-            "STALE_EPOCH",
-            "Music operation binding changed.",
-            409,
-          );
-      },
-    });
+    this.music = new HistoricalMusicArchive(this.db);
   }
   async fetch(request: Request): Promise<Response> {
     return withSqlUsage(this.env.SQL_TELEMETRY_ENABLED==="true","workspace",new URL(request.url).pathname,()=>this.fetchMetered(request),this.env.SQL_TELEMETRY_DETAIL_ENABLED==="true");
@@ -1328,8 +1292,6 @@ export class Workspace {
       return this.operatorRestore(b, l);
     if (path === "/api/v1/tab/image")
       return json(await this.images.handle(b, l));
-    if (path === "/api/v1/tab/music" || path === "/api/v1/tab/music-result")
-      return json(await this.music.handle(path, b, l));
     if (path === "/api/v1/tab/release") {
       this.db.put("retired/" + l.epoch + "/" + l.tabInstanceId, l);
       this.db.delete("lease");
@@ -1548,93 +1510,6 @@ export class Workspace {
           active.expiresAt <= Date.now() || op.deadlineMs <= Date.now())
         throw new ApiError('CANCELLED', 'Operation authority changed before segment delivery.', 409);
       return json(granted);
-    }
-    if (path === "/api/v1/tab/permit") {
-      const op = this.operations.get("operation/" + id(b.operationId));
-      if (
-        !op ||
-        op.phase !== "RUNNING" ||
-        op.epoch !== l.epoch ||
-        op.tabInstanceId !== l.tabInstanceId
-      )
-        throw new ApiError(
-          "STALE_EPOCH",
-          "Child operation requires a running parent in this lease.",
-          409,
-        );
-      if (op.target)
-        throw new ApiError('SCOPE_DENIED', 'V2 operations cannot use the legacy child-tool broker.', 403);
-      const allowed = [
-        op.tool,
-        "put_files",
-        "glob",
-        "grep",
-        "edit",
-        "patch",
-        "read",
-        "write",
-        "read_b64_file",
-        "save_b64_file",
-        "list_files",
-        "rename_file",
-        "delete_file",
-        "page_eval",
-        "page_refresh",
-        "fetch_url",
-        "generate_image",
-        "upload_file",
-        "set_viewport_size",
-      ];
-      const tool = String(b.tool);
-      if (!allowed.includes(tool))
-        throw new ApiError(
-          "SCOPE_DENIED",
-          "Child tool is not allowlisted.",
-          403,
-        );
-      const args = validateLegacyToolCall(tool, b.args);
-      const definition = legacyToolDefinitions.find((d) => d.name === tool)!;
-      const needed: string[] = legacyPermissionsForTool(tool, args);
-      if (!needed.every((p) => op.permissions.includes(p)))
-        throw new ApiError(
-          "SCOPE_DENIED",
-          "Child tool exceeds parent Grant.",
-          403,
-        );
-      const fresh = await rpc<{
-        workspace: WorkspaceRecord;
-        grant: { permissions: string[] };
-      }>(registry(this.env), "/internal/authorize", {
-        props: op.props,
-        agentId: op.agentId,
-        permissions: needed,
-        mutating: definition.mutating,
-        tool,
-      });
-      if (
-        fresh.workspace.epoch !== op.epoch ||
-        fresh.workspace.bindingRevision !== op.bindingRevision
-      )
-        throw new ApiError(
-          "STALE_EPOCH",
-          "Binding changed during parent execution.",
-          409,
-        );
-      const current = this.operations.get("operation/" + op.operationId);
-      const currentLease = this.db.get<Lease>("lease");
-      if (!current || current.phase !== "RUNNING" || current.deadlineMs <= Date.now() ||
-          current.epoch !== op.epoch || current.bindingRevision !== op.bindingRevision ||
-          current.tabInstanceId !== op.tabInstanceId || !currentLease || currentLease.expiresAt <= Date.now() ||
-          currentLease.epoch !== l.epoch || currentLease.bindingRevision !== l.bindingRevision ||
-          currentLease.tabInstanceId !== l.tabInstanceId || currentLease.secretHash !== l.secretHash)
-        throw new ApiError("STALE_EPOCH", "Parent or lease changed during child authorization.", 409);
-      return json({
-        permissions: current.permissions.filter(
-          (p) =>
-            fresh.workspace.permissions.includes(p) &&
-            fresh.grant.permissions.includes(p),
-        ),
-      });
     }
     if (path === "/api/v1/tab/reply") {
       const operationId = id(b.operationId),

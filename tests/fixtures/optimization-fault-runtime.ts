@@ -2,6 +2,8 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 import measuredWorker, {Registry as MeasuredRegistry,Workspace as MeasuredWorkspace} from './optimization-runtime.js';
 import type {DurableObjectState,DurableObjectStorage} from '@cloudflare/workers-types';
+import { SqlRecords } from '../../apps/gateway/src/sql.js';
+import { ResourceLibrary, type ResourceInput } from '../../packages/resource-library/src/index.js';
 import type {Env} from '../../apps/gateway/src/common.js';
 
 const clocks=new AsyncLocalStorage<number>();
@@ -56,6 +58,13 @@ class FixtureObject {
   }
   async fetch(request:Request):Promise<Response> {
     const path=new URL(request.url).pathname;
+    if(path==='/__fixture_seed_library'&&request.method==='POST'&&this.kind==='registry') {
+      const body=await request.json() as {resources:ResourceInput[]};
+      const lib=new ResourceLibrary();
+      for(const resource of body.resources)await lib.publish(resource,'absent');
+      new SqlRecords(this.state.storage).put('library',lib.snapshot());
+      return Response.json({seeded:body.resources.length,revision:lib.revision});
+    }
     // Test-only cutover: seed a pre-v2 in-flight operation in the actual durable store,
     // then reopen the same state under the real enabled-v2 configuration.
     if(path==='/__fixture_legacy_seed'&&request.method==='POST'&&this.kind==='workspace') {

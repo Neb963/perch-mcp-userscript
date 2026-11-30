@@ -77,7 +77,7 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
    });
    // Real QuickJS engine and development execution, in a synthetic host rather
    // than the packaged dedicated Firefox Worker (which is a separate gate).
-   controller=new BrowserController(adapter,client,transport,{supports:name=>name===(profile==='WRITE_SOURCE'?'write':'execute_js'),call:async()=>{throw Error('Unexpected retired tool');},callDevelopment:context=>executeDevelopment(context,{execute:executeCompute})},()=>{},undefined,undefined,client);
+   controller=new BrowserController(adapter,client,transport,{callDevelopment:context=>executeDevelopment(context,{execute:executeCompute})},()=>{},undefined,undefined,client);
    await controller.attach(bound);
    assert.equal(controller.diagnostics().connection,'connected');
    assert.equal(controller.diagnostics().sourceReadback.code,'SCOPE_DENIED');
@@ -326,7 +326,7 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    const client=new BackgroundStateClient(api.runtime);
    const transport=new GatewayTransport(client,fetcher);
    await transport.initialize();
-   controller=new BrowserController(adapter,client,transport,{supports:()=>false,call:async()=>{throw Error('retired');},callDevelopment:context=>executeDevelopment({
+   controller=new BrowserController(adapter,client,transport,{callDevelopment:context=>executeDevelopment({
      ...context,additional:(name,args,scope,stepIndex)=>{
        preview??=new DevelopmentPreview(page,dom.window.document,async()=>(await adapter.snapshot()).revision);
        return preview.run(name,args,context,scope,stepIndex);

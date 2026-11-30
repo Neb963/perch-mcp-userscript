@@ -152,135 +152,62 @@ test("pending OAuth cannot follow a rebind; child permits stop immediately after
         decision: "approve",
       }),
     );
-    // A separate fixture retains valid binding to exercise child authority during a running parent.
+    // Retired child-permit and active Resource endpoints fail closed without side effects.
   } finally {
     await h.close();
   }
-  const live = await createCapacityHarness(1);
+  const live = await createCapacityHarness(1, { DEVELOPMENT_CONTRACT_V2_ENABLED: "true", DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED: "true" });
   try {
-    const f = live.fixtures[0]!,
-      op = await live.admit(f),
-      operationId = String(op.operationId);
-    await live.browser(f, "poll", { waitMs: 0 });
-    await live.browser(f, "reply", { operationId, phase: "RUNNING" });
-    const permitted = await live.browser(f, "permit", {
-      operationId,
-      tool: "read",
-      args: { path: "main.pjs" },
-    });
-    assert.ok((permitted.permissions as string[]).includes("READ_SOURCE"));
-    const rows = await live.get("/api/v1/admin/workspaces");
-    const w = (rows.items as Record<string, unknown>[])[0]!;
-    await live.update("/api/v1/admin/workspaces/" + f.workspaceId, {
-      expectedRevision: w.revision,
-      permissions: ["READ_SOURCE", "READ_RESOURCES"],
-    });
-    await assert.rejects(() =>
-      live.browser(f, "permit", {
-        operationId,
-        tool: "read",
-        args: { path: "main.pjs" },
-      }),
+    const f = live.fixtures[0]!;
+    await assert.rejects(
+      () => live.browser(f, "permit", { operationId: "op-retired", tool: "read", args: { path: "main.pjs" } }),
+      (error: unknown) => (error as { status?: number }).status === 404,
     );
+    const { upgradeSyntheticDevelopment, issueSyntheticToken, syntheticMcp } = await import("../fixtures/optimization-client.js");
+    const target = await upgradeSyntheticDevelopment(live, f);
+    const token = await issueSyntheticToken(live, f);
+    const operationKey = "k2." + Date.now() + "." + crypto.randomUUID();
+    const admitted = await syntheticMcp(live, f, token, "write", {
+      target, operationKey, files: [{ path: "scratch/out.txt", encoding: "utf8", content: "ok", ifAbsent: true }],
+    });
+    const operationId = String(admitted.operationId);
+    const polled = await live.browser(f, "poll", { waitMs: 0 });
+    assert.equal((polled.operations as { operationId: string }[])[0]?.operationId, operationId);
+    await live.browser(f, "reply", { operationId, phase: "RUNNING" });
+    const segment = { sequence: 0, kind: "source-publication", digest: "a".repeat(64) };
+    const granted = await live.browser(f, "segment", { operationId, segment });
+    assert.equal(granted.operationId, operationId);
+    const w = await live.get("/api/v1/admin/workspaces/" + f.workspaceId);
+    await live.update("/api/v1/admin/workspaces/" + f.workspaceId, { expectedRevision: w.revision, permissions: ["READ_SOURCE"] });
+    await assert.rejects(() => live.browser(f, "segment", { operationId, segment: { sequence: 1, kind: "source-publication", digest: "b".repeat(64) } }));
   } finally {
     await live.close();
   }
 });
-test("Resource metadata pagination, reference paging and Agent-private ACL remain distinct", async () => {
-  const h = await createCapacityHarness(2);
+test("retired Resource CRUD and internal resource-tool endpoints fail closed without seeding state", async () => {
+  const h = await createCapacityHarness(1);
   try {
-    const f = h.fixtures[0]!,
-      other = h.fixtures[1]!;
-    await h.request("/api/v1/admin/resources", {
-      resource: {
-        id: "private-fixture",
-        kind: "skill",
-        body: "line one\nline two\n",
-        files: { "references/api.md": "reference one\nreference two" },
-        enabled: false,
-      },
-    });
-    const state = await h.get("/api/v1/admin/state");
-    await h.request("/api/v1/admin/resources/assign", {
-      expectedRevision: state.libraryRevision,
-      resourceId: "private-fixture",
-      scopeType: "agent",
-      scopeId: f.agentId,
-      enabled: true,
-    });
-    const skill = await h.internal(h.registry, "/internal/resource-tool", {
-      props: f.props,
-      agentId: f.agentId,
-      permissions: ["READ_RESOURCES"],
-      tool: "skill",
-      args: { id: "private-fixture" },
-    });
-    assert.equal(skill.body, "line one\nline two\n");
-    await assert.rejects(() =>
-      h.internal(h.registry, "/internal/resource-tool", {
-        props: other.props,
-        agentId: other.agentId,
-        permissions: ["READ_RESOURCES"],
-        tool: "skill",
-        args: { id: "private-fixture" },
-      }),
-    );
-    const reference = await h.internal(h.registry, "/internal/resource-tool", {
-      props: f.props,
-      agentId: f.agentId,
-      permissions: ["READ_RESOURCES"],
-      tool: "read_documentation",
-      args: {
-        id: "private-fixture",
-        path: "references/api.md",
-        offset: 2,
-        limit: 1,
-      },
-    });
-    assert.equal(reference.text, "2: reference two");
-    const body = await h.internal(h.registry, "/internal/resource-tool", {
-      props: f.props,
-      agentId: f.agentId,
-      permissions: ["READ_RESOURCES"],
-      tool: "read_documentation",
-      args: { id: "private-fixture", offset: 1, limit: 1 },
-    });
-    assert.equal(body.text, "1: line one");
-    for (let i = 0; i < 100; i++)
-      await h.request("/api/v1/admin/resources", {
-        resource: {
-          id: "pagination-" + i,
-          kind: "document",
-          body: "fixture body",
+    const f = h.fixtures[0]!;
+    const admin = h.syntheticPairing().adminCredential;
+    const callResource = (path: string, method = "GET", body?: unknown) =>
+      h.mf.dispatchFetch("https://capacity.test" + path, {
+        method,
+        headers: {
+          Authorization: "Bearer " + admin,
+          ...(body === undefined ? {} : { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() }),
         },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-    const first = await h.get("/api/v1/admin/resources");
-    assert.equal((first.items as unknown[]).length, 100);
-    assert.ok(first.cursor);
-    assert.ok(
-      (first.items as Record<string, unknown>[]).every(
-        (r) => !("body" in r) && !("files" in r),
-      ),
-    );
-    const second = await h.get(
-      "/api/v1/admin/resources?cursor=" +
-        encodeURIComponent(String(first.cursor)),
-    );
-    assert.ok((second.items as unknown[]).length > 0);
-    assert.equal(second.revision, first.revision);
-    await h.request("/api/v1/admin/resources", {
-      resource: {
-        id: "pagination-extra",
-        kind: "document",
-        body: "changed library",
-      },
+    assert.equal((await callResource("/api/v1/admin/resources")).status, 410);
+    assert.equal((await callResource("/api/v1/admin/resources", "POST", { resource: { id: "x", kind: "skill", body: "x" } })).status, 410);
+    assert.equal((await callResource("/api/v1/admin/resources/assign", "POST", { expectedRevision: 0, resourceId: "x", scopeType: "global", enabled: true })).status, 410);
+    assert.equal((await callResource("/api/v1/admin/resources/export")).status, 404);
+    const internal = await h.registry.fetch("https://internal/internal/resource-tool", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ props: f.props, agentId: f.agentId, permissions: ["READ_RESOURCES"], tool: "list_skills", args: {} }),
     });
-    await assert.rejects(() =>
-      h.get(
-        "/api/v1/admin/resources?cursor=" +
-          encodeURIComponent(String(first.cursor)),
-      ),
-    );
+    assert.equal(internal.status, 404);
   } finally {
     await h.close();
   }

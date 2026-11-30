@@ -5,7 +5,7 @@ import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import { ResourceLibrary, type LibraryState, type ResourceInput } from '../../packages/resource-library/src/index.js';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { NativeResourceLibrary, resourceStorageMaintenance, resourceStorageStatus, resourceLibraryRevision } from '../../apps/gateway/src/resource-storage.js';
-import { loadLibrary, resourceAdmin, resourceTool } from '../../apps/gateway/src/resources.js';
+import { loadLibrary, resourceAdmin } from '../../apps/gateway/src/resources.js';
 
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
@@ -128,21 +128,20 @@ test('Native resource publish, restore and assignment preserve immutable history
   } finally { f.close(); }
 });
 
-test('Native Resource admin idempotency, concurrent publishes and failed commit cannot lose updates', async () => {
+test('Native Resource reader refuses retired writes, concurrent publishes and failed commit cannot lose updates', async () => {
   const f = fixture();
   try {
     f.db.put('library', await source()); migrate(f.db);
-    const request = { resource: { ...input('child', 'committed'), dependencies: ['base'] }, expectedRevision: 2 };
-    const key = crypto.randomUUID();
-    const result = await resourceAdmin(admin('/child', request, key, 'PUT'), f.db, () => {});
-    assert.equal(result.status, 200);
-    assert.deepEqual(await (await resourceAdmin(admin('/child', request, key, 'PUT'), f.db, () => {})).json(), await result.json());
+    await assert.rejects(
+      () => resourceAdmin(admin('/child', { resource: { ...input('child', 'committed'), dependencies: ['base'] }, expectedRevision: 2 }, crypto.randomUUID(), 'PUT'), f.db, () => {}),
+      error => (error as { code?: string; status?: number }).code === 'UPGRADE_REQUIRED' && (error as { status?: number }).status === 410,
+    );
     const a = new NativeResourceLibrary(f.db), b = new NativeResourceLibrary(f.db), before = a.revision;
-    await a.publish({ ...input('child', 'winner'), dependencies: ['base'] }, 3);
-    await b.publish({ ...input('child', 'loser'), dependencies: ['base'] }, 3);
+    await a.publish({ ...input('child', 'winner'), dependencies: ['base'] }, 2);
+    await b.publish({ ...input('child', 'loser'), dependencies: ['base'] }, 2);
     f.db.transaction(() => a.commit(before));
     assert.throws(() => f.db.transaction(() => b.commit(before)), /changed/);
-    const failing = new NativeResourceLibrary(f.db); await failing.publish({ ...input('child', 'not committed'), dependencies: ['base'] }, 4);
+    const failing = new NativeResourceLibrary(f.db); await failing.publish({ ...input('child', 'not committed'), dependencies: ['base'] }, 3);
     f.fail('INSERT INTO resource_content_v2');
     assert.throws(() => f.db.transaction(() => failing.commit(a.revision)), /synthetic SQL failure/);
     assert.equal(new NativeResourceLibrary(f.db).get('child').body, 'winner');
@@ -160,15 +159,28 @@ test('Corrupt legacy snapshot and native content fail closed, without stale snap
   } finally { f.close(); }
 });
 
-test('Resource tools use normalized metadata and preserve scoped documentation content semantics', async () => {
+test('Clean Resource archive loader fails closed without seeding and native reader preserves scoped lookups', async () => {
+  const empty = fixture();
+  try {
+    await assert.rejects(() => loadLibrary(empty.db), /No historical Resource archive/);
+    assert.equal(empty.db.get('library'), undefined);
+  } finally { empty.close(); }
   const f = fixture();
   try {
     f.db.put('library', await source()); migrate(f.db);
-    const list = await resourceTool(f.db, 'list_skills', {}, { agentId: 'agent-a' }) as { items: Record<string, unknown>[] };
-    assert.equal(list.items.length, 3);
-    assert.ok(list.items.every(x => !('body' in x) && !('files' in x)));
-    const ref = await resourceTool(f.db, 'read_documentation', { id: 'child', revision: 1, path: 'ref.md', offset: 1, limit: 10 }, {}) as { text: string };
-    assert.equal(ref.text, '1: reference 🦦');
+    const nativeLib = await loadLibrary(f.db);
+    const list = (nativeLib as NativeResourceLibrary).listMetadata({ agentId: 'agent-a' });
+    assert.equal(list.length, 3);
+    assert.equal(nativeLib.get('child', {}, 1).files['ref.md'], 'reference 🦦');
+    const exported = await resourceAdmin(new Request('https://fixture.test/api/v1/admin/resources/export'), f.db, () => {});
+    assert.equal(exported.status, 200);
+    assert.equal(exported.headers.get('content-type'), 'application/zip');
+    for (const [method, path] of [['GET', ''], ['PUT', '/child'], ['POST', '/import'], ['POST', '/assign']] as const) {
+      await assert.rejects(
+        () => resourceAdmin(new Request('https://fixture.test/api/v1/admin/resources' + path, { method }), f.db, () => {}),
+        (error: unknown) => (error as { code?: string; status?: number }).code === 'UPGRADE_REQUIRED' && (error as { status?: number }).status === 410,
+      );
+    }
   } finally { f.close(); }
 });
 
@@ -289,17 +301,27 @@ test('Native admin history and assignment reads refresh revisions after an await
   }finally{f.close();}
 });
 
-test('A Resource publish loaded before native cutover cannot commit into the stale legacy snapshot', async () => {
-  const f=fixture();try {
-    const original=await source();f.db.put('library',original);migrate(f.db,'prepare');
-    let cutover=false;
-    await assert.rejects(()=>resourceAdmin(admin('/child',{resource:{...input('child','must not commit'),dependencies:['base']},expectedRevision:2},crypto.randomUUID(),'PUT'),f.db,()=>{
-      if(!cutover){cutover=true;resourceStorageMaintenance(f.db,'native',1);}
-    }),error=>(error as {code?:string}).code==='RESOURCE_CONFLICT');
-    assert.equal(resourceStorageStatus(f.db).phase,'NATIVE');
-    assert.equal(new NativeResourceLibrary(f.db).get('child').body,'second');
-    assert.deepEqual(f.db.get('library'),original);
-  }finally{f.close();}
+test('A stale native Resource writer loaded before commit cannot overwrite concurrent publish', async () => {
+  const f = fixture();
+  try {
+    const original = await source();
+    f.db.put('library', original);
+    migrate(f.db, 'native');
+    const stale = new NativeResourceLibrary(f.db);
+    const staleRevision = stale.revision;
+    const winner = new NativeResourceLibrary(f.db);
+    await stale.publish({ ...input('child', 'must not commit'), dependencies: ['base'] }, 2);
+    await winner.publish({ ...input('child', 'committed winner'), dependencies: ['base'] }, 2);
+    f.db.transaction(() => winner.commit(staleRevision));
+    assert.throws(() => f.db.transaction(() => stale.commit(staleRevision)), /changed/);
+    await assert.rejects(
+      () => resourceAdmin(admin('/child', { resource: { ...input('child', 'retired route'), dependencies: ['base'] }, expectedRevision: staleRevision }, crypto.randomUUID(), 'PUT'), f.db, () => {}),
+      error => (error as { code?: string }).code === 'UPGRADE_REQUIRED',
+    );
+    assert.equal(resourceStorageStatus(f.db).phase, 'NATIVE');
+    assert.equal(new NativeResourceLibrary(f.db).get('child').body, 'committed winner');
+    assert.deepEqual(f.db.get('library'), original);
+  } finally { f.close(); }
 });
 
 

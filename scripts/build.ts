@@ -7,9 +7,6 @@ import ts from "typescript";
 import { buildAgentKnowledge } from "./agent-knowledge.js";
 import { buildFirefoxShell } from "./build-extension.js";
 import { FIREFOX_EXTENSION_ID } from "../apps/extension/src/manifest.js";
-execFileSync(process.execPath, ["packages/resources/generate-defaults.mjs"], {
-  stdio: "inherit",
-});
 await rm("dist", { recursive: true, force: true });
 await mkdir("dist", { recursive: true });
 const packageInfo = JSON.parse(await readFile("package.json", "utf8"));

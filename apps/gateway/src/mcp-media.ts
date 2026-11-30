@@ -8,7 +8,6 @@ export interface McpImageBlock {
 const MEDIA_TOOLS = new Set([
   "read_image",
   "capture_page_image",
-  "generate_image",
 ]);
 const MIME_TYPES = new Set([
   "image/png",

@@ -430,13 +430,7 @@ export class GatewayTransport {
     if (url.origin !== origin)
       throw new TransportError("PATH_DENIED", "Gateway origin mismatch.");
     const encoded = body === undefined ? undefined : JSON.stringify(body);
-    if (
-      encoded &&
-      new TextEncoder().encode(encoded).length >
-        (path.startsWith("/api/v1/admin/resources/import")
-          ? 24 * 1024 * 1024
-          : 512 * 1024)
-    )
+    if (encoded && new TextEncoder().encode(encoded).length > 512 * 1024)
       throw new TransportError(
         "LIMIT_EXCEEDED",
         "Gateway request exceeds 512 KiB.",

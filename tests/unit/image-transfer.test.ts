@@ -233,9 +233,9 @@ test("malformed image expiry never becomes an unlimited-lived result", async () 
   }
 });
 
-test('R04 only image tools can create an async result-hydration/revocation window',()=>{
+test('R04 only supported image tools can create an async result-hydration/revocation window',()=>{
   assert.deepEqual(['read_image','generate_image','capture_page_image'].map(isImageTransferTool),
-    [true,true,true]);
+    [true,false,true]);
   for(const tool of ['read','write','batch','operation_status','execute_js','save_generator',
     'list_files','workspace_status','cancel_operation','fetch_generator','capture_page_image_extra'])
     assert.equal(isImageTransferTool(tool),false,tool);

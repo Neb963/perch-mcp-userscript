@@ -5,7 +5,7 @@ import { createComputeWorkerClient, ExecutionError } from "./compute.js";
 import { BrowserError, type KeyValueStore } from "./native-types.js";
 import type { CapabilityObservation } from '../../../packages/contracts/src/target.js';
 import type { VirtualFileSystem } from './vfs.js';
-import type { AdditionalTools, RuntimeContext } from "./controller.js";
+import type { AdditionalTools } from "./controller.js";
 declare const __COMPUTE_WORKER_SOURCE__: string;
 /** Context stays in the controller closure. Agent code receives only bounded serialized broker values. */
 export class RuntimeTools implements AdditionalTools {
@@ -81,12 +81,6 @@ export class RuntimeTools implements AdditionalTools {
     };
     return {preview:frame?observed('preview'):'TEMPORARY_FAILURE',
       capture:!this.capturePort?'NOT_SUPPORTED':frame?observed('capture'):'TEMPORARY_FAILURE',compute:observed('compute')};
-  }
-  // Historical data is available through explicit recovery readers, never through
-  // the retired targetless runtime dispatcher.
-  supports(_name:string):boolean { return false; }
-  async call(_name:string,_args:Record<string,unknown>,_context:RuntimeContext):Promise<never> {
-    throw new BrowserError('UPGRADE_REQUIRED','The retired runtime contract cannot dispatch operations.');
   }
   dispose():void {
     for(const preview of this.developmentPreviews.values())preview.dispose();

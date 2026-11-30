@@ -1,5 +1,5 @@
 import { ApiError } from "./common.js";
-import { readMediaMetadata, type MediaRecordStore } from "./binary-payloads.js";
+import { BINARY_CHUNK_BYTES, BinaryPayloads, readMediaMetadata, type MediaRecordStore, type PayloadFormat } from "./binary-payloads.js";
 type Kind = "image" | "music";
 interface Counters {
     count: number;
@@ -166,3 +166,70 @@ export function mediaCatalog(db: MediaRecordStore): MediaCatalog { let result = 
     result = new MediaCatalog(db);
     catalogs.set(db, result);
 } return result; }
+
+interface HistoricalMusicJournal {
+    operationId: string;
+    phase: "INTENT" | "READY" | "REJECTED" | "UNKNOWN" | "DELIVERED" | "EXPIRED";
+    createdAt: number;
+    expiresAt?: number;
+    bytes: number;
+    sha256?: string;
+    payloadFormat?: PayloadFormat;
+}
+
+/** Read-only archival expiry and status for pre-existing retained music journals. Never creates new media intents. */
+export class HistoricalMusicArchive {
+    private readonly payloads: BinaryPayloads;
+    private readonly catalog: MediaCatalog;
+    constructor(private readonly db: MediaRecordStore, private readonly nowFn: () => number = () => Date.now()) {
+        this.payloads = new BinaryPayloads(db);
+        this.catalog = mediaCatalog(db);
+    }
+    storageStatus(): Record<string, unknown> {
+        return { binaryWritesEnabled: false, metadata: this.catalog.status("music") };
+    }
+    prepareStorage(): boolean {
+        return this.catalog.prepare("music");
+    }
+    private load(key: string): HistoricalMusicJournal | undefined {
+        const value = readMediaMetadata<Record<string, unknown>>(this.db, key);
+        if (value === undefined) return undefined;
+        const text = (v: unknown) => typeof v === "string" && v.length > 0;
+        const whole = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max;
+        if (!value || typeof value !== "object" || Array.isArray(value) || !text(value.operationId) ||
+            "music/journal/" + value.operationId !== key || !whole(value.createdAt, 0) || !whole(value.bytes, 0, 8 * 1024 * 1024) ||
+            !["INTENT", "READY", "REJECTED", "UNKNOWN", "DELIVERED", "EXPIRED"].includes(String(value.phase)) ||
+            (value.expiresAt !== undefined && !whole(value.expiresAt, 0)) ||
+            (value.sha256 !== undefined && (typeof value.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.sha256))) ||
+            (Number(value.bytes) > 0 && (value.expiresAt === undefined || value.sha256 === undefined)))
+            throw new Error("SQLITE_RECORD_CORRUPT");
+        if (value.payloadFormat !== undefined && value.payloadFormat !== "BLOB_V1")
+            throw new ApiError("INCOMPATIBLE_VERSION", "Unsupported historical music payload format.", 409);
+        return value as unknown as HistoricalMusicJournal;
+    }
+    expire(keys?: string[], now = this.nowFn()): void {
+        this.db.transaction(() => {
+            const selected = keys ?? (this.catalog.available ? [...new Set([...this.catalog.due("music", now, true), ...this.catalog.due("music", now)])] : this.db.keys("music/journal/"));
+            for (const key of selected) {
+                const journal = this.load(key);
+                if (!journal) continue;
+                if (journal.expiresAt && journal.expiresAt <= now && journal.bytes > 0) {
+                    for (let offset = 0; offset < journal.bytes; offset += BINARY_CHUNK_BYTES) {
+                        const chunkKey = `music/chunk/${journal.operationId}/${String(offset).padStart(10, "0")}`;
+                        if (journal.payloadFormat === "BLOB_V1") this.payloads.delete(chunkKey);
+                        else this.db.delete(chunkKey);
+                    }
+                    journal.bytes = 0;
+                    if (journal.phase === "READY") journal.phase = "EXPIRED";
+                    this.db.put(key, journal);
+                    this.catalog.changed(key);
+                }
+                if (["DELIVERED", "EXPIRED", "REJECTED"].includes(journal.phase) && journal.createdAt + 7 * 86400000 <= now) {
+                    this.db.delete(key);
+                    this.catalog.changed(key);
+                }
+            }
+        });
+        this.payloads.expire(now);
+    }
+}

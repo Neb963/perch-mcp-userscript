@@ -9,7 +9,7 @@ export const IMAGE_CHUNK_BYTES = 192 * 1024;
 export const IMAGE_WORKSPACE_BYTES = 8 * IMAGE_MAX_BYTES;
 export const IMAGE_TTL_MS = 10 * 60 * 1000;
 const MAX_MANIFESTS = 64;
-const IMAGE_TOOLS = new Set(["read_image", "generate_image", "capture_page_image"]);
+const IMAGE_TOOLS = new Set(["read_image", "capture_page_image"]);
 /** Single source of truth for result paths that may hydrate image bytes.
  * All image tools preserve late Registry reauthorization after async I/O. */
 export function isImageTransferTool(tool:string):boolean {return IMAGE_TOOLS.has(tool);}

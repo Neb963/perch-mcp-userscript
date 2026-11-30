@@ -34,7 +34,7 @@ import { SqlRecords } from "./sql.js";
 import { RegistryIndex } from "./registry-index.js";
 import { incident, incidentSummary, persistIncident, registryFailureReason, registryQuotaDimension, registryFailureSignal } from "./incident.js";
 import { requiresGeneratorReservation } from "../../../packages/contracts/src/effect-policy.js";
-import { resourceAdmin, resourceTool } from "./resources.js";
+import { resourceAdmin } from "./resources.js";
 import {
   assignmentCount, changeAssignmentIndex, discoverAssignments, initializeAssignments, permissionCeiling,
   projectAssignment, currentAssignmentObservation, requireAssignment, resolveTarget,
@@ -310,7 +310,7 @@ export class Registry {
       if(response.ok && ((path.startsWith("/api/v1/admin/")&&request.method!=="GET") ||
          ["/internal/oauth/pending","/internal/oauth/consume","/internal/oauth/redirect-commit","/internal/oauth/abort-completion","/internal/terminal"].includes(path) ||
          (this.env.CANONICAL_STORAGE_MODE!==undefined&&this.env.CANONICAL_STORAGE_MODE!=="legacy"&&
-           (!this.storageWakeScheduled||path.startsWith("/api/v1/admin/resources"))))) {
+           !this.storageWakeScheduled))) {
         // A committed request must not be reported failed merely because scheduling failed.
         try {await this.scheduleCleanup();this.storageWakeScheduled=true;} catch { /* Next authenticated mutation retries scheduling. */ }
       }
@@ -775,23 +775,6 @@ export class Registry {
         }
         return { ok: true };
       }));
-    }
-    if (path === "/internal/resource-tool") {
-      const b = await parseBody(request);
-      if ((b.props as AuthProps | undefined)?.contractVersion === 2)
-        throw new ApiError('NOT_FOUND', 'Resource tools are unavailable under the development contract.', 404);
-      const authorized = this.authorize(b);
-      return json(
-        await resourceTool(
-          this.db,
-          String(b.tool),
-          b.args as Record<string, unknown>,
-          {
-            workspaceId: authorized.workspace.id,
-            agentId: authorized.agent.id,
-          },
-        ),
-      );
     }
     // Token renewal authenticates consent, not current execution eligibility.
     if (path === "/internal/oauth/token-authorize") {
@@ -1278,15 +1261,12 @@ export class Registry {
     const hash = await digest(bearer(request));
     this.auth(hash);
     if (path.startsWith("/api/v1/admin/resources")) {
-      // v2 retires active Resource authoring and prevents lazy seed on fresh
-      // installations. Historical bytes remain accessible through explicit
-      // read-only export; no automatic migration, mutation or deletion.
-      if (this.core().assignmentContractVersion === 2) {
-        if (path !== "/api/v1/admin/resources/export" || request.method !== "GET")
-          throw new ApiError("UPGRADE_REQUIRED", "The legacy Resource interface is retired for v2.", 410);
-        if (this.db.get("library") === undefined && !resourceLibraryIsNative(this.db))
-          throw new ApiError("NOT_FOUND", "No historical Resource archive is stored.", 404);
-      }
+      // Active Resource authoring is retired. Retain only explicit read-only
+      // export when a pre-existing historical archive is stored.
+      if (path !== "/api/v1/admin/resources/export" || request.method !== "GET")
+        throw new ApiError("UPGRADE_REQUIRED", "The legacy Resource interface is retired.", 410);
+      if (this.db.get("library") === undefined && !resourceLibraryIsNative(this.db))
+        throw new ApiError("NOT_FOUND", "No historical Resource archive is stored.", 404);
       return resourceAdmin(request, this.db, () => {
         this.auth(hash);
       });

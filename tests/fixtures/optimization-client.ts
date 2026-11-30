@@ -4,12 +4,11 @@ export type Harness=Awaited<ReturnType<typeof createCapacityHarness>>;
 const base='https://capacity.test';
 /** Explicit synthetic operator activation, never mistaken for flag-only native state. */
 export async function activateSyntheticNative(h:Harness,f:CapacityFixture) {
-  await h.get('/api/v1/admin/resources'); // Seed the same original default library.
   let registry:Record<string,unknown>={};
   for(let step=0;step<128;step++) {
     registry=await h.get('/api/v1/admin/storage');
     if((registry.activity as {stage:string}).stage==='NATIVE'&&
-        (registry.resources as {phase:string}).phase==='NATIVE')break;
+        ['LEGACY','NATIVE'].includes((registry.resources as {phase:string}).phase))break;
     await h.request('/api/v1/admin/storage/step',{expectedRevision:registry.revision});
     assert.ok(step<127,'Synthetic Registry migration did not converge');
   }
@@ -23,7 +22,7 @@ export async function activateSyntheticNative(h:Harness,f:CapacityFixture) {
     assert.ok(step<127,'Synthetic Workspace migration did not converge');
   }
   assert.equal((registry.activity as {stage:string}).stage,'NATIVE');
-  assert.equal((registry.resources as {phase:string}).phase,'NATIVE');
+  assert.ok(['LEGACY','NATIVE'].includes((registry.resources as {phase:string}).phase));
   assert.equal(workspace.stage,'NATIVE');
   return {registry,workspace};
 }
