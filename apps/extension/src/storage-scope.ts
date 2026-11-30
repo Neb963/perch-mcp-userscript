@@ -25,7 +25,8 @@ export interface VerifiedOperationJournal {
   scope: VerifiedStorageScope;
   operationId: string;
   grantId: string;
-  phase: 'DISPATCHED'|'RUNNING'|'SUCCEEDED'|'REJECTED'|'CANCELLED';
+  phase: 'DISPATCHED'|'RUNNING'|'SUCCEEDED'|'REJECTED'|'CANCELLED'|'UNKNOWN'|'PARTIAL';
+  mayProgress: boolean;
   tool: string;
   deadlineMs: number;
   terminalDigest: string|null;

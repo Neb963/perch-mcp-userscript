@@ -1210,12 +1210,17 @@ export class Workspace {
           o.target===encodeTarget({workspaceId:l.workspaceId,assignmentGeneration:l.assignmentGeneration!,bindingGeneration:l.bindingGeneration!})&&
           o.workspaceId===l.workspaceId&&o.epoch===l.epoch&&o.tabInstanceId===l.tabInstanceId&&
           o.bindingRevision===l.bindingRevision&&o.props.contractVersion===2&&
-          (['DISPATCHED','RUNNING'].includes(o.phase)&&!o.cancelRequested&&o.deadlineMs>Date.now()||
-           ['SUCCEEDED','REJECTED','CANCELLED'].includes(o.phase)&&o.terminalAt!==undefined&&
+          (['DISPATCHED','RUNNING'].includes(o.phase)&&o.deadlineMs+600_000>Date.now()||
+           ['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL'].includes(o.phase)&&o.terminalAt!==undefined&&
            o.terminalAt+600_000>Date.now()&&!!o.terminalResultDigest);
         const op=this.operations.get('operation/'+operationId);
         if(!eligible(op))throw new ApiError('SCOPE_DENIED','No exact authorized operation journal.',403);
-        const phase=op.phase,terminalDigest=op.terminalResultDigest??null;
+        // Recording a late local terminal observation is not permission to
+        // progress execution. Preserve evidence after cancellation/deadline
+        // while the original Grant, exact lease and scope remain valid.
+        const mayProgress=(o:Operation)=>['DISPATCHED','RUNNING'].includes(o.phase)&&
+          !o.cancelRequested&&o.deadlineMs>Date.now();
+        const phase=op.phase,terminalDigest=op.terminalResultDigest??null,progress=mayProgress(op);
         const proof=await rpc<{operationId:string;grantId:string;storageScope:unknown;permissions:string[]}>(registry(this.env),
           '/internal/v2/operation-journal-proof',{props:op.props,agentId:op.agentId,target:op.target,
             operationId,phase,epoch:l.epoch,bindingRevision:l.bindingRevision,credentialEpoch:l.credentialEpoch,
@@ -1223,12 +1228,12 @@ export class Workspace {
         const active=this.db.get<Lease>('lease'),current=this.operations.get('operation/'+operationId);
         if(!active||active.secretHash!==l.secretHash||active.epoch!==l.epoch||
           active.tabInstanceId!==l.tabInstanceId||active.expiresAt<=Date.now()||
-          !eligible(current)||current.phase!==phase||(current.terminalResultDigest??null)!==terminalDigest||
+          !eligible(current)||current.phase!==phase||(current.terminalResultDigest??null)!==terminalDigest||mayProgress(current)!==progress||
           proof.operationId!==operationId||proof.grantId!==op.props.grantId)
           throw new ApiError('REVOKED','Operation journal authority changed.',403);
         const expiresAt=Math.min(active.expiresAt,Date.now()+5000,
-          current.terminalAt===undefined?current.deadlineMs:current.terminalAt+600_000);
-        return json({...proof,phase,tool:op.tool,deadlineMs:op.deadlineMs,terminalDigest,expiresAt});
+          current.terminalAt===undefined?current.deadlineMs+(progress?0:600_000):current.terminalAt+600_000);
+        return json({...proof,phase,tool:op.tool,deadlineMs:op.deadlineMs,terminalDigest,mayProgress:progress,expiresAt});
       }
       if(b.capture!==undefined){
         // Fixed non-renewing capture proof variant. It cannot acquire pixels,

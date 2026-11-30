@@ -244,7 +244,7 @@ test("restricted operation journal RPC proves only exact current Operation and a
  const operationId=crypto.randomUUID(),grantId=crypto.randomUUID(),deadlineMs=Date.now()+60000;
  const journalKey=key().replace(/root:local$/,"operation:"+operationId);
  let proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal|null={
-   scope:restricted,operationId,grantId,phase:"DISPATCHED",tool:"execute_js",deadlineMs,terminalDigest:null};
+   scope:restricted,operationId,grantId,phase:"DISPATCHED",mayProgress:true,tool:"execute_js",deadlineMs,terminalDigest:null};
  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>listeners.push(f)},
    sendMessage:async m=>{for(const f of listeners){const p=f(m,sender);if(p!==undefined)return p;}throw Error("No handler");}};
@@ -264,13 +264,15 @@ test("restricted operation journal RPC proves only exact current Operation and a
  await assert.rejects(()=>client.delete(journalKey));
  await assert.rejects(()=>client.setOperationJournal(journalKey,{...row,tool:"save_generator"}));
  proof={...proof!,phase:"RUNNING"};
+ proof={...proof,mayProgress:false};
+ await assert.rejects(()=>client.setOperationJournal(journalKey,{...row,segments:[{sequence:0,kind:"read-view",digest:"b".repeat(64)}]}));
  const result={operationId,status:"SUCCEEDED",effectState:"NONE",data:{result:42}};
  const terminal={...row,status:"SUCCEEDED",result,resultExpiresAt:Date.now()+600000};
  await client.setOperationJournal(journalKey,terminal);
  await assert.rejects(()=>client.setOperationJournal(journalKey,row));
  const canonical=JSON.stringify({data:{result:42},effectState:"NONE",operationId,status:"SUCCEEDED"});
  const terminalDigest=await (await import("../../apps/extension/src/native-types.js")).digest(canonical);
- proof={...proof!,phase:"SUCCEEDED",terminalDigest};
+ proof={...proof!,phase:"SUCCEEDED",mayProgress:false,terminalDigest};
  await assert.rejects(()=>client.setOperationJournal(journalKey,{...terminal,result:{...result,data:{result:43}},gatewayAcceptedAt:Date.now()}));
  const accepted={...terminal,gatewayAcceptedAt:Date.now()};
  await client.setOperationJournal(journalKey,accepted);

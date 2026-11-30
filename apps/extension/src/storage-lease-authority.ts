@@ -346,13 +346,13 @@ export class FirefoxStorageLeaseAuthority {
       const proof=await boundedProofBody(response) as Partial<VerifiedOperationJournal>&Partial<Heartbeat>;
       if(!proof||proof.operationId!==operationId||typeof proof.grantId!=="string"||!opaque.test(proof.grantId)||
         typeof proof.tool!=="string"||!/^[a-z][a-z0-9_]{0,63}$/.test(proof.tool)||
-        !Number.isSafeInteger(proof.deadlineMs)||proof.deadlineMs!<1||
+        !Number.isSafeInteger(proof.deadlineMs)||proof.deadlineMs!<1||typeof proof.mayProgress!=="boolean"||
         !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt!<=Date.now()||
         !validServerScope(proof.storageScope)||!Array.isArray(proof.permissions)||
         !proof.permissions.every(p=>typeof p==="string")||proof.permissions.length>32)return null;
       const active=proof.phase==="DISPATCHED"||proof.phase==="RUNNING";
-      if(active?proof.terminalDigest!==null||proof.expiresAt!>proof.deadlineMs!:
-        !["SUCCEEDED","REJECTED","CANCELLED"].includes(String(proof.phase))||
+      if(active?proof.terminalDigest!==null||proof.expiresAt!>proof.deadlineMs!+(proof.mayProgress?0:600_000):
+        proof.mayProgress||!["SUCCEEDED","REJECTED","CANCELLED","UNKNOWN","PARTIAL"].includes(String(proof.phase))||
         typeof proof.terminalDigest!=="string"||!/^[a-f0-9]{64}$/.test(proof.terminalDigest))return null;
       const s=proof.storageScope;
       const scope:VerifiedStorageScope={installationId:s.installationId,pairingInstanceId:pairing.pairingInstanceId,
@@ -363,7 +363,7 @@ export class FirefoxStorageLeaseAuthority {
         tabId:sender.tab!.id!,documentId:sender.documentId!};
       if(!sameEstablishedScope(saved.established,scope)||!samePairing(saved.pairing,await this.pairing())||
         this.sessions.get(key)!==saved||abort.signal.aborted||scope.expiresAt<=Date.now())return null;
-      return {scope,operationId,grantId:proof.grantId,phase:proof.phase!,tool:proof.tool,
+      return {scope,operationId,grantId:proof.grantId,phase:proof.phase!,mayProgress:proof.mayProgress,tool:proof.tool,
         deadlineMs:proof.deadlineMs!,terminalDigest:proof.terminalDigest!};
     }catch{return null;}finally{clearTimeout(timer);}
   }

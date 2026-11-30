@@ -50,22 +50,26 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Verif
   const denied=()=>new BrowserError('SCOPE_DENIED','Invalid exact operation journal transition.');
   if(!valid(next,p))throw denied();
   if(previous===undefined){
-    if(p.phase!=='DISPATCHED'||next.status!=='RUNNING'||(next.segments as unknown[]).length||
+    if(p.phase!=='DISPATCHED'||!p.mayProgress||next.status!=='RUNNING'||(next.segments as unknown[]).length||
       (next.steps as unknown[]).length)throw denied();
     return;
   }
   if(!valid(previous,p))throw new BrowserError('STORAGE_CORRUPT','Exact local operation journal is malformed.');
   if(!['operationId','digest','epoch','tool','createdAt','deadlineMs'].every(k=>same(previous[k],next[k])))throw denied();
-  if(!active(p)){
-    if(previous.status!==p.phase||next.status!==p.phase||previous.gatewayAcceptedAt!==undefined||
+  if(!active(p)&&previous.status!=='RUNNING'){
+    if(!ordinary.includes(p.phase)||previous.status!==p.phase||next.status!==p.phase||previous.gatewayAcceptedAt!==undefined||
       next.gatewayAcceptedAt===undefined||await digest(canonical(previous.result))!==p.terminalDigest)throw denied();
     const {gatewayAcceptedAt:_,...rest}=next;
     if(!same(previous,rest))throw denied();
     return;
   }
-  if(previous.status!=='RUNNING'||next.gatewayAcceptedAt!==undefined||same(previous,next))throw denied();
+  if(previous.status!=='RUNNING'||next.gatewayAcceptedAt!==undefined||same(previous,next)||
+    p.phase==='DISPATCHED'||(!p.mayProgress&&next.status==='RUNNING'))throw denied();
+  if(!active(p)&&p.phase!=='UNKNOWN'&&
+    (next.status!==p.phase||await digest(canonical(next.result))!==p.terminalDigest))throw denied();
   const oldSegments=previous.segments as unknown[],newSegments=next.segments as unknown[];
-  if(oldSegments.length>newSegments.length||!oldSegments.every((v,i)=>same(v,newSegments[i])))throw denied();
+  if(oldSegments.length>newSegments.length||!oldSegments.every((v,i)=>same(v,newSegments[i]))||
+    !p.mayProgress&&oldSegments.length!==newSegments.length)throw denied();
   const oldSteps=previous.steps as Array<RecordValue|null>,newSteps=next.steps as Array<RecordValue|null>;
   if(oldSteps.length>newSteps.length||!oldSteps.every((v,i)=>!v||same(v,newSteps[i])||
     v.status==='STAGED'&&!!newSteps[i]&&v.stepId===newSteps[i]!.stepId&&v.tool===newSteps[i]!.tool&&v.id===newSteps[i]!.id))throw denied();

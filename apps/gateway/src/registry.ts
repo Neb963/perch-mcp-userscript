@@ -1037,7 +1037,7 @@ export class Registry {
         const core=this.core();
         const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string}>('permit/'+operationId);
         const active=['DISPATCHED','RUNNING'].includes(String(b.phase));
-        const terminal=['SUCCEEDED','REJECTED','CANCELLED'].includes(String(b.phase));
+        const terminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL'].includes(String(b.phase));
         if(!w.binding||w.contractVersion!==2||core.credentialEpoch!==b.credentialEpoch||
           w.epoch!==b.epoch||w.bindingRevision!==b.bindingRevision||!parent||
           parent.workspaceId!==w.id||parent.epoch!==w.epoch||

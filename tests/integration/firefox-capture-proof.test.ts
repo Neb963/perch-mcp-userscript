@@ -90,6 +90,7 @@ test('XPI operation journal proof requires exact dispatched operation and origin
     assert.equal(dispatched.tool,'execute_js');
     assert.equal(dispatched.deadlineMs,e.deadlineMs);
     assert.equal(dispatched.terminalDigest,null);
+    assert.equal(dispatched.mayProgress,true);
     await assert.rejects(proof(crypto.randomUUID()),/SCOPE_DENIED/);
     await assert.rejects(h.browser(f,'storage-scope',{operationJournal:operationId,capture:{}}),/INVALID_INPUT/);
     await h.browser(f,'reply',{operationId,phase:'RUNNING'});
@@ -97,8 +98,21 @@ test('XPI operation journal proof requires exact dispatched operation and origin
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE',data:{result:42}}});
     const accepted=await proof();
     assert.equal(accepted.phase,'SUCCEEDED');
+    assert.equal(accepted.mayProgress,false);
     assert.match(String(accepted.terminalDigest),/^[a-f0-9]{64}$/);
     assert.ok(!JSON.stringify(accepted).includes('"result"'));
+    const another=await syntheticMcp(h,f,token,'execute_js',{target,js:'return 1;',access:{},waitMs:0});
+    const cancelledId=String(another.operationId);
+    const nextPoll=await h.browser(f,'poll',{waitMs:0});
+    assert.equal(browserEnvelopeV2.parse((nextPoll.operations as unknown[])[0]).operationId,cancelledId);
+    await h.browser(f,'reply',{operationId:cancelledId,phase:'RUNNING'});
+    assert.equal((await proof(cancelledId)).mayProgress,true);
+    await syntheticMcp(h,f,token,'cancel_operation',{target,operationId:cancelledId});
+    const cancelledProof=await proof(cancelledId);
+    assert.equal(cancelledProof.mayProgress,false);
+    assert.equal(cancelledProof.phase,'RUNNING');
+    await h.browser(f,'reply',{operationId:cancelledId,phase:'CANCELLED',result:{operationId:cancelledId,status:'CANCELLED',effectState:'NONE'}});
+    assert.equal((await proof(cancelledId)).mayProgress,false);
     await h.request('/api/v1/admin/grants/'+e.grantId+'/revoke',{expectedRevision:1});
     await assert.rejects(proof(),/REVOKED|SCOPE_DENIED/);
   }finally{await h.close();}

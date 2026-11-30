@@ -339,7 +339,7 @@ test("operation journal proof is fresh, exact-session and original-Grant scoped 
   const operationId=crypto.randomUUID(),grantId=crypto.randomUUID();
   let journalRequests=0;
   let proof={...live,permissions:["COMPUTE"],operationId,grantId,phase:"RUNNING",tool:"execute_js",
-    deadlineMs:Date.now()+60_000,expiresAt:Date.now()+5000,terminalDigest:null as string|null};
+    deadlineMs:Date.now()+60_000,expiresAt:Date.now()+5000,mayProgress:true,terminalDigest:null as string|null};
   const authority=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async(url,init)=>{
     const body=JSON.parse(String(init.body));
     if(body.operationJournal===undefined)return h.fetcher(url,init);
@@ -359,7 +359,7 @@ test("operation journal proof is fresh, exact-session and original-Grant scoped 
   assert.equal(journalRequests,1);
   proof={...proof,storageScope:{...proof.storageScope,bindingGeneration:99}};
   assert.equal(await authority.operationJournalCurrent(sender,operationId),null);
-  proof={...proof,storageScope:live.storageScope,phase:"SUCCEEDED",terminalDigest:"f".repeat(64)};
+  proof={...proof,storageScope:live.storageScope,phase:"SUCCEEDED",mayProgress:false,terminalDigest:"f".repeat(64)};
   assert.equal((await authority.operationJournalCurrent(sender,operationId))?.terminalDigest,"f".repeat(64));
   proof={...proof,terminalDigest:null};
   assert.equal(await authority.operationJournalCurrent(sender,operationId),null);

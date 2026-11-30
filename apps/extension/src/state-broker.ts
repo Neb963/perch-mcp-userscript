@@ -205,12 +205,15 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           }
           const sameProof=(next:VerifiedOperationJournal|null)=>!!next&&
             sameStorageAuthority(proof.scope,next.scope)&&proof.operationId===next.operationId&&
-            proof.grantId===next.grantId&&proof.phase===next.phase&&proof.tool===next.tool&&
+            proof.grantId===next.grantId&&proof.phase===next.phase&&proof.mayProgress===next.mayProgress&&proof.tool===next.tool&&
             proof.deadlineMs===next.deadlineMs&&proof.terminalDigest===next.terminalDigest;
           const verify=async(mutated:boolean)=>{
-            if(!(await authorize(sender,req))||await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||
-              !sameProof(await operationJournal(sender,id))||!(await authorize(sender,req)))
+            try{
+              if(!(await authorize(sender,req))||await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||
+                !sameProof(await operationJournal(sender,id))||!(await authorize(sender,req)))throw Error("authority");
+            }catch{
               throw new BrowserError(mutated?"STORAGE_EFFECT_UNKNOWN":"SCOPE_DENIED","Exact operation journal authority changed.");
+            }
           };
           if(proof.operationId!==id||journalKey(proof)!==key||proof.scope.expiresAt<=Date.now()||
             await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||!(await authorize(sender,req)))
