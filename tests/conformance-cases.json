@@ -824,6 +824,15 @@
       "tier": "Integration",
       "file": "tests/integration/binding-publication.test.ts",
       "name": "mixed native and private publication reports only committed native paths after proven local rejection"
+    },
+    {
+      "id": "OP-004:sdk-default-timeout-wake-cancel",
+      "clauses": [
+        "OP-004"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/delivery-wait.test.ts",
+      "name": "SDK delivery defaults to five seconds, preserves one durable handle and wakes concurrent scoped waiters"
     }
   ]
 }
