@@ -1,10 +1,10 @@
 import {z} from 'zod/v4';
-import {browserToolSchemas} from '../../../packages/contracts/src/development-v2.js';
+import {browserToolSchemas,developmentToolArgs} from '../../../packages/contracts/src/development-v2.js';
 import {assertNoFilePathConflicts,pathMatchesRules} from '../../../packages/contracts/src/paths.js';
 import {encodeTarget} from '../../../packages/contracts/src/target.js';
 import {BoundObjectStore} from './binding-storage.js';
 import {adoptBoundLocal,publishBoundPrivateFiles} from './vfs.js';
-import {canonicalOperationValue,journalKey} from './operation-journal-access.js';
+import {canonicalOperationValue,journalKey,validateJournalRead} from './operation-journal-access.js';
 import {BrowserError,base64ToBytes,bytesToBase64,canonicalPath,digest,equalBytes,type KeyValueStore} from './native-types.js';
 import type {VerifiedOperationJournal} from './storage-scope.js';
 
@@ -14,7 +14,7 @@ const entry=z.strictObject({path:z.string().min(1).max(512),
   length:z.number().int().min(0).max(MAX_FILE).nullable(),sha256:hash.nullable()})
   .refine(x=>(x.length===null)===(x.sha256===null));
 const request=z.discriminatedUnion('action',[
-  z.strictObject({action:z.literal('prepare'),args:z.unknown()}),
+  z.strictObject({action:z.literal('prepare'),args:z.unknown(),stepIndex:z.number().int().min(0).max(31).optional()}),
   z.strictObject({action:z.literal('begin'),token:tokenSchema,files:z.array(entry).min(1).max(64)}),
   z.strictObject({action:z.literal('chunk'),token:tokenSchema,index:z.number().int().min(0).max(63),
     offset:z.number().int().min(0).max(MAX_FILE),data:z.string().min(4).max(MAX_CHUNK/3*4)}),
@@ -26,6 +26,7 @@ type Stage={files:Array<Entry&{bytes:Uint8Array|null;offset:number}>;digest:stri
 interface Session{
   token:string;authority:string;operationId:string;deadlineMs:number;rules:string[];
   baseRevision:string;version:string;maxBytes:number;maxWrites:number;
+  stepIndex?:number;readSequence:number;stepId?:string;
   stage?:Stage;timer:ReturnType<typeof setTimeout>;publishing:boolean;
 }
 const denied=()=>new BrowserError('SCOPE_DENIED','No exact restricted compute publication authority.');
@@ -55,7 +56,7 @@ export class RestrictedPrivateCompute{
     const parsed=request.safeParse(raw);
     if(!parsed.success)throw new BrowserError('INVALID_INPUT','Invalid restricted compute staging request.');
     const req=parsed.data,p=proof.computePublication;
-    if(!p||proof.tool!=='execute_js'||proof.phase!=='RUNNING'||!proof.mayProgress||
+    if(!p||!['execute_js','batch'].includes(proof.tool)||proof.phase!=='RUNNING'||!proof.mayProgress||
       !['COMPUTE','WRITE_SOURCE'].every(x=>proof.scope.permissions.includes(x))||
       proof.scope.permissions.includes('READ_SOURCE')||proof.deadlineMs<=Date.now()||proof.scope.expiresAt<=Date.now())
       throw denied();
@@ -63,20 +64,43 @@ export class RestrictedPrivateCompute{
     const key=bindingPrefix,auth=authority(proof);
     this.prune();
     const current=this.sessions.get(key);
+    const batchStep=async(index:number|undefined,id:string|undefined,mutated:boolean)=>{
+      if(proof.tool!=='batch')return;
+      const row=await this.store.get(journalKey(proof));
+      validateJournalRead(row,proof);
+      const journal=row as {status?:string;steps?:{index:number;stepId:string;id?:string;tool:string;status:string}[];segments?:unknown[]}|undefined;
+      const step=index===undefined?undefined:journal?.steps?.[index];
+      if(!journal||journal.status!=='RUNNING'||!step||journal.steps!.length!==index!+1||
+        step.stepId!==proof.operationId+':'+index||step.id!==id||step.tool!=='execute_js'||step.status!=='RUNNING'||
+        journal.steps!.slice(0,index).some(s=>s.status!=='SUCCEEDED')||
+        JSON.stringify(journal.segments?.at(-1))!==JSON.stringify(p.segment))
+        throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'SCOPE_DENIED','Exact running batch step or segment is unavailable.');
+    };
+    let stepIndex=req.action==='prepare'?req.stepIndex:current?.stepIndex;
+    let stepId=current?.stepId;
     const fence=async(mutated=false)=>{
       if(proof.deadlineMs<=Date.now())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Compute publication deadline expired.');
       await verify(mutated);
+      await batchStep(stepIndex,stepId,mutated);
       if(proof.deadlineMs<=Date.now())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Compute publication deadline expired during authorization.');
       if(req.action!=='prepare'&&this.sessions.get(key)!==current)
         throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'STALE_REVISION','Compute preparation was reclaimed during authorization.');
     };
     if(req.action==='prepare'){
-      const args=browserToolSchemas.execute_js.safeParse(req.args);
-      if(!args.success||await digest(canonicalOperationValue(req.args))!==p.argsDigest||
+      if(await digest(canonicalOperationValue(req.args))!==p.argsDigest)throw denied();
+      let actionArgs=req.args;
+      if(proof.tool==='batch'){
+        const batch=developmentToolArgs.batch.safeParse(req.args);
+        const step=batch.success&&stepIndex!==undefined?batch.data.actions[stepIndex]:undefined;
+        if(!step||step.tool!=='execute_js')throw denied();
+        actionArgs=step.args;stepId=step.id;
+      }else if(stepIndex!==undefined||p.segment.sequence!==0)throw denied();
+      const args=browserToolSchemas.execute_js.safeParse(actionArgs);
+      if(!args.success||
         args.data.access.read?.length||args.data.modules?.length||
         !args.data.access.write?.length||!args.data.access.write.every(rule=>rule.startsWith('scratch/'))||
-        p.segment.sequence!==0||p.segment.kind!=='read-view'||
-        await digest(JSON.stringify([encodeTarget(proof.scope),args.data.access,args.data.modules??[]]))!==p.segment.digest)
+        p.segment.kind!=='read-view'||
+        await digest(JSON.stringify([encodeTarget(proof.scope),args.data.access,args.data.modules??[],...(stepIndex===undefined?[]:[stepIndex])]))!==p.segment.digest)
         throw denied();
       await fence();
       const objects=new BoundObjectStore(this.store,{bindingPrefix,epochPrefix,epoch,readOnly:true,assertCurrent:()=>fence()},64*MiB);
@@ -87,7 +111,8 @@ export class RestrictedPrivateCompute{
       await fence();
       if(current&&this.sessions.get(key)!==current)throw stale();
       if(current?.authority===auth){
-        if(current.stage||current.publishing||current.baseRevision!==view.revision.value)throw stale();
+        if(current.stage||current.publishing||current.baseRevision!==view.revision.value||
+          current.stepIndex!==stepIndex||current.readSequence!==p.segment.sequence)throw stale();
         return {token:current.token};
       }
       if(current){
@@ -103,6 +128,7 @@ export class RestrictedPrivateCompute{
       const session:Session={token,authority:auth,operationId:proof.operationId,deadlineMs:proof.deadlineMs,
         rules:[...args.data.access.write],baseRevision:view.revision.value,version,
         maxBytes:args.data.access.maxBytes??MAX_FILE,maxWrites:args.data.access.maxWrites??64,
+        stepIndex,stepId,readSequence:p.segment.sequence,
         publishing:false,timer:setTimeout(()=>{if(!session.publishing)this.drop(key,session);},Math.max(0,proof.deadlineMs-Date.now()))};
       (session.timer as unknown as {unref?:()=>void}).unref?.();
       this.sessions.set(key,session);
@@ -117,7 +143,7 @@ export class RestrictedPrivateCompute{
     if(req.action==='abort'){
       await fence();assertIdle();this.drop(key,current);return {aborted:true};
     }
-    if(p.segment.sequence!==1||p.segment.kind!=='source-publication')throw denied();
+    if(p.segment.sequence!==current.readSequence+1||p.segment.kind!=='source-publication')throw denied();
     if(req.action==='begin'){
       if(req.files.length>current.maxWrites)throw new BrowserError('LIMIT_EXCEEDED','Private write count exceeds the admitted limit.');
       try{assertNoFilePathConflicts(req.files.map(file=>file.path));}catch{throw new BrowserError('PATH_DENIED','Invalid private write set.');}

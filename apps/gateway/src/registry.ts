@@ -1050,7 +1050,7 @@ export class Registry {
         const required=Array.isArray(b.permissions)?b.permissions:[];
         // This is evidence of an already-consumed segment, not a new permit.
         // Do not extend journal-only authority into a source-read capability.
-        const computeSegment=b.tool==='execute_js'&&b.phase==='RUNNING'&&
+        const computeSegment=['execute_js','batch'].includes(String(b.tool))&&b.phase==='RUNNING'&&
           parent.state==='consumed'&&!parent.transferRecoveryOnly&&
           ['COMPUTE','WRITE_SOURCE'].every(p=>required.includes(p)&&permissions.includes(p))&&
           !permissions.includes('READ_SOURCE')&&

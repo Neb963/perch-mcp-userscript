@@ -11,11 +11,11 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 obligations (atomic 
 
 [CI 46452702082](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46452702082), `5c56dfd386400d1ddf56c49f8102a8feb67aab4a` / tree `6ec431f48b96a9800fff6105a60507f3322e7515`: 979 pass, 0 fail, 0 skip, including the actual abortive HTTP socket close regression. Typecheck, capacity workload execution, artifact verification (23 files), exact-XPI Node Worker probe and Wrangler dry-run passed. Strict qualification not executed: 73 groups, 152 atomic obligations, 257 cases, 172 unresolved tiers; specificationComplete=false, offlineComplete=false. Packaged Firefox not verified. Tested packages are intermediate artifacts, not qualified release.
 
-Current checkpoint: seal canonical and retired Operation journals against generic get/set/delete/list, preserve privileged owner export and immutable scoped receipts, and retain full physical quota accounting through a fixed privileged Binding capacity check. New and extended negative regressions await exact-head CI.
+Current checkpoint: seal canonical and retired Operation journals against generic get/set/delete/list, preserve privileged owner export and immutable scoped receipts, and retain full physical quota accounting through a fixed privileged Binding capacity check. New and extended negative regressions await exact-head CI (run 46455705326). Restricted scratch-only compute batch support now uses exact admitted outer argument digest, durable running child index and consecutive consumed segment proof; multiple publication steps retain the same canonical privileged VFS path. Unit negative and SDK/controller batch regression added; awaiting CI.
 
 ## Active checklist
 
-- [ ] C14/C16: restricted publication for native/mixed and batch COMPUTE+WRITE_SOURCE without READ_SOURCE. Scratch broker and write-only transfer start/chunk/abort retained; commit requires READ_SOURCE per MCP-002. Audit original-scope recovery, migration, terminal retention, quota/restart/writer fences and lost acknowledgments.
+- [ ] C14/C16: restricted publication for native/mixed COMPUTE+WRITE_SOURCE without READ_SOURCE; scratch-only batch implementation pending CI. Scratch broker and write-only transfer start/chunk/abort retained; commit requires READ_SOURCE per MCP-002. Audit original-scope recovery, migration, terminal retention, quota/restart/writer fences and lost acknowledgments.
 - [ ] C15: prove recovery/build consumers, retire duplicate Resource runtime/routes/adapters/dependencies and obsolete transport paths after C14.
 - [ ] C16: truthful scoped readiness, Development consent, restricted profiles and existing Grant ceilings.
 - [ ] C17–C18: capture failure-release/publication-deadline unit cases passed; packaged Firefox actual bound pixels, desktop/mobile, scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity, scoped MCP image delivery.
@@ -32,4 +32,4 @@ Local checkout failed GitHub DNS; connector Git objects and offline PR CI only. 
 
 ## Next action
 
-Inspect exact-head CI for Operation journal ACL and privileged quota checks; then continue C14 restricted native/mixed and batch publication without exposing source manifests/bytes, retaining canonical VFS serialization, original Grant proof and recovery fences. Review operator recovery and quota race/retention evidence. Continue independent C17–C21/C05/C08 work. Do not claim readiness with unresolved mandatory evidence.
+Inspect exact-head CI for Operation journal ACL, privileged quota checks and restricted scratch-only batch publication; then continue C14 restricted native/mixed publication without exposing source manifests/bytes, retaining canonical VFS serialization, original Grant proof and recovery fences. Review operator recovery and quota race/retention evidence. Continue independent C17–C21/C05/C08 work. Do not claim readiness with unresolved mandatory evidence.

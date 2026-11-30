@@ -134,3 +134,38 @@ test('restricted private publication distinguishes '+failure+' by exact readback
     assert.equal(store.attempts,1);
   }finally{await broker.run(publication,{action:'abort',token},allow).catch(()=>undefined);}
 });
+
+
+test('restricted batch publication binds admitted action, running journal step and consecutive segment',async()=>{
+  const {store,broker,objects,proof}=await fixture();
+  const target=encodeTarget(proof.scope);
+  const batch={actions:[{id:'first',tool:'execute_js',args:{js:'return 0;',access:{}}},
+    {id:'write',tool:'execute_js',args}]};
+  const {journalKey}=await import('../../apps/extension/src/operation-journal-access.js');
+  const readSegment={sequence:1,kind:'read-view' as const,digest:await digest(JSON.stringify([target,{write:[path],maxWrites:1,maxBytes:3},[],1]))};
+  const batchProof:VerifiedOperationJournal={...proof,tool:'batch',computePublication:{argsDigest:await digest(canonicalOperationValue(batch)),segment:readSegment}};
+  const first={index:0,stepId:proof.operationId+':0',id:'first',tool:'execute_js',status:'SUCCEEDED',effectState:'NONE'};
+  const second={index:1,stepId:proof.operationId+':1',id:'write',tool:'execute_js',status:'RUNNING',effectState:'NONE'};
+  const row={operationId:proof.operationId,digest:'a'.repeat(64),epoch:proof.scope.epoch,tool:'batch',status:'RUNNING',
+    createdAt:Date.now(),deadlineMs:proof.deadlineMs,segments:[{sequence:0,kind:'read-view',digest:'b'.repeat(64)},readSegment],steps:[first,second]};
+  const key=journalKey(batchProof);
+  await store.set(key,row);
+  await assert.rejects(broker.run(batchProof,{action:'prepare',args:batch,stepIndex:0},allow),{code:'SCOPE_DENIED'});
+  await assert.rejects(broker.run(batchProof,{action:'prepare',args:batch},allow),{code:'SCOPE_DENIED'});
+  const {token}=await broker.run(batchProof,{action:'prepare',args:batch,stepIndex:1},allow) as {token:string};
+  const version='view:'+await digest(JSON.stringify([target,token,[]])),sha256=await digest(bytes);
+  const segment={sequence:2,kind:'source-publication' as const,digest:await digest(JSON.stringify([version,null,token,[[path,sha256]]]))};
+  const publishProof={...batchProof,computePublication:{argsDigest:batchProof.computePublication!.argsDigest,segment}};
+  const begin={action:'begin',token,files:[{path,length:bytes.length,sha256}]};
+  await assert.rejects(broker.run(publishProof,begin,allow),{code:'SCOPE_DENIED'});
+  await store.set(key,{...row,segments:[...row.segments,segment]});
+  await broker.run(publishProof,begin,allow);
+  await broker.run(publishProof,{action:'chunk',token,index:0,offset:0,data:bytesToBase64(bytes)},allow);
+  await store.set(key,{...row,segments:[...row.segments,segment],steps:[first,{...second,status:'SUCCEEDED',effectState:'KNOWN'}]});
+  await assert.rejects(broker.run(publishProof,{action:'publish',token},allow),{code:'SCOPE_DENIED'});
+  assert.equal((await objects.localView()).files.length,0);
+  await store.set(key,{...row,segments:[...row.segments,segment]});
+  await broker.run(publishProof,{action:'publish',token},allow);
+  assert.deepEqual(await (await objects.localView()).read(path),bytes);
+  await assert.rejects(broker.run(publishProof,{action:'publish',token},allow),{code:'STALE_REVISION'});
+});

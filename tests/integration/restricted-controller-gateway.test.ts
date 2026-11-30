@@ -109,6 +109,20 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
      assert.ok(!(await client.list()).includes(root));
      assert.equal((await syntheticMcp(h,f,token,'execute_js',args)).operationId,final.operationId);
      assert.equal((await new BoundObjectStore(store,scope,64*1024*1024).localView()).revision.value,view.revision.value);
+     const batchKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+     const batchArgs={target,operationKey:batchKey,waitMs:10000,actions:[
+       {tool:'execute_js',args:{js:'return 7;',access:{}}},
+       {tool:'execute_js',args:{js:'await fs.writeTextFile("scratch/batch-a.txt", "a");',access:{write:['scratch/batch-a.txt']}}},
+       {tool:'execute_js',args:{js:'await fs.writeTextFile("scratch/batch-b.txt", "b");',access:{write:['scratch/batch-b.txt']}}}]};
+     const batchFirst=await syntheticMcp(h,f,token,'batch',batchArgs);
+     const batchFinal=batchFirst.phase==='SUCCEEDED'?batchFirst:await syntheticMcp(h,f,token,'operation_status',{target,operationKey:batchKey,waitMs:10000});
+     assert.equal(batchFinal.phase,'SUCCEEDED',JSON.stringify(batchFinal));
+     assert.equal(batchFinal.effectState,'KNOWN');
+     const batchView=await new BoundObjectStore(store,scope,64*1024*1024).localView();
+     assert.equal(new TextDecoder().decode(await batchView.read('scratch/batch-a.txt')),'a');
+     assert.equal(new TextDecoder().decode(await batchView.read('scratch/batch-b.txt')),'b');
+     assert.equal((await syntheticMcp(h,f,token,'batch',batchArgs)).operationId,batchFinal.operationId);
+     assert.equal((await new BoundObjectStore(store,scope,64*1024*1024).localView()).revision.value,batchView.revision.value);
      // Inject transport failure only after the privileged publisher has committed.
      // The SDK must not report a known rejection or replay the operation.
      losePublicationAck=true;
@@ -125,7 +139,7 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
      assert.notEqual(committed.revision.value,view.revision.value);
      assert.equal((await syntheticMcp(h,f,token,'execute_js',uncertainArgs)).operationId,uncertain.operationId);
      assert.equal((await new BoundObjectStore(store,scope,64*1024*1024).localView()).revision.value,committed.revision.value);
-     assert.equal(privateCalls.filter(call=>call.action==='publish'&&call.ok).length,2);
+     assert.equal(privateCalls.filter(call=>call.action==='publish'&&call.ok).length,4);
      await assert.rejects(client.get(root));
      return;
    }

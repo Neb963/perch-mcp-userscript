@@ -1235,7 +1235,7 @@ export class Workspace {
           current.terminalAt===undefined?current.deadlineMs+(progress?0:600_000):current.terminalAt+600_000);
         const {computeSegment,...journalProof}=proof;
         const segment=segmentRequestSchema.safeParse(computeSegment);
-        const computePublication=progress&&phase==='RUNNING'&&op.tool==='execute_js'&&op.mutating&&
+        const computePublication=progress&&phase==='RUNNING'&&['execute_js','batch'].includes(op.tool)&&op.mutating&&
           !op.transferRecoveryOnly&&current.argsDigest===op.argsDigest&&
           ['COMPUTE','WRITE_SOURCE'].every(p=>op.requiredPermissions.includes(p)&&proof.permissions.includes(p))&&
           !proof.permissions.includes('READ_SOURCE')&&segment.success&&

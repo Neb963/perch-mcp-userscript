@@ -26,7 +26,7 @@ const native = (path: string) => !path.startsWith('scratch/') && !path.startsWit
 const effectError = (code: string, message: string, effect: 'NONE' | 'PARTIAL' | 'UNKNOWN') => new ExecutionError(code,message,effect);
 
 async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: DevelopmentContext,
-  engine: ComputeWorkerClient) {
+  engine: ComputeWorkerClient, stepIndex?:number) {
   const readRules = args.access.read ?? [];
   const writeRules = args.access.write ?? [];
   const pins = args.modules ?? [];
@@ -35,23 +35,28 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   const maxBytes = args.access.maxBytes ?? 16 * 1024 * 1024;
   const maxReads = args.access.maxReads ?? 256;
   const maxWrites = args.access.maxWrites ?? 64;
+  const readView:unknown[]=[context.envelope.target,args.access,pins];
+  if(context.envelope.tool==='batch'){
+    if(stepIndex===undefined)throw new BrowserError('SCOPE_DENIED','Exact batch step required.');
+    readView.push(stepIndex);
+  }
   if (viewRules.length)
-    await context.permit('read-view', await digest(JSON.stringify([context.envelope.target, args.access, pins])));
+    await context.permit('read-view', await digest(JSON.stringify(readView)));
   await context.assertCurrent();
   // Pure computation and native read-only access do not authorize a private manifest read.
   // Publication needs the local revision, including for native writes.
   const needsLocalView = writeRules.length > 0 || viewRules.some(rule=>!native(rule));
-  // A direct restricted scratch-only guest never receives a local manifest.
+  // A restricted scratch-only guest never receives a local manifest.
   // The privileged background retains the exact revision behind an opaque token.
   const privateCompute=context.vfs.store.privateCompute?.bind(context.vfs.store);
-  const restricted=!!privateCompute&&context.envelope.tool==='execute_js'&&
+  const restricted=!!privateCompute&&['execute_js','batch'].includes(context.envelope.tool)&&
     !context.envelope.permissions.includes('READ_SOURCE')&&writeRules.length>0&&
     !readRules.length&&!pins.length&&writeRules.every(rule=>rule.startsWith('scratch/'));
   const privateKey=restricted&&context.vfs.scope?context.vfs.scope.epochPrefix+':operation:'+context.envelope.operationId:null;
   let privateToken:string|null=null;
   if(restricted){
     if(!privateKey)throw new BrowserError('SCOPE_DENIED','Exact Binding required for private computation.');
-    const prepared=await privateCompute!(privateKey,{action:'prepare',args:context.envelope.args}) as {token?:unknown}|null;
+    const prepared=await privateCompute!(privateKey,{action:'prepare',args:context.envelope.args,...(stepIndex===undefined?{}:{stepIndex})}) as {token?:unknown}|null;
     if(typeof prepared?.token!=='string'||!/^[a-f0-9-]{36}$/.test(prepared.token))
       throw new BrowserError('STORAGE_CORRUPT','Restricted preparation token is invalid.');
     privateToken=prepared.token;
@@ -579,7 +584,7 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     assertCurrent:context.assertCurrent,
     authorizePublication: input=>context.permit('source-publication',input.digest),
   };
-  const run = async (name: BrowserToolV2, args: Record<string,unknown>) => {
+  const run = async (name: BrowserToolV2, args: Record<string,unknown>, stepIndex?:number) => {
     await context.assertCurrent();
     if (name==='write'&&['start','chunk','abort'].includes(String(args.mode))&&context.vfs.store.stageTransfer){
       if(!context.vfs.scope)throw new BrowserError('INCOMPATIBLE_VERSION','Private staging requires an exact Binding.');
@@ -591,7 +596,7 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     if (Object.hasOwn(filesystemV2Schemas,name)) return fs.run(name as FilesystemToolV2,args,scope);
     if (name === 'execute_js') {
       if (!engine) throw new BrowserError('UNSUPPORTED_INTERFACE','Isolated compute worker unavailable.');
-      return scopedCompute(browserToolSchemas.execute_js.parse(args),context,engine);
+      return scopedCompute(browserToolSchemas.execute_js.parse(args),context,engine,stepIndex);
     }
     if (name === 'fetch_url') return retrieve(browserToolSchemas.fetch_url.parse(args),context,fs,scope,fetchImpl);
     if (name === 'fetch_generator') return importPublic(browserToolSchemas.fetch_generator.parse(args),context,fetchImpl);
@@ -649,7 +654,7 @@ function compactRead(result: Awaited<ReturnType<FilesystemV2['read']>>) {
 }
 
 async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext, fs: FilesystemV2,
-    scope: FilesystemCallScope, run: (tool: BrowserToolV2, args: Record<string, unknown>) => Promise<unknown>) {
+    scope: FilesystemCallScope, run: (tool: BrowserToolV2, args: Record<string, unknown>, stepIndex?:number) => Promise<unknown>) {
   const actions = batch.actions;
   const steps: BatchStep[] = [];
   let known = false;
@@ -762,7 +767,7 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
     await persist(base(index, 'RUNNING', 'NONE'));
     let result: unknown;
     try {
-      result = await run(action.tool, action.args);
+      result = await run(action.tool, action.args,index);
       if(action.tool==='capture_page_image'){
         if(!context.transferCapture)throw new BrowserError('UNSUPPORTED_INTERFACE','Scoped capture result transport unavailable.');
         const size=(result as {byteLength?:unknown})?.byteLength;
