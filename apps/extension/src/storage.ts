@@ -10,6 +10,10 @@ export class MemoryStore implements KeyValueStore {
     if(this.values.has(key))return false;
     this.values.set(key,structuredClone(value));return true;
   }
+  async compareAndSet<T>(key:string,expected:unknown,value:T):Promise<boolean>{
+    if(JSON.stringify(this.values.get(key))!==JSON.stringify(expected))return false;
+    this.values.set(key,structuredClone(value));return true;
+  }
   async delete(key: string): Promise<void> { this.values.delete(key); }
   async list(): Promise<string[]> { return [...this.values.keys()]; }
   async pruneBindingTransfers(bindingPrefix:string,epoch:number):Promise<number> {

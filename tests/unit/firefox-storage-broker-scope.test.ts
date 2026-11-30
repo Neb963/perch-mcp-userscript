@@ -235,3 +235,48 @@ test("operation retention broker accepts no caller-selected historical or deleti
  h.revoke();assert.equal((await call()).code,"SCOPE_UNBOUND");
  assert.equal(store.calls.length,1);
 });
+
+
+test("restricted operation journal RPC proves only exact current Operation and atomically preserves its terminal evidence",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ const restricted={...scope,permissions:["COMPUTE"]};
+ const operationId=crypto.randomUUID(),grantId=crypto.randomUUID(),deadlineMs=Date.now()+60000;
+ const journalKey=key().replace(/root:local$/,"operation:"+operationId);
+ let proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal|null={
+   scope:restricted,operationId,grantId,phase:"DISPATCHED",tool:"execute_js",deadlineMs,terminalDigest:null};
+ const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+ const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>listeners.push(f)},
+   sendMessage:async m=>{for(const f of listeners){const p=f(m,sender);if(p!==undefined)return p;}throw Error("No handler");}};
+ installExtensionStateBroker(runtime,store,async()=>true,async()=>restricted,async()=>null,
+   async(_sender,id)=>id===operationId?proof:null);
+ const client=new BackgroundStateClient(runtime);
+ await store.set(key(),"private source");
+ await assert.rejects(()=>client.get(key()));
+ await assert.rejects(()=>client.getOperationJournal(key()));
+ await assert.rejects(()=>client.getOperationJournal(journalKey.replace(":epoch:7:",":epoch:6:")));
+ assert.equal(await client.getOperationJournal(journalKey),undefined);
+ const row={operationId,epoch:7,tool:"execute_js",deadlineMs,createdAt:Date.now(),digest:"a".repeat(64),
+   status:"RUNNING",segments:[],steps:[]};
+ await client.setOperationJournal(journalKey,row);
+ await assert.rejects(()=>client.setOperationJournal(journalKey,row));
+ assert.deepEqual(await client.getOperationJournal(journalKey),row);
+ await assert.rejects(()=>client.delete(journalKey));
+ await assert.rejects(()=>client.setOperationJournal(journalKey,{...row,tool:"save_generator"}));
+ proof={...proof!,phase:"RUNNING"};
+ const result={operationId,status:"SUCCEEDED",effectState:"NONE",data:{result:42}};
+ const terminal={...row,status:"SUCCEEDED",result,resultExpiresAt:Date.now()+600000};
+ await client.setOperationJournal(journalKey,terminal);
+ await assert.rejects(()=>client.setOperationJournal(journalKey,row));
+ const canonical=JSON.stringify({data:{result:42},effectState:"NONE",operationId,status:"SUCCEEDED"});
+ const terminalDigest=await (await import("../../apps/extension/src/native-types.js")).digest(canonical);
+ proof={...proof!,phase:"SUCCEEDED",terminalDigest};
+ await assert.rejects(()=>client.setOperationJournal(journalKey,{...terminal,result:{...result,data:{result:43}},gatewayAcceptedAt:Date.now()}));
+ const accepted={...terminal,gatewayAcceptedAt:Date.now()};
+ await client.setOperationJournal(journalKey,accepted);
+ assert.deepEqual(await store.get(journalKey),accepted);
+ proof=null;
+ await assert.rejects(()=>client.getOperationJournal(journalKey));
+ assert.deepEqual(await store.get(journalKey),accepted);
+ assert.equal(await store.get(key()),"private source");
+});

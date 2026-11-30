@@ -133,7 +133,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
     async()=>{
       try{return await leaseAuthority.operatorReceiptPrefix();}
       catch{return null;} // Missing/rotated approval never grants receipt access.
-    });
+    },(sender,operationId)=>leaseAuthority.operationJournalCurrent(sender,operationId));
   // Fixed, internal-only session binding. Browser-supplied tab/document
   // identity is checked independently; the gateway derives the scope.
   api.runtime.onMessage.addListener((raw,sender)=>{

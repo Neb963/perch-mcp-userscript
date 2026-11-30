@@ -1,6 +1,7 @@
 import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
-import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope } from "./storage-scope.js";
+import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope, type VerifiedOperationJournal } from "./storage-scope.js";
+import { journalKey,journalOperationId,validateJournalRead,validateJournalWrite } from "./operation-journal-access.js";
 import { SCOPE_CHANNEL } from "./protocol.js";
 import { StorageProofError, type ClaimedLease } from "./storage-lease-authority.js";
 import {physicalLocalKey,logicalLocalKey,
@@ -56,7 +57,7 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
+export type StorageOperation = "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
   requestId: string;
@@ -120,10 +121,10 @@ export function parseStateRequest(value: unknown): StateRequest {
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
       !REQUEST_ID.test(row.requestId) ||
-      !["get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
+      !["journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
-  const allowed=op==="set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
+  const allowed=op==="set"||op==="journal_set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
     op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
       op==="prune_checkpoints"||op==="collect_orphans"||op==="prune_operations"||op==="prune_transfers" ? ["type","requestId","op","key"] :
       ["type","requestId","op","key"];
@@ -135,7 +136,7 @@ export function parseStateRequest(value: unknown): StateRequest {
   } else {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
-    if (op==="set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+    if (op==="set"||op==="journal_set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
     if(op==="pin_checkpoint"&&!validPinRequest(row.value))throw invalid();
   }
   let json: string | undefined;
@@ -158,6 +159,7 @@ export type CurrentStorageScope = (sender: ExtensionSender) =>
   Promise<VerifiedStorageScope | null>;
 /** Background-derived approved pairing prefix; null means no authority. */
 export type OperatorReceiptPrefix = () => Promise<string|null>;
+export type CurrentOperationJournal = (sender:ExtensionSender,operationId:string)=>Promise<VerifiedOperationJournal|null>;
 /** Compare only immutable authority and current rights, never untrusted keys.
  * A browser document switch or loss of either lease invalidates the response.
  */
@@ -173,7 +175,8 @@ function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope
 export function installExtensionStateBroker(runtime: ExtensionRuntime,
     store: KeyValueStore, authorize: StateAuthorization,
     currentScope: CurrentStorageScope,
-    operatorReceiptPrefix: OperatorReceiptPrefix=async()=>null): void {
+    operatorReceiptPrefix: OperatorReceiptPrefix=async()=>null,
+    operationJournal:CurrentOperationJournal=async()=>null): void {
   runtime.onMessage.addListener((message,sender) => {
     if (!message || typeof message!=="object" || Array.isArray(message) ||
         (message as {type?:unknown}).type!==REQUEST_TYPE) return undefined;
@@ -191,6 +194,43 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // claimed inside a page-origin or content message. Missing/corrupt
         // identity must not expose historical foreign-installation data.
         const key=req.key??"";
+        if(req.op==="journal_get"||req.op==="journal_set"){
+          const id=journalOperationId(key);
+          if(!id)return {ok:false,requestId,code:"SCOPE_DENIED"};
+          const proof=await operationJournal(sender,id);
+          if(!proof){
+            // Only a missing established lease may request the client's one
+            // explicit background-restart bind. A denied original Grant cannot.
+            return {ok:false,requestId,code:await currentScope(sender)?"SCOPE_DENIED":"SCOPE_UNBOUND"};
+          }
+          const sameProof=(next:VerifiedOperationJournal|null)=>!!next&&
+            sameStorageAuthority(proof.scope,next.scope)&&proof.operationId===next.operationId&&
+            proof.grantId===next.grantId&&proof.phase===next.phase&&proof.tool===next.tool&&
+            proof.deadlineMs===next.deadlineMs&&proof.terminalDigest===next.terminalDigest;
+          const verify=async(mutated:boolean)=>{
+            if(!(await authorize(sender,req))||await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||
+              !sameProof(await operationJournal(sender,id))||!(await authorize(sender,req)))
+              throw new BrowserError(mutated?"STORAGE_EFFECT_UNKNOWN":"SCOPE_DENIED","Exact operation journal authority changed.");
+          };
+          if(proof.operationId!==id||journalKey(proof)!==key||proof.scope.expiresAt<=Date.now()||
+            await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||!(await authorize(sender,req)))
+            return {ok:false,requestId,code:"SCOPE_DENIED"};
+          const previous=await store.get<unknown>(key);
+          validateJournalRead(previous,proof);
+          if(req.op==="journal_get"){
+            if(previous!==undefined&&utf8.encode(JSON.stringify(previous)).length>MAX_RESULT_BYTES)
+              throw new BrowserError("LIMIT_EXCEEDED","Operation journal exceeds transport cap.");
+            await verify(false);
+            return {ok:true,requestId,found:previous!==undefined,...(previous!==undefined?{value:previous}:{})};
+          }
+          await validateJournalWrite(previous,req.value,proof);
+          await verify(false);
+          if(!store.compareAndSet)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic operation journal update unavailable.");
+          if(!await store.compareAndSet(key,previous,req.value))
+            throw new BrowserError("STALE_REVISION","Exact operation journal changed before commit.");
+          await verify(true);
+          return {ok:true,requestId};
+        }
         const receiptRequest=OPERATOR_RECEIPT.test(key);
         const stopRequest=OPERATOR_STOP.exec(key);
         const controlRequest=receiptRequest||!!stopRequest;
@@ -454,7 +494,7 @@ export class BackgroundStateClient implements KeyValueStore {
     const requestId=crypto.randomUUID();
     const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
     const request={type:REQUEST_TYPE,requestId,op,
-      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="set"||op==="pin_checkpoint"?{value}:{}),
+      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
       ...(op==="list"&&this.lastLease?{scopeRequired:true}:{}),
       ...(op==="list"&&cursor!==undefined?{cursor}:{})} as StateRequest;
     parseStateRequest(request);
@@ -496,6 +536,13 @@ export class BackgroundStateClient implements KeyValueStore {
     return (response.found ? response.value : undefined) as T | undefined;
   }
   async set<T>(key:string,value:T):Promise<void> {await this.ask("set",key,value);}
+  async getOperationJournal<T>(key:string):Promise<T|undefined>{
+    const response=await this.ask("journal_get",key);
+    if(!response.ok||typeof response.found!=="boolean"||(response.found&&!hasOwn(response,"value")))
+      throw new BrowserError("STORAGE_CORRUPT","Invalid operation journal read response.");
+    return response.found?response.value as T:undefined;
+  }
+  async setOperationJournal<T>(key:string,value:T):Promise<void>{await this.ask("journal_set",key,value);}
   async delete(key:string):Promise<void> {await this.ask("delete",key);}
   async setBindingCheckpointPin(bindingPrefix:string,epoch:number,ownerEpoch:number,id:string,pinned:boolean):Promise<void>{
     if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
