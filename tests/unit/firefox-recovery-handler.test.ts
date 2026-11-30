@@ -16,7 +16,7 @@ const sender:ExtensionSender={
   id:"perch-mcp@neb963.local",frameId:0,
   url:"moz-extension://special/manager.html",origin:"moz-extension://special",
 };
-function fixture(){
+function fixture(readNative?:import("../../apps/extension/src/native-recovery-proof.js").NativeRecoveryReader){
   const store=new MemoryStore();
   const listeners:Array<(message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined>=[];
   const runtime:OperatorRuntime={
@@ -24,7 +24,7 @@ function fixture(){
     onMessage:{addListener:handler=>{listeners.push(handler);}},
   };
   const activation=new ExtensionActivation(store);
-  installExtensionRecoveryReader(runtime,store,activation);
+  installExtensionRecoveryReader(runtime,store,activation,readNative);
   const send=async(message:unknown,by:ExtensionSender=sender)=>{
     for(const listener of listeners){
       const result=listener(message,by);
@@ -134,4 +134,35 @@ test("offline stage acknowledgement requires exact fenced scope, stopped activat
   assert.deepEqual(await h.store.get(rootKey),root);
   assert.deepEqual(await h.store.get(stageKey),{objectName:"local",root});
   assert.equal((await inspect()).stageEvidence[0].pending,false);
+});
+
+
+test("offline native journal acknowledgement requires exact readback and preserves original outcome",async()=>{
+  let revision="1".repeat(64),calls=0;
+  const h=fixture(async(identity,paths)=>{
+    calls++;assert.equal(identity,"b".repeat(64));assert.deepEqual(paths,["main.pjs"]);
+    return {sourceRevision:revision,paths:{"main.pjs":revision}};
+  });
+  await h.store.set("perch:installation-id",installation);
+  const key=scopePrefix+":journal:"+journalId;
+  const original={id:journalId,state:"UNKNOWN",kind:"SOURCE",paths:["main.pjs"],baseRevision:"base",plannedPaths:{"main.pjs":"2".repeat(64)}};
+  await h.store.set(key,original);
+  await h.store.set(scopePrefix+":superseded",{version:1,supersedingEpoch:8});
+  const scopeId=await digest(scopePrefix),inspect=()=>h.send({type:RECOVERY_CHANNEL,action:"inspect",requestId,scopeId});
+  const inspected=await inspect();
+  assert.equal(inspected.journalEvidence[0].observedDigest,revision);
+  assert.match(inspected.journalEvidence[0].inspection,/^[a-f0-9]{64}$/);
+  assert.deepEqual(inspected.journalEvidence[0].paths,[{path:"main.pjs",expectedDigest:"2".repeat(64),observedDigest:revision}]);
+  const command={type:RECOVERY_CHANNEL,action:"acknowledge-journal",requestId,scopeId,journalId,inspection:inspected.journalEvidence[0].inspection,
+    activationRevision:inspected.activationRevision,evidence:"Reviewed exact native bytes and historical digest."};
+  revision="3".repeat(64);
+  assert.equal((await h.send(command)).code,"STALE_REVISION");assert.deepEqual(await h.store.get(key),original);
+  const next=await inspect();
+  assert.equal((await h.send({...command,inspection:next.journalEvidence[0].inspection})).acknowledged,true);
+  const settled=await h.store.get<Record<string,unknown>>(key);
+  assert.equal(settled?.state,"UNKNOWN");assert.equal(settled?.resolvedByOperator,true);assert.equal(settled?.inspectedNativeRevision,revision);
+  assert.equal(calls,4);
+  await h.store.set(key,{...original,gatewayOperationId:"gateway-operation"});
+  assert.equal((await inspect()).journalEvidence[0].inspection,null);
+  assert.equal((await h.send(command)).code,"SCOPE_DENIED");
 });

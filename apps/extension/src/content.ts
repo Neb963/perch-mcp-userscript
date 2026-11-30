@@ -2,6 +2,8 @@ import { startPerchMcpExtension, pausePerchMcpExtension,
   openPerchMcpExtensionManager,
   type BrowserPlatform } from "./main.js";
 import { BrowserError } from "./native-types.js";
+import { NativeAdapter } from "./adapter.js";
+import { inspectNativeRecovery,nativeRecoveryPaths } from "./native-recovery-proof.js";
 import { resolveNativePageRealm } from "./page-context.js";
 import { BackgroundStateClient,type ExtensionRuntime,
   type ExtensionSender } from "./state-broker.js";
@@ -9,7 +11,7 @@ import { BOOT_CHANNEL } from "./activation-handler.js";
 import { INSTALLATION_KEY } from "./activation.js";
 import { APP_VERSION } from "../../../packages/contracts/src/index.js";
 import { createFirefoxPreviewCapturePort } from "./capture-client.js";
-import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, OPEN_MANAGER_MESSAGE, PAIRING_SETUP_CHANNEL } from "./protocol.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, OPEN_MANAGER_MESSAGE, PAIRING_SETUP_CHANNEL,NATIVE_RECOVERY_PROOF_MESSAGE } from "./protocol.js";
 
 interface Runtime extends ExtensionRuntime {
   getURL(path:string):string;
@@ -36,6 +38,19 @@ browser.runtime.onMessage.addListener((message,sender)=>{
       return undefined;
     return Promise.resolve({ok:true,requestId:value.requestId,
       origin:location.origin});
+  }
+  if(value.type===NATIVE_RECOVERY_PROOF_MESSAGE){
+    if(Object.keys(value).sort().join(",")!=="identityDigest,paths,requestId,type"||
+       typeof value.requestId!=="string"||!validIdentity.test(value.requestId)||
+       typeof value.identityDigest!=="string"||!(/^[a-f0-9]{64}$/).test(value.identityDigest)||
+       !nativeRecoveryPaths(value.paths)||window.top!==window||location.origin!=="https://perchance.org")
+      return undefined;
+    const requestId=value.requestId;
+    const page=resolveNativePageRealm(window);
+    if(!page)return Promise.resolve({ok:false,requestId,code:"UNSUPPORTED_INTERFACE"});
+    return inspectNativeRecovery(new NativeAdapter(page),value.identityDigest,value.paths)
+      .then(proof=>({ok:true,requestId,proof}))
+      .catch(error=>({ok:false,requestId,code:error instanceof BrowserError?error.code:"SOURCE_READBACK_UNAVAILABLE"}));
   }
   if(value.type===OPEN_MANAGER_MESSAGE) {
     if(Object.keys(value).length!==2 || typeof value.requestId!=="string" ||

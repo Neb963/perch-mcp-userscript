@@ -40,7 +40,8 @@ const recoveryStageDetails=element<HTMLElement>("recovery-stage-details");
 const recoveryStage=element<HTMLSelectElement>("recovery-stage");
 const recoveryEvidence=element<HTMLTextAreaElement>("recovery-evidence");
 const recoveryAcknowledge=element<HTMLButtonElement>("recovery-acknowledge");
-type StageEvidence={id:string;state:string;pending:boolean;expectedDigest:string|null;observedDigest:string|null;inspection:string|null};
+type StageEvidence={id:string;state:string;pending:boolean;expectedDigest:string|null;observedDigest:string|null;inspection:string|null;
+  kind?:"stage"|"journal";paths?:Array<{path:string;expectedDigest:string|null;observedDigest:string|null}>;reason?:string|null};
 let stageInspection:{scopeId:string;activationRevision:number;stages:Map<string,StageEvidence>}|undefined;
 function resetStageInspection(){
   stageInspection=undefined;recoveryStageDetails.textContent="";recoveryStage.replaceChildren();
@@ -239,31 +240,34 @@ recoveryScopeInspect.addEventListener("click",event=>{
     try{
       const requestId=crypto.randomUUID();
       const reply=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,action:"inspect",scopeId,requestId}) as
-        {ok?:boolean;requestId?:string;code?:string;scope?:{id:string};stageEvidence?:StageEvidence[];activationRevision?:number;
+        {ok?:boolean;requestId?:string;code?:string;scope?:{id:string};stageEvidence?:StageEvidence[];journalEvidence?:StageEvidence[];activationRevision?:number;
           journals?:Array<{id:string;state:string;kind:string|null}>}|undefined;
       if(reply?.ok!==true||reply.requestId!==requestId||reply.scope?.id!==scopeId||
-         !Number.isSafeInteger(reply.activationRevision)||!Array.isArray(reply.stageEvidence)||reply.stageEvidence.length>128)
+         !Number.isSafeInteger(reply.activationRevision)||!Array.isArray(reply.stageEvidence)||reply.stageEvidence.length>128||
+         !Array.isArray(reply.journalEvidence)||reply.journalEvidence.length>128)
         throw new BrowserError(reply?.code??"INVALID_RESPONSE","Exact historical inspection unavailable.");
       const sha=/^[a-f0-9]{64}$/;
       const stages=new Map<string,StageEvidence>();
-      for(const item of reply.stageEvidence){
+      for(const item of [...reply.stageEvidence.map(row=>({...row,kind:"stage" as const})),
+        ...reply.journalEvidence.map(row=>({...row,kind:"journal" as const}))]){
         if(!item||typeof item.id!=="string"||typeof item.state!=="string"||typeof item.pending!=="boolean"||
            [item.expectedDigest,item.observedDigest,item.inspection].some(v=>v!==null&&(typeof v!=="string"||!sha.test(v))))
           throw new BrowserError("INVALID_RESPONSE","Invalid historical stage evidence.");
-        stages.set(item.id,item);
+        stages.set(item.kind+":"+item.id,item);
       }
       stageInspection={scopeId,activationRevision:reply.activationRevision!,stages};
-      const lines=[...(reply.journals??[]).map(row=>"Journal "+row.id+" | "+row.state+" | Native or Gateway readback required."),
-        ...[...stages.values()].map(row=>"Stage "+row.id+" | "+row.state+" | "+(row.pending?"pending":"acknowledged")+
-          "\nStored: "+(row.expectedDigest??"unavailable")+"\nObserved: "+(row.observedDigest??"unavailable"))];
+
+      const lines=[...stages.values()].map(row=>(row.kind==="journal"?"Journal ":"Stage ")+row.id+" | "+row.state+" | "+(row.pending?"pending":"acknowledged")+
+          "\nStored: "+(row.expectedDigest??"unavailable")+"\nObserved: "+(row.observedDigest??"unavailable")+
+          (row.reason?"\n"+row.reason:"")+(row.paths??[]).map(path=>"\n"+path.path+": stored "+(path.expectedDigest??"unavailable")+" / observed "+(path.observedDigest??"missing")).join(""));
       recoveryStageDetails.textContent=lines.join("\n");
-      const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Select verified staged pointer";recoveryStage.append(placeholder);
-      for(const row of stages.values())if(row.inspection){
-        const option=document.createElement("option");option.value=row.id;option.textContent=row.id+" | "+row.state;recoveryStage.append(option);
+      const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Select verified retained evidence";recoveryStage.append(placeholder);
+      for(const [key,row] of stages)if(row.inspection){
+        const option=document.createElement("option");option.value=key;option.textContent=row.kind+" "+row.id+" | "+row.state;recoveryStage.append(option);
       }
       recoveryStage.disabled=recoveryStage.options.length<=1;
       recoveryEvidence.disabled=recoveryStage.disabled;
-      recoveryError.textContent=recoveryStage.disabled?"No eligible staged acknowledgement. Retain the evidence; native journals require independent readback.":"Inspect the stored and observed digests before acknowledgement. Original effect remains unchanged.";
+      recoveryError.textContent=recoveryStage.disabled?"No eligible acknowledgement. Retain the evidence; native journals require exact idle readback or original Gateway recovery.":"Inspect the stored and observed digests before acknowledgement. Original effect remains unchanged.";
     }catch(error){resetStageInspection();recoveryError.textContent="Historical scope inspection failed ("+(error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE")+").";}
     finally{recoveryBusy=false;recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryScope.disabled=false;stageEligibility();}
   })();
@@ -280,12 +284,13 @@ recoveryAcknowledge.addEventListener("click",event=>{
   void (async()=>{
     try{
       const requestId=crypto.randomUUID();
-      const reply=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,action:"acknowledge-stage",requestId,
-        scopeId:inspected.scopeId,stageId:stage.id,inspection:stage.inspection,activationRevision:inspected.activationRevision,evidence}) as
-        {ok?:boolean;requestId?:string;scopeId?:string;stageId?:string;acknowledged?:boolean;code?:string}|undefined;
-      if(reply?.ok!==true||reply.requestId!==requestId||reply.scopeId!==inspected.scopeId||reply.stageId!==stage.id||reply.acknowledged!==true)
+      const reply=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,action:stage.kind==="journal"?"acknowledge-journal":"acknowledge-stage",requestId,
+        scopeId:inspected.scopeId,...(stage.kind==="journal"?{journalId:stage.id}:{stageId:stage.id}),
+        inspection:stage.inspection,activationRevision:inspected.activationRevision,evidence}) as
+        {ok?:boolean;requestId?:string;scopeId?:string;stageId?:string;journalId?:string;acknowledged?:boolean;code?:string}|undefined;
+      if(reply?.ok!==true||reply.requestId!==requestId||reply.scopeId!==inspected.scopeId||(stage.kind==="journal"?reply.journalId:reply.stageId)!==stage.id||reply.acknowledged!==true)
         throw new BrowserError(reply?.code??"EFFECT_UNKNOWN","Acknowledgement not verified.");
-      recoveryError.textContent="Verified historical acknowledgement recorded. Original stage, root and effect remain unchanged.";
+      recoveryError.textContent="Verified historical acknowledgement recorded. Original source, stage, root and effect remain unchanged.";
     }catch(error){recoveryError.textContent="Acknowledgement not verified ("+(error instanceof BrowserError?error.code:"EFFECT_UNKNOWN")+"). Inspect the original evidence again; do not replay automatically.";}
     finally{resetStageInspection();recoveryBusy=false;recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryScope.disabled=false;}
   })();

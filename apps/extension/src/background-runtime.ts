@@ -7,10 +7,11 @@ import { FirefoxCaptureService, type CaptureRequest, type CaptureServiceResult,
   type CaptureBrowserAPI } from "./capture-service.js";
 import { CAPTURE_PROOF_MESSAGE } from "./capture-client.js";
 import { decodePngInFirefox } from "./capture-png.js";
-import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL } from "./protocol.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL,NATIVE_RECOVERY_PROOF_MESSAGE } from "./protocol.js";
 import { FirefoxStorageLeaseAuthority, StorageProofError, SCOPE_CHANNEL,
   PAIRING_APPROVAL_CHANNEL, type LeaseFetcher } from "./storage-lease-authority.js";
 import { installExtensionRecoveryReader } from "./recovery-handler.js";
+import { validNativeRecoveryObservation,type NativeRecoveryReader,type NativeRecoveryObservation } from "./native-recovery-proof.js";
 
 export interface PrivilegedBrowser {
   runtime: ExtensionRuntime & OperatorRuntime & {openOptionsPage?():Promise<void>};
@@ -61,6 +62,36 @@ export async function verifyActiveEditorDocument(
     return sameCurrentNavigation(sender,await api.tabs.get(tab.id!));
   }catch{return false;}
 }
+/** Probe only top-frame isolated extension listeners. No page-world reply,
+ * source bytes, tab URL or native credential enters historical storage. */
+export function nativeRecoveryReader(api:PrivilegedBrowser):NativeRecoveryReader{
+  return async(identityDigest,paths)=>{
+    const candidates=await api.tabs.query({url:["https://perchance.org/*"]});
+    if(candidates.length>50)throw new BrowserError("LIMIT_EXCEEDED","Too many editor tabs for exact offline recovery.");
+    const results=await Promise.all(candidates.map(async candidate=>{
+      const tabId=candidate.id;
+      if(!Number.isSafeInteger(tabId)||tabId!<0)return null;
+      let timer:ReturnType<typeof setTimeout>|undefined;
+      try{
+        const before=await api.tabs.get(tabId!);
+        if(!before.url||new URL(before.url).origin!=="https://perchance.org")return null;
+        const requestId=crypto.randomUUID();
+        const raw=await Promise.race([api.tabs.sendMessage(tabId!,{type:NATIVE_RECOVERY_PROOF_MESSAGE,
+          requestId,identityDigest,paths},{frameId:0}),
+          new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error("timeout")),15_000);})]);
+        const after=await api.tabs.get(tabId!);
+        if(before.id!==tabId||after.id!==tabId||before.url!==after.url||!raw||typeof raw!=="object"||Array.isArray(raw))return null;
+        const reply=raw as Record<string,unknown>;
+        if(reply.ok!==true||reply.requestId!==requestId||!validNativeRecoveryObservation(reply.proof,paths))return null;
+        return reply.proof;
+      }catch{return null;}finally{if(timer)clearTimeout(timer);}
+    }));
+    const verified=results.filter((proof):proof is NativeRecoveryObservation=>proof!==null);
+    if(verified.length!==1)throw new BrowserError(verified.length>1?"TAB_BUSY":"SOURCE_READBACK_UNAVAILABLE",
+      "Open one idle native editor matching the exact historical Generator and Draft.");
+    return verified[0]!;
+  };
+}
 const CAPTURE="PERCH_PREVIEW_CAPTURE_V1";
 /** Install only within the privileged extension event page. Never export the
  * IDB handle, tabs API or a generic method/args dispatcher to page code.
@@ -71,7 +102,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   leaseFetcher?:LeaseFetcher):ExtensionActivation{
   const activation=new ExtensionActivation(store);
   const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
-  installExtensionRecoveryReader(api.runtime,store,activation);
+  installExtensionRecoveryReader(api.runtime,store,activation,nativeRecoveryReader(api));
   installExtensionActivationHandler(api.runtime,activation,async()=>{
     leaseAuthority.clearAll();
     let pages:Array<{id?:number;url?:string}>;
