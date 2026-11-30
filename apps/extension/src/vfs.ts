@@ -100,6 +100,86 @@ async function readCheckpointData(store: KeyValueStore, prefix: string, id: stri
 export async function readHistoricalCheckpoint(store: KeyValueStore, prefix: string, id: string): Promise<StoredSource> {
   return readCheckpointData(store, prefix, id, await readBoundCheckpoint(store, prefix, id));
 }
+async function readLocalState(chunks:ChunkStore|BoundObjectStore): Promise<LocalState> { const raw = await chunks.get('local'); if (!raw) return { version: 1, files: {}, lastHash: '', generation: 0 }; try { const data = JSON.parse(new TextDecoder().decode(raw)) as LocalState; if (data.version !== 1 || !data.files || !Number.isSafeInteger(data.generation) || data.generation < 0) throw new Error(); for (const path of Object.keys(data.files)) if (!canonicalPath(path).startsWith('scratch/') && !path.startsWith('imports/')) throw new Error(); return data; } catch { throw new BrowserError('STORAGE_CORRUPT', 'Local filesystem manifest is invalid; export and recover it before writing.'); } }
+
+async function readUnresolvedJournals(store:KeyValueStore,prefix:string,keys?:readonly string[]):Promise<Journal[]> {
+  const result: Journal[] = [];
+  for (const key of (keys ?? await store.list()).filter(k => k.startsWith(`${prefix}:journal:`))) {
+    const row = await store.get<Journal>(key);
+    if (!row || typeof row !== 'object' || Array.isArray(row) ||
+        typeof row.id !== 'string' || key !== `${prefix}:journal:${row.id}` ||
+        !['INTENT','DISPATCHED','PARTIAL','UNKNOWN','SUCCEEDED','REJECTED'].includes(row.state) ||
+        !Array.isArray(row.paths) || row.paths.some(path=>typeof path!=='string') ||
+        typeof row.baseRevision !== 'string')
+      throw new BrowserError('STORAGE_CORRUPT','A local operation journal is malformed. It has not been removed or acknowledged.');
+    if (['INTENT','DISPATCHED','PARTIAL','UNKNOWN'].includes(row.state) &&
+        row.resolvedByOperator !== true && row.resolvedByReadback !== true) result.push(row);
+  }
+  return result;
+}
+
+/** Internal publication primitive. Only an independently authorized, serialized
+ * caller may supply the exact Binding object store and final effect fence. */
+export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:FileWrite[],expectedLocalRevision:string,
+    gatewayOperationId:string|undefined,kind:'SOURCE'|'IMPORT',assertOperationCurrent?:AssertOperationCurrent){
+  const {store,scope}=chunks;
+  if(scope.readOnly)throw new BrowserError('SCOPE_DENIED','Binding storage is read-only.');
+  await scope.assertCurrent();
+  const old = await chunks.localView();
+  if (old.revision.value !== expectedLocalRevision)
+    throw new BrowserError('STALE_REVISION', 'Private files changed before publication.');
+  const pending = await readUnresolvedJournals(store,scope.epochPrefix);
+  if (pending.some(row => row.paths.some(path => writes.some(write => write.path === path))))
+    throw new BrowserError('NATIVE_CONFLICT', 'An unresolved local publication overlaps these files.');
+  const local = await readLocalState(chunks);
+  const prefix = kind === 'SOURCE' ? 'scratch/' : 'imports/';
+  for (const write of writes) {
+    if (!canonicalPath(write.path).startsWith(prefix))
+      throw new BrowserError('PATH_DENIED', 'Private publication does not match its authorized namespace.');
+    if (write.bytes === null) delete local.files[write.path];
+    else local.files[write.path] = bytesToBase64(write.bytes);
+  }
+  local.generation = nextGeneration(local.generation);
+  const paths = Object.keys(local.files).map(path=>path.toLowerCase());
+  const manifest = new Set(paths);
+  if (manifest.size !== paths.length || paths.some(path=>{
+    const parts = path.split('/');
+    return parts.some((_part,index)=>index >= 2 && manifest.has(parts.slice(0,index).join('/')));
+  })) throw new BrowserError('PATH_DENIED', 'Private publication had a case or file/directory collision.');
+  const journal: Journal = {id: crypto.randomUUID(), kind, state: 'INTENT',
+    paths: writes.map(write => write.path), baseRevision: expectedLocalRevision, createdAt: Date.now(),
+    gatewayOperationId};
+  const key = scope.epochPrefix + ':journal:' + journal.id;
+  await store.set(key, journal);
+  let started = false;
+  try {
+    await chunks.put('local', utf8.encode(JSON.stringify(local)), async () => {
+      await assertOperationCurrent?.();
+      started = true;
+    });
+    const updated = await chunks.localView();
+    for (const write of writes) {
+      const file = updated.files.find(file => file.path === write.path);
+      if (write.bytes === null ? file !== undefined : file?.sha256 !== await digest(write.bytes))
+        throw new BrowserError('EFFECT_UNKNOWN', 'Binding local readback differs from planned bytes.');
+    }
+    const terminal: Journal = {...journal, state: 'SUCCEEDED', inspectedRevision: updated.revision.value};
+    try { await store.set(key, terminal); }
+    catch (error) {
+      const actual = await store.get<Journal>(key);
+      if (actual?.state !== 'SUCCEEDED' || actual.id !== terminal.id ||
+          actual.inspectedRevision !== terminal.inspectedRevision) throw error;
+    }
+    return updated.revision;
+  } catch (error) {
+    const known = !started || error instanceof BindingPublicationRejected;
+    const persisted = await store.set(key, {...journal, state: known ? 'REJECTED' : 'UNKNOWN'})
+      .then(() => true, () => false);
+    if (known && persisted) throw error;
+    throw new BrowserError('EFFECT_UNKNOWN', 'Private file publication requires reconciliation.');
+  }
+}
+
 /** Serialized per active lease. Durable generation pointer stores scratch without page-origin storage. */
 export class VirtualFileSystem {
   private chunks: ChunkStore | BoundObjectStore;
@@ -168,7 +248,7 @@ export class VirtualFileSystem {
       throw new BrowserError('INCOMPATIBLE_VERSION', 'A scoped Binding lease is required for targeted local reads.');
     return this.chunks.localView();
   }
-  private async local(): Promise<LocalState> { const raw = await this.chunks.get('local'); if (!raw) return { version: 1, files: {}, lastHash: '', generation: 0 }; try { const data = JSON.parse(new TextDecoder().decode(raw)) as LocalState; if (data.version !== 1 || !data.files || !Number.isSafeInteger(data.generation) || data.generation < 0) throw new Error(); for (const path of Object.keys(data.files)) if (!canonicalPath(path).startsWith('scratch/') && !path.startsWith('imports/')) throw new Error(); return data; } catch { throw new BrowserError('STORAGE_CORRUPT', 'Local filesystem manifest is invalid; export and recover it before writing.'); } }
+  private local():Promise<LocalState>{return readLocalState(this.chunks);}
   async snapshot(): Promise<WorkspaceSnapshot> {
     const observe = async (): Promise<WorkspaceSnapshot> => {
       const native = await this.adapter.snapshot(); const local = await this.local(); const files = { ...native.files }; for (const [path, value] of Object.entries(local.files)) files[path] = base64ToBytes(value);
@@ -223,67 +303,14 @@ export class VirtualFileSystem {
     }
     return this.writePrivateFiles(writes, expectedLocalRevision, gatewayOperationId, 'IMPORT', assertOperationCurrent);
   }
-  private writePrivateFiles(writes: FileWrite[], expectedLocalRevision: string, gatewayOperationId: string | undefined,
-      kind: 'SOURCE' | 'IMPORT', assertOperationCurrent?: AssertOperationCurrent) {
-    return this.serial(async () => {
-      await this.assertPublication();
-      const scope = this.scope;
-      if (!scope || !(this.chunks instanceof BoundObjectStore))
-        throw new BrowserError('INCOMPATIBLE_VERSION', 'Binding-local write requires a scoped store.');
-      const old = await this.localView();
-      if (old.revision.value !== expectedLocalRevision)
-        throw new BrowserError('STALE_REVISION', 'Private files changed before publication.');
-      const pending = await this.unresolved();
-      if (pending.some(row => row.paths.some(path => writes.some(write => write.path === path))))
-        throw new BrowserError('NATIVE_CONFLICT', 'An unresolved local publication overlaps these files.');
-      const local = await this.local();
-      const prefix = kind === 'SOURCE' ? 'scratch/' : 'imports/';
-      for (const write of writes) {
-        if (!canonicalPath(write.path).startsWith(prefix))
-          throw new BrowserError('PATH_DENIED', 'Private publication does not match its authorized namespace.');
-        if (write.bytes === null) delete local.files[write.path];
-        else local.files[write.path] = bytesToBase64(write.bytes);
-      }
-      local.generation = nextGeneration(local.generation);
-      const paths = Object.keys(local.files).map(path=>path.toLowerCase());
-      const manifest = new Set(paths);
-      if (manifest.size !== paths.length || paths.some(path=>{
-        const parts = path.split('/');
-        return parts.some((_part,index)=>index >= 2 && manifest.has(parts.slice(0,index).join('/')));
-      })) throw new BrowserError('PATH_DENIED', 'Private publication had a case or file/directory collision.');
-      const journal: Journal = {id: crypto.randomUUID(), kind, state: 'INTENT',
-        paths: writes.map(write => write.path), baseRevision: expectedLocalRevision, createdAt: Date.now(),
-        gatewayOperationId};
-      const key = scope.epochPrefix + ':journal:' + journal.id;
-      await this.store.set(key, journal);
-      let started = false;
-      try {
-        await this.chunks.put('local', utf8.encode(JSON.stringify(local)), async () => {
-          await assertOperationCurrent?.();
-          started = true;
-        });
-        const updated = await this.localView();
-        for (const write of writes) {
-          const file = updated.files.find(file => file.path === write.path);
-          if (write.bytes === null ? file !== undefined : file?.sha256 !== await digest(write.bytes))
-            throw new BrowserError('EFFECT_UNKNOWN', 'Binding local readback differs from planned bytes.');
-        }
-        const terminal: Journal = {...journal, state: 'SUCCEEDED', inspectedRevision: updated.revision.value};
-        try { await this.store.set(key, terminal); }
-        catch (error) {
-          const actual = await this.store.get<Journal>(key);
-          if (actual?.state !== 'SUCCEEDED' || actual.id !== terminal.id ||
-              actual.inspectedRevision !== terminal.inspectedRevision) throw error;
-        }
-        void this.serial(() => this.trim()).catch(() => undefined);
-        return updated.revision;
-      } catch (error) {
-        const known = !started || error instanceof BindingPublicationRejected;
-        const persisted = await this.store.set(key, {...journal, state: known ? 'REJECTED' : 'UNKNOWN'})
-          .then(() => true, () => false);
-        if (known && persisted) throw error;
-        throw new BrowserError('EFFECT_UNKNOWN', 'Private file publication requires reconciliation.');
-      }
+  private writePrivateFiles(writes:FileWrite[],expectedLocalRevision:string,gatewayOperationId:string|undefined,
+      kind:'SOURCE'|'IMPORT',assertOperationCurrent?:AssertOperationCurrent){
+    return this.serial(async()=>{
+      if(!this.scope||!(this.chunks instanceof BoundObjectStore))
+        throw new BrowserError('INCOMPATIBLE_VERSION','Binding-local write requires a scoped store.');
+      const revision=await publishBoundPrivateFiles(this.chunks,writes,expectedLocalRevision,gatewayOperationId,kind,assertOperationCurrent);
+      void this.serial(()=>this.trim()).catch(()=>undefined);
+      return revision;
     });
   }
   async writeBatch(writes: FileWrite[], expectedRevision?: string, gatewayOperationId?: string,
@@ -711,21 +738,7 @@ export class VirtualFileSystem {
     }
     return items.sort((a,b)=>b.at-a.at).slice(0,8);
   }
-  async unresolved(keys?: readonly string[]): Promise<Journal[]> {
-    const result: Journal[] = [];
-    for (const key of (keys ?? await this.store.list()).filter(k => k.startsWith(`${this.prefix}:journal:`))) {
-      const row = await this.store.get<Journal>(key);
-      if (!row || typeof row !== 'object' || Array.isArray(row) ||
-          typeof row.id !== 'string' || key !== `${this.prefix}:journal:${row.id}` ||
-          !['INTENT','DISPATCHED','PARTIAL','UNKNOWN','SUCCEEDED','REJECTED'].includes(row.state) ||
-          !Array.isArray(row.paths) || row.paths.some(path=>typeof path!=='string') ||
-          typeof row.baseRevision !== 'string')
-        throw new BrowserError('STORAGE_CORRUPT','A local operation journal is malformed. It has not been removed or acknowledged.');
-      if (['INTENT','DISPATCHED','PARTIAL','UNKNOWN'].includes(row.state) &&
-          row.resolvedByOperator !== true && row.resolvedByReadback !== true) result.push(row);
-    }
-    return result;
-  }
+  async unresolved(keys?:readonly string[]):Promise<Journal[]>{return readUnresolvedJournals(this.store,this.prefix,keys);}
   async transferPublicationReceipt(operationId: string, path: string, epochPrefix = this.prefix) {
     return readTransferPublicationReceipt(this.store,this.scope,operationId,path,epochPrefix);
   }

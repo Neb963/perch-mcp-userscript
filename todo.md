@@ -34,4 +34,4 @@ Latest completed [CI 46419810833](https://github.com/Neb963/perch-mcp-userscript
 
 ## Resume
 
-Read exact remote HEAD/CI. Implement operation-specific restricted publication using existing VFS journal and privileged authorization, not expanded source ACL. Separate internal before-image verification from guest-readable data; bind staged publication to exact Operation, Grant, Binding/Epoch, declared paths and one-use permit. Continue independent C17–C21/C05/C08 work past the disconnect blocker.
+Read exact remote HEAD/CI. Wire the extracted private publication primitive into operation-specific privileged preparation/publication; retain the VFS serialization and storage fences, not expanded source ACL. Separate internal before-image verification from guest-readable data; bind staged publication to exact Operation, Grant, Binding/Epoch, declared paths and one-use permit. Continue independent C17–C21/C05/C08 work past the disconnect blocker.
