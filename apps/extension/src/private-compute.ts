@@ -66,6 +66,9 @@ export class RestrictedPrivateCompute{
     const fence=async(mutated=false)=>{
       if(proof.deadlineMs<=Date.now())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Compute publication deadline expired.');
       await verify(mutated);
+      if(proof.deadlineMs<=Date.now())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Compute publication deadline expired during authorization.');
+      if(req.action!=='prepare'&&this.sessions.get(key)!==current)
+        throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'STALE_REVISION','Compute preparation was reclaimed during authorization.');
     };
     if(req.action==='prepare'){
       const args=browserToolSchemas.execute_js.safeParse(req.args);
@@ -82,6 +85,7 @@ export class RestrictedPrivateCompute{
       if(view.files.filter(file=>pathMatchesRules(file.path,args.data.access.write!)).length>256)
         throw new BrowserError('LIMIT_EXCEEDED','Declared private write view exceeds the selected file bound.');
       await fence();
+      if(current&&this.sessions.get(key)!==current)throw stale();
       if(current?.authority===auth){
         if(current.stage||current.publishing||current.baseRevision!==view.revision.value)throw stale();
         return {token:current.token};
@@ -94,6 +98,8 @@ export class RestrictedPrivateCompute{
       const token=crypto.randomUUID();
       const version='view:'+await digest(JSON.stringify([encodeTarget(proof.scope),token,[]]));
       await fence();
+      if(this.sessions.has(key))throw stale();
+      if(this.sessions.size>=MAX_SESSIONS)throw new BrowserError('QUOTA_EXCEEDED','Private compute preparation capacity exhausted.');
       const session:Session={token,authority:auth,operationId:proof.operationId,deadlineMs:proof.deadlineMs,
         rules:[...args.data.access.write],baseRevision:view.revision.value,version,
         maxBytes:args.data.access.maxBytes??MAX_FILE,maxWrites:args.data.access.maxWrites??64,

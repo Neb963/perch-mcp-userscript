@@ -56,6 +56,8 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
       throw new BrowserError('STORAGE_CORRUPT','Restricted preparation token is invalid.');
     privateToken=prepared.token;
   }
+  let publicationStarted=false;
+  try{
   const localView = needsLocalView&&!restricted ? await context.vfs.localView() : null;
   const publicationView=privateToken??localView?.revision.value??null;
   // Directory access grants visibility, not a request to hydrate every native
@@ -303,7 +305,6 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     throw new ExecutionError('STALE_REVISION','Private source changed during guest computation.');
   await assertComputeCurrent();
   if(!writes.length){
-    if(privateToken&&privateKey)await privateCompute!(privateKey,{action:'abort',token:privateToken}).catch(()=>undefined);
     return {result:outcome.result,consoleOutput:outcome.consoleOutput,filesWritten:[],effects:[]};
   }
   if(publicationView===null)throw new ExecutionError('SCOPE_DENIED','Guest write has no authorized publication view.');
@@ -331,6 +332,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
       }
     }
     await assertComputeCurrent();
+    publicationStarted=true;
     const result=await privateCompute!(privateKey,{action:'publish',token:privateToken}) as {revision?:unknown}|null;
     if(typeof result?.revision!=='string'||!/^\\d+:[a-f0-9]{64}$/.test(result.revision))
       throw new ExecutionError('EFFECT_UNKNOWN','Restricted publication acknowledgement is invalid.','UNKNOWN');
@@ -347,6 +349,12 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   }
   return {result:outcome.result,consoleOutput:outcome.consoleOutput,filesWritten:paths,
     effects:[{kind:'files' as const,paths,revision,outcome:'verified' as const}]};
+  }finally{
+    // Abort is safe only before the publication request. An uncertain effect
+    // remains fenced by its durable journal; never retry it for cleanup.
+    if(privateToken&&privateKey&&!publicationStarted)
+      await privateCompute!(privateKey,{action:'abort',token:privateToken}).catch(()=>undefined);
+  }
 }
 async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: DevelopmentContext, fs: FilesystemV2,
   scope: FilesystemCallScope, fetchImpl?: typeof fetch) {

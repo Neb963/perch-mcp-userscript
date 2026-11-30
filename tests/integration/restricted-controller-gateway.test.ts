@@ -72,7 +72,7 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
    const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),bindingGeneration:Number(bound.bindingGeneration)});
    if(profile==='COMPUTE_WRITE'){
      const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
-     const args={target,operationKey,js:'fs.writeTextFile("scratch/restricted.txt", "private result"); return 42;',
+     const args={target,operationKey,js:'await fs.writeTextFile("scratch/restricted.txt", "private result"); return 42;',
        access:{write:['scratch/restricted.txt']},waitMs:10000};
      const admitted=await syntheticMcp(h,f,token,'execute_js',args);
      const final=admitted.phase==='SUCCEEDED'?admitted:await syntheticMcp(h,f,token,'operation_status',{target,operationKey,waitMs:10000});
