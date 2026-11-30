@@ -5,7 +5,7 @@ Status: implementation incomplete; not offline ready or accepted.
 
 ## Verified checkpoint
 
-[CI 46342577516](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46342577516), commit `7defff8e8dadd0391f34cbcde6ecce097c5725ae`, tree `f64c863bdb2891921bb380414cce42a249880c0b`: 933 passed, zero failed/skipped/cancelled; typecheck, capacity measurement, build, artifact integrity, bundled Worker health and offline Wrangler dry-run passed. Report: 73 clauses, 116 mapped cases, 117 unresolved tier entries, offlineComplete=false. Latest batch regression verifies restricted COMPUTE-only SDK/controller/journal success, rejection/skipped successors and replay; not packaged Firefox evidence.
+[CI 46344267598](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46344267598), commit `4a895bbf2cd43e3e237f602a88292deb95188735`, tree `603e7df7d79a200156ec005729b4eeb479016caa`: 934 passed, zero failed/skipped/cancelled; typecheck, capacity measurement, build, artifact integrity, bundled Worker health and offline Wrangler dry-run passed. Audit: 73 groups, 8 atomic obligations, 121 mapped cases, 175 unresolved tier entries, offlineComplete=false. Corrected workflow and new delivery gate executed; synthetic tests are not packaged Firefox evidence.
 
 ## Completed phases and dependencies
 
@@ -13,7 +13,7 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Active checklist
 
-- [ ] C14: exact original-scope recovery, migration/retired data readers, terminal key/transfer retention, quota/restart/writer fencing. Existing scoped export, stopped-stage/native recovery, Epoch fencing, checkpoint pin/retirement, orphan collection, pointer races, transfer receipts, and exact journal CAS tests retained. Audit remaining recovery-only namespaces and migration consumers; sealed ambiguous bytes must remain inaccessible. Write-only private publication is unresolved.
+- [ ] C14: exact original-scope recovery, migration/retired data readers, terminal key/transfer retention, quota/restart/writer fencing. Existing scoped export, stopped-stage/native recovery, Epoch fencing, checkpoint pin/retirement, orphan collection, pointer races, transfer receipts, and exact journal CAS tests retained. Audit remaining recovery-only namespaces and migration consumers; sealed ambiguous bytes must remain inaccessible. Write-only private publication/staging is unresolved: generic storage denies READ_SOURCE-less callers; implement exact admitted-operation staging/publication broker, never broaden source ACL.
 - [ ] C15: prove reachability and recovery consumers before pruning duplicate Resource runtime, routes, adapters, transport/dependencies, obsolete permissions and scripts.
 - [ ] C16: explicit Development consent and effective scoped readiness; restricted profiles, no implicit Grant elevation. Existing permission/capability and COMPUTE-only attachment/journal fixes retained; verify write-only and remaining combinations.
 - [ ] C17–C18: independently authorized compositor acquisition/publication; exact bound preview/geometry, desktop/mobile, scaled/DPR/clipping/overlap and png/jpeg/webp. Synthetic capture service, image structure/transfer and actual SDK projection tests retained; packaged Firefox acquisition, codec and privacy evidence outstanding.
@@ -26,7 +26,7 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Current candidate and verification
 
-Conservative handoff-only CI selection; uncertain impact runs full checks. OP-004 is now atomic with independently required case IDs; unreviewed clauses cannot satisfy strict conformance. Evidence requires clean exact tree and mapping digest, correct tier, complete runner and unambiguous executed results. OP-004 disconnect/deadline and image parity cases remain explicit gaps. Candidate CI pending; no release claim.
+C14 transfer integrity: reject corrupted acknowledged OPEN prefix and preserve contradictory terminal metadata even with expired settlement marker; independent regression tests and atomic FS-005 requirements added. Candidate CI pending. OP-004 disconnect/deadline and image parity remain explicit gaps. Handoff-only CI selection now runs; all uncertain impact remains full. No release claim.
 
 ## Blockers / deferred qualification
 

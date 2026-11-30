@@ -1122,6 +1122,71 @@
       "file": null,
       "name": null,
       "description": "Compare direct and status standard MCP image bytes and ACL, including stale/revoked scope and absence of duplicate image content."
+    },
+    {
+      "id": "FS-005:corrupt-prefix",
+      "clauses": [
+        "FS-005",
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "active transfer rejects corrupt acknowledged chunk metadata without modifying staged bytes or publishing"
+    },
+    {
+      "id": "FS-005:contradictory-retention",
+      "clauses": [
+        "FS-005",
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "contradictory terminal transfer is retained despite expired settlement marker and later start"
+    },
+    {
+      "id": "FS-005:quota-reservation",
+      "clauses": [
+        "FS-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "F02 permit and quota rejection release both transfer reservations and retained abort stays idempotent"
+    },
+    {
+      "id": "FS-005:chunk-ack-retry",
+      "clauses": [
+        "FS-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "F02 chunk retry adopts exact durable bytes after lost metadata and rejects conflicting overlap"
+    },
+    {
+      "id": "FS-005:start-ack",
+      "clauses": [
+        "FS-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "F02 start metadata acknowledgement loss returns the exact stable transfer handle"
+    },
+    {
+      "id": "FS-005:pre-effect-restart",
+      "clauses": [
+        "FS-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "F02 restart during VERIFYING releases reservations without a native setter"
+    },
+    {
+      "id": "FS-005:abort-held",
+      "clauses": [
+        "FS-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "F02 a mismatching native setter preserves unknown effects through repeat commit and abort"
     }
   ]
 }

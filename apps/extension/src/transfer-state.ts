@@ -66,12 +66,28 @@ export function checkTransfer(stage: Transfer | undefined): Transfer {
   if (stage.result !== undefined && (!stage.result || typeof stage.result !== 'object' || Array.isArray(stage.result) ||
       !['SUCCEEDED', 'PARTIAL', 'UNKNOWN'].includes(String(stage.result.status)) || stringByteLength(stage.result) > 16_384))
     throw new BrowserError('STORAGE_CORRUPT', 'Transfer receipt metadata is malformed.');
+  let previousEnd = 0;
   for (const chunk of stage.chunks) {
     if (!chunk || !Number.isSafeInteger(chunk.offset) || chunk.offset < 0 || chunk.offset % chunkBytes !== 0 ||
         !Number.isSafeInteger(chunk.bytes) || chunk.bytes < 1 || chunk.bytes > chunkBytes ||
-        chunk.offset + chunk.bytes > stage.totalBytes || !/^[a-f0-9]{64}$/.test(chunk.sha256))
+        chunk.offset < previousEnd || chunk.offset + chunk.bytes > stage.cursor ||
+        chunk.bytes !== Math.min(chunkBytes, stage.totalBytes - chunk.offset) || !/^[a-f0-9]{64}$/.test(chunk.sha256))
       throw new BrowserError('STORAGE_CORRUPT', 'Transfer staging chunk reference is malformed.');
+    previousEnd = chunk.offset + chunk.bytes;
   }
   return stage;
 }
 
+
+/** Active OPEN stages must have an exact contiguous acknowledged prefix.
+ * Expired/closed records may have been partially collected; never use them
+ * to authorize new chunks or a publication. */
+export function assertOpenTransferPrefix(stage: Transfer): void {
+  if(stage.state!=='OPEN'||stage.expiresAt<=Date.now())return;
+  let offset=0;
+  for(const chunk of stage.chunks){
+    if(chunk.offset!==offset)throw new BrowserError('STORAGE_CORRUPT','Transfer acknowledged prefix has a gap.');
+    offset+=chunk.bytes;
+  }
+  if(offset!==stage.cursor)throw new BrowserError('STORAGE_CORRUPT','Transfer acknowledged cursor differs from its chunk references.');
+}

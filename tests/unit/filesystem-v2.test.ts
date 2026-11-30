@@ -383,3 +383,45 @@ test("F02 mismatched committed transfer receipt stays held without replay or cle
   assert.equal(f.permits(),1);
   assert.deepEqual(await (await f.vfs.localView()).read('scratch/file'),new Uint8Array());
 });
+
+test('active transfer rejects corrupt acknowledged chunk metadata without modifying staged bytes or publishing',async()=>{
+  const f=await fixture(0);
+  const bytes=Uint8Array.of(1);
+  const start=await f.filesystem.run('write',{mode:'start',path:'scratch/exact',totalBytes:1,
+    sha256:await digest(bytes),encoding:'base64',ifAbsent:true},operation(f.scope,'start')) as {transferId:string};
+  const chunk={mode:'chunk',transferId:start.transferId,offset:0,data:bytesToBase64(bytes)};
+  await f.filesystem.run('write',chunk,operation(f.scope,'chunk'));
+  const stem=f.vfs.prefix+':transfer:'+start.transferId,key=stem+':meta';
+  const original=(await f.store.get<Record<string,unknown>>(key))!;
+  const refs=original.chunks as unknown[];
+  for(const corrupt of [{...original,cursor:0},{...original,chunks:[]},{...original,chunks:[...refs,...refs]}]){
+    await f.store.set(key,corrupt);
+    await assert.rejects(f.filesystem.run('write',chunk,operation(f.scope,'retry')),expectCode('STORAGE_CORRUPT'));
+    assert.deepEqual(await f.store.get(key),corrupt);
+    assert.equal(await f.store.get(stem+':chunk:0'),chunk.data);
+    assert.equal(f.permits(),0);
+    assert.equal((await f.vfs.localView()).files.length,0);
+  }
+  await f.store.set(key,original);
+  const result=await f.filesystem.run('write',{mode:'commit',transferId:start.transferId},operation(f.scope,'commit')) as Record<string,unknown>;
+  assert.equal(result.status,'SUCCEEDED');
+  assert.deepEqual(await (await f.vfs.localView()).read('scratch/exact'),bytes);
+});
+
+test('contradictory terminal transfer is retained despite expired settlement marker and later start',async()=>{
+  const f=await fixture(0);
+  const start=await f.filesystem.run('write',await emptyStart('scratch/first'),operation(f.scope,'start')) as {transferId:string};
+  await f.filesystem.run('write',{mode:'commit',transferId:start.transferId},operation(f.scope,'commit'));
+  const key=f.vfs.prefix+':transfer:'+start.transferId+':meta';
+  const original=(await f.store.get<Record<string,unknown>>(key))!;
+  const corrupt={...original,expiresAt:0,retainUntil:0,retentionSettled:true,
+    result:{...(original.result as Record<string,unknown>),transferId:crypto.randomUUID()}};
+  await f.store.set(key,corrupt);
+  const later=await f.filesystem.run('write',await emptyStart('scratch/second'),operation(f.scope,'new-start')) as {transferId:string};
+  assert.ok(later.transferId);
+  assert.deepEqual(await f.store.get(key),corrupt);
+  const held=await f.filesystem.run('write',{mode:'abort',transferId:start.transferId},operation(f.scope,'abort')) as Record<string,unknown>;
+  assert.equal(held.status,'UNKNOWN');assert.equal(held.transferState,'HOLD');
+  assert.deepEqual(await f.store.get(key),corrupt);
+  assert.equal(f.permits(),1);
+});

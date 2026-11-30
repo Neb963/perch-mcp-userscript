@@ -1,7 +1,7 @@
 import { filesystemV2Schemas, type FilesystemArgs, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes, utf8,
   type FileWrite } from './native-types.js';
-import {checkTransfer,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation} from './transfer-state.js';
+import {checkTransfer,assertOpenTransferPrefix,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation} from './transfer-state.js';
 import type { VirtualFileSystem, WorkspaceSnapshot } from './vfs.js';
 
 type Preconditions = { expectedSourceRevision?: string; expectedLocalRevision?: string };
@@ -434,6 +434,7 @@ export class FilesystemV2 {
       const open = [];
       for (const key of keys.slice(0, 128)) {
         let stage = checkTransfer(await store.get<Transfer>(key));
+        assertOpenTransferPrefix(stage);
         if (key.startsWith(prefix) && stage.target === scope.target && stage.grantId === scope.grantId && stage.start &&
             (start.operationKey !== null ? stage.start.operationKey === start.operationKey : stage.start.operationId === start.operationId)) {
           if (stage.start.digest !== start.digest)
@@ -448,7 +449,10 @@ export class FilesystemV2 {
           stage = await this.recoverTransfer(key, stage, transferId, scope);
         }
         const state = transferState(stage,key.slice(-41,-5));
-        const held = (state === 'VERIFYING' || state === 'DISPATCHED' || state === 'HOLD') && !stage.retentionSettled;
+        // A contradictory success or uncorrelated old commit never becomes
+        // deletion authority merely because a settlement flag is present.
+        const held = (state === 'VERIFYING' || state === 'DISPATCHED' || state === 'HOLD') &&
+          (!stage.retentionSettled || stage.state !== 'HOLD');
         if (held || state === 'OPEN' && stage.expiresAt > Date.now()) open.push(stage);
         else if (key.startsWith(prefix) && cleanupBudget > 0) {
           cleanupBudget = await this.clearTransferChunks(key, stage, scope, cleanupBudget, allKeys);
@@ -472,6 +476,7 @@ export class FilesystemV2 {
     if (!raw || raw.target !== scope.target || raw.grantId !== scope.grantId)
       throw new BrowserError('NOT_FOUND', 'Transfer is unavailable in this operation scope.');
     let stage = checkTransfer(raw);
+    assertOpenTransferPrefix(stage);
     if (args.mode !== 'chunk') stage = await this.recoverTransfer(key, stage, args.transferId, scope);
     const state = transferState(stage,args.transferId);
     if (scope.transferRecoveryOnly) {
