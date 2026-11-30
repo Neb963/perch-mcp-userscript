@@ -325,6 +325,12 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
     if (request.ifAbsent ? metadata : metadata?.sha256 !== request.ifSha256)
       throw new BrowserError('STALE_REVISION','Retrieval destination precondition failed.');
   }
+  // A known conflicting retained effect is a preflight failure, not a
+  // reason to dispatch a fresh public POST and discover the Hold afterward.
+  const holds = await context.vfs.unresolved();
+  if(holds.some(row=>row.paths.some(path=>destinations.includes(path)) ||
+      (row.kind==='SAVE'&&nativeDestinations.length)))
+    throw new BrowserError('NATIVE_CONFLICT','Reconcile the conflicting retained destination effect before retrieval.');
   await context.assertCurrent();
   const effect = await digest(JSON.stringify(args.requests));
   await context.permit(post ? 'public-post' : 'public-get', effect);
