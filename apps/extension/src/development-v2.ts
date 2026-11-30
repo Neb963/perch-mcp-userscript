@@ -779,9 +779,21 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
       await append({...base(index, failure.status, failure.effectState), code: failure.code});
       return stop(failure, index + 1);
     }
-    const reported = result as {status?: unknown} | null;
-    if (reported?.status === 'UNKNOWN' || reported?.status === 'PARTIAL') {
-      const failure = {status: reported.status, effectState: reported.status} as const;
+    const reported = result as {status?: unknown; effectState?: unknown} | null;
+    if (reported?.status === 'UNKNOWN' || reported?.status === 'PARTIAL' ||
+        reported?.status === 'REJECTED' || reported?.status === 'CANCELLED') {
+      // A structured child failure must stop the batch just like a thrown
+      // failure. Never promote a contradictory effect receipt to NONE.
+      let failure: Pick<BatchStep, 'status' | 'effectState' | 'code'>;
+      if (reported.status === 'PARTIAL' || reported.effectState === 'PARTIAL' ||
+          reported.effectState === 'KNOWN' || reported.effectState === 'VERIFIED') {
+        failure = {status: 'PARTIAL', effectState: 'PARTIAL'};
+      } else if (reported.status === 'UNKNOWN' ||
+          (reported.effectState !== undefined && reported.effectState !== 'NONE')) {
+        failure = {status: 'UNKNOWN', effectState: 'UNKNOWN'};
+      } else {
+        failure = {status: reported.status, effectState: 'NONE'};
+      }
       await append({...base(index, failure.status, failure.effectState), result: boundedResult(action.tool, result)});
       return stop(failure, index + 1);
     }

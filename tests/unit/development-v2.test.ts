@@ -879,3 +879,47 @@ test('FS-005 transfer start admission rejects invalid destination preconditions'
     {path:'main.pjs',expectedSourceRevision:sha256},{path:'src/example',ifAbsent:true}
   ]) assert.equal(parseDevelopmentCall('write',{...start,...valid}).name,'write');
 });
+
+test('batch stops on structured child failure and preserves prior committed effects', async () => {
+  const first = {tool:'write',args:{files:[{path:'scratch/first',encoding:'utf8',content:'first',ifAbsent:true}]}};
+  const child = {tool:'page_refresh',args:{}};
+  const tail = {tool:'write',args:{files:[{path:'scratch/tail',encoding:'utf8',content:'tail',ifAbsent:true}]}};
+  for (const [receipt, expectedStatus, expectedEffect] of [
+    [{status:'REJECTED'}, 'REJECTED', 'NONE'],
+    [{status:'CANCELLED',effectState:'NONE'}, 'CANCELLED', 'NONE'],
+    [{status:'UNKNOWN'}, 'UNKNOWN', 'UNKNOWN'],
+    [{status:'PARTIAL'}, 'PARTIAL', 'PARTIAL'],
+    [{status:'REJECTED',effectState:'POSSIBLE'}, 'UNKNOWN', 'UNKNOWN'],
+    [{status:'CANCELLED',effectState:'VERIFIED'}, 'PARTIAL', 'PARTIAL'],
+  ] as const) {
+    for (const prior of [false,true]) {
+      const f = await fixture('batch',{actions:prior ? [first,child,tail] : [child,tail]});
+      f.context.envelope.permissions.push('PREVIEW_CONTROL');
+      const ledger: Parameters<DevelopmentContext['recordStep']>[0][] = [];
+      f.context.recordStep = async step => { ledger.push(structuredClone(step)); };
+      let calls = 0;
+      f.context.additional = async name => {
+        assert.equal(name,'page_refresh');
+        calls++;
+        return receipt;
+      };
+      const result = await executeDevelopment(f.context) as {
+        status:string; effectState:string; skipped:number;
+        steps:Array<{status:string;effectState:string;result?:unknown}>;
+      };
+      assert.equal(calls,1);
+      assert.equal(result.status,prior?'PARTIAL':expectedStatus);
+      assert.equal(result.effectState,prior?'PARTIAL':expectedEffect);
+      assert.equal(result.skipped,1);
+      assert.equal(result.steps[prior?1:0]?.status,expectedStatus);
+      assert.equal(result.steps[prior?1:0]?.effectState,expectedEffect);
+      assert.deepEqual(result.steps[prior?1:0]?.result,receipt);
+      assert.equal(result.steps.at(-1)?.status,'SKIPPED');
+      assert.equal(ledger.at(-1)?.status,'SKIPPED');
+      const view = await f.vfs.localView();
+      assert.equal(view.files.some(file=>file.path==='scratch/tail'),false);
+      assert.equal(view.files.some(file=>file.path==='scratch/first'),prior);
+      assert.deepEqual(f.permits,prior?['source-publication']:[]);
+    }
+  }
+});
