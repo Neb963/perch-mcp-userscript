@@ -356,3 +356,56 @@ test('failed Binding publication with exact unchanged pointer and verified bytes
   assert.deepEqual(await old.get('local'),original);
   assert.ok((await store.list()).every(k=>!k.includes(':stage:')));
 });
+
+test('Binding publication fences pointer changes during permit acquisition and successful byte readback', async () => {
+  class RacingStore extends MemoryStore {
+    rootKey = '';
+    replacement: unknown;
+    raceAfterRoot = false;
+    readingPublished = false;
+    attempts = 0;
+    override async set<T>(key: string, value: T): Promise<void> {
+      await super.set(key,value);
+      if (key === this.rootKey) {
+        this.attempts++;
+        if (this.raceAfterRoot) this.readingPublished = true;
+      }
+    }
+    override async get<T>(key: string): Promise<T|undefined> {
+      const result = await super.get<T>(key);
+      if (this.readingPublished && key.includes(':chunk:')) {
+        this.readingPublished = false;
+        await super.set(this.rootKey,this.replacement);
+      }
+      return result;
+    }
+  }
+  const store = new RacingStore();
+  const scope = await resolveBindingStorage(tuple,() => undefined);
+  const objects = new BoundObjectStore(store,scope,4*1024*1024);
+  store.rootKey = scope.epochPrefix + ':root:local';
+  const prior = payload({'scratch/prior':'AQID'});
+  const competing = payload({'scratch/competing':'BAUG'});
+  const intended = payload({'scratch/intended':'BwgJ'});
+  await objects.put('local',competing);
+  store.replacement = await store.get(store.rootKey);
+  await objects.put('local',prior);
+  const priorRoot = await store.get(store.rootKey);
+  const baseline = store.attempts;
+  await assert.rejects(objects.put('local',intended,async () => {
+    await store.set(store.rootKey,store.replacement);
+  }), (error:unknown) => error instanceof BrowserError && error.code === 'STALE_REVISION');
+  assert.equal(store.attempts,baseline+1,'Only the competing writer changed the pointer');
+  assert.deepEqual(await objects.get('local'),competing);
+  assert.ok((await store.list()).every(key=>!key.includes(':stage:')));
+
+  await store.set(store.rootKey,priorRoot);
+  store.raceAfterRoot = true;
+  await assert.rejects(objects.put('local',intended), (error:unknown) =>
+    error instanceof BrowserError && error.code === 'EFFECT_UNKNOWN');
+  assert.deepEqual(await objects.get('local'),competing);
+  const retained = (await store.list()).filter(key=>key.includes(':stage:'));
+  assert.equal(retained.length,1);
+  assert.equal((await store.get<{phase:string}>(retained[0]!))?.phase,'PUBLISHING');
+  assert.equal(await objects.collectOrphans(),0,'Both staged and prior bytes remain protected');
+});

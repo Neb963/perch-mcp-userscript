@@ -359,6 +359,11 @@ export class BoundObjectStore {
       await this.store.set(pendingKey,{...stage,phase:'PUBLISHING'});
       await this.writable();
       if (beforePublish) await beforePublish();
+      // Permit acquisition can await remote work. Recheck the exact pointer and
+      // current writer after that boundary, before attempting any publication.
+      await this.writable();
+      if (!samePointer(await this.store.get(key),previousPhysical))
+        throw new BrowserError('STALE_REVISION','Binding manifest changed before publication.');
       rootAttempted = true;
       let failure: unknown;
       let writeFailed = false;
@@ -367,6 +372,10 @@ export class BoundObjectStore {
       const observed = await this.store.get(key);
       if (samePointer(observed,root)) {
         await this.readRoot({root:parseRoot(observed,this.scope.epoch),epoch:this.scope.epoch});
+        // Reading immutable chunks is asynchronous. A changed pointer during
+        // verification invalidates the commit observation, not the evidence.
+        if (!samePointer(await this.store.get(key),root))
+          throw new BrowserError('EFFECT_UNKNOWN','Binding pointer changed during publication readback.');
         rootAttempted=false;
         return;
       }

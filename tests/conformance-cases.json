@@ -833,6 +833,16 @@
       "tier": "Integration",
       "file": "tests/integration/delivery-wait.test.ts",
       "name": "SDK delivery defaults to five seconds, preserves one durable handle and wakes concurrent scoped waiters"
+    },
+    {
+      "id": "FS-007:pointer-race-fence",
+      "clauses": [
+        "FS-007",
+        "STORE-003"
+      ],
+      "tier": "Integration",
+      "file": "tests/unit/binding-storage.test.ts",
+      "name": "Binding publication fences pointer changes during permit acquisition and successful byte readback"
     }
   ]
 }
