@@ -9,15 +9,15 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 obligations (atomic 
 
 ## Evidence
 
-Latest completed [CI 46446930632](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46446930632), `06d400bcb1227feb8a97ee3f7dd76b5e738b622c` / tree `191d48e6071290fb3f021b06174ac7c8a9de57f2`: 975 pass, 1 fail, 0 skip; 73 groups, 151 atomic obligations, 254 cases, 173 unresolved tiers. HTTP disconnect observer remains registered (neither ingress nor status abort signal). Capacity/package not run. Latest checkpoint adds capture fence/deadline regressions; CI pending. Last green transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159) is not strict qualification.
+Latest completed [CI 46448550536](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46448550536), `73ecb64eff71072298173237794950dab52c9bd5` / tree `74a6d0689cac5df2ddfd0fea9532380fa4a8cb54`: 977 pass, 1 fail, 0 skip; both new capture fence/deadline regressions pass. 73 groups, 152 atomic obligations, 257 cases, 173 unresolved tiers. HTTP disconnect observer remains registered (neither ingress nor status abort signal). Capacity/package not run. Latest checkpoint adds exact-XPI QuickJS Worker integration execution and independent artifact verification; CI pending. Last green transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159) is not strict qualification.
 
 ## Active checklist
 
 - [ ] C14/C16: restricted publication for native/mixed and batch COMPUTE+WRITE_SOURCE without READ_SOURCE. Scratch broker and write-only transfer start/chunk/abort retained; commit requires READ_SOURCE per MCP-002. Audit original-scope recovery, migration, terminal retention, quota/restart/writer fences and lost acknowledgments.
 - [ ] C15: prove recovery/build consumers, retire duplicate Resource runtime/routes/adapters/dependencies and obsolete transport paths after C14.
 - [ ] C16: truthful scoped readiness, Development consent, restricted profiles and existing Grant ceilings.
-- [ ] C17–C18: verify new capture failure-release/publication-deadline cases; packaged Firefox actual bound pixels, desktop/mobile, scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity, scoped MCP image delivery.
-- [ ] C19: packaged QuickJS Worker, source-free/restricted access, declared modules/files, staged writes, interruption/cancellation/revocation/restart, no source ACL expansion.
+- [ ] C17–C18: capture failure-release/publication-deadline unit cases passed; packaged Firefox actual bound pixels, desktop/mobile, scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity, scoped MCP image delivery.
+- [ ] C19: verify exact-XPI Worker integration probe (not Firefox), then actual packaged Firefox QuickJS Worker, source-free/restricted access, declared modules/files, staged writes, interruption/cancellation/revocation/restart, no source ACL expansion.
 - [ ] C20: scoped integration cursor, freshness/state convergence, native syntax/runtime telemetry and redaction.
 - [ ] C21: diagnose missing runtime disconnect signal; retain failing socket regression; independently verify bounded observer reclamation, wait/cancel/restart/revocation and cost.
 - [ ] C05/C06/C08/C09: compress SPEC (atomic requirements, preserve bounds/branches), independent mandatory cases/tier, exact-tree evidence, repository/package hygiene, proportionate fail-closed CI. Temporary extraction remains until semantic verification.

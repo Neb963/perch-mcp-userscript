@@ -10,6 +10,9 @@ test('CI scopes only verified documentation and knowledge package paths',()=>{
   assert.equal(scope('README.md','docs/OPERATOR.md','todo.md'),'docs');
   assert.equal(scope('knowledge/START-HERE.md','knowledge/skills/kv-plugin/SKILL.md'),'knowledge');
   assert.equal(scope('memory.md','knowledge/references/engineering.md'),'knowledge');
+  assert.equal(scope('scripts/verify-artifacts.ts','tests/integration/execution-worker.test.ts','todo.md'),'artifact');
+  assert.equal(scope('scripts/verify-artifacts.ts','knowledge/START-HERE.md'),'full');
+  assert.equal(scope('tests/integration/execution-worker.test.ts','apps/extension/src/compute.ts'),'full');
   for(const path of ['SPEC.md','package-lock.json','apps/extension/src/state-broker.ts',
     'apps/gateway/src/workspace.ts','packages/contracts/src/development-v2.ts',
     'tests/conformance-cases.json','scripts/build.ts','.github/workflows/verify-userscript.yml',

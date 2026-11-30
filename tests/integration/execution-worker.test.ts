@@ -2,11 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { build } from 'esbuild';
+import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { unzipSync } from 'fflate';
 import { createComputeWorkerClient, type ComputeFileBroker, type ExecutionError } from '../../apps/extension/src/compute.js';
 
 test('real dedicated Worker runs the bundled engine and timeout cannot freeze the controller', async () => {
-  const built = await build({ entryPoints:['apps/extension/src/compute-worker.ts'],bundle:true,format:'iife',platform:'browser',target:'firefox128',write:false,logLevel:'silent' });
-  const source = built.outputFiles[0]!.text;
+  // Artifact verification supplies the exact XPI. The source-mode test is
+  // integration evidence only; neither mode establishes Firefox CSP/ABI support.
+  const xpiPath=process.env.PERCH_PACKAGED_XPI;
+  let source:string;
+  if(xpiPath){
+    const xpi=await readFile(xpiPath);
+    const entry=unzipSync(xpi)['compute-worker.js'];
+    assert.ok(entry?.length,'XPI must contain the actual static Worker');
+    source=new TextDecoder('utf-8',{fatal:true}).decode(entry);
+    console.log(JSON.stringify({tier:'Integration',xpiSha256:createHash('sha256').update(xpi).digest('hex'),
+      workerSha256:createHash('sha256').update(entry).digest('hex'),runtime:process.version}));
+  }else{
+    const built=await build({entryPoints:['apps/extension/src/compute-worker.ts'],bundle:true,format:'iife',
+      platform:'browser',target:'firefox153',write:false,legalComments:'none',logLevel:'silent'});
+    source=built.outputFiles[0]!.text;
+  }
   const broker: ComputeFileBroker = { revision:async()=>'r1',read:async()=>new Uint8Array([0,255]),list:async()=>['scratch/binary'],writeBatch:async()=>({revision:'r2'}) };
   const client = createComputeWorkerClient(source, code => {
     const thread=new Worker(`const {parentPort}=require('node:worker_threads'); globalThis.fetch=()=>{throw new Error('Runtime network is forbidden')};globalThis.self={postMessage:m=>parentPort.postMessage(m),onmessage:null};parentPort.on('message',data=>self.onmessage?.({data}));\n${code}`,{eval:true});
@@ -14,10 +31,31 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
     thread.on('message',data=>adapter.onmessage?.({data} as MessageEvent));thread.on('error',()=>adapter.onerror?.({} as ErrorEvent));
     return adapter;
   });
-  assert.deepEqual((await client.execute({js:'return Array.from(await fs.readFile("scratch/binary"));',files:broker})).result,[0,255]);
+  assert.deepEqual((await client.execute({js:'return Array.from(await fs.readFile("scratch/binary"));',files:broker,
+    fileAccess:{read:['scratch/binary'],write:[],maxReads:1,maxWrites:0}})).result,[0,255]);
   const access={read:[],write:[],maxReads:0,maxWrites:0};
-  const globals=await client.execute({js:'globalThis.fixtureMarker=42; return [typeof window,typeof fetch,typeof browser,typeof GM_getValue,typeof process,typeof require,typeof postMessage];',files:broker,fileAccess:access});
-  assert.deepEqual(globals.result,Array(7).fill('undefined'));
+  assert.equal((await client.execute({js:'return 6*7;',files:{...broker,
+    read:async()=>assert.fail('Pure guest read source'),list:async()=>assert.fail('Pure guest listed source'),
+    writeBatch:async()=>assert.fail('Pure guest published source')},fileAccess:access})).result,42);
+  const pinned=await client.execute({js:'const m=await import("fixture@1.0.0");return m.value;',files:broker,
+    modules:{'fixture@1.0.0':'export const value=23;'},fileAccess:access});
+  assert.equal(pinned.result,23);
+  await assert.rejects(client.execute({js:'return (await import("missing@1.0.0")).value;',files:broker,
+    modules:{'fixture@1.0.0':'export const value=23;'},fileAccess:access}));
+  let staged=0;
+  const stagedResult=await client.execute({js:'await fs.writeTextFile("scratch/out","exact");return await fs.readTextFile("scratch/out");',
+    files:{...broker,read:async()=>assert.fail('Staged read escaped guest'),
+      writeBatch:async(writes,revision)=>{
+        staged++;assert.equal(revision,'r1');
+        assert.deepEqual(writes.map(w=>({path:w.path,bytes:Array.from(w.bytes??[])})),
+          [{path:'scratch/out',bytes:[101,120,97,99,116]}]);return {revision:'r2'};
+      }},fileAccess:{read:['scratch/out'],write:['scratch/out'],maxReads:1,maxWrites:1}});
+  assert.equal(stagedResult.result,'exact');
+  assert.equal(staged,1);
+  assert.deepEqual(stagedResult.filesWritten,['scratch/out']);
+  assert.deepEqual(stagedResult.effects,[{kind:'files',paths:['scratch/out'],revision:'r2',outcome:'verified'}]);
+  const globals=await client.execute({js:'globalThis.fixtureMarker=42; return [typeof window,typeof document,typeof fetch,typeof browser,typeof chrome,typeof XMLHttpRequest,typeof WebSocket,typeof process,typeof require,typeof postMessage];',files:broker,fileAccess:access});
+  assert.deepEqual(globals.result,Array(10).fill('undefined'));
   assert.equal((await client.execute({js:'return typeof fixtureMarker;',files:broker,fileAccess:access})).result,'undefined');
   let publications = 0;
   const limited = {...broker, writeBatch:async () => { publications++; return {revision:'r2'}; }};
@@ -28,6 +66,15 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
   assert.equal(publications,0,'denied v2 child call must occur before flushing staged writes');
   let controllerTicks=0;
   const timer=setInterval(()=>controllerTicks++,5);
-  await assert.rejects(client.execute({js:'while(true){}',timeoutMs:100,files:broker}), (error:ExecutionError)=>error.code==='TIMEOUT');
-  clearInterval(timer);assert.ok(controllerTicks>=2,'parent controller remains responsive during runaway guest loop');
+  try{
+    await assert.rejects(client.execute({js:'while(true){}',timeoutMs:100,files:broker,fileAccess:access}),
+      (error:ExecutionError)=>error.code==='TIMEOUT');
+    assert.ok(controllerTicks>=2,'parent controller remains responsive during runaway guest loop');
+  }finally{clearInterval(timer);}
+  const abort=new AbortController();
+  let entered=false;
+  await assert.rejects(client.execute({js:'while(true){}',timeoutMs:5000,signal:abort.signal,fileAccess:access,
+    files:{...broker,revision:async()=>{entered=true;abort.abort();return 'r1';}}}),
+    (error:ExecutionError)=>error.code==='CANCELLED'&&error.effectState==='NONE');
+  assert.equal(entered,true,'cancellation occurs after real Worker broker entry');
 });

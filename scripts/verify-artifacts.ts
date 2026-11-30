@@ -144,4 +144,11 @@ try {
   await rm(extracted, { recursive: true, force: true });
 }
 
-console.log(JSON.stringify({verifiedFiles:checked.size,sourceCommit:release.sourceCommit,sourceTree:release.sourceTree,bundledWorkerHealth:"PASS",artifacts:release.artifacts}));
+// Execute the actual static Worker bytes extracted from this verified XPI.
+// This is a dedicated Node Worker integration probe, not packaged Firefox
+// execution or proof of its CSP, compositor, or provider compatibility.
+execFileSync(process.execPath,["--import","tsx","--test","tests/integration/execution-worker.test.ts"],{
+  stdio:"inherit",env:{...process.env,PERCH_PACKAGED_XPI:"dist/perch-mcp-firefox.xpi"},timeout:120_000,
+});
+console.log(JSON.stringify({verifiedFiles:checked.size,sourceCommit:release.sourceCommit,sourceTree:release.sourceTree,
+  bundledWorkerHealth:"PASS",packagedComputeWorkerIntegration:"PASS",packagedFirefox:"NOT_VERIFIED",artifacts:release.artifacts}));

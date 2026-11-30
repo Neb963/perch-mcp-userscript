@@ -44,7 +44,7 @@ jobs:
           scope=full
           previous=unavailable
           if [[ "$EVENT" == pull_request && "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE^{commit}" && git merge-base --is-ancestor "$BEFORE" HEAD; then
-            if candidate=$(git diff --name-only --no-renames -z "$BEFORE" HEAD | node scripts/verification-scope.mjs) && [[ "$candidate" == docs || "$candidate" == knowledge ]]; then
+            if candidate=$(git diff --name-only --no-renames -z "$BEFORE" HEAD | node scripts/verification-scope.mjs) && [[ "$candidate" == docs || "$candidate" == knowledge || "$candidate" == artifact ]]; then
               if previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify-userscript.yml/runs?head_sha=$BEFORE&status=completed" --jq '.workflow_runs[0].conclusion // empty') && [[ -n "$previous" ]]; then
                 scope="$candidate"
               fi
@@ -72,10 +72,11 @@ jobs:
           node-version: "22"
           cache: npm
       - name: Install locked dependencies
+        id: dependencies
         if: steps.scope.outputs.scope != 'docs'
         run: npm ci --no-fund
       - name: Static typecheck
-        if: steps.scope.outputs.scope == 'full'
+        if: steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'artifact'
         run: npm run typecheck
       - name: Unit and integration tests
         if: steps.scope.outputs.scope == 'full'
@@ -84,7 +85,7 @@ jobs:
         if: steps.scope.outputs.scope == 'knowledge'
         run: node --import tsx --test tests/unit/conformance.test.ts
       - name: Offline v2 capacity measurement (no provider/deployment)
-        if: steps.scope.outputs.scope == 'full'
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' && (success() || inputs.qualification == true) }}
         env:
           BENCHMARK_HISTORIES: "0"
           BENCHMARK_NATIVE: "true"
@@ -125,13 +126,15 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Build Firefox XPI, Worker and agent knowledge
-        if: steps.scope.outputs.scope != 'docs'
+        id: build
+        if: ${{ !cancelled() && steps.scope.outputs.scope != 'docs' && steps.scope.outputs.scope != '' && steps.dependencies.outcome == 'success' }}
         run: npm run build
-      - name: Verify release package hashes
-        if: steps.scope.outputs.scope != 'docs'
+      - name: Verify release package hashes and isolated packaged Workers
+        id: artifacts
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run verify:artifacts
       - name: Cloudflare Worker dry-run (no deployment)
-        if: steps.scope.outputs.scope == 'full'
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' && (success() || inputs.qualification == true) }}
         run: npx wrangler deploy --dry-run --config apps/gateway/wrangler.jsonc
       - name: Publish tested release packages
         if: steps.scope.outputs.scope == 'full'
@@ -149,7 +152,7 @@ jobs:
           retention-days: 30
 
       - name: Require strict offline conformance for qualification
-        if: steps.scope.outputs.scope == 'full' && inputs.qualification == true
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && inputs.qualification == true }}
         env:
           PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node scripts/audit-conformance.mjs --strict --evidence "$RUNNER_TEMP/test-evidence.json"
