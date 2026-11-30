@@ -209,3 +209,32 @@ test('F03 changed prior local pointer requires renewed inspection and retains th
   assert.deepEqual(await (await adopted.localView()).read('scratch/reviewed.txt'),utf8.encode('reviewed private bytes'));
   assert.deepEqual(f.paths,['/api/v1/tab/claim','/api/v1/tab/release']);
 });
+
+
+test('historical archive enumerates operation-only Epochs and preserves valid cross-Epoch chunks despite corrupt siblings', async () => {
+  const f=await fixture();
+  f.offline();
+  const current=await resolveBindingStorage({...tuple,epoch:2},()=>undefined);
+  const operationOnly=await resolveBindingStorage({...tuple,epoch:3},()=>undefined);
+  const operationKey=operationOnly.epochPrefix+':operation:operation-unknown';
+  await f.store.set(operationKey,{operationId:'operation-unknown',status:'UNKNOWN',epoch:3});
+  const validRoot=await f.store.get<Record<string,unknown>>(f.scope.epochPrefix+':root:local');
+  assert.ok(validRoot);
+  // Version 3 explicitly refers to immutable original-Epoch chunks.
+  assert.equal(validRoot.version,3);
+  await f.store.set(current.epochPrefix+':root:local',validRoot);
+  await f.store.set(current.epochPrefix+':stage:bad',{root:'corrupt'});
+  const inventory=await f.controller.localRecoveryScopes();
+  const selected=inventory.find(row=>row.epoch===2)!;
+  const operationScope=inventory.find(row=>row.epoch===3)!;
+  assert.ok(selected&&operationScope);
+  const archive=JSON.parse(await f.controller.exportLocalRecovery(selected.id)) as {metadataWarning?:string;records:Array<{key:string}>};
+  assert.match(archive.metadataWarning??'',/historical references could not be parsed/);
+  const chunkKeys=(await f.store.list()).filter(key=>key.startsWith(f.scope.epochPrefix+':chunk:'));
+  assert.ok(chunkKeys.length>0);
+  for(const key of chunkKeys)assert.ok(archive.records.some(row=>row.key===key));
+  assert.ok(!archive.records.some(row=>row.key===operationKey));
+  const operationArchive=JSON.parse(await f.controller.exportLocalRecovery(operationScope.id)) as {records:Array<{key:string}>};
+  assert.deepEqual(operationArchive.records.map(row=>row.key),[operationKey]);
+  assert.deepEqual(f.paths,[]);
+});

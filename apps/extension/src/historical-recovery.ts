@@ -53,7 +53,7 @@ interface ScopeRow {
   prefix: string;
   journalKeys: string[];
   stageKeys: string[];
-  checkpointCount: number;
+  checkpointIds: Set<string>;
   keys: string[];
 }
 export interface HistoricalJournal {
@@ -98,7 +98,7 @@ async function indexedScopes(store: KeyValueStore): Promise<ScopeRow[]> {
     let row = scopes.get(prefix);
     if (!row) {
       row = {identity: {installationId, workspaceId: workspaceId!, assignmentGeneration, bindingGeneration,
-        nativeIdentityDigest: nativeIdentityDigest!, epoch}, prefix, journalKeys: [], stageKeys: [], checkpointCount: 0, keys: []};
+        nativeIdentityDigest: nativeIdentityDigest!, epoch}, prefix, journalKeys: [], stageKeys: [], checkpointIds: new Set(), keys: []};
       scopes.set(prefix, row);
     }
     // The local HMAC secret is not evidence and must never leave storage.
@@ -106,16 +106,19 @@ async function indexedScopes(store: KeyValueStore): Promise<ScopeRow[]> {
     row.keys.push(key);
     if (suffix!.startsWith('journal:')) row.journalKeys.push(key);
     else if (suffix!.startsWith('stage:')) row.stageKeys.push(key);
-    else if (suffix!.startsWith('root:checkpoint:')) row.checkpointCount++;
+    else if (suffix!.startsWith('root:checkpoint:')) row.checkpointIds.add(suffix!.slice('root:checkpoint:'.length));
+    else if (suffix!.startsWith('checkpoint:')) row.checkpointIds.add(suffix!.slice('checkpoint:'.length));
   }
-  return [...scopes.values()].filter(row => row.journalKeys.length || row.stageKeys.length || row.checkpointCount || row.keys.some(key => key.endsWith(':root:local') || key.startsWith(row.prefix + ':compat:')))
+  // Include operation-only, metadata-only and orphan-chunk-only Epochs. An
+  // otherwise incomplete record set remains exportable evidence, not proof of adoption.
+  return [...scopes.values()].filter(row => row.keys.length > 0)
     .sort((a, b) => a.identity.workspaceId.localeCompare(b.identity.workspaceId) ||
       b.identity.assignmentGeneration - a.identity.assignmentGeneration ||
       b.identity.bindingGeneration - a.identity.bindingGeneration || b.identity.epoch - a.identity.epoch);
 }
 async function describe(row: ScopeRow): Promise<HistoricalRecoveryScope> {
   return {id: await digest(row.prefix), ...row.identity, journalCount: row.journalKeys.length,
-    stageCount: row.stageKeys.length, checkpointCount: row.checkpointCount};
+    stageCount: row.stageKeys.length, checkpointCount: row.checkpointIds.size};
 }
 export async function listHistoricalRecoveryScopes(store: KeyValueStore): Promise<HistoricalRecoveryScope[]> {
   const indexed = await indexedScopes(store);
@@ -266,12 +269,18 @@ export async function unresolvedHistoricalStages(store: KeyValueStore, prefix: s
 }
 export async function exportHistoricalRecovery(store: KeyValueStore, scopeId: string): Promise<string> {
   const selected = await requireHistoricalRecoveryScope(store, scopeId);
-  let referenced: string[] = [];
+  const referenced = new Set<string>();
   let metadataWarning: string | undefined;
-  try { referenced = await boundEpochChunkKeys(store, selected.prefix, selected.keys); }
-  catch (error) {
-    if (!(error instanceof BrowserError) || error.code !== 'STORAGE_CORRUPT') throw error;
-    metadataWarning = 'Some historical references could not be parsed. Raw records from the selected Epoch were retained.';
+  // A corrupt sibling must not hide independently valid historical references.
+  // Ordinary adoption and GC still use the strict all-or-nothing parser.
+  for (const key of selected.keys) {
+    if (!key.startsWith(selected.prefix + ':root:') && !key.startsWith(selected.prefix + ':stage:')) continue;
+    try {
+      for (const chunk of await boundEpochChunkKeys(store, selected.prefix, [key])) referenced.add(chunk);
+    } catch (error) {
+      if (!(error instanceof BrowserError) || error.code !== 'STORAGE_CORRUPT') throw error;
+      metadataWarning = 'Some historical references could not be parsed. Raw records from the selected Epoch were retained.';
+    }
   }
   const keys = [...new Set([...selected.keys, ...referenced])].sort();
   if (keys.length > maxScopeRecords) throw new BrowserError('LIMIT_EXCEEDED', 'Exact historical archive exceeds its record limit.');

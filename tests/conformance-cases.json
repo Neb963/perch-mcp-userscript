@@ -932,6 +932,15 @@
       "tier": "Unit",
       "file": "tests/unit/firefox-storage-broker-scope.test.ts",
       "name": "orphan collection broker derives exact current Binding and rejects stale caller or deletion selectors"
+    },
+    {
+      "id": "STORE-003:quarantined-reference-export",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/historical-recovery.test.ts",
+      "name": "historical archive enumerates operation-only Epochs and preserves valid cross-Epoch chunks despite corrupt siblings"
     }
   ]
 }
