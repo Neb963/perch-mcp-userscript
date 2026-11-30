@@ -11,7 +11,7 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification
 
 Last green full transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): 942 passed; typecheck, capacity, packaging and Worker dry-run passed. Not strict qualification.
 
-Latest completed [CI 46419810833](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46419810833), `35e161afd5cc7d630203d069406cd59729c90bec` / tree `5c5303ff26e4b4b05f30bfd0e5674b3f8d72eec6`: typecheck passed; 956 passed, two failed (HTTP disconnect; scoped child call returned ReferenceError instead of SCOPE_DENIED), zero skipped/cancelled. New module integrity cases and C20 redaction regression passed. Capacity/build not run. Current candidate preserves explicit child-tool denial in guest without host dispatch. Await exact-head CI.
+Latest completed [CI 46420502539](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46420502539), `d3c22f216d7653446114cf4a413dab9f1ec57d8b` / tree `a015a9e14a0be574017febe291f369f402331922`: typecheck passed; 957 passed, one failed (HTTP disconnect observer cleanup), zero skipped/cancelled tests. C19 explicit guest-local denial and module integrity, and C20 ring redaction passed. Capacity/build not run. Current source candidate `0c4e9f26` includes the shared private publication primitive and atomic compute obligations with staged visibility/discard tests; [CI 46420864603](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46420864603) in progress.
 
 ## Active checklist
 
@@ -20,7 +20,7 @@ Latest completed [CI 46419810833](https://github.com/Neb963/perch-mcp-userscript
 - [ ] C16: scoped readiness, explicit Development consent, restricted permissions; preserve Grant ceilings.
 - [ ] C17–C18: actual packaged Firefox privileged acquisition/publication, desktop/mobile/scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity and standard MCP image delivery.
 - [ ] C19: verify denial compatibility, scoped staged visibility/discard cases and module integrity; add runtime lifecycle and remaining declaration cases; packaged QuickJS Worker, staged writes, interruption/revocation/restart, source-free and restricted publication.
-- [ ] C20: verify restored independent ring redaction and structured regression; verify bounds; finish freshness/state, cursor gaps, syntax unavailable/error branches and native/Firefox paths.
+- [ ] C20: independent ring redaction and structured regression passed; verify remaining bounds; finish freshness/state, cursor gaps, syntax unavailable/error branches and native/Firefox paths.
 - [ ] C21: diagnose absent HTTP disconnect abort signal; preserve failing direct-socket test, investigate runtime response/SDK cancellation semantics; verify expired observer reclamation independently of execution deadline; immediate disconnect remains unqualified. Verify wait bounds, deadline, cancellation, restart, authorization and cost.
 - [ ] C05/C06/C08/C09: compact SPEC without losing obligations/limits; finish independent atomic mandatory cases and tiers, exact clean-tree evidence, repository/package hygiene and fail-closed targeted CI. Retain temporary extraction until semantic review.
 - [ ] C22: remaining governed src fetch, native Save verification, receipts, completion reserve, OAuth code 60s and capacity targets; no closure before prerequisites.
