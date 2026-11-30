@@ -17,6 +17,16 @@ const object=(x:unknown):x is RecordValue=>!!x&&typeof x==='object'&&!Array.isAr
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const ordinary=['SUCCEEDED','REJECTED','CANCELLED'];
 const active=(p:VerifiedOperationJournal)=>p.phase==='DISPATCHED'||p.phase==='RUNNING';
+const stepPending=['RUNNING','STAGED'];
+const stepTerminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL','DISCARDED','SKIPPED'];
+const stepFields=['index','stepId','id','tool','status','effectState','code','paths','revision'];
+const validStep=(s:unknown,i:number,p:VerifiedOperationJournal):boolean=>
+  object(s)&&Object.keys(s).every(k=>stepFields.includes(k))&&s.index===i&&s.stepId===p.operationId+':'+i&&
+  typeof s.tool==='string'&&s.tool.length>0&&s.tool.length<=100&&
+  (s.id===undefined||typeof s.id==='string')&&
+  [...stepPending,...stepTerminal].includes(String(s.status))&&
+  ['NONE','KNOWN','UNKNOWN','PARTIAL'].includes(String(s.effectState))&&
+  (!stepPending.includes(String(s.status))||s.effectState==='NONE');
 const fields=['operationId','digest','epoch','tool','status','createdAt','deadlineMs','segments','steps','result','resultExpiresAt','gatewayAcceptedAt'];
 function valid(value:unknown,p:VerifiedOperationJournal):value is RecordValue{
   if(!object(value)||Object.keys(value).some(k=>!fields.includes(k))||
@@ -26,7 +36,8 @@ function valid(value:unknown,p:VerifiedOperationJournal):value is RecordValue{
     !Array.isArray(value.segments)||value.segments.length>128||
     !value.segments.every((s,i)=>segmentRequestSchema.safeParse(s).success&&s.sequence===i)||
     !Array.isArray(value.steps)||value.steps.length>32||
-    !value.steps.every((s,i)=>s===null||object(s)&&s.index===i&&s.stepId===p.operationId+':'+i))return false;
+    (p.tool!=='batch'&&value.steps.length!==0)||
+    !Array.from(value.steps).every((s,i)=>validStep(s,i,p)))return false;
   if(value.status==='RUNNING')return value.result===undefined&&value.resultExpiresAt===undefined&&value.gatewayAcceptedAt===undefined;
   return [...ordinary,'UNKNOWN','PARTIAL'].includes(String(value.status))&&
     object(value.result)&&value.result.operationId===p.operationId&&value.result.status===value.status&&
@@ -65,13 +76,22 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Verif
     return;
   }
   if(previous.status!=='RUNNING'||next.gatewayAcceptedAt!==undefined||same(previous,next)||
-    p.phase==='DISPATCHED'||(!p.mayProgress&&next.status==='RUNNING'))throw denied();
+    p.phase==='DISPATCHED'||(!active(p)&&next.status==='RUNNING'))throw denied();
   if(!active(p)&&p.phase!=='UNKNOWN'&&
     (next.status!==p.phase||await receiptDigest(next.result)!==p.terminalDigest))throw denied();
   const oldSegments=previous.segments as unknown[],newSegments=next.segments as unknown[];
   if(oldSegments.length>newSegments.length||!oldSegments.every((v,i)=>same(v,newSegments[i]))||
     !p.mayProgress&&oldSegments.length!==newSegments.length)throw denied();
-  const oldSteps=previous.steps as Array<RecordValue|null>,newSteps=next.steps as Array<RecordValue|null>;
-  if(oldSteps.length>newSteps.length||!oldSteps.every((v,i)=>!v||same(v,newSteps[i])||
-    v.status==='STAGED'&&!!newSteps[i]&&v.stepId===newSteps[i]!.stepId&&v.tool===newSteps[i]!.tool&&v.id===newSteps[i]!.id))throw denied();
+  const oldSteps=previous.steps as RecordValue[],newSteps=next.steps as RecordValue[];
+  if(oldSteps.length>newSteps.length||!oldSteps.every((v,i)=>{
+    const n=newSteps[i];
+    return same(v,n)||!!n&&stepPending.includes(String(v.status))&&
+      stepTerminal.includes(String(n.status))&&v.stepId===n.stepId&&v.tool===n.tool&&v.id===n.id;
+  }))throw denied();
+  // Cancelled/expired execution may finish recording already-started step
+  // outcomes and skipped successors, but cannot create new executable intent.
+  if(!p.mayProgress&&newSteps.slice(oldSteps.length).some(s=>
+    !['SKIPPED','DISCARDED','CANCELLED','REJECTED'].includes(String(s.status))||s.effectState!=='NONE'))throw denied();
+  if(!p.mayProgress&&next.status==='RUNNING'&&
+    (p.tool!=='batch'||same(oldSteps,newSteps)))throw denied();
 }
