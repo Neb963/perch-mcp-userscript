@@ -215,6 +215,8 @@ export class BrowserController {
         throw Object.assign(new Error("This Workspace belongs to another browser installation. Rebind explicitly to revoke old Grants."),
           {code:"BINDING_MISMATCH"});
       const scoped = workspace.contractVersion === 2;
+      if(this.storageLease&&!scoped)
+        throw new BrowserError('UPGRADE_REQUIRED','Firefox extension requires a current v2 Workspace.');
       let candidateVfs = scoped ? undefined : new VirtualFileSystem(this.adapter, this.store, workspaceId);
       stage = "LOCAL_JOURNAL";
       this.lastAttachStage = stage;
@@ -1315,6 +1317,7 @@ export class BrowserController {
   }
   private async executeOperation(raw: unknown, lease: Lease): Promise<void> {
     if (lease.contractVersion === 2) return this.executeScopedOperation(raw, lease);
+    if(this.storageLease)throw new BrowserError('UPGRADE_REQUIRED','Firefox extension cannot execute a retired operation.');
     const envelope = validateEnvelope(raw);
     const vfs = this.vfs!;
     if (
