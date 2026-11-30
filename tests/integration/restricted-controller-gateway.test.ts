@@ -23,6 +23,7 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
  const sender:ExtensionSender={id,frameId:0,documentId:crypto.randomUUID(),documentLifecycle:'active',url,origin:'https://perchance.org',tab:{id:7,url}};
  const listeners:((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)[]=[];
  const privateCalls:{action:string;ok:boolean;code?:string}[]=[];
+ let losePublicationAck=false;
  const dispatch=async(message:unknown,from:ExtensionSender)=>{
    for(const listener of listeners){const reply=listener(message,from);if(reply!==undefined){
      const response=await reply;
@@ -30,6 +31,10 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
      if(row.op==='compute_private'){
        const result=response as {ok?:boolean;code?:string};
        privateCalls.push({action:String(row.value?.action),ok:result.ok===true,code:result.code});
+       if(losePublicationAck&&row.value?.action==='publish'&&result.ok===true){
+         losePublicationAck=false;
+         throw Error('fixture lost successful privileged publication response');
+       }
      }
      return response;
    }}
@@ -104,6 +109,24 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
      assert.ok(!(await client.list()).includes(root));
      assert.equal((await syntheticMcp(h,f,token,'execute_js',args)).operationId,final.operationId);
      assert.equal((await new BoundObjectStore(store,scope,64*1024*1024).localView()).revision.value,view.revision.value);
+     // Inject transport failure only after the privileged publisher has committed.
+     // The SDK must not report a known rejection or replay the operation.
+     losePublicationAck=true;
+     const uncertainKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+     const uncertainArgs={target,operationKey:uncertainKey,js:'await fs.writeTextFile("scratch/restricted.txt", "committed without acknowledgement");',
+       access:{write:['scratch/restricted.txt']},waitMs:10000};
+     const first=await syntheticMcp(h,f,token,'execute_js',uncertainArgs);
+     const uncertain=first.phase==='UNKNOWN'?first:await syntheticMcp(h,f,token,'operation_status',{target,operationKey:uncertainKey,waitMs:10000});
+     assert.equal(uncertain.phase,'UNKNOWN',JSON.stringify(uncertain));
+     assert.equal(uncertain.effectState,'UNKNOWN');
+     assert.equal(losePublicationAck,false);
+     const committed=await new BoundObjectStore(store,scope,64*1024*1024).localView();
+     assert.equal(new TextDecoder().decode(await committed.read('scratch/restricted.txt')),'committed without acknowledgement');
+     assert.notEqual(committed.revision.value,view.revision.value);
+     assert.equal((await syntheticMcp(h,f,token,'execute_js',uncertainArgs)).operationId,uncertain.operationId);
+     assert.equal((await new BoundObjectStore(store,scope,64*1024*1024).localView()).revision.value,committed.revision.value);
+     assert.equal(privateCalls.filter(call=>call.action==='publish'&&call.ok).length,2);
+     await assert.rejects(client.get(root));
      return;
    }
    if(profile==='WRITE_SOURCE'){

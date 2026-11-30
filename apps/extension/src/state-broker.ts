@@ -530,6 +530,8 @@ export class BackgroundStateClient implements KeyValueStore {
     parseStateRequest(request);
     let raw=await this.runtime.sendMessage(request);
     if(raw&&typeof raw==="object"&&!Array.isArray(raw) &&
+       (raw as Partial<StateResponse>).requestId===requestId&&
+       (raw as Partial<StateResponse>).ok===false&&
        (raw as {code?:unknown}).code==="SCOPE_UNBOUND"&&this.lastLease) {
       // Exactly one fresh gateway validation after background restart.
       // Never retry an unacknowledged write or a revoked permit.

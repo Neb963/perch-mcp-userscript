@@ -11,7 +11,7 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification
 
 Last green full transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): 942 passed; typecheck, capacity, packaging and Worker dry-run passed. Not strict qualification.
 
-Latest completed source [CI 46431332085](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46431332085), `d121f5f90947c7f6bd2eb9e24cf5b6b6afd4df47` / tree `4d47fba1544e86f272d3cabde60bba9ea80ae961`: typecheck passed; 963 passed, five failed (HTTP disconnect observer cleanup, restricted scratch SDK and three private compute unit cases), zero skipped/cancelled. 175 unresolved conformance tiers; capacity/build not run. Current checkpoint fixes literal-backslash revision validation after verified publication and aligns independent unit permit fixture with schema field order. SDK receipt now asserts exact committed revision, path, result and effect. CI pending; no closure.
+Latest completed source [CI 46436565981](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46436565981), `d0569e53467b58c3e910d75bd50c1cadbb43f1e3` / tree `741f6a16485f04c8d2466f4b2dc052deeaeb4e6b`: typecheck passed; 967 passed, one failed (HTTP disconnect observer cleanup), zero skipped/cancelled. All four prior restricted scratch failures resolved. 175 unresolved conformance tiers; capacity/build not run. Next checkpoint requires exact correlated negative acknowledgement before automatic lease rebind/retry; adds restricted publication quota/atomic lost-ack and SDK transport lost-ack regressions. CI pending; no closure.
 
 ## Active checklist
 
@@ -34,4 +34,4 @@ Latest completed source [CI 46431332085](https://github.com/Neb963/perch-mcp-use
 
 ## Resume
 
-Read exact remote HEAD/CI. Verify restricted scratch SDK and broker regressions; if any fail diagnose from logs. Then extend exact restricted publication to native/mixed and batch writes without READ_SOURCE. Retain VFS serialization and storage fences, not expanded source ACL. Audit lost acknowledgment, quota, restart and stale proof; continue independent C17–C21/C05/C08 work past the disconnect blocker.
+Read exact remote HEAD/CI. Verify new restricted publication failure-injection regressions; if any fail diagnose from logs. Then extend exact restricted publication to native/mixed and batch writes without READ_SOURCE. Retain VFS serialization and storage fences, not expanded source ACL. Audit lost acknowledgment, quota, restart and stale proof; continue independent C17–C21/C05/C08 work past the disconnect blocker.

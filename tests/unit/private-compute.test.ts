@@ -93,3 +93,44 @@ test('restricted compute does not overwrite a changed local root',async()=>{
     assert.deepEqual(view.files.map(file=>file.path),['scratch/other.txt']);
   }finally{await broker.run(publication,{action:'abort',token},allow).catch(()=>undefined);}
 });
+
+for(const failure of ['quota-before-commit','ack-lost-after-commit'] as const)
+test('restricted private publication distinguishes '+failure+' by exact readback',async()=>{
+  class FaultStore extends MemoryStore {
+    attempts=0;
+    override async compareAndSet<T>(key:string,expected:unknown,value:T):Promise<boolean>{
+      if(!key.endsWith(':root:local'))return super.compareAndSet(key,expected,value);
+      this.attempts++;
+      if(failure==='quota-before-commit')throw new BrowserError('QUOTA_EXCEEDED','fixture quota');
+      assert.equal(await super.compareAndSet(key,expected,value),true);
+      throw Error('fixture lost atomic publication acknowledgement');
+    }
+  }
+  const store=new FaultStore();
+  const {broker,objects,prepare}=await fixture(store);
+  const {publication,begin,chunk,publish,token}=await prepare();
+  try{
+    await broker.run(publication,begin,allow);
+    await broker.run(publication,chunk,allow);
+    const before=await objects.localView();
+    if(failure==='quota-before-commit'){
+      await assert.rejects(broker.run(publication,publish,allow),{code:'QUOTA_EXCEEDED'});
+      const after=await objects.localView();
+      assert.equal(after.revision.value,before.revision.value);
+      assert.equal(after.files.length,0);
+    }else{
+      const result=await broker.run(publication,publish,allow) as {revision:string};
+      const after=await objects.localView();
+      assert.equal(after.revision.value,result.revision);
+      assert.notEqual(after.revision.value,before.revision.value);
+      assert.deepEqual(await after.read(path),bytes);
+    }
+    const journals=(await store.list()).filter(key=>key.includes(':journal:'));
+    assert.equal(journals.length,1);
+    const journal=await store.get<{state:string;gatewayOperationId:string}>(journals[0]!);
+    assert.equal(journal?.gatewayOperationId,publication.operationId);
+    assert.equal(journal?.state,failure==='quota-before-commit'?'REJECTED':'SUCCEEDED');
+    await assert.rejects(broker.run(publication,publish,allow),{code:'STALE_REVISION'});
+    assert.equal(store.attempts,1);
+  }finally{await broker.run(publication,{action:'abort',token},allow).catch(()=>undefined);}
+});
