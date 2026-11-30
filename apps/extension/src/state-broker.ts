@@ -4,6 +4,7 @@ import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type Verifie
 import { journalKey,journalOperationId,validateJournalRead,validateJournalWrite } from "./operation-journal-access.js";
 import { SCOPE_CHANNEL } from "./protocol.js";
 import { executePrivateStaging } from "./private-staging.js";
+import { RestrictedPrivateCompute } from "./private-compute.js";
 import { StorageProofError, type ClaimedLease } from "./storage-lease-authority.js";
 import {physicalLocalKey,logicalLocalKey,
  type VerifiedAliasRoot} from "./storage-compat-keys.js";
@@ -58,7 +59,7 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "stage_write" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
+export type StorageOperation = "compute_private" | "stage_write" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
   requestId: string;
@@ -122,10 +123,10 @@ export function parseStateRequest(value: unknown): StateRequest {
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
       !REQUEST_ID.test(row.requestId) ||
-      !["stage_write","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
+      !["compute_private","stage_write","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
-  const allowed=op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
+  const allowed=op==="compute_private"||op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
     op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
       op==="prune_checkpoints"||op==="collect_orphans"||op==="prune_operations"||op==="prune_transfers" ? ["type","requestId","op","key"] :
       ["type","requestId","op","key"];
@@ -137,7 +138,7 @@ export function parseStateRequest(value: unknown): StateRequest {
   } else {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
-    if (op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+    if (op==="compute_private"||op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
     if(op==="pin_checkpoint"&&!validPinRequest(row.value))throw invalid();
   }
   let json: string | undefined;
@@ -179,6 +180,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
     operatorReceiptPrefix: OperatorReceiptPrefix=async()=>null,
     operationJournal:CurrentOperationJournal=async()=>null): void {
   const stagingWriters=new Set<string>();
+  const privateCompute=new RestrictedPrivateCompute(store);
   runtime.onMessage.addListener((message,sender) => {
     if (!message || typeof message!=="object" || Array.isArray(message) ||
         (message as {type?:unknown}).type!==REQUEST_TYPE) return undefined;
@@ -196,7 +198,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // claimed inside a page-origin or content message. Missing/corrupt
         // identity must not expose historical foreign-installation data.
         const key=req.key??"";
-        if(req.op==="stage_write"||req.op==="journal_get"||req.op==="journal_set"){
+        if(req.op==="compute_private"||req.op==="stage_write"||req.op==="journal_get"||req.op==="journal_set"){
           const id=journalOperationId(key);
           if(!id)return {ok:false,requestId,code:"SCOPE_DENIED"};
           const proof=await operationJournal(sender,id);
@@ -209,7 +211,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             sameStorageAuthority(proof.scope,next.scope)&&proof.operationId===next.operationId&&
             proof.grantId===next.grantId&&proof.phase===next.phase&&proof.mayProgress===next.mayProgress&&proof.tool===next.tool&&
             proof.deadlineMs===next.deadlineMs&&proof.terminalDigest===next.terminalDigest&&
-            JSON.stringify(proof.staging)===JSON.stringify(next.staging);
+            JSON.stringify(proof.staging)===JSON.stringify(next.staging)&&
+            (req.op!=="compute_private"||JSON.stringify(proof.computePublication)===JSON.stringify(next.computePublication));
           const verify=async(mutated:boolean)=>{
             try{
               if(!(await authorize(sender,req))||await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||
@@ -221,12 +224,13 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           if(proof.operationId!==id||journalKey(proof)!==key||proof.scope.expiresAt<=Date.now()||
             await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||!(await authorize(sender,req)))
             return {ok:false,requestId,code:"SCOPE_DENIED"};
-          if(req.op==="stage_write"){
+          if(req.op==="stage_write"||req.op==="compute_private"){
             const binding=key.slice(0,key.lastIndexOf(':epoch:'));
             if(stagingWriters.has(binding))throw new BrowserError("NATIVE_CONFLICT","Another staging request is still settling.");
             stagingWriters.add(binding);
             try {
-              const value=await executePrivateStaging(store,proof,req.value,verify);
+              const value=req.op==="compute_private"?await privateCompute.run(proof,req.value,verify):
+                await executePrivateStaging(store,proof,req.value,verify);
               return {ok:true,requestId,value};
             } finally {stagingWriters.delete(binding);}
           }
@@ -517,7 +521,7 @@ export class BackgroundStateClient implements KeyValueStore {
     const requestId=crypto.randomUUID();
     const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
     const request={type:REQUEST_TYPE,requestId,op,
-      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
+      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="compute_private"||op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
       ...(op==="list"&&this.lastLease?{scopeRequired:true}:{}),
       ...(op==="list"&&cursor!==undefined?{cursor}:{})} as StateRequest;
     parseStateRequest(request);
@@ -559,6 +563,11 @@ export class BackgroundStateClient implements KeyValueStore {
     return (response.found ? response.value : undefined) as T | undefined;
   }
   async set<T>(key:string,value:T):Promise<void> {await this.ask("set",key,value);}
+  async privateCompute(key:string,args:unknown):Promise<unknown>{
+    const response=await this.ask("compute_private",key,args);
+    if(!response.ok||!hasOwn(response,"value"))throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Restricted compute result missing.");
+    return response.value;
+  }
   async stageTransfer(key:string,args:unknown):Promise<unknown>{
     const response=await this.ask("stage_write",key,args);
     if(!response.ok||!hasOwn(response,"value"))throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Private staging result missing.");

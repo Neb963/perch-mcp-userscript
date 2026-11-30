@@ -2061,6 +2061,17 @@
       "tier": "Integration",
       "file": "tests/integration/firefox-capture-proof.test.ts",
       "name": "Restricted compute proof binds the admitted argument digest to the latest consumed segment without READ_SOURCE"
+    },
+    {
+      "id": "SCOPE-007:restricted-scratch-sdk",
+      "clauses": [
+        "SCOPE-007",
+        "COMPUTE-002",
+        "COMPUTE-003"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/restricted-controller-gateway.test.ts",
+      "name": "COMPUTE_WRITE-only XPI controller executes exact admitted work through SDK without source authority"
     }
   ]
 }

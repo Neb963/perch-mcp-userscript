@@ -14,7 +14,7 @@ import {executeDevelopment} from '../../apps/extension/src/development-v2.js';
 import {executeCompute} from '../../apps/extension/src/compute.js';
 import {encodeTarget} from '../../packages/contracts/src/target.js';
 
-for(const profile of ['COMPUTE','WRITE_SOURCE'] as const)
+for(const profile of ['COMPUTE','WRITE_SOURCE','COMPUTE_WRITE'] as const)
 test(profile+'-only XPI controller executes exact admitted work through SDK without source authority',{timeout:60000},async()=>{
  const installationId=crypto.randomUUID(),pairingInstanceId=crypto.randomUUID();
  const h=await createCapacityHarness(0,developmentFixtureFlags,{installationId});
@@ -44,7 +44,7 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
    await activation.transition('activate',0,crypto.randomUUID(),{legacyUserscriptStopped:true,existingEffectsReconciled:true,freshPairingAccepted:true});
    const approval=await dispatch({type:PAIRING_APPROVAL_CHANNEL,action:'approve',requestId:crypto.randomUUID(),expectedOrigin:'https://capacity.test',expectedInstanceId:pairingInstanceId},{id,frameId:0,url:api.runtime.getURL('manager.html')});
    assert.equal((approval as {ok:boolean}).ok,true,JSON.stringify(approval));
-   const permissions=[profile];
+   const permissions=profile==='COMPUTE_WRITE'?['COMPUTE','WRITE_SOURCE']:[profile];
    const connector=await h.request('/api/v1/admin/connectors',{expectedRevision:(await h.get('/api/v1/admin/state')).revision,label:'Restricted',permissionCeiling:permissions});
    const w=await h.request('/api/v1/admin/workspaces',{label:'Restricted',contractVersion:2,connectorId:connector.id,expectedConnectorRevision:connector.revision,permissions});
    const binding={generatorId:'restricted-fixture',slug:'restricted-fixture',draftId:'',browserInstallationId:installationId};
@@ -63,13 +63,36 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
    });
    // Real QuickJS engine and development execution, in a synthetic host rather
    // than the packaged dedicated Firefox Worker (which is a separate gate).
-   controller=new BrowserController(adapter,client,transport,{supports:name=>name===(profile==='COMPUTE'?'execute_js':'write'),call:async()=>{throw Error('Unexpected retired tool');},callDevelopment:context=>executeDevelopment(context,{execute:executeCompute})},()=>{},undefined,undefined,client);
+   controller=new BrowserController(adapter,client,transport,{supports:name=>name===(profile==='WRITE_SOURCE'?'write':'execute_js'),call:async()=>{throw Error('Unexpected retired tool');},callDevelopment:context=>executeDevelopment(context,{execute:executeCompute})},()=>{},undefined,undefined,client);
    await controller.attach(bound);
    assert.equal(controller.diagnostics().connection,'connected');
    assert.equal(controller.diagnostics().sourceReadback.code,'SCOPE_DENIED');
    const f:CapacityFixture={workspaceId:String(w.id),agentId:String(connector.id),binding,lease:{},props:{},permissions};
    const token=await issueSyntheticToken(h,f);
    const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),bindingGeneration:Number(bound.bindingGeneration)});
+   if(profile==='COMPUTE_WRITE'){
+     const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+     const args={target,operationKey,js:'fs.writeTextFile("scratch/restricted.txt", "private result"); return 42;',
+       access:{write:['scratch/restricted.txt']},waitMs:10000};
+     const admitted=await syntheticMcp(h,f,token,'execute_js',args);
+     const final=admitted.phase==='SUCCEEDED'?admitted:await syntheticMcp(h,f,token,'operation_status',{target,operationKey,waitMs:10000});
+     assert.equal(final.phase,'SUCCEEDED',JSON.stringify({final,controller:controller.diagnostics()}));
+     assert.equal(final.effectState,'KNOWN');
+     const {BoundObjectStore,resolveBindingStorage}=await import('../../apps/extension/src/binding-storage.js');
+     const root=(await store.list()).find(k=>k.endsWith(':root:local'));
+     assert.ok(root);
+     const epoch=Number(root.split(':epoch:')[1]!.split(':')[0]);
+     const scope=await resolveBindingStorage({workspaceId:f.workspaceId,installationId,assignmentGeneration:Number(bound.assignmentGeneration),
+       bindingGeneration:Number(bound.bindingGeneration),epoch,generatorId:binding.generatorId,draftId:''},()=>undefined,true);
+     const view=await new BoundObjectStore(store,scope,64*1024*1024).localView();
+     assert.equal(new TextDecoder().decode(await view.read('scratch/restricted.txt')),'private result');
+     assert.equal(view.files.length,1);
+     await assert.rejects(client.get(root));
+     assert.ok(!(await client.list()).includes(root));
+     assert.equal((await syntheticMcp(h,f,token,'execute_js',args)).operationId,final.operationId);
+     assert.equal((await new BoundObjectStore(store,scope,64*1024*1024).localView()).revision.value,view.revision.value);
+     return;
+   }
    if(profile==='WRITE_SOURCE'){
      const run=async(args:Record<string,unknown>)=>{
        const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();

@@ -41,7 +41,23 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   // Pure computation and native read-only access do not authorize a private manifest read.
   // Publication needs the local revision, including for native writes.
   const needsLocalView = writeRules.length > 0 || viewRules.some(rule=>!native(rule));
-  const localView = needsLocalView ? await context.vfs.localView() : null;
+  // A direct restricted scratch-only guest never receives a local manifest.
+  // The privileged background retains the exact revision behind an opaque token.
+  const privateCompute=context.vfs.store.privateCompute?.bind(context.vfs.store);
+  const restricted=!!privateCompute&&context.envelope.tool==='execute_js'&&
+    !context.envelope.permissions.includes('READ_SOURCE')&&writeRules.length>0&&
+    !readRules.length&&!pins.length&&writeRules.every(rule=>rule.startsWith('scratch/'));
+  const privateKey=restricted&&context.vfs.scope?context.vfs.scope.epochPrefix+':operation:'+context.envelope.operationId:null;
+  let privateToken:string|null=null;
+  if(restricted){
+    if(!privateKey)throw new BrowserError('SCOPE_DENIED','Exact Binding required for private computation.');
+    const prepared=await privateCompute!(privateKey,{action:'prepare',args:context.envelope.args}) as {token?:unknown}|null;
+    if(typeof prepared?.token!=='string'||!/^[a-f0-9-]{36}$/.test(prepared.token))
+      throw new BrowserError('STORAGE_CORRUPT','Restricted preparation token is invalid.');
+    privateToken=prepared.token;
+  }
+  const localView = needsLocalView&&!restricted ? await context.vfs.localView() : null;
+  const publicationView=privateToken??localView?.revision.value??null;
   // Directory access grants visibility, not a request to hydrate every native
   // asset. Enumerate metadata only, then read explicitly requested bytes.
   const hasNativeAssets = nativeRules.some(rule => rule.startsWith('src/'));
@@ -173,7 +189,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   // verified native SourceRevision. Publication independently verifies native
   // state and the exact staged write set after the compute guest completes.
   const version = 'view:' + await digest(JSON.stringify([
-    context.envelope.target, localView?.revision.value ?? null, nativePaths]));
+    context.envelope.target, publicationView, nativePaths]));
   const modules: Record<string, string> = Object.create(null);
   let moduleBytes = 0;
   for (const pin of pins) {
@@ -286,11 +302,14 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   if(localView && (await context.vfs.localView()).revision.value!==localView.revision.value)
     throw new ExecutionError('STALE_REVISION','Private source changed during guest computation.');
   await assertComputeCurrent();
-  if(!writes.length)return {result:outcome.result,consoleOutput:outcome.consoleOutput,filesWritten:[],effects:[]};
-  if(!localView)throw new ExecutionError('SCOPE_DENIED','Guest write has no authorized publication view.');
+  if(!writes.length){
+    if(privateToken&&privateKey)await privateCompute!(privateKey,{action:'abort',token:privateToken}).catch(()=>undefined);
+    return {result:outcome.result,consoleOutput:outcome.consoleOutput,filesWritten:[],effects:[]};
+  }
+  if(publicationView===null)throw new ExecutionError('SCOPE_DENIED','Guest write has no authorized publication view.');
   const writeSet=await Promise.all(writes.map(async entry=>
     [entry.path,entry.bytes===null?null:await digest(entry.bytes)]));
-  const publication=await digest(JSON.stringify([version,before?.nativeRevision??null,localView.revision.value,writeSet]));
+  const publication=await digest(JSON.stringify([version,before?.nativeRevision??null,publicationView,writeSet]));
   try{await context.permit('source-publication',publication);}
   catch(error){
     const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
@@ -298,13 +317,32 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   }
   await assertComputeCurrent();
   let revision:string;
-  if(before){
+  if(privateToken&&privateKey){
+    const stage=await privateCompute!(privateKey,{action:'begin',token:privateToken,
+      files:writes.map((entry,i)=>({path:entry.path,length:entry.bytes?.length??null,sha256:writeSet[i]![1]}))}) as {staged?:unknown}|null;
+    if(stage?.staged!==true)throw new BrowserError('STORAGE_CORRUPT','Restricted staging acknowledgement is invalid.');
+    for(const [index,entry] of writes.entries()){
+      if(!entry.bytes)continue;
+      for(let offset=0;offset<entry.bytes.length;offset+=192*1024){
+        await assertComputeCurrent();
+        const chunk=entry.bytes.subarray(offset,offset+192*1024);
+        const ack=await privateCompute!(privateKey,{action:'chunk',token:privateToken,index,offset,data:bytesToBase64(chunk)}) as {offset?:unknown}|null;
+        if(ack?.offset!==offset+chunk.length)throw new BrowserError('STORAGE_CORRUPT','Restricted staging offset is invalid.');
+      }
+    }
+    await assertComputeCurrent();
+    const result=await privateCompute!(privateKey,{action:'publish',token:privateToken}) as {revision?:unknown}|null;
+    if(typeof result?.revision!=='string'||!/^\\d+:[a-f0-9]{64}$/.test(result.revision))
+      throw new ExecutionError('EFFECT_UNKNOWN','Restricted publication acknowledgement is invalid.','UNKNOWN');
+    try{await assertComputeCurrent();}catch{throw new ExecutionError('EFFECT_UNKNOWN','Restricted publication lost delivery authority.','UNKNOWN');}
+    revision=result.revision;
+  }else if(before){
     const result=await context.vfs.writeBatch(writes,before.revision,context.envelope.operationId,assertComputeCurrent);
     if(result.status!=='SUCCEEDED')
       throw new ExecutionError(result.error?.code??'EFFECT_UNKNOWN','Guest publication requires reconciliation.',result.status);
     revision=result.revision;
   }else{
-    const result=await context.vfs.writeLocalBatch(writes,localView.revision.value,context.envelope.operationId,assertComputeCurrent);
+    const result=await context.vfs.writeLocalBatch(writes,publicationView,context.envelope.operationId,assertComputeCurrent);
     revision=result.value;
   }
   return {result:outcome.result,consoleOutput:outcome.consoleOutput,filesWritten:paths,
