@@ -2262,6 +2262,146 @@
       "tier": "Unit",
       "file": "tests/unit/firefox-storage-broker-scope.test.ts",
       "name": "Private staging checks the admitted deadline after fresh authorization before mutation and preserves post-effect uncertainty"
+    },
+    {
+      "id": "SYS-001:single-client",
+      "clauses": [
+        "SYS-001"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Inspect exact release tree/package and exercise extension-to-Worker lifecycle without any other client or service."
+    },
+    {
+      "id": "SYS-001:firefox-lifecycle",
+      "clauses": [
+        "SYS-001"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Install exact XPI on supported Firefox, verify manifest/ID, terminate and restart event background and repeat authorized operation."
+    },
+    {
+      "id": "SYS-001:unsigned-install",
+      "clauses": [
+        "SYS-001"
+      ],
+      "tier": "Owner",
+      "file": null,
+      "name": null,
+      "description": "Observe operator installation and upgrade using supported unsigned installation modes; verify stable identity."
+    },
+    {
+      "id": "SYS-002:client-worker",
+      "clauses": [
+        "SYS-002"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Exercise real SDK routing with hostile client policy/credential fields; inspect Worker entrypoints, persistence and projection for forbidden responsibilities."
+    },
+    {
+      "id": "SYS-002:registry-workspace",
+      "clauses": [
+        "SYS-002"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Inspect and exercise storage/authority boundaries under forged scope, reassignment and result transfer; prove excluded data is absent."
+    },
+    {
+      "id": "SYS-002:controller-editor",
+      "clauses": [
+        "SYS-002"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Exercise packaged controller against a real editor/preview fixture with forged identity and authority, staged writes and recovery; prove no implicit native Save."
+    },
+    {
+      "id": "SYS-002:operator-boundary",
+      "clauses": [
+        "SYS-002"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Inspect packaged console and attempt agent administration outside its catalog; verify only operator authority permits management."
+    },
+    {
+      "id": "SYS-003:realm-isolation",
+      "clauses": [
+        "SYS-003"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Use hostile page and preview code against packaged seams and CSP; verify no general privileged RPC or privilege delegation."
+    },
+    {
+      "id": "SYS-003:secret-boundary",
+      "clauses": [
+        "SYS-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Inject counterfeit authority and secret sentinels; inspect guest interfaces, dispatch, logs, diagnostics and exports; reject policy expansion and generic bridge attempts."
+    },
+    {
+      "id": "SYS-003:preview-message",
+      "clauses": [
+        "SYS-003"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Forge preview replies from matching WindowProxy/Origin, wrong request/epoch and after navigation or revocation; verify no effect."
+    },
+    {
+      "id": "SYS-003:console-credentials",
+      "clauses": [
+        "SYS-003"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Attempt page DOM access and synthetic clicks; inspect credential entry and exposure in packaged Firefox."
+    },
+    {
+      "id": "SYS-004:target-resource",
+      "clauses": [
+        "SYS-004"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Audit deployment config, dependencies, routes and state; exercise multi-Workspace Targeting and reject forbidden facilities."
+    },
+    {
+      "id": "SYS-004:source-save",
+      "clauses": [
+        "SYS-004"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Exercise authorized src access and every effect path with Save/lifecycle sentinels; verify no implicit native Save or lifecycle automation."
+    },
+    {
+      "id": "SYS-004:deployment-identity",
+      "clauses": [
+        "SYS-004"
+      ],
+      "tier": "Owner",
+      "file": null,
+      "name": null,
+      "description": "Compare exact candidate config, identities, wire and persistent-state upgrade against current deployment without unauthorized changes."
     }
   ]
 }
