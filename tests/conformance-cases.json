@@ -1291,9 +1291,8 @@
         "CAP-001"
       ],
       "tier": "Unit",
-      "file": null,
-      "name": null,
-      "description": "Independently derive trusted sender and revalidate current tab URL/document, scope and permission at acquisition and result boundaries; discard bytes on changed proof. Request exactly one bounded rectangle; no generic screenshot/RPC, whole-tab fallback, screen/share picker, DOM reconstruction, persistent stream or implicit Save."
+      "file": "tests/unit/firefox-capture-client.test.ts",
+      "name": "capture response is discarded when native revision or frame changes after background reply"
     },
     {
       "id": "CAP-001:packaged-acquisition",
@@ -2402,6 +2401,33 @@
       "file": null,
       "name": null,
       "description": "Compare exact candidate config, identities, wire and persistent-state upgrade against current deployment without unauthorized changes."
+    },
+    {
+      "id": "CAP-001:acquisition-failure-release",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-service.test.ts",
+      "name": "capture API failure releases the tab fence for a new authorized request"
+    },
+    {
+      "id": "CAP-001:pending-timeout-fence",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-service.test.ts",
+      "name": "a hung Firefox capture retains tab fence across timeout"
+    },
+    {
+      "id": "CAP-001:publication-deadline",
+      "clauses": [
+        "CAP-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-client.test.ts",
+      "name": "capture expires at its exact publication deadline after decoding"
     }
   ]
 }

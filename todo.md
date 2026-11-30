@@ -1,37 +1,33 @@
 # Current work
 
-Branch: `consolidation` — [draft PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46).
-Status: incomplete; neither offline ready nor accepted.
+Branch `consolidation` — [draft PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46).
+Candidate: incomplete; not offline ready or accepted.
 
 ## Phase status
 
-C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification, hygiene and verification obligations. C14 and C16–C21 active; C15 requires C14; C22 requires C15 and C16–C21 (retain completed C22 work without closure); C23 then C24 require exact-head qualification. C25 owner-controlled.
+C00–C13 recorded complete except reopened C05/C06/C08/C09 obligations (atomic specification, hygiene, verification). C14 and C16–C21 active. C15 requires C14. C22 requires C15 and C16–C21; retain prior valid C22 work. C23 then C24 require exact-head qualification. C25 owner-controlled.
 
-## Verification
+## Evidence
 
-Last green full transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): 942 passed; typecheck, capacity, packaging and Worker dry-run passed. Not strict qualification.
-
-Latest completed [CI 46445799075](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46445799075), `e7e2c240644756f40b290d217f56567177b492cc` / tree `8ec609a19730b1e7162d731f3e9c79c6ebee93cb`: typecheck passed; 975 passed, one HTTP disconnect observer failure, zero skipped/cancelled; 173 unresolved tiers (136 atomic obligations, 240 cases). Restricted publication ownership (including competing begin/chunk) and private-staging deadline regressions passed. Capacity/package not run. Subsequent SYS-001–004 atomic mapping awaits exact-head CI.
+Latest completed [CI 46446930632](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46446930632), `06d400bcb1227feb8a97ee3f7dd76b5e738b622c` / tree `191d48e6071290fb3f021b06174ac7c8a9de57f2`: 975 pass, 1 fail, 0 skip; 73 groups, 151 atomic obligations, 254 cases, 173 unresolved tiers. HTTP disconnect observer remains registered (neither ingress nor status abort signal). Capacity/package not run. Latest checkpoint adds capture fence/deadline regressions; CI pending. Last green transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159) is not strict qualification.
 
 ## Active checklist
 
-- [ ] C14/C16: complete restricted publication broker (COMPUTE+WRITE_SOURCE without READ_SOURCE); exact admitted access/permit/scope, no general storage read. Write-only transfer start/chunk/abort already implemented; commit requires READ_SOURCE per MCP-002. Audit original-scope recovery, migration, terminal retention, quota/restart/writer fencing.
-- [ ] C15: after C14, prove recovery/build consumers; prune duplicate Resource runtime/routes/adapters, dependencies and obsolete transport paths.
-- [ ] C16: scoped readiness, explicit Development consent, restricted permissions; preserve Grant ceilings.
-- [ ] C17–C18: actual packaged Firefox privileged acquisition/publication, desktop/mobile/scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity and standard MCP image delivery.
-- [ ] C19: verify denial compatibility, scoped staged visibility/discard cases and module integrity; add runtime lifecycle and remaining declaration cases; packaged QuickJS Worker, staged writes, interruption/revocation/restart, source-free and restricted publication.
-- [ ] C20: independent ring redaction and structured regression passed; verify remaining bounds; C20 checkpoint counts native and defensive truncation and saturates dropped count; adds ring bounds/gaps and actual fixed collector unit tests. Unit regressions passed in CI 46442327187; finish scoped integration cursor, freshness/state and native/Firefox paths.
-- [ ] C21: diagnose absent HTTP disconnect abort signal; preserve failing direct-socket test, investigate runtime response/SDK cancellation semantics; verify expired observer reclamation independently of execution deadline; immediate disconnect remains unqualified. Verify wait bounds, deadline, cancellation, restart, authorization and cost.
-- [ ] C05/C06/C08/C09: compact SPEC without losing obligations/limits; finish independent atomic mandatory cases and tiers, exact clean-tree evidence, repository/package hygiene and fail-closed targeted CI. Retain temporary extraction until semantic review.
-- [ ] C22: remaining governed src fetch, native Save verification, receipts, completion reserve, OAuth code 60s and capacity targets; no closure before prerequisites.
-- [ ] C23/C24: strict exact-head offline qualification, isolated Firefox, final tree/package audit, temporary extraction/plan removal and final evidence.
+- [ ] C14/C16: restricted publication for native/mixed and batch COMPUTE+WRITE_SOURCE without READ_SOURCE. Scratch broker and write-only transfer start/chunk/abort retained; commit requires READ_SOURCE per MCP-002. Audit original-scope recovery, migration, terminal retention, quota/restart/writer fences and lost acknowledgments.
+- [ ] C15: prove recovery/build consumers, retire duplicate Resource runtime/routes/adapters/dependencies and obsolete transport paths after C14.
+- [ ] C16: truthful scoped readiness, Development consent, restricted profiles and existing Grant ceilings.
+- [ ] C17–C18: verify new capture failure-release/publication-deadline cases; packaged Firefox actual bound pixels, desktop/mobile, scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity, scoped MCP image delivery.
+- [ ] C19: packaged QuickJS Worker, source-free/restricted access, declared modules/files, staged writes, interruption/cancellation/revocation/restart, no source ACL expansion.
+- [ ] C20: scoped integration cursor, freshness/state convergence, native syntax/runtime telemetry and redaction.
+- [ ] C21: diagnose missing runtime disconnect signal; retain failing socket regression; independently verify bounded observer reclamation, wait/cancel/restart/revocation and cost.
+- [ ] C05/C06/C08/C09: compress SPEC (atomic requirements, preserve bounds/branches), independent mandatory cases/tier, exact-tree evidence, repository/package hygiene, proportionate fail-closed CI. Temporary extraction remains until semantic verification.
+- [ ] C22: governed src fetch, native Save, receipts, completion reserve, OAuth code 60s, capacity targets and remaining mandatory cases. Do not close before prerequisites.
+- [ ] C23/C24: strict exact-head offline qualification, real isolated packaged Firefox where available, final tree/package audit and temporary extraction/plan removal.
 
 ## Blockers / deferred qualification
 
-- Local checkout unavailable (GitHub DNS); use connector Git objects and offline PR CI, no local test claim. Actual packaged Firefox remains unqualified; synthetic fixtures are not browser evidence.
-- Real ChatGPT/Perchance/Cloudflare and native Save acceptance owner-only. No merge/deploy/production or preview calls/live effects/Grant changes.
-- Atomic review incomplete; no conformance or readiness claim until mandatory obligations are established at their proper tiers.
+Local checkout failed GitHub DNS; connector Git objects and offline PR CI only. Real packaged Firefox capture/compute unqualified; synthetic evidence is not browser evidence. Real ChatGPT/Perchance/Cloudflare and native Save acceptance owner-only. No merge/deploy/production/preview calls/live mutations/Grant changes.
 
-## Resume
+## Next action
 
-Read exact remote HEAD/CI. Verify SYS-001–004 mapping structure and measure bound-mutation proof cost. Extend exact restricted publication to native/mixed and batch writes without READ_SOURCE. Retain VFS serialization and storage fences, not expanded source ACL. Audit lost acknowledgment, quota, restart and stale proof; continue independent C17–C21/C05/C08 work past the disconnect blocker.
+Inspect exact-head CI; continue C14 restricted native/mixed and batch publication without exposing source manifests/bytes, retaining canonical VFS serialization, original Grant proof and recovery fences. Continue independent C17–C21/C05/C08 work past disconnect blocker. Do not claim readiness with unresolved mandatory evidence.

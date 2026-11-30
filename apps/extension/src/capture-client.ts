@@ -147,6 +147,7 @@ export function createFirefoxPreviewCapturePort(
     // fence closes the race between its response and result publication.
     await input.verifyCurrent();
     if(signal.aborted)denied("Screenshot was cancelled.","CANCELLED");
+    if(Date.now()>=scope.deadlineMs)denied("Screenshot authorization expired before publication.","TIMEOUT");
     const finalRegion=measurePreviewPixelRegion(frame,document,maxDimension);
     if(!samePreviewPixelRegion(finalRegion,region))
       denied("Preview geometry changed after screenshot response.","STALE_REVISION");

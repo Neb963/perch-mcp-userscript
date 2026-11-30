@@ -135,9 +135,10 @@ export class FirefoxCaptureService {
       });
       let imageUrl:string;
       try{
-        captureSettled=false;
         captureTask=this.capture.captureTab(tabId,{format:"png",scale:1,
           rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height}});
+        // Only a successfully started asynchronous capture owns a late-settlement fence.
+        captureSettled=false;
         void captureTask.then(()=>{captureSettled=true;},()=>{captureSettled=true;});
         imageUrl=await Promise.race([captureTask,timer]);
       }catch(error){

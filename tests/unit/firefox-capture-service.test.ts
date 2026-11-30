@@ -103,3 +103,21 @@ test("a hung Firefox capture retains tab fence across timeout",async()=>{
   resolveCapture(PNG);
   await Promise.resolve();
 });
+
+test("capture API failure releases the tab fence for a new authorized request",async()=>{
+  for(const mode of ["throw","reject"]){
+    let calls=0;
+    const service=new FirefoxCaptureService(sender.id!,{
+      captureTab:()=>{
+        if(++calls===1){
+          if(mode==="throw")throw new Error("synchronous Firefox API failure");
+          return Promise.reject(new Error("asynchronous Firefox API failure"));
+        }
+        return Promise.resolve(PNG);
+      },
+    },{revalidate:async req=>proof(req)},decode);
+    await assert.rejects(()=>service.captureCurrentPreview(request(),sender),{code:"CAPTURE_FAILED"});
+    assert.equal((await service.captureCurrentPreview(request(),sender)).content[0].data,PNG.split(",")[1]);
+    assert.equal(calls,2);
+  }
+});

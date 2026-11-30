@@ -241,3 +241,31 @@ test("capture response is discarded when native revision or frame changes after 
     /geometry changed/);
   v.dom.window.close();
 });
+
+test("capture expires at its exact publication deadline after decoding",async t=>{
+  const v=fixture();
+  try{
+    let clock=Date.now();
+    t.mock.method(Date,"now",()=>clock);
+    const png=syntheticPng(640,480),data=Buffer.from(png).toString("base64");
+    const sha256=createHash("sha256").update(png).digest("hex");
+    let deadline=0;
+    const port=createFirefoxPreviewCapturePort({
+      id:"perch-mcp@neb963.local",getURL:()=>"moz-extension://test/",
+      onMessage:{addListener:()=>{}},sendMessage:async raw=>{
+        const req=raw as {requestId:string;scope:{deadlineMs:number}};
+        deadline=req.scope.deadlineMs;
+        return {ok:true,requestId:req.requestId,content:[{type:"image",mimeType:"image/png",data}],
+          sha256,byteLength:png.length,width:640,height:480,capturedAt:Date.now()};
+      },
+    },async()=>({width:640,height:480}));
+    const input={envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
+      sourceRevision:"r",previewRevision:"r",previewEpoch:2,maxDimension:1024 as const,
+      signal:new AbortController().signal};
+    const result=await port.capture({...input,verifyCurrent:async()=>{clock=deadline-1;}});
+    assert.equal(result.content[0].data,data);
+    // Start another operation with fresh authority; expire during the final proof.
+    v.envelope.deadlineMs=clock+20_000;
+    await assert.rejects(()=>port.capture({...input,verifyCurrent:async()=>{clock=deadline;}}),{code:"TIMEOUT"});
+  }finally{v.dom.window.close();}
+});
