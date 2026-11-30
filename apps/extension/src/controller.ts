@@ -75,6 +75,8 @@ interface LocalOperation {
   createdAt: number;
   result?: Record<string, unknown>;
   resultExpiresAt?: number;
+  deadlineMs?: number;
+  gatewayAcceptedAt?: number;
   resolvedByOperator?: boolean;
 }
 export interface ControllerStatus {
@@ -1233,6 +1235,14 @@ export class BrowserController {
     const seal = await digest(JSON.stringify(envelope));
     const reply = (phase: string, result?: Record<string,unknown>) => this.transport.tab(
       '/api/v1/tab/reply', {...this.ids(lease),operationId,phase,...(result ? {result} : {})},lease.leaseCredential);
+    const acceptTerminal = async (row:LocalOperation,result:Record<string,unknown>) => {
+      const ack=await reply(String(result.status),result) as {ok?:unknown;terminalAccepted?:unknown;operationId?:unknown;phase?:unknown}|undefined;
+      if(ack?.ok!==true||ack.terminalAccepted!==true||ack.operationId!==operationId||ack.phase!==row.status||
+         !['SUCCEEDED','REJECTED','CANCELLED'].includes(row.status)||row.result!==result)return;
+      // A failed acknowledgement-marker write never causes effect replay.
+      // Preserve the original terminal evidence if storage is unavailable.
+      await this.store.set(key,{...row,gatewayAcceptedAt:Date.now()}).catch(()=>undefined);
+    };
     const existing = await this.store.get<LocalOperation>(key);
     if (existing) {
       if (existing.digest !== seal) throw new BrowserError('NATIVE_CONFLICT','Operation envelope changed on replay.');
@@ -1242,11 +1252,11 @@ export class BrowserController {
         error:{code:'EFFECT_UNKNOWN',message:'Scoped operation has retained execution evidence.',
           retryable:false,recovery:'Use the original operationKey to reconcile; no execution was repeated.'},
       };
-      await reply(String(result.status),result);
+      await acceptTerminal(existing,result);
       return;
     }
     const intent: LocalOperation & {segments: SegmentRequest[]; steps: Record<string,unknown>[]} = {
-      operationId, digest:seal, epoch:envelope.epoch, tool:envelope.tool,status:'RUNNING',createdAt:Date.now(),segments:[],steps:[],
+      operationId, digest:seal, epoch:envelope.epoch, tool:envelope.tool,status:'RUNNING',createdAt:Date.now(),deadlineMs:envelope.deadlineMs,segments:[],steps:[],
     };
     await this.store.set(key,intent);
     await reply('RUNNING');
@@ -1313,7 +1323,7 @@ export class BrowserController {
     intent.result=result;
     intent.resultExpiresAt=Date.now()+600_000;
     await this.store.set(key,intent);
-    await reply(intent.status,result);
+    await acceptTerminal(intent,result);
   }
   private async executeOperation(raw: unknown, lease: Lease): Promise<void> {
     if (lease.contractVersion === 2) return this.executeScopedOperation(raw, lease);

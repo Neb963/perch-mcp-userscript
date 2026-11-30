@@ -413,3 +413,29 @@ test('CAP-004 valid inline PNG cannot bypass committed capture manifest through 
       }
     }finally{await h.close();}
   });
+
+
+test('gateway terminal acknowledgement distinguishes exact committed receipts from late observations', {timeout:30000}, async()=>{
+ const fixture=await scopedFixture();
+ try {
+   const {h,f}=fixture;
+   const args={...writeArgs,operationKey:operationKey()};
+   const admitted=await fixture.call('write',args);
+   const id=String(admitted.structuredContent.operationId);
+   assert.ok(id&&id!=='undefined');
+   await h.browser(f,'poll',{waitMs:0});
+   await h.browser(f,'reply',{operationId:id,phase:'RUNNING'});
+   const result={operationId:id,status:'SUCCEEDED',effectState:'VERIFIED',data:{verified:true}};
+   const ack=await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',result});
+   assert.deepEqual(ack,{ok:true,terminalAccepted:true,operationId:id,phase:'SUCCEEDED'});
+   assert.deepEqual(await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',result}),ack);
+   const second=await fixture.call('write',{...writeArgs,operationKey:operationKey()});
+   const id2=String(second.structuredContent.operationId);
+   await h.browser(f,'poll',{waitMs:0});
+   await h.browser(f,'reply',{operationId:id2,phase:'RUNNING'});
+   await h.browser(f,'reply',{operationId:id2,phase:'UNKNOWN',result:{operationId:id2,status:'UNKNOWN',effectState:'POSSIBLE',error:{code:'EFFECT_UNKNOWN',message:'Uncertain fixture',retryable:false,recovery:'Inspect.'}}});
+   const late=await h.browser(f,'reply',{operationId:id2,phase:'SUCCEEDED',result:{...result,operationId:id2}});
+   assert.deepEqual(late,{ok:true,terminalAccepted:false,operationId:id2,phase:'SUCCEEDED'});
+   assert.equal((await fixture.call('operation_status',{operationId:id2})).structuredContent.phase,'UNKNOWN');
+ }finally{await fixture.h.close();}
+});

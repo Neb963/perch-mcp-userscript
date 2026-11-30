@@ -941,6 +941,15 @@
       "tier": "Unit",
       "file": "tests/unit/historical-recovery.test.ts",
       "name": "historical archive enumerates operation-only Epochs and preserves valid cross-Epoch chunks despite corrupt siblings"
+    },
+    {
+      "id": "OP-003:browser-terminal-ack",
+      "clauses": [
+        "OP-003"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "gateway terminal acknowledgement distinguishes exact committed receipts from late observations"
     }
   ]
 }

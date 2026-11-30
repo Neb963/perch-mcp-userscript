@@ -1606,6 +1606,7 @@ export class Workspace {
           );
       }
       let refusedLateRunningAck=false, refusedExpiredTerminalReply=false;
+      let exactTerminalAccepted=false;
       this.db.transaction(() => {
         const op = this.operations.get("operation/" + operationId);
         if (!op || op.epoch !== l.epoch || op.tabInstanceId !== l.tabInstanceId)
@@ -1639,8 +1640,10 @@ export class Workspace {
             op.phase === phase &&
             (canonical(op.result) === canonical(b.result) ||
               (op.terminalResultDigest ?? this.operations.receiptDigest("operation/"+operationId)) === operationReceiptDigest(b.result))
-          )
+          ) {
+            exactTerminalAccepted=true;
             return;
+          }
           throw new ApiError(
             "CONFLICT",
             "Terminal operation cannot be rewritten.",
@@ -1676,6 +1679,7 @@ export class Workspace {
               : undefined;
           op.terminalAt = Date.now();
           delete op.args;
+          exactTerminalAccepted=true;
         }
         this.putOperation("operation/" + operationId, op);
       });
@@ -1685,7 +1689,12 @@ export class Workspace {
       if(refusedExpiredTerminalReply)
         throw new ApiError("NOT_FOUND","Retained operation expired.",404,
           "The original retained receipt exceeded its retention window.");
-      return json({ ok: true });
+      // A late observation of an UNKNOWN operation is not acceptance of
+      // the submitted terminal phase. Only an exact canonical commit (or
+      // identical repeat) permits browser-side ordinary retention cleanup.
+      return json({ ok: true, ...(directV2Reply && phase!=="RUNNING" ? {
+        terminalAccepted:exactTerminalAccepted,operationId,phase,
+      } : {}) });
     }
     throw new ApiError("NOT_FOUND", "Route not found.", 404);
   }
