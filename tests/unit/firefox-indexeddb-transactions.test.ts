@@ -391,3 +391,18 @@ test("predecessor transfer retirement requires exact terminal receipt identity a
  assert.ok(await store.get(key(2)));assert.ok(await store.get(key(3)));
  assert.equal(await store.pruneBindingTransfers(prefix,2),0);
 });
+
+test("strict operation CAS rejects stale expected values and preserves payload and quota ledger on abort",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory),key="perch:operation";
+ const intent={status:"RUNNING"},terminal={status:"SUCCEEDED",result:42};
+ assert.equal(await store.compareAndSet(key,undefined,intent),true);
+ const before=structuredClone(h.meta.get("usage"));
+ assert.equal(await store.compareAndSet(key,undefined,terminal),false);
+ assert.equal(await store.compareAndSet(key,{status:"REJECTED"},terminal),false);
+ assert.deepEqual(await store.get(key),intent);assert.deepEqual(h.meta.get("usage"),before);
+ h.fail();await assert.rejects(()=>store.compareAndSet(key,intent,terminal));
+ assert.deepEqual(await store.get(key),intent);assert.deepEqual(h.meta.get("usage"),before);
+ assert.equal(await store.compareAndSet(key,intent,terminal),true);
+ assert.deepEqual(await store.get(key),terminal);
+ assert.deepEqual(h.meta.get("usage"),{key:"usage",bytes:encodedEntryBytes(key,terminal),count:1});
+});

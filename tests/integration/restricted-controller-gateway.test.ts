@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createCapacityHarness,type CapacityFixture} from './gateway-capacity-harness.js';
+import {issueSyntheticToken,syntheticMcp,developmentFixtureFlags} from '../fixtures/optimization-client.js';
+import {NativeAdapter} from '../../apps/extension/src/adapter.js';
+import {BrowserController} from '../../apps/extension/src/controller.js';
+import {GatewayTransport} from '../../apps/extension/src/transport.js';
+import {MemoryStore} from '../../apps/extension/src/storage.js';
+import {BackgroundStateClient,type ExtensionSender} from '../../apps/extension/src/state-broker.js';
+import {installPrivilegedExtensionServices,type PrivilegedBrowser} from '../../apps/extension/src/background-runtime.js';
+import {DOCUMENT_PING_MESSAGE,PAIRING_APPROVAL_CHANNEL} from '../../apps/extension/src/protocol.js';
+import {executeDevelopment} from '../../apps/extension/src/development-v2.js';
+import {executeCompute} from '../../apps/extension/src/compute.js';
+import {encodeTarget} from '../../packages/contracts/src/target.js';
+
+test('COMPUTE-only XPI controller attaches and journals real isolated computation through SDK without source authority',{timeout:30000},async()=>{
+ const installationId=crypto.randomUUID(),pairingInstanceId=crypto.randomUUID();
+ const h=await createCapacityHarness(0,developmentFixtureFlags,{installationId});
+ const store=new MemoryStore();
+ const id='perch-mcp@neb963.local',url='https://perchance.org/restricted-fixture#edit';
+ const sender:ExtensionSender={id,frameId:0,documentId:crypto.randomUUID(),documentLifecycle:'active',url,origin:'https://perchance.org',tab:{id:7,url}};
+ const listeners:((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)[]=[];
+ const dispatch=async(message:unknown,from:ExtensionSender)=>{
+   for(const listener of listeners){const reply=listener(message,from);if(reply!==undefined)return reply;}
+   throw Error('No fixture background listener');
+ };
+ const api:PrivilegedBrowser={
+   runtime:{id,getURL:path=>'moz-extension://fixture/'+path,onMessage:{addListener:handler=>listeners.push(handler)},sendMessage:message=>dispatch(message,sender)},
+   tabs:{get:async()=>({id:7,url}),query:async()=>[],captureTab:async()=>{throw Error('Unexpected capture');},
+     sendMessage:async(tabId,message,options)=>{
+       assert.equal(tabId,7);assert.equal(options.documentId,sender.documentId);
+       const request=message as {type:string;requestId:string};assert.equal(request.type,DOCUMENT_PING_MESSAGE);
+       return {ok:true,requestId:request.requestId,origin:'https://perchance.org'};
+     }},
+ };
+ const fetcher=((url:Parameters<typeof fetch>[0],init?:Parameters<typeof fetch>[1])=>h.mf.dispatchFetch(String(url),init as never)) as unknown as typeof fetch;
+ let controller:BrowserController|undefined;
+ try{
+   await store.set('perch:installation-id',installationId);
+   await store.set('perch:pairing',{...h.syntheticPairing(),pairingInstanceId});
+   const activation=installPrivilegedExtensionServices(api,store,undefined,fetcher);
+   await activation.transition('activate',0,crypto.randomUUID(),{legacyUserscriptStopped:true,existingEffectsReconciled:true,freshPairingAccepted:true});
+   const approval=await dispatch({type:PAIRING_APPROVAL_CHANNEL,action:'approve',requestId:crypto.randomUUID(),expectedOrigin:'https://capacity.test',expectedInstanceId:pairingInstanceId},{id,frameId:0,url:api.runtime.getURL('manager.html')});
+   assert.equal((approval as {ok:boolean}).ok,true,JSON.stringify(approval));
+   const permissions=['COMPUTE'];
+   const connector=await h.request('/api/v1/admin/connectors',{expectedRevision:(await h.get('/api/v1/admin/state')).revision,label:'Restricted',permissionCeiling:permissions});
+   const w=await h.request('/api/v1/admin/workspaces',{label:'Restricted',contractVersion:2,connectorId:connector.id,expectedConnectorRevision:connector.revision,permissions});
+   const binding={generatorId:'restricted-fixture',slug:'restricted-fixture',draftId:'',browserInstallationId:installationId};
+   const rebind=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId:w.id,expectedRevision:w.revision,binding,tabInstanceId:'restricted-fixture',adapterVersion:'2'});
+   const bound=await h.request('/api/v1/admin/workspaces/'+w.id+'/rebind',{expectedRevision:w.revision,expectedConnectorRevision:connector.revision,binding,bindingProof:rebind.proof});
+   const client=new BackgroundStateClient(api.runtime);
+   const transport=new GatewayTransport(client,fetcher);
+   await transport.initialize();
+   const adapter=new NativeAdapter({
+     app:{data:{generator:{id:binding.generatorId,name:binding.slug}}},
+     modelTextEditor:{state:{readOnly:false},getValue:()=> 'private fixture source',setValue:()=>{throw Error('Unexpected mutation');}},
+     outputTemplateEditor:{state:{readOnly:false},getValue:()=>'',setValue:()=>{throw Error('Unexpected mutation');}},
+     srcState:{ready:async()=>undefined,idle:async()=>undefined,getDraftId:()=>'',list:()=>[],readFile:()=>{throw Error('Unexpected asset read');},writeFile:()=>{throw Error('Unexpected mutation');},deleteFile:()=>{throw Error('Unexpected mutation');}},
+     __editorReady:true,__draftChoiceSettled:true,currentInterfaceMode:'edit',
+     aiAgentActivityState:()=>({active:false,unknown:false,reason:''}),__aiGeneratorGuard:{blocked:()=>false},
+   });
+   // Real QuickJS engine and development execution, in a synthetic host rather
+   // than the packaged dedicated Firefox Worker (which is a separate gate).
+   controller=new BrowserController(adapter,client,transport,{supports:name=>name==='execute_js',call:async()=>{throw Error('Unexpected retired tool');},callDevelopment:context=>executeDevelopment(context,{execute:executeCompute})},()=>{},undefined,undefined,client);
+   await controller.attach(bound);
+   assert.equal(controller.diagnostics().connection,'connected');
+   assert.equal(controller.diagnostics().sourceReadback.code,'SCOPE_DENIED');
+   const f:CapacityFixture={workspaceId:String(w.id),agentId:String(connector.id),binding,lease:{},props:{},permissions};
+   const token=await issueSyntheticToken(h,f);
+   const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),bindingGeneration:Number(bound.bindingGeneration)});
+   const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+   const args={target,operationKey,js:'return 6*7;',access:{},waitMs:10000};
+   const admitted=await syntheticMcp(h,f,token,'execute_js',args);
+   const final=admitted.phase==='SUCCEEDED'?admitted:await syntheticMcp(h,f,token,'operation_status',{target,operationKey,waitMs:10000});
+   assert.equal(final.phase,'SUCCEEDED',JSON.stringify({final,controller:controller.diagnostics()}));
+   assert.equal(final.effectState,'NONE');
+   const key=(await store.list()).find(k=>k.endsWith(':operation:'+final.operationId));
+   assert.ok(key);
+   let row:Record<string,unknown>|undefined;
+   for(let i=0;i<100;i++){
+     row=await store.get<Record<string,unknown>>(key);
+     if(typeof row?.gatewayAcceptedAt==='number')break;
+     await new Promise(resolve=>setTimeout(resolve,20));
+   }
+   assert.equal(row?.status,'SUCCEEDED');
+   assert.equal(((row?.result as {data:{result:unknown}}).data).result,42);
+   assert.equal(typeof row?.gatewayAcceptedAt,'number');
+   const privateKey=key.replace(/:operation:[^:]+$/,':root:local');
+   await store.set(privateKey,{private:'not visible'});
+   await assert.rejects(client.get(privateKey),/authority|denied|SCOPE_DENIED/i);
+   assert.ok(!(await client.list()).includes(privateKey));
+   assert.equal((await syntheticMcp(h,f,token,'execute_js',args)).operationId,final.operationId);
+ }finally{await controller?.pause();await h.close();}
+});

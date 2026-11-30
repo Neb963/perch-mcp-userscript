@@ -13,7 +13,7 @@ export interface CapacityFixture {
 export async function createCapacityHarness(
   count: number,
   budgetOverrides: Record<string, string> = {},
-  fixtureOptions: { entryPoint?: string; persistDirectory?: string } = {},
+  fixtureOptions: { entryPoint?: string; persistDirectory?: string; installationId?:string } = {},
 ) {
   const bundle = await build({
     entryPoints: [fixtureOptions.entryPoint ?? "apps/gateway/src/index.ts"],
@@ -25,6 +25,7 @@ export async function createCapacityHarness(
     external: ["cloudflare:*", "node:*"],
     conditions: ["workerd", "worker", "browser"],
   });
+  const installationId=fixtureOptions.installationId??"capacity-browser";
   const base = "https://capacity.test",
     bootstrap = "capacity-test-".padEnd(64, "x");
   const createRuntime = () => new Miniflare({ cf: false, outboundService: () => { throw new Error("OFFLINE_FIXTURE_NETWORK_DENIED"); },
@@ -78,7 +79,7 @@ export async function createCapacityHarness(
   }
   const pair = await request(
     "/api/v1/admin/pair",
-    { bootstrapSecret: bootstrap, browserInstallationId: "capacity-browser" },
+    { bootstrapSecret: bootstrap, browserInstallationId: installationId },
     "",
   );
   admin = String(pair.adminCredential);
@@ -112,7 +113,7 @@ export async function createCapacityHarness(
       generatorId: "capacity-generator-" + i,
       slug: "capacity-" + i,
       draftId: "",
-      browserInstallationId: "capacity-browser",
+      browserInstallationId: installationId,
     };
     const bound = await request("/api/v1/admin/workspaces/" + w.id + "/bind", {
       expectedRevision: w.revision,
@@ -286,7 +287,7 @@ export async function createCapacityHarness(
     cycle,
     request,
     executionRequest: (path: string, body: unknown) => request(path, body, execution),
-    syntheticPairing: () => ({schemaVersion:1,origin:base,browserInstallationId:'capacity-browser',
+    syntheticPairing: () => ({schemaVersion:1,origin:base,browserInstallationId:installationId,
       adminCredential:admin,executionCredential:execution}),
     get,
     reclaim,

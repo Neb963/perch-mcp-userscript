@@ -962,21 +962,28 @@
     },
     {
       "id": "STORE-003:terminal-retention-reference-fence",
-      "clauses": ["STORE-003"],
+      "clauses": [
+        "STORE-003"
+      ],
       "tier": "Unit",
       "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
       "name": "terminal retention preserves transfer references and uncorrelated historical journals"
     },
     {
       "id": "FS-005:terminal-transfer-receipt-fence",
-      "clauses": ["FS-005"],
+      "clauses": [
+        "FS-005"
+      ],
       "tier": "Unit",
       "file": "tests/unit/filesystem-v2.test.ts",
       "name": "F02 mismatched committed transfer receipt stays held without replay or cleanup"
     },
     {
       "id": "STORE-003:transfer-retirement-receipt-fence",
-      "clauses": ["STORE-003","FS-005"],
+      "clauses": [
+        "STORE-003",
+        "FS-005"
+      ],
       "tier": "Unit",
       "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
       "name": "predecessor transfer retirement requires exact terminal receipt identity and destination"
@@ -1011,14 +1018,20 @@
     },
     {
       "id": "SCOPE-007:original-operation-journal-proof",
-      "clauses": ["SCOPE-007","AUTH-003","MCP-002"],
+      "clauses": [
+        "SCOPE-007",
+        "AUTH-003",
+        "MCP-002"
+      ],
       "tier": "Integration",
       "file": "tests/integration/firefox-capture-proof.test.ts",
       "name": "XPI operation journal proof requires exact dispatched operation and original current Grant"
     },
     {
       "id": "OP-002:controller-effect-receipt",
-      "clauses": ["OP-002"],
+      "clauses": [
+        "OP-002"
+      ],
       "tier": "Integration",
       "file": "tests/integration/controller-gateway.test.ts",
       "name": "bundled v2 controller obtains one permit and publishes through the real local MCP and scoped lease"
@@ -1032,6 +1045,27 @@
       "tier": "Unit",
       "file": "tests/unit/remediation-compute.test.ts",
       "name": "F09 pure compute and native-only reads never access private manifest metadata"
+    },
+    {
+      "id": "COMPUTE-002:restricted-sdk-controller-journal",
+      "clauses": [
+        "COMPUTE-002",
+        "SCOPE-007",
+        "AUTH-003"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/restricted-controller-gateway.test.ts",
+      "name": "COMPUTE-only XPI controller attaches and journals real isolated computation through SDK without source authority"
+    },
+    {
+      "id": "STORE-003:strict-operation-cas",
+      "clauses": [
+        "STORE-003",
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "strict operation CAS rejects stale expected values and preserves payload and quota ledger on abort"
     }
   ]
 }
