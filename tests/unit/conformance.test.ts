@@ -54,6 +54,20 @@ test('mandatory obligations fail closed independently of the registered test inv
     evidence([results[0],{...results[1],status:'SKIPPED'}]);expectGap('SKIPPED');
     evidence([...results,results[1]]);expectGap('AMBIGUOUS_RESULT');
     evidence(results);assert.equal(run().status,0);
+    // A green subset must not establish a group with unatomized obligations.
+    const originalSpec=readFileSync(join(cwd,'SPEC.md'),'utf8');
+    for(const mixed of [
+      originalSpec.replace('[Unit]\n','[Unit] An additional independent behavior.\n'),
+      originalSpec+'\n| Trigger | Required outcome |\n|---|---|\n| failure | preserve data |\n',
+    ]){
+      put('SPEC.md',mixed);git('add','.');git('commit','-qm','mixed normative group');evidence(results);
+      assert.notEqual(run().status,0);
+      const report=JSON.parse(readFileSync(reportPath,'utf8'));
+      assert.equal(report.atomicResults[0].status,'PASS');
+      assert.equal(report.coverage[0].status,'UNREVIEWED_OBLIGATIONS');
+    }
+    put('SPEC.md',originalSpec);git('add','.');git('commit','-qm','restore atomic fixture');evidence(results);
+    assert.equal(run().status,0);
     evidence(results,{sourceTree:'0'.repeat(40)});assert.match(run().stderr,/exact current source/);
     evidence(results);put(a.file,'// changed\n');assert.match(run().stderr,/clean source tree/);git('checkout','--',a.file);
     put('tests/unit/untracked.test.ts','// untracked\n');assert.match(run().stderr,/clean source tree/);rmSync(join(cwd,'tests/unit/untracked.test.ts'));

@@ -110,6 +110,29 @@ test('binary transfer retry is scoped, exact and cannot commit twice', async () 
   assert.equal(f.permits(), 1);
 });
 
+test('zero-length transfer chunks reject without corrupting a valid empty or completed prefix', async () => {
+  const f=await fixture(0);
+  for(const bytes of [new Uint8Array(),Uint8Array.of(7)]){
+    const scope={...f.scope,operationId:crypto.randomUUID()};
+    const path='scratch/'+(bytes.length?'one':'empty');
+    const start=await f.filesystem.run('write',{mode:'start',path,totalBytes:bytes.length,
+      sha256:await digest(bytes),encoding:'base64',ifAbsent:true},scope) as {transferId:string};
+    if(bytes.length)await f.filesystem.run('write',{mode:'chunk',transferId:start.transferId,
+      offset:0,data:bytesToBase64(bytes)},scope);
+    const keys=await f.store.list();
+    const metadata=keys.find(key=>key.endsWith(':transfer:'+start.transferId+':meta'))!;
+    assert.ok(metadata);
+    const before=await f.store.get(metadata);
+    await assert.rejects(f.filesystem.run('write',{mode:'chunk',transferId:start.transferId,
+      offset:bytes.length,data:''},scope),expectCode('INVALID_INPUT'));
+    assert.deepEqual(await f.store.get(metadata),before);
+    assert.deepEqual(await f.store.list(),keys);
+    await f.filesystem.run('write',{mode:'commit',transferId:start.transferId},scope);
+    assert.deepEqual(await (await f.vfs.localView()).read(path),bytes);
+  }
+  assert.equal(f.permits(),2);
+});
+
 class TransferFaultStore extends MemoryStore {
   fault?: (key: string, value: unknown) => 'before' | 'after' | undefined;
   override async set<T>(key: string, value: T): Promise<void> {

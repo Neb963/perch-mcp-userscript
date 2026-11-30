@@ -4,12 +4,19 @@ import {execFileSync} from 'node:child_process';
 import {sourceIdentity} from './conformance-source.mjs';
 const identity=sourceIdentity(),{sourceCommit,sourceTree}=identity;
 const trackedTests=new Set(execFileSync('git',['ls-files','-z','--','tests/unit','tests/integration'],{encoding:'utf8'}).split('\0'));
-const clauses=new Map();
-for(const m of readFileSync('SPEC.md','utf8').matchAll(/^\*\*([A-Z]+-\d+) —[^\n]*?\*\* \[([^\]]+)\]/gm)){
+const spec=readFileSync('SPEC.md','utf8');
+const clauses=new Map(),unstructured=new Set();
+const header=/^\*\*([A-Z]+-\d+) —[^\n]*?\*\* \[([^\]]+)\]([^\n]*)$/gm;
+const headers=[...spec.matchAll(header)];
+for(const [index,m] of headers.entries()){
   if(clauses.has(m[1]))throw new Error('Duplicate clause '+m[1]);
   const tiers=m[2].split(',').map(x=>x.trim());
   if(!tiers.length||tiers.some(t=>!['Unit','Integration','Browser','Owner'].includes(t)))throw new Error('Invalid clause tiers '+m[1]);
   clauses.set(m[1],tiers);
+  // A migrated group has only atomic requirements; residual normative prose
+  // or table rows cannot inherit a passing status from one mapped obligation.
+  const body=spec.slice(m.index+m[0].length,headers[index+1]?.index??spec.length);
+  if(m[3].trim()||body.split('\n').some(line=>line.trim()&&!/^## /.test(line)&&!/^\s*- \*\*[A-Z]+-\d+\.\d+\*\*/.test(line)))unstructured.add(m[1]);
 }
 if(!clauses.size)throw new Error('No SPEC clauses');
 const obligations=new Map();
@@ -70,7 +77,7 @@ const coverage=[];
 for(const [id,tiers] of clauses)for(const tier of tiers){
   const mapped=results.filter(c=>c.clauses.includes(id)&&c.tier===tier);
   const atomic=atomicResults.filter(o=>o.clause===id&&o.tier===tier);
-  const status=tier==='Owner'?'PENDING_OWNER':tier==='Browser'?'PENDING_BROWSER':!atomic.length?'UNREVIEWED_OBLIGATIONS':
+  const status=tier==='Owner'?'PENDING_OWNER':tier==='Browser'?'PENDING_BROWSER':(!atomic.length||unstructured.has(id))?'UNREVIEWED_OBLIGATIONS':
     atomic.every(o=>o.status==='PASS')&&mapped.every(c=>c.status==='PASS')?'PASS':'INCOMPLETE';
   coverage.push({id,tier,status,obligations:atomic.map(o=>o.id),cases:mapped.map(c=>c.id)});
 }

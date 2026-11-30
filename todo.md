@@ -5,7 +5,7 @@ Status: implementation incomplete; not offline ready or accepted.
 
 ## Verified checkpoint
 
-[CI 46344868608](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46344868608), commit `37e3290a39a776d2fea6f7db3ffdc4f4810a8cb4`, tree `976fc6b21f9a82d0a67dad5357b171eae711fdea`: 936 passed, zero failed/skipped/cancelled; full transition workflow passed. Audit: 73 groups, 16 atomic obligations, 128 mapped cases, 174 unresolved tier entries, offlineComplete=false. Synthetic results are not packaged Firefox evidence.
+[CI 46345478583](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46345478583), commit `15306a472de0cfabba4f4fada109b749366577db`, tree `18cb4de31a0c9a56a76b9233bd0db55022b706af`: 937 passed, zero failed/skipped/cancelled/todo; full transition workflow passed (typecheck, capacity, packaging, integrity, offline Worker dry-run). 73 groups, 48 atomic obligations, 128 cases, 174 unresolved tier entries, offlineComplete=false. No packaged Firefox or owner acceptance inferred.
 
 ## Completed phases and dependencies
 
@@ -26,7 +26,7 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Current candidate and verification
 
-Canonical six-clause retirement/qualification rewrite and explicit Development consent correction; mandatory gaps remain visible. Gate rejects untracked/dirty sources and tests missing, skipped, ambiguous, wrong-tier/duplicate and wrong-tree evidence in an isolated synthetic repository. C14 transfer integrity: reject corrupted acknowledged OPEN prefix and preserve contradictory terminal metadata even with expired settlement marker; independent regression tests and atomic FS-005 requirements added. Transfer checkpoint verified; subsequent specification and gate candidates pending. OP-004 disconnect/deadline and image parity remain explicit gaps. Handoff-only CI selection now runs; all uncertain impact remains full. No release claim.
+Candidate: C14 rejects zero-length chunks before storage mutation while preserving zero-byte file commit and exact completed-prefix retry; independent regression added. C08 gate denies whole-group qualification while unstructured normative content remains, even if atomic subset passes; fixture covers inline prose and table cases. Exact-head transition CI required. Earlier six-clause retirement rewrite, Development consent correction, transfer-prefix/receipt protections and source-evidence gate retained. OP-004 disconnect/deadline and image parity remain gaps. Handoff-only CI selection retained.
 
 ## Blockers / deferred qualification
 

@@ -1187,6 +1187,15 @@
       "tier": "Unit",
       "file": "tests/unit/filesystem-v2.test.ts",
       "name": "F02 a mismatching native setter preserves unknown effects through repeat commit and abort"
+    },
+    {
+      "id": "FS-005:nonempty-chunk",
+      "clauses": [
+        "FS-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "zero-length transfer chunks reject without corrupting a valid empty or completed prefix"
     }
   ]
 }

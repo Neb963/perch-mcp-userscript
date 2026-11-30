@@ -519,7 +519,7 @@ export class FilesystemV2 {
       const current = stage.chunks.find(chunk => chunk.offset === args.offset);
       if (current && current.bytes === bytes.length && current.sha256 === sha256 && durable === args.data) return {offset: stage.cursor};
       if (args.offset !== stage.cursor || (durable !== undefined && durable !== args.data) ||
-          bytes.length > chunkBytes || stage.cursor + bytes.length > stage.totalBytes ||
+          bytes.length === 0 || bytes.length > chunkBytes || stage.cursor + bytes.length > stage.totalBytes ||
           (stage.cursor + bytes.length !== stage.totalBytes && bytes.length !== chunkBytes))
         throw new BrowserError('INVALID_INPUT', 'Unexpected transfer offset, data or chunk length.');
       if (durable === undefined) {
