@@ -264,6 +264,7 @@ async function mcp(
   props: AuthProps,
   agentId: string,
   audit:{route:AuditRoute|null},
+  ingressSignal: AbortSignal,
 ): Promise<Response> {
   if (props.contractVersion === 2) {
     // A well-formed, validated tools/call will perform the fresh authoritative
@@ -280,7 +281,7 @@ async function mcp(
     }
     if (env.DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED !== 'true')
       throw new ApiError('UPGRADE_REQUIRED', 'The v2 tool catalog is disabled during rollout.', 409);
-    return mcpDevelopment(request,env,props,agentId);
+    return mcpDevelopment(request,env,props,agentId,ingressSignal);
   }
   // Old Grants are not current development authority. Check the original
   // Registry scope first so a revoked Grant remains revoked; never fall back
@@ -313,7 +314,8 @@ async function transportMcp(request: Request, factory: () => Server): Promise<Re
   });
   return modern.fetch(request);
 }
-function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: string): Promise<Response> {
+function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: string,
+  ingressSignal: AbortSignal): Promise<Response> {
   const make = () => {
     const server = new Server({name:'perch-mcp',version:VERSION},{
       capabilities:{tools:{}}, supportedProtocolVersions:['2026-07-28','2025-11-25','2025-06-18','2025-03-26'],
@@ -361,7 +363,7 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
               ...inputScope,workspaceId:requested.workspaceId,
               operationId:call.args.operationId,operationKey:call.args.operationKey,
               ...(call.name==='operation_status'?{waitMs:call.args.waitMs??5000}:{}),
-            },{},call.name==='operation_status'?request.signal:undefined);
+            },{},call.name==='operation_status'?ingressSignal:undefined);
           } else {
             const needed = verifiedStatus ? ['READ_SOURCE'] : requiredPermissionsV2(name,call.args);
             const auth = await rpc<{ workspace: WorkspaceRecord; grant: {permissions:string[]}; policyRevision:number }>(
@@ -381,7 +383,7 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
             const active=['ADMITTED','DISPATCHED','RUNNING'].includes(String(data.phase));
             if(operationId&&data.resultAvailability!=='EXPIRED'&&(!active||waitMs>0))
               data=await rpc(stub,'/internal/status',{...inputScope,workspaceId:requested.workspaceId,
-                operationId,waitMs:active?waitMs:0},{},request.signal);
+                operationId,waitMs:active?waitMs:0},{},ingressSignal);
           }
           const availability = data.resultAvailability;
           if (availability === 'TOO_LARGE' || availability === 'EXPIRED' || availability === 'UNAVAILABLE') {
@@ -852,7 +854,9 @@ async function route(
         return result;
       },
       handler: {
-        fetch: (req, _env, context) => mcp(req, env, context.props, agentId,audit),
+        // Preserve the original ingress signal independently of OAuth request wrapping.
+        // It observes result delivery only; admission/cancel never use this signal.
+        fetch: (req, _env, context) => mcp(req, env, context.props, agentId,audit,request.signal),
       },
     });
     return host.fetch(request, env, ctx as never);

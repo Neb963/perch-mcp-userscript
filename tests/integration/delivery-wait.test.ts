@@ -215,7 +215,7 @@ test('SDK HTTP disconnect releases only the delivery observer and preserves the 
     const operationId=String(admitted.operationId);
     const ws=h.wns.get(h.wns.idFromName(f.workspaceId));
     const observe=async()=>await h.internal(ws,'/__fixture_delivery_observer',{operationId}) as
-      {count:number;deadlineMs:number;phase:string;cancelRequested:boolean};
+      {count:number;deadlineMs:number;phase:string;cancelRequested:boolean;statusAborted:boolean};
     const before=await observe();
     assert.equal(before.count,0);assert.equal(before.phase,'ADMITTED');
     assert.ok(before.deadlineMs>Date.now());
@@ -224,14 +224,17 @@ test('SDK HTTP disconnect releases only the delivery observer and preserves the 
       while(true){
         const snapshot=await observe();
         if(snapshot.count===count)return snapshot;
-        if(performance.now()>=limit)throw Error('Observer count did not reach '+count+': '+JSON.stringify(snapshot));
+        if(performance.now()>=limit){
+          const ingress=await h.mf.dispatchFetch('https://capacity.test/__fixture_delivery_ingress');
+          throw Error('Observer count did not reach '+count+': '+JSON.stringify({...snapshot,...await ingress.json() as object}));
+        }
         await delay(10);
       }
     };
     const controller=new AbortController();
     const waiting=h.mf.dispatchFetch('https://capacity.test/mcp/'+f.agentId,{
       method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',
-        Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+        Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25','X-Fixture-Delivery-Abort':'1'},
       body:JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',
         params:{name:'operation_status',arguments:{target,operationId,waitMs:10000}}}),
       signal:controller.signal});

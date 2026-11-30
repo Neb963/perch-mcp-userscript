@@ -1,10 +1,28 @@
 // Test-only exact Grant authorization observation and SQL instrumentation.
 // Never included in the release entrypoint.
-export {default} from './optimization-runtime.js';
+import measuredWorker from './optimization-runtime.js';
+import type {ExecutionContext} from '@cloudflare/workers-types';
+import type {Env} from '../../apps/gateway/src/common.js';
+// Observe only the single flagged fixture request; never record request contents.
+let ingressAborted=false;
+export default {
+  async fetch(request:Request,env:Env,ctx:ExecutionContext):Promise<Response>{
+    if(new URL(request.url).pathname==='/__fixture_delivery_ingress')return Response.json({ingressAborted});
+    if(request.headers.get('X-Fixture-Delivery-Abort')==='1'){
+      ingressAborted=request.signal.aborted;
+      const observe=()=>{ingressAborted=true;};
+      request.signal.addEventListener('abort',observe,{once:true});
+      try{return await measuredWorker.fetch(request,env,ctx);}
+      finally{request.signal.removeEventListener('abort',observe);}
+    }
+    return measuredWorker.fetch(request,env,ctx);
+  },
+};
 import {Registry as MeasuredRegistry,Workspace as MeasuredWorkspace} from './optimization-runtime.js';
 import type {DeliveryWaiters} from '../../apps/gateway/src/delivery-wait.js';
 
 export class Workspace extends MeasuredWorkspace {
+  private statusAborted=false;
   async fetch(request:Request):Promise<Response> {
     if(new URL(request.url).pathname==='/__fixture_delivery_observer') {
       const {operationId}=await request.json() as {operationId:string};
@@ -15,7 +33,17 @@ export class Workspace extends MeasuredWorkspace {
       };
       const op=operations.get('operation/'+operationId);
       return Response.json({count:deliveryWaiters.size,deadlineMs:op?.deadlineMs,
-        phase:op?.phase,cancelRequested:!!op?.cancelRequested});
+        phase:op?.phase,cancelRequested:!!op?.cancelRequested,statusAborted:this.statusAborted});
+    }
+    if(new URL(request.url).pathname==='/internal/status'){
+      const body=await request.clone().json() as {waitMs?:number};
+      if(body.waitMs===10000){
+        this.statusAborted=request.signal.aborted;
+        const observe=()=>{this.statusAborted=true;};
+        request.signal.addEventListener('abort',observe,{once:true});
+        try{return await super.fetch(request);}
+        finally{request.signal.removeEventListener('abort',observe);}
+      }
     }
     return super.fetch(request);
   }
