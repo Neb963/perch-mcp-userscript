@@ -155,3 +155,32 @@ test('F09 pure compute and native-only reads never access private manifest metad
   assert.equal(read.result,'native source');
   assert.deepEqual(f.permits,['read-view']);
 });
+
+test('COMPUTE-002 local and native declared read views share one preflight file and byte budget',async()=>{
+  const f=await fixture({js:'return 42;',access:{read:['main.pjs','scratch/'],maxReads:2}});
+  const local=await f.context.vfs.localView();
+  await f.context.vfs.writeLocalBatch([
+    {path:'scratch/a',bytes:utf8.encode('abc')},
+    {path:'scratch/b',bytes:utf8.encode('def')},
+  ],local.revision.value,'fixture-local',async()=>undefined);
+  const noGuest={execute:async()=>assert.fail('Guest started after exceeding declared view budget')};
+  await assert.rejects(executeDevelopment(f.context,noGuest),/selected file limit/);
+  assert.deepEqual(f.readAssets,[]);
+  f.context.envelope.args={js:'return 42;',access:{read:['main.pjs','scratch/'],maxReads:3,maxBytes:18}};
+  await assert.rejects(executeDevelopment(f.context,noGuest),/Selected source exceeded its byte limit/);
+  f.context.envelope.args={js:'return 42;',access:{read:['main.pjs','scratch/'],maxReads:3,maxBytes:19}};
+  const result=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
+  assert.equal(result.result,42);
+  assert.equal((await f.context.vfs.localView()).files.length,2);
+  assert.equal(f.permits.every(kind=>kind==='read-view'),true);
+});
+
+test('COMPUTE-002 native write-only declaration does not consume the guest read allowance',async()=>{
+  const f=await fixture({js:'await fs.writeTextFile("main.pjs","replacement");return 42;',
+    access:{write:['main.pjs'],maxReads:0}});
+  const result=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown;filesWritten:string[]};
+  assert.equal(result.result,42);
+  assert.deepEqual(result.filesWritten,['main.pjs']);
+  assert.equal(new TextDecoder().decode((await f.context.vfs.adapter.readSelectedSource(['main.pjs'])).get('main.pjs')!),'replacement');
+  assert.deepEqual(f.permits,['read-view','source-publication']);
+});

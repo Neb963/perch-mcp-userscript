@@ -1613,7 +1613,8 @@
     {
       "id": "SCOPE-007:restricted-private-publication",
       "clauses": [
-        "SCOPE-007"
+        "SCOPE-007",
+        "COMPUTE-002"
       ],
       "tier": "Integration",
       "file": null,
@@ -1657,6 +1658,81 @@
       "tier": "Unit",
       "file": "tests/unit/filesystem-v2.test.ts",
       "name": "FS-005 invalid transfer start never reserves bytes or changes retained records"
+    },
+    {
+      "id": "COMPUTE-002:view-file-bound",
+      "clauses": [
+        "COMPUTE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "F09 oversized declared prefix rejects before any native content read or guest start"
+    },
+    {
+      "id": "COMPUTE-002:view-byte-bound",
+      "clauses": [
+        "COMPUTE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "F09 total selected bytes over budget reject before guest start or publication"
+    },
+    {
+      "id": "COMPUTE-002:combined-view-bound",
+      "clauses": [
+        "COMPUTE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "COMPUTE-002 local and native declared read views share one preflight file and byte budget"
+    },
+    {
+      "id": "COMPUTE-002:write-only-read-budget",
+      "clauses": [
+        "COMPUTE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "COMPUTE-002 native write-only declaration does not consume the guest read allowance"
+    },
+    {
+      "id": "COMPUTE-002:guest-authority",
+      "clauses": [
+        "COMPUTE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "F09 guest rejects unauthorized staged writes before exposing stage or invoking publication"
+    },
+    {
+      "id": "COMPUTE-002:declaration-matrix",
+      "clauses": [
+        "COMPUTE-002"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Exercise canonical exact/prefix paths, 64 read/write declarations, 16 pins, exact specifier versions/length, collision, malformed digest, imports write and denied permissions at boundaries."
+    },
+    {
+      "id": "COMPUTE-002:module-integrity-matrix",
+      "clauses": [
+        "COMPUTE-002"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Verify absent, mismatched, malformed UTF-8, oversized and transitive undeclared pins reject before execution; enforce 256 KiB each, 512 KiB aggregate and read count."
+    },
+    {
+      "id": "COMPUTE-002:packaged-declarations",
+      "clauses": [
+        "COMPUTE-002"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Run actual static XPI Worker with declared reads/writes, pinned import, source-free and restricted grants; exercise undeclared path/import and no elevation."
     }
   ]
 }

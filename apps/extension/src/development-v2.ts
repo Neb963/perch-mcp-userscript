@@ -53,8 +53,14 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   // The declared native view is bounded before the guest starts. Request an
   // exact path/subdirectory rather than an unbounded src/ grant when the
   // generator has more entries than the operation's read budget.
-  if (nativePaths.length > maxReads)
-    throw new ExecutionError('LIMIT_EXCEEDED', 'Native source view exceeds its selected file limit.');
+  const selectedLocal = (localView?.files ?? []).filter(file=>pathMatchesRules(file.path,viewRules));
+  const readOrModuleRules = [...readRules,...pins.map(pin=>pin.path)];
+  const selectedReads = [...nativePaths,...selectedLocal.map(file=>file.path)]
+    .filter(path=>pathMatchesRules(path,readOrModuleRules));
+  // Internal before-images do not consume the guest read allowance. Bound
+  // their expansion independently and apply the read limit across namespaces.
+  if (selectedReads.length > maxReads || nativePaths.length + selectedLocal.length > 256)
+    throw new ExecutionError('LIMIT_EXCEEDED', 'Selected source view exceeds its selected file limit.');
   const nativePathSet = new Set(nativePaths);
   const nativeView = new Map<string, Uint8Array | null>();
   const readablePaths = nativePaths.filter(path => pathMatchesRules(path, readRules))
@@ -92,7 +98,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
       // Re-read earlier selected files inside the same bracketed native view.
       // A new read cannot silently combine bytes from two known revisions.
       const current = await context.vfs.adapter.readSourceView(
-        [...nativeView.keys(), path], [], Math.min(maxReads, nativeView.size + 1), maxBytes);
+        [...nativeView.keys(), path], [], nativeView.size + 1, maxBytes);
       for (const [prior, expected] of nativeView) {
         const observed = current.get(prior);
         if (!expected || !observed || !equalBytes(expected, observed))
@@ -131,7 +137,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   // smaller budget, read-only file bytes remain lazy.
   const preflightNativePaths = nativePaths.filter(path =>
     pathMatchesRules(path, writeRules) ||
-    args.access.maxBytes !== undefined && pathMatchesRules(path, readRules));
+    args.access.maxBytes !== undefined && pathMatchesRules(path, readOrModuleRules));
   if (preflightNativePaths.length) {
     const baseline = await context.vfs.adapter.readSourceView(
       preflightNativePaths, [], preflightNativePaths.length, maxBytes);
@@ -145,6 +151,15 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     }
     await assertNativeManifestUnchanged();
     await context.assertCurrent();
+  }
+  // An explicit byte ceiling applies to the entire declared read view,
+  // including local files and pinned modules. Local manifest sizes are
+  // verified by the VFS; do not hydrate unrelated contents to prove the bound.
+  if (args.access.maxBytes !== undefined) {
+    const selectedLocalBytes = selectedLocal.filter(file=>pathMatchesRules(file.path,readOrModuleRules))
+      .reduce((total,file)=>total+file.bytes,0);
+    if (loadedBytes + selectedLocalBytes > maxBytes)
+      throw new ExecutionError('LIMIT_EXCEEDED','Selected source exceeded its byte limit.');
   }
   // This token is an operation-local *selected view* identity, not a complete
   // verified native SourceRevision. Publication independently verifies native
