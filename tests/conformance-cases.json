@@ -2042,6 +2042,15 @@
       "file": null,
       "name": null,
       "description": "Verify actual packaged Firefox Worker startup, CSP/WASM initialization, independent interruption, bounds and isolation; synthetic Node Worker does not satisfy this case."
+    },
+    {
+      "id": "STORE-003:adapter-free-adoption",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-storage.test.ts",
+      "name": "Adapter-free Binding adoption preserves exact scope and rejects stale authority before returning"
     }
   ]
 }

@@ -197,6 +197,43 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
   }
 }
 
+/** Canonical adoption for an independently authorized, exact Binding store.
+ * No adapter or generic source permission is conferred by this internal helper. */
+export async function adoptBoundLocal(current: BoundObjectStore): Promise<void> {
+  const {store,scope,maxBytes}=current;
+  await scope.assertCurrent();
+  const keys=(await store.list()).filter(key=>key.startsWith(scope.bindingPrefix+':epoch:'));
+  if(keys.length>4096)throw new BrowserError('QUOTA_EXCEEDED','Binding retention has reached its record limit.');
+  const epochs=new Map<number,string[]>();
+  for(const key of keys){
+    const segment=key.slice(scope.bindingPrefix.length+7).split(':',1)[0];
+    const epoch=Number(segment);
+    if(!Number.isSafeInteger(epoch)||epoch<1||epoch>scope.epoch||segment!==String(epoch))
+      throw new BrowserError('STALE_EPOCH','A newer Binding storage writer already exists.');
+    if(epoch<scope.epoch){
+      const epochKeys=epochs.get(epoch);
+      if(epochKeys)epochKeys.push(key);else epochs.set(epoch,[key]);
+    }
+  }
+  const priorEpochs=[...epochs.keys()].sort((a,b)=>b-a);
+  const priorPrefix=(epoch:number)=>scope.bindingPrefix+':epoch:'+epoch;
+  for(const epoch of priorEpochs){
+    const prefix=priorPrefix(epoch),epochKeys=epochs.get(epoch)!;
+    if((await unresolvedHistoricalStages(store,prefix,epochKeys)).length||
+       (await readUnresolvedJournals(store,prefix,epochKeys)).length)
+      throw new BrowserError('EFFECT_UNKNOWN','Earlier Epoch has unresolved local evidence. Reconcile that exact Epoch before adoption.');
+  }
+  if(await current.get('local')===undefined){
+    for(const epoch of priorEpochs){
+      const epochPrefix=priorPrefix(epoch);
+      if(!epochs.get(epoch)!.includes(epochPrefix+':root:local'))continue;
+      const prior=new BoundObjectStore(store,{...scope,epoch,epochPrefix,readOnly:true},maxBytes);
+      if(await current.adoptLocal(prior))break;
+    }
+  }
+  await scope.assertCurrent();
+}
+
 /** Serialized per active lease. Durable generation pointer stores scratch without page-origin storage. */
 export class VirtualFileSystem {
   private chunks: ChunkStore | BoundObjectStore;
@@ -215,40 +252,9 @@ export class VirtualFileSystem {
     const scope = await resolveBindingStorage(identity, options.assertCurrent, options.readOnly);
     const current = new VirtualFileSystem(adapter, store, scope.workspaceId, options.maxBytes, scope);
     if (scope.readOnly && !options.attachReadOnly) return current;
-    // Current restricted READ_SOURCE may inherit a verified immutable view,
-    // never publish a new root. Historical recovery keeps its isolated view.
-    if(scope.readOnly)await scope.assertCurrent();
-    else await current.assertPublication();
-    const keys = (await store.list()).filter(key => key.startsWith(scope.bindingPrefix + ':epoch:'));
-    if (keys.length > 4096) throw new BrowserError('QUOTA_EXCEEDED', 'Binding retention has reached its record limit.');
-    const epochs = new Map<number, string[]>();
-    for (const key of keys) {
-      const segment = key.slice(scope.bindingPrefix.length + 7).split(':', 1)[0];
-      const epoch = Number(segment);
-      if (!Number.isSafeInteger(epoch) || epoch < 1 || epoch > scope.epoch || segment !== String(epoch))
-        throw new BrowserError('STALE_EPOCH', 'A newer Binding storage writer already exists.');
-      if (epoch < scope.epoch) {
-        const epochKeys = epochs.get(epoch);
-        if (epochKeys) epochKeys.push(key);
-        else epochs.set(epoch, [key]);
-      }
-    }
-    const priorEpochs = [...epochs.keys()].sort((a, b) => b - a);
-    for (const epoch of priorEpochs) {
-      const priorScope = await resolveBindingStorage({...identity, epoch}, options.assertCurrent, true);
-      const prior = new VirtualFileSystem(adapter, store, scope.workspaceId, options.maxBytes, priorScope);
-      const epochKeys = epochs.get(epoch)!;
-      if ((await unresolvedHistoricalStages(store, prior.prefix, epochKeys)).length || (await prior.unresolved(epochKeys)).length)
-        throw new BrowserError('EFFECT_UNKNOWN', 'Earlier Epoch has unresolved local evidence. Reconcile that exact Epoch before adoption.');
-    }
-    if (current.chunks instanceof BoundObjectStore && await current.chunks.get('local') === undefined) {
-      for (const epoch of priorEpochs) {
-        if (!epochs.get(epoch)!.includes(`${scope.bindingPrefix}:epoch:${epoch}:root:local`)) continue;
-        const priorScope = await resolveBindingStorage({...identity, epoch}, options.assertCurrent, true);
-        const prior = new BoundObjectStore(store, priorScope, current.maxBytes);
-        if (await current.chunks.adoptLocal(prior)) break;
-      }
-    }
+    if (!(current.chunks instanceof BoundObjectStore))
+      throw new BrowserError('INCOMPATIBLE_VERSION', 'A scoped Binding lease is required.');
+    await adoptBoundLocal(current.chunks);
     return current;
   }
   private async assertPublication() {

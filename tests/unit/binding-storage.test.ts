@@ -5,7 +5,7 @@ import { boundEpochChunkKeys, BoundObjectStore, hasQuarantinedWorkspaceData, ins
 import { MemoryStore } from '../../apps/extension/src/storage.js';
 import { acknowledgeHistoricalStage, unresolvedHistoricalStages, exportHistoricalRecovery, listHistoricalRecoveryScopes } from '../../apps/extension/src/historical-recovery.js';
 import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
-import { VirtualFileSystem, publishBoundPrivateFiles } from '../../apps/extension/src/vfs.js';
+import { VirtualFileSystem, adoptBoundLocal, publishBoundPrivateFiles } from '../../apps/extension/src/vfs.js';
 import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
 
 const tuple = { workspaceId: 'workspace-1', installationId: 'inst-1', assignmentGeneration: 1,
@@ -537,4 +537,35 @@ test('Private publication fences the original revision across intent persistence
   await assert.rejects(publishBoundPrivateFiles(objects,writes,before,'fixture-readback','SOURCE'),{code:'EFFECT_UNKNOWN'});
   assert.deepEqual(await objects.get('local'),competing);
   assert.equal((await journals()).find(row=>row?.gatewayOperationId==='fixture-readback')?.state,'UNKNOWN');
+});
+
+
+test('Adapter-free Binding adoption preserves exact scope and rejects stale authority before returning', async () => {
+  class RevokingStore extends MemoryStore {
+    revokeOnList=false;
+    revoked=false;
+    override async list(): Promise<string[]> {
+      const keys=await super.list();
+      if(this.revokeOnList)this.revoked=true;
+      return keys;
+    }
+  }
+  const store=new RevokingStore();
+  const older=await resolveBindingStorage(tuple,()=>undefined);
+  await new BoundObjectStore(store,older,4*1024*1024).put('local',payload({'scratch/old':'AQID'}));
+  const scope=await resolveBindingStorage({...tuple,epoch:4},()=>{
+    if(store.revoked)throw new BrowserError('SCOPE_DENIED','revoked');
+  });
+  const current=new BoundObjectStore(store,scope,4*1024*1024);
+  const before=await store.list();
+  await adoptBoundLocal(current);
+  assert.deepEqual(await (await current.localView()).read('scratch/old'),Uint8Array.of(1,2,3));
+  assert.deepEqual(await store.list(),before,'Adoption must not publish or duplicate retained bytes');
+  const foreign=await resolveBindingStorage({...tuple,assignmentGeneration:2,epoch:4},scope.assertCurrent);
+  const empty=new BoundObjectStore(store,foreign,4*1024*1024);
+  await adoptBoundLocal(empty);
+  assert.equal(await empty.get('local'),undefined);
+  store.revokeOnList=true;
+  await assert.rejects(adoptBoundLocal(new BoundObjectStore(store,foreign,4*1024*1024)),
+    (error:unknown)=>error instanceof BrowserError&&error.code==='SCOPE_DENIED');
 });
