@@ -1,5 +1,6 @@
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 export interface CapacityFixture {
   workspaceId: string;
@@ -12,7 +13,7 @@ export interface CapacityFixture {
 export async function createCapacityHarness(
   count: number,
   budgetOverrides: Record<string, string> = {},
-  fixtureOptions: { entryPoint?: string } = {},
+  fixtureOptions: { entryPoint?: string; persistDirectory?: string } = {},
 ) {
   const bundle = await build({
     entryPoints: [fixtureOptions.entryPoint ?? "apps/gateway/src/index.ts"],
@@ -26,12 +27,16 @@ export async function createCapacityHarness(
   });
   const base = "https://capacity.test",
     bootstrap = "capacity-test-".padEnd(64, "x");
-  const mf = new Miniflare({ cf: false, outboundService: () => { throw new Error("OFFLINE_FIXTURE_NETWORK_DENIED"); },
+  const createRuntime = () => new Miniflare({ cf: false, outboundService: () => { throw new Error("OFFLINE_FIXTURE_NETWORK_DENIED"); },
     modules: true,
     script: bundle.outputFiles[0]!.text,
     compatibilityDate: "2026-07-30",
     compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
     kvNamespaces: ["OAUTH_KV"],
+    ...(fixtureOptions.persistDirectory ? {
+      durableObjectsPersist: join(fixtureOptions.persistDirectory,"do"),
+      kvPersist: join(fixtureOptions.persistDirectory,"kv"),
+    } : {}),
     durableObjects: {
       REGISTRY: { className: "Registry", useSQLite: true },
       WORKSPACES: { className: "Workspace", useSQLite: true },
@@ -43,6 +48,7 @@ export async function createCapacityHarness(
       ...budgetOverrides,
     },
   });
+  let mf = createRuntime();
   try {
   await mf.ready;
   let admin = "",
@@ -77,7 +83,7 @@ export async function createCapacityHarness(
   );
   admin = String(pair.adminCredential);
   execution = String(pair.executionCredential);
-  const rns = await mf.getDurableObjectNamespace("REGISTRY"),
+  let rns = await mf.getDurableObjectNamespace("REGISTRY"),
     wns = await mf.getDurableObjectNamespace("WORKSPACES"),
     registry = rns.get(rns.idFromName("installation"));
   async function internal(
@@ -262,7 +268,16 @@ export async function createCapacityHarness(
     return request(path, body, admin, "PATCH");
   }
   return {
-    mf,
+    get mf() { return mf; },
+    async restart() {
+      if (!fixtureOptions.persistDirectory) throw new Error("Restart requires explicit isolated persistence.");
+      await mf.dispose();
+      mf = createRuntime();
+      await mf.ready;
+      rns = await mf.getDurableObjectNamespace("REGISTRY");
+      wns = await mf.getDurableObjectNamespace("WORKSPACES");
+      registry = rns.get(rns.idFromName("installation"));
+    },
     update,
     fixtures,
     browser,
@@ -276,8 +291,8 @@ export async function createCapacityHarness(
     get,
     reclaim,
     internal,
-    registry,
-    wns,
+    get registry() { return registry; },
+    get wns() { return wns; },
     close: () => mf.dispose(),
   };
   } catch (error) {

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createCapacityHarness} from './gateway-capacity-harness.js';
 import {developmentFixtureFlags,issueSyntheticToken,syntheticMcp,upgradeSyntheticDevelopment} from '../fixtures/optimization-client.js';
 
@@ -159,4 +162,40 @@ test('SDK delivery wait does not poll SQL and reauthorizes the exact Grant befor
       assert.match(JSON.stringify(durable.data),/private-terminal-marker/);
     } finally {await settled;}
   } finally {await h.close();}
+});
+
+
+test('SDK delivery restart preserves admitted work and terminal receipt under the original Grant and operation key',{timeout:45000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'perch-delivery-restart-'));
+  try {
+    const h=await createCapacityHarness(1,developmentFixtureFlags,{persistDirectory:dir});
+    try {
+      const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f),token=await issueSyntheticToken(h,f);
+      const read={target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),files:[{path:'main.pjs'}]};
+      const before=await syntheticMcp(h,f,token,'read',{...read,waitMs:50});
+      assert.equal(before.phase,'ADMITTED');
+      const id=String(before.operationId);
+      assert.ok(id&&id!=='undefined');
+      await h.restart(); // Dispose the entire runtime, not just its in-memory waiter.
+      const pending=await syntheticMcp(h,f,token,'operation_status',{target,operationKey:read.operationKey,waitMs:50});
+      assert.equal(pending.operationId,id);
+      assert.equal(pending.phase,'ADMITTED');
+      const replay=await syntheticMcp(h,f,token,'read',read);
+      assert.equal(replay.operationId,id);
+      const poll=await h.browser(f,'poll',{waitMs:0});
+      assert.deepEqual((poll.operations as {operationId:string}[]).map(row=>row.operationId),[id]);
+      await h.browser(f,'reply',{operationId:id,phase:'RUNNING'});
+      await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',
+        result:{operationId:id,status:'SUCCEEDED',effectState:'NONE',data:{marker:'persisted-terminal-receipt'}}});
+      await h.restart();
+      const terminal=await syntheticMcp(h,f,token,'operation_status',{target,operationId:id,waitMs:10000});
+      assert.equal(terminal.operationId,id);
+      assert.equal(terminal.phase,'SUCCEEDED');
+      assert.match(JSON.stringify(terminal.data),/persisted-terminal-receipt/);
+      const byKey=await syntheticMcp(h,f,token,'read',read);
+      assert.equal(byKey.operationId,id);
+      assert.equal(byKey.phase,'SUCCEEDED');
+      assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+    } finally {await h.close();}
+  } finally {await rm(dir,{recursive:true,force:true});}
 });

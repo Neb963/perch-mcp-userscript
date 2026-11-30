@@ -869,6 +869,15 @@
       "tier": "Unit",
       "file": "tests/unit/binding-storage.test.ts",
       "name": "unchanged publication, historical adoption and stage inspection reject pointer changes during byte readback"
+    },
+    {
+      "id": "OP-004:sdk-restart-durable-delivery",
+      "clauses": [
+        "OP-004"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/delivery-wait.test.ts",
+      "name": "SDK delivery restart preserves admitted work and terminal receipt under the original Grant and operation key"
     }
   ]
 }
