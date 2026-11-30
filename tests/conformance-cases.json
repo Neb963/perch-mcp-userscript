@@ -977,6 +977,16 @@
       "tier": "Unit",
       "file": "tests/unit/historical-recovery.test.ts",
       "name": "historical export rejects manifest replacement between reference inspection and archive serialization"
+    },
+    {
+      "id": "STORE-003:transfer-retention",
+      "clauses": [
+        "STORE-003",
+        "FS-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "strict transfer retirement removes only expired proven predecessor stages and keeps unresolved or foreign evidence"
     }
   ]
 }

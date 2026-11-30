@@ -322,3 +322,33 @@ test("strict operation retention removes only acknowledged ordinary expired reco
  assert.ok(await store.get(key("live",2)));assert.ok(await store.get(foreign));
  assert.equal(await store.pruneBindingOperations(prefix,2),0);
 });
+
+test("strict transfer retirement removes only expired proven predecessor stages and keeps unresolved or foreign evidence",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:install:workspace:1:1:"+"a".repeat(64);
+ const now=Date.now(),id=(i:number)=>String(i).padStart(8,"0")+"-1111-4111-8111-111111111111";
+ const stem=(i:number,epoch=1)=>prefix+":epoch:"+epoch+":transfer:"+id(i);
+ const row=(i:number,state:string)=>({version:2,transitionId:id(i+10),target:"w2.workspace.1.1",grantId:"grant",
+   path:"scratch/file",encoding:"base64",totalBytes:1,sha256:"b".repeat(64),expiresAt:now-1000,
+   cursor:1,state,chunks:[{offset:0,bytes:1,sha256:"b".repeat(64)}],
+   start:{operationId:"start-"+i,operationKey:null,digest:"c".repeat(64)}});
+ for(const [i,state,epoch] of [[1,"OPEN",1],[2,"HOLD",1],[3,"OPEN",2],[4,"COMMITTING",1],[5,"OPEN",1]] as const){
+   await store.set(stem(i,epoch)+":meta",row(i,state));
+   await store.set(stem(i,epoch)+":chunk:0","AQ==");
+ }
+ const heldJournal=prefix+":epoch:1:journal:held";
+ await store.set(heldJournal,{id:"held",state:"UNKNOWN",paths:["scratch/file"],baseRevision:"base",gatewayOperationId:"start-5"});
+ const foreign=stem(6).replace("workspace:1","foreign:1");
+ await store.set(foreign+":meta",row(6,"OPEN"));await store.set(foreign+":chunk:0","AQ==");
+ const before=structuredClone(h.meta.get("usage"));
+ h.fail();await assert.rejects(store.pruneBindingTransfers(prefix,2));
+ assert.deepEqual(h.meta.get("usage"),before);assert.ok(await store.get(stem(1)+":meta"));
+ assert.equal(await store.pruneBindingTransfers(prefix,2),2);
+ assert.equal(await store.get(stem(1)+":meta"),undefined);
+ assert.equal(await store.get(stem(1)+":chunk:0"),undefined);
+ for(const [i,epoch] of [[2,1],[3,2],[4,1],[5,1]] as const){
+   assert.ok(await store.get(stem(i,epoch)+":meta"));assert.equal(await store.get(stem(i,epoch)+":chunk:0"),"AQ==");
+ }
+ assert.ok(await store.get(foreign+":meta"));assert.ok(await store.get(heldJournal));
+ assert.equal(await store.pruneBindingTransfers(prefix,2),0);
+});

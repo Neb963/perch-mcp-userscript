@@ -1,4 +1,5 @@
 import { BrowserError, base64ToBytes, bytesToBase64, digest, type KeyValueStore } from './native-types.js';
+import {planTransferRetention} from './transfer-retention.js';
 import { planOperationRetention } from './operation-retention.js';
 export type { KeyValueStore } from './native-types.js';
 export class MemoryStore implements KeyValueStore {
@@ -11,6 +12,12 @@ export class MemoryStore implements KeyValueStore {
   }
   async delete(key: string): Promise<void> { this.values.delete(key); }
   async list(): Promise<string[]> { return [...this.values.keys()]; }
+  async pruneBindingTransfers(bindingPrefix:string,epoch:number):Promise<number> {
+    const plan=planTransferRetention([...this.values.keys()],this.values,bindingPrefix,epoch,Date.now());
+    for(const key of plan.deletes)this.values.delete(key);
+    for(const [key,value] of plan.updates)this.values.set(key,structuredClone(value));
+    return plan.deletes.length+plan.updates.size;
+  }
   async pruneBindingOperations(bindingPrefix:string,epoch:number):Promise<number> {
     const plan=planOperationRetention(this.values,bindingPrefix,epoch,Date.now());
     for(const key of plan.deletes)this.values.delete(key);

@@ -1,6 +1,7 @@
 import { BrowserError, utf8, type KeyValueStore } from "./native-types.js";
 import {checkpointRetentionKeys,planCheckpointRetirement,checkpointPinKeys,checkpointPinValue} from "./checkpoint-retention.js";
 import {bindingOrphanMetadataKeys,planBindingOrphanCollection} from "./binding-storage.js";
+import {transferRetentionKeys,planTransferRetention} from "./transfer-retention.js";
 import {operationRetentionKeys,planOperationRetention,type OperationRetentionPlan} from "./operation-retention.js";
 
 /** Transaction-backed extension-origin persistent state.
@@ -272,6 +273,12 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
     return this.maintainBindingRecords(bindingPrefix,
       keys=>operationRetentionKeys(keys,bindingPrefix,epoch),
       (_keys,records)=>planOperationRetention(records,bindingPrefix,epoch,Date.now()),32,1);
+  }
+  async pruneBindingTransfers(bindingPrefix:string,epoch:number):Promise<number>{
+    transferRetentionKeys([],bindingPrefix,epoch);
+    return this.maintainBindingRecords(bindingPrefix,
+      keys=>transferRetentionKeys(keys,bindingPrefix,epoch),
+      (keys,records)=>planTransferRetention(keys,records,bindingPrefix,epoch,Date.now()),32,1);
   }
   private async maintainBindingRecords(bindingPrefix:string,
     selectMetadata:(keys:readonly string[])=>string[],
