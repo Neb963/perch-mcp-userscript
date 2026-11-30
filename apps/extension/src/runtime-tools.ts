@@ -7,6 +7,18 @@ import type { CapabilityObservation } from '../../../packages/contracts/src/targ
 import type { VirtualFileSystem } from './vfs.js';
 import type { AdditionalTools } from "./controller.js";
 declare const __COMPUTE_WORKER_SOURCE__: string;
+const NON_FAILURE_ERROR_CODES = new Set([
+  'SCOPE_DENIED',
+  'INVALID_INPUT',
+  'APPROVAL_REQUIRED',
+  'CANCELLED',
+  'STALE_REVISION',
+  'NATIVE_CONFLICT',
+  'BINDING_MISMATCH',
+  'STALE_EPOCH',
+  'REVOKED',
+  'TAB_BUSY',
+]);
 /** Context stays in the controller closure. Agent code receives only bounded serialized broker values. */
 export class RuntimeTools implements AdditionalTools {
   private developmentPreviews = new Map<string, DevelopmentPreview>();
@@ -57,8 +69,9 @@ export class RuntimeTools implements AdditionalTools {
         const code=error instanceof BrowserError||error instanceof ExecutionError
           ? (/^[A-Z][A-Z0-9_]{0,47}$/.test(error.code)?error.code:'PREVIEW_FAILED'):'PREVIEW_FAILED';
         this.recordPreview({at:started,tool:name,durationMs:Date.now()-started,code,outcome:'error'});
-        if(name==='capture_page_image')proofs.capture={at:Date.now(),state:code==='UNSUPPORTED_INTERFACE'?'NOT_SUPPORTED':'TEMPORARY_FAILURE',epoch:preview.preview.currentEpoch()};
-        if(name==='page_refresh'||name==='page_eval'||name==='set_viewport_size')
+        if(name==='capture_page_image'&&(code==='UNSUPPORTED_INTERFACE'||!NON_FAILURE_ERROR_CODES.has(code)))
+          proofs.capture={at:Date.now(),state:code==='UNSUPPORTED_INTERFACE'?'NOT_SUPPORTED':'TEMPORARY_FAILURE',epoch:preview.preview.currentEpoch()};
+        if((name==='page_refresh'||name==='page_eval'||name==='set_viewport_size')&&(code==='UNSUPPORTED_INTERFACE'||!NON_FAILURE_ERROR_CODES.has(code)))
           proofs.preview={at:Date.now(),state:code==='UNSUPPORTED_INTERFACE'?'NOT_SUPPORTED':'TEMPORARY_FAILURE',epoch:preview.preview.currentEpoch()};
         throw error;
       }
@@ -66,7 +79,9 @@ export class RuntimeTools implements AdditionalTools {
       if(context.envelope.tool==='execute_js')proofs.compute={at:Date.now(),state:'READY'};
       return outcome;
     }catch(error){
-      if(context.envelope.tool==='execute_js')proofs.compute={at:Date.now(),state:error instanceof ExecutionError&&error.code==='UNSUPPORTED_INTERFACE'?'NOT_SUPPORTED':'TEMPORARY_FAILURE'};
+      const code=error instanceof BrowserError||error instanceof ExecutionError?error.code:'CAPTURE_OR_COMPUTE_FAILED';
+      if(context.envelope.tool==='execute_js'&&(code==='UNSUPPORTED_INTERFACE'||!NON_FAILURE_ERROR_CODES.has(code)))
+        proofs.compute={at:Date.now(),state:code==='UNSUPPORTED_INTERFACE'?'NOT_SUPPORTED':'TEMPORARY_FAILURE'};
       throw error;
     }
   }
@@ -79,8 +94,11 @@ export class RuntimeTools implements AdditionalTools {
       const value=proof?.[key];
       return value&&Date.now()>=value.at&&Date.now()-value.at<120_000&&(key==='compute'||value.epoch===currentEpoch)?value.state:'UNQUALIFIED';
     };
-    return {preview:frame?observed('preview'):'TEMPORARY_FAILURE',
-      capture:!this.capturePort?'NOT_SUPPORTED':frame?observed('capture'):'TEMPORARY_FAILURE',compute:observed('compute')};
+    return {
+      preview:frame?observed('preview'):proof?.preview?.state==='NOT_SUPPORTED'?'NOT_SUPPORTED':'TEMPORARY_FAILURE',
+      capture:!this.capturePort?'NOT_SUPPORTED':frame?observed('capture'):proof?.capture?.state==='NOT_SUPPORTED'?'NOT_SUPPORTED':'TEMPORARY_FAILURE',
+      compute:observed('compute'),
+    };
   }
   dispose():void {
     for(const preview of this.developmentPreviews.values())preview.dispose();

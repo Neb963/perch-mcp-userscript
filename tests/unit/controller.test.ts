@@ -4,6 +4,7 @@ import {
   BrowserController,
   type AdditionalTools,
 } from "../../apps/extension/src/controller.js";
+import { RuntimeTools } from "../../apps/extension/src/runtime-tools.js";
 import { NativeAdapter } from "../../apps/extension/src/adapter.js";
 import { GatewayTransport } from "../../apps/extension/src/transport.js";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
@@ -391,5 +392,37 @@ test("controller preserves partial and unknown effect states cleanly", async () 
       result.effectState,
       state === "UNKNOWN" ? "POSSIBLE" : "PARTIAL",
     );
+  }
+});
+
+test("RuntimeTools starts UNQUALIFIED and keeps SCOPE_DENIED distinct from capability failure", async () => {
+  const fakeDoc = { querySelector: () => ({}) } as unknown as Document;
+  const runtime = new RuntimeTools({}, new MemoryStore(), fakeDoc, "self.onmessage=()=>{};", {
+    capture: async () => { throw new Error("not invoked"); },
+  });
+  try {
+    const vfs = { prefix: "perch:binding-v2:inst:ws:1:1:" + "a".repeat(64) + ":epoch:1", adapter: { snapshot: async () => ({ revision: "sha256:" + "a".repeat(64) }) } } as unknown as VirtualFileSystem;
+    const before = runtime.developmentCapabilities(vfs);
+    assert.equal(before.compute, "UNQUALIFIED");
+    assert.equal(before.capture, "UNQUALIFIED");
+    await assert.rejects(
+      () => runtime.callDevelopment({
+        envelope: {
+          version: 2, target: "w2.ws.1.1", operationKey: "k2.1.550e8400-e29b-41d4-a716-446655440000",
+          connectorId: "c", grantId: "g", assignmentGeneration: 1, bindingGeneration: 1,
+          policyRevision: 1, permissionRevision: 1, operationId: "op1", workspaceId: "ws",
+          epoch: 1, bindingRevision: 1, tabInstanceId: "tab", deadlineMs: Date.now() + 10000,
+          tool: "execute_js", args: { js: "return 1;", timeoutMs: 1000, access: { read: ["main.pjs"] } },
+          permissions: ["COMPUTE"], traceId: "t1",
+        },
+        vfs, signal: AbortSignal.timeout(10000), assertCurrent: async () => {},
+        transferCapture: async (x) => x, permit: async () => {}, recordStep: async () => {}, additional: async () => undefined,
+      }),
+      (error: unknown) => !!error && typeof error === "object" && "code" in error && (error as { code: string }).code === "SCOPE_DENIED",
+    );
+    const afterDenied = runtime.developmentCapabilities(vfs);
+    assert.equal(afterDenied.compute, "UNQUALIFIED", "SCOPE_DENIED must not mark compute as TEMPORARY_FAILURE");
+  } finally {
+    runtime.dispose();
   }
 });

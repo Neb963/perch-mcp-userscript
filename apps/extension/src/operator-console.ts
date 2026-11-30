@@ -29,6 +29,23 @@ const revisionText=(v:unknown):string=>{
   return r.verified===true&&/^sha256:[a-f0-9]{64}$/.test(value)
     ?value:"UNKNOWN (no verified native readback)";
 };
+const capabilityLabels:[string,string][]=[
+  ["sourceRead","Source read"],["sourceWrite","Source write"],["preview","Preview"],
+  ["capture","Capture"],["compute","Compute"],["save","Save"],
+];
+const formatAvailability=(v:unknown):string=>
+  v==="READY"?"Ready":v==="DENIED"?"Denied (missing permission)":
+  v==="OFFLINE"?"Offline":v==="UNQUALIFIED"?"Unqualified":
+  v==="TEMPORARY_FAILURE"?"Temporarily unavailable":v==="NOT_SUPPORTED"?"Not supported":"Unknown";
+const missingDev=(perms:unknown):string[]=>
+  Array.isArray(perms)?developmentProfilePermissions.filter(p=>!perms.includes(p)):[...developmentProfilePermissions];
+const profileSummary=(perms:unknown):string=>{
+  if(!Array.isArray(perms))return "Permissions unknown";
+  const missing=missingDev(perms);
+  const optIns=["PREVIEW_EXECUTE","FETCH_PUBLIC","FETCH_POST","SAVE"].filter(p=>perms.includes(p));
+  const base=missing.length?"Restricted profile (missing "+missing.join(", ")+")":"Development profile";
+  return base+(optIns.length?" + opt-ins ("+optIns.join(", ")+")":"");
+};
 export function operatorGate(state:Row,paired:boolean):"PAIR"|"DEPLOY_V2"|"CONFIGURE_V2"|"READY" {
   if(!paired)return "PAIR";
   const rollout=asRow(state.rollout);
@@ -771,6 +788,16 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         actions(use,actionButton("Copy MCP URL",async()=>client.copy(endpoint),"primary",false),
           button("Review approvals",()=>navigate("Agents")));
       }
+      const dp=asRow(active.developmentProfile),caps=asRow(active.capabilities);
+      if(Object.keys(dp).length){
+        const effective=Array.isArray(active.effectivePermissions)?active.effectivePermissions as string[]:[];
+        const missing=Array.isArray(dp.missingPermissions)?dp.missingPermissions as string[]:[];
+        text(use,"Effective permissions: "+(effective.length?effective.join(", "):"None"),"small muted");
+        text(use,dp.ready===true?"Development profile: Ready (verified capabilities)":
+          dp.permitted===false?"Restricted profile (missing "+missing.join(", ")+") · not full-development ready":
+          "Development profile permitted · capture: "+formatAvailability(asRow(caps.capture).availability)+
+          ", compute: "+formatAvailability(asRow(caps.compute).availability),"small muted");
+      }
     }else text(use,"Link and connect this editor before using the Connector URL.","hint");
     if(legacyRetirementError)text(main,legacyRetirementError,"small muted");
 
@@ -888,6 +915,16 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       const last=scoped?.slice().sort((a,b)=>count(b.timestamp)-count(a.timestamp))[0];
       text(details,last&&observed?"Last result (observed "+new Date(observed.at).toLocaleString()+"): "+str(last.phase)+" · "+str(last.tool):"Last result: UNKNOWN (inspect Activity)","small muted");
       text(details,"In-flight/Hold: "+(str(w.inFlightOperation)||"UNKNOWN — inspect Recovery"),"small muted");
+      if(Array.isArray(w.effectivePermissions))
+        text(details,"Effective permissions: "+((w.effectivePermissions as string[]).join(", ")||"None ("+(str(w.readinessReason)||"unassigned")+")"),"small muted");
+      const dp=asRow(w.developmentProfile),caps=asRow(w.capabilities);
+      if(Object.keys(caps).length){
+        const missing=Array.isArray(dp.missingPermissions)?dp.missingPermissions as string[]:[];
+        text(details,"Development profile: "+(dp.ready===true?"Ready":
+          dp.permitted===false?"Restricted (missing "+missing.join(", ")+")":
+          "Permitted · "+formatAvailability(str(dp.reason)||"UNQUALIFIED")),"small muted");
+        text(details,"Capabilities: "+capabilityLabels.map(([k,n])=>n+": "+formatAvailability(asRow(caps[k]).availability)).join(" · "),"small muted");
+      }
       const permissions=permissionEditor(details,"Workspace permissions",w.permissions);
       actions(details,actionButton("Save Workspace permissions",async()=>{
         const selected=permissions();
@@ -967,7 +1004,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         text(card,"Redirect: "+str(a.redirectUri),"small muted");
         text(card,"OAuth scopes: "+(Array.isArray(a.scope)?a.scope.join(", "):"Unknown"),"small muted");
         text(card,"Expiry: "+(count(a.expiresAt)?new Date(count(a.expiresAt)).toISOString():"Unknown")+" · Digest: "+str(a.digest),"small muted");
-        text(card,"Permissions: "+(Array.isArray(a.permissionSnapshot)?a.permissionSnapshot.join(", "):"Unknown"),"small muted");
+        text(card,"Permissions: "+(Array.isArray(a.permissionSnapshot)?(a.permissionSnapshot as string[]).join(", ")+" ("+profileSummary(a.permissionSnapshot)+")":"Unknown"),"small muted");
         if(!exact){text(card,count(a.expiresAt)<=Date.now()?"Request expired. Restart authorization.":"The request cannot be verified. Restart authorization.","small");continue;}
         const decide=async(decision:"approve"|"deny")=>{
           if(count(a.expiresAt)<=Date.now()||!current?.approvals.includes(a)||current.approvalError)
@@ -998,6 +1035,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
             {expectedRevision:c.revision,suspended:!c.suspended});
         }));
       if(assignments.length)text(box,"Access: "+assignments.map(w=>str(w.label)).join(", "),"meta");
+      text(box,"Ceiling: "+profileSummary(c.permissionCeiling),"small muted");
       const details=node("details",undefined,"advanced");details.append(node("summary","Manage Connector"));
       const permissions=permissionEditor(details,"Connector permission ceiling",c.permissionCeiling);
       actions(details,actionButton("Save Connector ceiling",async()=>{
@@ -1033,6 +1071,18 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       const card=item(box,str(g.clientId)||str(g.id),"Connector "+str(g.agentId)+" · "+state+(permanent&&g.state==="active"?" · Until explicitly revoked":""));
       if(str(g.audience))text(card,"Audience: "+str(g.audience),"small muted");
       text(card,"Grant "+str(g.id)+" · "+(Array.isArray(g.permissions)?g.permissions.join(", "):"Permissions unavailable"),"small muted");
+      if(g.state==="active"&&Array.isArray(g.permissions)){
+        const connector=s.connectors.find(c=>c.id===g.agentId);
+        const missingProfile=missingDev(g.permissions);
+        const ceiling=Array.isArray(connector?.permissionCeiling)?connector!.permissionCeiling as string[]:[];
+        const ceilingExpand=ceiling.filter(p=>!(g.permissions as string[]).includes(p));
+        if(missingProfile.length||ceilingExpand.length){
+          const parts:string[]=[];
+          if(missingProfile.length)parts.push("Missing Development permissions: "+missingProfile.join(", "));
+          if(ceilingExpand.length)parts.push("Connector ceiling adds: "+ceilingExpand.join(", "));
+          text(card,parts.join(" · ")+". Existing Grants never expand automatically. Reauthorize: revoke this Grant and reconnect OAuth in your MCP client.","small muted");
+        }
+      }
       if(g.state!=="active"||!str(g.id)||!Number.isSafeInteger(g.revision))continue;
       actions(card,actionButton("Revoke Grant",async()=>{
         if(!await confirmOperator("Revoke Grant "+str(g.id)+" for "+str(g.clientId)+"? Reauthorization is required."))return false;
@@ -1623,6 +1673,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       const flag=(v:unknown)=>v===true?"Enabled":v===false?"Disabled":"Unknown";
       text(stateCard,"Assignment contract: "+(s.state.assignmentContractVersion===2?"v2":"Unknown or legacy")+" · Gateway version: "+(str(s.state.version)||"Unknown"),"small muted");
       text(stateCard,"Execution: "+flag(rollout.developmentContractV2ExecutionEnabled)+" · Binary screenshots: "+flag(rollout.binaryPayloadsEnabled),"small muted");
+      text(stateCard,"Actual pixel capture: "+formatAvailability(rollout.actualPixelCapture),"small muted");
       text(stateCard,"Canonical storage: "+(str(rollout.canonicalStorageMode)||"Unknown")+" · Push notifications: "+flag(rollout.pushNotificationsEnabled)+" · Admission budget: "+flag(rollout.admissionBudgetEnabled),"small muted");
       text(stateCard,"OAuth authorization: "+(rollout.oauthGrantPersistence==="UNTIL_REVOKED"?"Until explicitly revoked":"Unknown")+" · Access token lifetime: "+(count(rollout.oauthAccessTokenTtlSeconds)?count(rollout.oauthAccessTokenTtlSeconds)+" seconds":"Unknown"),"small muted");
       if(gate!=="READY")text(stateCard,

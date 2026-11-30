@@ -1067,3 +1067,44 @@ test("Settings reports verified rollout and rejects stale truth after a Gateway 
     assert.doesNotMatch(f.root.textContent??"",/Canonical storage: native/);
   }finally{f.close();}
 });
+
+test("Workspaces and Agents display single gateway capability projection and non-elevating Grant reauthorization route",async()=>{
+  const f=setup(),original=f.client.request;
+  f.connectors.push({id:"c1",label:"Dev Connector",revision:1,contractVersion:2,
+    endpoint:"https://gateway.test/mcp/c1",suspended:false,assignmentCount:1,
+    permissionCeiling:["READ_SOURCE","WRITE_SOURCE","PREVIEW_CONTROL","COMPUTE","CAPTURE_PREVIEW"]});
+  f.ws.push({id:"w1",label:"Workspace One",revision:1,contractVersion:2,connectorId:"c1",paused:false,
+    binding:{generatorId:"g1",slug:"g1",draftId:"",browserInstallationId:"install"},
+    permissions:["READ_SOURCE","WRITE_SOURCE","PREVIEW_CONTROL","COMPUTE","CAPTURE_PREVIEW"],
+    effectivePermissions:["READ_SOURCE","WRITE_SOURCE","PREVIEW_CONTROL","COMPUTE","CAPTURE_PREVIEW"],
+    readinessReason:"HEARTBEAT_NOT_SOURCE_PROOF",
+    developmentProfile:{permitted:true,missingPermissions:[],ready:false,reason:"HEARTBEAT_NOT_SOURCE_PROOF"},
+    capabilities:{
+      sourceRead:{permitted:true,availability:"READY",reason:"OBSERVED_CAPABILITY"},
+      sourceWrite:{permitted:true,availability:"READY",reason:"OBSERVED_CAPABILITY"},
+      preview:{permitted:true,availability:"READY",reason:"OBSERVED_CAPABILITY"},
+      capture:{permitted:true,availability:"UNQUALIFIED",reason:"NO_CURRENT_QUALIFICATION"},
+      compute:{permitted:true,availability:"NOT_SUPPORTED",reason:"INTERFACE_NOT_SUPPORTED"},
+      save:{permitted:false,availability:"DENIED",reason:"MISSING_PERMISSION"},
+    }});
+  f.client.request=async(method,path,body,opts)=>{
+    if(method==="GET"&&path.endsWith("/grants"))
+      return {items:[{id:"grant-old",agentId:"c1",clientId:"ChatGPT",audience:"https://gateway.test/mcp/c1",
+        state:"active",contractVersion:2,expiresAt:null,revision:1,
+        permissions:["READ_SOURCE","WRITE_SOURCE","PREVIEW_CONTROL"]}],revision:1};
+    return original(method,path,body,opts);
+  };
+  try{
+    await f.manager.open("Workspaces");
+    f.click("More");
+    const wsText=f.root.textContent??"";
+    assert.match(wsText,/Capture: Unqualified/);
+    assert.match(wsText,/Compute: Not supported/);
+    assert.match(wsText,/Save: Denied \(missing permission\)/);
+
+    await f.manager.open("Agents");
+    const agentsText=f.root.textContent??"";
+    assert.match(agentsText,/Missing Development permissions: COMPUTE, CAPTURE_PREVIEW/);
+    assert.match(agentsText,/Existing Grants never expand automatically\. Reauthorize: revoke this Grant and reconnect OAuth in your MCP client\./);
+  }finally{f.close();}
+});

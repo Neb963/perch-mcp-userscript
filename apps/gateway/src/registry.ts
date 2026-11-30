@@ -37,7 +37,7 @@ import { requiresGeneratorReservation } from "../../../packages/contracts/src/ef
 import { resourceAdmin } from "./resources.js";
 import {
   assignmentCount, changeAssignmentIndex, discoverAssignments, initializeAssignments, permissionCeiling,
-  projectAssignment, currentAssignmentObservation, requireAssignment, resolveTarget,
+  projectAssignment, projectWorkspaceCapabilities, currentAssignmentObservation, requireAssignment, resolveTarget,
 } from './assignments.js';
 import { capturePermitPayload, captureProofSchema, segmentRequestSchema, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
 import { capabilityObservationSchema, type CapabilityObservation, nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
@@ -935,6 +935,8 @@ export class Registry {
               bindingGeneration:assignment.bindingGeneration, dirty: b.dirty, observedAt: now,
               ...(capabilities?{capabilities}:{}) };
             this.db.put('workspace/' + w.id, w);
+            if (capabilities?.capture && w.contractVersion === 2 && !w.paused && !w.transition && w.connectorId)
+              this.db.put('rollout/pixel-capture', { workspaceId: w.id });
           }
         }
       }
@@ -1762,6 +1764,38 @@ export class Registry {
     if (!matches || connector.suspended || core.paused || core.policyRevision !== approval.policyRevision)
       throw new ApiError('REVOKED', 'Connector approval no longer matches current authorization.', 403);
   }
+  private observedPixelCapture(now = Date.now()): 'UNQUALIFIED' | 'READY' | 'NOT_SUPPORTED' | 'TEMPORARY_FAILURE' {
+    const ref = this.db.get<{ workspaceId?: string } | undefined>('rollout/pixel-capture');
+    if (!ref?.workspaceId) return 'UNQUALIFIED';
+    const w = this.db.get<WorkspaceRecord | undefined>('workspace/' + ref.workspaceId);
+    if (!w || w.contractVersion !== 2 || !w.connectorId || !w.binding || w.paused || w.transition) return 'UNQUALIFIED';
+    const obs = currentAssignmentObservation(w);
+    if (!obs || obs.observedAt > now || obs.observedAt + 60_000 <= now) return 'UNQUALIFIED';
+    return obs.capabilities?.capture ?? 'UNQUALIFIED';
+  }
+  private projectAdminWorkspace(
+    w: WorkspaceRecord,
+    connectors = new Map<string, AgentRecord | undefined>(),
+  ): Record<string, unknown> {
+    if (w.contractVersion !== 2) return w as unknown as Record<string, unknown>;
+    let connector: AgentRecord | undefined;
+    if (w.connectorId) {
+      if (connectors.has(w.connectorId)) connector = connectors.get(w.connectorId);
+      else {
+        connector = this.db.get<AgentRecord | undefined>('agent/' + w.connectorId);
+        connectors.set(w.connectorId, connector);
+      }
+    }
+    const projection = projectWorkspaceCapabilities(w, connector ? permissionCeiling(connector.permissionCeiling) : []);
+    return {
+      ...w,
+      capabilities: projection.capabilities,
+      developmentProfile: projection.developmentProfile,
+      effectivePermissions: projection.effective,
+      readinessReason: projection.readinessReason,
+      freshness: projection.fresh,
+    };
+  }
   private async readAdmin(path: string, url: URL): Promise<Response> {
     // OAuth, Workspace and credential management must not materialize, clone,
     // hash or validate the entire Resource library on every admin GET. The
@@ -1790,7 +1824,7 @@ export class Registry {
           pushNotificationsEnabled: this.env.PUSH_NOTIFICATIONS_ENABLED === 'true',
           binaryPayloadsEnabled: this.env.BINARY_PAYLOADS_ENABLED === 'true',
           admissionBudgetEnabled: this.env.ADMISSION_BUDGET_ENABLED === 'true',
-          actualPixelCapture: 'UNQUALIFIED',
+          actualPixelCapture: this.observedPixelCapture(),
           accountQuotaKnown: false,
           oauthGrantPersistence: c.assignmentContractVersion===2?'UNTIL_REVOKED':'LEGACY_FINITE',
           oauthAccessTokenTtlSeconds: c.assignmentContractVersion===2 || this.env.DEVELOPMENT_CONTRACT_V2_ENABLED==='true' ?
@@ -1868,7 +1902,7 @@ export class Registry {
     if (entity)
       return json(
         entity[1] === "workspaces"
-          ? this.getWorkspace(entity[2]!)
+          ? this.projectAdminWorkspace(this.getWorkspace(entity[2]!))
           : this.getAgent(entity[2]!),
       );
     const lists: Record<string, string> = {
@@ -1882,11 +1916,14 @@ export class Registry {
       const offset = Number(url.searchParams.get("cursor") ?? 0);
       if (!Number.isSafeInteger(offset) || offset < 0)
         throw new ApiError("INVALID_INPUT", "Invalid cursor.");
+      const connectors = new Map<string, AgentRecord | undefined>();
       const items = this.catalog.page(list.slice(0,-1) as "workspace"|"agent"|"grant"|"approval",offset,Date.now())
         .map((k) => this.db.get<Record<string, unknown>>(k))
         .map((v) => {
           const { handleHash: _, request: __, completionRedirect: ___, ...safe } = v;
-          return safe;
+          return list === "workspace/"
+            ? this.projectAdminWorkspace(safe as unknown as WorkspaceRecord, connectors)
+            : safe;
         });
       return json({
         items,

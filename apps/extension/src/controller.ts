@@ -434,7 +434,7 @@ export class BrowserController {
         const capabilities:CapabilityObservation={
           sourceRead:!same?'TEMPORARY_FAILURE':!current.sourceRead?'NOT_SUPPORTED':!current.ready?'TEMPORARY_FAILURE':
             readySource?'READY':this.sourceReadback.state==='unavailable'?'TEMPORARY_FAILURE':'UNQUALIFIED',
-          sourceWrite:!same?'TEMPORARY_FAILURE':!current.sourceWrite?'TEMPORARY_FAILURE':
+          sourceWrite:!same?'TEMPORARY_FAILURE':!current.ready?'TEMPORARY_FAILURE':(current.sourceWriteBlocked?.length??0)>0?'TEMPORARY_FAILURE':!current.sourceWrite?'NOT_SUPPORTED':
             readySource&&!this.localPendingHolds&&!this.localRecoveryWarning?'READY':'UNQUALIFIED',
           preview:extra?.preview??'UNQUALIFIED',capture:extra?.capture??'UNQUALIFIED',compute:extra?.compute??'UNQUALIFIED',
           save:!current.nativeSave?'NOT_SUPPORTED':!current.liveExternalWritesEnabled?'UNQUALIFIED':'TEMPORARY_FAILURE',
