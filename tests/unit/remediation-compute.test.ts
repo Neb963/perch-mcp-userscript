@@ -218,3 +218,44 @@ test('COMPUTE-002 module integrity and aggregate budgets fail without guest publ
   assert.deepEqual(f.permits,['read-view']);
   assert.deepEqual((await f.context.vfs.localView()).files,[]);
 });
+
+test('COMPUTE-003 scoped staged additions and deletions remain private until successful publication',async()=>{
+  const f=await fixture({js:`
+    await fs.writeTextFile("scratch/new","value");
+    await fs.deleteFile("scratch/old");
+    return {text:await fs.readTextFile("scratch/new"),paths:await fs.list()};
+  `,access:{read:['scratch/'],write:['scratch/']}});
+  const initial=await f.context.vfs.localView();
+  await f.context.vfs.writeLocalBatch([{path:'scratch/old',bytes:utf8.encode('old')}],initial.revision.value,'setup',async()=>undefined);
+  const result=await executeDevelopment(f.context,{execute:async options=>{
+    const outcome=await executeCompute(options);
+    assert.deepEqual((await f.context.vfs.localView()).files.map(x=>x.path),['scratch/old']);
+    assert.deepEqual(f.permits,['read-view']);
+    return outcome;
+  }}) as {result:unknown;filesWritten:string[];effects:unknown[]};
+  assert.deepEqual(result.result,{text:'value',paths:['scratch/new']});
+  assert.deepEqual(result.filesWritten,['scratch/new','scratch/old']);
+  assert.deepEqual((await f.context.vfs.localView()).files.map(x=>x.path),['scratch/new']);
+  assert.deepEqual(f.permits,['read-view','source-publication']);
+  assert.equal(result.effects.length,1);
+});
+
+test('COMPUTE-003 guest failure, cancellation and revocation discard uncommitted staging',async()=>{
+  for(const reason of ['throw','timeout','cancel','revoke'] as const){
+    const f=await fixture({js:reason==='throw'?'await fs.writeTextFile("scratch/new","value");throw new Error("intentional");':
+      'await fs.writeTextFile("scratch/new","value");return 42;',access:{write:['scratch/new']}});
+    const controller=new AbortController();
+    f.context.signal=controller.signal;
+    let revoked=false;
+    f.context.assertCurrent=async()=>{if(revoked)throw new ExecutionError('REVOKED','fixture revocation');};
+    await assert.rejects(executeDevelopment(f.context,{execute:async options=>{
+      const result=await executeCompute(options);
+      if(reason==='timeout')throw new ExecutionError('TIMEOUT','fixture timeout');
+      if(reason==='cancel')controller.abort();
+      if(reason==='revoke')revoked=true;
+      return result;
+    }}),(error:unknown)=>error instanceof ExecutionError&&error.effectState==='NONE');
+    assert.deepEqual((await f.context.vfs.localView()).files,[]);
+    assert.deepEqual(f.permits,['read-view']);
+  }
+});

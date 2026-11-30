@@ -369,7 +369,8 @@
     {
       "id": "COMPUTE-001:no-ambient",
       "clauses": [
-        "COMPUTE-001"
+        "COMPUTE-001",
+        "COMPUTE-004"
       ],
       "tier": "Unit",
       "file": "tests/unit/execution.test.ts",
@@ -1680,7 +1681,8 @@
     {
       "id": "COMPUTE-002:combined-view-bound",
       "clauses": [
-        "COMPUTE-002"
+        "COMPUTE-002",
+        "COMPUTE-003"
       ],
       "tier": "Unit",
       "file": "tests/unit/remediation-compute.test.ts",
@@ -1698,7 +1700,8 @@
     {
       "id": "COMPUTE-002:guest-authority",
       "clauses": [
-        "COMPUTE-002"
+        "COMPUTE-002",
+        "COMPUTE-003"
       ],
       "tier": "Unit",
       "file": "tests/unit/remediation-compute.test.ts",
@@ -1783,7 +1786,8 @@
     {
       "id": "COMPUTE-001:queued-cancel",
       "clauses": [
-        "COMPUTE-001"
+        "COMPUTE-001",
+        "COMPUTE-004"
       ],
       "tier": "Unit",
       "file": "tests/unit/execution.test.ts",
@@ -1792,7 +1796,8 @@
     {
       "id": "COMPUTE-001:queued-deadline",
       "clauses": [
-        "COMPUTE-001"
+        "COMPUTE-001",
+        "COMPUTE-004"
       ],
       "tier": "Unit",
       "file": "tests/unit/execution.test.ts",
@@ -1821,7 +1826,8 @@
     {
       "id": "COMPUTE-001:terminal-fence",
       "clauses": [
-        "COMPUTE-001"
+        "COMPUTE-001",
+        "COMPUTE-004"
       ],
       "tier": "Unit",
       "file": "tests/unit/execution.test.ts",
@@ -1901,6 +1907,132 @@
       "file": null,
       "name": null,
       "description": "Actual packaged Firefox preview diagnostics and native syntax qualification"
+    },
+    {
+      "id": "COMPUTE-003:scoped-staged-visibility",
+      "clauses": [
+        "COMPUTE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "COMPUTE-003 scoped staged additions and deletions remain private until successful publication"
+    },
+    {
+      "id": "COMPUTE-003:metadata-only",
+      "clauses": [
+        "COMPUTE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "F09 directory listing reads only metadata and preserves sorted permitted native paths"
+    },
+    {
+      "id": "COMPUTE-003:stale-module-result",
+      "clauses": [
+        "COMPUTE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "F09 selected module edit before read-only compute result rejects the stale receipt"
+    },
+    {
+      "id": "COMPUTE-003:discard-failure",
+      "clauses": [
+        "COMPUTE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "COMPUTE-003 guest failure, cancellation and revocation discard uncommitted staging"
+    },
+    {
+      "id": "COMPUTE-003:publication-receipt",
+      "clauses": [
+        "COMPUTE-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify exact admitted write-set digest, original Operation/Grant/Binding/Epoch, revision preconditions, at-most-once publication, and actual committed effects for successful, denied, stale and uncertain publication."
+    },
+    {
+      "id": "COMPUTE-003:parent-effects",
+      "clauses": [
+        "COMPUTE-003"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify earlier committed parent segments survive later guest failure; no guest-controlled commit or successful structured tool failure."
+    },
+    {
+      "id": "COMPUTE-003:packaged-publication",
+      "clauses": [
+        "COMPUTE-003"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Exercise scoped staged reads, writes, deletes, final exact receipt and cancellation/revocation in actual packaged Firefox."
+    },
+    {
+      "id": "COMPUTE-004:uncatchable-budget",
+      "clauses": [
+        "COMPUTE-004",
+        "COMPUTE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution.test.ts",
+      "name": "COMPUTE-004 guest cannot catch a read/write/console/broker limit and publish"
+    },
+    {
+      "id": "COMPUTE-004:input-memory-stack",
+      "clauses": [
+        "COMPUTE-004",
+        "COMPUTE-003"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Exercise UTF-16/public and UTF-8/engine source and message boundaries, default and configured heap/stack, time bounds, staged-byte limits and narrower active limits."
+    },
+    {
+      "id": "COMPUTE-004:malformed-guest",
+      "clauses": [
+        "COMPUTE-004"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Exercise malformed output, prototype pollution, reentrant messages, duplicate module and forged path rejection."
+    },
+    {
+      "id": "COMPUTE-004:deadline-authority",
+      "clauses": [
+        "COMPUTE-004"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify admitted deadline dominates guest default/explicit timeout; no extension through Worker messages, unsettled broker callbacks or cancellation."
+    },
+    {
+      "id": "COMPUTE-004:worker-resource-isolation",
+      "clauses": [
+        "COMPUTE-004"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/execution-worker.test.ts",
+      "name": "real dedicated Worker runs the bundled engine and timeout cannot freeze the controller"
+    },
+    {
+      "id": "COMPUTE-004:packaged-budgets",
+      "clauses": [
+        "COMPUTE-004"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Verify actual packaged Firefox Worker startup, CSP/WASM initialization, independent interruption, bounds and isolation; synthetic Node Worker does not satisfy this case."
     }
   ]
 }
