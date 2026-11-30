@@ -1857,9 +1857,8 @@
         "PREVIEW-004"
       ],
       "tier": "Unit",
-      "file": null,
-      "name": null,
-      "description": "Entry, count, byte budgets, dropped count and epoch reset"
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "preview diagnostic ring bounds retained entries and bytes, reports sequence gaps and resets on navigation"
     },
     {
       "id": "PREVIEW-004:ring-deduplication",
@@ -2081,6 +2080,15 @@
       "tier": "Unit",
       "file": "tests/unit/firefox-storage-broker-scope.test.ts",
       "name": "bound mutations reject installation changes during initial proof before writing or deleting"
+    },
+    {
+      "id": "PREVIEW-004:native-drop-count",
+      "clauses": [
+        "PREVIEW-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "native diagnostic channel truncation reports discarded rows at both observation boundaries"
     }
   ]
 }

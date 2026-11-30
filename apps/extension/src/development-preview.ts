@@ -256,7 +256,7 @@ export class DevelopmentPreview {
       const expected=(cursor?.lastSequence??0)+1;
       const gap=entries.some((entry,i)=>entry.sequence!==(i===0?expected:entries[i-1]!.sequence+1)) ||
         (!entries.length && expected<=this.sequence);
-      return {previewEpoch:this.epoch,entries,dropped:this.dropped+this.collectorDropped,capabilities:this.preview.availability(),
+      return {previewEpoch:this.epoch,entries,dropped:Math.min(Number.MAX_SAFE_INTEGER,this.dropped+this.collectorDropped),capabilities:this.preview.availability(),
         diagnosticsAvailability:receipt.diagnosticsAvailability,diagnosticScope:receipt.diagnosticScope,
         diagnosticChannels:receipt.diagnosticChannels,sourceRevision:receipt.sourceRevision,
         previewRevision:receipt.previewRevision,pendingSrcChanges:receipt.pendingSrcChanges,

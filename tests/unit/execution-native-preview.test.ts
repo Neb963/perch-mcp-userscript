@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {createNativePreviewBridge,NativeProtocolPreviewBridge,PreviewAdapter,type PreviewReceipt} from '../../apps/extension/src/preview.js';
@@ -419,4 +420,74 @@ test('preview receipt and ring share bounded credential redaction without rewrit
   assert.ok(Number(evaluated.diagnosticsDropped)>=1);
   assert.ok(Number(ring.dropped)>=1);
  } finally {f.preview.dispose();f.dom.window.close();}
+});
+
+
+test('native diagnostic channel truncation reports discarded rows at both observation boundaries',async()=>{
+ const f=await developmentFixture();
+ try {
+  f.setDiagnostics({consoleOutput:Array.from({length:501},(_,i)=>'console-'+i),errors:Array.from({length:502},(_,i)=>({message:'runtime-'+i})),warnings:Array.from({length:503},(_,i)=>'warning-'+i)});
+  await f.preview.run('page_refresh',{},f.context,f.scope);
+  const receipt=await f.preview.run('preview_diagnostics',{},f.context,f.scope) as {dropped:number};
+  assert.ok(receipt.dropped>=6,'Native reply truncation must count all six discarded channel rows');
+  const command=f.requests.find(row=>typeof row.js==='string'&&row.js.startsWith('return (() => { const p=document.__perchanceInternal'))?.js;
+  assert.equal(typeof command,'string');
+  // Execute the actual fixed collector request with synthetic native state.
+  // This is unit evidence, not packaged Firefox evidence.
+  const projected=runInNewContext('(function(){'+command+'})()',{
+    document:{__perchMcpPreviewDiagnosticsV1:{dropped:7}},
+    window:{codeWarningsArray:Array.from({length:503},(_,i)=>'warning-'+i)}
+  },{timeout:1000}) as {warnings:unknown[];dropped:number};
+  assert.equal(projected.warnings.length,500);
+  assert.equal(projected.dropped,10);
+ }finally{f.preview.dispose();f.dom.window.close();}
+});
+
+test('preview diagnostic ring bounds retained entries and bytes, reports sequence gaps and resets on navigation',async()=>{
+ const f=await developmentFixture();
+ type Page={entries:Array<{sequence:number;channel:string;content:string;bytes:number}>;dropped:number;gap:boolean;nextCursor:{previewEpoch:number;lastSequence:number}};
+ const diagnostic=async(cursor?:Page['nextCursor'])=>await f.preview.run('preview_diagnostics',{limit:100,...(cursor?{cursor}:{})},f.context,f.scope) as Page;
+ const collect=async()=>{
+   let page=await diagnostic(),first=page,entries=[...page.entries];
+   for(let i=0;i<11&&page.entries.length;i++){
+     const next=await diagnostic(page.nextCursor);
+     entries.push(...next.entries);
+     page=next;
+   }
+   assert.equal(page.entries.length,0,'Bounded ring must terminate pagination');
+   return {first,entries,cursor:page.nextCursor};
+ };
+ try {
+  const rows=(batch:number,count:number,width=0)=>Array.from({length:count},(_,i)=>'batch-'+batch+'-'+i+'-'+('x'.repeat(width)));
+  f.setDiagnostics({consoleOutput:rows(0,500),errors:[],warnings:[]});
+  await f.preview.run('page_refresh',{},f.context,f.scope);
+  for(let b=1;b<=2;b++){
+   f.setDiagnostics({consoleOutput:rows(b,500),errors:[],warnings:[]});
+   await diagnostic();
+  }
+  const count=await collect();
+  assert.equal(count.entries.length,1000);
+  assert.equal(count.entries[0]?.sequence,501);
+  assert.equal(count.entries.at(-1)?.sequence,1500);
+  assert.equal(count.first.gap,true);
+  assert.equal(count.first.dropped,500);
+  for(let b=3;b<=5;b++){
+   f.setDiagnostics({consoleOutput:rows(b,60,3500),errors:[],warnings:[]});
+   await diagnostic();
+  }
+  const bytes=await collect();
+  assert.ok(bytes.entries.length>0&&bytes.entries.length<1000);
+  assert.ok(bytes.entries.reduce((n,e)=>n+e.bytes,0)<=262144);
+  assert.ok(utf8.encode(JSON.stringify(bytes.entries)).length<=262144);
+  assert.ok(bytes.entries.every(e=>e.bytes<=4096));
+  assert.equal(bytes.first.gap,true);
+  assert.ok(bytes.first.dropped>count.first.dropped);
+  f.setDiagnostics({consoleOutput:['x'.repeat(4097),'y'.repeat(4080),'retained-after-gap'],errors:[],warnings:[]});
+  const gap=await diagnostic(bytes.cursor);
+  assert.deepEqual(gap.entries.map(e=>e.content),['retained-after-gap']);
+  assert.equal(gap.gap,true);
+  assert.ok(gap.dropped>=bytes.first.dropped+2);
+  f.frame.dispatchEvent(new f.dom.window.Event('load'));
+  await assert.rejects(diagnostic(gap.nextCursor),(e:unknown)=>e instanceof BrowserError&&e.code==='STALE_EPOCH');
+ }finally{f.preview.dispose();f.dom.window.close();}
 });
