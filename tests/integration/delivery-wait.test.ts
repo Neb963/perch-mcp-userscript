@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -207,7 +208,7 @@ test('SDK delivery restart preserves admitted work and terminal receipt under th
 });
 
 test('SDK HTTP disconnect releases only the delivery observer and preserves the admitted deadline',{timeout:30000},async()=>{
-  const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/delivery-wait-runtime.ts'});
+  const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/delivery-wait-runtime.ts',directHttp:true});
   try {
     const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f),token=await issueSyntheticToken(h,f);
     const read={target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),files:[{path:'main.pjs'}]};
@@ -232,18 +233,23 @@ test('SDK HTTP disconnect releases only the delivery observer and preserves the 
       }
     };
     const controller=new AbortController();
-    // dispatchFetch may detach the caller without aborting its internal HTTP
-    // request. Exercise an actual loopback HTTP connection to workerd instead.
-    const path='/mcp/'+f.agentId;
-    const local=new URL(path,await h.mf.ready);
-    assert.ok(['127.0.0.1','localhost','[::1]'].includes(local.hostname),'Fixture must remain loopback-only');
-    const waiting=fetch(local,{
-      method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',
-        'MF-Original-URL':'https://capacity.test'+path,
-        Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25','X-Fixture-Delivery-Abort':'1'},
-      body:JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',
-        params:{name:'operation_status',arguments:{target,operationId,waitMs:10000}}}),
-      signal:controller.signal});
+    // Bypass Miniflare's entry Worker, whose forwarding service binding can
+    // obscure socket cancellation. Absolute-form HTTP preserves the test
+    // issuer URL while connecting exclusively to a loopback workerd socket.
+    const local=await h.mf.unsafeGetDirectURL();
+    assert.equal(local.hostname,'127.0.0.1');
+    const payload=JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',
+      params:{name:'operation_status',arguments:{target,operationId,waitMs:10000}}});
+    const waiting=new Promise<void>((resolve,reject)=>{
+      const req=httpRequest({hostname:local.hostname,port:local.port,method:'POST',
+        path:'https://capacity.test/mcp/'+f.agentId,signal:controller.signal,
+        headers:{Host:'capacity.test',Authorization:'Bearer '+token,'Content-Type':'application/json',
+          'Content-Length':Buffer.byteLength(payload),Accept:'application/json, text/event-stream',
+          'MCP-Protocol-Version':'2025-11-25','X-Fixture-Delivery-Abort':'1'}},response=>{
+          response.on('error',reject);response.resume();response.on('end',resolve);
+        });
+      req.on('error',reject);req.end(payload);
+    });
     const settled=Promise.allSettled([waiting]);
     try {
       const attached=await awaitCount(1);

@@ -13,7 +13,7 @@ export interface CapacityFixture {
 export async function createCapacityHarness(
   count: number,
   budgetOverrides: Record<string, string> = {},
-  fixtureOptions: { entryPoint?: string; persistDirectory?: string; installationId?:string } = {},
+  fixtureOptions: { entryPoint?: string; persistDirectory?: string; installationId?:string; directHttp?:boolean } = {},
 ) {
   const bundle = await build({
     entryPoints: [fixtureOptions.entryPoint ?? "apps/gateway/src/index.ts"],
@@ -33,6 +33,7 @@ export async function createCapacityHarness(
     script: bundle.outputFiles[0]!.text,
     compatibilityDate: "2026-07-30",
     compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
+    ...(fixtureOptions.directHttp ? {unsafeDirectSockets:[{host:'127.0.0.1',port:0,proxy:true}]} : {}),
     kvNamespaces: ["OAUTH_KV"],
     ...(fixtureOptions.persistDirectory ? {
       durableObjectsPersist: join(fixtureOptions.persistDirectory,"do"),
