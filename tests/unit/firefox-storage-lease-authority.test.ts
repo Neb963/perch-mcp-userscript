@@ -331,3 +331,39 @@ test("storage proof preserves only allowlisted HTTP rejection and correlation ev
   await assert.rejects(mismatch.bind(sender,lease),{code:"SCOPE_INSTALLATION_MISMATCH",status:200});
   assert.equal(await mismatch.current(sender),null);
 });
+
+
+test("operation journal proof is fresh, exact-session and original-Grant scoped without source permission",async()=>{
+  const h=await setup();
+  await h.authority.approveCurrentPairing("https://gateway.example",instance);
+  const operationId=crypto.randomUUID(),grantId=crypto.randomUUID();
+  let journalRequests=0;
+  let proof={...live,permissions:["COMPUTE"],operationId,grantId,phase:"RUNNING",tool:"execute_js",
+    deadlineMs:Date.now()+60_000,expiresAt:Date.now()+5000,terminalDigest:null as string|null};
+  const authority=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async(url,init)=>{
+    const body=JSON.parse(String(init.body));
+    if(body.operationJournal===undefined)return h.fetcher(url,init);
+    journalRequests++;
+    assert.equal(url,"https://gateway.example/api/v1/tab/storage-scope");
+    assert.equal(init.credentials,"omit");assert.equal(init.redirect,"error");
+    assert.deepEqual(body,{workspaceId:lease.workspaceId,epoch:lease.epoch,
+      tabInstanceId:lease.tabInstanceId,operationJournal:operationId});
+    return new Response(JSON.stringify(proof));
+  });
+  await authority.bind(sender,lease);
+  const allowed=await authority.operationJournalCurrent(sender,operationId);
+  assert.equal(allowed?.grantId,grantId);
+  assert.deepEqual(allowed?.scope.permissions,["COMPUTE"]);
+  assert.equal(allowed?.scope.epoch,lease.epoch);
+  assert.equal(await authority.operationJournalCurrent({...sender,documentId:crypto.randomUUID()},operationId),null);
+  assert.equal(journalRequests,1);
+  proof={...proof,storageScope:{...proof.storageScope,bindingGeneration:99}};
+  assert.equal(await authority.operationJournalCurrent(sender,operationId),null);
+  proof={...proof,storageScope:live.storageScope,phase:"SUCCEEDED",terminalDigest:"f".repeat(64)};
+  assert.equal((await authority.operationJournalCurrent(sender,operationId))?.terminalDigest,"f".repeat(64));
+  proof={...proof,terminalDigest:null};
+  assert.equal(await authority.operationJournalCurrent(sender,operationId),null);
+  assert.equal(journalRequests,4);
+  authority.unbind(sender);
+  assert.equal(await authority.operationJournalCurrent(sender,operationId),null);
+});

@@ -20,6 +20,16 @@ export interface VerifiedStorageScope {
   tabId: number;
   documentId: string;
 }
+/** Original Operation authority, never a general source-storage permission. */
+export interface VerifiedOperationJournal {
+  scope: VerifiedStorageScope;
+  operationId: string;
+  grantId: string;
+  phase: 'DISPATCHED'|'RUNNING'|'SUCCEEDED'|'REJECTED'|'CANCELLED';
+  tool: string;
+  deadlineMs: number;
+  terminalDigest: string|null;
+}
 export type ScopedDecision = "current" | "historical-read" | "global" | "deny";
 export type ScopeOperation = "get" | "set" | "delete" | "list";
 const id=/^[A-Za-z0-9_-]{1,128}$/;

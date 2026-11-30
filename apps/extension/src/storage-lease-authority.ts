@@ -1,6 +1,6 @@
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import { type ExtensionSender, authorizeStorageSender } from "./state-broker.js";
-import type { VerifiedStorageScope } from "./storage-scope.js";
+import type { VerifiedStorageScope, VerifiedOperationJournal } from "./storage-scope.js";
 import { capturePermitPayload, captureProofSchema, type CaptureProof } from "../../../packages/contracts/src/operations-v2.js";
 
 import { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
@@ -325,6 +325,47 @@ export class FirefoxStorageLeaseAuthority {
         !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt!<=Date.now()||proof.expiresAt!>scope.deadlineMs)return null;
       return proof.expiresAt!;
     }catch{return null;}finally{clearTimeout(timeout);}
+  }
+  /** A fresh fixed proof for one original Operation, not a source capability.
+   * All routing and credentials come from the established background session. */
+  async operationJournalCurrent(sender:ExtensionSender,operationId:string):Promise<VerifiedOperationJournal|null>{
+    if(!authorizeStorageSender(sender,this.extensionId)||!uuid.test(operationId))return null;
+    const key=sessionKey(sender),saved=this.sessions.get(key);
+    if(!saved)return null;
+    const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),10000);
+    try{
+      const pairing=await this.pairing();
+      if(this.sessions.get(key)!==saved||!samePairing(saved.pairing,pairing))return null;
+      const response=await this.fetcher(pairing.origin+"/api/v1/tab/storage-scope",{
+        method:"POST",credentials:"omit",redirect:"error",cache:"no-store",signal:abort.signal,
+        headers:{"Authorization":"Bearer "+saved.claim.leaseCredential,"Content-Type":"application/json"},
+        body:JSON.stringify({workspaceId:saved.claim.workspaceId,epoch:saved.claim.epoch,
+          tabInstanceId:saved.claim.tabInstanceId,operationJournal:operationId}),
+      });
+      if(!response.ok)return null;
+      const proof=await boundedProofBody(response) as Partial<VerifiedOperationJournal>&Partial<Heartbeat>;
+      if(!proof||proof.operationId!==operationId||typeof proof.grantId!=="string"||!opaque.test(proof.grantId)||
+        typeof proof.tool!=="string"||!/^[a-z][a-z0-9_]{0,63}$/.test(proof.tool)||
+        !Number.isSafeInteger(proof.deadlineMs)||proof.deadlineMs!<1||
+        !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt!<=Date.now()||
+        !validServerScope(proof.storageScope)||!Array.isArray(proof.permissions)||
+        !proof.permissions.every(p=>typeof p==="string")||proof.permissions.length>32)return null;
+      const active=proof.phase==="DISPATCHED"||proof.phase==="RUNNING";
+      if(active?proof.terminalDigest!==null||proof.expiresAt!>proof.deadlineMs!:
+        !["SUCCEEDED","REJECTED","CANCELLED"].includes(String(proof.phase))||
+        typeof proof.terminalDigest!=="string"||!/^[a-f0-9]{64}$/.test(proof.terminalDigest))return null;
+      const s=proof.storageScope;
+      const scope:VerifiedStorageScope={installationId:s.installationId,pairingInstanceId:pairing.pairingInstanceId,
+        workspaceId:s.workspaceId,connectorId:s.connectorId,assignmentGeneration:s.assignmentGeneration,
+        bindingGeneration:s.bindingGeneration,bindingRevision:s.bindingRevision,epoch:s.epoch,
+        nativeIdentityDigest:await digest(JSON.stringify([s.generatorId,s.draftId])),
+        permissions:proof.permissions,expiresAt:Math.min(proof.expiresAt!,Date.now()+5000),
+        tabId:sender.tab!.id!,documentId:sender.documentId!};
+      if(!sameEstablishedScope(saved.established,scope)||!samePairing(saved.pairing,await this.pairing())||
+        this.sessions.get(key)!==saved||abort.signal.aborted||scope.expiresAt<=Date.now())return null;
+      return {scope,operationId,grantId:proof.grantId,phase:proof.phase!,tool:proof.tool,
+        deadlineMs:proof.deadlineMs!,terminalDigest:proof.terminalDigest!};
+    }catch{return null;}finally{clearTimeout(timer);}
   }
   private async verify(claim:ClaimedLease,sender:ExtensionSender,pairing:VerifiedPairing):Promise<VerifiedStorageScope>{
     const abort=new AbortController();
