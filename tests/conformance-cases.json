@@ -842,6 +842,15 @@
       "tier": "Unit",
       "file": "tests/unit/binding-storage.test.ts",
       "name": "Binding publication fences pointer changes during permit acquisition and successful byte readback"
+    },
+    {
+      "id": "OP-004:sdk-wait-cost-revocation",
+      "clauses": [
+        "OP-004"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/delivery-wait.test.ts",
+      "name": "SDK delivery wait does not poll SQL and reauthorizes the exact Grant before projecting a terminal result"
     }
   ]
 }
