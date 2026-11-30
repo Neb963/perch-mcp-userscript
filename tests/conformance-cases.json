@@ -1125,9 +1125,8 @@
         "CAP-004"
       ],
       "tier": "Integration",
-      "file": null,
-      "name": null,
-      "description": "Compare direct and status standard MCP image bytes and ACL, including stale/revoked scope and absence of duplicate image content."
+      "file": "tests/integration/firefox-capture-proof.test.ts",
+      "name": "SDK direct capture delivery and status project identical scoped image bytes without duplicate base64"
     },
     {
       "id": "FS-005:corrupt-prefix",

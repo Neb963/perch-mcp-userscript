@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
+import {captureFixtures} from '../fixtures/capture-images.js';
 import {createCapacityHarness,type CapacityFixture} from './gateway-capacity-harness.js';
 import {issueSyntheticToken,syntheticMcp,developmentFixtureFlags} from '../fixtures/optimization-client.js';
 import {browserEnvelopeV2,capturePermitPayload,type CaptureScope} from '../../packages/contracts/src/operations-v2.js';
@@ -115,5 +117,105 @@ test('XPI operation journal proof requires exact dispatched operation and origin
     assert.equal((await proof(cancelledId)).mayProgress,false);
     await h.request('/api/v1/admin/grants/'+e.grantId+'/revoke',{expectedRevision:1});
     await assert.rejects(proof(),/REVOKED|SCOPE_DENIED/);
+  }finally{await h.close();}
+});
+
+// Synthetic encoded pixels test the actual MCP/transfer path, not Firefox acquisition.
+test('SDK direct capture delivery and status project identical scoped image bytes without duplicate base64',{timeout:30000},async()=>{
+  const h=await createCapacityHarness(0,developmentFixtureFlags);
+  try{
+    const permissions=['READ_SOURCE','WRITE_SOURCE','PREVIEW_CONTROL','CAPTURE_PREVIEW'];
+    const connector=await h.request('/api/v1/admin/connectors',{
+      expectedRevision:(await h.get('/api/v1/admin/state')).revision,label:'Capture delivery',permissionCeiling:permissions});
+    const w=await h.request('/api/v1/admin/workspaces',{label:'Capture delivery',contractVersion:2,
+      connectorId:connector.id,expectedConnectorRevision:connector.revision,permissions});
+    const binding={generatorId:'capture-delivery-fixture',slug:'capture-delivery-fixture',draftId:'',browserInstallationId:'capacity-browser'};
+    const tabInstanceId='capture-delivery-fixture';
+    const rebind=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId:w.id,
+      expectedRevision:w.revision,binding,tabInstanceId,adapterVersion:'2'});
+    const bound=await h.request('/api/v1/admin/workspaces/'+w.id+'/rebind',{
+      expectedRevision:w.revision,expectedConnectorRevision:connector.revision,binding,bindingProof:rebind.proof});
+    const lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:w.id,binding,
+      tabInstanceId,adapterVersion:'2',clientKind:'firefox-xpi'});
+    const f:CapacityFixture={workspaceId:String(w.id),agentId:String(connector.id),binding,lease,props:{},permissions};
+    const token=await issueSyntheticToken(h,f),foreign=await issueSyntheticToken(h,f);
+    const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),
+      bindingGeneration:Number(bound.bindingGeneration)});
+    const raw=async(access:string,name:string,args:Record<string,unknown>)=>{
+      const response=await h.mf.dispatchFetch('https://capacity.test/mcp/'+f.agentId,{
+        method:'POST',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json',
+          Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+        body:JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',params:{name,arguments:args}})});
+      assert.equal(response.status,200);
+      return (await response.json() as {result:{isError:boolean;structuredContent:Record<string,unknown>;content:Array<Record<string,unknown>>}}).result;
+    };
+    const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+    const direct=raw(token,'capture_page_image',{target,operationKey,waitMs:10000});
+    const settled=Promise.allSettled([direct]);
+    try{
+      // The fixture polls only for dispatch; the product delivery wait is event-driven.
+      const deadline=performance.now()+3500;
+      let operations:unknown[]=[];
+      while(!operations.length){
+        operations=(await h.browser(f,'poll',{waitMs:0})).operations as unknown[];
+        if(!operations.length){
+          assert.ok(performance.now()<deadline,'Capture admission not observed');
+          await delay(15);
+        }
+      }
+      const e=browserEnvelopeV2.parse(operations[0]),operationId=e.operationId;
+      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+      const revision='a'.repeat(64);
+      const scope:CaptureScope={target,workspaceId:e.workspaceId,connectorId:e.connectorId,grantId:e.grantId,
+        assignmentGeneration:e.assignmentGeneration,bindingGeneration:e.bindingGeneration,bindingRevision:e.bindingRevision,
+        permissionRevision:e.permissionRevision,policyRevision:e.policyRevision,epoch:e.epoch,tabInstanceId:e.tabInstanceId,
+        operationId,generatorId:binding.generatorId,draftId:binding.draftId,sourceRevision:revision,
+        previewRevision:revision,previewEpoch:1,deadlineMs:Math.min(e.deadlineMs,Date.now()+20000)};
+      const permitDigest=createHash('sha256').update(capturePermitPayload(scope,1024)).digest('hex');
+      await h.browser(f,'segment',{operationId,segment:{sequence:0,kind:'capture',digest:permitDigest}});
+      await h.browser(f,'storage-scope',{capture:{scope,maxDimension:1024}});
+      const mimeType='image/png',data=captureFixtures[mimeType],bytes=Buffer.from(data,'base64');
+      const byteLength=bytes.length,sha256=createHash('sha256').update(bytes).digest('hex');
+      const image=(action:string,fields:Record<string,unknown>={})=>h.browser(f,'image',{
+        bindingRevision:e.bindingRevision,operationId,index:0,action,...fields});
+      await image('start',{byteLength,sha256,mimeType,width:2,height:3});
+      await image('chunk',{offset:0,data});
+      assert.equal((await image('commit')).committed,true);
+      const ready=await raw(token,'operation_status',{target,operationId,waitMs:0});
+      assert.equal(ready.isError,false);assert.equal(ready.structuredContent.phase,'RUNNING');
+      assert.equal(ready.content.filter(block=>block.type==='image').length,0);
+      assert.ok(!JSON.stringify(ready).includes(data));
+      await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE',
+        data:{target,mimeType,width:2,height:3,byteLength,sha256,content:[{type:'image',mimeType,
+          imageTransfer:{operationId,index:0,byteLength,sha256}}]}}});
+      const observed=(await settled)[0]!;
+      assert.equal(observed.status,'fulfilled');
+      const status=await raw(token,'operation_status',{target,operationId,waitMs:0});
+      for(const result of [observed.value,status]){
+        assert.equal(result.isError,false,JSON.stringify(result.structuredContent));
+        assert.equal(result.structuredContent.operationId,operationId);
+        assert.equal(result.structuredContent.phase,'SUCCEEDED');
+        assert.equal(result.content.length,2);
+        assert.equal(result.content[0]?.type,'text');
+        assert.deepEqual(result.content[1],{type:'image',mimeType,data});
+        assert.ok(!JSON.stringify(result.structuredContent).includes(data));
+        assert.ok(!String(result.content[0]?.text).includes(data));
+        assert.equal(JSON.stringify(result).split(data).length,2,'Image base64 must occur exactly once');
+      }
+      assert.deepEqual(observed.value.content[1],status.content[1]);
+      const staleTarget=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),
+        bindingGeneration:Number(bound.bindingGeneration)+1});
+      const assertDenied=(result:Awaited<ReturnType<typeof raw>>)=>{
+        assert.equal(result.isError,true);
+        assert.equal(result.content.filter(block=>block.type==='image').length,0);
+        assert.ok(!JSON.stringify(result).includes(data));
+      };
+      assertDenied(await raw(foreign,'operation_status',{target,operationId,waitMs:0}));
+      assertDenied(await raw(token,'operation_status',{target:staleTarget,operationId,waitMs:0}));
+      await h.request('/api/v1/admin/grants/'+e.grantId+'/revoke',{expectedRevision:1});
+      assertDenied(await raw(token,'operation_status',{target,operationId,waitMs:0}));
+      assertDenied(await raw(token,'capture_page_image',{target,operationKey,waitMs:0}));
+      assert.equal((await h.status(f,operationId)).status,'SUCCEEDED');
+    }finally{await settled;}
   }finally{await h.close();}
 });

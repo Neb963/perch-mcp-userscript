@@ -26,7 +26,7 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Current candidate and verification
 
-Verified: unknown privileged storage effects and compacted terminal journal proof. Candidate: SCOPE-007 atomic authorization/recovery cases; distinguish concrete test outcomes from suites and reconcile evidence counts with runner summary. Existing unit/SDK cases reused only for their asserted behavior; restricted private publication, proof cost and packaged recovery explicitly missing. Candidate CI pending; no new phase closure.
+Verified: unknown privileged storage effects and compacted terminal journal proof. Candidate: SCOPE-007 atomic authorization/recovery cases; distinguish concrete test outcomes from suites and reconcile evidence counts with runner summary. Existing unit/SDK cases reused only for their asserted behavior; restricted private publication, proof cost and packaged recovery explicitly missing. Candidate also adds C21/C18 actual SDK direct/status image parity, same original Grant and exact Target, READY-before-terminal isolation, foreign/stale/revoked denial and no duplicate base64 (synthetic pixels only). Candidate CI pending; no new phase closure.
 
 ## Blockers / deferred qualification
 
@@ -37,4 +37,4 @@ Verified: unknown privileged storage effects and compacted terminal journal proo
 
 ## Resume
 
-Next action: implement operation-specific write-only staging/publication without expanding source ACL (C14/C16); continue independent C21 direct/status image delivery and disconnect verification, and atomic SPEC review. Verify candidate CI before recording new evidence. Project IMPLEMENTATION.md is available in the attached project file; follow its dependencies and the corrective directive. No phase exit claimed.
+Next action: implement operation-specific write-only staging/publication without expanding source ACL (C14/C16); continue independent C21 disconnect/deadline verification, and atomic SPEC review. Verify candidate CI before recording new evidence. Project IMPLEMENTATION.md is available in the attached project file; follow its dependencies and the corrective directive. No phase exit claimed.
