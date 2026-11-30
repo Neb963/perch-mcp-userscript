@@ -2235,6 +2235,15 @@
       "file": null,
       "name": null,
       "description": "On missing journal or lost receipt with unavailable gateway proof, retain uncertainty, both pointers and protected evidence across restart; reject new conflicting writer."
+    },
+    {
+      "id": "SCOPE-007:journal-installation-fence",
+      "clauses": [
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "restricted journal proof rejects installation changes during fresh authorization before effect or disclosure"
     }
   ]
 }

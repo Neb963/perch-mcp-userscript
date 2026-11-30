@@ -299,6 +299,34 @@ test("restricted operation journal RPC proves only exact current Operation and a
  assert.equal(await store.get(key()),"private source");
 });
 
+test("restricted journal proof rejects installation changes during fresh authorization before effect or disclosure",async()=>{
+ for(const op of ["get","set"] as const){
+   const store=new MemoryStore();await store.set("perch:installation-id",installation);
+   const restricted={...scope,permissions:["COMPUTE"]};
+   const operationId=crypto.randomUUID(),grantId=crypto.randomUUID(),deadlineMs=Date.now()+60000;
+   const journalKey=key().replace(/root:local$/,"operation:"+operationId);
+   const proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal={
+     scope:restricted,operationId,grantId,phase:"DISPATCHED",mayProgress:true,tool:"execute_js",deadlineMs,terminalDigest:null};
+   const row={operationId,epoch:7,tool:"execute_js",deadlineMs,createdAt:Date.now(),digest:"a".repeat(64),
+     status:"RUNNING",segments:[],steps:[]};
+   if(op==="get")await store.set(journalKey,row);
+   let checks=0;
+   const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+   const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>listeners.push(f)},
+     sendMessage:async m=>{for(const f of listeners){const p=f(m,sender);if(p!==undefined)return p;}throw Error("No handler");}};
+   installExtensionStateBroker(runtime,store,async()=>true,async()=>restricted,async()=>null,
+     async(_sender,id)=>{
+       if(id!==operationId)return null;
+       if(++checks===2)await store.set("perch:installation-id","cccccccc-cccc-cccc-cccc-cccccccccccc");
+       return proof;
+     });
+   const client=new BackgroundStateClient(runtime);
+   await assert.rejects(()=>op==="get"?client.getOperationJournal(journalKey):client.setOperationJournal(journalKey,row),{code:"SCOPE_DENIED"});
+   assert.equal(checks,2);
+   assert.deepEqual(await store.get(journalKey),op==="get"?row:undefined);
+ }
+});
+
 test("WRITE_SOURCE-only private staging is bound to admitted arguments and cannot expose or publish source",async()=>{
  const store=new MemoryStore();
  await store.set("perch:installation-id",installation);

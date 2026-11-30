@@ -218,8 +218,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             (req.op!=="compute_private"||JSON.stringify(proof.computePublication)===JSON.stringify(next.computePublication));
           const verify=async(mutated:boolean)=>{
             try{
-              if(!(await authorize(sender,req))||await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||
-                !sameProof(await operationJournal(sender,id))||!(await authorize(sender,req)))throw Error("authority");
+              if(!(await authorize(sender,req))||!sameProof(await operationJournal(sender,id))||
+                await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||!(await authorize(sender,req)))throw Error("authority");
             }catch{
               throw new BrowserError(mutated?"STORAGE_EFFECT_UNKNOWN":"SCOPE_DENIED","Exact operation journal authority changed.");
             }

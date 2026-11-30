@@ -11,7 +11,7 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification
 
 Last green full transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): 942 passed; typecheck, capacity, packaging and Worker dry-run passed. Not strict qualification.
 
-Latest completed [CI 46442327187](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46442327187), `c41552f86d44a6fbc71b4bd727beb54ebd65ad9c` / tree `728fd5ebf6254c812792de0fe07720fa7d413c27`: typecheck passed; 972 passed, one existing HTTP disconnect observer failure, zero skipped/cancelled; 174 unresolved conformance tiers. C14 stale-installation regression and C20 native collector/ring bounds regressions passed. Capacity/package not run. New STORE-003 atomic storage/recovery mapping adds explicit missing integration/browser cases; CI pending.
+Latest completed [CI 46442327187](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46442327187), `c41552f86d44a6fbc71b4bd727beb54ebd65ad9c` / tree `728fd5ebf6254c812792de0fe07720fa7d413c27`: typecheck passed; 972 passed, one existing HTTP disconnect observer failure, zero skipped/cancelled; 174 unresolved conformance tiers. C14 stale-installation regression and C20 native collector/ring bounds regressions passed. Capacity/package not run. New STORE-003 atomic storage/recovery mapping adds explicit missing integration/browser cases; CI 46443414153 pending. Restricted journal proof now revalidates installation after fresh Operation proof; regression pending.
 
 ## Active checklist
 
