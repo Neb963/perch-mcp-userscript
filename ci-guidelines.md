@@ -6,7 +6,7 @@ SPEC.md defines acceptance obligations. Tests and CI prove bounded observations,
 
 Use Node.js 22 and npm ci --no-fund. Run npm run typecheck, npm test, npm run build and npm run verify:artifacts (npm run check combines them). The offline workflow also runs synthetic gateway capacity measurements and Wrangler dry-run with CLOUDFLARE_CF_FETCH_ENABLED=false and WRANGLER_SEND_METRICS=false. Never dispatch verify-deployed-gateway or contact a production/preview endpoint. No deployment, credentials or actual generator effects.
 
-Use focused tests for bounded changes and full checks for broad changes or final candidates. Verify the actual checkout SHA/tree, not a synthetic merge commit. Include changes to SPEC, build/configuration, knowledge and test fixtures in verification; PR workflow includes documentation-only changes. Avoid rerunning unchanged failures without diagnosis.
+Use focused tests for bounded changes and full checks for broad changes or final candidates. Verify the actual checkout SHA/tree, not a synthetic merge commit. The PR workflow selects handoff-only verification only for changes exclusively to todo.md, memory.md or learned.md, on an ancestor transition whose exact preceding HEAD has a successful verification run. It checks document structure, size, local links and whitespace. Missing evidence, ambiguous impact, workflow dispatch, SPEC, source, knowledge, build/configuration and test changes run the full transition workflow. Required job name remains verify; do not cancel in-progress verification automatically. Handoff success inherits no release qualification. Expand targeted selection only with verified dependency impact; avoid rerunning unchanged failures without diagnosis.
 
 ## Evidence
 
