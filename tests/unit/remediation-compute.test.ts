@@ -138,3 +138,20 @@ test('F09 selected module edit before read-only compute result rejects the stale
   assert.deepEqual(f.permits,['read-view']);
   assert.deepEqual(f.readAssets,['lib/module.js','lib/module.js','lib/module.js','lib/module.js']);
 });
+
+test('F09 pure compute and native-only reads never access private manifest metadata', async () => {
+  const f=await fixture({js:'return {value: 6*7, files: await fs.list()};',access:{}});
+  f.context.envelope.permissions=['COMPUTE'];
+  f.context.vfs.localView=async()=>assert.fail('Private manifest read without source access');
+  f.context.vfs.snapshot=async()=>assert.fail('Native snapshot without source access');
+  f.context.vfs.adapter.listSourceMetadata=async()=>assert.fail('Native enumeration without source access');
+  const pure=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
+  assert.deepEqual(pure.result,{value:42,files:[]});
+  assert.deepEqual(f.permits,[]);
+  assert.deepEqual(f.readAssets,[]);
+  f.context.envelope.permissions=['COMPUTE','READ_SOURCE'];
+  f.context.envelope.args={js:'return await fs.readTextFile("main.pjs");',access:{read:['main.pjs']}};
+  const read=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
+  assert.equal(read.result,'native source');
+  assert.deepEqual(f.permits,['read-view']);
+});

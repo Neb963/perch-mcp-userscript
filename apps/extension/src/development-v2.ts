@@ -38,7 +38,10 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   if (viewRules.length)
     await context.permit('read-view', await digest(JSON.stringify([context.envelope.target, args.access, pins])));
   await context.assertCurrent();
-  const localView = await context.vfs.localView();
+  // Pure computation and native read-only access do not authorize a private manifest read.
+  // Publication needs the local revision, including for native writes.
+  const needsLocalView = writeRules.length > 0 || viewRules.some(rule=>!native(rule));
+  const localView = needsLocalView ? await context.vfs.localView() : null;
   // Directory access grants visibility, not a request to hydrate every native
   // asset. Enumerate metadata only, then read explicitly requested bytes.
   const hasNativeAssets = nativeRules.some(rule => rule.startsWith('src/'));
@@ -55,11 +58,11 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   const nativePathSet = new Set(nativePaths);
   const nativeView = new Map<string, Uint8Array | null>();
   const readablePaths = nativePaths.filter(path => pathMatchesRules(path, readRules))
-    .concat(localView.files.map(file => file.path)).filter(path => pathMatchesRules(path, readRules)).sort();
+    .concat((localView?.files ?? []).map(file => file.path)).filter(path => pathMatchesRules(path, readRules)).sort();
   const localCache = new Map<string, Uint8Array>();
   let loadedBytes = 0;
   let readCount = 0;
-  const localFiles = new Map(localView.files.map(row => [row.path, row]));
+  const localFiles = new Map((localView?.files ?? []).map(row => [row.path, row]));
   const checkRead = async () => {
     await context.assertCurrent();
     if (++readCount > maxReads) throw new ExecutionError('LIMIT_EXCEEDED', 'Guest read count exceeded.');
@@ -108,7 +111,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     const existing = localCache.get(path);
     if (existing) return existing.slice();
     const info = localFiles.get(path);
-    if (!info) throw new ExecutionError('FILE_NOT_FOUND', 'Guest file does not exist.');
+    if (!info || !localView) throw new ExecutionError('FILE_NOT_FOUND', 'Guest file does not exist.');
     if (loadedBytes + info.bytes > maxBytes)
       throw new ExecutionError('LIMIT_EXCEEDED', 'Guest read-view byte budget exceeded.');
     const bytes = await localView.read(path);
@@ -147,7 +150,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   // verified native SourceRevision. Publication independently verifies native
   // state and the exact staged write set after the compute guest completes.
   const version = 'view:' + await digest(JSON.stringify([
-    context.envelope.target, localView.revision.value, nativePaths]));
+    context.envelope.target, localView?.revision.value ?? null, nativePaths]));
   const modules: Record<string, string> = Object.create(null);
   let moduleBytes = 0;
   for (const pin of pins) {
@@ -257,11 +260,11 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     await assertNativeManifestUnchanged();
     assertNativeUnchanged(await readNativeObserved());
   }
-  if(viewRules.some(rule=>!native(rule))&&
-    (await context.vfs.localView()).revision.value!==localView.revision.value)
+  if(localView && (await context.vfs.localView()).revision.value!==localView.revision.value)
     throw new ExecutionError('STALE_REVISION','Private source changed during guest computation.');
   await assertComputeCurrent();
   if(!writes.length)return {result:outcome.result,consoleOutput:outcome.consoleOutput,filesWritten:[],effects:[]};
+  if(!localView)throw new ExecutionError('SCOPE_DENIED','Guest write has no authorized publication view.');
   const writeSet=await Promise.all(writes.map(async entry=>
     [entry.path,entry.bytes===null?null:await digest(entry.bytes)]));
   const publication=await digest(JSON.stringify([version,before?.nativeRevision??null,localView.revision.value,writeSet]));

@@ -987,6 +987,16 @@
       "tier": "Unit",
       "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
       "name": "strict transfer retirement removes only expired proven predecessor stages and keeps unresolved or foreign evidence"
+    },
+    {
+      "id": "COMPUTE-002:declared-view-minimization",
+      "clauses": [
+        "COMPUTE-002",
+        "COMPUTE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "F09 pure compute and native-only reads never access private manifest metadata"
     }
   ]
 }
