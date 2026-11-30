@@ -1733,6 +1733,93 @@
       "file": null,
       "name": null,
       "description": "Run actual static XPI Worker with declared reads/writes, pinned import, source-free and restricted grants; exercise undeclared path/import and no elevation."
+    },
+    {
+      "id": "COMPUTE-001:runtime-lifecycle",
+      "clauses": [
+        "COMPUTE-001"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Prove fresh runtime across invocations, termination on success and failure, and recovery in a subsequent invocation."
+    },
+    {
+      "id": "COMPUTE-001:startup-failure",
+      "clauses": [
+        "COMPUTE-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution.test.ts",
+      "name": "COMPUTE-001 failed Worker startup message terminates immediately and reports unavailable"
+    },
+    {
+      "id": "COMPUTE-001:broker-reply-failure",
+      "clauses": [
+        "COMPUTE-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution.test.ts",
+      "name": "COMPUTE-001 failed broker reply terminates once without retry or unhandled rejection"
+    },
+    {
+      "id": "COMPUTE-001:interrupt-lifecycle",
+      "clauses": [
+        "COMPUTE-001"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Prove termination on timeout, cancellation during execution, memory exhaustion and WASM initialization failure."
+    },
+    {
+      "id": "COMPUTE-001:restricted-guest-apis",
+      "clauses": [
+        "COMPUTE-001"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Verify scoped computation denies generic privileged calls, nested computation, Save, POST, preview, host eval, credentials and unpinned loading."
+    },
+    {
+      "id": "COMPUTE-001:queued-cancel",
+      "clauses": [
+        "COMPUTE-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution.test.ts",
+      "name": "COMPUTE-001 cancellation before queued broker dispatch prevents invocation and reports no effect"
+    },
+    {
+      "id": "COMPUTE-001:queued-deadline",
+      "clauses": [
+        "COMPUTE-001"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Cross the deadline between receipt and dispatch; prove no broker invocation."
+    },
+    {
+      "id": "COMPUTE-001:failure-isolation",
+      "clauses": [
+        "COMPUTE-001"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Inject compute failure while an independent Workspace executes; verify native editor and both permission ceilings remain intact."
+    },
+    {
+      "id": "COMPUTE-001:packaged-runtime",
+      "clauses": [
+        "COMPUTE-001"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Run packaged QuickJS Worker in isolated Firefox; verify static startup, CSP/WASM, no ambient browser authority, interruption and termination."
     }
   ]
 }

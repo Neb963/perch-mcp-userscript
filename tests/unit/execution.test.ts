@@ -247,3 +247,44 @@ test('COMPUTE-001 failed Worker startup message terminates immediately and repor
   await assert.rejects(client.execute({js:'return 1;',files:f.broker}),{code:'UNSUPPORTED_INTERFACE'});
   assert.equal(terminated,1);
 });
+
+
+test('COMPUTE-001 cancellation before queued broker dispatch prevents invocation and reports no effect',async()=>{
+  const f=fixture(),abort=new AbortController();
+  let invoked=0,terminated=0;
+  f.broker.writeBatch=async()=>{invoked++;return {revision:'unexpected'};};
+  const client=createComputeWorkerClient('fixed',()=>{
+    const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+      postMessage(message:unknown){
+        if((message as {type:string}).type==='start'){
+          worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+          abort.abort();
+        }
+      },terminate(){terminated++;}};
+    return worker;
+  });
+  await assert.rejects(client.execute({js:'return 1;',files:f.broker,signal:abort.signal}),
+    {code:'CANCELLED',effectState:'NONE'});
+  await new Promise<void>(resolve=>queueMicrotask(resolve));
+  assert.equal(invoked,0);
+  assert.equal(terminated,1);
+});
+
+test('COMPUTE-001 failed broker reply terminates once without retry or unhandled rejection',async()=>{
+  for(const failBroker of [false,true]){
+    const f=fixture();let replies=0,terminated=0,invoked=0;
+    f.broker.revision=async()=>{invoked++;if(failBroker)throw new Error('synthetic broker error');return '1';};
+    const client=createComputeWorkerClient('fixed',()=>{
+      const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+        postMessage(message:unknown){
+          if((message as {type:string}).type==='start')
+            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
+          else {replies++;throw new Error('synthetic reply failure');}
+        },terminate(){terminated++;}};
+      return worker;
+    });
+    await assert.rejects(client.execute({js:'return 1;',files:f.broker,timeoutMs:1000}),
+      {code:'UNSUPPORTED_INTERFACE',effectState:'NONE'});
+    assert.equal(invoked,1);assert.equal(replies,1);assert.equal(terminated,1);
+  }
+});

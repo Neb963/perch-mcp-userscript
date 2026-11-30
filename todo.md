@@ -9,9 +9,9 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification
 
 ## Verification
 
-Last green transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): `6e0362bd0a92e740594cbdd4e514331ed42eb35e`, 942 passed; typecheck, capacity, packaging and Worker dry-run passed; 175 unresolved conformance tier entries. Not strict qualification.
+Last green full transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): 942 passed; typecheck, capacity, packaging and Worker dry-run passed. Not strict qualification.
 
-Latest completed run [CI 46410714064](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46410714064) on `57e7a58e3f5638fe924c9d8dbb99538363b09ec4` / tree `a22693bf59f229e2183c4ec925a7e083d00792cd`: typecheck passed, 946 passed, one failed (direct workerd HTTP disconnect; neither ingress nor Workspace observes abort); no skipped/cancelled tests. Transfer start preflight and external-tier conformance regressions passed; capacity/build skipped. CI scope selection checkpoint `0cd909befb411d691e206671e7046778971ff8ed` / tree `44176f798209f5cee1a3157e12e4e30d5ebf8408` [CI 46411703715](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46411703715) in progress. Current candidate additionally enforces combined native/local compute view bounds and separates native internal before-images from guest read allowance; COMPUTE-002 atomic review identifies missing cases explicitly.
+Previous candidate `d241b8b4f6cbe4ed55a91f324a1c51366e6f9b38` / tree `b0a3e69cfb23d5bec52e2899135f027c36533588` — [CI 46412325182](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46412325182): typecheck passed, 949 passed, one failed (direct workerd HTTP disconnect; neither ingress nor Workspace observes abort), zero skipped/cancelled. Capacity and packaging not run. Current checkpoint fixes queued compute broker cancellation and reply transport failure; synthetic regressions and atomic COMPUTE-001 requirements await exact-head CI. No claim of browser qualification.
 
 ## Active checklist
 
@@ -19,7 +19,7 @@ Latest completed run [CI 46410714064](https://github.com/Neb963/perch-mcp-usersc
 - [ ] C15: after C14, prove recovery/build consumers; prune duplicate Resource runtime/routes/adapters, dependencies and obsolete transport paths.
 - [ ] C16: scoped readiness, explicit Development consent, restricted permissions; preserve Grant ceilings.
 - [ ] C17–C18: actual packaged Firefox privileged acquisition/publication, desktop/mobile/scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity and standard MCP image delivery.
-- [ ] C19: packaged QuickJS Worker, declared access/modules, staged writes, resource exhaustion, interruption/revocation/restart; source-free COMPUTE.
+- [ ] C19: verify queued broker cancellation/reply failure checkpoint; add deadline boundary, runtime lifecycle and module/declaration cases; packaged QuickJS Worker, staged writes, interruption/revocation/restart, source-free and restricted publication.
 - [ ] C20: preview freshness/state/diagnostics, syntax unavailable/error branches and native/Firefox paths.
 - [ ] C21: diagnose absent HTTP disconnect abort signal; preserve failing direct-socket test, investigate runtime response/SDK cancellation semantics; bound observer cleanup independently of execution deadline. Verify wait bounds, deadline, cancellation, restart, authorization and cost.
 - [ ] C05/C06/C08/C09: compact SPEC without losing obligations/limits; finish independent atomic mandatory cases and tiers, exact clean-tree evidence, repository/package hygiene and fail-closed targeted CI. Retain temporary extraction until semantic review.

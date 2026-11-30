@@ -420,8 +420,12 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
       lastRequestId=id;
       const key = `${message.kind}:${name}:${id}`;
       const effectCapable = message.kind === 'tool' || message.kind === 'fs' && name === 'writeBatch';
-      if (effectCapable) active.add(key);
+      // A message can be queued before cancellation but dispatched after it.
+      // Only an actually started broker request can contribute an uncertain effect.
       Promise.resolve().then(async () => {
+        if (done) return;
+        if (Date.now() >= deadline) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker dispatch.'); return; }
+        if (effectCapable) active.add(key);
         let value: unknown;
         if (message.kind === 'fs') {
           switch (name) {
@@ -442,8 +446,18 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
           value = await options.tools.call(name, args[0] as Record<string, unknown>, { signal: controller.signal, deadline });
           effects.push({ kind: 'tool', tool: name, outcome: 'verified' });
         }
-        if (!done) worker.postMessage({ type: 'reply', id, ok: true, value });
-      }).catch(error => { if (!done) worker.postMessage({ type: 'reply', id, ok: false, ...safeError(error, effectCapable) }); }).finally(() => active.delete(key));
+        // Successful broker work is settled even if the Worker cannot receive
+        // the reply. Do not attempt a second postMessage after transport failure.
+        active.delete(key);
+        if (!done) {
+          try { worker.postMessage({ type: 'reply', id, ok: true, value }); }
+          catch { stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its broker reply.'); }
+        }
+      }).catch(error => {
+        if (done) return;
+        try { worker.postMessage({ type: 'reply', id, ok: false, ...safeError(error, effectCapable) }); }
+        catch { stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its broker error reply.'); }
+      }).finally(() => active.delete(key));
     };
     try{
       worker.postMessage({ type: 'start', js: options.js, timeoutMs: timeout, modules: options.modules ?? {}, allowTools: !!options.tools, fileAccess: options.fileAccess, memoryLimitBytes: options.memoryLimitBytes ?? 32 * 1024 * 1024, maxStagedBytes: options.maxStagedBytes ?? 2 * 1024 * 1024 });

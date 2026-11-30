@@ -184,7 +184,13 @@ Explicit Development consent includes READ_SOURCE, WRITE_SOURCE, PREVIEW_CONTROL
 
 ## Isolated computation (COMPUTE)
 
-**COMPUTE-001 — Guest boundary.** [Unit, Integration, Browser] Execute each guest in a fresh QuickJS runtime in the packaged static extension Worker; terminate the Worker on timeout, cancellation, initialization failure or resource exhaustion. No ambient DOM, browser APIs, GM, fetch/network/socket, process, require, host eval, credentials, page bridge, unvetted timer/import loader, generic privileged tool broker, nested execute_js, Save, POST or preview execution. Worker CSP/WASM initialization failure is UNSUPPORTED_INTERFACE, not successful empty execution or fallback to page eval. No user-controlled host execution. Keep normal native editor and independent Workspaces operable.
+**COMPUTE-001 — Guest boundary.** [Unit, Integration, Browser]
+
+- **COMPUTE-001.01** [Unit] Each guest executes in a fresh QuickJS runtime. Terminate the Worker on timeout, cancellation, initialization failure or resource exhaustion. Worker startup, CSP/WASM initialization or protocol failure reports UNSUPPORTED_INTERFACE when the interface is unavailable; never return empty success or fall back to page evaluation. Cases: `COMPUTE-001:runtime-lifecycle`, `COMPUTE-001:startup-failure`, `COMPUTE-001:broker-reply-failure`, `COMPUTE-001:interrupt-lifecycle`.
+- **COMPUTE-001.02** [Unit] Guest code receives no ambient DOM, browser APIs, network/socket, process, require, host eval, credentials, page bridge, unvetted timer/import loader, generic privileged tool broker, nested computation, Save, POST or preview execution. No user-controlled host execution. Cases: `COMPUTE-001:no-ambient`, `COMPUTE-001:restricted-guest-apis`.
+- **COMPUTE-001.03** [Unit] Cancellation or elapsed deadline before queued broker dispatch prevents invocation; only an invoked effect can be uncertain. Cases: `COMPUTE-001:queued-cancel`, `COMPUTE-001:queued-deadline`.
+- **COMPUTE-001.04** [Integration] Compute failure leaves the native editor and independent Workspaces operable; no fallback execution or permission expansion. Cases: `COMPUTE-001:failure-isolation`.
+- **COMPUTE-001.05** [Browser] Execute each guest using the packaged static extension Worker and verify CSP/WASM startup, interruption, termination and absence of ambient browser authority. Cases: `COMPUTE-001:packaged-runtime`.
 
 **COMPUTE-002 — Declared authority and modules.** [Unit, Integration, Browser]
 
