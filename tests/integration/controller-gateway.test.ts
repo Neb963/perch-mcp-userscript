@@ -275,6 +275,16 @@ test('bundled v2 controller obtains one permit and publishes through the real lo
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     assert.equal(last.phase,'SUCCEEDED',JSON.stringify({last,controller:controller.diagnostics()}));
+    assert.equal(last.effectState,'KNOWN');
+    const writeRow=await store.get<{result?:{effectState?:string}}>((await store.list()).find(key=>key.endsWith(':operation:'+admitted.operationId))!);
+    assert.equal(writeRow?.result?.effectState,'VERIFIED');
+    const readKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+    const read=await syntheticMcp(h,f,token,'read',{target,operationKey:readKey,waitMs:10000,files:[{path:'main.pjs'}]});
+    const readResult=read.phase==='SUCCEEDED'?read:await syntheticMcp(h,f,token,'operation_status',{target,operationKey:readKey,waitMs:10000});
+    assert.equal(readResult.phase,'SUCCEEDED',JSON.stringify(readResult));
+    assert.equal(readResult.effectState,'NONE');
+    const readRow=await store.get<{result?:{effectState?:string}}>((await store.list()).find(key=>key.endsWith(':operation:'+readResult.operationId))!);
+    assert.equal(readRow?.result?.effectState,'NONE','Pure read must not persist a verified mutation');
     const replay=await syntheticMcp(h,f,token,'write',args);
     assert.equal(replay.operationId,admitted.operationId);
     const keys=await store.list();

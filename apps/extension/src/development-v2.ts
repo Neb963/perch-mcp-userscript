@@ -444,6 +444,21 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
   return {imports:revisions,localRevision:revision};
 }
 
+/** Admission describes possible effects; a successful receipt describes actual
+ * effects. Compute validates its staged write receipt before returning here. */
+export function successfulDevelopmentEffect(tool:string,args:Record<string,unknown>,result:unknown):'NONE'|'KNOWN' {
+  if(tool==='workspace_status_verified')return 'NONE';
+  if(!Object.hasOwn(developmentToolArgs,tool))return 'KNOWN';
+  if(!hasEffectV2(tool as keyof typeof developmentToolArgs,args))return 'NONE';
+  if(result&&typeof result==='object'){
+    const receipt=result as {effectState?:unknown;filesWritten?:unknown;effects?:unknown};
+    if(tool==='batch'&&receipt.effectState==='NONE')return 'NONE';
+    if(tool==='execute_js'&&Array.isArray(receipt.filesWritten)&&receipt.filesWritten.length===0&&
+      Array.isArray(receipt.effects)&&receipt.effects.length===0)return 'NONE';
+  }
+  return 'KNOWN';
+}
+
 export async function executeDevelopment(context: DevelopmentContext, engine?: ComputeWorkerClient, fetchImpl?: typeof fetch) {
   const operation = context.envelope;
   if (operation.tool === 'workspace_status_verified') {
@@ -693,7 +708,7 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
       await append({...base(index, failure.status, failure.effectState), result: boundedResult(action.tool, result)});
       return stop(failure, index + 1);
     }
-    await append({...base(index, 'SUCCEEDED', mayEffect ? 'KNOWN' : 'NONE'),
+    await append({...base(index, 'SUCCEEDED', successfulDevelopmentEffect(action.tool,action.args,result)),
       result: action.tool==='capture_page_image'?result:boundedResult(action.tool, result)});
   }
   return {status: 'SUCCEEDED', effectState: known ? 'KNOWN' : 'NONE', steps};

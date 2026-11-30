@@ -1,6 +1,6 @@
 import { browserEnvelopeV2, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
 import { parseTarget, type CapabilityObservation } from '../../../packages/contracts/src/target.js';
-import { executeDevelopment, type DevelopmentContext } from './development-v2.js';
+import { executeDevelopment, successfulDevelopmentEffect, type DevelopmentContext } from './development-v2.js';
 import type { NotificationChannel } from "./notifications.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { uploadImageResult, uploadCaptureImageResult } from "./image-transfer.js";
@@ -1307,7 +1307,8 @@ export class BrowserController {
       const reported = data as {status?:string; effectState?:string};
       const status = reported?.status === 'PARTIAL' || reported?.status === 'UNKNOWN' || (reported?.status==='REJECTED' || reported?.status==='CANCELLED') ? reported.status : 'SUCCEEDED';
       const effectState = status==='PARTIAL'?'PARTIAL':status==='UNKNOWN'?'POSSIBLE':
-        status==='REJECTED'||status==='CANCELLED'||(envelope.tool==='batch'||envelope.transferRecoveryOnly)&&reported?.effectState==='NONE'?'NONE':'VERIFIED';
+        status==='REJECTED'||status==='CANCELLED'||envelope.transferRecoveryOnly&&reported?.effectState==='NONE'||
+        successfulDevelopmentEffect(envelope.tool,envelope.args,data)==='NONE'?'NONE':'VERIFIED';
       result = {operationId,status,effectState,data:new TextEncoder().encode(JSON.stringify(data)).length <= 240_000 ?
         data : {resultAvailability:'TOO_LARGE'}};
       if (status!=='SUCCEEDED') result.error = {code:status==='PARTIAL'?'PARTIAL_EFFECT':status==='UNKNOWN'?'EFFECT_UNKNOWN':status==='CANCELLED'?'CANCELLED':'PROVIDER_REJECTED',
