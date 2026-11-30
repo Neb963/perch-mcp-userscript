@@ -3,6 +3,7 @@ import test from 'node:test';
 import { boundEpochChunkKeys, BoundObjectStore, hasQuarantinedWorkspaceData, inspectBoundStage,
   readBoundCheckpoint, resolveBindingStorage } from '../../apps/extension/src/binding-storage.js';
 import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { acknowledgeHistoricalStage, unresolvedHistoricalStages, exportHistoricalRecovery, listHistoricalRecoveryScopes } from '../../apps/extension/src/historical-recovery.js';
 import { bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
@@ -248,4 +249,57 @@ test('GC deletes at most 32 orphan chunks and retains unknown publication eviden
   await store.delete(scope.epochPrefix + ':stage:unknown'); // Operator reconciled this synthetic intent.
   assert.equal(await objects.collectOrphans(), 32);
   assert.equal(await objects.collectOrphans(), 3);
+});
+
+test('historical stage acknowledgement requires both retained manifests and rechecks their bytes', async () => {
+  const store = new MemoryStore();
+  await store.set('perch:installation-id', tuple.installationId);
+  const scope = await resolveBindingStorage(tuple, () => undefined);
+  const objects = new BoundObjectStore(store, scope, 4 * 1024 * 1024);
+  const rootKey = scope.epochPrefix + ':root:local';
+  const stageId = '12345678-1111-4111-8111-111111111111';
+  const stageKey = scope.epochPrefix + ':stage:' + stageId;
+  const ackKey = scope.epochPrefix + ':stage-ack:' + stageId;
+  const prior = Uint8Array.of(1, 2, 3);
+  const intended = Uint8Array.of(4, 5, 6);
+  await objects.put('local', payload({'scratch/prior':bytesToBase64(prior)}));
+  const previous = await store.get(rootKey);
+  await objects.put('local', payload({'scratch/intended':bytesToBase64(intended)}));
+  const root = await store.get(rootKey);
+  await store.set(stageKey, {objectName:'local', root, previous});
+  const priorChunk = scope.epochPrefix + ':chunk:' + await digest(prior) + ':3';
+  const intendedChunk = scope.epochPrefix + ':chunk:' + await digest(intended) + ':3';
+
+  // An observed valid current pointer cannot establish a missing previous file.
+  await store.delete(priorChunk);
+  await assert.rejects(inspectBoundStage(store, scope.epochPrefix, stageId), /chunk/);
+  assert.equal(await store.get(ackKey), undefined);
+  await store.set(priorChunk, bytesToBase64(prior));
+  const inspected = await inspectBoundStage(store, scope.epochPrefix, stageId);
+  assert.equal(inspected.observedState, 'STAGED_ROOT');
+  await acknowledgeHistoricalStage(store, scope.epochPrefix, inspected, 'Verified both retained manifests.');
+  assert.deepEqual(await unresolvedHistoricalStages(store, scope.epochPrefix, [stageKey]), []);
+
+  // A later corrupt staged chunk invalidates acknowledgement without deleting evidence.
+  await store.set(intendedChunk, bytesToBase64(prior));
+  assert.deepEqual(await unresolvedHistoricalStages(store, scope.epochPrefix, [stageKey]), [stageKey]);
+  assert.ok(await store.get(ackKey));
+  assert.ok(await store.get(stageKey));
+  await assert.rejects(VirtualFileSystem.openBound({} as NativeAdapter, store, {...tuple, epoch:4},
+    {assertCurrent:() => undefined}), /Earlier Epoch has unresolved/);
+});
+
+test('invalid historical manifest paths remain exportable as quarantined raw evidence', async () => {
+  const store = new MemoryStore();
+  await store.set('perch:installation-id', tuple.installationId);
+  const scope = await resolveBindingStorage(tuple, () => undefined);
+  const key = scope.epochPrefix + ':root:local';
+  const malformed = {version:3, sourceHash:'0'.repeat(64), sourceBytes:0, fields:{},
+    files:{'../outside':{sha256:'0'.repeat(64), bytes:0, chunks:[]}}};
+  await store.set(key, malformed);
+  const selected = (await listHistoricalRecoveryScopes(store))[0]!;
+  const archive = JSON.parse(await exportHistoricalRecovery(store, selected.id));
+  assert.match(archive.metadataWarning, /could not be parsed/);
+  assert.deepEqual(archive.records.find((r:{key:string}) => r.key === key).row, malformed);
+  assert.deepEqual(await store.get(key), malformed);
 });

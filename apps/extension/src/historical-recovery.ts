@@ -251,17 +251,16 @@ export async function unresolvedHistoricalStages(store: KeyValueStore, prefix: s
       unresolved.push(key);
       continue;
     }
-    let current = await store.get(prefix + ':root:' + ack.objectName);
-    const separator = prefix.lastIndexOf(':epoch:');
-    const epoch = Number(prefix.slice(separator + ':epoch:'.length));
-    if (current === undefined && ack.objectName === 'local' && validGeneration(stage.previousEpoch) &&
-        stage.previousEpoch > 0 && stage.previousEpoch < epoch) {
-      current = await store.get(prefix.slice(0, separator) + ':epoch:' + stage.previousEpoch + ':root:local');
+    try {
+      // Revalidate retained bytes, not only the pointer's JSON fingerprint.
+      // A later loss/corruption must not turn an old acknowledgement into proof.
+      const observed = await inspectBoundStage(store, prefix, id);
+      if (!historicalStageVerifiable(observed) || observed.stageDigest !== ack.stageDigest ||
+          observed.objectName !== ack.objectName || observed.observedState !== ack.observedState ||
+          observed.observedRootDigest !== ack.observedRootDigest) unresolved.push(key);
+    } catch {
+      unresolved.push(key);
     }
-    const matches = ack.observedState === 'MISSING_ROOT'
-      ? current === undefined && ack.observedRootDigest === null
-      : current !== undefined && ack.observedRootDigest === await digest(JSON.stringify(current));
-    if (!matches) unresolved.push(key);
   }
   return unresolved;
 }

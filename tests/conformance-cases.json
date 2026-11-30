@@ -761,6 +761,24 @@
       "tier": "Integration",
       "file": "tests/integration/remediation-oauth-persistence.test.ts",
       "name": "F16 actual SDK persistent v2 consent, KV expiry and revocation: 315360000 seconds"
+    },
+    {
+      "id": "STORE-003:stage-byte-revalidation",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-storage.test.ts",
+      "name": "historical stage acknowledgement requires both retained manifests and rechecks their bytes"
+    },
+    {
+      "id": "STORE-003:corrupt-path-archive",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-storage.test.ts",
+      "name": "invalid historical manifest paths remain exportable as quarantined raw evidence"
     }
   ]
 }

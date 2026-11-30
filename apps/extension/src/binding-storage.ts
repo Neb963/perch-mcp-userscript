@@ -58,7 +58,10 @@ function parseRoot(root: unknown, epoch: number): ObjectRoot {
       Object.keys(row.files).length > maxFiles)
     return failCorrupt('Invalid Binding manifest.');
   for (const [path, file] of Object.entries(row.files)) {
-    if (canonicalPath(path) !== path || !file || !hexDigest.test(file.sha256) || !validGeneration(file.bytes) ||
+    let canonical: string;
+    try { canonical = canonicalPath(path); }
+    catch { return failCorrupt('Invalid file path in Binding manifest.'); }
+    if (canonical !== path || !file || !hexDigest.test(file.sha256) || !validGeneration(file.bytes) ||
         file.bytes > 16 * 1024 * 1024 || !Array.isArray(file.chunks) || file.chunks.length !== Math.ceil(file.bytes / chunkSize))
       return failCorrupt('Invalid file reference in Binding manifest.');
     for (const [i, chunk] of file.chunks.entries()) {
@@ -161,6 +164,7 @@ export class BoundObjectStore {
     return bytes;
   }
   private async readRoot({root, epoch}: RootLocation): Promise<Uint8Array> {
+    if (root.sourceBytes > this.maxBytes) return failCorrupt('Binding manifest exceeds its byte limit.');
     const files: Record<string, string> = Object.create(null);
     let total = 0;
     for (const [path, file] of Object.entries(root.files)) {
@@ -176,7 +180,7 @@ export class BoundObjectStore {
       files[path] = bytesToBase64(bytes);
     }
     const result = utf8.encode(JSON.stringify({...root.fields, files}));
-    if (result.length !== root.sourceBytes || await digest(result) !== root.sourceHash)
+    if (result.length > this.maxBytes || result.length !== root.sourceBytes || await digest(result) !== root.sourceHash)
       return failCorrupt('Binding manifest bytes differ from their receipt.');
     return result;
   }
@@ -370,6 +374,9 @@ export class BoundObjectStore {
     const raw = await this.store.get(this.prefix + 'stage:' + id);
     if (raw === undefined) throw new BrowserError('FILE_NOT_FOUND', 'Staged Binding object is missing.');
     const stage = parseStage(raw, epoch);
+    // A valid observed pointer alone does not prove retained staged evidence.
+    // Verify the complete staged and previous bytes before offering acknowledgement.
+    for (const location of stageLocations(stage, epoch)) await this.readRoot(location);
     const stageDigest = await digest(JSON.stringify(raw));
     const stagedSourceHash = stage.root.sourceHash;
     const previousSourceHash = stage.previous?.sourceHash ?? null;
