@@ -1,5 +1,6 @@
 import { BrowserError, type KeyValueStore } from "./native-types.js";
 import { ExtensionActivation, ACTIVATION_KEY, INSTALLATION_KEY } from "./activation.js";
+import { handleComputeWorkerConnection, type ExtensionWorkerPort, type BridgedComputeWorker } from "./compute-worker-port.js";
 import { installExtensionActivationHandler, type OperatorRuntime } from "./activation-handler.js";
 import { installExtensionStateBroker, authorizeStorageSender,
   type ExtensionRuntime, type ExtensionSender, type StateRequest } from "./state-broker.js";
@@ -14,7 +15,11 @@ import { installExtensionRecoveryReader } from "./recovery-handler.js";
 import { validNativeRecoveryObservation,type NativeRecoveryReader,type NativeRecoveryObservation } from "./native-recovery-proof.js";
 
 export interface PrivilegedBrowser {
-  runtime: ExtensionRuntime & OperatorRuntime & {openOptionsPage?():Promise<void>};
+  runtime: ExtensionRuntime & OperatorRuntime & {
+    openOptionsPage?():Promise<void>;
+    getURL?(path:string):string;
+    onConnect?:{addListener(listener:(port:ExtensionWorkerPort)=>void):void};
+  };
   tabs: {
     get(tabId:number):Promise<{id?:number;url?:string}>;
     sendMessage(tabId:number,message:unknown,
@@ -99,8 +104,20 @@ const CAPTURE="PERCH_PREVIEW_CAPTURE_V1";
 export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   store:KeyValueStore,
   decoder:typeof decodePngInFirefox=decodePngInFirefox,
-  leaseFetcher?:LeaseFetcher):ExtensionActivation{
+  leaseFetcher?:LeaseFetcher,
+  createComputeWorker?:()=>BridgedComputeWorker):ExtensionActivation{
   const activation=new ExtensionActivation(store);
+  api.runtime.onConnect?.addListener((port)=>{
+    handleComputeWorkerConnection(
+      port,
+      (sender)=>sender?verifyActiveEditorDocument(api,sender,activation):Promise.resolve(false),
+      createComputeWorker??(()=>{
+        if(typeof Worker!=="function"||typeof api.runtime.getURL!=="function")
+          throw new Error("Extension compute Worker unavailable.");
+        return new Worker(api.runtime.getURL("compute-worker.js")) as unknown as BridgedComputeWorker;
+      }),
+    );
+  });
   const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
   installExtensionRecoveryReader(api.runtime,store,activation,nativeRecoveryReader(api));
   installExtensionActivationHandler(api.runtime,activation,async()=>{

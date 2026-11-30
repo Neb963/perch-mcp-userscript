@@ -11,11 +11,13 @@ import { BOOT_CHANNEL } from "./activation-handler.js";
 import { INSTALLATION_KEY } from "./activation.js";
 import { APP_VERSION } from "../../../packages/contracts/src/index.js";
 import { createFirefoxPreviewCapturePort } from "./capture-client.js";
+import { createExtensionComputeWorker, type ExtensionWorkerPort } from "./compute-worker-port.js";
 import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, OPEN_MANAGER_MESSAGE, PAIRING_SETUP_CHANNEL,NATIVE_RECOVERY_PROOF_MESSAGE } from "./protocol.js";
 
 interface Runtime extends ExtensionRuntime {
   getURL(path:string):string;
   sendMessage(message:unknown):Promise<unknown>;
+  connect(connectInfo:{name:string}):ExtensionWorkerPort;
 }
 declare const browser:{runtime:Runtime};
 declare const cloneInto:
@@ -114,7 +116,7 @@ async function bootstrap():Promise<void>{
     copy:async text=>navigator.clipboard.writeText(text),
     registerMenu:()=>{/* Manager has its own native launcher and browser action. */},
     capture:createFirefoxPreviewCapturePort(browser.runtime),
-    createComputeWorker:()=>new Worker(browser.runtime.getURL("compute-worker.js")),
+    createComputeWorker:()=>createExtensionComputeWorker(name=>browser.runtime.connect({name})),
   };
   activationStarted=true;
   started=true;

@@ -362,7 +362,7 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
   };
 }
 
-interface ComputeWorkerLike extends ComputeWorkerEndpoint { terminate(): void; onerror: ((event: ErrorEvent) => void) | null }
+export interface ComputeWorkerLike extends ComputeWorkerEndpoint { terminate(): void; onerror: ((event: ErrorEvent) => void) | null }
 export interface ComputeWorkerClient { execute(options: ComputeOptions): Promise<ComputeResult> }
 /** New dedicated Worker per call. Browser CSP refusal is an explicit unsupported result. */
 export function createComputeWorkerClient(source: string, createWorker?: (source: string) => ComputeWorkerLike): ComputeWorkerClient {

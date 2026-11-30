@@ -1,7 +1,7 @@
 import { DevelopmentPreview, type PreviewCapturePort } from './development-preview.js';
 import { developmentInfo, saveDevelopment } from './development-save.js';
 import { executeDevelopment, type DevelopmentContext } from './development-v2.js';
-import { createComputeWorkerClient, ExecutionError } from "./compute.js";
+import { createComputeWorkerClient, ExecutionError, type ComputeWorkerLike } from "./compute.js";
 import { BrowserError, type KeyValueStore } from "./native-types.js";
 import type { CapabilityObservation } from '../../../packages/contracts/src/target.js';
 import type { VirtualFileSystem } from './vfs.js';
@@ -38,7 +38,7 @@ export class RuntimeTools implements AdditionalTools {
     private doc: Document = document,
     workerSource = __COMPUTE_WORKER_SOURCE__,
     private readonly capturePort?: PreviewCapturePort,
-    createWorker?: (source:string) => Worker,
+    createWorker?: (source:string) => ComputeWorkerLike,
   ) {
     this.compute = createComputeWorkerClient(workerSource,createWorker);
   }

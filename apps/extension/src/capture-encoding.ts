@@ -50,7 +50,9 @@ export async function encodeVerifiedCapture(png:VerifiedPng,format:CaptureFormat
   catch(e){if(e instanceof BrowserError)throw e;return invalid('UNSUPPORTED_INTERFACE','Firefox could not encode the requested capture format.');}
   if(blob.type!==mime)invalid('UNSUPPORTED_INTERFACE','Firefox substituted a different image format.');
   if(blob.size<1||blob.size>1024*1024)invalid('LIMIT_EXCEEDED','Encoded capture exceeds the 1 MiB budget.');
-  const bytes=new Uint8Array(await blob.arrayBuffer());
+  const view=new Uint8Array(await blob.arrayBuffer());
+  const bytes=new Uint8Array(view.length);
+  for(let i=0;i<view.length;i++)bytes[i]=view[i]!;
   if(bytes.length!==blob.size)invalid('INVALID_IMAGE','Encoded capture byte length changed.');
   try {
     const structure=inspectCaptureImage(bytes,mime);

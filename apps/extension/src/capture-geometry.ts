@@ -39,8 +39,8 @@ function frameScale(transform:string):number{
   const single=/^scale\(\s*([0-9.eE+-]+)\s*\)$/.exec(transform);
   const matrix=/^matrix\(\s*([^)]*)\)$/.exec(transform);
   const values=matrix?.[1]?.split(',').map(Number);
-  const scale=single?Number(single[1]):values?.length===6&&values[1]===0&&values[2]===0&&
-    values[0]===values[3]&&values[4]===0&&values[5]===0?values[0]:NaN;
+  const scale=single?Number(single[1]):values?.length===6&&Math.abs(values[1]!)<=1e-6&&Math.abs(values[2]!)<=1e-6&&
+    Math.abs(values[0]!-values[3]!)<=1e-5&&Math.abs(values[4]!)<=1e-6&&Math.abs(values[5]!)<=1e-6?values[0]:NaN;
   if(scale===undefined||!Number.isFinite(scale)||scale<=0||scale>1)
     denied("Output frame transform is not a verified uniform viewport scale.");
   return scale;

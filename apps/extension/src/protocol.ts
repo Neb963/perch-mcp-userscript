@@ -15,3 +15,6 @@ export const PAIRING_SETUP_CHANNEL="PERCH_EXTENSION_PAIRING_SETUP_V1" as const;
 
 /** Fixed background-to-top-frame read-only proof for an exact historical native identity. */
 export const NATIVE_RECOVERY_PROOF_MESSAGE="PERCH_EXTENSION_NATIVE_RECOVERY_PROOF_V1" as const;
+
+/** Fixed extension-origin QuickJS Web Worker port; restricted to active top-frame editors. */
+export const COMPUTE_WORKER_CHANNEL="PERCH_EXTENSION_COMPUTE_WORKER_V1" as const;

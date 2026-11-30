@@ -48,7 +48,7 @@ function harness(
     store?: KeyValueStore;
     callDevelopment?: AdditionalTools["callDevelopment"];
     failAck?: boolean;
-    permissions?: Permission[];
+    permissions?: string[];
   } = {},
 ) {
   const store = options.store ?? new MemoryStore();
@@ -64,15 +64,28 @@ function harness(
     bind: () => {},
   } as unknown as NativeAdapter;
   const replies: Record<string, unknown>[] = [];
+  const tabCalls: { path: string; body: Record<string, unknown> }[] = [];
+  let uploadedLen = 0;
   const transport = {
     configuration: () => ({
       paired: true,
       origin: "https://fixture.workers.dev",
     }),
     installationId: async () => "installation",
-    tab: async (_path: string, body: Record<string, unknown>) => {
+    tab: async (path: string, body: Record<string, unknown>) => {
       if (options.failAck && body.phase === "RUNNING")
         throw new Error("ACK transport lost");
+      tabCalls.push({ path, body });
+      if (path === "/api/v1/tab/image") {
+        if (body.action === "start") uploadedLen = 0;
+        if (body.action === "chunk") uploadedLen += Buffer.from(String(body.data), "base64").length;
+        return {
+          operationId: body.operationId,
+          index: body.index,
+          nextOffset: uploadedLen,
+          committed: body.action === "commit",
+        };
+      }
       replies.push(body);
       return { ok: true, terminalAccepted: true, operationId: body.operationId, phase: body.phase };
     },
@@ -157,6 +170,7 @@ function harness(
     lease,
     store,
     replies,
+    tabCalls,
     envelope,
     effects: () => effects,
     changeIdentity: (value: NativeIdentity) => {
@@ -425,4 +439,36 @@ test("RuntimeTools starts UNQUALIFIED and keeps SCOPE_DENIED distinct from capab
   } finally {
     runtime.dispose();
   }
+});
+
+test("controller capture_page_image uploads strictly scoped 5-field BrowserImageScope", async () => {
+  const pngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=", "base64");
+  const h = harness({
+    permissions: ["PREVIEW_CONTROL", "CAPTURE_PREVIEW"],
+    callDevelopment: async () => ({
+      content: [{ type: "image", mimeType: "image/png", data: pngBytes.toString("base64") }],
+      width: 1,
+      height: 1,
+    }),
+  });
+  await h.internal.execute(
+    h.envelope({
+      tool: "capture_page_image",
+      args: { format: "png" },
+      permissions: ["PREVIEW_CONTROL", "CAPTURE_PREVIEW"],
+    }),
+    h.lease,
+  );
+  const imageCalls = h.tabCalls.filter((c) => c.path === "/api/v1/tab/image");
+  assert.equal(imageCalls.length, 3);
+  assert.deepEqual(Object.keys(imageCalls[0]!.body).sort(), [
+    "action", "bindingRevision", "byteLength", "epoch", "height", "index",
+    "mimeType", "operationId", "sha256", "tabInstanceId", "width", "workspaceId",
+  ]);
+  for (const forbidden of ["connectorId", "grantId", "operationKey", "target", "tool", "args", "permissions"]) {
+    assert.equal(forbidden in imageCalls[0]!.body, false, `Unexpected envelope field ${forbidden}`);
+  }
+  const terminal = h.replies.at(-1)?.result as { status: string; data: { content: unknown[] } };
+  assert.equal(terminal.status, "SUCCEEDED");
+  assert.equal((terminal.data.content[0] as { imageTransfer?: unknown }).imageTransfer !== undefined, true);
 });

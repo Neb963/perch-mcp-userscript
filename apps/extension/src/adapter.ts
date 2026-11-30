@@ -260,15 +260,29 @@ export class NativeAdapter {
   private dirty(): boolean { return this.page.perchanceSaveState === 'unsaved' || this.page.srcState?.isDirty?.() === true || this.page.modelTextEditor?.isClean?.() === false || this.page.outputTemplateEditor?.isClean?.() === false; }
   async snapshot(): Promise<NativeSnapshot> {
     const report = await this.probe(); if (!report.ready || !report.identity) throw new BrowserError('TAB_BUSY', report.blocked.join(' ') || 'Native editor not ready.');
-    const identity = await this.assertIdentity(); const src = this.page.srcState!; await src.ready(); if (src.idle) await src.idle();
+    const identity = await this.assertIdentity(); const src = this.page.srcState!;
+    await src.ready();
+    if (src.idle) await src.idle();
     const files: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>;
     files['main.pjs'] = utf8.encode(boundedString(this.page.modelTextEditor!.getValue())); files['index.html'] = utf8.encode(boundedString(this.page.outputTemplateEditor!.getValue()));
     const listing = await src.list(); let paths: string[];
-    if (Array.isArray(listing)) paths = listing.map(row => typeof row === 'string' ? row : row && typeof row === 'object' && typeof row.path === 'string' ? row.path : (() => { throw new BrowserError('UNSUPPORTED_INTERFACE', 'Unrecognized native src manifest row.'); })());
+    const listArray = Array.isArray(listing);
+    if (listArray) {
+      const len = listing.length;
+      if (len > 1000) throw new BrowserError('LIMIT_EXCEEDED', 'Native source manifest exceeds 1000 files.');
+      paths = [];
+      for (let i = 0; i < len; i++) {
+        const row = (listing as unknown[])[i] as { path?: unknown } | unknown;
+        if (typeof row === 'string') paths.push(row);
+        else if (row && typeof row === 'object' && typeof (row as { path?: unknown }).path === 'string')
+          paths.push((row as { path: string }).path);
+        else throw new BrowserError('UNSUPPORTED_INTERFACE', 'Unrecognized native src manifest row.');
+      }
+    }
     else if (listing && typeof listing === 'object') paths = Object.keys(listing); else throw new BrowserError('UNSUPPORTED_INTERFACE', 'Unrecognized native src manifest.');
     if (paths.length > 1000) throw new BrowserError('LIMIT_EXCEEDED', 'Native source manifest exceeds 1000 files.'); let total = files['main.pjs'].length + files['index.html'].length;
     const seen = new Set<string>();
-    for (const relativePath of paths.sort()) { const path = canonicalPath(`src/${relativePath}`); if (seen.has(path.toLowerCase())) throw new BrowserError('PATH_DENIED', 'Native source paths collide by case.'); seen.add(path.toLowerCase()); const entry = listing && typeof listing === 'object' ? (listing as Record<string,unknown>)[relativePath] : undefined;
+    for (const relativePath of paths.sort()) { const path = canonicalPath(`src/${relativePath}`); if (seen.has(path.toLowerCase())) throw new BrowserError('PATH_DENIED', 'Native source paths collide by case.'); seen.add(path.toLowerCase()); const entry = !listArray && listing && typeof listing === 'object' ? (listing as Record<string,unknown>)[relativePath] : undefined;
       const declared = entry && typeof entry === 'object' && !Array.isArray(entry)
         ? (entry as {size?:unknown}).size : undefined;
       const expectedLength = typeof declared === 'number' && Number.isSafeInteger(declared) && declared >= 0 ? declared : undefined;
@@ -284,12 +298,17 @@ export class NativeAdapter {
   private async nativeManifest() {
     const src = this.page.srcState!;
     const raw = await src.list();
-    const listing: unknown[] = Array.isArray(raw) ? raw :
-      raw && typeof raw === 'object' ? Object.entries(raw).map(([path, value]) => ({
+    let listing: unknown[] = [];
+    if (Array.isArray(raw)) {
+      if (raw.length > 1000) throw new BrowserError('LIMIT_EXCEEDED', 'Native source manifest exceeds 1000 files.');
+      for (let i = 0; i < raw.length; i++) listing.push((raw as unknown[])[i]);
+    } else if (raw && typeof raw === 'object') {
+      listing = Object.entries(raw).map(([path, value]) => ({
         path, size: value && typeof value === 'object' ? (value as {size?: unknown}).size : undefined,
-      })) : [];
-    if (!Array.isArray(raw) && (!raw || typeof raw !== 'object'))
+      }));
+    } else {
       throw new BrowserError('UNSUPPORTED_INTERFACE', 'Unrecognized native src manifest.');
+    }
     if (listing.length > 1000) throw new BrowserError('LIMIT_EXCEEDED', 'Native source manifest exceeds 1000 files.');
     const seen = new Set<string>();
     const rows = listing.map((item) => {

@@ -4,6 +4,7 @@ import { LiveLifecycleReadback, NativeLifecycle } from "./lifecycle.js";
 import { reconnectCandidate, clearManualStopMarker } from "./autoconnect.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
+import type { ComputeWorkerLike } from "./compute.js";
 import type { PreviewCapturePort } from "./development-preview.js";
 import { GatewayTransport, TransportError, gatewayOrigin } from "./transport.js";
 import { BrowserController } from "./controller.js";
@@ -32,7 +33,7 @@ export interface BrowserPlatform {
   /** Privileged capture is authorized by the background for the exact lease. */
   readonly capture: PreviewCapturePort;
   /** Extension-owned packaged worker, never a Blob/eval URL. */
-  readonly createComputeWorker: (source:string) => Worker;
+  readonly createComputeWorker: (source:string) => ComputeWorkerLike;
   readonly storageDiagnostics?:()=>unknown;
   readonly localPairingStatus:()=>Promise<boolean>;
   readonly openPairingSetup:()=>Promise<void>;

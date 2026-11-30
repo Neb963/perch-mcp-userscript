@@ -461,8 +461,18 @@ export class PreviewAdapter {
     frame.style.height = `${height}px`;
     frame.style.maxWidth = 'none'; frame.style.maxHeight = 'none';
     frame.style.transformOrigin = 'top left';
-    const available = frame.parentElement?.clientWidth ?? width;
-    const scale = Math.min(1, available > 0 ? available / width : 1);
+    frame.style.transform = 'none';
+    const win = frame.ownerDocument?.defaultView;
+    const rect = typeof frame.getBoundingClientRect === 'function' ? frame.getBoundingClientRect() : null;
+    const availableW = frame.parentElement?.clientWidth && frame.parentElement.clientWidth > 0
+      ? frame.parentElement.clientWidth : width;
+    const viewportW = win && Number.isFinite(win.innerWidth) && win.innerWidth > 0
+      ? Math.max(1, win.innerWidth - (rect && Number.isFinite(rect.left) ? Math.max(0, rect.left) : 0)) : width;
+    const viewportH = win && Number.isFinite(win.innerHeight) && win.innerHeight > 0
+      ? Math.max(1, win.innerHeight - (rect && Number.isFinite(rect.top) ? Math.max(0, rect.top) : 0)) : height;
+    const renderedW = frame.offsetWidth > 0 ? frame.offsetWidth : width;
+    const renderedH = frame.offsetHeight > 0 ? frame.offsetHeight : height;
+    const scale = Math.min(1, availableW / renderedW, viewportW / renderedW, viewportH / renderedH);
     frame.style.transform = `scale(${scale})`;
     this.viewport = {width,height};
     this.previewBusy++;

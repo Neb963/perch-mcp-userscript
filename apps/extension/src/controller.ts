@@ -92,6 +92,8 @@ export class BrowserController {
   private pollAbort?: AbortController;
   private push?: NotificationChannel;
   private renewalInFlight = false;
+  private lastCapabilityKey?: string;
+  private capabilityRefreshPending = false;
   private consecutivePollFailures = 0;
   private lastPollSuccessAt?: number;
   private lastFailureCode?: string;
@@ -306,6 +308,8 @@ export class BrowserController {
       this.stopped = false;
       this.lastFailureCode = undefined;
       this.lastFailureConnectivityRetryable = undefined;
+      this.lastCapabilityKey = undefined;
+      this.capabilityRefreshPending = false;
       this.lastAttachCode = null;
       this.lastAttachStage = null;
       this.consecutivePollFailures = 0;
@@ -417,12 +421,20 @@ export class BrowserController {
       connection: this.transport.configuration().paired ? "paused" : "unpaired",
     });
   }
+  private scheduleCapabilityRefresh(lease: Lease): void {
+    if (this.stopped || this.lease !== lease || !this.heartbeat || !this.vfs || !this.tools?.developmentCapabilities) return;
+    const nextKey = JSON.stringify([this.sourceReadback.state, this.tools.developmentCapabilities(this.vfs)]);
+    if (nextKey === this.lastCapabilityKey) return;
+    if (this.renewalInFlight) this.capabilityRefreshPending = true;
+    else void this.renew(lease);
+  }
   private async renew(lease: Lease, controlOnly = false): Promise<void> {
     if (this.stopped || this.lease !== lease || this.renewalInFlight) return;
     this.renewalInFlight = true;
     try {
       const active = this.scopedControl?.lease === lease ? this.scopedControl : undefined;
       let observation = {};
+      let nextCapKey: string | undefined;
       if (lease.contractVersion === 2 && !controlOnly) {
         const current = await this.adapter.probe();
         const same=!!(current.identity&&this.identity&&equalIdentity(current.identity,this.identity));
@@ -440,12 +452,14 @@ export class BrowserController {
           save:!current.nativeSave?'NOT_SUPPORTED':!current.liveExternalWritesEnabled?'UNQUALIFIED':'TEMPORARY_FAILURE',
         };
         observation = {dirty: same&&current.ready ? current.dirty??null:null,capabilities};
+        nextCapKey = JSON.stringify([this.sourceReadback.state, extra]);
       }
       const state = (await this.transport.tab(
         "/api/v1/tab/heartbeat",
         {...this.ids(lease), ...observation, ...(active ? {activeOperationId: active.operationId} : {})},
         lease.leaseCredential,
       )) as { expiresAt: number; permissions: string[]; workAvailable?: boolean; cancelRequestedOperationId?: string };
+      if (nextCapKey !== undefined) this.lastCapabilityKey = nextCapKey;
       if (this.stopped || this.lease !== lease) return;
       if (
         !Number.isSafeInteger(state.expiresAt) ||
@@ -489,6 +503,10 @@ export class BrowserController {
       });
     } finally {
       this.renewalInFlight = false;
+      if (this.capabilityRefreshPending && !this.stopped && this.lease === lease) {
+        this.capabilityRefreshPending = false;
+        void this.renew(lease);
+      }
     }
   }
   private ids(lease: Lease) {
@@ -1248,10 +1266,10 @@ export class BrowserController {
     await reply('RUNNING');
     let result: Record<string,unknown>;
     const transferCapture=(data:unknown,index=0)=>uploadCaptureImageResult(data,{
-      operation:envelope,signal,
-      send:body=>this.transport.tab('/api/v1/tab/image',{
-        ...body,...this.ids(lease),bindingRevision:lease.bindingRevision,operationId,
-      },lease.leaseCredential,{signal}),
+      operation:{operationId,workspaceId:lease.workspaceId,epoch:lease.epoch,
+        bindingRevision:lease.bindingRevision,tabInstanceId:this.tabInstanceId},
+      signal,
+      send:body=>this.transport.tab('/api/v1/tab/image',body,lease.leaseCredential,{signal}),
     },index);
     const context: DevelopmentContext = {
       envelope,vfs,signal,assertCurrent,transferCapture,
@@ -1314,6 +1332,7 @@ export class BrowserController {
     intent.resultExpiresAt=Date.now()+600_000;
     await writeJournal(intent);
     await acceptTerminal(intent,result);
+    this.scheduleCapabilityRefresh(lease);
   }
   private async syncResolvedLocal(
     vfs: VirtualFileSystem,

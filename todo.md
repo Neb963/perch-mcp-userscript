@@ -5,20 +5,25 @@ Candidate: incomplete; not offline ready or accepted.
 
 ## Phase status
 
-C00–C13 recorded complete except reopened C05/C06/C08/C09 obligations (atomic specification, hygiene, verification). C14–C16 complete; C17–C21 active (C17–C18 earliest eligible). C22 requires C15 and C16–C21; retain prior valid C22 work. C23 then C24 require exact-head qualification. C25 owner-controlled.
+C00–C13 recorded complete except reopened C05/C06/C08/C09 obligations (atomic specification, hygiene, verification). C14–C18 complete; C19–C21 active (C19 earliest eligible). C22 requires C15 and C16–C21; retain prior valid C22 work. C23 then C24 require exact-head qualification. C25 owner-controlled.
 
 ## Evidence
 
-Prior baseline `cdb7218f70c58cbe3a4eb42d3aa66b313c33f7f9`: C15 complete; all unit/integration tests except dirty-tree conformance passed pre-commit and clean `conformance.test.ts`, build, verify:artifacts passed.
+Prior baseline `698f046db8de152138a6ac4c4d12b3309fec036b`: C16 complete (CI passed).
 
-C16 completed on this branch: unified admin & MCP capability projection via `projectWorkspaceCapabilities` (`assignments.ts`, `registry.ts`), replaced hardcoded `actualPixelCapture` with bounded observed state (`rollout/pixel-capture`), separated `SCOPE_DENIED`/auth outcomes from `TEMPORARY_FAILURE`/`NOT_SUPPORTED` (`runtime-tools.ts`, `controller.ts`), and rendered gateway-projected capability states, effective permissions, and non-elevating Grant reauthorization guidance (`operator-console.ts`). Verified C16 targeted tests (`controller.test.ts`, `operator-console.test.ts`, `remediation-status.test.ts`, `assignment-contract.test.ts`, `result-scope-v2.test.ts`, `oauth-manager-approvals.test.ts`, `manager-gateway.test.ts`, `gateway-capacity.test.ts`), `tsc --noEmit`, `build`, and `verify:artifacts`.
+C17–C18 completed with live isolated packaged `dist/perch-mcp-firefox.xpi` verification on local `/usr/bin/firefox-devedition` (161.0b2) plus unit/integration regression tests:
+- Fixed `setViewport` host/viewport scaling fit and float transform tolerance (`apps/extension/src/preview.ts`, `capture-geometry.ts`) for desktop/mobile capture without clipping.
+- Fixed Firefox Xray `.map()` failure on page `src.list()` (`apps/extension/src/adapter.ts`) and Xray `ArrayBuffer` byte copy for lossy OffscreenCanvas encoding (`apps/extension/src/capture-encoding.ts`).
+- Scoped `transferCapture` in `apps/extension/src/controller.ts` to 5-field `BrowserImageScope` (avoiding 18-field envelope rejection on `/api/v1/tab/image`) and added capability-change heartbeat refresh (`scheduleCapabilityRefresh`).
+- Added authenticated extension-origin QuickJS Web Worker port bridge (`apps/extension/src/compute-worker-port.ts`, `background-runtime.ts`, `content.ts`, `protocol.ts`, `main.ts`, `runtime-tools.ts`) so isolated WASM compute runs in extension origin under CSP.
+- Added isolated packaged Firefox XPI harness & tests (`tests/browser/firefox-harness.ts`, `tests/browser/firefox-xpi.test.ts`) + unit regression tests (`tests/unit/controller.test.ts`, `tests/unit/firefox-privileged-runtime.test.ts`).
 
 ## Active checklist
 
 - [x] C14: restricted publication for native/mixed COMPUTE+WRITE_SOURCE and write-only page_eval/fetch_url/fetch_generator without READ_SOURCE; storage/recovery/retention/quota audit.
 - [x] C15: retire duplicate Resource runtime/routes/adapters/dependencies, unused media handlers, and obsolete v1 execution paths/routes after C14 while preserving historical recovery and archival export.
 - [x] C16: truthful scoped readiness, Development consent, restricted profiles and existing Grant ceilings.
-- [ ] C17–C18: packaged Firefox actual bound pixels, desktop/mobile, scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity, scoped MCP image delivery.
+- [x] C17–C18: packaged Firefox actual bound pixels, desktop/mobile, scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity, scoped MCP image delivery.
 - [ ] C19: actual packaged Firefox QuickJS Worker, source-free/restricted access, declared modules/files, staged writes, interruption/cancellation/revocation/restart, no source ACL expansion.
 - [ ] C20: scoped integration cursor, freshness/state convergence, native syntax/runtime telemetry and redaction.
 - [ ] C21: verify full wait/cancel/restart/revocation and cost obligations, including graceful close and bounded cleanup.
@@ -32,4 +37,4 @@ Real ChatGPT, Perchance and Cloudflare live production endpoints and native Save
 
 ## Next action
 
-Execute C17–C18 capture authorization/geometry/delivery audit and add isolated packaged Firefox DevEdition (`dist/perch-mcp-firefox.xpi`) browser capture + codec tests (`tests/browser/`).
+Execute C19 (isolated QuickJS execution edge cases & Firefox CSP negative/revocation/resource-limit checks), then C20 (preview state & diagnostics convergence) and C21 (bounded delivery waits, cleanup & cancellation).
