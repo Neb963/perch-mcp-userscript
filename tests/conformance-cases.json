@@ -804,9 +804,8 @@
         "FS-007"
       ],
       "tier": "Integration",
-      "file": null,
-      "name": null,
-      "description": "Verify known rejection propagates through VFS and operation receipt when an exact previous Binding pointer and bytes remain after failed publication."
+      "file": "tests/integration/binding-publication.test.ts",
+      "name": "current development write reports proven pointer rejection without creating a Hold"
     },
     {
       "id": "STORE-003:known-quota-rejection",
@@ -816,6 +815,15 @@
       "tier": "Unit",
       "file": "tests/unit/binding-storage.test.ts",
       "name": "failed Binding publication with exact unchanged pointer and verified bytes is a known quota rejection"
+    },
+    {
+      "id": "FS-007:mixed-pointer-rejection",
+      "clauses": [
+        "FS-007"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/binding-publication.test.ts",
+      "name": "mixed native and private publication reports only committed native paths after proven local rejection"
     }
   ]
 }
