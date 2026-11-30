@@ -109,8 +109,13 @@ export class RestrictedPrivateCompute{
       return {token};
     }
     if(!current||current.token!==req.token||current.authority!==auth||current.publishing)throw stale();
+    // Fresh proof is asynchronous. Check ownership again synchronously at each
+    // session mutation: another request may have claimed publication meanwhile.
+    const assertIdle=()=>{
+      if(this.sessions.get(key)!==current||current.publishing)throw stale();
+    };
     if(req.action==='abort'){
-      await fence();this.drop(key,current);return {aborted:true};
+      await fence();assertIdle();this.drop(key,current);return {aborted:true};
     }
     if(p.segment.sequence!==1||p.segment.kind!=='source-publication')throw denied();
     if(req.action==='begin'){
@@ -123,7 +128,7 @@ export class RestrictedPrivateCompute{
       const writeSet=req.files.map(file=>[file.path,file.sha256]);
       const writeDigest=await digest(JSON.stringify([current.version,null,current.token,writeSet]));
       if(writeDigest!==p.segment.digest)throw denied();
-      await fence();
+      await fence();assertIdle();
       if(current.stage){
         if(current.stage.digest!==writeDigest||JSON.stringify(current.stage.files.map(({path,length,sha256})=>({path,length,sha256})))!==JSON.stringify(req.files))
           throw denied();
@@ -140,7 +145,7 @@ export class RestrictedPrivateCompute{
       const file=stage.files[req.index],bytes=base64ToBytes(req.data);
       if(!file?.bytes||!bytes.length||bytes.length>MAX_CHUNK||bytesToBase64(bytes)!==req.data||
         req.offset+bytes.length>file.bytes.length)throw new BrowserError('INVALID_INPUT','Invalid private staged chunk.');
-      await fence();
+      await fence();assertIdle();
       if(req.offset<file.offset){
         if(req.offset+bytes.length>file.offset||!equalBytes(file.bytes.subarray(req.offset,req.offset+bytes.length),bytes))
           throw new BrowserError('CONFLICT','Private staged chunk conflicts with the acknowledged prefix.');
@@ -151,7 +156,7 @@ export class RestrictedPrivateCompute{
     }
     for(const file of stage.files)if(file.bytes&&(file.offset!==file.bytes.length||await digest(file.bytes)!==file.sha256))
       throw new BrowserError('INVALID_INPUT','Private staged file is incomplete or has a different digest.');
-    await fence();
+    await fence();assertIdle();
     // Consume before awaiting publication: no retry after an uncertain effect.
     current.publishing=true;
     let attempted=false;

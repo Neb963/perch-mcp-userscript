@@ -384,3 +384,65 @@ test("WRITE_SOURCE-only private staging is bound to admitted arguments and canno
  assert.equal(await store.get(durableKey),"YWJj");
  assert.equal(await store.get(key()),"private source");
 });
+
+test("Restricted compute publication claims one session after asynchronous proof and rejects competing abort and publish",{timeout:10000},async()=>{
+ const {RestrictedPrivateCompute}=await import("../../apps/extension/src/private-compute.js");
+ const {BoundObjectStore}=await import("../../apps/extension/src/binding-storage.js");
+ const {encodeTarget}=await import("../../packages/contracts/src/target.js");
+ const store=new MemoryStore(),publisher=new RestrictedPrivateCompute(store);
+ const restricted={...scope,permissions:["COMPUTE","WRITE_SOURCE"],expiresAt:Date.now()+60000};
+ const operationId=crypto.randomUUID(),grantId=crypto.randomUUID(),deadlineMs=Date.now()+60000;
+ const args={js:"return 42;",access:{write:["scratch/restricted.txt"]}};
+ const target=encodeTarget(restricted),argsDigest=await digest(canonicalOperationValue(args));
+ const proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal={
+   scope:restricted,operationId,grantId,phase:"RUNNING",mayProgress:true,tool:"execute_js",deadlineMs,terminalDigest:null,
+   computePublication:{argsDigest,segment:{sequence:0,kind:"read-view",digest:await digest(JSON.stringify([target,args.access,[]]))}}};
+ const allow=async()=>{};
+ const {token}=await publisher.run(proof,{action:"prepare",args},allow) as {token:string};
+ const path="scratch/restricted.txt",sha256=await digest(new TextEncoder().encode("abc"));
+ const version="view:"+await digest(JSON.stringify([target,token,[]]));
+ const publishProof={...proof,computePublication:{argsDigest,segment:{sequence:1,kind:"source-publication" as const,
+   digest:await digest(JSON.stringify([version,null,token,[[path,sha256]]]))}}};
+ await publisher.run(publishProof,{action:"begin",token,files:[{path,length:3,sha256}]},allow);
+ await publisher.run(publishProof,{action:"chunk",token,index:0,offset:0,data:"YWJj"},allow);
+ const barrier=()=>{
+   let release!:()=>void;
+   const wait=new Promise<void>(resolve=>{release=resolve;});
+   return {wait,release};
+ };
+ const firstReady=barrier(),firstProceed=barrier(),claimed=barrier(),finish=barrier();
+ const duplicateReady=barrier(),abortReady=barrier(),compete=barrier();
+ let firstChecks=0,rootWrites=0;
+ const cas=store.compareAndSet.bind(store);
+ store.compareAndSet=async<T>(k:string,expected:unknown,value:T)=>{
+   if(k===key())rootWrites++;
+   return cas(k,expected,value);
+ };
+ const first=publisher.run(publishProof,{action:"publish",token},async()=>{
+   if(++firstChecks===1){firstReady.release();await firstProceed.wait;}
+   else if(firstChecks===2){claimed.release();await finish.wait;}
+ });
+ await firstReady.wait;
+ const duplicate=assert.rejects(publisher.run(publishProof,{action:"publish",token},async()=>{
+   duplicateReady.release();await compete.wait;
+ }),{code:"STALE_REVISION"});
+ const abort=assert.rejects(publisher.run(publishProof,{action:"abort",token},async()=>{
+   abortReady.release();await compete.wait;
+ }),{code:"STALE_REVISION"});
+ try{
+   await Promise.all([duplicateReady.wait,abortReady.wait]);
+   firstProceed.release();
+   await claimed.wait;
+   compete.release();
+   await Promise.all([duplicate,abort]);
+ }finally{firstProceed.release();compete.release();finish.release();}
+ const result=await first as {revision:string};
+ assert.equal(rootWrites,1);
+ const prefix=key().split(":epoch:")[0]!;
+ const view=await new BoundObjectStore(store,{bindingPrefix:prefix,epochPrefix:prefix+":epoch:"+restricted.epoch,
+   epoch:restricted.epoch,readOnly:true,assertCurrent:allow},64*1024*1024).localView();
+ assert.equal(new TextDecoder().decode(await view.read(path)),"abc");
+ assert.equal(view.revision.value,result.revision);
+ assert.equal((await store.list()).filter(k=>k.includes(":journal:")).length,1);
+ await assert.rejects(()=>publisher.run(publishProof,{action:"publish",token},allow),{code:"STALE_REVISION"});
+});
