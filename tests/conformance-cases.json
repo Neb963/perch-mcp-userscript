@@ -896,6 +896,24 @@
       "tier": "Unit",
       "file": "tests/unit/firefox-storage-broker-scope.test.ts",
       "name": "checkpoint retention uses only fresh derived Binding authority and never accepts a caller-selected historical key"
+    },
+    {
+      "id": "STORE-003:atomic-checkpoint-pin",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "strict historical checkpoint pin changes only existing matching metadata and survives transaction abort"
+    },
+    {
+      "id": "STORE-003:checkpoint-pin-authority",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "historical checkpoint pin broker accepts only exact current caller and bounded retained checkpoint selector"
     }
   ]
 }

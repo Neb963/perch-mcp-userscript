@@ -56,7 +56,7 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "get" | "set" | "delete" | "list" | "prune_checkpoints";
+export type StorageOperation = "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint";
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
   requestId: string;
@@ -102,6 +102,14 @@ export function authorizeStorageSender(sender: ExtensionSender, extensionId: str
     new URL(sender.url!).hash === new URL(sender.tab!.url!).hash &&
     (sender.origin === undefined || sender.origin === "https://perchance.org");
 }
+interface PinRequest {ownerEpoch:number;id:string;pinned:boolean}
+function validPinRequest(value:unknown):value is PinRequest{
+  if(!value||typeof value!=="object"||Array.isArray(value))return false;
+  const row=value as Record<string,unknown>;
+  return Object.keys(row).sort().join(",")==="id,ownerEpoch,pinned"&&
+    typeof row.ownerEpoch==="number"&&Number.isSafeInteger(row.ownerEpoch)&&row.ownerEpoch>0&&
+    typeof row.id==="string"&&/^[a-f0-9-]{36}$/.test(row.id)&&typeof row.pinned==="boolean";
+}
 function hasOwn(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value,key);
 }
@@ -112,10 +120,10 @@ export function parseStateRequest(value: unknown): StateRequest {
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
       !REQUEST_ID.test(row.requestId) ||
-      !["get","set","delete","list","prune_checkpoints"].includes(String(row.op)))
+      !["get","set","delete","list","prune_checkpoints","pin_checkpoint"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
-  const allowed=op==="set" ? ["type","requestId","op","key","value"] :
+  const allowed=op==="set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
     op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
       op==="prune_checkpoints" ? ["type","requestId","op","key"] :
       ["type","requestId","op","key"];
@@ -127,7 +135,8 @@ export function parseStateRequest(value: unknown): StateRequest {
   } else {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
-    if (op==="set" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+    if (op==="set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+    if(op==="pin_checkpoint"&&!validPinRequest(row.value))throw invalid();
   }
   let json: string | undefined;
   try { json=JSON.stringify(row); } catch { throw invalid(); }
@@ -185,7 +194,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const receiptRequest=OPERATOR_RECEIPT.test(key);
         const stopRequest=OPERATOR_STOP.exec(key);
         const controlRequest=receiptRequest||!!stopRequest;
-        const globalRequest=req.op!=="list"&&req.op!=="prune_checkpoints"&&classifyScopedKey(key,req.op,null)==="global";
+        const globalRequest=req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&classifyScopedKey(key,req.op,null)==="global";
         // A stale lease must not prevent pairing recovery or exact
         // installation-owned operator metadata access. No bound data are
         // admitted through this path.
@@ -282,10 +291,9 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           await postflight(false);
           return {ok:true,requestId:req.requestId,keys:page,nextCursor};
         }
-        if(req.op==="prune_checkpoints"){
+        if(req.op==="prune_checkpoints"||req.op==="pin_checkpoint"){
           if(!verified||!verified.permissions.includes("READ_SOURCE")||!verified.permissions.includes("WRITE_SOURCE"))
             return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
-          if(!store.pruneBindingCheckpoints)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint retention unavailable.");
           const prefix=["perch","binding-v2",verified.installationId,verified.workspaceId,
             verified.assignmentGeneration,verified.bindingGeneration,verified.nativeIdentityDigest].join(":");
           // The request supplies only a stale-caller fence, never authority.
@@ -293,6 +301,16 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           if(key!==prefix+":epoch:"+verified.epoch)
             throw new BrowserError("STALE_EPOCH","Checkpoint maintenance caller scope changed.");
           await postflight(false);
+          if(req.op==="pin_checkpoint"){
+            if(!store.setBindingCheckpointPin||!validPinRequest(req.value))
+              throw new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint pin unavailable.");
+            const {ownerEpoch,id,pinned}=req.value;
+            if(ownerEpoch>verified.epoch)throw new BrowserError("STALE_EPOCH","Checkpoint belongs to a newer Epoch.");
+            await store.setBindingCheckpointPin(prefix,verified.epoch,ownerEpoch,id,pinned);
+            await postflight(true);
+            return {ok:true,requestId:req.requestId};
+          }
+          if(!store.pruneBindingCheckpoints)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint retention unavailable.");
           const removed=await store.pruneBindingCheckpoints(prefix,verified.epoch);
           await postflight(removed>0);
           return {ok:true,requestId:req.requestId,removed};
@@ -427,7 +445,7 @@ export class BackgroundStateClient implements KeyValueStore {
     const requestId=crypto.randomUUID();
     const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
     const request={type:REQUEST_TYPE,requestId,op,
-      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="set"?{value}:{}),
+      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="set"||op==="pin_checkpoint"?{value}:{}),
       ...(op==="list"&&this.lastLease?{scopeRequired:true}:{}),
       ...(op==="list"&&cursor!==undefined?{cursor}:{})} as StateRequest;
     parseStateRequest(request);
@@ -470,6 +488,11 @@ export class BackgroundStateClient implements KeyValueStore {
   }
   async set<T>(key:string,value:T):Promise<void> {await this.ask("set",key,value);}
   async delete(key:string):Promise<void> {await this.ask("delete",key);}
+  async setBindingCheckpointPin(bindingPrefix:string,epoch:number,ownerEpoch:number,id:string,pinned:boolean):Promise<void>{
+    if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
+      throw new BrowserError("BINDING_MISMATCH","Checkpoint pin requires the exact current Binding.");
+    await this.ask("pin_checkpoint",bindingPrefix+":epoch:"+epoch,{ownerEpoch,id,pinned});
+  }
   async pruneBindingCheckpoints(bindingPrefix:string,epoch:number):Promise<number>{
     if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
       throw new BrowserError("BINDING_MISMATCH","Checkpoint maintenance requires the exact current Binding.");

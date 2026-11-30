@@ -1,5 +1,5 @@
 import { BrowserError, utf8, type KeyValueStore } from "./native-types.js";
-import {checkpointRetentionKeys,planCheckpointRetirement} from "./checkpoint-retention.js";
+import {checkpointRetentionKeys,planCheckpointRetirement,checkpointPinKeys,checkpointPinValue} from "./checkpoint-retention.js";
 
 /** Transaction-backed extension-origin persistent state.
  * IMPORTANT: instantiate only in the privileged extension background page,
@@ -207,6 +207,45 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
         catch(error) { failure=error;tx.abort(); }
       };
       tx.oncomplete=()=>resolve(changed);
+      tx.onabort=()=>reject(failure??badTransaction());
+      tx.onerror=()=>reject(failure??badTransaction());
+    });
+  }
+  /** Only an existing exact root/metadata pair can be pinned. Atomic with
+   * checkpoint retirement and quota accounting; a missing row is not recreated. */
+  async setBindingCheckpointPin(bindingPrefix:string,epoch:number,ownerEpoch:number,id:string,pinned:boolean):Promise<void>{
+    const [key,rootKey]=checkpointPinKeys(bindingPrefix,epoch,ownerEpoch,id);
+    if(typeof pinned!=="boolean")throw new BrowserError("INVALID_INPUT","Explicit checkpoint pin state required.");
+    const db=await this.db();
+    return new Promise((resolve,reject)=>{
+      let tx:IDBTransaction;
+      try{
+        tx=db.transaction(["entries","meta"],"readwrite",{durability:"strict"});
+        if(tx.durability!=="strict"){tx.abort();throw new Error("Strict durability unavailable.");}
+      }catch{reject(new BrowserError("STORAGE_UNAVAILABLE","Strict checkpoint pin transaction unavailable."));return;}
+      const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
+      let failure:unknown,previous:Entry|null=null,root:Entry|null=null,usage:UsageRow|undefined,ready=0;
+      const abort=(error:unknown)=>{failure=error;tx.abort();};
+      const completeRead=()=>{
+        if(++ready!==3)return;
+        try{
+          if(!previous||!root)throw new BrowserError("FILE_NOT_FOUND","Exact retained checkpoint is unavailable.");
+          if(!usage)throw new BrowserError("STORAGE_CORRUPT","Checkpoint quota ledger unavailable.");
+          const value=checkpointPinValue(previous.value,root.value,ownerEpoch,id,pinned);
+          if((previous.value as {pinned:boolean}).pinned===pinned)return;
+          const bytes=encodedEntryBytes(key,value);
+          const updated=nextUsage(usage,previous.bytes,bytes);
+          entries.put({key,value,bytes} satisfies Entry);
+          meta.put({key:"usage",...updated} satisfies UsageRow);
+        }catch(error){abort(error);}
+      };
+      const oldReq=entries.get(key);
+      oldReq.onsuccess=()=>{try{previous=parseEntry(key,oldReq.result);completeRead();}catch(error){abort(error);}};
+      const rootReq=entries.get(rootKey);
+      rootReq.onsuccess=()=>{try{root=parseEntry(rootKey,rootReq.result);completeRead();}catch(error){abort(error);}};
+      const ledger=meta.get("usage");
+      ledger.onsuccess=()=>{try{usage=parseUsage(ledger.result);completeRead();}catch(error){abort(error);}};
+      tx.oncomplete=()=>resolve();
       tx.onabort=()=>reject(failure??badTransaction());
       tx.onerror=()=>reject(failure??badTransaction());
     });

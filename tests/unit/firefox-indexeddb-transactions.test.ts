@@ -223,3 +223,32 @@ test("strict checkpoint retention atomically removes only excess exact ordinary 
  assert.equal(usage.count,h.entries.size);
  assert.equal(usage.bytes,[...h.entries.values()].reduce<number>((total,entry)=>total+(entry as {bytes:number}).bytes,0));
 });
+
+
+test("strict historical checkpoint pin changes only existing matching metadata and survives transaction abort",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:inst:workspace:1:2:"+"a".repeat(64);
+ const id="11111111-1111-4111-8111-111111111111",sha256="b".repeat(64);
+ const key=prefix+":epoch:1:checkpoint:"+id,rootKey=prefix+":epoch:1:root:checkpoint:"+id;
+ const metadata={id,revision:"fixture",createdAt:1,label:"fixture",pinned:false,bytes:12,sha256};
+ const root={version:3,sourceHash:sha256,sourceBytes:12,fields:{},files:{}};
+ await store.set(key,metadata);await store.set(rootKey,root);
+ const before=structuredClone(h.meta.get("usage"));
+ h.fail();
+ await assert.rejects(store.setBindingCheckpointPin(prefix,2,1,id,true));
+ assert.deepEqual(await store.get(key),metadata);
+ assert.deepEqual(h.meta.get("usage"),before);
+ await store.setBindingCheckpointPin(prefix,2,1,id,true);
+ assert.deepEqual(await store.get(key),{...metadata,pinned:true});
+ assert.deepEqual(await store.get(rootKey),root);
+ const pinned=structuredClone(h.meta.get("usage"));
+ await store.setBindingCheckpointPin(prefix,2,1,id,true);
+ assert.deepEqual(h.meta.get("usage"),pinned);
+ await assert.rejects(store.setBindingCheckpointPin(prefix,2,3,id,false));
+ await store.set(rootKey,{...root,sourceHash:"c".repeat(64)});
+ await assert.rejects(store.setBindingCheckpointPin(prefix,2,1,id,false));
+ assert.deepEqual(await store.get(key),{...metadata,pinned:true});
+ await store.delete(rootKey);
+ await assert.rejects(store.setBindingCheckpointPin(prefix,2,1,id,false));
+ assert.deepEqual(await store.get(key),{...metadata,pinned:true});
+});

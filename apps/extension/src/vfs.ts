@@ -731,7 +731,13 @@ export class VirtualFileSystem {
       await this.assertPublication();
       if (this.scope && !(prefix === this.prefix || prefix.startsWith(this.scope.bindingPrefix + ':epoch:')))
         throw new BrowserError('BINDING_MISMATCH', 'Checkpoint pin changes require the current exact Binding.');
-      await pinCheckpointMetadata(this.store, prefix, id, pinned);
+      if(this.scope&&this.store.setBindingCheckpointPin){
+        const epochText=prefix.slice(this.scope.bindingPrefix.length+":epoch:".length);
+        const ownerEpoch=Number(epochText);
+        if(!Number.isSafeInteger(ownerEpoch)||ownerEpoch<1||ownerEpoch>this.scope.epoch||epochText!==String(ownerEpoch))
+          throw new BrowserError('BINDING_MISMATCH','Checkpoint pin requires an exact retained Epoch.');
+        await this.store.setBindingCheckpointPin(this.scope.bindingPrefix,this.scope.epoch,ownerEpoch,id,pinned);
+      }else await pinCheckpointMetadata(this.store, prefix, id, pinned);
     });
   }
 

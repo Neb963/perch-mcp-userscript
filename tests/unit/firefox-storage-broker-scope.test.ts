@@ -175,3 +175,26 @@ test("checkpoint retention uses only fresh derived Binding authority and never a
  assert.equal((await call()).code,"SCOPE_DENIED");
  assert.equal(store.calls.length,1);
 });
+
+
+test("historical checkpoint pin broker accepts only exact current caller and bounded retained checkpoint selector",async()=>{
+ class PinStore extends MemoryStore{
+   calls:unknown[][]=[];
+   async setBindingCheckpointPin(...args:[string,number,number,string,boolean]){this.calls.push(args);}
+ }
+ const store=new PinStore();await store.set("perch:installation-id",installation);
+ const h=harness(store),prefix=key().split(":epoch:")[0]!,id="11111111-1111-4111-8111-111111111111";
+ const call=(value:unknown,expected=prefix+":epoch:"+scope.epoch)=>h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"pin_checkpoint",key:expected,value}) as Promise<{ok:boolean;code?:string}>;
+ const valid={ownerEpoch:6,id,pinned:true};
+ assert.equal((await call({...valid,workspaceId:"foreign"})).code,"INVALID_INPUT");
+ assert.equal((await call({...valid,ownerEpoch:8})).code,"STALE_EPOCH");
+ assert.equal((await call(valid,prefix+":epoch:6")).code,"STALE_EPOCH");
+ assert.equal(store.calls.length,0);
+ assert.equal((await call(valid)).ok,true);
+ assert.deepEqual(store.calls,[[prefix,7,6,id,true]]);
+ h.rotate();
+ assert.equal((await call(valid)).code,"STALE_EPOCH");
+ h.revoke();
+ assert.equal((await call(valid)).code,"SCOPE_DENIED");
+ assert.equal(store.calls.length,1);
+});

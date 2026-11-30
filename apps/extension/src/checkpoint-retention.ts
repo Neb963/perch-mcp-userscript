@@ -22,6 +22,27 @@ export function checkpointRetentionKeys(keys:readonly string[],bindingPrefix:str
   });
 }
 
+/** The current writer may intentionally change only the pin of an existing,
+ * structurally verified checkpoint in its exact Binding. */
+export function checkpointPinKeys(bindingPrefix:string,epoch:number,ownerEpoch:number,id:string):[string,string]{
+  checkpointRetentionKeys([],bindingPrefix,epoch);
+  if(!Number.isSafeInteger(ownerEpoch)||ownerEpoch<1||ownerEpoch>epoch||!uuid.test(id))
+    throw new BrowserError('BINDING_MISMATCH','Checkpoint pin requires an exact retained Epoch and checkpoint ID.');
+  const prefix=bindingPrefix+':epoch:'+ownerEpoch;
+  return [prefix+':checkpoint:'+id,prefix+':root:checkpoint:'+id];
+}
+export function checkpointPinValue(metadata:unknown,root:unknown,ownerEpoch:number,id:string,pinned:boolean):Record<string,unknown>{
+  if(!metadata||typeof metadata!=='object'||Array.isArray(metadata)||typeof pinned!=='boolean')throw bad();
+  const row=metadata as Record<string,unknown>;
+  if(row.id!==id||typeof row.revision!=='string'||typeof row.label!=='string'||
+    typeof row.createdAt!=='number'||!Number.isSafeInteger(row.createdAt)||row.createdAt<0||
+    typeof row.pinned!=='boolean'||typeof row.bytes!=='number'||!Number.isSafeInteger(row.bytes)||row.bytes<0||
+    (row.sha256!==undefined&&(typeof row.sha256!=='string'||!hash.test(row.sha256))))throw bad();
+  const receipt=checkpointRootReceipt(root,ownerEpoch);
+  if(receipt.bytes!==row.bytes||(row.sha256!==undefined&&receipt.sha256!==row.sha256))throw bad();
+  return {...row,pinned};
+}
+
 /** Select at most eight ordinary checkpoints beyond the five newest.
  * The caller reads all selected metadata and applies this plan inside
  * one strict IDB transaction. It never selects a chunk, journal or stage. */
@@ -58,15 +79,11 @@ export function planCheckpointRetirement(records:ReadonlyMap<string,unknown>,bin
       const id=suffix.slice(11);
       if(!uuid.test(id)||seen.has(id)||!value||typeof value!=='object'||Array.isArray(value))throw bad();
       const row=value as Record<string,unknown>;
-      if(row.id!==id||typeof row.revision!=='string'||typeof row.label!=='string'||
-        typeof row.createdAt!=='number'||!Number.isSafeInteger(row.createdAt)||row.createdAt<0||
-        typeof row.pinned!=='boolean'||typeof row.bytes!=='number'||!Number.isSafeInteger(row.bytes)||row.bytes<0||
-        (row.sha256!==undefined&&(typeof row.sha256!=='string'||!hash.test(row.sha256))))throw bad();
+      if(typeof row.pinned!=='boolean')throw bad();
       const rootKey=prefix+owner+':root:checkpoint:'+id;
-      const root=checkpointRootReceipt(records.get(rootKey),owner);
-      if(root.bytes!==row.bytes||(row.sha256!==undefined&&root.sha256!==row.sha256))throw bad();
+      checkpointPinValue(row,records.get(rootKey),owner,id,row.pinned);
       seen.add(id);
-      rows.push({key,epoch:owner,id,createdAt:row.createdAt,pinned:row.pinned,sha256:row.sha256 as string|undefined,bytes:row.bytes});
+      rows.push({key,epoch:owner,id,createdAt:row.createdAt as number,pinned:row.pinned,sha256:row.sha256 as string|undefined,bytes:row.bytes as number});
     }
   }
   if(unclassifiedStage)return [];
