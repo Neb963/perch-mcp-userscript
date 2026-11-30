@@ -1,4 +1,5 @@
 import { BrowserError } from "./native-types.js";
+import type { SegmentRequest } from "../../../packages/contracts/src/operations-v2.js";
 
 /** A verified capability originates in the privileged extension background
  * after independent gateway lease/Registry checks. Never construct it from
@@ -31,6 +32,9 @@ export interface VerifiedOperationJournal {
   deadlineMs: number;
   terminalDigest: string|null;
   staging?: {argsDigest:string;operationKey:string;recoveryOnly:boolean};
+  /** Evidence of the latest consumed segment for restricted direct compute.
+   * This does not itself authorize a storage effect or disclose source. */
+  computePublication?: {argsDigest:string;segment:SegmentRequest};
 }
 export type ScopedDecision = "current" | "historical-read" | "global" | "deny";
 export type ScopeOperation = "get" | "set" | "delete" | "list";

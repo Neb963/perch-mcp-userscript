@@ -93,6 +93,7 @@ test('XPI operation journal proof requires exact dispatched operation and origin
     assert.equal(dispatched.deadlineMs,e.deadlineMs);
     assert.equal(dispatched.terminalDigest,null);
     assert.equal(dispatched.mayProgress,true);
+    assert.equal(dispatched.computePublication,undefined,'Pure computation has no private publication authority');
     await assert.rejects(proof(crypto.randomUUID()),/SCOPE_DENIED/);
     await assert.rejects(h.browser(f,'storage-scope',{operationJournal:operationId,capture:{}}),/INVALID_INPUT/);
     await h.browser(f,'reply',{operationId,phase:'RUNNING'});
@@ -116,6 +117,57 @@ test('XPI operation journal proof requires exact dispatched operation and origin
     await h.browser(f,'reply',{operationId:cancelledId,phase:'CANCELLED',result:{operationId:cancelledId,status:'CANCELLED',effectState:'NONE',error:{code:'CANCELLED',message:'Cancelled before effect.',retryable:false,recovery:'Inspect the original operation.'}}});
     assert.equal((await proof(cancelledId)).mayProgress,false);
     await h.request('/api/v1/admin/grants/'+e.grantId+'/revoke',{expectedRevision:1});
+    await assert.rejects(proof(),/REVOKED|SCOPE_DENIED/);
+  }finally{await h.close();}
+});
+
+test('Restricted compute proof binds the admitted argument digest to the latest consumed segment without READ_SOURCE',async()=>{
+  const h=await createCapacityHarness(0,developmentFixtureFlags);
+  try{
+    const permissions=['COMPUTE','WRITE_SOURCE'];
+    const connector=await h.request('/api/v1/admin/connectors',{
+      expectedRevision:(await h.get('/api/v1/admin/state')).revision,label:'Write-only compute',permissionCeiling:permissions});
+    const w=await h.request('/api/v1/admin/workspaces',{label:'Write-only compute',contractVersion:2,
+      connectorId:connector.id,expectedConnectorRevision:connector.revision,permissions});
+    const binding={generatorId:'write-only-fixture',slug:'write-only-fixture',draftId:'',browserInstallationId:'capacity-browser'};
+    const tabInstanceId='write-only-fixture';
+    const rebind=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId:w.id,
+      expectedRevision:w.revision,binding,tabInstanceId,adapterVersion:'2'});
+    const bound=await h.request('/api/v1/admin/workspaces/'+w.id+'/rebind',{
+      expectedRevision:w.revision,expectedConnectorRevision:connector.revision,binding,bindingProof:rebind.proof});
+    const lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:w.id,binding,
+      tabInstanceId,adapterVersion:'2',clientKind:'firefox-xpi'});
+    const f:CapacityFixture={workspaceId:String(w.id),agentId:String(connector.id),binding,lease,props:{},permissions};
+    const token=await issueSyntheticToken(h,f);
+    const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),
+      bindingGeneration:Number(bound.bindingGeneration)});
+    const args={access:{write:['scratch/result.txt']},js:'return 42;'};
+    const argsDigest=createHash('sha256').update(JSON.stringify(args)).digest('hex');
+    const admitted=await syntheticMcp(h,f,token,'execute_js',{target,...args,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),waitMs:0});
+    const operationId=String(admitted.operationId);
+    const proof=()=>h.browser(f,'storage-scope',{operationJournal:operationId});
+    const poll=await h.browser(f,'poll',{waitMs:0});
+    const envelope=browserEnvelopeV2.parse((poll.operations as unknown[])[0]);
+    assert.equal(envelope.operationId,operationId);
+    assert.equal((await proof()).computePublication,undefined);
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    assert.equal((await proof()).computePublication,undefined);
+    const preparation={sequence:0,kind:'read-view',digest:createHash('sha256').update(JSON.stringify([target,args.access,[]])).digest('hex')};
+    await h.browser(f,'segment',{operationId,segment:preparation});
+    const first=await proof();
+    assert.deepEqual(first.computePublication,{argsDigest,segment:preparation});
+    assert.equal(first.grantId,envelope.grantId);
+    assert.deepEqual([...first.permissions as string[]].sort(),permissions);
+    assert.ok(!JSON.stringify(first).includes('scratch/result.txt'));
+    const publication={sequence:1,kind:'source-publication',digest:'b'.repeat(64)};
+    await h.browser(f,'segment',{operationId,segment:publication});
+    assert.deepEqual((await proof()).computePublication,{argsDigest,segment:publication});
+    await assert.rejects(h.browser(f,'segment',{operationId,segment:publication}),/CONFLICT/);
+    await syntheticMcp(h,f,token,'cancel_operation',{target,operationId});
+    const cancelled=await proof();
+    assert.equal(cancelled.mayProgress,false);
+    assert.equal(cancelled.computePublication,undefined);
+    await h.request('/api/v1/admin/grants/'+envelope.grantId+'/revoke',{expectedRevision:1});
     await assert.rejects(proof(),/REVOKED|SCOPE_DENIED/);
   }finally{await h.close();}
 });

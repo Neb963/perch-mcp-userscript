@@ -2051,6 +2051,16 @@
       "tier": "Unit",
       "file": "tests/unit/binding-storage.test.ts",
       "name": "Adapter-free Binding adoption preserves exact scope and rejects stale authority before returning"
+    },
+    {
+      "id": "SCOPE-007:restricted-publication-proof",
+      "clauses": [
+        "SCOPE-007",
+        "COMPUTE-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/firefox-capture-proof.test.ts",
+      "name": "Restricted compute proof binds the admitted argument digest to the latest consumed segment without READ_SOURCE"
     }
   ]
 }

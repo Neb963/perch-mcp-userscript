@@ -1035,7 +1035,8 @@ export class Registry {
       return json(this.db.transaction(()=>{
         const {workspace:w,grant,agent}=this.authorize(b);
         const core=this.core();
-        const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string}>('permit/'+operationId);
+        const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string;
+          segments?:SegmentRequest[];transferRecoveryOnly?:true}>('permit/'+operationId);
         const active=['DISPATCHED','RUNNING'].includes(String(b.phase));
         const terminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL'].includes(String(b.phase));
         if(!w.binding||w.contractVersion!==2||core.credentialEpoch!==b.credentialEpoch||
@@ -1044,7 +1045,16 @@ export class Registry {
           !(parent.state==='consumed'&&parent.target===b.target&&parent.grantId===grant.id||
             terminal&&parent.state==='terminal')||!(active||terminal))
           throw new ApiError('SCOPE_DENIED','Exact operation journal authority unavailable.',403);
-        return {operationId,grantId:grant.id,permissions:grant.permissions.filter(p=>w.permissions.includes(p)),
+        const permissions=grant.permissions.filter(p=>w.permissions.includes(p));
+        const segment=parent.segments?.at(-1);
+        // This is evidence of an already-consumed segment, not a new permit.
+        // Do not extend journal-only authority into a source-read capability.
+        const computeSegment=b.tool==='execute_js'&&b.phase==='RUNNING'&&
+          parent.state==='consumed'&&!parent.transferRecoveryOnly&&
+          Array.isArray(b.permissions)&&['COMPUTE','WRITE_SOURCE'].every(p=>b.permissions.includes(p)&&permissions.includes(p))&&
+          !permissions.includes('READ_SOURCE')&&
+          (segment?.kind==='read-view'||segment?.kind==='source-publication')?segment:undefined;
+        return {operationId,grantId:grant.id,permissions,...(computeSegment?{computeSegment}:{}),
           storageScope:{workspaceId:w.id,connectorId:agent.id,assignmentGeneration:w.assignmentGeneration,
             bindingGeneration:w.bindingGeneration,bindingRevision:w.bindingRevision,epoch:w.epoch,
             installationId:w.binding.browserInstallationId,generatorId:w.binding.generatorId,draftId:w.binding.draftId}};
