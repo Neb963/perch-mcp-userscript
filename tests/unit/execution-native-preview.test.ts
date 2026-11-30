@@ -18,17 +18,18 @@ async function fixture(){
  const frame=dom.window.document.querySelector('iframe')! as unknown as HTMLIFrameElement;
  const stamp={revision:await hash(['minimal','animal\n  otter','<p>hello</p>']),srcRevision:await hash([['asset.png','abc.png']]),epoch:1,srcHasPending:false,srcChangedDuringRender:false};
  let revision='r1',generation:string|null=null,preambleRan=false,onUser:(()=>void)|undefined,userResult:unknown=42,droppedCommand:string|undefined;
+ let diagnosticData={consoleOutput:['log: fixture'],errors:[] as unknown[],warnings:[] as unknown[]};
  const requests:Record<string,unknown>[]=[];
  const page:Record<string,unknown>={generatorPublicId:publicId,app:{data:{generator:{name:'minimal'}}},modelTextEditor:{getValue:()=> 'animal\n  otter'},outputTemplateEditor:{getValue:()=>'<p>hello</p>'},srcState:{manifestForIframe:()=>({'asset.png':{key:'abc.png'}}),hasPending:()=>false}};
  page.hardReloadOutputIframe=async()=>{const preamble=String(page.__aiAgentPreambleJs);generation=/generation:"([^"]+)"/.exec(preamble)?.[1]??null;preambleRan=true;stamp.epoch++;};
  const emit=(request:Record<string,unknown>,result:unknown,override:Record<string,unknown>={})=>dom.window.dispatchEvent(new dom.window.MessageEvent('message',{source:frame.contentWindow as unknown as Window,origin:`https://${publicId}.perchance.org`,data:{type:'evaluateJsResponse',callerId:request.callerId,result,error:null},...override}));
  frame.contentWindow!.postMessage=((request:Record<string,unknown>,origin:string)=>{requests.push(request);assert.equal(origin,`https://${publicId}.perchance.org`);const diagnostic=String(request.js).startsWith('return (() => { const p=document.__perchanceInternal');
-   queueMicrotask(()=>{if(request.js===droppedCommand)return;if(!diagnostic)onUser?.();const result=diagnostic?{receipt:{...stamp},generation,consoleOutput:['log: fixture'],errors:[],warnings:[],preambleRan}:request.js==='return 6 * 7;'?42:userResult;
+   queueMicrotask(()=>{if(request.js===droppedCommand)return;if(!diagnostic)onUser?.();const result=diagnostic?{receipt:{...stamp},generation,...diagnosticData,preambleRan}:request.js==='return 6 * 7;'?42:userResult;
     emit(request,'forged',{origin:'https://evil.invalid'});emit(request,'forged',{source:null});emit({...request,callerId:'wrong'},'forged');emit(request,result);
    });}) as Window['postMessage'];
  const options={host:dom.window as unknown as Window,frame:()=>frame,revision:async()=>revision};
  const bridge=createNativePreviewBridge(page,options)!;
- return{dom,frame,page,stamp,requests,bridge,setRevision:(r:string)=>{revision=r},onUser:(fn:()=>void)=>{onUser=fn},returnUser:(result:unknown)=>{userResult=result},drop:(command:string)=>{droppedCommand=command}};
+ return{dom,frame,page,stamp,requests,bridge,setRevision:(r:string)=>{revision=r},onUser:(fn:()=>void)=>{onUser=fn},returnUser:(result:unknown)=>{userResult=result},drop:(command:string)=>{droppedCommand=command},setDiagnostics:(value:typeof diagnosticData)=>{diagnosticData=value}};
 }
 
 test('actual native evaluateJs wire format maps results and rejects forged replies',async()=>{
@@ -394,5 +395,28 @@ test('F11 a timed-out native refresh clears its temporary preamble without retry
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(Object.hasOwn(f.page,'__aiAgentPreambleJs'),false);
   assert.equal((await f.preview.preview.freshness()).pageFreshnessUnknown,true);
+ } finally {f.preview.dispose();f.dom.window.close();}
+});
+
+test('preview receipt and ring share bounded credential redaction without rewriting explicit results',async()=>{
+ const f=await developmentFixture();
+ try {
+  f.setDiagnostics({consoleOutput:['Bearer synthetic-token','password="synthetic password"','https://user:synthetic-login@example.invalid/path?key=synthetic-query'],errors:[{message:'runtime',nested:{access_token:'synthetic-nested'},line:7}],warnings:[{message:'api_key=synthetic-key'},'x'.repeat(4097)]});
+  f.page.getEditorSyntaxErrors=()=>[{type:'model',line:12,column:3,message:'password=synthetic-syntax'}];
+  const refreshed=await f.preview.run('page_refresh',{},f.context,f.scope) as Record<string,unknown>;
+  f.returnUser('explicit value');
+  const evaluated=await f.preview.run('page_eval',{js:'return "explicit value";'},f.context,f.scope) as Record<string,unknown>;
+  const ring=await f.preview.run('preview_diagnostics',{},f.context,f.scope) as Record<string,unknown>;
+  for(const receipt of [refreshed,evaluated,ring]){
+   assert.doesNotMatch(JSON.stringify(receipt),/synthetic-(?:token|login|query|nested|key|syntax)|synthetic password/);
+   assert.match(JSON.stringify(receipt),/\[redacted\]/);
+  }
+  assert.equal(evaluated.result,'explicit value');
+  assert.deepEqual((evaluated.perchanceErrors as unknown[])[0],{message:'runtime',nested:{access_token:'[redacted]'},line:7});
+  assert.equal((evaluated.syntaxErrors as Record<string,unknown>[])[0]?.line,12);
+  assert.equal((evaluated.syntaxErrors as Record<string,unknown>[])[0]?.path,'main.pjs');
+  assert.equal((evaluated.warnings as unknown[]).length,1);
+  assert.ok(Number(evaluated.diagnosticsDropped)>=1);
+  assert.ok(Number(ring.dropped)>=1);
  } finally {f.preview.dispose();f.dom.window.close();}
 });

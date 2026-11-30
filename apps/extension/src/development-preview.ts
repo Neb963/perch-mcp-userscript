@@ -90,11 +90,7 @@ export class DevelopmentPreview {
       if (!Array.isArray(input)) continue;
       const rows = input.flatMap(entry => {
         const raw = typeof entry === 'string' ? entry : JSON.stringify(entry);
-        return typeof raw === 'string' ? [raw.replace(/Bearer +[A-Za-z0-9._~+=/-]+/gi,'Bearer [redacted]')
-          .replace(/(https?:\/\/[^\s?]+)\?[^\s]+/g,'$1?[redacted]')
-          .replace(/(https?:\/\/)[^/\s@]+@/gi,'$1[redacted]@')
-          .replace(/(["']?(?:access_token|refresh_token|client_secret|bootstrap_secret|authorization|password|api[_-]?key)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,'$1[redacted]')
-          .slice(0,1024)] : [];
+        return typeof raw === 'string' ? [raw.slice(0,1024)] : [];
       });
       const prior = this.previousDiagnostics.get(channel) ?? [];
       let overlap = Math.min(prior.length, rows.length);

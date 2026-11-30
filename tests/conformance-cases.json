@@ -1837,6 +1837,72 @@
       "tier": "Unit",
       "file": "tests/unit/delivery-wait.test.ts",
       "name": "delivery waiter reclaims expired slots even when abort and timer callbacks never run"
+    },
+    {
+      "id": "PREVIEW-004:ring-bounds",
+      "clauses": [
+        "PREVIEW-004"
+      ],
+      "tier": "Unit",
+      "file": null,
+      "name": null,
+      "description": "Entry, count, byte budgets, dropped count and epoch reset"
+    },
+    {
+      "id": "PREVIEW-004:ring-deduplication",
+      "clauses": [
+        "PREVIEW-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "F11 repeated diagnostics reads do not regenerate receipt sequence entries"
+    },
+    {
+      "id": "PREVIEW-004:cursor-fencing",
+      "clauses": [
+        "PREVIEW-004"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Stale epoch, gap, pagination and inverse branches through scoped delivery"
+    },
+    {
+      "id": "PREVIEW-004:syntax-provenance",
+      "clauses": [
+        "PREVIEW-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "native editor syntax collector retains channel provenance and refuses false source-line attestation"
+    },
+    {
+      "id": "PREVIEW-004:empty-syntax",
+      "clauses": [
+        "PREVIEW-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "empty native syntax result reports partial rather than verified error-free"
+    },
+    {
+      "id": "PREVIEW-004:receipt-redaction",
+      "clauses": [
+        "PREVIEW-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "preview receipt and ring share bounded credential redaction without rewriting explicit results"
+    },
+    {
+      "id": "PREVIEW-004:packaged-diagnostics",
+      "clauses": [
+        "PREVIEW-004"
+      ],
+      "tier": "Browser",
+      "file": null,
+      "name": null,
+      "description": "Actual packaged Firefox preview diagnostics and native syntax qualification"
     }
   ]
 }

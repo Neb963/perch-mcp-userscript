@@ -29,16 +29,45 @@ export interface PreviewOptions {
   maxViewport?: number;
   requireDocumentProof?: boolean;
 }
+const diagnosticSecretKey = /^(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|bootstrap[_-]?secret|authorization|password|api[_-]?key|cookie|set-cookie|credential|secret|token)$/i;
+function redactDiagnosticText(text: string): string {
+  return text.replace(/Bearer\s+[A-Za-z0-9._~+=/-]+/gi,'Bearer [redacted]')
+    .replace(/(https?:\/\/)[^/\s@]+@/gi,'$1[redacted]@')
+    .replace(/(https?:\/\/[^\s?]+)\?[^\s]+/g,'$1?[redacted]')
+    .replace(/(["']?(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|bootstrap[_-]?secret|authorization|password|api[_-]?key|cookie|set-cookie|credential|secret|token)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)/gi,'$1[redacted]');
+}
 function checkedReceipt(value: unknown): PreviewReceipt {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ExecutionError('UNSUPPORTED_INTERFACE', 'The native preview did not provide a structured receipt.');
   const r = value as Record<string, unknown>;
   if (!Array.isArray(r.consoleOutput) || !r.consoleOutput.every(x => typeof x === 'string') || !Array.isArray(r.perchanceErrors) || !Array.isArray(r.syntaxErrors)) throw new ExecutionError('UNSUPPORTED_INTERFACE', 'The native preview receipt contract changed.');
   const serialized = JSON.stringify(value);
   if (new TextEncoder().encode(serialized).byteLength > 262_144) throw new ExecutionError('LIMIT_EXCEEDED', 'Preview result exceeds 256 KiB.');
-  return { consoleOutput: (r.consoleOutput as string[]).slice(0, 500), perchanceErrors: r.perchanceErrors.slice(0, 500), syntaxErrors: r.syntaxErrors.slice(0, 500), ...(typeof r.appliedRevision === 'string' ? { appliedRevision: r.appliedRevision } : {}), ...(typeof r.previewGeneration === 'string' ? { previewGeneration: r.previewGeneration } : {}), ...(Array.isArray(r.warnings)?{warnings:r.warnings.slice(0,500)}:{}),...(r.diagnosticsAvailability&&typeof r.diagnosticsAvailability==='object'?{diagnosticsAvailability:r.diagnosticsAvailability as Record<string,string>}:{}),...(r.diagnosticChannels&&typeof r.diagnosticChannels==='object'&&
+  // Normalize byte-bounded JSON before either direct or ring publication.
+  // The explicit evaluation result is not a diagnostic.
+  const plain = JSON.parse(serialized) as Record<string, unknown>;
+  let dropped = Number.isSafeInteger(r.diagnosticsDropped)&&Number(r.diagnosticsDropped)>=0 ? Number(r.diagnosticsDropped) : 0;
+  const channel = (input: unknown[]): unknown[] => {
+    dropped = Math.min(Number.MAX_SAFE_INTEGER,dropped + Math.max(0,input.length-500));
+    return input.slice(0,500).flatMap(entry => {
+      const encoded = JSON.stringify(entry,(key,item) =>
+        diagnosticSecretKey.test(key) ? '[redacted]' : typeof item==='string' ? redactDiagnosticText(item) : item);
+      if (encoded===undefined || new TextEncoder().encode(encoded).byteLength>4096) {
+        dropped = Math.min(Number.MAX_SAFE_INTEGER,dropped+1);
+        return [];
+      }
+      return [JSON.parse(encoded) as unknown];
+    });
+  };
+  const consoleOutput=channel(plain.consoleOutput as unknown[]) as string[];
+  const perchanceErrors=channel(plain.perchanceErrors as unknown[]);
+  const syntaxErrors=channel(plain.syntaxErrors as unknown[]);
+  const warnings=Array.isArray(plain.warnings)?channel(plain.warnings):undefined;
+  const receipt:PreviewReceipt = { consoleOutput, perchanceErrors, syntaxErrors, ...(typeof r.appliedRevision === 'string' ? { appliedRevision: r.appliedRevision } : {}), ...(typeof r.previewGeneration === 'string' ? { previewGeneration: r.previewGeneration } : {}), ...(warnings?{warnings}:{}),...(r.diagnosticsAvailability&&typeof r.diagnosticsAvailability==='object'?{diagnosticsAvailability:r.diagnosticsAvailability as Record<string,string>}:{}),...(r.diagnosticChannels&&typeof r.diagnosticChannels==='object'&&
     !Array.isArray(r.diagnosticChannels)&&
     Object.values(r.diagnosticChannels).every(x=>typeof x==='string'&&x.length<256)
-    ?{diagnosticChannels:r.diagnosticChannels as Record<string,string>}:{}),...(Number.isSafeInteger(r.diagnosticsDropped)&&Number(r.diagnosticsDropped)>=0?{diagnosticsDropped:Number(r.diagnosticsDropped)}:{}),...(Object.hasOwn(r, 'result') ? { result: JSON.parse(JSON.stringify(r.result ?? null)) as unknown } : {}) };
+    ?{diagnosticChannels:r.diagnosticChannels as Record<string,string>}:{}),...(dropped||Object.hasOwn(r,'diagnosticsDropped')?{diagnosticsDropped:dropped}:{}),...(Object.hasOwn(r, 'result') ? { result: plain.result ?? null } : {}) };
+  if (new TextEncoder().encode(JSON.stringify(receipt)).byteLength>262_144) throw new ExecutionError('LIMIT_EXCEEDED','Preview result exceeds 256 KiB after diagnostic projection.');
+  return receipt;
 }
 function body(args: Record<string, unknown>, key: string): string | undefined { const v = args[key]; if (v === undefined) return undefined; if (typeof v !== 'string' || new TextEncoder().encode(v).byteLength > 262_144) throw new ExecutionError('INVALID_INPUT', `${key} must be text no larger than 256 KiB.`); return v; }
 async function deadline<T>(promise: Promise<T>, timeout: number, signal?: AbortSignal): Promise<T> {
