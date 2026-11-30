@@ -117,14 +117,14 @@ export function parseStateRequest(value: unknown): StateRequest {
   const op=row.op as StorageOperation;
   const allowed=op==="set" ? ["type","requestId","op","key","value"] :
     op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
-      op==="prune_checkpoints" ? ["type","requestId","op"] :
+      op==="prune_checkpoints" ? ["type","requestId","op","key"] :
       ["type","requestId","op","key"];
   if (Object.keys(row).some(key=>!allowed.includes(key))) throw invalid();
   if (op==="list") {
     if (hasOwn(row,"key") || hasOwn(row,"value") ||
        (hasOwn(row,"scopeRequired")&&row.scopeRequired!==true)||
        (hasOwn(row,"cursor")&&(typeof row.cursor!=="string"||!LIST_CURSOR.test(row.cursor))))throw invalid();
-  } else if(op!=="prune_checkpoints") {
+  } else {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
     if (op==="set" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
@@ -288,6 +288,10 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           if(!store.pruneBindingCheckpoints)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint retention unavailable.");
           const prefix=["perch","binding-v2",verified.installationId,verified.workspaceId,
             verified.assignmentGeneration,verified.bindingGeneration,verified.nativeIdentityDigest].join(":");
+          // The request supplies only a stale-caller fence, never authority.
+          // A queued request from the predecessor may not operate on a new Binding.
+          if(key!==prefix+":epoch:"+verified.epoch)
+            throw new BrowserError("STALE_EPOCH","Checkpoint maintenance caller scope changed.");
           await postflight(false);
           const removed=await store.pruneBindingCheckpoints(prefix,verified.epoch);
           await postflight(removed>0);
@@ -469,7 +473,7 @@ export class BackgroundStateClient implements KeyValueStore {
   async pruneBindingCheckpoints(bindingPrefix:string,epoch:number):Promise<number>{
     if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
       throw new BrowserError("BINDING_MISMATCH","Checkpoint maintenance requires the exact current Binding.");
-    const result=await this.ask("prune_checkpoints");
+    const result=await this.ask("prune_checkpoints",bindingPrefix+":epoch:"+epoch);
     if(!result.ok||typeof result.removed!=="number"||!Number.isInteger(result.removed)||result.removed<0||result.removed>8)
       throw new BrowserError("STORAGE_CORRUPT","Invalid checkpoint retention response.");
     return result.removed;
