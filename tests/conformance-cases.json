@@ -529,16 +529,6 @@
       "name": "diagnostic export contains OAuth trace and transport failure but no credentials, handles, bodies or source"
     },
     {
-      "id": "OP-004:waiter-races",
-      "clauses": [
-        "OP-004"
-      ],
-      "tier": "Integration",
-      "file": null,
-      "name": null,
-      "description": "Verify waitMs defaults, zero and maximum; timeout preserves exact handle; terminal, cancellation, revocation and restart races; bounded waiter cleanup."
-    },
-    {
       "id": "CAP-003:all-formats",
       "clauses": [
         "CAP-003"
@@ -1076,6 +1066,62 @@
       "tier": "Unit",
       "file": "tests/unit/operation-journal-access.test.ts",
       "name": "exact batch journal records RUNNING and STAGED outcomes without rewriting terminal evidence or progressing after cancellation"
+    },
+    {
+      "id": "OP-004:subscribe-recheck",
+      "clauses": [
+        "OP-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/delivery-wait.test.ts",
+      "name": "delivery wait subscribes before recheck, releases all listeners on terminal"
+    },
+    {
+      "id": "OP-004:immediate-recheck",
+      "clauses": [
+        "OP-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/delivery-wait.test.ts",
+      "name": "delivery wait immediately releases a terminal recheck and never subscribes for zero"
+    },
+    {
+      "id": "OP-004:bounded-cleanup",
+      "clauses": [
+        "OP-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/delivery-wait.test.ts",
+      "name": "delivery waits are bounded, independent, and clean up on abort/timeout"
+    },
+    {
+      "id": "OP-004:recheck-failure",
+      "clauses": [
+        "OP-004"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/delivery-wait.test.ts",
+      "name": "delivery wait recheck failure releases resources"
+    },
+    {
+      "id": "OP-004:sdk-disconnect-deadline",
+      "clauses": [
+        "OP-004"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Prove disconnect does not cancel execution or extend deadline, and observer is released."
+    },
+    {
+      "id": "OP-004:sdk-image-parity",
+      "clauses": [
+        "OP-004"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Compare direct and status standard MCP image bytes and ACL, including stale/revoked scope and absence of duplicate image content."
     }
   ]
 }

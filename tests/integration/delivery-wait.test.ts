@@ -33,8 +33,14 @@ test('SDK delivery defaults to five seconds, preserves one durable handle and wa
     const immediate=await syntheticMcp(h,f,token,'read',read);
     assert.equal(immediate.operationId,id,'Replay must observe the same operation');
     assert.equal(immediate.phase,'ADMITTED');
-    const bad=await raw('operation_status',{target,operationId:id,waitMs:10001});
-    assert.equal(bad.isError,true);
+    for(const waitMs of [10001,-1,0.5,'1']){
+      const bad=await raw('operation_status',{target,operationId:id,waitMs});
+      assert.equal(bad.isError,true,JSON.stringify({waitMs,bad}));
+    }
+    const zero=await raw('operation_status',{target,operationId:id,waitMs:0});
+    assert.equal(zero.isError,false);
+    assert.equal(zero.structuredContent.operationId,id);
+    assert.equal(zero.structuredContent.phase,'ADMITTED');
     const timeout=await raw('operation_status',{target,operationId:id,waitMs:50});
     assert.equal(timeout.isError,false);
     assert.equal(timeout.structuredContent.operationId,id);

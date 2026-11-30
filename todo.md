@@ -26,14 +26,14 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Current candidate and verification
 
-Checkpoint introduces conservative CI scope for non-normative handoff-only changes when preceding exact-head verification succeeded; unknown impact, source, SPEC, knowledge, build and manual dispatch run full verification. CI 46343629937 rejected workflow syntax before jobs; fixed the generated YAML and added handoff validation to full runs. No release claim; corrected candidate CI pending.
+Conservative handoff-only CI selection; uncertain impact runs full checks. OP-004 is now atomic with independently required case IDs; unreviewed clauses cannot satisfy strict conformance. Evidence requires clean exact tree and mapping digest, correct tier, complete runner and unambiguous executed results. OP-004 disconnect/deadline and image parity cases remain explicit gaps. Candidate CI pending; no release claim.
 
 ## Blockers / deferred qualification
 
 - Local checkout fails GitHub DNS; use connector Git objects and exact-head offline CI. No local test claim. No installed Firefox observed in local container.
 - Actual packaged Firefox local fixture evidence required separately from synthetic unit/integration; real ChatGPT, Perchance, deployed Cloudflare and native Save acceptance require owner authorization. Keep pending, not passed.
 - No merge, deployment, production/preview endpoint calls, real generator mutation, credential changes or live Grant changes.
-- Existing transition audit is insufficient; green CI does not establish complete obligations.
+- Atomic review remains incomplete outside OP-004; green transition CI does not establish complete obligations.
 
 ## Resume
 

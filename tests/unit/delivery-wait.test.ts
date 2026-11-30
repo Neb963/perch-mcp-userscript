@@ -25,3 +25,11 @@ test('delivery wait recheck failure releases resources',async()=>{
   await assert.rejects(w.wait('a',10000,new AbortController().signal,()=>{throw Error('read failed');}),/read failed/);
   assert.equal(w.size,0);
 });
+
+test('delivery wait immediately releases a terminal recheck and never subscribes for zero',async()=>{
+  const w=new DeliveryWaiters(),signal=new AbortController().signal;
+  await w.wait('terminal',10000,signal,()=>{assert.equal(w.size,1);return true;});
+  assert.equal(w.size,0);
+  await w.wait('zero',0,signal,()=>{throw Error('zero delivery must not subscribe');});
+  assert.equal(w.size,0);
+});

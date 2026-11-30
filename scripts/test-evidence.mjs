@@ -1,11 +1,7 @@
-import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
-import {createHash} from 'node:crypto';
 import {relative,resolve} from 'node:path';
-const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
-const sha=path=>createHash('sha256').update(readFileSync(path)).digest('hex');
+import {sourceIdentity} from './conformance-source.mjs';
 export default async function* evidence(source){
-  const cases=[];
+  const identity=sourceIdentity(),cases=[];
   let summary=null;
   for await(const event of source){
     const {type,data}=event;
@@ -17,7 +13,6 @@ export default async function* evidence(source){
     const status=data.skip?'SKIPPED':data.todo?'TODO':type==='test:pass'?'PASS':'FAIL';
     cases.push({file,name:data.name,status,nesting:data.nesting??0});
   }
-  yield JSON.stringify({schemaVersion:1,sourceCommit:git('rev-parse','HEAD'),sourceTree:git('rev-parse','HEAD^{tree}'),
-    specSha256:sha('SPEC.md'),wireFixtureSha256:sha('tests/fixtures/mcp-wire-v2.json'),
-    nodeVersion:process.version,platform:process.platform,summary,cases},null,2)+'\n';
+  if(JSON.stringify(sourceIdentity())!==JSON.stringify(identity))throw new Error('Source changed during test execution');
+  yield JSON.stringify({schemaVersion:2,...identity,nodeVersion:process.version,platform:process.platform,summary,cases},null,2)+'\n';
 }
