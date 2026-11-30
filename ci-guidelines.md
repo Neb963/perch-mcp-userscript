@@ -15,3 +15,5 @@ Unit and integration evidence uses independent expectations and deterministic sy
 Record exact source SHA/tree, command, runner, case identifiers and actual pass/fail/skip results; mandatory missing/skipped cases fail their tier. Record fixture, SPEC and artifact digests, and verify artifact allowlist and downloaded bytes. Report actual capacity coefficients and target misses. Store detailed current evidence in CI artifacts and PR, not historical repository reports.
 
 Optional synthetic real-renderer layout fixture: run `BROWSER_EXECUTABLE=/absolute/path/to/installed/firefox BROWSER_ENGINE=firefox node tests/e2e/manager-layout.mjs` with `playwright-core` available (or `PLAYWRIGHT_MODULE` pointing to an installed compatible package). The fixture blocks all non-file requests and verifies the single console at desktop/mobile sizes; it is not shipped-XPI or provider acceptance evidence. Do not download browsers or contact providers as part of this command.
+
+Manual dispatch with `qualification: true` runs the full workflow and requires strict offline conformance. A transition report or targeted checkpoint is not qualification.

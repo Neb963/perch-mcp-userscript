@@ -26,14 +26,14 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Current candidate and verification
 
-C14 transfer integrity: reject corrupted acknowledged OPEN prefix and preserve contradictory terminal metadata even with expired settlement marker; independent regression tests and atomic FS-005 requirements added. Candidate CI pending. OP-004 disconnect/deadline and image parity remain explicit gaps. Handoff-only CI selection now runs; all uncertain impact remains full. No release claim.
+Canonical six-clause retirement/qualification rewrite and explicit Development consent correction; mandatory gaps remain visible. C14 transfer integrity: reject corrupted acknowledged OPEN prefix and preserve contradictory terminal metadata even with expired settlement marker; independent regression tests and atomic FS-005 requirements added. Candidate CI pending. OP-004 disconnect/deadline and image parity remain explicit gaps. Handoff-only CI selection now runs; all uncertain impact remains full. No release claim.
 
 ## Blockers / deferred qualification
 
 - Local checkout fails GitHub DNS; use connector Git objects and exact-head offline CI. No local test claim. No installed Firefox observed in local container.
 - Actual packaged Firefox local fixture evidence required separately from synthetic unit/integration; real ChatGPT, Perchance, deployed Cloudflare and native Save acceptance require owner authorization. Keep pending, not passed.
 - No merge, deployment, production/preview endpoint calls, real generator mutation, credential changes or live Grant changes.
-- Atomic review remains incomplete outside OP-004; green transition CI does not establish complete obligations.
+- Atomic review covers selected SYS/AUTH/SCOPE/STORE/PERF/REL groups, FS-005 and OP-004 only; green transition CI does not establish complete obligations.
 
 ## Resume
 

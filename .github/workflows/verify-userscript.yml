@@ -3,6 +3,11 @@ name: Verify Perch MCP
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      qualification:
+        description: Require complete offline conformance
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -88,17 +93,19 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Report actual conformance cases (transition, not release qualification)
-        if: always() && steps.scope.outputs.scope != 'handoff' && steps.scope.outputs.scope != 'handoff'
+        if: always() && steps.scope.outputs.scope != 'handoff'
         env:
           PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          strict=()
+          if [[ "${{ inputs.qualification }}" == "true" ]]; then strict=(--strict); fi
           if test -f "$RUNNER_TEMP/test-evidence.json"; then
-            node scripts/audit-conformance.mjs --evidence "$RUNNER_TEMP/test-evidence.json" --out "$RUNNER_TEMP/conformance.json"
+            node scripts/audit-conformance.mjs "${strict[@]}" --evidence "$RUNNER_TEMP/test-evidence.json" --out "$RUNNER_TEMP/conformance.json"
           else
-            node scripts/audit-conformance.mjs --out "$RUNNER_TEMP/conformance.json"
+            node scripts/audit-conformance.mjs "${strict[@]}" --out "$RUNNER_TEMP/conformance.json"
           fi
       - name: Publish conformance evidence
-        if: always() && steps.scope.outputs.scope != 'handoff' && steps.scope.outputs.scope != 'handoff'
+        if: always() && steps.scope.outputs.scope != 'handoff'
         uses: actions/upload-artifact@v4
         with:
           name: perch-mcp-conformance
