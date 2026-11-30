@@ -34,4 +34,6 @@ Previous candidate `df54d89bf738e41821b2943ed222167cf5c4f324`, [CI 46350533719](
 
 ## Resume
 
+C14/C16 candidate adds a fixed privileged start/chunk/abort path tied to the exact running Operation, Grant, admitted argument digest and Binding/Epoch; preserves generic READ_SOURCE ACL and uses the existing transfer state machine. Verify unit and SDK/controller integration; no completion claim.
+
 Read exact HEAD/CI; verify loopback abort fixture and conformance structure regressions. Independently implement C14/C16 write-only publication broker with exact permit/scope fencing, then continue dependency-eligible work. Do not restart consolidation. Follow project IMPLEMENTATION.md and corrective directive.

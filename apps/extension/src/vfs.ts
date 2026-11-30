@@ -17,6 +17,32 @@ interface Journal { id: string; state: 'INTENT' | 'DISPATCHED' | 'SUCCEEDED' | '
   committed?: string[]; uncertainPaths?: string[]; verifiedNativeRevision?: string;
   resolvedByReadback?: boolean; resolutionMode?: 'VERIFIED_INTENDED_BYTES'|'ADOPTED_CURRENT_SAVED_SOURCE'|'ADOPTED_CURRENT_DRAFT'|'ADOPTED_CURRENT_IMPORT_CACHE'|'SUPERSEDED_BINDING';
 }
+/** Read only the journal correlated to the exact original transfer publication. */
+export async function readTransferPublicationReceipt(store:KeyValueStore,scope:Pick<BindingStorageScope,'bindingPrefix'|'epoch'>|undefined,
+    operationId:string,path:string,epochPrefix:string) {
+    if (!scope || !/^[A-Za-z0-9_-]{1,128}$/.test(operationId) || canonicalPath(path) !== path ||
+        !epochPrefix.startsWith(scope.bindingPrefix + ':epoch:') ||
+        !/^[1-9][0-9]{0,15}$/.test(epochPrefix.slice(scope.bindingPrefix.length + ':epoch:'.length)) ||
+        Number(epochPrefix.slice(scope.bindingPrefix.length + ':epoch:'.length)) > scope.epoch)
+      throw new BrowserError('BINDING_MISMATCH', 'Transfer journal requires the exact Binding and Epoch.');
+    const prefix = epochPrefix + ':journal:';
+    const keys = (await store.list()).filter(key => key.startsWith(prefix));
+    if (keys.length > 4096) throw new BrowserError('LIMIT_EXCEEDED', 'Transfer journal scope exceeds its record limit.');
+    let matched: Journal | undefined;
+    for (const key of keys) {
+      const row = await store.get<Journal>(key);
+      if (row?.gatewayOperationId !== operationId || row.kind !== 'SOURCE' || row.paths?.length !== 1 || row.paths[0] !== path) continue;
+      if (matched || key !== prefix + row.id || !['INTENT', 'DISPATCHED', 'SUCCEEDED', 'REJECTED', 'PARTIAL', 'UNKNOWN'].includes(row.state))
+        throw new BrowserError('STORAGE_CORRUPT', 'Exact transfer publication journal is ambiguous.');
+      matched = row;
+    }
+    if (!matched) return undefined;
+    const state = ['INTENT', 'DISPATCHED'].includes(matched.state) ? 'UNKNOWN' : matched.state;
+    return {state, revision: matched.inspectedRevision, nativeRevision: matched.verifiedNativeRevision,
+      committed: matched.committed ?? [], uncertainPaths: matched.uncertainPaths ?? [],
+      settled: matched.resolvedByReadback === true || matched.resolvedByOperator === true};
+}
+
 function verifyCheckpointMetadata(value: unknown, id: string, epoch?: number): CheckpointSummary {
   const row = value as CheckpointSummary | undefined;
   if (!row || row.id !== id || !/^[a-f0-9-]{36}$/.test(id) || typeof row.revision !== 'string' ||
@@ -700,30 +726,8 @@ export class VirtualFileSystem {
     }
     return result;
   }
-  /** Read a terminal transfer proof only in the original Binding and Epoch. */
   async transferPublicationReceipt(operationId: string, path: string, epochPrefix = this.prefix) {
-    const scope = this.scope;
-    if (!scope || !/^[A-Za-z0-9_-]{1,128}$/.test(operationId) || canonicalPath(path) !== path ||
-        !epochPrefix.startsWith(scope.bindingPrefix + ':epoch:') ||
-        !/^[1-9][0-9]{0,15}$/.test(epochPrefix.slice(scope.bindingPrefix.length + ':epoch:'.length)) ||
-        Number(epochPrefix.slice(scope.bindingPrefix.length + ':epoch:'.length)) > scope.epoch)
-      throw new BrowserError('BINDING_MISMATCH', 'Transfer journal requires the exact Binding and Epoch.');
-    const prefix = epochPrefix + ':journal:';
-    const keys = (await this.store.list()).filter(key => key.startsWith(prefix));
-    if (keys.length > 4096) throw new BrowserError('LIMIT_EXCEEDED', 'Transfer journal scope exceeds its record limit.');
-    let matched: Journal | undefined;
-    for (const key of keys) {
-      const row = await this.store.get<Journal>(key);
-      if (row?.gatewayOperationId !== operationId || row.kind !== 'SOURCE' || row.paths?.length !== 1 || row.paths[0] !== path) continue;
-      if (matched || key !== prefix + row.id || !['INTENT', 'DISPATCHED', 'SUCCEEDED', 'REJECTED', 'PARTIAL', 'UNKNOWN'].includes(row.state))
-        throw new BrowserError('STORAGE_CORRUPT', 'Exact transfer publication journal is ambiguous.');
-      matched = row;
-    }
-    if (!matched) return undefined;
-    const state = ['INTENT', 'DISPATCHED'].includes(matched.state) ? 'UNKNOWN' : matched.state;
-    return {state, revision: matched.inspectedRevision, nativeRevision: matched.verifiedNativeRevision,
-      committed: matched.committed ?? [], uncertainPaths: matched.uncertainPaths ?? [],
-      settled: matched.resolvedByReadback === true || matched.resolvedByOperator === true};
+    return readTransferPublicationReceipt(this.store,this.scope,operationId,path,epochPrefix);
   }
   /** Operator-only acknowledgement: never exposed as an agent tool or automatic retry. */
   async acknowledgeReconciliation(id: string, inspectedRevision: string, operatorEvidence?: string): Promise<void> { if ((await this.snapshot()).revision !== inspectedRevision) throw new BrowserError('STALE_REVISION', 'Source changed during reconciliation.'); const key = `${this.prefix}:journal:${id}`; const row = await this.store.get<Journal>(key); if (!row) throw new BrowserError('FILE_NOT_FOUND', 'Journal entry missing.'); if(operatorEvidence!==undefined){if(!operatorEvidence.trim()||operatorEvidence.length>512)throw new BrowserError('INVALID_INPUT','Bounded operator evidence is required.'); row.operatorEvidence=operatorEvidence.trim();} row.resolvedByOperator = true; row.inspectedRevision = inspectedRevision; row.resolvedAt = Date.now(); await this.store.set(key, row); }

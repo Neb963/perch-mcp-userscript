@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {MemoryStore} from "../../apps/extension/src/storage.js";
 import {BackgroundStateClient,installExtensionStateBroker,
  type ExtensionRuntime,type ExtensionSender} from "../../apps/extension/src/state-broker.js";
+import {digest} from "../../apps/extension/src/native-types.js";
+import {canonicalOperationValue} from "../../apps/extension/src/operation-journal-access.js";
 import type {VerifiedStorageScope} from "../../apps/extension/src/storage-scope.js";
 const installation="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const sender:ExtensionSender={
@@ -281,4 +283,47 @@ test("restricted operation journal RPC proves only exact current Operation and a
  await assert.rejects(()=>client.getOperationJournal(journalKey));
  assert.deepEqual(await store.get(journalKey),accepted);
  assert.equal(await store.get(key()),"private source");
+});
+
+test("WRITE_SOURCE-only private staging is bound to admitted arguments and cannot expose or publish source",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ await store.set(key(),"private source");
+ const restricted={...scope,permissions:["WRITE_SOURCE"]};
+ const grantId=crypto.randomUUID(),deadlineMs=Date.now()+60000;
+ let proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal|null=null;
+ const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+ const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>listeners.push(f)},
+   sendMessage:async m=>{for(const f of listeners){const p=f(m,sender);if(p!==undefined)return p;}throw Error("No handler");}};
+ installExtensionStateBroker(runtime,store,async()=>true,async()=>restricted,async()=>null,
+   async(_sender,id)=>proof?.operationId===id?proof:null);
+ const client=new BackgroundStateClient(runtime);
+ const admit=async(args:unknown)=>{
+   const operationId=crypto.randomUUID();
+   proof={scope:restricted,operationId,grantId,phase:"RUNNING",mayProgress:true,tool:"write",deadlineMs,terminalDigest:null,
+     staging:{argsDigest:await digest(canonicalOperationValue(args)),operationKey:"k2."+Date.now()+"."+crypto.randomUUID(),recoveryOnly:false}};
+   return key().replace(/root:local$/,"operation:"+operationId);
+ };
+ const start={mode:"start",path:"scratch/restricted.txt",totalBytes:3,sha256:await digest(new TextEncoder().encode("abc")),encoding:"utf8",ifAbsent:true};
+ const startKey=await admit(start);
+ await assert.rejects(()=>client.stageTransfer(startKey,{...start,path:"scratch/other.txt"}));
+ const begun=await client.stageTransfer(startKey,start) as {transferId:string;offset:number};
+ assert.equal(begun.offset,0);
+ assert.equal((await client.stageTransfer(startKey,start) as {transferId:string}).transferId,begun.transferId);
+ const chunk={mode:"chunk",transferId:begun.transferId,offset:0,data:"YWJj"};
+ const chunkKey=await admit(chunk);
+ assert.deepEqual(await client.stageTransfer(chunkKey,chunk),{offset:3});
+ assert.deepEqual(await client.stageTransfer(chunkKey,chunk),{offset:3});
+ await assert.rejects(()=>client.get(key()));
+ assert.ok(!(await client.list()).some(k=>k.includes(":transfer:")));
+ const commit={mode:"commit",transferId:begun.transferId};
+ const commitKey=await admit(commit);
+ await assert.rejects(()=>client.stageTransfer(commitKey,commit));
+ const abort={mode:"abort",transferId:begun.transferId};
+ const abortKey=await admit(abort);
+ assert.deepEqual(await client.stageTransfer(abortKey,abort),{aborted:true});
+ assert.deepEqual(await client.stageTransfer(abortKey,abort),{aborted:true});
+ assert.equal(await store.get(key()),"private source");
+ proof=null;
+ await assert.rejects(()=>client.stageTransfer(abortKey,abort));
 });

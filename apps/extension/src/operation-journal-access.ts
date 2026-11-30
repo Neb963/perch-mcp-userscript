@@ -56,13 +56,13 @@ function valid(value:unknown,p:VerifiedOperationJournal,allowCompacted=false):va
 /** Receipt digest uses the same canonical JSON ordering as the Gateway.
  * This is comparison of a local result to the canonical terminal receipt,
  * not a signature or an alternative source of operation authority. */
-function canonical(value:unknown):string{
-  if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
+export function canonicalOperationValue(value:unknown):string{
+  if(Array.isArray(value))return '['+value.map(canonicalOperationValue).join(',')+']';
   if(object(value))return '{'+Object.entries(value).sort(([a],[b])=>a.localeCompare(b))
-    .map(([k,v])=>JSON.stringify(k)+':'+canonical(v)).join(',')+'}';
+    .map(([k,v])=>JSON.stringify(k)+':'+canonicalOperationValue(v)).join(',')+'}';
   return JSON.stringify(value)??'null';
 }
-const receiptDigest=(value:unknown)=>digest(canonical(JSON.parse(JSON.stringify(value))));
+const receiptDigest=(value:unknown)=>digest(canonicalOperationValue(JSON.parse(JSON.stringify(value))));
 export function validateJournalRead(value:unknown,p:VerifiedOperationJournal):void{
   if(value!==undefined&&!valid(value,p,true))throw new BrowserError('STORAGE_CORRUPT','Exact local operation journal is malformed.');
 }

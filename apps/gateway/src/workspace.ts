@@ -1233,7 +1233,9 @@ export class Workspace {
           throw new ApiError('REVOKED','Operation journal authority changed.',403);
         const expiresAt=Math.min(active.expiresAt,Date.now()+5000,
           current.terminalAt===undefined?current.deadlineMs+(progress?0:600_000):current.terminalAt+600_000);
-        return json({...proof,phase,tool:op.tool,deadlineMs:op.deadlineMs,terminalDigest,mayProgress:progress,expiresAt});
+        return json({...proof,phase,tool:op.tool,deadlineMs:op.deadlineMs,terminalDigest,mayProgress:progress,expiresAt,
+          ...(op.tool==='write'&&op.operationKey?{staging:{argsDigest:op.argsDigest,operationKey:op.operationKey,
+            recoveryOnly:op.transferRecoveryOnly===true}}:{})});
       }
       if(b.capture!==undefined){
         // Fixed non-renewing capture proof variant. It cannot acquire pixels,

@@ -1,7 +1,7 @@
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import { type ExtensionSender, authorizeStorageSender } from "./state-broker.js";
 import type { VerifiedStorageScope, VerifiedOperationJournal } from "./storage-scope.js";
-import { capturePermitPayload, captureProofSchema, type CaptureProof } from "../../../packages/contracts/src/operations-v2.js";
+import { capturePermitPayload, captureProofSchema, operationKeySchema, type CaptureProof } from "../../../packages/contracts/src/operations-v2.js";
 
 import { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
 export { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
@@ -350,6 +350,9 @@ export class FirefoxStorageLeaseAuthority {
         !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt!<=Date.now()||
         !validServerScope(proof.storageScope)||!Array.isArray(proof.permissions)||
         !proof.permissions.every(p=>typeof p==="string")||proof.permissions.length>32)return null;
+      const staging=proof.staging;
+      if(staging!==undefined&&(!staging||proof.tool!=='write'||! /^[a-f0-9]{64}$/.test(staging.argsDigest)||
+        !operationKeySchema.safeParse(staging.operationKey).success||typeof staging.recoveryOnly!=='boolean'))return null;
       const active=proof.phase==="DISPATCHED"||proof.phase==="RUNNING";
       if(active?proof.terminalDigest!==null||proof.expiresAt!>proof.deadlineMs!+(proof.mayProgress?0:600_000):
         proof.mayProgress||!["SUCCEEDED","REJECTED","CANCELLED","UNKNOWN","PARTIAL"].includes(String(proof.phase))||
@@ -364,7 +367,7 @@ export class FirefoxStorageLeaseAuthority {
       if(!sameEstablishedScope(saved.established,scope)||!samePairing(saved.pairing,await this.pairing())||
         this.sessions.get(key)!==saved||abort.signal.aborted||scope.expiresAt<=Date.now())return null;
       return {scope,operationId,grantId:proof.grantId,phase:proof.phase!,mayProgress:proof.mayProgress,tool:proof.tool,
-        deadlineMs:proof.deadlineMs!,terminalDigest:proof.terminalDigest!};
+        deadlineMs:proof.deadlineMs!,terminalDigest:proof.terminalDigest!,...(staging?{staging}:{})};
     }catch{return null;}finally{clearTimeout(timer);}
   }
   private async verify(claim:ClaimedLease,sender:ExtensionSender,pairing:VerifiedPairing):Promise<VerifiedStorageScope>{

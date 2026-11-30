@@ -30,6 +30,7 @@ export interface VerifiedOperationJournal {
   tool: string;
   deadlineMs: number;
   terminalDigest: string|null;
+  staging?: {argsDigest:string;operationKey:string;recoveryOnly:boolean};
 }
 export type ScopedDecision = "current" | "historical-read" | "global" | "deny";
 export type ScopeOperation = "get" | "set" | "delete" | "list";

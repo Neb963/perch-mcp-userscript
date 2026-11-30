@@ -30,7 +30,11 @@ export interface FilesystemCallScope {
     expectedLocalRevision?: string}) => Promise<void>;
 }
 type TransferCall = Exclude<FilesystemArgs<'write'>, {mode?: 'inline'}>;
-const transferTail = new WeakMap<VirtualFileSystem, Promise<unknown>>();
+type TransferStorage = Pick<VirtualFileSystem,'store'|'assertLocalRoom'|'transferPublicationReceipt'> & {
+  scope?: Pick<NonNullable<VirtualFileSystem['scope']>,'bindingPrefix'|'epochPrefix'|'epoch'>
+};
+type TransferPublisher = (args: MutationArgs, scope: FilesystemCallScope) => Promise<Record<string,unknown>>;
+const transferTail = new WeakMap<TransferStorage, Promise<unknown>>();
 const transferLifetime = 600_000;
 const inlineBudget = 131_072;
 const nativePath = (path: string) => !path.startsWith('scratch/') && !path.startsWith('imports/');
@@ -333,6 +337,15 @@ export class FilesystemV2 {
       ...(localRevision ? {localRevision} : {})};
   }
   private transfer(args: TransferCall, scope: FilesystemCallScope): Promise<unknown> {
+    return new TransferSession(this.vfs,(args,scope)=>this.mutate('write',args,scope)).transfer(args,scope);
+  }
+}
+
+/** One durable transfer state machine; staging does not supply a publisher. */
+export class TransferSession {
+  constructor(private readonly vfs:TransferStorage,private readonly publish?:TransferPublisher){}
+  async transfer(args: TransferCall, scope: FilesystemCallScope): Promise<unknown> {
+    if(args.mode==='commit'&&!this.publish)throw new BrowserError('SCOPE_DENIED','Private staging cannot publish destinations.');
     const before = transferTail.get(this.vfs) ?? Promise.resolve();
     const next = before.then(() => this.runTransfer(args, scope));
     const after = next.catch(() => undefined);
@@ -443,7 +456,7 @@ export class FilesystemV2 {
         }
         // Prior Epochs are read-only; privileged retirement selects only
         // proven expired records. Never rewrite old Hold evidence here.
-        if (key.startsWith(prefix) && !stage.retentionSettled &&
+        if (key.startsWith(prefix) && stage.target===scope.target && stage.grantId===scope.grantId && !stage.retentionSettled &&
             ['VERIFYING', 'DISPATCHED', 'HOLD'].includes(stage.state)) {
           const transferId = key.slice(-41, -5);
           stage = await this.recoverTransfer(key, stage, transferId, scope);
@@ -454,7 +467,7 @@ export class FilesystemV2 {
         const held = (state === 'VERIFYING' || state === 'DISPATCHED' || state === 'HOLD') &&
           (!stage.retentionSettled || stage.state !== 'HOLD');
         if (held || state === 'OPEN' && stage.expiresAt > Date.now()) open.push(stage);
-        else if (key.startsWith(prefix) && cleanupBudget > 0) {
+        else if (key.startsWith(prefix) && stage.target===scope.target && stage.grantId===scope.grantId && cleanupBudget > 0) {
           cleanupBudget = await this.clearTransferChunks(key, stage, scope, cleanupBudget, allKeys);
           if (await store.get(key) === undefined) retained--;
         }
@@ -563,7 +576,7 @@ export class FilesystemV2 {
     }};
     let result: Record<string, unknown>;
     try {
-      const published = await this.mutate('write', {expectedSourceRevision: stage.expectedSourceRevision,
+      const published = await this.publish!({expectedSourceRevision: stage.expectedSourceRevision,
         expectedLocalRevision: stage.expectedLocalRevision, files: [{path: stage.path, encoding: stage.encoding,
           content, ifAbsent: stage.ifAbsent, ifSha256: stage.ifSha256}]}, publication);
       result = commitReceipt(durable, transferId, published);

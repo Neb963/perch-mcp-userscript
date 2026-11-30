@@ -512,6 +512,12 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
   };
   const run = async (name: BrowserToolV2, args: Record<string,unknown>) => {
     await context.assertCurrent();
+    if (name==='write'&&['start','chunk','abort'].includes(String(args.mode))&&context.vfs.store.stageTransfer){
+      if(!context.vfs.scope)throw new BrowserError('INCOMPATIBLE_VERSION','Private staging requires an exact Binding.');
+      const result=await context.vfs.store.stageTransfer(context.vfs.scope.epochPrefix+':operation:'+operation.operationId,operation.args);
+      await context.assertCurrent();
+      return result;
+    }
     if (Object.hasOwn(filesystemV2Schemas,name)) return fs.run(name as FilesystemToolV2,args,scope);
     if (name === 'execute_js') {
       if (!engine) throw new BrowserError('UNSUPPORTED_INTERFACE','Isolated compute worker unavailable.');
