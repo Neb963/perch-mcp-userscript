@@ -31,7 +31,7 @@ function harness(store:MemoryStore) {
  };
  installExtensionStateBroker(runtime,store,async()=>documentCurrent,
    async()=>current);
- return {client:new BackgroundStateClient(runtime),revoke:()=>{current=null;},
+ return {runtime,client:new BackgroundStateClient(runtime),revoke:()=>{current=null;},
    rotate:()=>{current={...scope,bindingGeneration:4};},
    navigate:()=>{documentCurrent=false;}};
 }
@@ -102,4 +102,48 @@ test("revocation following committed local write yields UNKNOWN, not success or 
    (error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&
      error.code==="STORAGE_EFFECT_UNKNOWN");
  assert.equal(await store.get(key()),"maybe committed");
+});
+
+test("large exact Binding key inventories paginate without exposing foreign metadata",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ const prefix=key().slice(0,-"root:local".length);
+ const own=Array.from({length:2048},(_,i)=>prefix+"fixture:"+String(i).padStart(4,"0")+":"+"x".repeat(200));
+ for(const k of own)await store.set(k,true);
+ await store.set(key("wsB"),"foreign");
+ const h=harness(store);
+ const first=await h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"list"}) as {ok:boolean;keys:string[];nextCursor:string};
+ assert.equal(first.ok,true);
+ assert.ok(first.keys.length<own.length);
+ assert.match(first.nextCursor,/^[a-f0-9]{64}\.[1-9][0-9]*$/);
+ assert.ok(new TextEncoder().encode(JSON.stringify(first)).length<384*1024);
+ assert.deepEqual(await h.client.list(),own);
+ // A changing key inventory cannot be combined into an apparently valid snapshot.
+ await store.set(prefix+"new-record",true);
+ const stale=await h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"list",cursor:first.nextCursor}) as {ok:boolean;code:string};
+ assert.equal(stale.ok,false);
+ assert.equal(stale.code,"STALE_REVISION");
+ const fresh=await h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"list"}) as {nextCursor:string};
+ h.revoke();
+ const revoked=await h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"list",cursor:fresh.nextCursor}) as {ok:boolean;keys?:string[]};
+ assert.equal(revoked.ok,false);
+ assert.equal(revoked.keys,undefined);
+});
+test("client rejects changed scope or inventory during multi-page listing without returning partial keys",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ const prefix=key().slice(0,-"root:local".length);
+ for(let i=0;i<2048;i++)await store.set(prefix+"fixture:"+String(i).padStart(4,"0")+":"+"x".repeat(200),true);
+ const h=harness(store);
+ const send=h.runtime.sendMessage.bind(h.runtime);
+ let first=true;
+ h.runtime.sendMessage=async m=>{
+   const result=await send(m);
+   if(first&&(m as {op?:string}).op==="list"){
+     first=false;
+     await store.set(prefix+"added",true);
+   }
+   return result;
+ };
+ await assert.rejects(h.client.list(),(error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&error.code==="STALE_REVISION");
 });

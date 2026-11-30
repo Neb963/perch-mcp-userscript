@@ -779,6 +779,24 @@
       "tier": "Unit",
       "file": "tests/unit/binding-storage.test.ts",
       "name": "invalid historical manifest paths remain exportable as quarantined raw evidence"
+    },
+    {
+      "id": "STORE-003:bounded-key-pagination",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "large exact Binding key inventories paginate without exposing foreign metadata"
+    },
+    {
+      "id": "STORE-003:stale-key-pagination",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "client rejects changed scope or inventory during multi-page listing without returning partial keys"
     }
   ]
 }

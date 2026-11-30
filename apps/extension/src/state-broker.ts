@@ -1,4 +1,4 @@
-import { BrowserError, type KeyValueStore } from "./native-types.js";
+import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
 import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope } from "./storage-scope.js";
 import { SCOPE_CHANNEL } from "./protocol.js";
@@ -42,6 +42,10 @@ export function ownedInstallationKey(key:string,installationId:string|undefined)
 }
 const MAX_MESSAGE_BYTES = 384 * 1024;
 const MAX_RESULT_BYTES = 384 * 1024;
+const MAX_LIST_PAGE_BYTES = 256 * 1024;
+const MAX_LIST_KEYS = 4096;
+const MAX_LIST_PAGES = 64;
+const LIST_CURSOR = /^([a-f0-9]{64})\.([1-9][0-9]{0,3})$/;
 const REQUEST_ID = /^[a-f0-9-]{36}$/;
 export interface ExtensionSender {
   id?: string;
@@ -60,9 +64,10 @@ export interface StateRequest {
   key?: string;
   value?: unknown;
   scopeRequired?: true;
+  cursor?: string;
 }
 export type StateResponse =
-  | { ok: true; requestId: string; found?: boolean; value?: unknown; keys?: string[] }
+  | { ok: true; requestId: string; found?: boolean; value?: unknown; keys?: string[]; nextCursor?: string | null }
   | { ok: false; requestId: string; code: string };
 export interface ExtensionRuntime {
   id: string;
@@ -111,12 +116,13 @@ export function parseStateRequest(value: unknown): StateRequest {
     throw invalid();
   const op=row.op as StorageOperation;
   const allowed=op==="set" ? ["type","requestId","op","key","value"] :
-    op==="list" ? ["type","requestId","op","scopeRequired"] :
+    op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
       ["type","requestId","op","key"];
   if (Object.keys(row).some(key=>!allowed.includes(key))) throw invalid();
   if (op==="list") {
     if (hasOwn(row,"key") || hasOwn(row,"value") ||
-       (hasOwn(row,"scopeRequired")&&row.scopeRequired!==true))throw invalid();
+       (hasOwn(row,"scopeRequired")&&row.scopeRequired!==true)||
+       (hasOwn(row,"cursor")&&(typeof row.cursor!=="string"||!LIST_CURSOR.test(row.cursor))))throw invalid();
   } else {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
@@ -240,10 +246,40 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           // This list is control-plane metadata scoped to the approved
           // pairing, not a wildcard over other Workspaces or old identities.
           allowed.push(...keys.filter(operatorReceipt));
-          if (new TextEncoder().encode(JSON.stringify(allowed)).byteLength>MAX_RESULT_BYTES)
-            throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded transfer cap.");
+          // A legal 4,096-key Binding can exceed one message. Paginate
+          // metadata only, with no stored server-side cursor or cached authority.
+          const inventory=[...new Set(allowed)].sort();
+          if(inventory.length>MAX_LIST_KEYS)
+            throw new BrowserError("STORAGE_CORRUPT","Extension key inventory exceeded its record bound.");
+          const cursor=req.cursor?LIST_CURSOR.exec(req.cursor):null;
+          const offset=cursor?Number(cursor[2]):0;
+          if(offset>0&&offset>=inventory.length)
+            throw new BrowserError("STALE_REVISION","Extension key inventory changed during listing.");
+          const page:string[]=[];
+          let bytes=2; // JSON array delimiters; envelope has independent headroom.
+          for(let i=offset;i<inventory.length;i++){
+            const entryBytes=utf8.encode(JSON.stringify(inventory[i])).length+1;
+            if(bytes+entryBytes>MAX_LIST_PAGE_BYTES)break;
+            bytes+=entryBytes;
+            page.push(inventory[i]!);
+          }
+          if(!page.length&&offset<inventory.length)
+            throw new BrowserError("LIMIT_EXCEEDED","Extension key exceeds the listing page bound.");
+          const end=offset+page.length;
+          let nextCursor:string|null=null;
+          if(cursor||end<inventory.length){
+            const scope=verified?[
+              verified.installationId,verified.pairingInstanceId,verified.workspaceId,verified.connectorId,
+              verified.assignmentGeneration,verified.bindingGeneration,verified.bindingRevision,verified.epoch,
+              verified.nativeIdentityDigest,verified.tabId,verified.documentId,[...verified.permissions].sort(),
+            ]:null;
+            const fingerprint=await digest(JSON.stringify([scope,operatorPrefix,inventory]));
+            if(cursor&&cursor[1]!==fingerprint)
+              throw new BrowserError("STALE_REVISION","Extension key inventory changed during listing.");
+            if(end<inventory.length)nextCursor=fingerprint+"."+end;
+          }
           await postflight(false);
-          return {ok:true,requestId:req.requestId,keys:allowed};
+          return {ok:true,requestId:req.requestId,keys:page,nextCursor};
         }
         const predecessor=req.op==="set"?historicalFenceEpoch(key,req.value,verified):undefined;
         if(predecessor!==undefined&&verified&&ownedInstallationKey(key,installationId)){
@@ -356,8 +392,8 @@ export class BackgroundStateClient implements KeyValueStore {
     if(!raw||raw.ok!==true||raw.requestId!==requestId)
       throw new BrowserError("SCOPE_UNAVAILABLE","Background lease release unconfirmed.");
   }
-  private async ask(op:StorageOperation,key?:string,value?:unknown):Promise<StateResponse>{
-    try{return await this.askRaw(op,key,value);}
+  private async ask(op:StorageOperation,key?:string,value?:unknown,cursor?:string):Promise<StateResponse>{
+    try{return await this.askRaw(op,key,value,cursor);}
     catch(error){
       const raw=error instanceof BrowserError?error.code:"STORAGE_EFFECT_UNKNOWN";
       const code=/^[A-Z][A-Z0-9_]{1,47}$/.test(raw)?raw:"STORAGE_EFFECT_UNKNOWN";
@@ -371,12 +407,13 @@ export class BackgroundStateClient implements KeyValueStore {
         (code==="PAIRING_APPROVAL_REQUIRED"?"Approve the current gateway in Firefox Setup.":code==="SCOPE_UNBOUND"?"Bind the exact current Workspace before accessing local browser state.":"Operation denied or unconfirmed; inspect the diagnostic report."));
     }
   }
-  private async askRaw(op: StorageOperation,key?:string,value?:unknown): Promise<StateResponse> {
+  private async askRaw(op: StorageOperation,key?:string,value?:unknown,cursor?:string): Promise<StateResponse> {
     const requestId=crypto.randomUUID();
     const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
     const request={type:REQUEST_TYPE,requestId,op,
       ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="set"?{value}:{}),
-      ...(op==="list"&&this.lastLease?{scopeRequired:true}:{})} as StateRequest;
+      ...(op==="list"&&this.lastLease?{scopeRequired:true}:{}),
+      ...(op==="list"&&cursor!==undefined?{cursor}:{})} as StateRequest;
     parseStateRequest(request);
     let raw=await this.runtime.sendMessage(request);
     if(raw&&typeof raw==="object"&&!Array.isArray(raw) &&
@@ -418,13 +455,33 @@ export class BackgroundStateClient implements KeyValueStore {
   async set<T>(key:string,value:T):Promise<void> {await this.ask("set",key,value);}
   async delete(key:string):Promise<void> {await this.ask("delete",key);}
   async list():Promise<string[]> {
-    const response=await this.ask("list");
-    if (!response.ok || !Array.isArray(response.keys) ||
-        response.keys.some(k=>typeof k!=="string" || !k.startsWith("perch:")))
-      throw new BrowserError("STORAGE_CORRUPT","Invalid extension storage key response.");
-    const logical=response.keys.map(key=>logicalLocalKey(key,this.alias))
-      .filter((key):key is string=>typeof key==="string");
-    return [...new Set(logical)].sort();
+    const alias=this.alias;
+    const physical:string[]=[];
+    let cursor:string|undefined;
+    for(let page=0;page<MAX_LIST_PAGES;page++){
+      const response=await this.ask("list",undefined,undefined,cursor);
+      if(alias?.epochPrefix!==this.alias?.epochPrefix||alias?.epoch!==this.alias?.epoch)
+        throw new BrowserError("STALE_EPOCH","Binding changed during extension key listing.");
+      if(!response.ok||!Array.isArray(response.keys)||
+         response.keys.some(k=>typeof k!=="string"||!k.startsWith("perch:")||k.length>512))
+        throw new BrowserError("STORAGE_CORRUPT","Invalid extension storage key response.");
+      for(const key of response.keys){
+        if(physical.length>=MAX_LIST_KEYS||(physical.length>0&&physical[physical.length-1]!>=key))
+          throw new BrowserError("STORAGE_CORRUPT","Extension key listing is unordered or exceeds its bound.");
+        physical.push(key);
+      }
+      if(response.nextCursor===null||response.nextCursor===undefined){
+        const logical=physical.map(key=>logicalLocalKey(key,alias))
+          .filter((key):key is string=>typeof key==="string");
+        return [...new Set(logical)].sort();
+      }
+      const next=typeof response.nextCursor==="string"?LIST_CURSOR.exec(response.nextCursor):null;
+      if(!next||!response.keys.length||Number(next[2])!==physical.length||
+         (cursor&&cursor.split(".")[0]!==next[1]))
+        throw new BrowserError("STORAGE_CORRUPT","Invalid extension key listing continuation.");
+      cursor=response.nextCursor;
+    }
+    throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded its page bound.");
   }
 }
 
