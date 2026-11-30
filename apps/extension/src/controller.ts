@@ -1255,6 +1255,10 @@ export class BrowserController {
       await acceptTerminal(existing,result);
       return;
     }
+    // Compact only independently acknowledged ordinary records; never evict
+    // unacknowledged or uncertain effects to make a new operation fit.
+    await this.store.pruneBindingOperations?.(vfs.scope.bindingPrefix,vfs.scope.epoch);
+    await assertCurrent();
     const intent: LocalOperation & {segments: SegmentRequest[]; steps: Record<string,unknown>[]} = {
       operationId, digest:seal, epoch:envelope.epoch, tool:envelope.tool,status:'RUNNING',createdAt:Date.now(),deadlineMs:envelope.deadlineMs,segments:[],steps:[],
     };

@@ -292,3 +292,33 @@ test("strict orphan collection marks all retained Epoch roots stages and adoptab
  await assert.rejects(store.collectBindingOrphans(prefix,2));
  assert.equal(await store.get(chunk(2,50)),"AQ==");
 });
+
+
+test("strict operation retention removes only acknowledged ordinary expired records and preserves unresolved evidence",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:install:workspace:1:1:"+"a".repeat(64);
+ const now=Date.now(),old=now-8*86400000,recent=now-900000;
+ const key=(id:string,epoch=1)=>prefix+":epoch:"+epoch+":operation:"+id;
+ const row=(id:string,createdAt=old,epoch=1)=>({operationId:id,epoch,status:"SUCCEEDED",createdAt,deadlineMs:createdAt+1000,gatewayAcceptedAt:createdAt+100,resultExpiresAt:createdAt+600000,result:{data:"fixture"}});
+ await store.set(key("expired"),row("expired"));
+ await store.set(key("recent",2),row("recent",recent,2));
+ await store.set(key("unknown"),{...row("unknown"),status:"UNKNOWN"});
+ const {gatewayAcceptedAt:_,...unacknowledged}=row("unacknowledged");
+ await store.set(key("unacknowledged"),unacknowledged);
+ await store.set(key("held"),row("held"));
+ await store.set(prefix+":epoch:1:journal:hold",{id:"hold",state:"UNKNOWN",paths:["main.pjs"],baseRevision:"base",gatewayOperationId:"held"});
+ await store.set(key("live",2),{...row("live",now,2),deadlineMs:now+60000,gatewayAcceptedAt:now});
+ const foreign=key("foreign").replace("workspace:1","foreign:1");
+ await store.set(foreign,row("foreign"));
+ const ledger=structuredClone(h.meta.get("usage"));
+ h.fail();await assert.rejects(store.pruneBindingOperations(prefix,2));
+ assert.deepEqual(h.meta.get("usage"),ledger);
+ assert.deepEqual(await store.get(key("expired")),row("expired"));
+ assert.equal(await store.pruneBindingOperations(prefix,2),2);
+ assert.equal(await store.get(key("expired")),undefined);
+ const {result:_result,resultExpiresAt:__,...summary}=row("recent",recent,2);
+ assert.deepEqual(await store.get(key("recent",2)),summary);
+ for(const id of ["unknown","unacknowledged","held"])assert.ok(await store.get(key(id)));
+ assert.ok(await store.get(key("live",2)));assert.ok(await store.get(foreign));
+ assert.equal(await store.pruneBindingOperations(prefix,2),0);
+});

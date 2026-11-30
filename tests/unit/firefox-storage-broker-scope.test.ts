@@ -217,3 +217,21 @@ test("orphan collection broker derives exact current Binding and rejects stale c
  h.revoke();assert.equal((await call()).code,"SCOPE_UNBOUND");
  assert.equal(store.calls.length,1);
 });
+
+
+test("operation retention broker accepts no caller-selected historical or deletion keys",async()=>{
+ class RetentionStore extends MemoryStore{
+   calls:unknown[][]=[];
+   async pruneBindingOperations(...args:[string,number]){this.calls.push(args);return 1;}
+ }
+ const store=new RetentionStore();await store.set("perch:installation-id",installation);
+ const h=harness(store),prefix=key().split(":epoch:")[0]!,expected=prefix+":epoch:"+scope.epoch;
+ const call=(extra:Record<string,unknown>={})=>h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"prune_operations",key:expected,...extra}) as Promise<{ok:boolean;removed?:number;code?:string}>;
+ assert.equal((await call({value:[key("wsB",6)]})).code,"INVALID_INPUT");
+ assert.equal((await call({key:prefix+":epoch:6"})).code,"STALE_EPOCH");
+ assert.equal(store.calls.length,0);
+ assert.equal((await call()).removed,1);
+ assert.deepEqual(store.calls,[[prefix,7]]);
+ h.revoke();assert.equal((await call()).code,"SCOPE_UNBOUND");
+ assert.equal(store.calls.length,1);
+});

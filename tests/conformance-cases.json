@@ -950,6 +950,24 @@
       "tier": "Integration",
       "file": "tests/integration/remediation-receipt.test.ts",
       "name": "gateway terminal acknowledgement distinguishes exact committed receipts from late observations"
+    },
+    {
+      "id": "STORE-003:atomic-terminal-retention",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "strict operation retention removes only acknowledged ordinary expired records and preserves unresolved evidence"
+    },
+    {
+      "id": "STORE-003:terminal-retention-authority",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "operation retention broker accepts no caller-selected historical or deletion keys"
     }
   ]
 }

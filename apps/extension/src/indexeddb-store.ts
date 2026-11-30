@@ -1,6 +1,7 @@
 import { BrowserError, utf8, type KeyValueStore } from "./native-types.js";
 import {checkpointRetentionKeys,planCheckpointRetirement,checkpointPinKeys,checkpointPinValue} from "./checkpoint-retention.js";
 import {bindingOrphanMetadataKeys,planBindingOrphanCollection} from "./binding-storage.js";
+import {operationRetentionKeys,planOperationRetention,type OperationRetentionPlan} from "./operation-retention.js";
 
 /** Transaction-backed extension-origin persistent state.
  * IMPORTANT: instantiate only in the privileged extension background page,
@@ -256,19 +257,25 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
    * transaction. Neither method admits a caller-supplied deletion list. */
   async pruneBindingCheckpoints(bindingPrefix:string,epoch:number):Promise<number>{
     checkpointRetentionKeys([],bindingPrefix,epoch);
-    return this.deleteBindingRecords(bindingPrefix,
+    return this.maintainBindingRecords(bindingPrefix,
       keys=>checkpointRetentionKeys(keys,bindingPrefix,epoch),
-      (_keys,records)=>planCheckpointRetirement(records,bindingPrefix,epoch),16,2);
+      (_keys,records)=>({deletes:planCheckpointRetirement(records,bindingPrefix,epoch),updates:new Map()}),16,2);
   }
   async collectBindingOrphans(bindingPrefix:string,epoch:number):Promise<number>{
     bindingOrphanMetadataKeys([],bindingPrefix,epoch);
-    return this.deleteBindingRecords(bindingPrefix,
+    return this.maintainBindingRecords(bindingPrefix,
       keys=>bindingOrphanMetadataKeys(keys,bindingPrefix,epoch),
-      (keys,records)=>planBindingOrphanCollection(keys,records,bindingPrefix,epoch),32,1);
+      (keys,records)=>({deletes:planBindingOrphanCollection(keys,records,bindingPrefix,epoch),updates:new Map()}),32,1);
   }
-  private async deleteBindingRecords(bindingPrefix:string,
+  async pruneBindingOperations(bindingPrefix:string,epoch:number):Promise<number>{
+    operationRetentionKeys([],bindingPrefix,epoch);
+    return this.maintainBindingRecords(bindingPrefix,
+      keys=>operationRetentionKeys(keys,bindingPrefix,epoch),
+      (_keys,records)=>planOperationRetention(records,bindingPrefix,epoch,Date.now()),32,1);
+  }
+  private async maintainBindingRecords(bindingPrefix:string,
     selectMetadata:(keys:readonly string[])=>string[],
-    plan:(keys:readonly string[],records:ReadonlyMap<string,unknown>)=>string[],
+    plan:(keys:readonly string[],records:ReadonlyMap<string,unknown>)=>OperationRetentionPlan,
     maxDeletes:number,recordsPerUnit:number):Promise<number>{
     const db=await this.db();
     return new Promise((resolve,reject)=>{
@@ -304,10 +311,11 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
             if(--remaining!==0)return;
             try{
               if(!usage||usage.count!==keys.length)throw new BrowserError("STORAGE_CORRUPT","Binding maintenance quota ledger differs from inventory.");
-              const deletes=plan(keys,new Map([...records].map(([key,entry])=>[key,entry.value])));
-              if(!deletes.length)return;
-              if(deletes.length>maxDeletes||deletes.length%recordsPerUnit!==0||new Set(deletes).size!==deletes.length||
-                deletes.some(key=>!known.has(key)||!key.startsWith(bindingPrefix+":epoch:")))
+              const {deletes,updates}=plan(keys,new Map([...records].map(([key,entry])=>[key,entry.value])));
+              const changed=[...deletes,...updates.keys()];
+              if(!changed.length)return;
+              if(changed.length>maxDeletes||changed.length%recordsPerUnit!==0||new Set(changed).size!==changed.length||
+                changed.some(key=>!known.has(key)||!key.startsWith(bindingPrefix+":epoch:")))
                 throw new BrowserError("STORAGE_CORRUPT","Invalid exact Binding maintenance plan.");
               const apply=()=>{
                 try{
@@ -317,14 +325,23 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
                     if(!record)throw new BrowserError("STORAGE_CORRUPT","Binding maintenance record is missing.");
                     next=nextUsage(next,record.bytes,null);
                   }
+                  const replacements:Entry[]=[];
+                  for(const [key,value] of updates){
+                    const record=records.get(key);
+                    if(!record)throw new BrowserError("STORAGE_CORRUPT","Binding maintenance record is missing.");
+                    const bytes=encodedEntryBytes(key,value);
+                    next=nextUsage(next,record.bytes,bytes);
+                    replacements.push({key,value,bytes});
+                  }
                   for(const key of deletes)entries.delete(key);
+                  for(const entry of replacements)entries.put(entry);
                   meta.put({key:"usage",...next} satisfies UsageRow);
-                  removed=deletes.length/recordsPerUnit;
+                  removed=changed.length/recordsPerUnit;
                 }catch(error){abort(error);}
               };
               // For GC, read only the bounded orphan candidates after marking.
               // Enqueue requests synchronously inside the same IDB transaction.
-              const missing=deletes.filter(key=>!records.has(key));
+              const missing=changed.filter(key=>!records.has(key));
               if(!missing.length)apply();
               else{
                 let pending=missing.length;
