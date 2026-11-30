@@ -172,7 +172,7 @@ test("checkpoint retention uses only fresh derived Binding authority and never a
  assert.equal((await call()).code,"STALE_EPOCH");
  assert.equal(store.calls.length,1);
  h.revoke();
- assert.equal((await call()).code,"SCOPE_DENIED");
+ assert.equal((await call()).code,"SCOPE_UNBOUND");
  assert.equal(store.calls.length,1);
 });
 
@@ -195,7 +195,7 @@ test("historical checkpoint pin broker accepts only exact current caller and bou
  h.rotate();
  assert.equal((await call(valid)).code,"STALE_EPOCH");
  h.revoke();
- assert.equal((await call(valid)).code,"SCOPE_DENIED");
+ assert.equal((await call(valid)).code,"SCOPE_UNBOUND");
  assert.equal(store.calls.length,1);
 });
 
@@ -214,6 +214,6 @@ test("orphan collection broker derives exact current Binding and rejects stale c
  assert.equal((await call()).removed,32);
  assert.deepEqual(store.calls,[[prefix,7]]);
  h.rotate();assert.equal((await call()).code,"STALE_EPOCH");
- h.revoke();assert.equal((await call()).code,"SCOPE_DENIED");
+ h.revoke();assert.equal((await call()).code,"SCOPE_UNBOUND");
  assert.equal(store.calls.length,1);
 });
