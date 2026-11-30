@@ -286,18 +286,46 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
 }
 async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: DevelopmentContext, fs: FilesystemV2,
   scope: FilesystemCallScope, fetchImpl?: typeof fetch) {
+  await context.assertCurrent();
   const local = await context.vfs.localView();
   const hosts = await context.vfs.store.get<string[]>('perch:fetch-approved-hosts') ?? [];
-  const paths = new Set<string>();
+  const destinations = args.requests.map(request=>request.path);
+  const nativeDestinations = destinations.filter(path=>path.startsWith('src/'));
   const post = args.requests[0]?.method === 'POST';
-  for (const request of args.requests) {
+  // Validate the entire destination plan before acquiring a network effect
+  // permit. Neither a directory collision nor a known blocked native writer
+  // may cause a public POST to be sent.
+  const checkPaths = (paths:string[]) => {
+    try { assertNoFilePathConflicts(paths); }
+    catch(error) {
+      if(error instanceof ToolError) throw new BrowserError(error.code,error.message);
+      throw error;
+    }
+  };
+  checkPaths(destinations);
+  for(const request of args.requests) {
     validatePublicFetchUrl(request.url, hosts);
-    if (paths.has(request.path.toLowerCase())) throw new BrowserError('PATH_DENIED','Retrieval destination collides.');
-    paths.add(request.path.toLowerCase());
-    const metadata = local.files.find(file=>file.path === request.path);
+    if(request.method==='POST' && utf8.encode(request.body).byteLength>262_144)
+      throw new BrowserError('LIMIT_EXCEEDED','Fetch body exceeds 256 KiB.');
+  }
+  let before: Awaited<ReturnType<VirtualFileSystem['snapshot']>>|null = null;
+  if(nativeDestinations.length) {
+    const probe=await context.vfs.adapter.probe();
+    if(!probe.ready||!probe.sourceRead||!probe.sourceWrite||probe.sourceWriteBlocked.length)
+      throw new BrowserError('NATIVE_CONFLICT','Native source is not currently writable.');
+    before=await context.vfs.snapshot();
+  }
+  const existing = new Set([...Object.keys(before?.files??{}),...local.files.map(file=>file.path)]);
+  checkPaths([...new Set([...existing,...destinations])]);
+  for (const request of args.requests) {
+    const metadata = request.path.startsWith('src/')
+      ? (before && Object.hasOwn(before.files,request.path)
+        ? {sha256:await digest(before.files[request.path]!)} : undefined)
+      : local.files.find(file=>file.path === request.path);
     if (request.ifAbsent ? metadata : metadata?.sha256 !== request.ifSha256)
       throw new BrowserError('STALE_REVISION','Retrieval destination precondition failed.');
   }
+  await context.assertCurrent();
   const effect = await digest(JSON.stringify(args.requests));
   await context.permit(post ? 'public-post' : 'public-get', effect);
   let transferred = 0;
@@ -317,13 +345,19 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
       writes.push({path:request.path, encoding:'base64' as const, content:bytesToBase64(response.bytes),
         ifAbsent:request.ifAbsent, ifSha256:request.ifSha256});
       receipts.push({path:request.path,status:response.status,bytes:response.bytes.length,
-        mime:response.contentType.slice(0,128),sha256:await digest(response.bytes)});
+        mime:response.contentType.slice(0,128),sha256:await digest(response.bytes),
+        ...(response.textPreview===undefined?{}:{textPreview:response.textPreview})});
     }
-    const result = await fs.publishWrites({files:writes,expectedLocalRevision:local.revision.value},scope);
-    return {publication:result,receipts};
+    const result = await fs.publishWrites({files:writes,expectedLocalRevision:local.revision.value,
+      ...(before?{expectedSourceRevision:before.nativeRevision}:{})},scope);
+    // A nested publication receipt must never be promoted to a successful
+    // terminal outcome. A verified POST response plus uncertain publication
+    // is at least a partial external effect.
+    const status=post&&result.status!=='SUCCEEDED'?'PARTIAL':result.status;
+    return {status,publication:result,receipts};
   } catch (error) {
     if (post && receipts.length)
-      throw effectError('PARTIAL_EFFECT','Public POST completed but private destination publication did not verify.','PARTIAL');
+      throw effectError('PARTIAL_EFFECT','Public POST completed but destination publication did not verify.','PARTIAL');
     throw error;
   }
 }

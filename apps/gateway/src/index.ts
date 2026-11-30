@@ -457,7 +457,7 @@ async function route(
   }
   if (path === "/setup")
     return html(
-      "<h1>Perch MCP gateway</h1><p>Install the userscript in Firefox with Violentmonkey. Open its Settings, enter this gateway origin and the dashboard bootstrap secret. The URL grants no access.</p><p>This candidate requires the live acceptance checklist before a full release.</p>",
+      "<h1>Perch MCP gateway</h1><p>Install the qualified Perch MCP Firefox extension (XPI). Open its options page and follow the pairing instructions for this gateway origin. The URL grants no access.</p><p>This candidate requires the live acceptance checklist before a full release.</p>",
     );
   const migrationMatch=/^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]+)\/storage-migration$/.exec(path);
   if(migrationMatch) {

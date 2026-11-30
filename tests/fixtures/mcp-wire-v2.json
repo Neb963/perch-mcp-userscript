@@ -1096,7 +1096,7 @@
     },
     {
       "name": "fetch_url",
-      "description": "Retrieve bounded public HTTPS responses into governed scratch paths.",
+      "description": "Retrieve bounded public HTTPS responses into governed scratch or src paths with explicit file preconditions.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
 import { NativeAdapter } from '../../apps/extension/src/adapter.js';
 import { FilesystemV2, type FilesystemCallScope } from '../../apps/extension/src/filesystem-v2.js';
 import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
@@ -313,4 +314,42 @@ test('F02 chunk retry adopts exact durable bytes after lost metadata and rejects
   await f.filesystem.run('write', {mode: 'commit', transferId: start.transferId}, operation(f.scope, 'commit'));
   assert.deepEqual(await (await f.vfs.localView()).read('scratch/file'), bytes);
   assert.equal(f.permits(), 1);
+});
+
+
+test('FETCH-002 native and scratch retrieval preflight and one guarded publication', async()=>{
+  const f=await fixture(1);
+  await f.store.set('perch:fetch-approved-hosts',['example.com']);
+  const calls:string[]=[],permits:string[]=[];
+  const context:DevelopmentContext={
+    envelope:{version:2,operationId:'fetch-native',operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),
+      target:'w2.fixture.1.1',workspaceId:'fixture',assignmentGeneration:1,bindingGeneration:1,epoch:1,
+      grantId:'grant',connectorId:'connector',policyRevision:1,permissionRevision:1,deadlineMs:Date.now()+30000,
+      tool:'fetch_url',args:{requests:[]},permissions:['FETCH_PUBLIC','WRITE_SOURCE'],traceId:'trace'},
+    vfs:f.vfs,signal:new AbortController().signal,assertCurrent:async()=>undefined,
+    permit:async kind=>{permits.push(kind);},recordStep:async()=>undefined,
+    additional:async()=>{throw Error('unexpected');},
+  };
+  const request=(path:string)=>({url:'https://example.com/data',path,ifAbsent:true});
+  let change=false;
+  const fetcher:typeof fetch=async input=>{
+    calls.push(String(input));if(change)f.edit('manual change');
+    return new Response(Uint8Array.of(0,255,1),{headers:{'content-type':'application/octet-stream'}});
+  };
+  for(const destinations of [['src/f0.bin'],['src/f0.bin/nested'],['src/new','src/new/nested'],['src/F0.bin']]){
+    context.envelope.args={requests:destinations.map(request)};
+    await assert.rejects(executeDevelopment(context,undefined,fetcher),(e:unknown)=>e instanceof BrowserError&&['STALE_REVISION','PATH_DENIED'].includes(e.code));
+  }
+  assert.deepEqual(calls,[]);assert.deepEqual(permits,[]);
+  context.envelope.args={requests:[request('src/fetched.bin'),request('scratch/fetched.bin')]};
+  change=true;
+  await assert.rejects(executeDevelopment(context,undefined,fetcher),{code:'STALE_REVISION'});
+  assert.equal(f.files.has('fetched.bin'),false);assert.equal((await f.vfs.localView()).files.length,0);
+  assert.deepEqual(permits,['public-get']);
+  change=false;context.envelope.operationId='fetch-native-2';
+  const result=await executeDevelopment(context,undefined,fetcher) as {status:string;receipts:{path:string;sha256:string}[]};
+  assert.equal(result.status,'SUCCEEDED');assert.equal(result.receipts.length,2);
+  assert.deepEqual(f.files.get('fetched.bin'),Uint8Array.of(0,255,1));
+  assert.deepEqual(await (await f.vfs.localView()).read('scratch/fetched.bin'),Uint8Array.of(0,255,1));
+  assert.deepEqual(permits,['public-get','public-get','source-publication']);
 });
