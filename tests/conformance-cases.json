@@ -594,9 +594,8 @@
         "AUTH-006"
       ],
       "tier": "Integration",
-      "file": null,
-      "name": null,
-      "description": "Pinned SDK authorization code expires after retained lifetime, rejects reuse and emits exact redacted failure classification."
+      "file": "tests/integration/connector-initialize-v2.test.ts",
+      "name": "pinned SDK exchange enforces exact 60-second Registry code deadline without rewriting OAuth KV"
     },
     {
       "id": "SYS-005:no-retired-dispatch",
@@ -627,6 +626,141 @@
       "file": null,
       "name": null,
       "description": "Verify complete offline suite, packaged Worker health and dry-run with exact current head evidence."
+    },
+    {
+      "id": "STORE-003:exact-offline-export",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-recovery-handler.test.ts",
+      "name": "offline operator export selects exact historical scope, fingerprints records and excludes signing keys"
+    },
+    {
+      "id": "STORE-003:stage-ack",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-recovery-handler.test.ts",
+      "name": "offline stage acknowledgement requires exact fenced scope, stopped activation and inspected digest"
+    },
+    {
+      "id": "STORE-003:native-ack",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-recovery-handler.test.ts",
+      "name": "offline native journal acknowledgement requires exact readback and preserves original outcome"
+    },
+    {
+      "id": "STORE-003:vanished-journal",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-recovery-handler.test.ts",
+      "name": "native journal acknowledgement rejects vanished original evidence"
+    },
+    {
+      "id": "FETCH-002:native-publication",
+      "clauses": [
+        "FETCH-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "FETCH-002 native and scratch retrieval preflight and one guarded publication"
+    },
+    {
+      "id": "AUTH-001:ttl-900",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "F16 actual SDK persistent v2 consent, KV expiry and revocation: 900 seconds"
+    },
+    {
+      "id": "AUTH-001:ttl-1800",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "F16 actual SDK persistent v2 consent, KV expiry and revocation: 1800 seconds"
+    },
+    {
+      "id": "AUTH-001:ttl-3600",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "F16 actual SDK persistent v2 consent, KV expiry and revocation: 3600 seconds"
+    },
+    {
+      "id": "AUTH-001:ttl-7200",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "F16 actual SDK persistent v2 consent, KV expiry and revocation: 7200 seconds"
+    },
+    {
+      "id": "AUTH-001:ttl-86400",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "F16 actual SDK persistent v2 consent, KV expiry and revocation: 86400 seconds"
+    },
+    {
+      "id": "AUTH-001:ttl-604800",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "F16 actual SDK persistent v2 consent, KV expiry and revocation: 604800 seconds"
+    },
+    {
+      "id": "AUTH-001:ttl-2592000",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "F16 actual SDK persistent v2 consent, KV expiry and revocation: 2592000 seconds"
+    },
+    {
+      "id": "AUTH-001:ttl-2073600",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "F16 actual SDK persistent v2 consent, KV expiry and revocation: 2073600 seconds"
+    },
+    {
+      "id": "AUTH-001:ttl-31536000",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "F16 actual SDK persistent v2 consent, KV expiry and revocation: 31536000 seconds"
+    },
+    {
+      "id": "AUTH-001:ttl-315360000",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "F16 actual SDK persistent v2 consent, KV expiry and revocation: 315360000 seconds"
     }
   ]
 }

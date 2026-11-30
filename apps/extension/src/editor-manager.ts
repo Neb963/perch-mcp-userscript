@@ -73,7 +73,6 @@ export interface ManagerClient {
       operatorEvidence: string;
     },
   ): Promise<void>;
-  exportWorkspaceEvidence?(workspaceId:string):Promise<string>;
   localRecovery?(workspaceId:string):Promise<{
     revision:string;sourceError?:string;
     holds:Array<{id:string;kind:string;state:string;createdAt:number;paths:string[];baseRevision:string}>;

@@ -1,4 +1,3 @@
-import { exportWorkspaceEvidence } from './binding-storage.js';
 import { APP_VERSION } from "../../../packages/contracts/src/index.js";
 import { NativeAdapter } from "./adapter.js";
 import { LiveLifecycleReadback, NativeLifecycle } from "./lifecycle.js";
@@ -463,7 +462,6 @@ async function start(platform: BrowserPlatform): Promise<void> {
     exportLocalRecovery: scopeId => controller.exportLocalRecovery(scopeId),
     resolveRetainedLocalHold: (scopeId, recordId, expectedInspection, evidence) =>
       controller.resolveRetainedLocalHold(scopeId, recordId, expectedInspection, evidence),
-    exportWorkspaceEvidence: workspaceId => exportWorkspaceEvidence(store,workspaceId),
     resolveLocalHold: (workspaceId,journalId,expectedRevision,evidence) =>
       controller.resolveLocalHold(workspaceId,journalId,expectedRevision,evidence),
     restoreSourceBackup: (backup, intent) => controller.restoreSourceBackup(backup, intent),
