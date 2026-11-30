@@ -1030,6 +1030,26 @@ export class Registry {
         }),
       );
     }
+    if(path==='/internal/v2/operation-journal-proof'){
+      const b=await parseBody(request,8192),operationId=id(b.operationId);
+      return json(this.db.transaction(()=>{
+        const {workspace:w,grant,agent}=this.authorize(b);
+        const core=this.core();
+        const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string}>('permit/'+operationId);
+        const active=['DISPATCHED','RUNNING'].includes(String(b.phase));
+        const terminal=['SUCCEEDED','REJECTED','CANCELLED'].includes(String(b.phase));
+        if(!w.binding||w.contractVersion!==2||core.credentialEpoch!==b.credentialEpoch||
+          w.epoch!==b.epoch||w.bindingRevision!==b.bindingRevision||!parent||
+          parent.workspaceId!==w.id||parent.epoch!==w.epoch||
+          !(parent.state==='consumed'&&parent.target===b.target&&parent.grantId===grant.id||
+            terminal&&parent.state==='terminal')||!(active||terminal))
+          throw new ApiError('SCOPE_DENIED','Exact operation journal authority unavailable.',403);
+        return {operationId,grantId:grant.id,permissions:grant.permissions.filter(p=>w.permissions.includes(p)),
+          storageScope:{workspaceId:w.id,connectorId:agent.id,assignmentGeneration:w.assignmentGeneration,
+            bindingGeneration:w.bindingGeneration,bindingRevision:w.bindingRevision,epoch:w.epoch,
+            installationId:w.binding.browserInstallationId,generatorId:w.binding.generatorId,draftId:w.binding.draftId}};
+      }));
+    }
     if(path==='/internal/v2/capture-proof'){
       const b=await parseBody(request,8192),parsed=captureProofSchema.safeParse(b.capture);
       if(!parsed.success)throw new ApiError('INVALID_INPUT','Exact capture scope required.');

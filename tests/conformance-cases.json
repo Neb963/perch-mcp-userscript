@@ -1010,6 +1010,13 @@
       "name": "strict transfer retirement removes only expired proven predecessor stages and keeps unresolved or foreign evidence"
     },
     {
+      "id": "SCOPE-007:original-operation-journal-proof",
+      "clauses": ["SCOPE-007","AUTH-003","MCP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/firefox-capture-proof.test.ts",
+      "name": "XPI operation journal proof requires exact dispatched operation and original current Grant"
+    },
+    {
       "id": "OP-002:controller-effect-receipt",
       "clauses": ["OP-002"],
       "tier": "Integration",

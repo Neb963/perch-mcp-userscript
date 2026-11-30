@@ -1199,6 +1199,37 @@ export class Workspace {
       if(l.contractVersion!==2 || l.clientKind!=="firefox-xpi")
         throw new ApiError("UPGRADE_REQUIRED",
           "Only the exact single-XPI v2 writer may request scoped storage authority.",409);
+      if(b.operationJournal!==undefined){
+        // Fixed control-plane proof: no source bytes, receipt contents,
+        // dispatch, renewal, or caller-selected permission ceiling.
+        if(Object.keys(b).some(k=>!['workspaceId','epoch','tabInstanceId','operationJournal'].includes(k))||
+          typeof b.operationJournal!=='string'||!/^[a-f0-9-]{36}$/.test(b.operationJournal))
+          throw new ApiError('INVALID_INPUT','Exact operation journal identity required.');
+        const operationId=id(b.operationJournal);
+        const eligible=(o:Operation|undefined):o is Operation=>!!o&&
+          o.target===encodeTarget({workspaceId:l.workspaceId,assignmentGeneration:l.assignmentGeneration!,bindingGeneration:l.bindingGeneration!})&&
+          o.workspaceId===l.workspaceId&&o.epoch===l.epoch&&o.tabInstanceId===l.tabInstanceId&&
+          o.bindingRevision===l.bindingRevision&&o.props.contractVersion===2&&
+          (['DISPATCHED','RUNNING'].includes(o.phase)&&!o.cancelRequested&&o.deadlineMs>Date.now()||
+           ['SUCCEEDED','REJECTED','CANCELLED'].includes(o.phase)&&o.terminalAt!==undefined&&
+           o.terminalAt+600_000>Date.now()&&!!o.terminalResultDigest);
+        const op=this.operations.get('operation/'+operationId);
+        if(!eligible(op))throw new ApiError('SCOPE_DENIED','No exact authorized operation journal.',403);
+        const phase=op.phase,terminalDigest=op.terminalResultDigest??null;
+        const proof=await rpc<{operationId:string;grantId:string;storageScope:unknown;permissions:string[]}>(registry(this.env),
+          '/internal/v2/operation-journal-proof',{props:op.props,agentId:op.agentId,target:op.target,
+            operationId,phase,epoch:l.epoch,bindingRevision:l.bindingRevision,credentialEpoch:l.credentialEpoch,
+            permissions:op.requiredPermissions,mutating:op.mutating,tool:op.tool});
+        const active=this.db.get<Lease>('lease'),current=this.operations.get('operation/'+operationId);
+        if(!active||active.secretHash!==l.secretHash||active.epoch!==l.epoch||
+          active.tabInstanceId!==l.tabInstanceId||active.expiresAt<=Date.now()||
+          !eligible(current)||current.phase!==phase||(current.terminalResultDigest??null)!==terminalDigest||
+          proof.operationId!==operationId||proof.grantId!==op.props.grantId)
+          throw new ApiError('REVOKED','Operation journal authority changed.',403);
+        const expiresAt=Math.min(active.expiresAt,Date.now()+5000,
+          current.terminalAt===undefined?current.deadlineMs:current.terminalAt+600_000);
+        return json({...proof,phase,tool:op.tool,deadlineMs:op.deadlineMs,terminalDigest,expiresAt});
+      }
       if(b.capture!==undefined){
         // Fixed non-renewing capture proof variant. It cannot acquire pixels,
         // consume a segment, renew a lease or expose source/operation results.

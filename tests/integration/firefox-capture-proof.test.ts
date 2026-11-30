@@ -55,3 +55,51 @@ test('XPI capture proof requires original running SDK operation, exact consumed 
     await assert.rejects(proof(),/REVOKED|SCOPE_DENIED/);
   }finally{await h.close();}
 });
+
+test('XPI operation journal proof requires exact dispatched operation and original current Grant',async()=>{
+  const h=await createCapacityHarness(0,developmentFixtureFlags);
+  try{
+    const permissions=['COMPUTE'];
+    const connector=await h.request('/api/v1/admin/connectors',{
+      expectedRevision:(await h.get('/api/v1/admin/state')).revision,label:'Restricted compute',permissionCeiling:permissions});
+    const w=await h.request('/api/v1/admin/workspaces',{label:'Restricted',contractVersion:2,
+      connectorId:connector.id,expectedConnectorRevision:connector.revision,permissions});
+    const binding={generatorId:'restricted-fixture',slug:'restricted-fixture',draftId:'',browserInstallationId:'capacity-browser'};
+    const tabInstanceId='restricted-fixture';
+    const rebind=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId:w.id,
+      expectedRevision:w.revision,binding,tabInstanceId,adapterVersion:'2'});
+    const bound=await h.request('/api/v1/admin/workspaces/'+w.id+'/rebind',{
+      expectedRevision:w.revision,expectedConnectorRevision:connector.revision,binding,bindingProof:rebind.proof});
+    const lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:w.id,binding,
+      tabInstanceId,adapterVersion:'2',clientKind:'firefox-xpi'});
+    const f:CapacityFixture={workspaceId:String(w.id),agentId:String(connector.id),binding,lease,props:{},permissions};
+    const token=await issueSyntheticToken(h,f);
+    const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),
+      bindingGeneration:Number(bound.bindingGeneration)});
+    const admitted=await syntheticMcp(h,f,token,'execute_js',{target,js:'return 42;',access:{},waitMs:0});
+    const operationId=String(admitted.operationId);
+    const proof=(id=operationId)=>h.browser(f,'storage-scope',{operationJournal:id});
+    await assert.rejects(proof(),/SCOPE_DENIED/);
+    const poll=await h.browser(f,'poll',{waitMs:0});
+    const e=browserEnvelopeV2.parse((poll.operations as unknown[])[0]);
+    assert.equal(e.operationId,operationId);
+    const dispatched=await proof();
+    assert.equal(dispatched.phase,'DISPATCHED');
+    assert.equal(dispatched.grantId,e.grantId);
+    assert.deepEqual(dispatched.permissions,['COMPUTE']);
+    assert.equal(dispatched.tool,'execute_js');
+    assert.equal(dispatched.deadlineMs,e.deadlineMs);
+    assert.equal(dispatched.terminalDigest,null);
+    await assert.rejects(proof(crypto.randomUUID()),/SCOPE_DENIED/);
+    await assert.rejects(h.browser(f,'storage-scope',{operationJournal:operationId,capture:{}}),/INVALID_INPUT/);
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    assert.equal((await proof()).phase,'RUNNING');
+    await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE',data:{result:42}}});
+    const accepted=await proof();
+    assert.equal(accepted.phase,'SUCCEEDED');
+    assert.match(String(accepted.terminalDigest),/^[a-f0-9]{64}$/);
+    assert.ok(!JSON.stringify(accepted).includes('"result"'));
+    await h.request('/api/v1/admin/grants/'+e.grantId+'/revoke',{expectedRevision:1});
+    await assert.rejects(proof(),/REVOKED|SCOPE_DENIED/);
+  }finally{await h.close();}
+});
