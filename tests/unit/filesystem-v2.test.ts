@@ -448,3 +448,24 @@ test('contradictory terminal transfer is retained despite expired settlement mar
   assert.deepEqual(await f.store.get(key),corrupt);
   assert.equal(f.permits(),1);
 });
+
+test('FS-005 invalid transfer start never reserves bytes or changes retained records', async () => {
+  const f=await fixture(), sha256=await digest(new Uint8Array());
+  const start={mode:'start',path:'scratch/example',totalBytes:0,sha256,encoding:'utf8'};
+  const beforeKeys=await f.store.list();
+  const before=await Promise.all(beforeKeys.map(async key=>[key,await f.store.get(key)]));
+  for (const invalid of [
+    {}, {expectedSourceRevision:sha256}, {ifAbsent:true,ifSha256:sha256},
+    {path:'main.pjs',ifAbsent:true}, {path:'index.html',ifAbsent:true},
+    {path:'src/example',expectedLocalRevision:'1:'+sha256}
+  ]) await assert.rejects(f.filesystem.run('write',{...start,...invalid},f.scope),expectCode('INVALID_INPUT'));
+  assert.deepEqual(await f.store.list(),beforeKeys);
+  assert.deepEqual(await Promise.all(beforeKeys.map(async key=>[key,await f.store.get(key)])),before);
+  assert.equal(f.permits(),0);
+  assert.equal(f.reads(),0);
+  assert.equal(f.page.modelTextEditor.getValue(),'output\n  line\n');
+  const begun=await f.filesystem.run('write',{...start,ifAbsent:true},f.scope) as {transferId:string;offset:number};
+  assert.match(begun.transferId,/^[a-f0-9-]{36}$/);
+  assert.equal(begun.offset,0);
+  assert.equal(f.permits(),0);
+});

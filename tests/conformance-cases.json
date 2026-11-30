@@ -1639,6 +1639,24 @@
       "file": null,
       "name": null,
       "description": "Use packaged Firefox background, real document lifecycle and IndexedDB restart; verify scope denial and original-scope offline operator recovery without gateway."
+    },
+    {
+      "id": "FS-005:start-admission-preconditions",
+      "clauses": [
+        "FS-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "FS-005 transfer start admission rejects invalid destination preconditions"
+    },
+    {
+      "id": "FS-005:start-storage-preconditions",
+      "clauses": [
+        "FS-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "FS-005 invalid transfer start never reserves bytes or changes retained records"
     }
   ]
 }

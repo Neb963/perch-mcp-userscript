@@ -1,4 +1,5 @@
-import { filesystemV2Schemas, type FilesystemArgs, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
+import { filesystemV2Schemas, preflightTransferStart, type FilesystemArgs, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
+import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes, utf8,
   type FileWrite } from './native-types.js';
 import {checkTransfer,assertOpenTransferPrefix,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation} from './transfer-state.js';
@@ -433,9 +434,11 @@ export class TransferSession {
     const prefix = namespace.epochPrefix + ':transfer:';
     const store = this.vfs.store;
     if (args.mode === 'start') {
-      if (args.ifAbsent && args.ifSha256 || !args.ifAbsent && !args.ifSha256 &&
-          (nativePath(args.path) ? !args.expectedSourceRevision : !args.expectedLocalRevision))
-        throw new BrowserError('INVALID_INPUT', 'Supply the destination precondition at transfer start.');
+      try { preflightTransferStart(args); }
+      catch (error) {
+        if (error instanceof ToolError) throw new BrowserError(error.code, error.message, error.recovery);
+        throw error;
+      }
       const start = {...transferOperation(scope), digest: await digest(JSON.stringify(args))};
       const retired = await store.pruneBindingTransfers?.(namespace.bindingPrefix,namespace.epoch) ?? 0;
       await scope.assertCurrent();

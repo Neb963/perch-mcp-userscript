@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { base64Length, filesystemV2Schemas, filesystemInlineWriteSchema, filesystemV2Permissions, preflightBatchMutation, type FilesystemToolV2 } from './filesystem-v2.js';
+import { base64Length, filesystemV2Schemas, filesystemInlineWriteSchema, filesystemV2Permissions, preflightBatchMutation, preflightTransferStart, type FilesystemToolV2 } from './filesystem-v2.js';
 import { cancelOperationV2Schema, deliveryFields, operationKeySchema, operationStatusV2Schema, targetV2Schema } from './operations-v2.js';
 import { assertNoFilePathConflicts, assertNoPathCollisions, canonicalPath } from './paths.js';
 import { LIMITS } from './envelopes.js';
@@ -309,6 +309,7 @@ export function parseDevelopmentCall(name: string, raw: unknown) {
     if (tool === 'write') {
       const args = parsed.data as z.infer<typeof filesystemV2Schemas.write>;
       if ('files' in args) preflightBatchMutation({tool:'write',args});
+      else if (args.mode === 'start') preflightTransferStart(args);
       else if (args.mode === 'chunk') base64Length(args.data);
     } else if (tool === 'delete') {
       preflightBatchMutation({tool:'delete',args:parsed.data as z.infer<typeof filesystemV2Schemas.delete>});

@@ -66,6 +66,17 @@ export const filesystemV2JsonSchemas = Object.fromEntries(Object.entries(filesys
   name, z.toJSONSchema(schema, {target: 'draft-7', io: 'input'}),
 ]));
 export const filesystemInlineWriteSchema = inline;
+
+/** Validate the transfer destination without reading it or reserving storage. */
+export function preflightTransferStart(args: Extract<FilesystemArgs<'write'>, {mode:'start'}>): void {
+  if (args.ifAbsent && args.ifSha256)
+    throw new ToolError('INVALID_INPUT', 'A file cannot require both absence and an existing digest.');
+  if (args.ifAbsent && (args.path === 'main.pjs' || args.path === 'index.html'))
+    throw new ToolError('INVALID_INPUT', 'A fixed native panel can only be replaced.');
+  const revision = args.path.startsWith('scratch/') ? args.expectedLocalRevision : args.expectedSourceRevision;
+  if (!args.ifAbsent && !args.ifSha256 && !revision)
+    throw new ToolError('INVALID_INPUT', 'Supply the destination precondition at transfer start.');
+}
 export function filesystemV2Permissions(name: FilesystemToolV2, args: Record<string, unknown>): string[] {
   if (name === 'read' || name === 'list_files') return ['READ_SOURCE'];
   if (name === 'write' && ['start', 'chunk', 'abort'].includes(String(args.mode))) return ['WRITE_SOURCE'];

@@ -74,21 +74,24 @@ for(const c of evidence?.cases??[]){
 }
 const results=definitions.cases.map(c=>{
   const seen=c.file?outcomes.get(c.file+'\0'+c.name):null;
-  const status=c.file===null?'MISSING_CASE':!evidence?'NOT_RUN':!seen?'MISSING_RESULT':seen.length!==1?'AMBIGUOUS_RESULT':seen[0];
+  const external=c.tier==='Owner'?'PENDING_OWNER':c.tier==='Browser'?'PENDING_BROWSER':null;
+  const status=c.file===null?(external??'MISSING_CASE'):!evidence?'NOT_RUN':!seen?'MISSING_RESULT':seen.length!==1?'AMBIGUOUS_RESULT':seen[0];
   return {id:c.id,clauses:c.clauses,tier:c.tier,status};
 });
 const byId=new Map(results.map(c=>[c.id,c]));
 const atomicResults=[...obligations.values()].map(o=>{
   const cases=o.cases.map(id=>({id,status:byId.get(id)?.status??'MISSING_CASE_DEFINITION'}));
-  const status=o.tier==='Owner'?'PENDING_OWNER':o.tier==='Browser'?'PENDING_BROWSER':cases.every(c=>c.status==='PASS')?'PASS':'INCOMPLETE';
+  const external=o.tier==='Owner'?'PENDING_OWNER':o.tier==='Browser'?'PENDING_BROWSER':null;
+  const status=cases.every(c=>c.status===(external??'PASS'))?(external??'PASS'):'INCOMPLETE';
   return {...o,status,cases};
 });
 const coverage=[];
 for(const [id,tiers] of clauses)for(const tier of tiers){
   const mapped=results.filter(c=>c.clauses.includes(id)&&c.tier===tier);
   const atomic=atomicResults.filter(o=>o.clause===id&&o.tier===tier);
-  const status=tier==='Owner'?'PENDING_OWNER':tier==='Browser'?'PENDING_BROWSER':(!atomic.length||unstructured.has(id))?'UNREVIEWED_OBLIGATIONS':
-    atomic.every(o=>o.status==='PASS')&&mapped.every(c=>c.status==='PASS')?'PASS':'INCOMPLETE';
+  const expected=tier==='Owner'?'PENDING_OWNER':tier==='Browser'?'PENDING_BROWSER':'PASS';
+  const status=(!atomic.length||unstructured.has(id))?'UNREVIEWED_OBLIGATIONS':
+    atomic.every(o=>o.status===expected)&&mapped.every(c=>c.status===expected)?expected:'INCOMPLETE';
   coverage.push({id,tier,status,obligations:atomic.map(o=>o.id),cases:mapped.map(c=>c.id)});
 }
 const counts=evidence?.summary?.counts;
@@ -100,10 +103,16 @@ const evidenceConsistent=!!counts&&evidence.cases.length===counts.tests&&
   outcomeCounts.TODO===counts.todo&&outcomeCounts.FAIL===counts.failed+counts.cancelled;
 const runnerComplete=evidenceConsistent&&evidence?.summary?.success===true&&Number.isSafeInteger(counts?.tests)&&counts.tests>0&&
   counts.passed===counts.tests&&['failed','cancelled','skipped','todo'].every(k=>counts[k]===0);
-const offlineComplete=runnerComplete&&coverage.filter(x=>x.tier==='Unit'||x.tier==='Integration').every(x=>x.status==='PASS');
+// A deferred external observation is legitimate only after the obligation and
+// its mandatory case definitions exist. Unreviewed or missing external cases
+// must not disappear behind a generic PENDING tier.
+const specificationComplete=coverage.every(x=>x.status!=='UNREVIEWED_OBLIGATIONS')&&
+  atomicResults.every(o=>o.cases.every(c=>c.status!=='MISSING_CASE_DEFINITION'));
+const offlineComplete=runnerComplete&&specificationComplete&&
+  coverage.every(x=>['PASS','PENDING_BROWSER','PENDING_OWNER'].includes(x.status));
 const report={schemaVersion:2,...identity,nodeVersion:evidence?.nodeVersion??null,platform:evidence?.platform??null,testSummary:evidence?.summary??null,
-  offlineComplete,evidenceConsistent,browserComplete:false,ownerAccepted:false,coverage,atomicResults,results};
+  offlineComplete,specificationComplete,evidenceConsistent,browserComplete:false,ownerAccepted:false,coverage,atomicResults,results};
 const out=arg('--out');
 if(out){mkdirSync(dirname(out),{recursive:true});writeFileSync(out,JSON.stringify(report,null,2)+'\n');}
-console.log(JSON.stringify({sourceCommit,sourceTree,clauses:clauses.size,obligations:obligations.size,cases:results.length,evidenceConsistent,offlineComplete,unresolved:coverage.filter(c=>c.status!=='PASS').length}));
+console.log(JSON.stringify({sourceCommit,sourceTree,clauses:clauses.size,obligations:obligations.size,cases:results.length,evidenceConsistent,specificationComplete,offlineComplete,unresolved:coverage.filter(c=>c.status!=='PASS').length}));
 if(process.argv.includes('--strict')&&!offlineComplete)process.exitCode=1;

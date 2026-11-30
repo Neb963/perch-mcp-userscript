@@ -77,6 +77,24 @@ test('mandatory obligations fail closed independently of the registered test inv
     }
     put('SPEC.md',originalSpec);git('add','.');git('commit','-qm','restore atomic fixture');evidence(results);
     assert.equal(run().status,0);
+    // Deferral permits an external observation, not an undefined obligation.
+    const planned={id:'EXT-001:real-browser',clauses:['EXT-001'],tier:'Browser',file:null,name:null,description:'Verify the packaged fixture.'};
+    const externalSpec=originalSpec+'\n**EXT-001 — Browser fixture.** [Browser]\n\n- **EXT-001.01** [Browser] Verify real browser behavior. Cases: `EXT-001:real-browser`.\n';
+    put('SPEC.md',externalSpec);mapping([a,b]);evidence(results);
+    assert.notEqual(run().status,0);
+    assert.equal(JSON.parse(readFileSync(reportPath,'utf8')).specificationComplete,false);
+    mapping([a,b,planned]);evidence(results);
+    assert.equal(run().status,0);
+    let externalReport=JSON.parse(readFileSync(reportPath,'utf8'));
+    assert.equal(externalReport.specificationComplete,true);
+    assert.equal(externalReport.browserComplete,false);
+    assert.equal(externalReport.coverage.find((x:{id:string})=>x.id==='EXT-001').status,'PENDING_BROWSER');
+    put('SPEC.md',externalSpec+'\nAdditional browser-only behavior.\n');mapping([a,b,planned]);evidence(results);
+    assert.notEqual(run().status,0);
+    externalReport=JSON.parse(readFileSync(reportPath,'utf8'));
+    assert.equal(externalReport.coverage.find((x:{id:string})=>x.id==='EXT-001').status,'UNREVIEWED_OBLIGATIONS');
+    put('SPEC.md',originalSpec);mapping([a,b]);evidence(results);
+    assert.equal(run().status,0);
     evidence(results,{sourceTree:'0'.repeat(40)});assert.match(run().stderr,/exact current source/);
     evidence(results);put(a.file,'// changed\n');assert.match(run().stderr,/clean source tree/);git('checkout','--',a.file);
     put('tests/unit/untracked.test.ts','// untracked\n');assert.match(run().stderr,/clean source tree/);rmSync(join(cwd,'tests/unit/untracked.test.ts'));

@@ -858,3 +858,19 @@ test('C20 diagnostics fence revocation and epoch, retain explicit collector loss
     await assert.rejects(p.run('preview_diagnostics',{},f.context,scope),{code:'STALE_EPOCH'});
   } finally {p.dispose();dom.window.close();}
 });
+
+test('FS-005 transfer start admission rejects invalid destination preconditions', () => {
+  const target='w2.workspace.1.1', operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+  const sha256='a'.repeat(64), expectedLocalRevision='1:'+sha256;
+  const start={target,operationKey,mode:'start',path:'scratch/example',totalBytes:0,sha256,encoding:'utf8'};
+  for (const invalid of [
+    {}, {expectedSourceRevision:sha256}, {ifAbsent:true,ifSha256:sha256},
+    {path:'main.pjs',ifAbsent:true}, {path:'index.html',ifAbsent:true},
+    {path:'src/example',expectedLocalRevision}
+  ]) assert.throws(()=>parseDevelopmentCall('write',{...start,...invalid}),
+    (error:unknown)=>error instanceof ToolError&&error.code==='INVALID_INPUT');
+  for (const valid of [
+    {ifAbsent:true},{ifSha256:sha256},{expectedLocalRevision},
+    {path:'main.pjs',expectedSourceRevision:sha256},{path:'src/example',ifAbsent:true}
+  ]) assert.equal(parseDevelopmentCall('write',{...start,...valid}).name,'write');
+});
