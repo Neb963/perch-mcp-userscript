@@ -968,6 +968,20 @@
       "name": "terminal retention preserves transfer references and uncorrelated historical journals"
     },
     {
+      "id": "FS-005:terminal-transfer-receipt-fence",
+      "clauses": ["FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "F02 mismatched committed transfer receipt stays held without replay or cleanup"
+    },
+    {
+      "id": "STORE-003:transfer-retirement-receipt-fence",
+      "clauses": ["STORE-003","FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "predecessor transfer retirement requires exact terminal receipt identity and destination"
+    },
+    {
       "id": "STORE-003:terminal-retention-authority",
       "clauses": [
         "STORE-003"

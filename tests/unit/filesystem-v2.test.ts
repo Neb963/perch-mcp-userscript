@@ -353,3 +353,33 @@ test('FETCH-002 native and scratch retrieval preflight and one guarded publicati
   assert.deepEqual(await (await f.vfs.localView()).read('scratch/fetched.bin'),Uint8Array.of(0,255,1));
   assert.deepEqual(permits,['public-get','public-get','source-publication']);
 });
+
+
+test("F02 mismatched committed transfer receipt stays held without replay or cleanup",async()=>{
+  const f=await fixture(0);
+  const start=await f.filesystem.run('write',await emptyStart('scratch/file'),operation(f.scope,'start')) as {transferId:string};
+  const commit={mode:'commit',transferId:start.transferId};
+  const first=operation(f.scope,'commit');
+  const receipt=await f.filesystem.run('write',commit,first) as Record<string,unknown>;
+  assert.equal(receipt.status,'SUCCEEDED');
+  const key=`${f.vfs.prefix}:transfer:${start.transferId}:meta`;
+  const original=(await f.store.get<Record<string,unknown>>(key))!;
+  for(const altered of [
+    {...receipt,transferId:crypto.randomUUID()},
+    {...receipt,commitOperationId:'another-operation'},
+    {...receipt,commitOperationKey:operation(f.scope,'another').operationKey},
+    {...receipt,committed:['scratch/foreign']}
+  ]){
+    const corrupt={...original,result:altered};
+    await f.store.set(key,corrupt);
+    const replay=await f.filesystem.run('write',commit,operation(f.scope,'retry')) as Record<string,unknown>;
+    assert.equal(replay.status,'UNKNOWN');
+    assert.equal(replay.transferState,'HOLD');
+    assert.equal(replay.commitOperationId,first.operationId);
+    assert.equal(replay.commitOperationKey,first.operationKey);
+    assert.equal(replay.committed,undefined);
+    assert.deepEqual(await f.store.get(key),corrupt);
+  }
+  assert.equal(f.permits(),1);
+  assert.deepEqual(await (await f.vfs.localView()).read('scratch/file'),new Uint8Array());
+});

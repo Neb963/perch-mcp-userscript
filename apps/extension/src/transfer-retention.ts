@@ -56,7 +56,7 @@ export function planTransferRetention(keys:readonly string[],records:ReadonlyMap
       !stage.start||!validId(stage.start.operationId)||typeof stage.start.digest!=='string'||!sha256.test(stage.start.digest)||
       (stage.commit&&!validId(stage.commit.operationId)))continue;
     if(protectedIds.has(stage.start.operationId)||stage.commit&&protectedIds.has(stage.commit.operationId))continue;
-    const state=transferState(stage);
+    const state=transferState(stage,transferKey.exec(key.slice(prefix.length))![2]!);
     const ordinary=state==='OPEN'&&!stage.commit&&!stage.result||
       (state==='ABORTED'||state==='REJECTED')&&!stage.result||
       state==='COMMITTED'&&stage.commit!==undefined&&stage.result?.status==='SUCCEEDED'&&

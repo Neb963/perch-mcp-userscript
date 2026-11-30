@@ -375,3 +375,19 @@ test("terminal retention preserves transfer references and uncorrelated historic
  for(const id of ["start","commit"])assert.deepEqual(await store.get(key(id)),row(id));
  assert.ok(await store.get(transfer));
 });
+
+
+test("predecessor transfer retirement requires exact terminal receipt identity and destination",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:install:workspace:1:1:"+"a".repeat(64),old=Date.now()-600000;
+ const id=(i:number)=>String(i).padStart(8,"0")+"-1111-4111-8111-111111111111";
+ const key=(i:number)=>prefix+":epoch:1:transfer:"+id(i)+":meta";
+ const row=(i:number)=>({version:2,transitionId:id(i+10),target:"w2.workspace.1.1",grantId:"grant",path:"scratch/file",encoding:"base64",totalBytes:0,sha256:"b".repeat(64),expiresAt:old,cursor:0,state:"COMMITTED",chunks:[],start:{operationId:"start-"+i,operationKey:null,digest:"c".repeat(64)},commit:{operationId:"commit-"+i,operationKey:null},result:{status:"SUCCEEDED",transferId:id(i),commitOperationId:"commit-"+i,commitOperationKey:null,committed:["scratch/file"]}});
+ await store.set(key(1),row(1));
+ await store.set(key(2),{...row(2),result:{...row(2).result,transferId:id(1)}});
+ await store.set(key(3),{...row(3),result:{...row(3).result,committed:["scratch/foreign"]}});
+ assert.equal(await store.pruneBindingTransfers(prefix,2),1);
+ assert.equal(await store.get(key(1)),undefined);
+ assert.ok(await store.get(key(2)));assert.ok(await store.get(key(3)));
+ assert.equal(await store.pruneBindingTransfers(prefix,2),0);
+});

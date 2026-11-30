@@ -34,9 +34,20 @@ export const maxFileBytes = 16 * 1024 * 1024;
 export const chunkBytes = 192 * 1024;
 
 const stringByteLength=(value:unknown)=>utf8.encode(JSON.stringify(value)).length;
-export function transferState(stage: Transfer): TransferState {
-  if (stage.state === 'COMMITTING' ||
-      stage.state === 'COMMITTED' && stage.result?.status !== 'SUCCEEDED') return 'HOLD';
+/** A terminal success is evidence only for the exact retained transfer,
+ * original commit intent and one declared destination. Do not convert a
+ * contradictory receipt into a successful replay or deletion authority. */
+export function transferState(stage: Transfer, transferId:string): TransferState {
+  if(stage.state==='COMMITTING')return 'HOLD';
+  if(stage.state==='COMMITTED'){
+    const receipt=stage.result,commit=stage.commit;
+    if(!commit||typeof commit.operationId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(commit.operationId)||
+      !(commit.operationKey===null||typeof commit.operationKey==='string')||
+      receipt?.status!=='SUCCEEDED'||receipt.transferId!==transferId||
+      receipt.commitOperationId!==commit.operationId||receipt.commitOperationKey!==commit.operationKey||
+      !Array.isArray(receipt.committed)||receipt.committed.length!==1||receipt.committed[0]!==stage.path)
+      return 'HOLD';
+  }
   return stage.state;
 }
 

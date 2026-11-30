@@ -46,7 +46,7 @@ export function planOperationRetention(records:ReadonlyMap<string,unknown>,bindi
           throw new BrowserError('STORAGE_CORRUPT','Malformed retained transfer operation reference.');
         protectedIds.add(operation.operationId);
       }
-      const state=transferState(stage);
+      const state=transferState(stage,suffix.slice('transfer:'.length,-':meta'.length));
       if((state==='VERIFYING'||state==='DISPATCHED'||state==='HOLD')&&!stage.commit)ambiguous=true;
       continue;
     }

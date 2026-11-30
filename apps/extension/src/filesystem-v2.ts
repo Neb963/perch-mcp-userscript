@@ -42,7 +42,8 @@ function transferOperation(scope: FilesystemCallScope): TransferOperation {
 }
 
 function holdResult(stage: Transfer, transferId: string): Record<string, unknown> {
-  return {...stage.result, status: stage.result?.status === 'PARTIAL' ? 'PARTIAL' : 'UNKNOWN',
+  const evidence=stage.result?.status==='PARTIAL'||stage.result?.status==='UNKNOWN'?stage.result:undefined;
+  return {...evidence, status: evidence?.status === 'PARTIAL' ? 'PARTIAL' : 'UNKNOWN',
     transferState: 'HOLD', transferId,
     commitOperationId: stage.commit?.operationId ?? null, commitOperationKey: stage.commit?.operationKey ?? null};
 }
@@ -384,7 +385,10 @@ export class FilesystemV2 {
         rejection: {code: 'CONFLICT', message: 'Earlier commit stopped before publication.'},
         retainUntil: Math.max(stage.expiresAt, Date.now() + transferLifetime)});
     }
-    if (!stage.commit || !['DISPATCHED', 'HOLD'].includes(transferState(stage))) return stage;
+    // Preserve contradictory terminal metadata for explicit recovery. A
+    // success-shaped but mismatched receipt cannot authorize replay or cleanup.
+    if(stage.state==='COMMITTED')return stage;
+    if (!stage.commit || !['DISPATCHED', 'HOLD'].includes(transferState(stage,transferId))) return stage;
     const epochPrefix = key.slice(0, key.lastIndexOf(':transfer:'));
     const receipt = await this.vfs.transferPublicationReceipt(stage.commit.operationId, stage.path, epochPrefix);
     if (receipt?.state === 'REJECTED') {
@@ -443,7 +447,7 @@ export class FilesystemV2 {
           const transferId = key.slice(-41, -5);
           stage = await this.recoverTransfer(key, stage, transferId, scope);
         }
-        const state = transferState(stage);
+        const state = transferState(stage,key.slice(-41,-5));
         const held = (state === 'VERIFYING' || state === 'DISPATCHED' || state === 'HOLD') && !stage.retentionSettled;
         if (held || state === 'OPEN' && stage.expiresAt > Date.now()) open.push(stage);
         else if (key.startsWith(prefix) && cleanupBudget > 0) {
@@ -469,7 +473,7 @@ export class FilesystemV2 {
       throw new BrowserError('NOT_FOUND', 'Transfer is unavailable in this operation scope.');
     let stage = checkTransfer(raw);
     if (args.mode !== 'chunk') stage = await this.recoverTransfer(key, stage, args.transferId, scope);
-    const state = transferState(stage);
+    const state = transferState(stage,args.transferId);
     if (scope.transferRecoveryOnly) {
       if (state === 'OPEN')
         throw new BrowserError('SCOPE_DENIED', 'Transfer has no previous publication to inspect while a Workspace Hold is unresolved.');
