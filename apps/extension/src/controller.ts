@@ -1324,7 +1324,10 @@ export class BrowserController {
         message:'Inspect exact operation or step evidence.',retryable:false,recovery:'Reconcile recorded effects before another mutation.'};
     } catch (error) {
       const fault = error as {code?:string;effectState?:string};
-      const code = errorCodes.includes(fault.code as (typeof errorCodes)[number]) ? fault.code! : 'PROVIDER_REJECTED';
+      // Internal storage acknowledgement uncertainty is an unknown effect,
+      // not a provider rejection or proof of no mutation.
+      const code = fault.code === 'STORAGE_EFFECT_UNKNOWN' ? 'EFFECT_UNKNOWN' :
+        errorCodes.includes(fault.code as (typeof errorCodes)[number]) ? fault.code! : 'PROVIDER_REJECTED';
       const unknown = fault.effectState==='UNKNOWN' || code==='EFFECT_UNKNOWN';
       const status = fault.effectState==='PARTIAL'?'PARTIAL':unknown?'UNKNOWN':code==='CANCELLED'?'CANCELLED':'REJECTED';
       const detail = envelope.tool==='capture_page_image' && code==='UNSUPPORTED_INTERFACE' && error instanceof BrowserError

@@ -5,7 +5,7 @@ Status: implementation incomplete; not offline ready or accepted.
 
 ## Verified checkpoint
 
-[CI 46346394488](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46346394488), commit `48737ac280d9071c706e9045d84067d5eeeb1348`, tree `3024bac849c23377f551f0675459c522e8600df5`: 938 passed, zero failed/skipped/cancelled/todo; full transition workflow passed (typecheck, capacity, packaging, integrity, offline Worker dry-run). 73 groups, 48 atomic obligations, 129 cases, 174 unresolved tier entries, offlineComplete=false. No packaged Firefox or owner acceptance inferred.
+[CI 46347051000](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46347051000), commit `3751b5bb03a348538ca884317b0ee0a891e21515`, tree `814f0934af860593d55ed4a97844a60d3e273fe5`: 938 passed, zero failed/skipped/cancelled/todo; typecheck, capacity, packaging, artifact integrity and offline Worker dry-run passed. 73 groups, 72 atomic obligations, 157 cases, 176 unresolved tier entries, offlineComplete=false. No packaged Firefox or owner acceptance inferred.
 
 ## Completed phases and dependencies
 
@@ -26,7 +26,7 @@ C00–C13 recorded complete; retain existing implementation. Reopen C05/C06/C08/
 
 ## Current candidate and verification
 
-Verified: C14 rejects empty transfer chunks before storage mutation; C08 gate rejects partial group coverage. Candidate: CAP-001–004 atomic requirements and mandatory cases, with directly reviewed synthetic tests mapped separately from actual packaged Firefox and owner gaps. Exact-head transition CI pending. No capture capability or tier elevated. OP-004 disconnect/deadline and image parity remain gaps. Handoff-only CI selection retained.
+Verified: CAP-001–004 decomposed, synthetic cases distinguished from real browser/owner gaps. Candidate (C14/OP-002/OP-005): classify privileged storage acknowledgement uncertainty as UNKNOWN/PARTIAL, not REJECTED/NONE; allow read-only compacted acknowledged ordinary journal metadata only under matching terminal proof. Added controller/SDK fault injection, batch stop/partial and compacted journal negative cases. Exact-head transition CI pending. OP-004 disconnect/deadline and image parity remain gaps.
 
 ## Blockers / deferred qualification
 
@@ -37,4 +37,4 @@ Verified: C14 rejects empty transfer chunks before storage mutation; C08 gate re
 
 ## Resume
 
-Next action: audit WRITE_SOURCE-only private publication and historical recovery/retirement paths against SPEC (C14/C16), while independently hardening conformance and compressing canonical obligations; preserve exact wire fixture and protected identifiers. Verify current candidate CI; complete the operation-specific write-only staging/publication boundary before retirement. Exact project IMPLEMENTATION.md was not accessible through this checkout or project file search; follow the explicit directive and recorded dependencies without claiming phase exit.
+Next action: audit WRITE_SOURCE-only private publication and historical recovery/retirement paths against SPEC (C14/C16), while independently hardening conformance and compressing canonical obligations; preserve exact wire fixture and protected identifiers. Verify current candidate CI; complete the operation-specific write-only staging/publication boundary before retirement. Project IMPLEMENTATION.md is available in the attached project file; follow its dependencies and the corrective directive. No phase exit claimed.

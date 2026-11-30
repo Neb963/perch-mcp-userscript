@@ -169,3 +169,23 @@ test('F08 net-zero coalesced publication retains proof of no effects', async () 
   assert.deepEqual(f.permits, []);
   assert.deepEqual((await f.vfs.localView()).files, []);
 });
+
+
+test('OP-005 batch storage acknowledgement uncertainty is retained and stops successors', async () => {
+  for (const priorEffect of [false,true]) {
+    const f=await fixture(priorEffect?[evaluate,evaluate,write('scratch/skipped')]:[evaluate,write('scratch/skipped')]);
+    let calls=0;
+    f.context.additional=async()=>{
+      calls++;
+      if(priorEffect&&calls===1)return {output:'complete'};
+      throw new BrowserError('STORAGE_EFFECT_UNKNOWN','Synthetic storage acknowledgement loss.');
+    };
+    const result=await executeDevelopment(f.context) as BatchResult;
+    assert.deepEqual([result.status,result.effectState],priorEffect?['PARTIAL','PARTIAL']:['UNKNOWN','UNKNOWN']);
+    assert.equal(result.steps.at(-2)?.code,'EFFECT_UNKNOWN');
+    assert.equal(result.steps.at(-2)?.status,'UNKNOWN');
+    assert.equal(result.steps.at(-1)?.status,'SKIPPED');
+    assert.equal(calls,priorEffect?2:1);
+    assert.deepEqual((await f.vfs.localView()).files,[]);
+  }
+});

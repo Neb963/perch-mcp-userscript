@@ -550,7 +550,8 @@ function isMutation(action: BatchAction): action is MutationAction {
 
 function stepFailure(error: unknown, effectCapable = false): Pick<BatchStep, 'status' | 'effectState' | 'code'> {
   const typed = error instanceof BrowserError || error instanceof ExecutionError;
-  const code = typed ? error.code : 'PROVIDER_REJECTED';
+  const rawCode = typed ? error.code : 'PROVIDER_REJECTED';
+  const code = rawCode === 'STORAGE_EFFECT_UNKNOWN' ? 'EFFECT_UNKNOWN' : rawCode;
   if (error instanceof ExecutionError && error.effectState === 'PARTIAL') {
     return {status: 'PARTIAL', effectState: 'PARTIAL', code};
   }

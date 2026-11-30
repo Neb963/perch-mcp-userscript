@@ -28,7 +28,7 @@ const validStep=(s:unknown,i:number,p:VerifiedOperationJournal):boolean=>
   ['NONE','KNOWN','UNKNOWN','PARTIAL'].includes(String(s.effectState))&&
   (!stepPending.includes(String(s.status))||s.effectState==='NONE');
 const fields=['operationId','digest','epoch','tool','status','createdAt','deadlineMs','segments','steps','result','resultExpiresAt','gatewayAcceptedAt'];
-function valid(value:unknown,p:VerifiedOperationJournal):value is RecordValue{
+function valid(value:unknown,p:VerifiedOperationJournal,allowCompacted=false):value is RecordValue{
   if(!object(value)||Object.keys(value).some(k=>!fields.includes(k))||
     value.operationId!==p.operationId||value.epoch!==p.scope.epoch||value.tool!==p.tool||
     value.deadlineMs!==p.deadlineMs||typeof value.digest!=='string'||!/^[a-f0-9]{64}$/.test(value.digest)||
@@ -39,6 +39,14 @@ function valid(value:unknown,p:VerifiedOperationJournal):value is RecordValue{
     (p.tool!=='batch'&&value.steps.length!==0)||
     !Array.from(value.steps).every((s,i)=>validStep(s,i,p)))return false;
   if(value.status==='RUNNING')return value.result===undefined&&value.resultExpiresAt===undefined&&value.gatewayAcceptedAt===undefined;
+  // Retention removes ordinary acknowledged result bytes, not the terminal
+  // metadata. Only read this compacted record under matching authoritative
+  // terminal proof; never admit a caller-supplied compacted journal write.
+  if(allowCompacted&&ordinary.includes(String(value.status))&&value.status===p.phase&&
+    !p.mayProgress&&typeof p.terminalDigest==='string'&&/^[a-f0-9]{64}$/.test(p.terminalDigest)&&
+    value.result===undefined&&value.resultExpiresAt===undefined&&
+    typeof value.gatewayAcceptedAt==='number'&&Number.isSafeInteger(value.gatewayAcceptedAt)&&
+    value.gatewayAcceptedAt>=value.createdAt&&value.gatewayAcceptedAt<=Date.now())return true;
   return [...ordinary,'UNKNOWN','PARTIAL'].includes(String(value.status))&&
     object(value.result)&&value.result.operationId===p.operationId&&value.result.status===value.status&&
     typeof value.resultExpiresAt==='number'&&Number.isSafeInteger(value.resultExpiresAt)&&value.resultExpiresAt>=value.createdAt&&
@@ -56,7 +64,7 @@ function canonical(value:unknown):string{
 }
 const receiptDigest=(value:unknown)=>digest(canonical(JSON.parse(JSON.stringify(value))));
 export function validateJournalRead(value:unknown,p:VerifiedOperationJournal):void{
-  if(value!==undefined&&!valid(value,p))throw new BrowserError('STORAGE_CORRUPT','Exact local operation journal is malformed.');
+  if(value!==undefined&&!valid(value,p,true))throw new BrowserError('STORAGE_CORRUPT','Exact local operation journal is malformed.');
 }
 export async function validateJournalWrite(previous:unknown,next:unknown,p:VerifiedOperationJournal):Promise<void>{
   const denied=()=>new BrowserError('SCOPE_DENIED','Invalid exact operation journal transition.');

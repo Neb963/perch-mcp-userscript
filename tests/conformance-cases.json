@@ -1470,6 +1470,24 @@
       "file": null,
       "name": null,
       "description": "Direct and operation_status project identical verified bytes under current original Grant/scope; expiry/unavailability preserves terminal effect. No public URL, separate media catalog or duplicated image fields; archival MIME readers restricted to authorized historical data."
+    },
+    {
+      "id": "OP-005:storage-effect-uncertainty",
+      "clauses": [
+        "OP-005"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-batch.test.ts",
+      "name": "OP-005 batch storage acknowledgement uncertainty is retained and stops successors"
+    },
+    {
+      "id": "STORE-003:compacted-journal-proof",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/operation-journal-access.test.ts",
+      "name": "STORE-003 acknowledged compacted journal remains readable only under matching terminal proof"
     }
   ]
 }

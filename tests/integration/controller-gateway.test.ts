@@ -290,6 +290,21 @@ test('bundled v2 controller obtains one permit and publishes through the real lo
     const keys=await store.list();
     assert.ok(keys.some(key=>key.includes(':binding-v2:')&&key.endsWith(':root:local')));
     assert.ok(!keys.some(key=>key.startsWith('perch:workspace:'+w.id+':')));
+    // Simulate the privileged retention broker losing acknowledgement after
+    // a storage mutation may have committed. Do not classify it as NONE.
+    store.pruneBindingTransfers=async()=>{throw Object.assign(new Error('Synthetic storage acknowledgement loss'),{code:'STORAGE_EFFECT_UNKNOWN'});};
+    const uncertainKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+    const uncertainArgs={target,operationKey:uncertainKey,waitMs:10000,mode:'start',path:'scratch/uncertain',totalBytes:0,encoding:'utf8',ifAbsent:true,sha256:'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'};
+    const initial=await syntheticMcp(h,f,token,'write',uncertainArgs);
+    const uncertain=initial.phase==='UNKNOWN'?initial:await syntheticMcp(h,f,token,'operation_status',{target,operationKey:uncertainKey,waitMs:10000});
+    assert.equal(uncertain.phase,'UNKNOWN',JSON.stringify(uncertain));
+    assert.equal(uncertain.effectState,'UNKNOWN');
+    const uncertainRow=await store.get<{result?:{status?:string;effectState?:string;error?:{code?:string;retryable?:boolean}}}>((await store.list()).find(key=>key.endsWith(':operation:'+uncertain.operationId))!);
+    assert.equal(uncertainRow?.result?.status,'UNKNOWN');
+    assert.equal(uncertainRow?.result?.effectState,'POSSIBLE');
+    assert.equal(uncertainRow?.result?.error?.code,'EFFECT_UNKNOWN');
+    assert.equal(uncertainRow?.result?.error?.retryable,false);
+    assert.equal((await syntheticMcp(h,f,token,'write',uncertainArgs)).operationId,uncertain.operationId);
   } finally {
     await controller.pause();
     await h.close();
