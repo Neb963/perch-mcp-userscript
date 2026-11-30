@@ -342,10 +342,27 @@ export class BoundObjectStore {
     }
     return total;
   }
-  async assertStorageRoom(additionalBytes: number): Promise<void> {
-    const keys = await this.keys();
-    if (await this.physicalBytes(keys) + additionalBytes > this.maxBytes)
-      throw new BrowserError('QUOTA_EXCEEDED', 'Binding physical storage is full.');
+  private async checkRoom(additionalBytes:number,additionalRecords:number,keys?:string[]):Promise<void>{
+    if(!Number.isSafeInteger(additionalBytes)||additionalBytes<0||
+       !Number.isSafeInteger(additionalRecords)||additionalRecords<0)
+      throw new BrowserError('INVALID_INPUT','Invalid Binding storage reservation size.');
+    if(additionalBytes>this.maxBytes||additionalRecords>maxKeys)
+      throw new BrowserError('QUOTA_EXCEEDED','Binding physical storage is full.');
+    // A content client cannot enumerate or read original-Grant Operation
+    // journals. Account for those bytes and records inside the privileged
+    // store, instead of weakening either the quota or the journal ACL.
+    if(this.store.checkBindingRoom){
+      await this.store.checkBindingRoom(this.scope.bindingPrefix,this.scope.epoch,
+        additionalBytes,additionalRecords,this.maxBytes);
+      return;
+    }
+    const inventory=keys??await this.keys();
+    if(inventory.length+additionalRecords>maxKeys||
+       await this.physicalBytes(inventory)+additionalBytes>this.maxBytes)
+      throw new BrowserError('QUOTA_EXCEEDED','Binding physical storage is full.');
+  }
+  async assertStorageRoom(additionalBytes:number,additionalRecords=0):Promise<void>{
+    await this.checkRoom(additionalBytes,additionalRecords);
   }
   private get adoptableKey() { return this.prefix + 'adoptable'; }
   private async retainedAdoptable(): Promise<Set<string>> {
@@ -421,12 +438,11 @@ export class BoundObjectStore {
           if (ref.epoch === this.scope.epoch) adoptable.add(`${ref.sha256}:${ref.bytes}`);
     }
     const newAdoptable = adoptable && adoptable.size !== beforeAdoptable ? [...adoptable].sort() : undefined;
-    let projected = await this.physicalBytes(keys) + serializedBytes(key, root) + serializedBytes(pendingKey, {...stage,phase:'PUBLISHING'});
-    if (newAdoptable) projected += serializedBytes(this.adoptableKey, newAdoptable);
-    for (const [chunkKey, encoded] of additions) projected += serializedBytes(chunkKey, encoded);
+    let additionalBytes = serializedBytes(key, root) + serializedBytes(pendingKey, {...stage,phase:'PUBLISHING'});
+    if (newAdoptable) additionalBytes += serializedBytes(this.adoptableKey, newAdoptable);
+    for (const [chunkKey, encoded] of additions) additionalBytes += serializedBytes(chunkKey, encoded);
     const pendingCount = additions.size + 1 + Number(!existing.has(key)) + Number(!!newAdoptable && !existing.has(this.adoptableKey));
-    if (projected > this.maxBytes || keys.length + pendingCount > maxKeys)
-      throw new BrowserError('QUOTA_EXCEEDED', 'Binding physical storage is full. Export retained evidence before clearing unpinned data.');
+    await this.checkRoom(additionalBytes,pendingCount,keys);
     await this.writable();
     await this.store.set(pendingKey, stage);
     let rootAttempted = false;

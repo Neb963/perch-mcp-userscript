@@ -5,6 +5,7 @@ import { journalKey,journalOperationId,validateJournalRead,validateJournalWrite 
 import { SCOPE_CHANNEL } from "./protocol.js";
 import { executePrivateStaging } from "./private-staging.js";
 import { RestrictedPrivateCompute } from "./private-compute.js";
+import { BoundObjectStore } from "./binding-storage.js";
 import { StorageProofError, type ClaimedLease } from "./storage-lease-authority.js";
 import {physicalLocalKey,logicalLocalKey,
  type VerifiedAliasRoot} from "./storage-compat-keys.js";
@@ -59,7 +60,7 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "compute_private" | "stage_write" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
+export type StorageOperation = "check_binding_room" | "compute_private" | "stage_write" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
   requestId: string;
@@ -113,6 +114,15 @@ function validPinRequest(value:unknown):value is PinRequest{
     typeof row.ownerEpoch==="number"&&Number.isSafeInteger(row.ownerEpoch)&&row.ownerEpoch>0&&
     typeof row.id==="string"&&/^[a-f0-9-]{36}$/.test(row.id)&&typeof row.pinned==="boolean";
 }
+interface RoomRequest {additionalBytes:number;additionalRecords:number;maxBytes:number}
+function validRoomRequest(value:unknown):value is RoomRequest{
+  if(!value||typeof value!=="object"||Array.isArray(value))return false;
+  const row=value as Record<string,unknown>;
+  return Object.keys(row).sort().join(",")==="additionalBytes,additionalRecords,maxBytes"&&
+    typeof row.additionalBytes==="number"&&Number.isSafeInteger(row.additionalBytes)&&row.additionalBytes>=0&&row.additionalBytes<=64*1024*1024&&
+    typeof row.additionalRecords==="number"&&Number.isSafeInteger(row.additionalRecords)&&row.additionalRecords>=0&&row.additionalRecords<=4096&&
+    typeof row.maxBytes==="number"&&Number.isSafeInteger(row.maxBytes)&&row.maxBytes>0&&row.maxBytes<=64*1024*1024;
+}
 function hasOwn(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value,key);
 }
@@ -123,10 +133,10 @@ export function parseStateRequest(value: unknown): StateRequest {
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
       !REQUEST_ID.test(row.requestId) ||
-      !["compute_private","stage_write","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
+      !["check_binding_room","compute_private","stage_write","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
-  const allowed=op==="compute_private"||op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
+  const allowed=op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
     op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
       op==="prune_checkpoints"||op==="collect_orphans"||op==="prune_operations"||op==="prune_transfers" ? ["type","requestId","op","key"] :
       ["type","requestId","op","key"];
@@ -138,8 +148,9 @@ export function parseStateRequest(value: unknown): StateRequest {
   } else {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
-    if (op==="compute_private"||op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+    if (op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
     if(op==="pin_checkpoint"&&!validPinRequest(row.value))throw invalid();
+    if(op==="check_binding_room"&&!validRoomRequest(row.value))throw invalid();
   }
   let json: string | undefined;
   try { json=JSON.stringify(row); } catch { throw invalid(); }
@@ -264,7 +275,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const receiptRequest=OPERATOR_RECEIPT.test(key);
         const stopRequest=OPERATOR_STOP.exec(key);
         const controlRequest=receiptRequest||!!stopRequest;
-        const globalRequest=req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&req.op!=="collect_orphans"&&req.op!=="prune_operations"&&req.op!=="prune_transfers"&&classifyScopedKey(key,req.op,null)==="global";
+        const globalRequest=req.op!=="check_binding_room"&&req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&req.op!=="collect_orphans"&&req.op!=="prune_operations"&&req.op!=="prune_transfers"&&classifyScopedKey(key,req.op,null)==="global";
         // A stale lease must not prevent pairing recovery or exact
         // installation-owned operator metadata access. No bound data are
         // admitted through this path.
@@ -361,7 +372,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           await postflight(false);
           return {ok:true,requestId:req.requestId,keys:page,nextCursor};
         }
-        if(req.op==="prune_checkpoints"||req.op==="pin_checkpoint"||req.op==="collect_orphans"||req.op==="prune_operations"||req.op==="prune_transfers"){
+        if(req.op==="check_binding_room"||req.op==="prune_checkpoints"||req.op==="pin_checkpoint"||req.op==="collect_orphans"||req.op==="prune_operations"||req.op==="prune_transfers"){
           if(!verified||!verified.permissions.includes("READ_SOURCE")||(req.op!=="prune_operations"&&!verified.permissions.includes("WRITE_SOURCE")))
             return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
           const prefix=["perch","binding-v2",verified.installationId,verified.workspaceId,
@@ -371,6 +382,15 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           if(key!==prefix+":epoch:"+verified.epoch)
             throw new BrowserError("STALE_EPOCH","Checkpoint maintenance caller scope changed.");
           await postflight(false);
+          if(req.op==="check_binding_room"){
+            if(!validRoomRequest(req.value))throw new BrowserError("INVALID_INPUT","Invalid Binding storage reservation size.");
+            const {additionalBytes,additionalRecords,maxBytes}=req.value;
+            const objects=new BoundObjectStore(store,{bindingPrefix:prefix,epochPrefix:key,epoch:verified.epoch,
+              readOnly:true,assertCurrent:()=>postflight(false)},maxBytes);
+            await objects.assertStorageRoom(additionalBytes,additionalRecords);
+            await postflight(false);
+            return {ok:true,requestId};
+          }
           if(req.op==="pin_checkpoint"){
             if(!store.setBindingCheckpointPin||!validPinRequest(req.value))
               throw new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint pin unavailable.");
@@ -532,7 +552,7 @@ export class BackgroundStateClient implements KeyValueStore {
     const requestId=crypto.randomUUID();
     const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
     const request={type:REQUEST_TYPE,requestId,op,
-      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="compute_private"||op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
+      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
       ...(op==="list"&&this.lastLease?{scopeRequired:true}:{}),
       ...(op==="list"&&cursor!==undefined?{cursor}:{})} as StateRequest;
     parseStateRequest(request);
@@ -598,6 +618,10 @@ export class BackgroundStateClient implements KeyValueStore {
     if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
       throw new BrowserError("BINDING_MISMATCH","Checkpoint pin requires the exact current Binding.");
     await this.ask("pin_checkpoint",bindingPrefix+":epoch:"+epoch,{ownerEpoch,id,pinned});
+  }
+  async checkBindingRoom(bindingPrefix:string,epoch:number,additionalBytes:number,additionalRecords:number,maxBytes:number):Promise<void>{
+    await this.ask("check_binding_room",bindingPrefix+":epoch:"+epoch,
+      {additionalBytes,additionalRecords,maxBytes});
   }
   async pruneBindingOperations(bindingPrefix:string,epoch:number):Promise<number>{
     if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)

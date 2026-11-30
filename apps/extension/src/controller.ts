@@ -873,11 +873,18 @@ export class BrowserController {
     if (vfs && !nativeOnly) {
       for (const journal of (await vfs.unresolved()).filter(j=>j.gatewayOperationId===operationId))
         await vfs.acknowledgeReconciliation(journal.id, observedRevision);
-      const key = this.operationPrefix(workspaceId, vfs) + operationId,
-        local = await this.store.get<LocalOperation>(key);
-      if (local) {
-        local.resolvedByOperator = true;
-        await this.store.set(key, local);
+      // Registry resolution and the correlated VFS journal acknowledgement
+      // are authoritative. A scoped Operation receipt is immutable recovery
+      // evidence, not an editable source record. Keep it for the privileged
+      // manager's exact-scope export; only the old direct-store controller
+      // needs its legacy local bookkeeping flag.
+      if(!this.store.getOperationJournal){
+        const key = this.operationPrefix(workspaceId, vfs) + operationId,
+          local = await this.store.get<LocalOperation>(key);
+        if (local) {
+          local.resolvedByOperator = true;
+          await this.store.set(key, local);
+        }
       }
     }
     void resolution;

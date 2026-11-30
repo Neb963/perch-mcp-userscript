@@ -297,6 +297,46 @@ test("restricted operation journal RPC proves only exact current Operation and a
  await assert.rejects(()=>client.getOperationJournal(journalKey));
  assert.deepEqual(await store.get(journalKey),accepted);
  assert.equal(await store.get(key()),"private source");
+ // A replacement/full source Grant in the same Binding does not inherit
+ // an Operation's terminal receipt or the right to mutate its evidence.
+ const full=harness(store);
+ const priorKey=journalKey.replace(":epoch:7:",":epoch:6:");
+ const aliasKey=journalKey.replace(":operation:",":compat:operation:workspaceA:");
+ await store.set(priorKey,accepted);await store.set(aliasKey,accepted);
+ for(const sealed of [journalKey,priorKey,aliasKey]){
+   await assert.rejects(()=>full.client.get(sealed),{code:"SCOPE_DENIED"});
+   await assert.rejects(()=>full.client.set(sealed,{status:"SUCCEEDED"}),{code:"SCOPE_DENIED"});
+   await assert.rejects(()=>full.client.delete(sealed),{code:"SCOPE_DENIED"});
+   assert.ok(!(await full.client.list()).includes(sealed));
+   assert.deepEqual(await store.get(sealed),accepted);
+ }
+ await assert.rejects(()=>full.client.getOperationJournal(journalKey),{code:"SCOPE_DENIED"});
+ assert.equal(await full.client.get(key()),"private source");
+});
+
+test("privileged Binding capacity check includes sealed operation records without returning their metadata",async()=>{
+ const store=new MemoryStore();await store.set("perch:installation-id",installation);
+ const prefix=key().slice(0,-":epoch:7:root:local".length);
+ const journalKey=prefix+":epoch:6:operation:"+crypto.randomUUID();
+ await store.set(journalKey,{result:"s".repeat(4096)});
+ const h=harness(store);
+ assert.ok(!(await h.client.list()).includes(journalKey));
+ await assert.rejects(()=>h.client.checkBindingRoom(prefix,7,0,0,4096),{code:"QUOTA_EXCEEDED"});
+ await h.client.checkBindingRoom(prefix,7,0,0,8192);
+ await assert.rejects(()=>h.client.checkBindingRoom(prefix,7,0,4096,8192),{code:"QUOTA_EXCEEDED"});
+ await assert.rejects(()=>h.client.checkBindingRoom(prefix,6,0,0,8192),{code:"STALE_EPOCH"});
+ await assert.rejects(()=>h.client.checkBindingRoom(prefix.replace(":wsA:",":wsB:"),7,0,0,8192),{code:"STALE_EPOCH"});
+ for(const value of [{additionalBytes:-1,additionalRecords:0,maxBytes:8192},
+   {additionalBytes:0,additionalRecords:4097,maxBytes:8192},
+   {additionalBytes:0,additionalRecords:0,maxBytes:64*1024*1024+1},
+   {additionalBytes:0,additionalRecords:0,maxBytes:8192,includeRecords:true}]){
+   const reply=await h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),
+     op:"check_binding_room",key:prefix+":epoch:7",value}) as {ok:boolean;code?:string};
+   assert.equal(reply.ok,false);assert.equal(reply.code,"INVALID_INPUT");
+ }
+ h.revoke();
+ await assert.rejects(()=>h.client.checkBindingRoom(prefix,7,0,0,8192));
+ assert.deepEqual(await store.get(journalKey),{result:"s".repeat(4096)});
 });
 
 test("restricted journal proof rejects installation changes during fresh authorization before effect or disclosure",async()=>{

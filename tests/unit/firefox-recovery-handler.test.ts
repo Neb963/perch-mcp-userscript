@@ -86,6 +86,9 @@ test("offline operator export selects exact historical scope, fingerprints recor
   const key=prefix+":journal:"+journalId;
   const original={id:journalId,state:"UNKNOWN",paths:["main.pjs"],baseRevision:"base"};
   await h.store.set(key,original);
+  const operationKey=prefix+":operation:"+crypto.randomUUID();
+  const operation={operationId:operationKey.slice(operationKey.lastIndexOf(":")+1),epoch:1,status:"UNKNOWN",result:{effectState:"POSSIBLE"}};
+  await h.store.set(operationKey,operation);
   await h.store.set(prefix+":compat:backup-signing-key:"+installation,"SECRET_SIGNER");
   await h.store.set("perch:pairing",{executionCredential:"SECRET_PAIRING"});
   await h.store.set(scopePrefix+":journal:"+journalId,{...original,state:"PARTIAL"});
@@ -102,7 +105,8 @@ test("offline operator export selects exact historical scope, fingerprints recor
   assert.equal(exported.ok,true);assert.equal(exported.scopeId,selected.id);
   assert.equal(exported.sha256,await digest(exported.archive));
   const body=JSON.parse(exported.archive);
-  assert.deepEqual(body.records,[{key,row:original,sha256:await digest(JSON.stringify(original))}]);
+  assert.deepEqual(body.records,[{key,row:original,sha256:await digest(JSON.stringify(original))},
+    {key:operationKey,row:operation,sha256:await digest(JSON.stringify(operation))}]);
   assert.doesNotMatch(exported.archive,/SECRET_SIGNER|SECRET_PAIRING|PARTIAL|AMBIGUOUS_ORIGINAL|FOREIGN_INSTALLATION/);
   assert.equal(listed.scopes.length,3);
   assert.deepEqual(await h.store.get(ambiguous),{id:journalId,secret:"AMBIGUOUS_ORIGINAL"});

@@ -9,9 +9,9 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 obligations (atomic 
 
 ## Evidence
 
-Exact-head [CI 46449411031](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46449411031), `97df5733d8fcd1543f0ab1e75e95dcf42fe29c9a` / tree `741f2f4fe3e568f587037b098f67eec063b68543`: 977 pass, 1 fail, 0 skip; HTTP disconnect regression still fails with neither ingress nor status abort signal. Exact-XPI QuickJS Node Worker and independent artifact verification passed; not real Firefox evidence. New checkpoint corrects structured batch failure stop/ledger classification, including contradictory effect evidence and earlier committed effects; matrix regression awaits [CI 46452345415](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46452345415); static typecheck passed. Socket regression now uses an explicit abortive TCP reset after the observer attaches, without lowering the cleanup or effect-preservation assertions.
+[CI 46452702082](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46452702082), `5c56dfd386400d1ddf56c49f8102a8feb67aab4a` / tree `6ec431f48b96a9800fff6105a60507f3322e7515`: 979 pass, 0 fail, 0 skip, including the actual abortive HTTP socket close regression. Typecheck, capacity workload execution, artifact verification (23 files), exact-XPI Node Worker probe and Wrangler dry-run passed. Strict qualification not executed: 73 groups, 152 atomic obligations, 257 cases, 172 unresolved tiers; specificationComplete=false, offlineComplete=false. Packaged Firefox not verified. Tested packages are intermediate artifacts, not qualified release.
 
-Latest completed [CI 46448550536](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46448550536), `73ecb64eff71072298173237794950dab52c9bd5` / tree `74a6d0689cac5df2ddfd0fea9532380fa4a8cb54`: 977 pass, 1 fail, 0 skip; both new capture fence/deadline regressions pass. 73 groups, 152 atomic obligations, 257 cases, 173 unresolved tiers. HTTP disconnect observer remains registered (neither ingress nor status abort signal). Capacity/package not run. Latest checkpoint adds exact-XPI QuickJS Worker integration execution and independent artifact verification; CI pending. Last green transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159) is not strict qualification.
+Current checkpoint: seal canonical and retired Operation journals against generic get/set/delete/list, preserve privileged owner export and immutable scoped receipts, and retain full physical quota accounting through a fixed privileged Binding capacity check. New and extended negative regressions await exact-head CI.
 
 ## Active checklist
 
@@ -21,7 +21,7 @@ Latest completed [CI 46448550536](https://github.com/Neb963/perch-mcp-userscript
 - [ ] C17–C18: capture failure-release/publication-deadline unit cases passed; packaged Firefox actual bound pixels, desktop/mobile, scaling/DPR/clipping/overlap, PNG/JPEG/WebP, integrity, scoped MCP image delivery.
 - [ ] C19: verify exact-XPI Worker integration probe (not Firefox), then actual packaged Firefox QuickJS Worker, source-free/restricted access, declared modules/files, staged writes, interruption/cancellation/revocation/restart, no source ACL expansion.
 - [ ] C20: scoped integration cursor, freshness/state convergence, native syntax/runtime telemetry and redaction.
-- [ ] C21: diagnose missing runtime disconnect signal (harness already opts in to enable_request_signal; exact socket reset regression pending, retain 2.5s cleanup bound); retain failing socket regression; independently verify bounded observer reclamation, wait/cancel/restart/revocation and cost.
+- [ ] C21: exact abortive HTTP disconnect regression passed on prior HEAD; retain 2.5s cleanup bound. Verify full wait/cancel/restart/revocation and cost obligations, including graceful close and production runtime qualification where required.
 - [ ] C05/C06/C08/C09: compress SPEC (atomic requirements, preserve bounds/branches), independent mandatory cases/tier, exact-tree evidence, repository/package hygiene, proportionate fail-closed CI. Temporary extraction remains until semantic verification.
 - [ ] C22: governed src fetch, native Save, receipts, completion reserve, OAuth code 60s, capacity targets and remaining mandatory cases. Do not close before prerequisites.
 - [ ] C23/C24: strict exact-head offline qualification, real isolated packaged Firefox where available, final tree/package audit and temporary extraction/plan removal.
@@ -32,4 +32,4 @@ Local checkout failed GitHub DNS; connector Git objects and offline PR CI only. 
 
 ## Next action
 
-Inspect exact-head CI; continue C14 restricted native/mixed and batch publication without exposing source manifests/bytes, retaining canonical VFS serialization, original Grant proof and recovery fences. Continue independent C17–C21/C05/C08 work past disconnect blocker. Do not claim readiness with unresolved mandatory evidence.
+Inspect exact-head CI for Operation journal ACL and privileged quota checks; then continue C14 restricted native/mixed and batch publication without exposing source manifests/bytes, retaining canonical VFS serialization, original Grant proof and recovery fences. Review operator recovery and quota race/retention evidence. Continue independent C17–C21/C05/C08 work. Do not claim readiness with unresolved mandatory evidence.

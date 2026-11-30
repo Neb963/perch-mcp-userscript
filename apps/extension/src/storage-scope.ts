@@ -93,6 +93,10 @@ export function classifyScopedKey(
        !Number.isSafeInteger(epoch)||epoch<1||!suffix||
        suffix.length>512)return "deny";
     if(epoch>scope.epoch)return "deny";
+    // An Operation receipt can contain results authorized by a different
+    // Grant in this same Binding. A source permission is not original
+    // Operation authority. Keep retired aliases sealed as recovery evidence.
+    if(suffix.startsWith("operation:")||suffix.startsWith("compat:operation:"))return "deny";
     // Epoch supersession is immutable background control metadata. A normal
     // storage write/delete may never forge, replace or erase the fence.
     if(suffix==="superseded"&&op!=="get"&&op!=="list")return "deny";

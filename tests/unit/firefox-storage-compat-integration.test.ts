@@ -56,7 +56,7 @@ function create(){
      advertised=next;live=next;backendRevoked=false;
    },revoke:()=>{live=null;backendRevoked=true;},binds:()=>bindingCount};
 }
-test("shared local lifecycle, artifacts, manager drafts and operation journals remain writable under exact Binding",async()=>{
+test("shared local lifecycle, artifacts and manager drafts remain writable; retired operation journals stay sealed",async()=>{
  const h=create();
  await h.store.set("perch:installation-id",installation);
  await assert.rejects(()=>h.client.set("perch:lifecycle:uuid",{state:"UNKNOWN"}),
@@ -67,14 +67,21 @@ test("shared local lifecycle, artifacts, manager drafts and operation journals r
   ["perch:artifact:uuid",{workspaceId:"workspaceA"}],
   ["perch:artifacts:manifest:uuid",{generation:"gen"}],
   ["perch:manager-draft:v2:doc:abc",{value:"unpublished"}],
-  ["perch:operation:workspaceA:op",{state:"INTENT"}],
   ["perch:workspace:workspaceA:journal:op",{state:"UNKNOWN"}],
  ] as const;
  for(const [key,value] of records) {
    await h.client.set(key,value);
    assert.deepEqual(await h.client.get(key),value);
  }
+ const legacyOperation="perch:operation:workspaceA:op";
+ const sealedOperation="perch:binding-v2:"+installation+":workspaceA:2:3:"+base.nativeIdentityDigest+":epoch:7:compat:operation:workspaceA:op";
+ await h.store.set(sealedOperation,{state:"INTENT"});
+ await assert.rejects(()=>h.client.get(legacyOperation),{code:"SCOPE_DENIED"});
+ await assert.rejects(()=>h.client.set(legacyOperation,{state:"SUCCEEDED"}),{code:"SCOPE_DENIED"});
+ await assert.rejects(()=>h.client.delete(legacyOperation),{code:"SCOPE_DENIED"});
  const listed=await h.client.list();
+ assert.ok(!listed.includes(legacyOperation)&&!listed.includes(sealedOperation));
+ assert.deepEqual(await h.store.get(sealedOperation),{state:"INTENT"});
  for(const [key] of records)assert.ok(listed.includes(key),"missing "+key);
  // Management transition receipts are a distinct pairing-authorized
  // control plane. A Binding alone must not authorize arbitrary receipt keys.
