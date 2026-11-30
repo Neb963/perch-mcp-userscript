@@ -11,7 +11,7 @@ C00–C13 recorded complete, except reopened atomic specification and hygiene/ve
 
 Last green transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): `6e0362bd0a92e740594cbdd4e514331ed42eb35e`, tree `62497eb93745b3e2f48baf9ad098da464d4b4375`. 942 passed, no failures/skips/cancellations/todo; typecheck, capacity, package integrity and Worker dry-run passed. Not strict conformance: 175 unresolved tier entries.
 
-Previous candidate `df54d89bf738e41821b2943ed222167cf5c4f324`, [CI 46350533719](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350533719): 942 pass, one fail (SDK HTTP disconnect observer remained registered); typecheck passed, subsequent capacity/build not executed. Current candidate preserves the original ingress AbortSignal across OAuth wrapping and instruments ingress/Workspace signal observation in the synthetic fixture. Original disconnect assertion unchanged; pending exact-head CI.
+Previous candidate `df54d89bf738e41821b2943ed222167cf5c4f324`, [CI 46350533719](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350533719): 942 pass, one fail (SDK HTTP disconnect observer remained registered); typecheck passed, subsequent capacity/build not executed. Current candidate preserves the original ingress AbortSignal across OAuth wrapping and instruments ingress/Workspace signal observation in the synthetic fixture. Original disconnect assertion unchanged. Exact-head [CI 46351201136](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46351201136): typecheck passed, 942 pass/1 fail, neither ingress nor Workspace signal aborted. Capacity/build not executed. Next candidate uses real loopback HTTP instead of dispatchFetch for disconnect and rejects misplaced/malformed atomic obligations, duplicate tiers and ungrouped normative text; exact-head CI pending.
 
 ## Active checklist
 
@@ -21,7 +21,7 @@ Previous candidate `df54d89bf738e41821b2943ed222167cf5c4f324`, [CI 46350533719](
 - [ ] C17–C18: qualify privileged acquisition/publication and bound geometry in packaged Firefox (desktop/mobile/scaling/DPR/clipping/overlap), PNG/JPEG/WebP, integrity and standard MCP delivery. Synthetic bytes are not actual pixels.
 - [ ] C19: packaged QuickJS Worker, declared access/modules, staged writes, resource exhaustion, interruption/revocation/restart; source-free COMPUTE and no extra source ACL.
 - [ ] C20: preview freshness/state/diagnostics, syntax unavailable/error branches and native/Firefox paths.
-- [ ] C21: resolve SDK HTTP disconnect observer leak; identify ingress vs Workspace signal loss from new fixture evidence. Verify wait bounds, deadline, cancellation, restart, authorization and cost.
+- [ ] C21: resolve SDK HTTP disconnect observer leak; verify loopback HTTP abort propagation; if ingress observes abort but Workspace does not, implement narrowly scoped observer cancellation. Verify wait bounds, deadline, cancellation, restart, authorization and cost.
 - [ ] C05/C06/C08/C09: compact SPEC preserving all obligations/limits; independent mandatory atomic cases and tiers; exact clean-tree runner evidence; repository/package hygiene, broader targeted CI with fail-closed scope. Retain temporary extraction until semantic review.
 - [ ] C22: remaining governed src fetch, native Save verification, receipts, completion reserve, OAuth code 60s and capacity targets. No closure before prerequisites.
 - [ ] C23/C24: strict exact-head offline qualification, isolated Firefox, final tree/package audit, temporary extraction/plan removal and final evidence.
@@ -34,4 +34,4 @@ Previous candidate `df54d89bf738e41821b2943ed222167cf5c4f324`, [CI 46350533719](
 
 ## Resume
 
-Read exact HEAD/CI; diagnose C21 signal boundaries from fixture. Independently implement C14/C16 write-only publication broker with exact permit/scope fencing, then continue dependency-eligible work. Do not restart consolidation. Follow project IMPLEMENTATION.md and corrective directive.
+Read exact HEAD/CI; verify loopback abort fixture and conformance structure regressions. Independently implement C14/C16 write-only publication broker with exact permit/scope fencing, then continue dependency-eligible work. Do not restart consolidation. Follow project IMPLEMENTATION.md and corrective directive.

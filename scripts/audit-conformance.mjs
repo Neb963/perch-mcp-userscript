@@ -11,7 +11,7 @@ const headers=[...spec.matchAll(header)];
 for(const [index,m] of headers.entries()){
   if(clauses.has(m[1]))throw new Error('Duplicate clause '+m[1]);
   const tiers=m[2].split(',').map(x=>x.trim());
-  if(!tiers.length||tiers.some(t=>!['Unit','Integration','Browser','Owner'].includes(t)))throw new Error('Invalid clause tiers '+m[1]);
+  if(!tiers.length||new Set(tiers).size!==tiers.length||tiers.some(t=>!['Unit','Integration','Browser','Owner'].includes(t)))throw new Error('Invalid clause tiers '+m[1]);
   clauses.set(m[1],tiers);
   // A migrated group has only atomic requirements; residual normative prose
   // or table rows cannot inherit a passing status from one mapped obligation.
@@ -20,11 +20,21 @@ for(const [index,m] of headers.entries()){
 }
 if(!clauses.size)throw new Error('No SPEC clauses');
 const obligations=new Map();
-for(const line of readFileSync('SPEC.md','utf8').split('\n')){
-  if(!/^- \*\*[A-Z]+-\d+\./.test(line))continue;
+const groupHeader=/^\*\*([A-Z]+-\d+) —[^\n]*?\*\* \[([^\]]+)\]([^\n]*)$/;
+let activeClause=null,domainStarted=false;
+for(const line of spec.split('\n')){
+  if(/^## /.test(line)){activeClause=null;domainStarted=true;continue;}
+  const group=groupHeader.exec(line);
+  if(group){activeClause=group[1];domainStarted=true;continue;}
+  if(/^\s*\*\*[A-Z]+-\d+\b/.test(line))throw new Error('Malformed clause header '+line);
+  if(!/^\s*-\s*\*\*[A-Z]+-\d+\./.test(line)){
+    if(domainStarted&&!activeClause&&line.trim())throw new Error('Ungrouped normative text '+line);
+    continue;
+  }
   const m=/^- \*\*([A-Z]+-\d+\.\d+)\*\* \[(Unit|Integration|Browser|Owner)\] .+ Cases: (.+)\.$/.exec(line);
   if(!m||obligations.has(m[1]))throw new Error('Invalid/duplicate atomic requirement '+line);
   const [,id,tier,refs]=m,clause=id.split('.')[0];
+  if(activeClause!==clause)throw new Error('Atomic requirement outside its clause '+id);
   if(!clauses.get(clause)?.includes(tier))throw new Error('Atomic requirement has invalid clause/tier '+id);
   const cases=refs.split(', ').map(x=>/^\x60([^\x60]+)\x60$/.exec(x)?.[1]);
   if(!cases.length||new Set(cases).size!==cases.length||cases.some(c=>!c||!/^[A-Z]+-\d+:[a-z0-9-]+$/.test(c)))throw new Error('Invalid mandatory case list '+id);

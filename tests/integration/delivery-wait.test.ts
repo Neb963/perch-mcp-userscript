@@ -232,8 +232,14 @@ test('SDK HTTP disconnect releases only the delivery observer and preserves the 
       }
     };
     const controller=new AbortController();
-    const waiting=h.mf.dispatchFetch('https://capacity.test/mcp/'+f.agentId,{
-      method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',
+    // dispatchFetch may detach the caller without aborting its internal HTTP
+    // request. Exercise an actual loopback HTTP connection to workerd instead.
+    const path='/mcp/'+f.agentId;
+    const local=new URL(path,await h.mf.ready);
+    assert.ok(['127.0.0.1','localhost','[::1]'].includes(local.hostname),'Fixture must remain loopback-only');
+    const waiting=fetch(local,{
+      method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',
+        'MF-Original-URL':'https://capacity.test'+path,
         Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25','X-Fixture-Delivery-Abort':'1'},
       body:JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',
         params:{name:'operation_status',arguments:{target,operationId,waitMs:10000}}}),

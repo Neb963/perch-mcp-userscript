@@ -66,6 +66,15 @@ test('mandatory obligations fail closed independently of the registered test inv
       assert.equal(report.atomicResults[0].status,'PASS');
       assert.equal(report.coverage[0].status,'UNREVIEWED_OBLIGATIONS');
     }
+    for(const [invalid,expected] of [
+      ['## Unmapped domain\nUnmapped behavior.\n'+originalSpec,/Ungrouped normative text/],
+      ['**TEST-002 — Missing tier.**\n'+originalSpec,/Malformed clause header/],
+      [originalSpec.replace('- **TEST-001.01**','**TEST-002 — Other.** [Unit]\n- **TEST-001.01**'),/Atomic requirement outside its clause/],
+      [originalSpec.replace('[Unit]','[Unit, Unit]'),/Invalid clause tiers/],
+    ] as const){
+      put('SPEC.md',invalid);git('add','.');git('commit','-qm','invalid normative structure');evidence(results);
+      assert.match(run().stderr,expected);
+    }
     put('SPEC.md',originalSpec);git('add','.');git('commit','-qm','restore atomic fixture');evidence(results);
     assert.equal(run().status,0);
     evidence(results,{sourceTree:'0'.repeat(40)});assert.match(run().stderr,/exact current source/);
