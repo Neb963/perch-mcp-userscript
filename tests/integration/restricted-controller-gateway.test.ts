@@ -90,5 +90,45 @@ test('COMPUTE-only XPI controller attaches and journals real isolated computatio
    await assert.rejects(client.get(privateKey),/authority|denied|SCOPE_DENIED/i);
    assert.ok(!(await client.list()).includes(privateKey));
    assert.equal((await syntheticMcp(h,f,token,'execute_js',args)).operationId,final.operationId);
+   // Exercise the actual controller -> privileged journal -> Gateway path
+   // for both a completed batch and a rejected child with skipped successors.
+   // No source permission, native mutation or simulated journal shortcut.
+   const batchAction=(id:string,js:string)=>({id,tool:'execute_js',args:{js,access:{}}});
+   const runBatch=async(actions:ReturnType<typeof batchAction>[])=>{
+     const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+     const args={target,operationKey,actions,waitMs:10000};
+     const first=await syntheticMcp(h,f,token,'batch',args);
+     const result=['SUCCEEDED','REJECTED','CANCELLED','PARTIAL','UNKNOWN'].includes(String(first.phase))
+       ? first:await syntheticMcp(h,f,token,'operation_status',{target,operationKey,waitMs:10000});
+     const journalKey=(await store.list()).find(k=>k.endsWith(':operation:'+result.operationId));
+     assert.ok(journalKey,JSON.stringify(result));
+     let row:Record<string,unknown>|undefined;
+     for(let i=0;i<100;i++){
+       row=await store.get<Record<string,unknown>>(journalKey);
+       if(typeof row?.gatewayAcceptedAt==='number')break;
+       await new Promise(resolve=>setTimeout(resolve,20));
+     }
+     assert.equal(row?.status,result.phase,JSON.stringify(result));
+     assert.equal(typeof row?.gatewayAcceptedAt,'number');
+     assert.equal(result.effectState,'NONE');
+     const steps=row?.steps as {index:number;stepId:string;id:string;tool:string;status:string;effectState:string}[];
+     assert.deepEqual(steps.map(s=>[s.index,s.stepId,s.id,s.tool,s.effectState]),
+       actions.map((a,i)=>[i,result.operationId+':'+i,a.id,'execute_js','NONE']));
+     assert.equal((await syntheticMcp(h,f,token,'batch',args)).operationId,result.operationId);
+     return {result,steps,row};
+   };
+   const completed=await runBatch([batchAction('first','return 7;'),batchAction('second','return 11;')]);
+   assert.equal(completed.result.phase,'SUCCEEDED');
+   assert.deepEqual(completed.steps.map(s=>s.status),['SUCCEEDED','SUCCEEDED']);
+   const completedReceipt=completed.row?.result as {data:{steps:{result:{result:unknown}}[]}};
+   assert.deepEqual(completedReceipt.data.steps.map(s=>s.result.result),[7,11]);
+   const rejected=await runBatch([batchAction('first','return 13;'),batchAction('failure','throw new Error("synthetic child failure");'),
+     batchAction('skipped','throw new Error("must not execute");')]);
+   assert.equal(rejected.result.phase,'REJECTED');
+   assert.deepEqual(rejected.steps.map(s=>s.status),['SUCCEEDED','REJECTED','SKIPPED']);
+   const rejectedReceipt=rejected.row?.result as {data:{skipped:number;steps:{status:string}[]}};
+   assert.equal(rejectedReceipt.data.skipped,1);
+   assert.deepEqual(rejectedReceipt.data.steps.map(s=>s.status),['SUCCEEDED','REJECTED','SKIPPED']);
+
  }finally{await controller?.pause();await h.close();}
 });

@@ -1051,7 +1051,8 @@
       "clauses": [
         "COMPUTE-002",
         "SCOPE-007",
-        "AUTH-003"
+        "AUTH-003",
+        "OP-005"
       ],
       "tier": "Integration",
       "file": "tests/integration/restricted-controller-gateway.test.ts",
