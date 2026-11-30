@@ -352,3 +352,26 @@ test("strict transfer retirement removes only expired proven predecessor stages 
  assert.ok(await store.get(foreign+":meta"));assert.ok(await store.get(heldJournal));
  assert.equal(await store.pruneBindingTransfers(prefix,2),0);
 });
+
+
+test("terminal retention preserves transfer references and uncorrelated historical journals",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:install:workspace:1:1:"+"a".repeat(64);
+ const old=Date.now()-8*86400000;
+ const key=(id:string)=>prefix+":epoch:1:operation:"+id;
+ const row=(id:string)=>({operationId:id,epoch:1,status:"SUCCEEDED",createdAt:old,deadlineMs:old+1000,gatewayAcceptedAt:old+100,resultExpiresAt:old+600000,result:{data:"fixture"}});
+ for(const id of ["start","commit","ordinary"])await store.set(key(id),row(id));
+ const transfer=prefix+":epoch:1:transfer:11111111-1111-4111-8111-111111111111:meta";
+ await store.set(transfer,{target:"w2.workspace.1.1",grantId:"grant",path:"scratch/file",encoding:"base64",totalBytes:0,sha256:"b".repeat(64),expiresAt:old,cursor:0,state:"HOLD",chunks:[],start:{operationId:"start",operationKey:null,digest:"c".repeat(64)},commit:{operationId:"commit",operationKey:null}});
+ const journal=prefix+":epoch:1:journal:uncorrelated";
+ await store.set(journal,{id:"uncorrelated",state:"UNKNOWN",paths:["main.pjs"],baseRevision:"base"});
+ const ledger=structuredClone(h.meta.get("usage"));
+ assert.equal(await store.pruneBindingOperations(prefix,2),0);
+ assert.deepEqual(h.meta.get("usage"),ledger);
+ for(const id of ["start","commit","ordinary"])assert.deepEqual(await store.get(key(id)),row(id));
+ await store.set(journal,{id:"uncorrelated",state:"UNKNOWN",paths:["main.pjs"],baseRevision:"base",resolvedByOperator:true});
+ assert.equal(await store.pruneBindingOperations(prefix,2),1);
+ assert.equal(await store.get(key("ordinary")),undefined);
+ for(const id of ["start","commit"])assert.deepEqual(await store.get(key(id)),row(id));
+ assert.ok(await store.get(transfer));
+});

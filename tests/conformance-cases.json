@@ -961,6 +961,13 @@
       "name": "strict operation retention removes only acknowledged ordinary expired records and preserves unresolved evidence"
     },
     {
+      "id": "STORE-003:terminal-retention-reference-fence",
+      "clauses": ["STORE-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "terminal retention preserves transfer references and uncorrelated historical journals"
+    },
+    {
       "id": "STORE-003:terminal-retention-authority",
       "clauses": [
         "STORE-003"
