@@ -198,3 +198,22 @@ test("historical checkpoint pin broker accepts only exact current caller and bou
  assert.equal((await call(valid)).code,"SCOPE_DENIED");
  assert.equal(store.calls.length,1);
 });
+
+
+test("orphan collection broker derives exact current Binding and rejects stale caller or deletion selectors",async()=>{
+ class SweepStore extends MemoryStore{
+   calls:unknown[][]=[];
+   async collectBindingOrphans(...args:[string,number]){this.calls.push(args);return 32;}
+ }
+ const store=new SweepStore();await store.set("perch:installation-id",installation);
+ const h=harness(store),prefix=key().split(":epoch:")[0]!,expected=prefix+":epoch:"+scope.epoch;
+ const call=(extra:Record<string,unknown>={})=>h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"collect_orphans",key:expected,...extra}) as Promise<{ok:boolean;removed?:number;code?:string}>;
+ assert.equal((await call({value:[key("wsB",6)]})).code,"INVALID_INPUT");
+ assert.equal((await call({key:prefix+":epoch:6"})).code,"STALE_EPOCH");
+ assert.equal(store.calls.length,0);
+ assert.equal((await call()).removed,32);
+ assert.deepEqual(store.calls,[[prefix,7]]);
+ h.rotate();assert.equal((await call()).code,"STALE_EPOCH");
+ h.revoke();assert.equal((await call()).code,"SCOPE_DENIED");
+ assert.equal(store.calls.length,1);
+});

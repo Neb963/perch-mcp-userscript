@@ -56,7 +56,7 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint";
+export type StorageOperation = "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans";
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
   requestId: string;
@@ -120,12 +120,12 @@ export function parseStateRequest(value: unknown): StateRequest {
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
       !REQUEST_ID.test(row.requestId) ||
-      !["get","set","delete","list","prune_checkpoints","pin_checkpoint"].includes(String(row.op)))
+      !["get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
   const allowed=op==="set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
     op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
-      op==="prune_checkpoints" ? ["type","requestId","op","key"] :
+      op==="prune_checkpoints"||op==="collect_orphans" ? ["type","requestId","op","key"] :
       ["type","requestId","op","key"];
   if (Object.keys(row).some(key=>!allowed.includes(key))) throw invalid();
   if (op==="list") {
@@ -194,7 +194,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const receiptRequest=OPERATOR_RECEIPT.test(key);
         const stopRequest=OPERATOR_STOP.exec(key);
         const controlRequest=receiptRequest||!!stopRequest;
-        const globalRequest=req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&classifyScopedKey(key,req.op,null)==="global";
+        const globalRequest=req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&req.op!=="collect_orphans"&&classifyScopedKey(key,req.op,null)==="global";
         // A stale lease must not prevent pairing recovery or exact
         // installation-owned operator metadata access. No bound data are
         // admitted through this path.
@@ -291,7 +291,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           await postflight(false);
           return {ok:true,requestId:req.requestId,keys:page,nextCursor};
         }
-        if(req.op==="prune_checkpoints"||req.op==="pin_checkpoint"){
+        if(req.op==="prune_checkpoints"||req.op==="pin_checkpoint"||req.op==="collect_orphans"){
           if(!verified||!verified.permissions.includes("READ_SOURCE")||!verified.permissions.includes("WRITE_SOURCE"))
             return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
           const prefix=["perch","binding-v2",verified.installationId,verified.workspaceId,
@@ -310,8 +310,11 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             await postflight(true);
             return {ok:true,requestId:req.requestId};
           }
-          if(!store.pruneBindingCheckpoints)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint retention unavailable.");
-          const removed=await store.pruneBindingCheckpoints(prefix,verified.epoch);
+          const removed=req.op==="collect_orphans"
+            ? await (store.collectBindingOrphans?.(prefix,verified.epoch) ??
+              Promise.reject(new BrowserError("STORAGE_UNSUPPORTED","Atomic orphan collection unavailable.")))
+            : await (store.pruneBindingCheckpoints?.(prefix,verified.epoch) ??
+              Promise.reject(new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint retention unavailable.")));
           await postflight(removed>0);
           return {ok:true,requestId:req.requestId,removed};
         }
@@ -492,6 +495,14 @@ export class BackgroundStateClient implements KeyValueStore {
     if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
       throw new BrowserError("BINDING_MISMATCH","Checkpoint pin requires the exact current Binding.");
     await this.ask("pin_checkpoint",bindingPrefix+":epoch:"+epoch,{ownerEpoch,id,pinned});
+  }
+  async collectBindingOrphans(bindingPrefix:string,epoch:number):Promise<number>{
+    if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
+      throw new BrowserError("BINDING_MISMATCH","Orphan collection requires the exact current Binding.");
+    const result=await this.ask("collect_orphans",bindingPrefix+":epoch:"+epoch);
+    if(!result.ok||typeof result.removed!=="number"||!Number.isInteger(result.removed)||result.removed<0||result.removed>32)
+      throw new BrowserError("STORAGE_CORRUPT","Invalid orphan collection response.");
+    return result.removed;
   }
   async pruneBindingCheckpoints(bindingPrefix:string,epoch:number):Promise<number>{
     if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)

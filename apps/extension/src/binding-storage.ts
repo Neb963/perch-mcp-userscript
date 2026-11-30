@@ -137,6 +137,65 @@ export async function boundEpochChunkKeys(store: KeyValueStore, epochPrefix: str
   return [...output].sort();
 }
 
+function bindingInventory(keys:readonly string[],bindingPrefix:string,epoch:number){
+  readOnlyScope(bindingPrefix+':epoch:'+epoch);
+  const prefix=bindingPrefix+':epoch:';
+  const result:Array<{key:string;epoch:number;suffix:string}>=[];
+  for(const key of keys){
+    if(!key.startsWith(prefix))continue;
+    const match=/^([1-9][0-9]{0,15}):(.+)$/.exec(key.slice(prefix.length));
+    const owner=Number(match?.[1]);
+    if(!match||!validGeneration(owner)||owner<1)throw new BrowserError('STORAGE_CORRUPT','Malformed Binding Epoch inventory.');
+    if(owner>epoch)throw new BrowserError('STALE_EPOCH','A newer Binding writer exists.');
+    const suffix=match[2]!;
+    if(suffix.startsWith('chunk:')){
+      const chunk=/^chunk:[a-f0-9]{64}:([1-9][0-9]{0,5})$/.exec(suffix);
+      if(!chunk||Number(chunk[1])>chunkSize)throw new BrowserError('STORAGE_CORRUPT','Malformed Binding chunk key.');
+    }
+    result.push({key,epoch:owner,suffix});
+  }
+  if(result.length>maxKeys)throw new BrowserError('LIMIT_EXCEEDED','Binding inventory exceeds its record limit.');
+  return result;
+}
+export function bindingOrphanMetadataKeys(keys:readonly string[],bindingPrefix:string,epoch:number):string[]{
+  return bindingInventory(keys,bindingPrefix,epoch)
+    .filter(row=>row.suffix.startsWith('root:')||row.suffix.startsWith('stage:')||row.suffix==='adoptable')
+    .map(row=>row.key);
+}
+/** Atomic background mark/sweep plan. Every historical and current root,
+ * stage (including its prior manifest) and adoptable byte remains reachable.
+ * The transaction reads only candidate chunk entries, not live source bytes. */
+export function planBindingOrphanCollection(keys:readonly string[],metadata:ReadonlyMap<string,unknown>,bindingPrefix:string,epoch:number):string[]{
+  const inventory=bindingInventory(keys,bindingPrefix,epoch);
+  const all=new Set(keys),reachable=new Set<string>();
+  let currentStage=false;
+  for(const row of inventory){
+    const {key,suffix}=row;
+    if(suffix==='adoptable'){
+      const value=metadata.get(key);
+      if(!Array.isArray(value)||value.length>maxKeys||value.some(ref=>typeof ref!=='string'||!/^[a-f0-9]{64}:[1-9][0-9]{0,5}$/.test(ref)||Number(ref.split(':')[1])>chunkSize))
+        throw new BrowserError('STORAGE_CORRUPT','Invalid retained adoptable chunk inventory.');
+      for(const ref of value)reachable.add(bindingPrefix+':epoch:'+row.epoch+':chunk:'+ref);
+      continue;
+    }
+    let locations:RootLocation[]=[];
+    if(suffix.startsWith('root:')){
+      if(!objectNamePattern.test(suffix.slice(5)))throw new BrowserError('STORAGE_CORRUPT','Invalid retained root name.');
+      locations=[{root:parseRoot(metadata.get(key),row.epoch),epoch:row.epoch}];
+    }else if(suffix.startsWith('stage:')){
+      currentStage ||= row.epoch===epoch;
+      locations=stageLocations(parseStage(metadata.get(key),row.epoch),row.epoch);
+    }
+    for(const location of locations)
+      for(const ref of chunkReferences(location))reachable.add(blobKey(bindingPrefix,ref,location.epoch));
+  }
+  for(const key of reachable)if(!all.has(key))
+    throw new BrowserError('STORAGE_CORRUPT','Retained Binding manifest refers to missing bytes.');
+  if(currentStage)return [];
+  return inventory.filter(row=>row.suffix.startsWith('chunk:')&&!reachable.has(row.key))
+    .map(row=>row.key).sort().slice(0,32);
+}
+
 export interface BoundStageInspection {
   id: string;
   objectName: string | null;
@@ -489,6 +548,8 @@ export class BoundObjectStore {
   }
   async collectOrphans(): Promise<number> {
     await this.writable();
+    if(this.store.collectBindingOrphans)
+      return this.store.collectBindingOrphans(this.scope.bindingPrefix,this.scope.epoch);
     const keys = (await this.keys()).filter(key => key.startsWith(this.prefix));
     const reachable = new Set(await boundEpochChunkKeys(this.store, this.scope.epochPrefix, keys));
     for (const suffix of await this.retainedAdoptable()) reachable.add(this.prefix + 'chunk:' + suffix);

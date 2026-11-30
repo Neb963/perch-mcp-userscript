@@ -25,7 +25,7 @@ function transactionalFactory(){
        strictMutations++;
      }
      const workEntries=new Map(entries),workMeta=new Map(meta);
-     let aborted=false,scheduled=false;
+     let aborted=false,scheduled=false,pending=0;
      const tx={
        durability:mode==="readwrite"?"strict":"default",
        oncomplete:undefined as (()=>void)|undefined,
@@ -41,25 +41,26 @@ function transactionalFactory(){
            get(key:string){
              const request={result:undefined as unknown,
                onsuccess:undefined as (()=>void)|undefined};
+             pending++;
              queueMicrotask(()=>{
                if(aborted)return;
                request.result=source.get(key);
                request.onsuccess?.();
-               if(mode==="readonly")schedule();
-               else queueMicrotask(schedule); // Read-only insert conflict also completes the strict transaction.
+               pending--;schedule();
              });
              return request;
            },
            getAllKeys(query?:string|number|null,count?:number){
              const request={result:[] as string[],
                onsuccess:undefined as (()=>void)|undefined};
+             pending++;
              queueMicrotask(()=>{
                if(aborted)return;
                // Implement the native overload independently: a numeric
                // first argument is an exact numeric key, not a row limit.
                const keys=[...source.keys()].filter(key=>query===undefined||query===null||key===query);
                request.result=keys.sort().slice(0,count??keys.length);
-               request.onsuccess?.();schedule();
+               request.onsuccess?.();pending--;schedule();
              });
              return request;
            },
@@ -72,7 +73,7 @@ function transactionalFactory(){
        },
      };
      function schedule(){
-       if(scheduled)return;
+       if(scheduled||pending!==0)return;
        scheduled=true;
        queueMicrotask(()=>{
          if(aborted)return;
@@ -251,4 +252,43 @@ test("strict historical checkpoint pin changes only existing matching metadata a
  await store.delete(rootKey);
  await assert.rejects(store.setBindingCheckpointPin(prefix,2,1,id,false));
  assert.deepEqual(await store.get(key),{...metadata,pinned:true});
+});
+
+
+test("strict orphan collection marks all retained Epoch roots stages and adoptable chunks before bounded atomic sweep",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:inst:workspace:1:2:"+"a".repeat(64);
+ const key=(epoch:number,suffix:string)=>prefix+":epoch:"+epoch+":"+suffix;
+ const digest=(i:number)=>i.toString(16).padStart(64,"0");
+ const chunk=(epoch:number,i:number)=>key(epoch,"chunk:"+digest(i)+":1");
+ const root=(i:number,epoch:number)=>({version:3,sourceHash:"b".repeat(64),sourceBytes:100,fields:{},files:{
+   "scratch/a":{sha256:digest(i),bytes:1,chunks:[{sha256:digest(i),bytes:1,epoch}]}}});
+ for(const [epoch,i] of [[1,1],[1,2],[2,3],[1,4],[2,5]] as const)await store.set(chunk(epoch,i),"AQ==");
+ await store.set(key(2,"root:local"),root(1,1));
+ await store.set(key(1,"root:checkpoint:11111111-1111-4111-8111-111111111111"),root(2,1));
+ const stage="stage:22222222-2222-4222-8222-222222222222";
+ await store.set(key(1,stage),{objectName:"local",root:root(4,1)});
+ await store.set(key(2,"adoptable"),[digest(3)+":1"]);
+ const currentStage=key(2,stage);
+ await store.set(currentStage,{objectName:"local",root:root(5,2),previous:root(1,1),previousEpoch:1});
+ for(let i=10;i<45;i++)await store.set(chunk(i%2+1,i),"AQ==");
+ const foreign="perch:binding-v2:inst:other:1:2:"+"a".repeat(64)+":epoch:1:chunk:"+digest(100)+":1";
+ await store.set(foreign,"AQ==");
+ assert.equal(await store.collectBindingOrphans(prefix,2),0,"Current stage fences sweep");
+ await store.delete(currentStage);
+ // Former current stage chunk now orphaned: 36 total.
+ const before=structuredClone(h.meta.get("usage"));
+ h.fail();await assert.rejects(store.collectBindingOrphans(prefix,2));
+ assert.deepEqual(h.meta.get("usage"),before);
+ assert.equal(await store.collectBindingOrphans(prefix,2),32);
+ assert.equal(await store.collectBindingOrphans(prefix,2),4);
+ for(const [epoch,i] of [[1,1],[1,2],[2,3],[1,4]] as const)assert.equal(await store.get(chunk(epoch,i)),"AQ==");
+ assert.equal(await store.get(chunk(2,5)),undefined);
+ assert.equal(await store.get(foreign),"AQ==");
+ assert.equal(await store.collectBindingOrphans(prefix,2),0);
+ // A missing marked chunk blocks deletion of even known orphan bytes.
+ await store.set(chunk(2,50),"AQ==");
+ await store.delete(chunk(1,1));
+ await assert.rejects(store.collectBindingOrphans(prefix,2));
+ assert.equal(await store.get(chunk(2,50)),"AQ==");
 });
