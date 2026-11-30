@@ -54,6 +54,19 @@ test('mandatory obligations fail closed independently of the registered test inv
     evidence([results[0],{...results[1],status:'SKIPPED'}]);expectGap('SKIPPED');
     evidence([...results,results[1]]);expectGap('AMBIGUOUS_RESULT');
     evidence(results);assert.equal(run().status,0);
+    // A green filtered run can contain every mapped selector yet omit a
+    // tracked regression file. Exact-head qualification requires both.
+    put('tests/unit/extra.test.ts','// synthetic omitted regression file\n');
+    git('add','.');git('commit','-qm','second test file');evidence(results);
+    assert.notEqual(run().status,0);
+    const missingFileReport=JSON.parse(readFileSync(reportPath,'utf8'));
+    assert.deepEqual(missingFileReport.missingTestFiles,['tests/unit/extra.test.ts']);
+    assert.equal(missingFileReport.atomicResults[0].status,'PASS');
+    assert.equal(missingFileReport.offlineComplete,false);
+    const extra={file:'tests/unit/extra.test.ts',name:'regression',status:'PASS'};
+    evidence([...results,extra],{summary:{success:true,counts:{tests:3,passed:3,failed:0,cancelled:0,skipped:0,todo:0}}});
+    assert.equal(run().status,0);
+    git('rm','tests/unit/extra.test.ts');git('commit','-qm','restore single-file fixture');
     // A green subset must not establish a group with unatomized obligations.
     const originalSpec=readFileSync(join(cwd,'SPEC.md'),'utf8');
     for(const mixed of [

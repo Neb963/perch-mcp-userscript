@@ -3,7 +3,7 @@ import {dirname} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {sourceIdentity} from './conformance-source.mjs';
 const identity=sourceIdentity(),{sourceCommit,sourceTree}=identity;
-const trackedTests=new Set(execFileSync('git',['ls-files','-z','--','tests/unit','tests/integration'],{encoding:'utf8'}).split('\0'));
+const trackedTests=new Set(execFileSync('git',['ls-files','-z','--','tests/unit','tests/integration'],{encoding:'utf8'}).split('\0').filter(path=>/^tests\/(unit|integration)\/[^/]+\.test\.ts$/.test(path)));
 const spec=readFileSync('SPEC.md','utf8');
 const clauses=new Map(),unstructured=new Set();
 const header=/^\*\*([A-Z]+-\d+) —[^\n]*?\*\* \[([^\]]+)\]([^\n]*)$/gm;
@@ -66,9 +66,10 @@ if(evidencePath){
   if(evidence.schemaVersion!==2||Object.entries(identity).some(([k,v])=>evidence[k]!==v)||!Array.isArray(evidence.cases))
     throw new Error('Test evidence does not identify exact current source');
 }
-const outcomes=new Map();
+const outcomes=new Map(),observedTestFiles=new Set();
 for(const c of evidence?.cases??[]){
   if(typeof c.file!=='string'||!trackedTests.has(c.file)||typeof c.name!=='string'||!c.name||!['PASS','FAIL','SKIPPED','TODO'].includes(c.status))throw new Error('Invalid test outcome');
+  observedTestFiles.add(c.file);
   const key=c.file+'\0'+c.name;
   const seen=outcomes.get(key)??[];seen.push(c.status);outcomes.set(key,seen);
 }
@@ -94,6 +95,7 @@ for(const [id,tiers] of clauses)for(const tier of tiers){
     atomic.every(o=>o.status===expected)&&mapped.every(c=>c.status===expected)?expected:'INCOMPLETE';
   coverage.push({id,tier,status,obligations:atomic.map(o=>o.id),cases:mapped.map(c=>c.id)});
 }
+const missingTestFiles=[...trackedTests].filter(path=>!observedTestFiles.has(path)).sort();
 const counts=evidence?.summary?.counts;
 // Count concrete test outcomes, not suite wrappers or an asserted runner summary.
 const outcomeCounts={PASS:0,FAIL:0,SKIPPED:0,TODO:0};
@@ -101,7 +103,7 @@ for(const c of evidence?.cases??[])outcomeCounts[c.status]++;
 const evidenceConsistent=!!counts&&evidence.cases.length===counts.tests&&
   outcomeCounts.PASS===counts.passed&&outcomeCounts.SKIPPED===counts.skipped&&
   outcomeCounts.TODO===counts.todo&&outcomeCounts.FAIL===counts.failed+counts.cancelled;
-const runnerComplete=evidenceConsistent&&evidence?.summary?.success===true&&Number.isSafeInteger(counts?.tests)&&counts.tests>0&&
+const runnerComplete=missingTestFiles.length===0&&evidenceConsistent&&evidence?.summary?.success===true&&Number.isSafeInteger(counts?.tests)&&counts.tests>0&&
   counts.passed===counts.tests&&['failed','cancelled','skipped','todo'].every(k=>counts[k]===0);
 // A deferred external observation is legitimate only after the obligation and
 // its mandatory case definitions exist. Unreviewed or missing external cases
@@ -111,8 +113,8 @@ const specificationComplete=coverage.every(x=>x.status!=='UNREVIEWED_OBLIGATIONS
 const offlineComplete=runnerComplete&&specificationComplete&&
   coverage.every(x=>['PASS','PENDING_BROWSER','PENDING_OWNER'].includes(x.status));
 const report={schemaVersion:2,...identity,nodeVersion:evidence?.nodeVersion??null,platform:evidence?.platform??null,testSummary:evidence?.summary??null,
-  offlineComplete,specificationComplete,evidenceConsistent,browserComplete:false,ownerAccepted:false,coverage,atomicResults,results};
+  offlineComplete,specificationComplete,evidenceConsistent,missingTestFiles,browserComplete:false,ownerAccepted:false,coverage,atomicResults,results};
 const out=arg('--out');
 if(out){mkdirSync(dirname(out),{recursive:true});writeFileSync(out,JSON.stringify(report,null,2)+'\n');}
-console.log(JSON.stringify({sourceCommit,sourceTree,clauses:clauses.size,obligations:obligations.size,cases:results.length,evidenceConsistent,specificationComplete,offlineComplete,unresolved:coverage.filter(c=>c.status!=='PASS').length}));
+console.log(JSON.stringify({sourceCommit,sourceTree,clauses:clauses.size,obligations:obligations.size,cases:results.length,evidenceConsistent,missingTestFiles:missingTestFiles.length,specificationComplete,offlineComplete,unresolved:coverage.filter(c=>c.status!=='PASS').length}));
 if(process.argv.includes('--strict')&&!offlineComplete)process.exitCode=1;
