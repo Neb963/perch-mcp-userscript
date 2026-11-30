@@ -334,7 +334,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     await assertComputeCurrent();
     publicationStarted=true;
     const result=await privateCompute!(privateKey,{action:'publish',token:privateToken}) as {revision?:unknown}|null;
-    if(typeof result?.revision!=='string'||!/^\\d+:[a-f0-9]{64}$/.test(result.revision))
+    if(typeof result?.revision!=='string'||!/^\d+:[a-f0-9]{64}$/.test(result.revision))
       throw new ExecutionError('EFFECT_UNKNOWN','Restricted publication acknowledgement is invalid.','UNKNOWN');
     try{await assertComputeCurrent();}catch{throw new ExecutionError('EFFECT_UNKNOWN','Restricted publication lost delivery authority.','UNKNOWN');}
     revision=result.revision;

@@ -24,7 +24,8 @@ async function fixture(store=new MemoryStore()){
     operationId:crypto.randomUUID(),grantId:'grant',phase:'RUNNING',mayProgress:true,tool:'execute_js',
     deadlineMs:Date.now()+60000,terminalDigest:null,
     computePublication:{argsDigest:await digest(canonicalOperationValue(args)),
-      segment:{sequence:0,kind:'read-view',digest:await digest(JSON.stringify([target,args.access,[]]))}}
+      // The independent permit fixture uses the schema's field order, not the input object's insertion order.
+      segment:{sequence:0,kind:'read-view',digest:await digest(JSON.stringify([target,{write:[path],maxWrites:1,maxBytes:3},[]]))}}
   };
   const broker=new RestrictedPrivateCompute(store),objects=new BoundObjectStore(store,binding,64*1024*1024);
   const prepare=async()=>{

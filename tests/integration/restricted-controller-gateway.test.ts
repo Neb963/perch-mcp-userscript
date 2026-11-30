@@ -96,6 +96,10 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
      const view=await new BoundObjectStore(store,scope,64*1024*1024).localView();
      assert.equal(new TextDecoder().decode(await view.read('scratch/restricted.txt')),'private result');
      assert.equal(view.files.length,1);
+     const receipt=(final.data as {data:{result:unknown;filesWritten:string[];effects:{kind:string;paths:string[];revision:string;outcome:string}[]}}).data;
+     assert.equal(receipt.result,42);
+     assert.deepEqual(receipt.filesWritten,['scratch/restricted.txt']);
+     assert.deepEqual(receipt.effects,[{kind:'files',paths:['scratch/restricted.txt'],revision:view.revision.value,outcome:'verified'}]);
      await assert.rejects(client.get(root));
      assert.ok(!(await client.list()).includes(root));
      assert.equal((await syntheticMcp(h,f,token,'execute_js',args)).operationId,final.operationId);
