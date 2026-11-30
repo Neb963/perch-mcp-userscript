@@ -104,6 +104,7 @@ Preserve authoritative markers and distinguish explicit version tags; missing/ma
 - **SCOPE-007.09** [Integration] Consolidate proof traffic only within an already-authorized segment where safe; measure actual cost without weakening authorization. Cases: `SCOPE-007:storage-proof-cost`.
 - **SCOPE-007.10** [Browser] Qualify privileged storage, revocation and exact historical recovery in packaged Firefox, including document change and background restart. Cases: `SCOPE-007:packaged-storage-recovery`.
 - **SCOPE-007.11** [Unit] After asynchronous authorization, the restricted publication session admits exactly one publisher; competing staging, abort or publication requests cannot mutate or reclaim its session. Cases: `SCOPE-007:restricted-publication-ownership`.
+- **SCOPE-007.12** [Unit] Private transfer staging rechecks the admitted deadline after asynchronous authorization and before storage mutation; expiry before dispatch denies the effect, expiry after dispatch retains uncertain evidence. Cases: `SCOPE-007:private-staging-deadline`.
 
 ## Public MCP contract (MCP)
 

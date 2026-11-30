@@ -23,21 +23,22 @@ export async function executePrivateStaging(store:KeyValueStore,proof:VerifiedOp
     throw new BrowserError('SCOPE_DENIED','No exact admitted staging authority.');
   const bindingPrefix=journalKey(proof).split(':epoch:')[0]!;
   const epoch=proof.scope.epoch,epochPrefix=bindingPrefix+':epoch:'+epoch;
-  const namespace={bindingPrefix,epochPrefix,epoch,readOnly:false,assertCurrent:()=>verify(mutated)};
   let mutated=false;
   const within=(key:string)=>key.startsWith(bindingPrefix+':epoch:');
   const writable=(key:string)=>key.startsWith(epochPrefix+':transfer:');
-  const fence=async()=>{if(proof.deadlineMs<=Date.now())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Private staging deadline expired.');await verify(mutated);};
+  const assertDeadline=()=>{if(proof.deadlineMs<=Date.now())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Private staging deadline expired.');};
+  const fence=async()=>{assertDeadline();await verify(mutated);assertDeadline();};
+  const namespace={bindingPrefix,epochPrefix,epoch,readOnly:false,assertCurrent:fence};
   // Internal inventory and quota accounting never project source or key names.
   // A write is possible only to current transfer records, not source roots.
   const restricted:KeyValueStore={
     get:async<T>(key:string)=>{if(!within(key))throw new BrowserError('SCOPE_DENIED','Foreign storage scope.');return store.get<T>(key);},
     list:async()=>{const keys=(await store.list()).filter(within);if(keys.length>4096)throw new BrowserError('QUOTA_EXCEEDED','Binding record limit exceeded.');return keys;},
-    set:async<T>(key:string,value:T)=>{if(!writable(key))throw new BrowserError('SCOPE_DENIED','Private staging cannot write source.');await fence();mutated=true;await store.set(key,value);await fence();},
-    delete:async(key:string)=>{if(!writable(key))throw new BrowserError('SCOPE_DENIED','Private staging cannot delete source.');await fence();mutated=true;await store.delete(key);await fence();},
+    set:async<T>(key:string,value:T)=>{if(!writable(key))throw new BrowserError('SCOPE_DENIED','Private staging cannot write source.');await fence();assertDeadline();mutated=true;await store.set(key,value);await fence();},
+    delete:async(key:string)=>{if(!writable(key))throw new BrowserError('SCOPE_DENIED','Private staging cannot delete source.');await fence();assertDeadline();mutated=true;await store.delete(key);await fence();},
     pruneBindingTransfers:async(prefix:string,current:number)=>{
       if(prefix!==bindingPrefix||current!==epoch||!store.pruneBindingTransfers)throw new BrowserError('SCOPE_DENIED','Exact transfer retention authority unavailable.');
-      await fence();mutated=true;const count=await store.pruneBindingTransfers(prefix,current);await fence();return count;
+      await fence();assertDeadline();mutated=true;const count=await store.pruneBindingTransfers(prefix,current);await fence();return count;
     }
   };
   const objects=new BoundObjectStore(restricted,namespace,64*1024*1024);

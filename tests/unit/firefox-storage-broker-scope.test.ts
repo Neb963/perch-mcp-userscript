@@ -411,7 +411,7 @@ test("Restricted compute publication claims one session after asynchronous proof
    return {wait,release};
  };
  const firstReady=barrier(),firstProceed=barrier(),claimed=barrier(),finish=barrier();
- const duplicateReady=barrier(),abortReady=barrier(),compete=barrier();
+ const duplicateReady=barrier(),abortReady=barrier(),beginReady=barrier(),chunkReady=barrier(),compete=barrier();
  let firstChecks=0,rootWrites=0;
  const cas=store.compareAndSet.bind(store);
  store.compareAndSet=async<T>(k:string,expected:unknown,value:T)=>{
@@ -429,12 +429,18 @@ test("Restricted compute publication claims one session after asynchronous proof
  const abort=assert.rejects(publisher.run(publishProof,{action:"abort",token},async()=>{
    abortReady.release();await compete.wait;
  }),{code:"STALE_REVISION"});
+ const begin=assert.rejects(publisher.run(publishProof,{action:"begin",token,files:[{path,length:3,sha256}]},async()=>{
+   beginReady.release();await compete.wait;
+ }),{code:"STALE_REVISION"});
+ const chunk=assert.rejects(publisher.run(publishProof,{action:"chunk",token,index:0,offset:0,data:"YWJj"},async()=>{
+   chunkReady.release();await compete.wait;
+ }),{code:"STALE_REVISION"});
  try{
-   await Promise.all([duplicateReady.wait,abortReady.wait]);
+   await Promise.all([duplicateReady.wait,abortReady.wait,beginReady.wait,chunkReady.wait]);
    firstProceed.release();
    await claimed.wait;
    compete.release();
-   await Promise.all([duplicate,abort]);
+   await Promise.all([duplicate,abort,begin,chunk]);
  }finally{firstProceed.release();compete.release();finish.release();}
  const result=await first as {revision:string};
  assert.equal(rootWrites,1);
@@ -445,4 +451,35 @@ test("Restricted compute publication claims one session after asynchronous proof
  assert.equal(view.revision.value,result.revision);
  assert.equal((await store.list()).filter(k=>k.includes(":journal:")).length,1);
  await assert.rejects(()=>publisher.run(publishProof,{action:"publish",token},allow),{code:"STALE_REVISION"});
+});
+
+test("Private staging checks the admitted deadline after fresh authorization before mutation and preserves post-effect uncertainty",async t=>{
+ const {executePrivateStaging}=await import("../../apps/extension/src/private-staging.js");
+ let now=Date.now();t.mock.method(Date,"now",()=>now);
+ for(const expiry of ["before-retention","after-retention"] as const){
+   const store=new MemoryStore(),deadlineMs=now+10000;
+   const restricted={...scope,permissions:["WRITE_SOURCE"],expiresAt:deadlineMs};
+   const operationId=crypto.randomUUID(),grantId=crypto.randomUUID();
+   const args={mode:"start",path:"scratch/deadline.txt",totalBytes:3,encoding:"utf8",ifAbsent:true,
+     sha256:await digest(new TextEncoder().encode("abc"))};
+   const proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal={
+     scope:restricted,operationId,grantId,phase:"RUNNING",mayProgress:true,tool:"write",deadlineMs,terminalDigest:null,
+     staging:{argsDigest:await digest(canonicalOperationValue(args)),operationKey:"k2."+now+"."+crypto.randomUUID(),recoveryOnly:false}};
+   let checks=0,retentionCalls=0;
+   const evidenceKey=key().replace(/root:local$/,"retention-test");
+   await store.set(evidenceKey,"retained");
+   store.pruneBindingTransfers=async()=>{
+     retentionCalls++;
+     await store.delete(evidenceKey);
+     if(expiry==="after-retention")now=deadlineMs;
+     return 1;
+   };
+   await assert.rejects(()=>executePrivateStaging(store,proof,args,async()=>{
+     // Initial proof, runTransfer proof, then exact pre-retention proof.
+     if(++checks===3&&expiry==="before-retention")now=deadlineMs;
+   }),{code:expiry==="before-retention"?"TIMEOUT":"STORAGE_EFFECT_UNKNOWN"});
+   assert.equal(retentionCalls,expiry==="before-retention"?0:1);
+   assert.equal(await store.get(evidenceKey),expiry==="before-retention"?"retained":undefined);
+   assert.ok(!(await store.list()).some(k=>k.includes(":transfer:")));
+ }
 });

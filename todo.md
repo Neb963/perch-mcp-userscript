@@ -11,7 +11,7 @@ C00–C13 recorded complete except reopened C05/C06/C08/C09 atomic specification
 
 Last green full transition [CI 46350371159](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46350371159): 942 passed; typecheck, capacity, packaging and Worker dry-run passed. Not strict qualification.
 
-Latest completed [CI 46443650065](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46443650065), `8c0a0e028ec58fcfb5dbab699b4aa67864f48ebf` / tree `49048d9e0e78de7b73c7c614096f5424ed1e1890`: typecheck passed; 973 passed, one HTTP disconnect observer failure, zero skipped/cancelled; 173 unresolved conformance tiers (134 atomic obligations, 238 cases). Capacity/package not run. Restricted journal installation fence and STORE-003 mapping verified by transition CI. New restricted-publication ownership race fix and mandatory unit case await exact-head CI.
+Latest completed [CI 46443650065](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46443650065), `8c0a0e028ec58fcfb5dbab699b4aa67864f48ebf` / tree `49048d9e0e78de7b73c7c614096f5424ed1e1890`: typecheck passed; 973 passed, one HTTP disconnect observer failure, zero skipped/cancelled; 173 unresolved conformance tiers (134 atomic obligations, 238 cases). Capacity/package not run. Restricted journal installation fence and STORE-003 mapping verified by transition CI. Restricted-publication ownership fix (including competing begin/chunk) and private-staging deadline fence with mandatory unit regressions await exact-head CI. CI 46445223459 is the preceding checkpoint, not this candidate.
 
 ## Active checklist
 
@@ -34,4 +34,4 @@ Latest completed [CI 46443650065](https://github.com/Neb963/perch-mcp-userscript
 
 ## Resume
 
-Read exact remote HEAD/CI. Verify restricted-publication ownership regression (duplicate publish and abort during fresh proof) and measure bound-mutation proof cost. Extend exact restricted publication to native/mixed and batch writes without READ_SOURCE. Retain VFS serialization and storage fences, not expanded source ACL. Audit lost acknowledgment, quota, restart and stale proof; continue independent C17–C21/C05/C08 work past the disconnect blocker.
+Read exact remote HEAD/CI. Verify restricted-publication ownership regression (competing publish, abort, begin and chunk during fresh proof), staging deadline regression and measure bound-mutation proof cost. Extend exact restricted publication to native/mixed and batch writes without READ_SOURCE. Retain VFS serialization and storage fences, not expanded source ACL. Audit lost acknowledgment, quota, restart and stale proof; continue independent C17–C21/C05/C08 work past the disconnect blocker.

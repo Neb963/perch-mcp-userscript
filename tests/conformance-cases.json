@@ -2253,6 +2253,15 @@
       "tier": "Unit",
       "file": "tests/unit/firefox-storage-broker-scope.test.ts",
       "name": "Restricted compute publication claims one session after asynchronous proof and rejects competing abort and publish"
+    },
+    {
+      "id": "SCOPE-007:private-staging-deadline",
+      "clauses": [
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "Private staging checks the admitted deadline after fresh authorization before mutation and preserves post-effect uncertainty"
     }
   ]
 }
