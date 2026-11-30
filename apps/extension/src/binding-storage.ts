@@ -39,7 +39,13 @@ export async function resolveBindingStorage(identity: BindingStorageIdentity,
 interface ChunkRef { sha256: string; bytes: number; epoch?: number }
 interface FileRef { sha256: string; bytes: number; chunks: ChunkRef[] }
 interface ObjectRoot { version: 2 | 3; sourceHash: string; sourceBytes: number; fields: Record<string, unknown>; files: Record<string, FileRef> }
-interface StagingRoot { objectName?: string; root: ObjectRoot; previous?: ObjectRoot; previousEpoch?: number }
+interface StagingRoot { objectName?: string; phase?: 'STAGING' | 'PUBLISHING'; root: ObjectRoot; previous?: ObjectRoot; previousEpoch?: number }
+/** The exact unchanged previous pointer and all retained bytes were independently read back. */
+export class BindingPublicationRejected extends BrowserError {
+  constructor(quota: boolean) {
+    super(quota ? 'QUOTA_EXCEEDED' : 'STORAGE_UNAVAILABLE', 'Binding manifest publication did not commit; the previous pointer and bytes are verified.');
+  }
+}
 interface RootLocation { root: ObjectRoot; epoch: number }
 type ObjectScope = Pick<BindingStorageScope, 'bindingPrefix' | 'epochPrefix' | 'epoch' | 'assertCurrent' | 'readOnly'>;
 const objectNamePattern = /^(?:local|checkpoint:[a-f0-9-]{36})$/;
@@ -78,6 +84,8 @@ function parseRoot(root: unknown, epoch: number): ObjectRoot {
 function parseStage(raw: unknown, epoch: number): StagingRoot {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return failCorrupt('Invalid staged Binding manifest.');
   const stage = raw as StagingRoot;
+  if (stage.phase !== undefined && stage.phase !== 'STAGING' && stage.phase !== 'PUBLISHING')
+    return failCorrupt('Invalid staged Binding publication phase.');
   if (stage.objectName !== undefined && !objectNamePattern.test(stage.objectName))
     return failCorrupt('Invalid staged Binding object name.');
   const prior = stage.previousEpoch ?? epoch;
@@ -275,7 +283,10 @@ export class BoundObjectStore {
     await this.writable();
     const key = this.rootKey(name);
     if (input.length > this.maxBytes) throw new BrowserError('QUOTA_EXCEEDED', 'Binding object exceeds capacity.');
-    const previous = await this.rootLocation(name);
+    const previousPhysical = await this.store.get(key);
+    const previous = previousPhysical !== undefined ? {root:parseRoot(previousPhysical,this.scope.epoch),epoch:this.scope.epoch} :
+      name === 'local' ? this.inheritedLocal : undefined;
+    const samePointer = (a:unknown,b:unknown) => JSON.stringify(a) === JSON.stringify(b);
     const sourceHash = await digest(input);
     if (previous?.root.sourceHash === sourceHash) {
       await this.readRoot(previous);
@@ -315,7 +326,7 @@ export class BoundObjectStore {
     const root: ObjectRoot = { version: 3, sourceHash, sourceBytes: input.length,
       fields: { ...raw, files: null }, files };
     const pendingKey = this.prefix + 'stage:' + crypto.randomUUID();
-    const stage: StagingRoot = {objectName:name, root,
+    const stage: StagingRoot = {objectName:name, phase:'STAGING', root,
       ...(previous ? {previous: previous.root, previousEpoch: previous.epoch} : {})};
     const adoptable = name === 'local' ? await this.retainedAdoptable() : undefined;
     const beforeAdoptable = adoptable?.size;
@@ -327,7 +338,7 @@ export class BoundObjectStore {
           if (ref.epoch === this.scope.epoch) adoptable.add(`${ref.sha256}:${ref.bytes}`);
     }
     const newAdoptable = adoptable && adoptable.size !== beforeAdoptable ? [...adoptable].sort() : undefined;
-    let projected = await this.physicalBytes(keys) + serializedBytes(key, root) + serializedBytes(pendingKey, stage);
+    let projected = await this.physicalBytes(keys) + serializedBytes(key, root) + serializedBytes(pendingKey, {...stage,phase:'PUBLISHING'});
     if (newAdoptable) projected += serializedBytes(this.adoptableKey, newAdoptable);
     for (const [chunkKey, encoded] of additions) projected += serializedBytes(chunkKey, encoded);
     const pendingCount = additions.size + 1 + Number(!existing.has(key)) + Number(!!newAdoptable && !existing.has(this.adoptableKey));
@@ -341,15 +352,41 @@ export class BoundObjectStore {
       await this.readRoot({root, epoch:this.scope.epoch});
       if (newAdoptable) await this.store.set(this.adoptableKey, newAdoptable);
       await this.writable();
+      if (!samePointer(await this.store.get(key),previousPhysical))
+        throw new BrowserError('STALE_REVISION','Binding manifest changed during staging.');
+      // Reserve and durably mark the exact prior/intended publication before
+      // obtaining the final permit; a crash cannot erase the staged evidence.
+      await this.store.set(pendingKey,{...stage,phase:'PUBLISHING'});
+      await this.writable();
       if (beforePublish) await beforePublish();
       rootAttempted = true;
+      let failure: unknown;
+      let writeFailed = false;
       try { await this.store.set(key, root); }
-      catch { /* Exact readback distinguishes a lost acknowledgement. */ }
+      catch (error) { failure=error; writeFailed=true; }
       const observed = await this.store.get(key);
-      if (observed === undefined || parseRoot(observed, this.scope.epoch).sourceHash !== root.sourceHash)
-        throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication could not be verified. Preserve its staged evidence.');
-      await this.readRoot({root:parseRoot(observed, this.scope.epoch), epoch:this.scope.epoch});
-      rootAttempted = false;
+      if (samePointer(observed,root)) {
+        await this.readRoot({root:parseRoot(observed,this.scope.epoch),epoch:this.scope.epoch});
+        rootAttempted=false;
+        return;
+      }
+      if (writeFailed && samePointer(observed,previousPhysical)) {
+        // A prior inherited root belongs to an older exact Epoch; absence of
+        // the current pointer alone is insufficient to establish unchanged data.
+        if (previous) {
+          const priorKey = this.scope.bindingPrefix+':epoch:'+previous.epoch+':root:'+name;
+          if (!samePointer(await this.store.get(priorKey),previous.root))
+            throw new BrowserError('EFFECT_UNKNOWN','Previous Binding pointer changed during failed publication.');
+          await this.readRoot(previous);
+        }
+        await this.readRoot({root,epoch:this.scope.epoch});
+        // Fence a pointer change during complete byte readback as uncertain.
+        if (!samePointer(await this.store.get(key),previousPhysical))
+          throw new BrowserError('EFFECT_UNKNOWN','Binding pointer changed during failed publication readback.');
+        rootAttempted=false;
+        throw new BindingPublicationRejected(failure instanceof BrowserError && failure.code==='QUOTA_EXCEEDED');
+      }
+      throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication could not be verified. Preserve its staged evidence.');
     } catch (error) {
       if (rootAttempted)
         throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication requires exact readback reconciliation.');

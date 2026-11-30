@@ -1,6 +1,6 @@
 import { nextGeneration } from '../../../packages/contracts/src/target.js';
 import { NativeAdapter, NativeEffectNotInvoked } from './adapter.js';
-import { BoundObjectStore, readBoundCheckpoint, resolveBindingStorage, type BindingStorageIdentity, type BindingStorageScope } from './binding-storage.js';
+import { BindingPublicationRejected, BoundObjectStore, readBoundCheckpoint, resolveBindingStorage, type BindingStorageIdentity, type BindingStorageScope } from './binding-storage.js';
 import { unresolvedHistoricalStages } from './historical-recovery.js';
 import { ChunkStore } from './storage.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes, equalIdentity, isUint8Array, snapshotRevision, utf8, type FileWrite, type KeyValueStore, type MutationResult, type NativeIdentity, type NativeSnapshot } from './native-types.js';
@@ -249,7 +249,7 @@ export class VirtualFileSystem {
         void this.serial(() => this.trim()).catch(() => undefined);
         return updated.revision;
       } catch (error) {
-        const known = !started;
+        const known = !started || error instanceof BindingPublicationRejected;
         const persisted = await this.store.set(key, {...journal, state: known ? 'REJECTED' : 'UNKNOWN'})
           .then(() => true, () => false);
         if (known && persisted) throw error;
@@ -395,15 +395,17 @@ export class VirtualFileSystem {
       return { status: 'SUCCEEDED', revision: after.revision, committed: writes.map(w => w.path),
         ...(this.scope?{nativeRevision:after.nativeRevision}:{}) };
     } catch (error) {
-      journal.state = nativeWrites.length ? 'PARTIAL' : 'UNKNOWN';
+      const privateRejected = error instanceof BindingPublicationRejected;
+      journal.state = nativeWrites.length ? 'PARTIAL' : privateRejected ? 'REJECTED' : 'UNKNOWN';
       journal.committed = privatePublicationVerified ? [...nativeResult.committed, ...privatePaths] : nativeResult.committed;
-      journal.uncertainPaths = privatePublicationAttempted && !privatePublicationVerified ? privatePaths : undefined;
+      journal.uncertainPaths = privatePublicationAttempted && !privatePublicationVerified && !privateRejected ? privatePaths : undefined;
       await this.store.set(key,journal).catch(() => undefined);
       return { status: journal.state, revision: before.revision,
         committed: privatePublicationVerified ? [...nativeResult.committed, ...privatePaths] : nativeResult.committed,
-        ...(privatePublicationAttempted && !privatePublicationVerified ? {uncertainPaths: privatePaths} : {}),
-        error: { code: 'PARTIAL_EFFECT', message: 'Native bytes or durable terminal record could not be verified.',
-          recovery: 'The journal retains planned byte hashes. Read-only reconciliation can settle an exact match.' } };
+        ...(journal.uncertainPaths ? {uncertainPaths: journal.uncertainPaths} : {}),
+        error: privateRejected && !nativeWrites.length ? {code:error.code,message:error.message} :
+          { code: 'PARTIAL_EFFECT', message: 'Native bytes or durable terminal record could not be verified.',
+            recovery: 'The journal retains planned byte hashes. Read-only reconciliation can settle an exact match.' } };
     }
   }
 

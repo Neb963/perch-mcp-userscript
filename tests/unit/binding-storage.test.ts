@@ -4,7 +4,7 @@ import { boundEpochChunkKeys, BoundObjectStore, hasQuarantinedWorkspaceData, ins
   readBoundCheckpoint, resolveBindingStorage } from '../../apps/extension/src/binding-storage.js';
 import { MemoryStore } from '../../apps/extension/src/storage.js';
 import { acknowledgeHistoricalStage, unresolvedHistoricalStages, exportHistoricalRecovery, listHistoricalRecoveryScopes } from '../../apps/extension/src/historical-recovery.js';
-import { bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
+import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
 
@@ -157,10 +157,21 @@ test('F06 keeps exact old v2 roots readable and rejects forged v3 future-Epoch r
 
 test('F06 lost publication receipt preserves exact typed stage and prior inherited bytes', async () => {
   let loseAck = false;
+  let loseReadback = false;
   class LostAckStore extends MemoryStore {
     override async set<T>(key: string, value: T): Promise<void> {
-      if (loseAck && key.endsWith(':epoch:4:root:local')) throw new Error('synthetic store outage before root write');
+      if (loseAck && key.endsWith(':epoch:4:root:local')) {
+        loseReadback = true;
+        throw new Error('synthetic store outage before root write');
+      }
       await super.set(key, value);
+    }
+    override async get<T>(key: string): Promise<T|undefined> {
+      if (loseReadback && key.endsWith(':epoch:4:root:local')) {
+        loseReadback = false;
+        throw new Error('synthetic readback outage');
+      }
+      return super.get<T>(key);
     }
   }
   const store = new LostAckStore();
@@ -302,4 +313,46 @@ test('invalid historical manifest paths remain exportable as quarantined raw evi
   assert.match(archive.metadataWarning, /could not be parsed/);
   assert.deepEqual(archive.records.find((r:{key:string}) => r.key === key).row, malformed);
   assert.deepEqual(await store.get(key), malformed);
+});
+
+test('failed Binding publication with exact unchanged pointer and verified bytes is a known quota rejection', async () => {
+  class QuotaStore extends MemoryStore {
+    rejectRoot = false;
+    pointerAttempts = 0;
+    phase: unknown;
+    override async set<T>(key: string,value: T): Promise<void> {
+      if (key.includes(':stage:')) this.phase=(value as {phase?:unknown}).phase;
+      if (this.rejectRoot && key.endsWith(':root:local')) {
+        this.pointerAttempts++;
+        assert.equal(this.phase,'PUBLISHING','marker precedes attempted pointer write');
+        throw new BrowserError('QUOTA_EXCEEDED','synthetic strict transaction quota rejection');
+      }
+      await super.set(key,value);
+    }
+  }
+  const store = new QuotaStore();
+  const scope = await resolveBindingStorage(tuple, () => undefined);
+  const old = new BoundObjectStore(store,scope,4*1024*1024);
+  const original = payload({'scratch/prior':'AQID'});
+  const intended = payload({'scratch/next':'BAUG'});
+  await old.put('local',original);
+  const initial = await store.get(scope.epochPrefix+':root:local');
+  store.rejectRoot=true;
+  await assert.rejects(old.put('local',intended),(error:unknown) =>
+    error instanceof BrowserError && error.code==='QUOTA_EXCEEDED');
+  assert.equal(store.pointerAttempts,1);
+  assert.deepEqual(await store.get(scope.epochPrefix+':root:local'),initial);
+  assert.deepEqual(await old.get('local'),original);
+  assert.ok((await store.list()).every(k=>!k.includes(':stage:')));
+
+  const successorScope=await resolveBindingStorage({...tuple,epoch:4},()=>undefined);
+  const successor=new BoundObjectStore(store,successorScope,4*1024*1024);
+  await successor.adoptLocal(old);
+  await assert.rejects(successor.put('local',intended),(error:unknown) =>
+    error instanceof BrowserError && error.code==='QUOTA_EXCEEDED');
+  assert.equal(store.pointerAttempts,2);
+  assert.equal(await store.get(successorScope.epochPrefix+':root:local'),undefined);
+  assert.deepEqual(await successor.get('local'),original);
+  assert.deepEqual(await old.get('local'),original);
+  assert.ok((await store.list()).every(k=>!k.includes(':stage:')));
 });

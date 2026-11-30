@@ -797,6 +797,25 @@
       "tier": "Unit",
       "file": "tests/unit/firefox-storage-broker-scope.test.ts",
       "name": "client rejects changed scope or inventory during multi-page listing without returning partial keys"
+    },
+    {
+      "id": "FS-007:exact-prior-pointer",
+      "clauses": [
+        "FS-007"
+      ],
+      "tier": "Integration",
+      "file": null,
+      "name": null,
+      "description": "Verify known rejection propagates through VFS and operation receipt when an exact previous Binding pointer and bytes remain after failed publication."
+    },
+    {
+      "id": "STORE-003:known-quota-rejection",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-storage.test.ts",
+      "name": "failed Binding publication with exact unchanged pointer and verified bytes is a known quota rejection"
     }
   ]
 }
