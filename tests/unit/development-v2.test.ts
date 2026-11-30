@@ -853,6 +853,11 @@ test('C20 diagnostics fence revocation and epoch, retain explicit collector loss
     assert.equal(result.entries.length,3);
     assert.equal(result.dropped,7);
     assert.ok(result.entries.every(e=>!e.content.includes('secret')));
+    p.preview.call=async()=>({perchanceErrors:[{message:'runtime',nested:{password:'private fixture value'},line:7}],
+      diagnosticsDropped:7,diagnosticsAvailability:{syntax:'unavailable'}});
+    const nested=await p.run('preview_diagnostics',{cursor:result.nextCursor},f.context,scope) as {entries:{content:string}[]};
+    assert.equal(nested.entries.length,1);
+    assert.deepEqual(JSON.parse(nested.entries[0]!.content),{message:'runtime',nested:{password:'[redacted]'},line:7});
     await assert.rejects(p.run('preview_diagnostics',{cursor:{...result.nextCursor,lastSequence:999}},f.context,scope),{code:'INVALID_INPUT'});
     p.preview.call=async()=>{dom.window.document.querySelector('iframe')!.dispatchEvent(new dom.window.Event('load'));return {consoleOutput:['stale']};};
     await assert.rejects(p.run('preview_diagnostics',{},f.context,scope),{code:'STALE_EPOCH'});

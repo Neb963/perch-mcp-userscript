@@ -4,7 +4,7 @@ import { ExecutionError } from './compute.js';
 import type { DevelopmentContext } from './development-v2.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
 import { BrowserError, bytesToBase64, digest, utf8, type NativeIdentity } from './native-types.js';
-import { createNativePreviewBridge, PreviewAdapter } from './preview.js';
+import { createNativePreviewBridge, PreviewAdapter, projectDiagnosticEntry } from './preview.js';
 import type { CaptureFormat,EncodedCapture } from './capture-encoding.js';
 import type { PreviewPixelRegion } from './capture-geometry.js';
 
@@ -89,8 +89,10 @@ export class DevelopmentPreview {
       const input = result[channel];
       if (!Array.isArray(input)) continue;
       const rows = input.flatMap(entry => {
-        const raw = typeof entry === 'string' ? entry : JSON.stringify(entry);
-        return typeof raw === 'string' ? [raw.slice(0,1024)] : [];
+        const encoded = projectDiagnosticEntry(entry);
+        if (encoded === undefined) { this.dropped++; return []; }
+        // Keep structured diagnostic fields while independently redacting at ring admission.
+        return [typeof entry === 'string' ? JSON.parse(encoded) as string : encoded];
       });
       const prior = this.previousDiagnostics.get(channel) ?? [];
       let overlap = Math.min(prior.length, rows.length);

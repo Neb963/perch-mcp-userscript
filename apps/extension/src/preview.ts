@@ -36,6 +36,13 @@ function redactDiagnosticText(text: string): string {
     .replace(/(https?:\/\/[^\s?]+)\?[^\s]+/g,'$1?[redacted]')
     .replace(/(["']?(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|bootstrap[_-]?secret|authorization|password|api[_-]?key|cookie|set-cookie|credential|secret|token)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)/gi,'$1[redacted]');
 }
+/** Shared projection for untrusted diagnostic entries at both publication boundaries. */
+export function projectDiagnosticEntry(entry: unknown): string | undefined {
+  const encoded = JSON.stringify(entry,(key,item) =>
+    diagnosticSecretKey.test(key) ? '[redacted]' : typeof item==='string' ? redactDiagnosticText(item) : item);
+  return encoded !== undefined && new TextEncoder().encode(encoded).byteLength <= 4096
+    ? encoded : undefined;
+}
 function checkedReceipt(value: unknown): PreviewReceipt {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ExecutionError('UNSUPPORTED_INTERFACE', 'The native preview did not provide a structured receipt.');
   const r = value as Record<string, unknown>;
@@ -49,9 +56,8 @@ function checkedReceipt(value: unknown): PreviewReceipt {
   const channel = (input: unknown[]): unknown[] => {
     dropped = Math.min(Number.MAX_SAFE_INTEGER,dropped + Math.max(0,input.length-500));
     return input.slice(0,500).flatMap(entry => {
-      const encoded = JSON.stringify(entry,(key,item) =>
-        diagnosticSecretKey.test(key) ? '[redacted]' : typeof item==='string' ? redactDiagnosticText(item) : item);
-      if (encoded===undefined || new TextEncoder().encode(encoded).byteLength>4096) {
+      const encoded = projectDiagnosticEntry(entry);
+      if (encoded===undefined) {
         dropped = Math.min(Number.MAX_SAFE_INTEGER,dropped+1);
         return [];
       }
