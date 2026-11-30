@@ -1,4 +1,5 @@
 import { request as httpRequest } from 'node:http';
+import type { Socket } from 'node:net';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -240,26 +241,34 @@ test('SDK HTTP disconnect releases only the delivery observer and preserves the 
     assert.equal(local.hostname,'127.0.0.1');
     const payload=JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',
       params:{name:'operation_status',arguments:{target,operationId,waitMs:10000}}});
+    let reportSocket!:(socket:Socket)=>void;
+    const socketReady=new Promise<Socket>(resolve=>{reportSocket=resolve;});
     const waiting=new Promise<void>((resolve,reject)=>{
       const req=httpRequest({hostname:local.hostname,port:local.port,method:'POST',
         path:'https://capacity.test/mcp/'+f.agentId,signal:controller.signal,
         headers:{Host:'capacity.test',Authorization:'Bearer '+token,'Content-Type':'application/json',
           'Content-Length':Buffer.byteLength(payload),Accept:'application/json, text/event-stream',
-          'MCP-Protocol-Version':'2025-11-25','X-Fixture-Delivery-Abort':'1'}},response=>{
+          'MCP-Protocol-Version':'2025-11-25','X-Fixture-Delivery-Abort':'1',Connection:'close'}},response=>{
           response.on('error',reject);response.resume();response.on('end',resolve);
         });
+      req.once('socket',reportSocket);
       req.on('error',reject);req.end(payload);
     });
     const settled=Promise.allSettled([waiting]);
     try {
       const attached=await awaitCount(1);
       assert.equal(attached.deadlineMs,before.deadlineMs);
-      controller.abort();
+      const socket=await socketReady;
+      assert.equal(socket.destroyed,false,'The observed waiter must still have a live socket');
+      // A graceful FIN can be deferred by a server awaiting response headers.
+      // Use an actual abortive TCP close, rather than just a local AbortSignal,
+      // to exercise workerd's incoming-request disconnect notification.
+      socket.resetAndDestroy();
+      assert.equal((await settled)[0]?.status,'rejected','HTTP caller must observe the reset');
       const detached=await awaitCount(0);
       assert.equal(detached.deadlineMs,before.deadlineMs);
       assert.equal(detached.phase,'ADMITTED');
       assert.equal(detached.cancelRequested,false);
-      assert.equal((await settled)[0]?.status,'rejected','HTTP caller must observe disconnect');
     } finally {controller.abort();await settled;}
     const replay=await syntheticMcp(h,f,token,'read',read);
     assert.equal(replay.operationId,operationId);
