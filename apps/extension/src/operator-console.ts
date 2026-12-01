@@ -1313,7 +1313,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       const id=str(w.id);if(!id)continue;
       const box=item(main,str(w.label)||"Workspace",isV2(w)?"Current v2 Workspace":"Previous Workspace");
       if(!isV2(w))text(box,
-        "This extension cannot read retired userscript-local files. For an old operation, the operator must verify the current native generator source; acknowledging uncertainty does not recover or delete old local files.","small muted");
+        "This extension cannot read retired standalone local files. For an old operation, the operator must verify the current native generator source; acknowledging uncertainty does not recover or delete old local files.","small muted");
       text(box,"For private local evidence, select its exact retained Binding and Epoch above, or use offline extension options.","small muted");
       const fingerprint=recoveryFingerprint(s.scope,w);
       const cached=recoveryDetails.get(id),inspected=cached?.fingerprint===fingerprint?cached:undefined;

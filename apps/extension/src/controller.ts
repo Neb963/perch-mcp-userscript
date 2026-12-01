@@ -806,10 +806,10 @@ export class BrowserController {
       (assigned.publicId===undefined || assigned.publicId===nativeIdentity.publicId);
     if(!workspace||!assigned||(!sameIdentity&&!renamedSameGenerator))
       throw new Error('Open the exact assigned Generator and Draft (or the same Generator ID after URL rename) before resolving.');
-    // Retired v1 userscript GM storage is not readable from the isolated XPI.
+    // Retired v1 standalone local storage is not readable from the isolated XPI.
     // An old uncertain native effect can still be acknowledged by the owner,
     // but ONLY after a fresh, exact-identity native readback. Never grant
-    // access to legacy GM bytes, infer an effect succeeded, or bypass a v2
+    // access to retired local bytes, infer an effect succeeded, or bypass a v2
     // Binding/Epoch check. If old local storage is accessible, use it normally.
     let vfs:VirtualFileSystem|undefined, observedRevision:string, nativeOnly=false;
     try {
@@ -834,9 +834,9 @@ export class BrowserController {
     if (!/^[a-f0-9]{64}$/.test(observedDigest??""))
       throw new BrowserError("INVALID_INPUT","Verified native source digest is required for resolution.");
     // Durable evidence explicitly identifies the narrower native-only
-    // observation. Missing historical GM files remain outside this readback.
+    // observation. Missing historical local files remain outside this readback.
     const operatorEvidence=(nativeOnly?
-      "Legacy v1: native source only; retired userscript-local files unavailable. ":"")+
+      "Legacy v1: native source only; retired standalone local files unavailable. ":"")+
       operation.operatorEvidence.trim();
     const resolution = await this.transport.request(
       "POST",

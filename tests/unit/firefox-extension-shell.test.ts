@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createFirefoxManifest, FIREFOX_EXTENSION_ID, EX1_STATUS } from "../../apps/extension/src/manifest.js";
+import { createFirefoxManifest, FIREFOX_EXTENSION_ID, EXTENSION_CANDIDATE_STATUS } from "../../apps/extension/src/manifest.js";
 
-test("EX1 XPI shell declares stable identity, bounded matching and explicit capture privilege", () => {
+test("XPI shell declares stable identity, bounded matching and explicit capture privilege", () => {
   const manifest = createFirefoxManifest("0.3.0");
   assert.equal(manifest.manifest_version, 2);
   assert.equal(manifest.browser_specific_settings.gecko.id, FIREFOX_EXTENSION_ID);
-  // Firefox 153 exposes documentId on extension messaging, required by EX3.
+  // Firefox 153 exposes documentId on extension messaging for frame/document fencing.
   assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, "153.0");
   assert.deepEqual(manifest.background, { scripts: ["background.js"], persistent: false });
   assert.equal(manifest.content_scripts[0]?.all_frames, false);
@@ -23,7 +23,7 @@ test("XPI requires verified owner gate and isolated content RPC", () => {
   const background = readFileSync("apps/extension/src/background.ts", "utf8");
   const content = readFileSync("apps/extension/src/content.ts", "utf8");
   const manager = readFileSync("apps/extension/manager.html", "utf8");
-  assert.equal(EX1_STATUS, "XPI_OWNER_GATED_OFFLINE_CANDIDATE");
+  assert.equal(EXTENSION_CANDIDATE_STATUS, "XPI_OWNER_GATED_OFFLINE_CANDIDATE");
   assert.doesNotMatch(background + content, /eval\s*\(|GM_setValue|GatewayTransport/);
   assert.match(content, /BOOT_CHANNEL/);
   assert.match(background, /installPrivilegedExtensionServices/);

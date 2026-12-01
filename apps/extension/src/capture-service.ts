@@ -18,7 +18,7 @@ export interface CaptureRequest {
 }
 export interface CaptureAuthorization {
   /** Must be based on live Grant/Target/Binding/Epoch, independent of request.
-   * See EX4 owner contract. Never use an allow-all authorizer in production.
+   * Never use an allow-all authorizer in production.
    */
   revalidate(request: CaptureRequest, sender: ExtensionSender): Promise<{
     scope: CaptureScope;

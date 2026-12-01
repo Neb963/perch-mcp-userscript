@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NativeAdapter } from '../../apps/extension/src/adapter.js';
 import { BrowserError, digest, snapshotRevision, utf8, type FileWrite, type NativeIdentity } from '../../apps/extension/src/native-types.js';
-import { SourceTools } from '../../apps/extension/src/source-tools.js';
 import { MemoryStore } from '../../apps/extension/src/storage.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 
@@ -56,17 +55,16 @@ test('live v0.1.15 single-file UNKNOWN journal adopts current saved revision wit
   f.files['src/synthpin.css']=utf8.encode('.new { color: red }');
   f.files['index.html']=utf8.encode('<main>updated independently</main>');
   const key=await hold(f,'4e01ad79-d630-42ab-809e-110fce6e9bce',['src/synthpin.css']);
-  const status=await new SourceTools(f.vfs,f.adapter).call('workspace_status') as {
-    unresolved:unknown[];revision:string;recentLocalReconciliations:Array<{id:string;mode:string}>;
-  };
-  assert.equal(status.unresolved.length,0,'old source intent no longer blocks development');
-  assert.match(status.revision,/^\d+:[a-f0-9]{64}$/);
-  assert.deepEqual(status.recentLocalReconciliations.map(row=>row.mode),['ADOPTED_CURRENT_SAVED_SOURCE']);
+  const reconciled=await f.vfs.reconcileRetained();
+  const snap=await f.vfs.snapshot();
+  assert.equal((await f.vfs.unresolved()).length,0,'old source intent no longer blocks development');
+  assert.match(snap.revision,/^\d+:[a-f0-9]{64}$/);
+  assert.deepEqual(reconciled.map(row=>row.mode),['ADOPTED_CURRENT_SAVED_SOURCE']);
   const original=await f.store.get<{state:string;resolvedByReadback:boolean;resolutionMode:string;inspectedRevision:string}>(key);
   assert.equal(original?.state,'UNKNOWN','do not fabricate success for the original command');
   assert.equal(original?.resolvedByReadback,true);
-  assert.equal(original?.inspectedRevision,status.revision);
-  const result=await f.vfs.writeBatch([{path:'src/synthpin.css',bytes:utf8.encode('.new {color:blue}') }],status.revision);
+  assert.equal(original?.inspectedRevision,snap.revision);
+  const result=await f.vfs.writeBatch([{path:'src/synthpin.css',bytes:utf8.encode('.new {color:blue}') }],snap.revision);
   assert.equal(result.status,'SUCCEEDED');
   assert.equal(f.countWrites(),1);
 });

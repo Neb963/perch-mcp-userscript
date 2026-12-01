@@ -29,7 +29,7 @@ test("XPI cutover rejects active legacy lease and measured current Registry scop
   const newBinding=migrated.workspace as {bindingRevision:number};
   assert.ok(newBinding.bindingRevision>0);
   // Even with the upgraded Binding, the XPI cannot silently displace the
-  // active legacy userscript's lease. Operator stop/release is mandatory.
+  // active prior client's lease. Operator stop/release is mandatory.
   await assert.rejects(()=>h.executionRequest("/api/v1/tab/claim",{
     workspaceId:fixture.workspaceId,binding:fixture.binding,
     tabInstanceId:"extension-doc",adapterVersion:"2",clientKind:"firefox-xpi",

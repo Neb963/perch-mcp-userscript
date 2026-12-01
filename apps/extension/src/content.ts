@@ -90,7 +90,7 @@ async function bootstrap():Promise<void>{
   if(typeof identity!=="string"||!validIdentity.test(identity))
     throw new BrowserError("ACTIVATION_IDENTITY_MISMATCH",
       "Operator-approved Firefox identity is absent; no new identity was generated.");
-  // This extension has no access to old Violentmonkey GM storage. Pairing is
+  // This extension has no access to retired standalone local storage. Pairing is
   // always explicit and cannot silently inherit an old installation ID.
   const clone=cloneInto;
   async function pairingSetup(action:"status"|"open"):Promise<Record<string,unknown>>{

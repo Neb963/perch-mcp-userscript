@@ -86,7 +86,7 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
   try {
     // 1. Extension starts INACTIVE (REL-001:activation-gate), activates cleanly, and exports sanitized diagnostics.
     const mgr = await h.activateInManager();
-    assert.match(mgr.initialState, /^Inactive \(EX1\)/);
+    assert.match(mgr.initialState, /^Inactive — activation requires owner consent/);
     assert.match(mgr.activeState, /^Active/);
     assert.doesNotMatch(mgr.debugText, new RegExp(h.bootstrap));
     assert.doesNotMatch(mgr.debugText, /https:\/\/capacity\.test/);

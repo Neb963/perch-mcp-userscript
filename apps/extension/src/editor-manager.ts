@@ -254,7 +254,7 @@ export async function buildDiagnosticReport(
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
     purpose: "OAuth, connection and management diagnostics. No source, tokens or credentials.",
-    userscriptVersion: version,
+    extensionVersion: version,
     sourceCommit:typeof __PERCH_RELEASE_COMMIT__==="string"&&/^[a-f0-9]{40}$/.test(__PERCH_RELEASE_COMMIT__)?__PERCH_RELEASE_COMMIT__:null,
     gatewayOrigin: config.origin,
     paired: config.paired,

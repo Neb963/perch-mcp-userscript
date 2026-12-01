@@ -634,8 +634,8 @@ async function start(platform: BrowserPlatform): Promise<void> {
     }
   });
 }
-/** EX2 shared controller entrypoint. The EX1 XPI must remain inactive until
- * EX3 migration/dual-writer authority is implemented and verified. */
+/** Shared extension controller entrypoint. Remains inactive until explicit
+ * operator activation and single-writer fencing are verified. */
 export function startPerchMcpExtension(platform: BrowserPlatform): void {
   extensionStopRequested=false;
   scheduleStart(platform);

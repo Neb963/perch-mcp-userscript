@@ -86,7 +86,7 @@ function render():void{
     "Pairing has not been inspected.";
   if(!current)state.textContent="Unavailable — runtime not verified";
   else state.textContent=current.enabled?"Active — open Perchance and inspect gateway pairing":
-    "Inactive (EX1) — activation requires owner consent";
+    "Inactive — activation requires owner consent";
   details.textContent=current?[
     "XPI source commit: "+sourceId,
     "Revision: "+current.revision,

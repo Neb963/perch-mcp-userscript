@@ -28,7 +28,7 @@ export interface ActivationAcknowledgment {
 }
 function invalid(message:string,code="ACTIVATION_DENIED"):never{
   throw new BrowserError(code,message,
-    "Do not enable the extension until the original userscript is stopped and held operations are reconciled.");
+    "Do not enable the extension until any prior writer is stopped and held operations are reconciled.");
 }
 function readRecord(raw:unknown):ActivationRecord|undefined {
   if(raw===undefined)return undefined;

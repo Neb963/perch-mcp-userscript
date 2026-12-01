@@ -38,13 +38,14 @@ test('only viewport geometry avoids persistent generator writer reservation',()=
 });
 
 test('viewport reset accepts no dimensions but rejects omitted size on actual resize',async()=>{
- const {validateLegacyToolCall}=await import('../../packages/contracts/src/legacy-tools.js');
- assert.deepEqual(validateLegacyToolCall('set_viewport_size',{reset:true}),{reset:true});
- assert.deepEqual(validateLegacyToolCall('set_viewport_size',{reset:true,width:390,height:844}),
-  {reset:true,width:390,height:844});
- assert.throws(()=>validateLegacyToolCall('set_viewport_size',{}));
- assert.throws(()=>validateLegacyToolCall('set_viewport_size',{width:390}));
- assert.throws(()=>validateLegacyToolCall('set_viewport_size',{height:844}));
- assert.deepEqual(validateLegacyToolCall('set_viewport_size',{width:390,height:844}),
-  {width:390,height:844,reset:false});
+ const {parseDevelopmentCall}=await import('../../packages/contracts/src/development-v2.js');
+ const target='w2.ws.1.1',operationKey='k2.1795000000000.11111111-1111-4111-8111-111111111111';
+ const reset=parseDevelopmentCall('set_viewport_size',{target,operationKey,reset:true});
+ assert.equal(reset.args.reset,true);
+ assert.throws(()=>parseDevelopmentCall('set_viewport_size',{target,operationKey,reset:true,width:390,height:844}));
+ assert.throws(()=>parseDevelopmentCall('set_viewport_size',{target,operationKey}));
+ assert.throws(()=>parseDevelopmentCall('set_viewport_size',{target,operationKey,width:390}));
+ assert.throws(()=>parseDevelopmentCall('set_viewport_size',{target,operationKey,height:844}));
+ const sized=parseDevelopmentCall('set_viewport_size',{target,operationKey,width:390,height:844});
+ assert.deepEqual(sized.args,{width:390,height:844});
 });

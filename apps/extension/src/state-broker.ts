@@ -36,7 +36,7 @@ const OPERATOR_STOP=/^perch:operator-stop:([a-f0-9]{64}):([A-Za-z0-9_-]{1,128})$
 /** A privileged active-document proof alone cannot grant access to state
  * explicitly stamped with a DIFFERENT extension installation identity.
  * This is a narrower fence, not a substitute for Connector/Workspace/Grant
- * ACLs still required by EX3.
+ * ACLs required for strict extension storage isolation.
  */
 export function ownedInstallationKey(key:string,installationId:string|undefined):boolean {
   if(key.startsWith(BINDING_DATA_PREFIX))
@@ -731,14 +731,4 @@ export class BackgroundStateClient implements KeyValueStore {
     }
     throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded its page bound.");
   }
-}
-
-/** Intended privileged entrypoint after exact sender/IDB verification.
- * EX1 XPI does not yet invoke this: retain an inactive release shell.
- */
-export function prepareBackgroundStateBroker(
-  runtime: ExtensionRuntime, factory: IDBFactory, authorize: StateAuthorization,
-  currentScope: CurrentStorageScope,
-): void {
-  installExtensionStateBroker(runtime,new FirefoxIndexedDbStore(factory),authorize,currentScope);
 }

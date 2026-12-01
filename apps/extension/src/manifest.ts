@@ -4,7 +4,7 @@
  * offline typecheck and fixtures do not qualify a real-browser release.
  */
 export const FIREFOX_EXTENSION_ID = "perch-mcp@neb963.local" as const;
-export const EX1_STATUS = "XPI_OWNER_GATED_OFFLINE_CANDIDATE" as const;
+export const EXTENSION_CANDIDATE_STATUS = "XPI_OWNER_GATED_OFFLINE_CANDIDATE" as const;
 
 export function createFirefoxManifest(version: string) {
   if (!/^\d+\.\d+\.\d+$/.test(version))

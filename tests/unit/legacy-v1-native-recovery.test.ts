@@ -15,7 +15,7 @@ function fixture(options:{contractVersion?:number;identityMismatch?:boolean;chan
   class IsolatedStore extends MemoryStore {
     override async get<T>(key:string):Promise<T|undefined>{
       if(key.startsWith("perch:"))throw new BrowserError("SCOPE_UNBOUND",
-        "Legacy Violentmonkey local storage is unavailable in the Firefox extension.");
+        "Legacy standalone local storage is unavailable in the Firefox extension.");
       return super.get<T>(key);
     }
   }

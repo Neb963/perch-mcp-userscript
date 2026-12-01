@@ -154,7 +154,7 @@ test('F03 a stage-only lost acknowledgement is resolved offline without rewritin
   const stageId = 'abcd1234-1111-4111-8111-111111111111';
   const stageKey = epochPrefix + ':stage:' + stageId;
   const root = await f.store.get(rootKey);
-  await f.store.set(stageKey,{root}); // Retained pre-amendment stage, with a positively matching pointer.
+  await f.store.set(stageKey,{root}); // Retained pre-cutover stage, with a positively matching pointer.
   await assert.rejects(f.controller.attach(workspace), /Earlier Epoch has unresolved/);
   f.offline();
   const scope = (await f.controller.localRecoveryScopes())[0]!;
