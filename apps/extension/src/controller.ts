@@ -123,7 +123,7 @@ export class BrowserController {
     private readonly storageLease?: {
       bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;
         leaseCredential:string;bindingRevision:number}):Promise<void>;
-      unbindLease():Promise<void>;
+      unbindLease(releaseGateway?:boolean):Promise<void>;
     },
   ) {
     this.artifacts = new ArtifactStore(store);
@@ -387,7 +387,7 @@ export class BrowserController {
       throw error;
     }
   }
-  async pause(): Promise<void> {
+  async pause(unload = false): Promise<void> {
     const generation = ++this.connectionGeneration;
     this.stopped = true;
     this.push?.stop();
@@ -402,18 +402,21 @@ export class BrowserController {
     this.lease = undefined;
     // Local scoped admission is removed before any asynchronous gateway
     // release, so a partial network failure never preserves an active writer.
-    if(this.storageLease)await this.storageLease.unbindLease().catch(()=>{});
+    const unbind = this.storageLease ? this.storageLease.unbindLease(unload || undefined).catch(() => undefined) : undefined;
+    if (!unload && unbind) await unbind;
     // A transport abort never asserts cancellation of a dispatched effect.
     if (lease) {
-      try {
-        await this.transport.tab(
-          "/api/v1/tab/release",
-          this.ids(lease),
-          lease.leaseCredential,
-        );
-      } catch {
+      const release = this.transport.tab(
+        "/api/v1/tab/release",
+        this.ids(lease),
+        lease.leaseCredential,
+      ).catch(() => {
         /* authoritative gateway expires lease conservatively */
-      }
+      });
+      if (unload) await Promise.allSettled([unbind, release]);
+      else await release;
+    } else if (unload && unbind) {
+      await unbind;
     }
     if (generation !== this.connectionGeneration) return;
     this.tools?.dispose?.();

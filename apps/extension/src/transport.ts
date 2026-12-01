@@ -252,7 +252,7 @@ export class GatewayTransport {
     path: string,
     body: unknown,
     leaseSecret?: string,
-    options?: { timeoutMs?: number; signal?: AbortSignal; idempotencyKey?: string },
+    options?: { timeoutMs?: number; signal?: AbortSignal; idempotencyKey?: string; keepalive?: boolean },
   ): Promise<unknown> {
     if (
       !/^\/api\/v1\/tab\/(claim|rebind-proof|poll|reply|release|heartbeat|ticket|permit|segment|operator-restore|music|music-result|image)$/.test(
@@ -296,7 +296,7 @@ export class GatewayTransport {
     path: string,
     body?: unknown,
     leaseSecret?: string,
-    options?: { timeoutMs?: number; signal?: AbortSignal; idempotencyKey?: string },
+    options?: { timeoutMs?: number; signal?: AbortSignal; idempotencyKey?: string; keepalive?: boolean },
   ): Promise<unknown> {
     const paired = this.pairing;
     if (!paired)
@@ -375,7 +375,7 @@ export class GatewayTransport {
     body?: unknown,
     credential?: string,
     binary = false,
-    options?: { timeoutMs?: number; signal?: AbortSignal; idempotencyKey?: string },
+    options?: { timeoutMs?: number; signal?: AbortSignal; idempotencyKey?: string; keepalive?: boolean },
   ): Promise<unknown> {
     const started = Date.now();
     // Only the bounded route template is recorded. Never record Origin
@@ -409,7 +409,7 @@ export class GatewayTransport {
     body?: unknown,
     credential?: string,
     binary = false,
-    options?: { timeoutMs?: number; signal?: AbortSignal; idempotencyKey?: string },
+    options?: { timeoutMs?: number; signal?: AbortSignal; idempotencyKey?: string; keepalive?: boolean },
   ): Promise<unknown> {
     if (
       !path.startsWith("/") ||
@@ -458,6 +458,7 @@ export class GatewayTransport {
           redirect: "error",
           cache: "no-store",
           referrerPolicy: "no-referrer",
+          ...(options?.keepalive ? { keepalive: true } : {}),
           signal: options?.signal
             ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
             : AbortSignal.timeout(timeoutMs),

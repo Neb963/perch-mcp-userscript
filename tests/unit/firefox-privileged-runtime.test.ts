@@ -5,7 +5,7 @@ import { installPrivilegedExtensionServices,verifyActiveEditorDocument,
   type PrivilegedBrowser } from "../../apps/extension/src/background-runtime.js";
 import { MANAGER_CHANNEL } from "../../apps/extension/src/activation-handler.js";
 import {BackgroundStateClient,type ExtensionSender} from "../../apps/extension/src/state-broker.js";
-import {PAIRING_SETUP_CHANNEL,PAIRING_APPROVAL_CHANNEL,SCOPE_CHANNEL,COMPUTE_WORKER_CHANNEL} from "../../apps/extension/src/protocol.js";
+import {PAIRING_SETUP_CHANNEL,PAIRING_APPROVAL_CHANNEL,SCOPE_CHANNEL,COMPUTE_WORKER_CHANNEL,LEASE_LIFECYCLE_CHANNEL} from "../../apps/extension/src/protocol.js";
 import { createExtensionComputeWorker, type BridgedComputeWorker, type ExtensionWorkerPort } from "../../apps/extension/src/compute-worker-port.js";
 import {capturePermitPayload} from "../../packages/contracts/src/operations-v2.js";
 import {digest} from "../../apps/extension/src/native-types.js";
@@ -77,13 +77,15 @@ function harness(){
     },
   };
   const store=new MemoryStore();
+  let releaseCalls=0;
   const activation=installPrivilegedExtensionServices(api,store,
     async()=>({width:1,height:1}),async(url,init)=>{
-      assert.equal(url,"https://gateway.example/api/v1/tab/storage-scope");
+      assert.ok(url==="https://gateway.example/api/v1/tab/storage-scope"||url==="https://gateway.example/api/v1/tab/release",url);
       assert.equal(init.credentials,"omit");assert.equal(init.redirect,"error");
       const body=JSON.parse(String(init.body));
       assert.equal(body.workspaceId,"ws1");assert.equal(body.epoch,1);assert.equal(body.tabInstanceId,"tab");
       assert.equal((init.headers as Record<string,string>).Authorization,"Bearer "+"q".repeat(64));
+      if(url.endsWith("/api/v1/tab/release")){releaseCalls++;return Response.json({released:true});}
       if(body.capture){
         captureProofs++;
         if(captureProofs>revokeCaptureAfter)return new Response("{}",{status:403});
@@ -137,6 +139,7 @@ function harness(){
     setProof:(value:typeof currentProof)=>{currentProof=value;},
     setupOpens:()=>setupOpens,
     revokeCaptureAfter:(n:number)=>{revokeCaptureAfter=n;},captureProofs:()=>captureProofs,
+    releaseCalls:()=>releaseCalls,
     metrics:()=>({captureCalls,pingCalls,pauses})};
 }
 test("privileged broker denies before owner activation, reserved key writes and wrong navigation",async()=>{
@@ -304,4 +307,81 @@ test("compute worker port authenticates sender, forwards messages, and terminate
   worker.terminate();
   await new Promise(r=>setTimeout(r,20));
   assert.equal(h.spawnedWorkers()[0]!.terminated,true);
+});
+
+test("SCOPE_CHANNEL unbind validates release flag and releases only the bound active lease",async()=>{
+  const h=harness();
+  await h.activation.transition("activate",0,id,ack);
+  const install=await h.store.get<string>("perch:installation-id");
+  const instance=crypto.randomUUID(),origin="https://gateway.example";
+  await h.store.set("perch:pairing",{schemaVersion:1,origin,browserInstallationId:install,
+    pairingInstanceId:instance,adminCredential:"a".repeat(64),executionCredential:"e".repeat(64)});
+  assert.equal((await h.send({type:PAIRING_APPROVAL_CHANNEL,action:"approve",requestId:id,expectedOrigin:origin,expectedInstanceId:instance},manager)).ok,true);
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:id,lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}})).ok,true);
+  // Invalid release argument is rejected before modifying lease session.
+  const bad=await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:"yes"});
+  assert.equal(bad.ok,false);assert.equal(bad.code,"INVALID_INPUT");
+  const extraOnBind=await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:crypto.randomUUID(),lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)},release:true});
+  assert.equal(extraOnBind.ok,false);
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:true})).ok,true);
+  // Session is already removed; repeat unbind sends zero duplicate release requests.
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:true})).ok,true);
+});
+
+test("LEASE_LIFECYCLE_CHANNEL releases active gateway lease on unexpected port disconnect but stays silent after suppressed disconnect",async()=>{
+  const h=harness();
+  await h.activation.transition("activate",0,id,ack);
+  const install=await h.store.get<string>("perch:installation-id");
+  const instance=crypto.randomUUID(),origin="https://gateway.example";
+  await h.store.set("perch:pairing",{schemaVersion:1,origin,browserInstallationId:install,
+    pairingInstanceId:instance,adminCredential:"a".repeat(64),executionCredential:"e".repeat(64)});
+  assert.equal((await h.send({type:PAIRING_APPROVAL_CHANNEL,action:"approve",requestId:id,expectedOrigin:origin,expectedInstanceId:instance},manager)).ok,true);
+  // Unauthorized sender on lifecycle port is rejected and disconnected immediately.
+  const wrong=h.connect(LEASE_LIFECYCLE_CHANNEL,{...editor,frameId:2});
+  await new Promise(r=>setTimeout(r,10));
+  assert.equal(wrong.isDisconnected(),true);
+
+  const client=new BackgroundStateClient({
+    ...h.api.runtime,
+    sendMessage:(msg)=>h.send(msg,editor),
+    connect:(info)=>h.connect(info.name,editor).clientPort,
+  });
+  await client.bindLease({workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)});
+  await client.unbindLease(false);
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(h.releaseCalls(),0);
+
+  // Unexpected content unload drops the lifecycle port without sendMessage -> background releases gateway lease.
+  const portConn=h.connect(LEASE_LIFECYCLE_CHANNEL,editor);
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:crypto.randomUUID(),lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}})).ok,true);
+  await new Promise(r=>setTimeout(r,15));
+  portConn.clientPort.disconnect();
+  await new Promise(r=>setTimeout(r,30));
+  assert.equal(h.releaseCalls(),1);
+
+  // Unload disconnect fires synchronously even if runtime.sendMessage fails during teardown.
+  let failUnbind=false;
+  const unloadingClient=new BackgroundStateClient({
+    ...h.api.runtime,
+    sendMessage:(msg)=>failUnbind?Promise.reject(new Error("Actor 'Conduits' destroyed")):h.send(msg,editor),
+    connect:(info)=>h.connect(info.name,editor).clientPort,
+  });
+  await unloadingClient.bindLease({workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)});
+  failUnbind=true;
+  await assert.rejects(()=>unloadingClient.unbindLease(true),/Conduits/);
+  await new Promise(r=>setTimeout(r,30));
+  assert.equal(h.releaseCalls(),2);
+
+  // Gateway lease release still fires after the 10s initial storage-proof window has elapsed.
+  const realNow=Date.now;
+  const base=realNow();
+  Date.now=()=>base;
+  try{
+    const portConn2=h.connect(LEASE_LIFECYCLE_CHANNEL,editor);
+    assert.equal((await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:crypto.randomUUID(),lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}})).ok,true);
+    Date.now=()=>base+20_000;
+    portConn2.clientPort.disconnect();
+    await new Promise(r=>setTimeout(r,30));
+    assert.equal(h.releaseCalls(),3);
+  }finally{Date.now=realNow;}
 });

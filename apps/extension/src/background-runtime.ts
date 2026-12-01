@@ -8,7 +8,7 @@ import { FirefoxCaptureService, type CaptureRequest, type CaptureServiceResult,
   type CaptureBrowserAPI } from "./capture-service.js";
 import { CAPTURE_PROOF_MESSAGE } from "./capture-client.js";
 import { decodePngInFirefox } from "./capture-png.js";
-import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL,NATIVE_RECOVERY_PROOF_MESSAGE } from "./protocol.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL, NATIVE_RECOVERY_PROOF_MESSAGE, LEASE_LIFECYCLE_CHANNEL } from "./protocol.js";
 import { FirefoxStorageLeaseAuthority, StorageProofError, SCOPE_CHANNEL,
   PAIRING_APPROVAL_CHANNEL, type LeaseFetcher } from "./storage-lease-authority.js";
 import { installExtensionRecoveryReader } from "./recovery-handler.js";
@@ -107,7 +107,35 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   leaseFetcher?:LeaseFetcher,
   createComputeWorker?:()=>BridgedComputeWorker):ExtensionActivation{
   const activation=new ExtensionActivation(store);
+  const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
   api.runtime.onConnect?.addListener((port)=>{
+    if(port.name===LEASE_LIFECYCLE_CHANNEL){
+      const sender=port.sender;
+      if(!sender||!authorizeStorageSender(sender,api.runtime.id)){
+        try{port.disconnect();}catch{ /* Ignore. */ }
+        return;
+      }
+      let disconnected=false;
+      let suppressed=false;
+      port.onMessage.addListener((raw)=>{
+        if(raw&&typeof raw==="object"&&!Array.isArray(raw)&&
+           (raw as {type?:unknown}).type==="release-port-without-gateway"){
+          suppressed=true;
+          try{port.disconnect();}catch{ /* Ignore. */ }
+        }
+      });
+      port.onDisconnect.addListener(()=>{
+        disconnected=true;
+        if(!suppressed)void leaseAuthority.unbind(sender,true).catch(()=>{ /* Ignore. */ });
+      });
+      void verifyActiveEditorDocument(api,sender,activation).then((ok)=>{
+        if(!ok&&!disconnected){
+          suppressed=true;
+          try{port.disconnect();}catch{ /* Ignore. */ }
+        }
+      }).catch(()=>{ /* Ignore. */ });
+      return;
+    }
     handleComputeWorkerConnection(
       port,
       (sender)=>sender?verifyActiveEditorDocument(api,sender,activation):Promise.resolve(false),
@@ -118,7 +146,6 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       }),
     );
   });
-  const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
   installExtensionRecoveryReader(api.runtime,store,activation,nativeRecoveryReader(api));
   installExtensionActivationHandler(api.runtime,activation,async()=>{
     leaseAuthority.clearAll();
@@ -163,14 +190,15 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
         if(!/^[a-f0-9-]{36}$/.test(requestId) ||
            !["bind","unbind"].includes(String(row.action))||
            Object.keys(row).some(key=>
-             !["type","requestId","action","lease"].includes(key))||
+             !["type","requestId","action","lease","release"].includes(key))||
            !await verifyActiveEditorDocument(api,sender,activation))
           return {ok:false,requestId,code:"SENDER_DENIED"};
         if(row.action==="unbind"){
-          if("lease" in row)return {ok:false,requestId,code:"INVALID_INPUT"};
-          leaseAuthority.unbind(sender);
+          if("lease" in row || ("release" in row && row.release!==true))return {ok:false,requestId,code:"INVALID_INPUT"};
+          await leaseAuthority.unbind(sender,row.release===true);
           return {ok:true,requestId};
         }
+        if("release" in row)return {ok:false,requestId,code:"INVALID_INPUT"};
         const scope=await leaseAuthority.bind(sender,row.lease);
         const epochPrefix=["perch","binding-v2",scope.installationId,
           scope.workspaceId,scope.assignmentGeneration,scope.bindingGeneration,

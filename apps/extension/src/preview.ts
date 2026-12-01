@@ -681,7 +681,8 @@ export class NativeProtocolPreviewBridge implements PreviewBridge {
     let shape = 'unknown';
     let partialShape = false;
     if (Array.isArray(raw) && raw.length <= 500) {
-      rows = raw.map(entry => ({entry})); shape = 'array';
+      for (let i = 0; i < raw.length; i++) rows.push({entry: raw[i]});
+      shape = 'array';
     } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       const record = raw as Record<string,unknown>;
       const keys = Object.keys(record);
@@ -694,7 +695,7 @@ export class NativeProtocolPreviewBridge implements PreviewBridge {
             partialShape = true; continue;
           }
           shape = 'grouped-arrays';
-          rows.push(...values.map(entry => ({entry,pathHint})));
+          for (let i = 0; i < values.length; i++) rows.push({entry: values[i], pathHint});
         }
       }
     }

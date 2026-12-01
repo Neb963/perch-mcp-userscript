@@ -40,7 +40,7 @@ export interface BrowserPlatform {
   readonly storageLease: {
     bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;
       leaseCredential:string;bindingRevision:number}):Promise<void>;
-    unbindLease():Promise<void>;
+    unbindLease(releaseGateway?:boolean):Promise<void>;
   };
 }
 let extensionStopRequested=false;
@@ -624,7 +624,8 @@ async function start(platform: BrowserPlatform): Promise<void> {
     bootstrapTimer=undefined;
     reconnectWorkspace=undefined;clearReconnect();
     manualConnectionEpoch++;
-    connectionQueue = connectionQueue.catch(() => undefined).then(() => controller.pause());
+    const immediateRelease = controller.pause(true);
+    connectionQueue = connectionQueue.catch(() => undefined).then(() => immediateRelease);
   });
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) {

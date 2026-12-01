@@ -28,13 +28,16 @@ export interface BrowserFixture {
   setContext(context: 'chrome' | 'content'): Promise<void>;
   getDebugDump(): Promise<string>;
   getBrowserConsoleErrors(): Promise<string[]>;
+  getExtensionMeta(): Promise<{ id: string; version: string; permissions: string[]; active: boolean }>;
+  openManager(): Promise<void>;
+  restartBrowser(): Promise<void>;
   activateInManager(): Promise<{ initialState: string; activeState: string; debugText: string; recoveryText: string }>;
   approvePairingInManager(): Promise<string>;
   openEditor(url?: string): Promise<void>;
   clickLauncherAndPair(secret?: string): Promise<string>;
-  waitForConnected(timeoutMs?: number): Promise<{ workspaceId: string; fresh: boolean; capabilities: Record<string, unknown> }>;
+  waitForConnected(timeoutMs?: number, workspaceId?: string, minEpoch?: number): Promise<{ workspaceId: string; fresh: boolean; epoch: number; capabilities: Record<string, unknown> }>;
   adminRequest(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<Record<string, unknown>>;
-  setupDevelopmentAssignment(permissions?: readonly string[]): Promise<{
+  setupDevelopmentAssignment(permissions?: readonly string[], identity?: { generatorId: string; slug: string }): Promise<{
     connectorId: string;
     workspaceId: string;
     target: string;
@@ -51,7 +54,7 @@ export interface BrowserFixture {
   close(): Promise<void>;
 }
 
-function editorHtml(): string {
+function editorHtml(generatorId = 4242, slug = 'fixture-gen'): string {
   return `<!doctype html><html><body style="margin:0;padding:16px;background:rgb(255,0,0)">
 <div id="previewHost" style="position:relative;display:inline-block">
 <iframe id="outputIframeEl" src="https://${PUBLIC_ID}.perchance.org/frame" style="width:320px;height:240px;border:0;padding:0;background:rgb(255,255,255);display:block"></iframe>
@@ -60,13 +63,14 @@ function editorHtml(): string {
 let model = "animal\\n  otter\\n";
 let html = "<p>hello</p>";
 let epoch = 1;
+window.__saveCalls = 0;
 const srcFiles = new Map([["lib/mod.js", new TextEncoder().encode("export const value = 21;\\n")]]);
 async function sha256Json(v) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(v)));
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 window.generatorPublicId = ${JSON.stringify(PUBLIC_ID)};
-window.app = { data: { generator: { id: 4242, name: "fixture-gen" } }, saveGenerator: async () => ({ ok: true }) };
+window.app = { data: { generator: { id: ${generatorId}, name: ${JSON.stringify(slug)} } }, saveGenerator: async () => { window.__saveCalls++; return { ok: true }; } };
 window.modelTextEditor = { state: { readOnly: false }, getValue: () => model, setValue: (v) => { model = v; } };
 window.outputTemplateEditor = { state: { readOnly: false }, getValue: () => html, setValue: (v) => { html = v; } };
 window.srcState = {
@@ -184,6 +188,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
   const bootstrap = 'browser-bootstrap-'.padEnd(64, 'x');
   const recoverySecret = 'browser-recovery-'.padEnd(64, 'y');
   let pairing: { adminCredential: string; executionCredential: string; browserInstallationId: string } | undefined;
+  const gatewayHttpTrace: string[] = [];
 
   const bundle = await build({
     entryPoints: ['apps/gateway/src/index.ts'],
@@ -246,6 +251,8 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
           body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
         });
         const outBytes = Buffer.from(await upstream.arrayBuffer());
+        gatewayHttpTrace.push(`${req.method} ${req.url} -> ${upstream.status}`);
+        if (gatewayHttpTrace.length > 25) gatewayHttpTrace.shift();
         if (req.method === 'POST' && req.url === '/api/v1/admin/pair' && upstream.status === 200) {
           const parsed = JSON.parse(outBytes.toString('utf8')) as Record<string, unknown>;
           pairing = {
@@ -276,9 +283,16 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
       return;
     }
     if (host === 'perchance.org') {
-      if ((req.url ?? '').startsWith('/fixture-gen')) {
+      const pathname = new URL(req.url ?? '/', 'https://perchance.org').pathname;
+      const fixtures: Record<string, [number, string]> = {
+        '/fixture-gen': [4242, 'fixture-gen'],
+        '/fixture-gen-2': [4343, 'fixture-gen-2'],
+        '/fixture-gen-3': [4444, 'fixture-gen-3'],
+      };
+      const match = Object.hasOwn(fixtures, pathname) ? fixtures[pathname] : undefined;
+      if (match) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        res.end(editorHtml());
+        res.end(editorHtml(match[0], match[1]));
         return;
       }
       res.writeHead(404);
@@ -312,27 +326,35 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
 
   const mPort = await freePort();
   const profile = join(tmp, 'profile');
+  const downloadsDir = join(tmp, 'downloads');
   await mkdir(profile);
-  const prefs = [
-    `user_pref("marionette.port", ${mPort});`,
-    `user_pref("xpinstall.signatures.required", false);`,
-    `user_pref("extensions.autoDisableScopes", 0);`,
-    `user_pref("network.proxy.type", 1);`,
-    `user_pref("network.proxy.ssl", "127.0.0.1");`,
-    `user_pref("network.proxy.ssl_port", ${proxyPort});`,
-    `user_pref("network.proxy.no_proxies_on", "");`,
-    `user_pref("privacy.reduceTimerPrecision", false);`,
-    `user_pref("devtools.console.stdout.content", true);`,
-  ];
-  if (options.devPixelsPerPx) prefs.push(`user_pref("layout.css.devPixelsPerPx", ${JSON.stringify(options.devPixelsPerPx)});`);
-  await writeFile(join(profile, 'user.js'), prefs.join('\n'));
+  await mkdir(downloadsDir);
+  const writeProfilePrefs = async (port: number) => {
+    const prefs = [
+      `user_pref("marionette.port", ${port});`,
+      `user_pref("xpinstall.signatures.required", false);`,
+      `user_pref("extensions.autoDisableScopes", 0);`,
+      `user_pref("network.proxy.type", 1);`,
+      `user_pref("network.proxy.ssl", "127.0.0.1");`,
+      `user_pref("network.proxy.ssl_port", ${proxyPort});`,
+      `user_pref("network.proxy.no_proxies_on", "");`,
+      `user_pref("privacy.reduceTimerPrecision", false);`,
+      `user_pref("devtools.console.stdout.content", true);`,
+      `user_pref("browser.download.folderList", 2);`,
+      `user_pref("browser.download.dir", ${JSON.stringify(downloadsDir)});`,
+      `user_pref("browser.download.useDownloadDir", true);`,
+      `user_pref("browser.download.alwaysOpenPanel", false);`,
+      `user_pref("browser.helperApps.neverAsk.saveToDisk", "application/json");`,
+      `user_pref("browser.sessionstore.resume_from_crash", false);`,
+      `user_pref("browser.shell.checkDefaultBrowser", false);`,
+      `user_pref("toolkit.startup.max_resumed_crashes", -1);`,
+    ];
+    if (options.devPixelsPerPx) prefs.push(`user_pref("layout.css.devPixelsPerPx", ${JSON.stringify(options.devPixelsPerPx)});`);
+    await writeFile(join(profile, 'user.js'), prefs.join('\n'));
+  };
+  let activeMarionettePort = mPort;
 
   const ffEnv: Record<string, string | undefined> = { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' };
-  const firefox: ChildProcess = spawn(
-    'firefox-devedition',
-    ['--headless', '--no-remote', '--profile', profile, '--marionette'],
-    { env: ffEnv, stdio: ['ignore', 'pipe', 'pipe'] },
-  );
   const ffLogs: string[] = [];
   const pushFfLog = (chunk: Buffer) => {
     for (const line of chunk.toString('utf8').split(/\r?\n/)) {
@@ -342,24 +364,13 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
       }
     }
   };
-  firefox.stdout?.on('data', pushFfLog);
-  firefox.stderr?.on('data', pushFfLog);
-  const sock = await (async () => {
-    for (let i = 0; i < 60; i++) {
-      try {
-        const s = net.connect(mPort, '127.0.0.1');
-        await new Promise<void>((res, rej) => { s.once('connect', res); s.once('error', rej); });
-        return s;
-      } catch {
-        await new Promise((r) => setTimeout(r, 150));
-      }
-    }
-    throw new Error('Firefox Marionette did not become ready.');
-  })();
-
+  let firefox!: ChildProcess;
+  let sock!: net.Socket;
+  let sockClosed = false;
   let buf = Buffer.alloc(0);
-  sock.on('data', (chunk) => { buf = Buffer.concat([buf, chunk]); });
-  const recv = async (): Promise<unknown[]> => {
+  let nextId = 0;
+  let cmdChain = Promise.resolve<unknown>(undefined);
+  const recv = async (label = 'handshake'): Promise<unknown[]> => {
     while (true) {
       const colon = buf.indexOf(':');
       if (colon > 0) {
@@ -370,45 +381,85 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
           return parsed;
         }
       }
+      if (sockClosed) throw new Error(`Marionette socket closed during ${label}. logs=${JSON.stringify(ffLogs.slice(-8))}`);
       await new Promise((r) => setTimeout(r, 15));
     }
   };
-  let nextId = 0;
-  let cmdChain = Promise.resolve<unknown>(undefined);
   const marionette = (cmd: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
+    const caller = new Error().stack?.split('\n').slice(1, 5).join(' | ') ?? '';
     const run = cmdChain.then(async () => {
-      const id = ++nextId;
-      const body = Buffer.from(JSON.stringify([0, id, cmd, params]));
-      sock.write(Buffer.from(body.length + ':'));
-      sock.write(body);
-      const reply = await recv();
-      if (reply[2]) throw new Error(`Marionette ${cmd} failed: ${JSON.stringify(reply[2])}`);
-      return (reply[3] ?? {}) as Record<string, unknown>;
+      try {
+        const id = ++nextId;
+        const body = Buffer.from(JSON.stringify([0, id, cmd, params]));
+        sock.write(Buffer.from(body.length + ':'));
+        sock.write(body);
+        const reply = await recv(cmd);
+        if (reply[2]) throw new Error(`Marionette ${cmd} failed: ${JSON.stringify(reply[2])}`);
+        return (reply[3] ?? {}) as Record<string, unknown>;
+      } catch (err) {
+        if (err instanceof Error) err.message += ` [caller: ${caller}]`;
+        throw err;
+      }
     });
     cmdChain = run.catch(() => undefined);
     return run;
   };
-  await recv();
-  await marionette('WebDriver:NewSession', { acceptInsecureCerts: true });
-  await marionette('Addon:Install', { path: xpiPath, temporary: true });
-  await marionette('Marionette:SetContext', { value: 'chrome' });
-  const extHost = String((await marionette('WebDriver:ExecuteScript', {
-    script: `return WebExtensionPolicy.getByID("perch-mcp@neb963.local").mozExtensionHostname;`,
-  })).value);
-  await marionette('WebDriver:ExecuteScript', {
-    script: `gBrowser.selectedTab = gBrowser.addTrustedTab("moz-extension://${extHost}/manager.html", { inBackground: false });`,
-  });
-  await new Promise((r) => setTimeout(r, 300));
-  await marionette('Marionette:SetContext', { value: 'content' });
-  const handles = (await marionette('WebDriver:GetWindowHandles')).value as unknown[] ??
-    Object.values(await marionette('WebDriver:GetWindowHandles')).flat() as string[];
-  const allHandles = Array.isArray(handles) ? handles : [];
-  let managerHandle = String(allHandles.at(-1));
-  if (!managerHandle || managerHandle === 'undefined') {
-    const raw = await marionette('WebDriver:GetWindowHandle');
-    managerHandle = String(raw.value);
-  }
-  await marionette('WebDriver:SwitchToWindow', { handle: managerHandle });
+  let extHost = '';
+  let managerHandle = '';
+  const startFirefoxSession = async (restarting = false) => {
+    ffLogs.length = 0;
+    activeMarionettePort = restarting ? await freePort() : mPort;
+    await writeProfilePrefs(activeMarionettePort);
+    buf = Buffer.alloc(0);
+    sockClosed = false;
+    nextId = 0;
+    cmdChain = Promise.resolve(undefined);
+    firefox = spawn(
+      'firefox-devedition',
+      ['--headless', '--no-remote', '--profile', profile, '--marionette'],
+      { env: ffEnv, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    firefox.stdout?.on('data', pushFfLog);
+    firefox.stderr?.on('data', pushFfLog);
+    firefox.once('exit', (code, signal) => { ffLogs.push(`FF_EXIT code=${code} signal=${signal}`); });
+    sock = await (async () => {
+      for (let i = 0; i < 60; i++) {
+        try {
+          const s = net.connect(activeMarionettePort, '127.0.0.1');
+          await new Promise<void>((res, rej) => { s.once('connect', res); s.once('error', rej); });
+          return s;
+        } catch {
+          await new Promise((r) => setTimeout(r, 150));
+        }
+      }
+      throw new Error('Firefox Marionette did not become ready.');
+    })();
+    sock.once('close', () => { sockClosed = true; });
+    sock.once('error', () => { sockClosed = true; });
+    sock.on('data', (chunk) => { buf = Buffer.concat([buf, chunk]); });
+    await recv();
+    await marionette('WebDriver:NewSession', { acceptInsecureCerts: true });
+    await marionette('Addon:Install', { path: xpiPath, temporary: true });
+    await marionette('Marionette:SetContext', { value: 'chrome' });
+    extHost = String((await marionette('WebDriver:ExecuteScript', {
+      script: `return WebExtensionPolicy.getByID("perch-mcp@neb963.local").mozExtensionHostname;`,
+    })).value);
+    await marionette('WebDriver:ExecuteScript', {
+      script: `gBrowser.selectedTab = gBrowser.addTrustedTab("moz-extension://${extHost}/manager.html", { inBackground: false });`,
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    await marionette('Marionette:SetContext', { value: 'content' });
+    const handles = (await marionette('WebDriver:GetWindowHandles')).value as unknown[] ??
+      Object.values(await marionette('WebDriver:GetWindowHandles')).flat() as string[];
+    const allHandles = Array.isArray(handles) ? handles : [];
+    managerHandle = String(allHandles.at(-1));
+    if (!managerHandle || managerHandle === 'undefined') {
+      const raw = await marionette('WebDriver:GetWindowHandle');
+      managerHandle = String(raw.value);
+    }
+    await marionette('WebDriver:SwitchToWindow', { handle: managerHandle });
+  };
+  await startFirefoxSession();
 
   const clickById = async (elementId: string) => {
     const el = await marionette('WebDriver:FindElement', { using: 'id', value: elementId });
@@ -498,6 +549,16 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
     return { accessToken: tokenJson.access_token, grantId: String(grant?.id ?? '') };
   };
 
+  const getDebugDump = async () => {
+    const prev = String((await marionette('WebDriver:GetWindowHandle')).value);
+    await marionette('WebDriver:SwitchToWindow', { handle: managerHandle });
+    await marionette('WebDriver:ExecuteScript', { script: 'for (const d of document.querySelectorAll("details")) d.open = true;' });
+    await clickById('debug-save');
+    await new Promise((r) => setTimeout(r, 200));
+    const text = String((await marionette('WebDriver:ExecuteScript', { script: 'return document.getElementById("debug-output").textContent;' })).value);
+    await marionette('WebDriver:SwitchToWindow', { handle: prev });
+    return text;
+  };
   return {
     mf,
     bootstrap,
@@ -508,14 +569,50 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
     getPairing: () => pairing,
     marionette,
     async setContext(context) { await marionette('Marionette:SetContext', { value: context }); },
-    async getDebugDump() {
-      const prev = String((await marionette('WebDriver:GetWindowHandle')).value);
+    getDebugDump,
+    async getExtensionMeta() {
+      await marionette('Marionette:SetContext', { value: 'chrome' });
+      try {
+        const res = await marionette('WebDriver:ExecuteScript', {
+          script: `const p = WebExtensionPolicy.getByID("perch-mcp@neb963.local");
+            return { id: String(p.id), version: String(p.extension.version), permissions: [...p.permissions], active: Boolean(p.active) };`,
+        });
+        return res.value as { id: string; version: string; permissions: string[]; active: boolean };
+      } finally {
+        await marionette('Marionette:SetContext', { value: 'content' });
+      }
+    },
+    async openManager() {
+      await marionette('Marionette:SetContext', { value: 'content' });
       await marionette('WebDriver:SwitchToWindow', { handle: managerHandle });
-      await clickById('debug-save');
-      await new Promise((r) => setTimeout(r, 200));
-      const text = String((await marionette('WebDriver:ExecuteScript', { script: 'return document.getElementById("debug-output").textContent;' })).value);
-      await marionette('WebDriver:SwitchToWindow', { handle: prev });
-      return text;
+    },
+    async restartBrowser() {
+      const oldFirefox = firefox;
+      const exited = new Promise<void>((resolveExit) => {
+        if (oldFirefox.exitCode !== null) { resolveExit(); return; }
+        oldFirefox.once('exit', () => resolveExit());
+      });
+      const quitTimer = setTimeout(() => undefined, 0);
+      clearTimeout(quitTimer);
+      await Promise.race([
+        marionette('Marionette:Quit', { flags: ['eForceQuit'] }).catch(() => undefined),
+        new Promise<void>((r) => setTimeout(r, 3000)),
+      ]);
+      sockClosed = true;
+      try { sock.end(); sock.destroy(); } catch { /* ignore */ }
+      let killTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          exited,
+          new Promise<void>((r) => {
+            killTimer = setTimeout(() => { try { oldFirefox.kill('SIGKILL'); } catch { /* ignore */ } r(); }, 5000);
+          }),
+        ]);
+      } finally {
+        if (killTimer !== undefined) clearTimeout(killTimer);
+      }
+      await new Promise((r) => setTimeout(r, 150));
+      await startFirefoxSession(true);
     },
     async getBrowserConsoleErrors() {
       await marionette('Marionette:SetContext', { value: 'chrome' });
@@ -575,8 +672,10 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
       throw new Error('Pairing approval did not converge in manager.html');
     },
     async openEditor(url = 'https://perchance.org/fixture-gen#edit') {
-      const winHandles = Object.values(await marionette('WebDriver:GetWindowHandles')).flat().map(String);
-      await marionette('WebDriver:SwitchToWindow', { handle: winHandles[0]! });
+      const winHandles = ((await marionette('WebDriver:GetWindowHandles')).value as unknown[] ??
+        Object.values(await marionette('WebDriver:GetWindowHandles')).flat()).map(String);
+      const editorTab = winHandles.find((h) => h !== managerHandle) ?? winHandles[0]!;
+      await marionette('WebDriver:SwitchToWindow', { handle: editorTab });
       const currentUrl = String((await marionette('WebDriver:GetCurrentURL')).value ?? '');
       if (currentUrl === url) await marionette('WebDriver:Refresh');
       else await marionette('WebDriver:Navigate', { url });
@@ -622,43 +721,51 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
       }
       throw new Error('Pairing secret prompt did not appear');
     },
-    async waitForConnected(timeoutMs = 15000) {
+    async waitForConnected(timeoutMs = 15000, workspaceId?: string, minEpoch = 1) {
       const start = Date.now();
       let lastWs: Record<string, unknown> | undefined;
       while (Date.now() - start < timeoutMs) {
         const list = await adminRequest('GET', '/api/v1/admin/workspaces');
-        const ws = (list.items as Record<string, unknown>[])[0];
+        const items = list.items as Record<string, unknown>[];
+        const ws = workspaceId ? items.find((item) => item.id === workspaceId) : items[0];
         lastWs = ws;
-        if (ws && ws.freshness === true && ws.readinessReason === 'HEARTBEAT_NOT_SOURCE_PROOF') {
+        if (ws && ws.freshness === true && ws.readinessReason === 'HEARTBEAT_NOT_SOURCE_PROOF' && Number(ws.epoch ?? 0) >= minEpoch) {
           return {
             workspaceId: String(ws.id),
             fresh: true,
+            epoch: Number(ws.epoch ?? 0),
             capabilities: ws.capabilities as Record<string, unknown>,
           };
         }
         await new Promise((r) => setTimeout(r, 150));
       }
-      throw new Error('Timed out waiting for live Firefox XPI heartbeat connection: ' + JSON.stringify(lastWs));
+      const dump = await getDebugDump().catch((e) => `dump-error:${e}`);
+      const errs = await marionette('Marionette:SetContext', { value: 'chrome' })
+        .then(() => marionette('WebDriver:ExecuteScript', { script: 'return Services.console.getMessageArray().slice(-20).map(m => String(m.message || m));' }))
+        .then((r) => JSON.stringify(r.value))
+        .catch(() => '[]')
+        .finally(() => marionette('Marionette:SetContext', { value: 'content' }).catch(() => undefined));
+      throw new Error('Timed out waiting for live Firefox XPI heartbeat connection: ' + JSON.stringify(lastWs) + ' debug=' + dump + ' http=' + JSON.stringify(gatewayHttpTrace) + ' console=' + errs);
     },
     adminRequest,
-    async setupDevelopmentAssignment(permissions = DEVELOPMENT_PERMISSIONS) {
+    async setupDevelopmentAssignment(permissions = DEVELOPMENT_PERMISSIONS, identity = { generatorId: '4242', slug: 'fixture-gen' }) {
       if (!pairing) throw new Error('Not paired');
       const state = await adminRequest('GET', '/api/v1/admin/state');
       const connector = await adminRequest('POST', '/api/v1/admin/connectors', {
         expectedRevision: state.revision,
-        label: 'Firefox E2E Connector',
+        label: `Firefox E2E Connector ${identity.slug}`,
         permissionCeiling: [...permissions],
       });
       const workspace = await adminRequest('POST', '/api/v1/admin/workspaces', {
-        label: 'Firefox Fixture Workspace',
+        label: `Firefox Fixture Workspace ${identity.slug}`,
         contractVersion: 2,
         connectorId: connector.id,
         expectedConnectorRevision: connector.revision,
         permissions: [...permissions],
       });
       const binding = {
-        generatorId: '4242',
-        slug: 'fixture-gen',
+        generatorId: identity.generatorId,
+        slug: identity.slug,
         draftId: '',
         browserInstallationId: pairing.browserInstallationId,
       };
@@ -732,7 +839,8 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
       return (await marionette('WebDriver:ExecuteScript', { script })).value as T;
     },
     async close() {
-      try { sock.end(); } catch { /* ignore */ }
+      sockClosed = true;
+      try { sock.destroy(); } catch { /* ignore */ }
       firefox.kill('SIGKILL');
       proxy.closeAllConnections?.();
       proxy.close();

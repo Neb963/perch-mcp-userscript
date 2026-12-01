@@ -18,3 +18,6 @@ export const NATIVE_RECOVERY_PROOF_MESSAGE="PERCH_EXTENSION_NATIVE_RECOVERY_PROO
 
 /** Fixed extension-origin QuickJS Web Worker port; restricted to active top-frame editors. */
 export const COMPUTE_WORKER_CHANNEL="PERCH_EXTENSION_COMPUTE_WORKER_V1" as const;
+
+/** Fixed lease-lifecycle port; background disconnect releases an active lease on clean tab unload. */
+export const LEASE_LIFECYCLE_CHANNEL="PERCH_EXTENSION_LEASE_LIFECYCLE_V1" as const;

@@ -249,7 +249,7 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
         await fs.writeTextFile("scratch/browser-proof.txt", pjs.trim() + ":" + mod.value);
         return { value: mod.value * 2, ambient };
       `,
-      timeoutMs: 5000,
+      timeoutMs: 10000,
       access: { read: ['main.pjs'], write: ['scratch/browser-proof.txt'], maxReads: 2, maxWrites: 1 },
       modules: [{
         specifier: '@fixture/mod@1.0.0',

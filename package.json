@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test --test-concurrency=4 tests/unit/*.test.ts tests/integration/*.test.ts",
+    "test:browser": "node --import tsx --test --test-concurrency=1 tests/browser/*.test.ts",
     "build": "node --import tsx scripts/build.ts",
     "check": "npm run typecheck && npm test && npm run build && npm run verify:artifacts",
     "verify:artifacts": "node --import tsx scripts/verify-artifacts.ts",

@@ -82,10 +82,11 @@ export function allowedOrigin(
   ) return true;
   const pathname = new URL(request.url).pathname;
   // A privileged Firefox background request can carry an opaque or
-  // installation-specific Origin. This endpoint is non-renewing and
-  // independently authenticates the exact XPI lease; Origin is not proof.
+  // installation-specific Origin. These endpoints are non-renewing and
+  // independently authenticate the exact XPI lease; Origin is not proof.
   // Do not extend this exception to admin, claim, heartbeat or native effects.
-  if (pathname === "/api/v1/tab/storage-scope" && request.method === "POST" &&
+  if ((pathname === "/api/v1/tab/storage-scope" || pathname === "/api/v1/tab/release") &&
+      request.method === "POST" &&
       (o === "null" || /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o))) {
     return /^Bearer [^\s]+$/i.test(request.headers.get("authorization") ?? "");
   }

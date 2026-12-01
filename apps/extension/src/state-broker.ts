@@ -2,7 +2,7 @@ import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.j
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
 import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope, type VerifiedOperationJournal } from "./storage-scope.js";
 import { journalKey,journalOperationId,validateJournalRead,validateJournalWrite } from "./operation-journal-access.js";
-import { SCOPE_CHANNEL } from "./protocol.js";
+import { SCOPE_CHANNEL, LEASE_LIFECYCLE_CHANNEL } from "./protocol.js";
 import { executePrivateStaging } from "./private-staging.js";
 import { RestrictedPrivateCompute } from "./private-compute.js";
 import { RestrictedPrivateWrite } from "./private-write.js";
@@ -74,6 +74,11 @@ export interface StateRequest {
 export type StateResponse =
   | { ok: true; requestId: string; found?: boolean; value?: unknown; keys?: string[]; nextCursor?: string | null; removed?: number }
   | { ok: false; requestId: string; code: string };
+export interface LeaseLifecyclePort {
+  postMessage(message: unknown): void;
+  disconnect(): void;
+  onDisconnect: { addListener(listener: () => void): void };
+}
 export interface ExtensionRuntime {
   id: string;
   onMessage: {
@@ -81,6 +86,7 @@ export interface ExtensionRuntime {
       Promise<unknown> | undefined): void;
   };
   sendMessage(message: unknown): Promise<unknown>;
+  connect?(connectInfo: { name: string }): LeaseLifecyclePort;
 }
 function validPageUrl(value: string | undefined): boolean {
   if (typeof value !== "string" || value.length > 2048) return false;
@@ -480,6 +486,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
 export class BackgroundStateClient implements KeyValueStore {
   private lastLease?:ClaimedLease;
   private alias?:VerifiedAliasRoot;
+  private leasePort?:LeaseLifecyclePort;
   private readonly failures:Array<{at:number;operation:string;category:string;code:string;status?:number;elapsedMs?:number;traceId?:string}>=[];
   diagnostics(){return {failures:this.failures.map(row=>({...row}))};}
   constructor(private readonly runtime: ExtensionRuntime) {}
@@ -495,7 +502,17 @@ export class BackgroundStateClient implements KeyValueStore {
       throw error;
     }
   }
+  private closeLeasePort(suppressGatewayRelease:boolean):void{
+    const port=this.leasePort;
+    this.leasePort=undefined;
+    if(!port)return;
+    if(suppressGatewayRelease){
+      try{port.postMessage({type:"release-port-without-gateway"});}catch{ /* Ignore. */ }
+    }
+    try{port.disconnect();}catch{ /* Ignore. */ }
+  }
   private async bindLeaseInternal(lease:ClaimedLease):Promise<void>{
+    this.closeLeasePort(true);
     this.lastLease=undefined;
     this.alias=undefined;
     const requestId=crypto.randomUUID();
@@ -526,16 +543,37 @@ export class BackgroundStateClient implements KeyValueStore {
     physicalLocalKey("perch:lifecycle:proof",alias); // Validate fixed schema.
     this.alias=alias;
     this.lastLease=claim;
+    if(typeof this.runtime.connect==="function"){
+      const port=this.runtime.connect({name:LEASE_LIFECYCLE_CHANNEL});
+      port.onDisconnect.addListener(()=>{if(this.leasePort===port)this.leasePort=undefined;});
+      this.leasePort=port;
+    }
   }
-  async unbindLease():Promise<void>{
+  async unbindLease(releaseGateway=false):Promise<void>{
+    const port=this.leasePort;
+    this.leasePort=undefined;
     this.lastLease=undefined;
     this.alias=undefined;
-    const requestId=crypto.randomUUID();
-    const raw=(await this.runtime.sendMessage({
-      type:SCOPE_CHANNEL,action:"unbind",requestId,
-    })) as {ok?:unknown;requestId?:unknown}|undefined;
-    if(!raw||raw.ok!==true||raw.requestId!==requestId)
-      throw new BrowserError("SCOPE_UNAVAILABLE","Background lease release unconfirmed.");
+    if(port){
+      if(!releaseGateway){
+        try{port.postMessage({type:"release-port-without-gateway"});}catch{ /* Ignore. */ }
+      }else{
+        // Disconnect synchronously during unload before Conduits teardown or bfcache
+        // suspends Promise continuations; background onDisconnect releases the lease.
+        try{port.disconnect();}catch{ /* Ignore. */ }
+      }
+    }
+    try{
+      const requestId=crypto.randomUUID();
+      const raw=(await this.runtime.sendMessage({
+        type:SCOPE_CHANNEL,action:"unbind",requestId,
+        ...(releaseGateway?{release:true}:{}),
+      })) as {ok?:unknown;requestId?:unknown}|undefined;
+      if(!raw||raw.ok!==true||raw.requestId!==requestId)
+        throw new BrowserError("SCOPE_UNAVAILABLE","Background lease release unconfirmed.");
+    }finally{
+      try{port?.disconnect();}catch{ /* Ignore. */ }
+    }
   }
   private async ask(op:StorageOperation,key?:string,value?:unknown,cursor?:string):Promise<StateResponse>{
     try{return await this.askRaw(op,key,value,cursor);}

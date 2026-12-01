@@ -252,12 +252,35 @@ export class FirefoxStorageLeaseAuthority {
     this.sessions.set(key,{claim:{...raw},pairing:pairingIdentity(pairing),established:scope});
     return scope;
   }
-  unbind(sender:ExtensionSender):void {
-    if(authorizeStorageSender(sender,this.extensionId)){
-      const key=sessionKey(sender);
-      this.bindIntents.delete(key);
-      this.sessions.delete(key);
-    }
+  unbind(sender:ExtensionSender, releaseGatewayLease = false): Promise<void> {
+    if(!authorizeStorageSender(sender,this.extensionId))return Promise.resolve();
+    const key=sessionKey(sender);
+    const saved=this.sessions.get(key);
+    this.bindIntents.delete(key);
+    this.sessions.delete(key);
+    // The 10s storage-scope proof cap is shorter than the gateway lease lifetime;
+    // release whenever an active session is unbound on unload.
+    if(!releaseGatewayLease||!saved)
+      return Promise.resolve();
+    return this.fetcher(saved.pairing.origin+"/api/v1/tab/release",{
+      method:"POST",
+      credentials:"omit",
+      redirect:"error",
+      cache:"no-store",
+      referrerPolicy:"no-referrer",
+      headers:{
+        "Content-Type":"application/json",
+        Accept:"application/json",
+        Authorization:"Bearer "+saved.claim.leaseCredential,
+        "Idempotency-Key":crypto.randomUUID(),
+      },
+      body:JSON.stringify({
+        workspaceId:saved.established.workspaceId,
+        epoch:saved.established.epoch,
+        tabInstanceId:saved.claim.tabInstanceId,
+      }),
+      signal:AbortSignal.timeout(3000),
+    }).then(()=>undefined,()=>undefined);
   }
   clearAll():void {
     this.bindIntents.clear();

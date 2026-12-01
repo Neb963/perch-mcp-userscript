@@ -352,7 +352,8 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     catch { throw new ExecutionError('INVALID_INPUT', 'Pinned module is not valid UTF-8.'); }
   }
   const remaining = Math.max(0, context.envelope.deadlineMs - Date.now());
-  const replyMargin = remaining > 500 ? Math.min(250, Math.floor(remaining * 0.15)) : 0;
+  const replyMargin = remaining > 1000 ? Math.min(1000, Math.max(400, Math.floor(remaining * 0.2)))
+    : remaining > 500 ? Math.min(400, Math.floor(remaining * 0.25)) : 0;
   const deadline=Math.min(context.envelope.deadlineMs - replyMargin, Date.now()+(args.timeoutMs??30_000));
   const assertComputeCurrent=async()=>{
     if(context.signal.aborted)throw new ExecutionError('CANCELLED','Guest computation cancelled.');
