@@ -923,3 +923,48 @@ test('batch stops on structured child failure and preserves prior committed effe
     }
   }
 });
+
+test('PREVIEW-005 set_viewport_size defaults to 5s bound and failed batch exposes viewportRecovery without claiming reset', async () => {
+  const {JSDOM}=await import('jsdom');
+  const {DevelopmentPreview}=await import('../../apps/extension/src/development-preview.js');
+  const dom=new JSDOM('<iframe id="outputIframeEl"></iframe>');
+  const preview=new DevelopmentPreview({},dom.window.document,async()=> 'a'.repeat(64));
+  try {
+    const f=await fixture('set_viewport_size',{width:390,height:844});
+    f.context.vfs.adapter.snapshot=async()=>({revision:'a'.repeat(64),files:{},dirty:false,saveState:'clean',identity:{generatorId:'generator',slug:'generator',draftId:''}});
+    const scope={target:f.context.envelope.target,grantId:'grant',operationId:'operation',
+      assertCurrent:()=>undefined,authorizePublication:async()=>{throw Error('Unexpected publication');}};
+    let observedTimeout=0;
+    preview.preview.call=async(_name,args)=>{
+      observedTimeout=Number(args.timeoutMs);
+      return {width:390,height:844,devicePixelRatio:2,scale:1,emulationActive:true,autoResetAfterIdleMs:45_000};
+    };
+    await preview.run('set_viewport_size',{width:390,height:844},f.context,scope);
+    assert.ok(observedTimeout>0&&observedTimeout<=5_000,`expected default viewport timeout <= 5000ms, got ${observedTimeout}`);
+  } finally { preview.dispose(); dom.window.close(); }
+
+  const batch=await fixture('batch',{actions:[
+    {tool:'set_viewport_size',args:{width:390,height:844}},
+    {tool:'page_refresh',args:{}},
+    {tool:'set_viewport_size',args:{reset:true}},
+  ]});
+  batch.context.envelope.permissions.push('PREVIEW_CONTROL');
+  batch.context.recordStep=async()=>{};
+  batch.context.additional=async(name)=>{
+    if(name==='set_viewport_size') return {width:390,height:844,devicePixelRatio:2,scale:0.75,emulationActive:true,autoResetAfterIdleMs:45_000};
+    return {status:'REJECTED',code:'NATIVE_CONFLICT'};
+  };
+  const result=await executeDevelopment(batch.context) as {
+    status:string; skipped:number; steps:{status:string;result?:unknown}[];
+    viewportRecovery?:{width:number;height:number;scale:number;emulationActive:boolean;resetExecuted:boolean;recoveryTool:string};
+  };
+  assert.equal(result.status,'PARTIAL');
+  assert.equal(result.skipped,1);
+  assert.equal(result.steps[0]?.status,'SUCCEEDED');
+  assert.equal(result.steps[1]?.status,'REJECTED');
+  assert.equal(result.steps[2]?.status,'SKIPPED');
+  assert.deepEqual(result.viewportRecovery,{
+    width:390,height:844,devicePixelRatio:2,scale:0.75,emulationActive:true,
+    autoResetAfterIdleMs:45_000,resetExecuted:false,recoveryTool:'set_viewport_size',recoveryArgs:{reset:true},
+  });
+});

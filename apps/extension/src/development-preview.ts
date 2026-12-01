@@ -271,7 +271,8 @@ export class DevelopmentPreview {
       throw new BrowserError('STALE_REVISION', 'No applied PreviewRevision is verified. Refresh explicitly before evaluation.');
     if (freshness?.pendingSrcChanges && args.requireFresh !== false)
       throw new BrowserError('STALE_REVISION', 'Preview source is stale. Refresh or explicitly request observed stale evaluation.');
-    const timeout = Math.min(typeof args.timeoutMs === 'number' ? args.timeoutMs : 30_000,
+    const defaultTimeout = name === 'set_viewport_size' ? 5_000 : 30_000;
+    const timeout = Math.min(typeof args.timeoutMs === 'number' ? args.timeoutMs : defaultTimeout,
       context.envelope.deadlineMs - Date.now());
     if (timeout < 1) throw new BrowserError('TIMEOUT', 'Operation expired before preview dispatch.');
     const signal = AbortSignal.any([context.signal, AbortSignal.timeout(timeout)]);

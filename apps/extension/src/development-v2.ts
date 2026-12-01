@@ -867,6 +867,7 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
   let uncertain = false;
   let available = batchResultBudget - batchEvidenceReserve(batch);
   let imageBytes=0,imageIndex=0;
+  let activeViewport: Record<string, unknown> | null = null;
   const base = (index: number, status: StepStatus, effectState: StepEffect): BatchStep => ({
     index, stepId: context.envelope.operationId + ':' + index, id: actions[index]!.id,
     tool: actions[index]!.tool, status, effectState,
@@ -894,6 +895,8 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
     const status = known ? 'PARTIAL' : uncertain ? 'UNKNOWN' : failure.status;
     const effectState = known ? 'PARTIAL' : uncertain ? 'UNKNOWN' : failure.effectState;
     return {status, effectState, steps, skipped: actions.length - next,
+      ...(activeViewport ? {viewportRecovery: {...activeViewport, resetExecuted: false,
+        recoveryTool: 'set_viewport_size', recoveryArgs: {reset: true}}} : {}),
       ...(groupStart === undefined ? {} : {publicationError: {...failure, groupStart}})};
   };
   const boundedResult = (tool: BrowserToolV2, result: unknown) => {
@@ -1007,6 +1010,14 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
       }
       await append({...base(index, failure.status, failure.effectState), result: boundedResult(action.tool, result)});
       return stop(failure, index + 1);
+    }
+    if (action.tool === 'set_viewport_size' && result && typeof result === 'object') {
+      const vp = result as Record<string, unknown>;
+      activeViewport = vp.emulationActive === true ? {
+        width: vp.width, height: vp.height, devicePixelRatio: vp.devicePixelRatio ?? null,
+        scale: vp.scale ?? null, emulationActive: true,
+        ...(typeof vp.autoResetAfterIdleMs === 'number' ? {autoResetAfterIdleMs: vp.autoResetAfterIdleMs} : {}),
+      } : null;
     }
     await append({...base(index, 'SUCCEEDED', successfulDevelopmentEffect(action.tool,action.args,result)),
       result: action.tool==='capture_page_image'?result:boundedResult(action.tool, result)});
