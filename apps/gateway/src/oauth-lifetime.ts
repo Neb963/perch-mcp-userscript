@@ -7,6 +7,8 @@ export const MAX_ACCESS_TOKEN_TTL_SECONDS = 10 * 365 * 86400;
 export const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 24 * 86400;
 export const MAX_SINGLE_TIMER_MS = 2_147_483_647;
 export const AUTHORIZATION_CODE_TTL_MS = 60_000;
+export const LEGACY_ACCESS_TOKEN_TTL_SECONDS = 900;
+export const LEGACY_CONSENT_TTL_SECONDS = 30 * 86400;
 export function persistentAccessTokenTTL(raw: string | undefined): number {
   // The pinned SDK accepted ten-year tokens, but Chromium clamps timers beyond
   // 2^31-1 milliseconds to near-zero. A client that schedules its refresh by

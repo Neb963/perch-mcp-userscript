@@ -283,6 +283,16 @@
       "description": "Integration conformance verification for AUTH-007:grant-presentation"
     },
     {
+      "id": "AUTH-001:mixed-consent-restart",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R25 mixed persisted consent retains lifetime and audience across rollout restarts and pause",
+      "description": "Verify mixed durable OAuth consent, SDK expiry, audience and refresh through rollout switches and pause"
+    },
+    {
       "id": "AUTH-007:persistent-renewal",
       "clauses": [
         "AUTH-001",

@@ -61,7 +61,10 @@ test('strict core validation requires real digest shapes for paired credentials 
 });
 
 test('strict core validation distinguishes unsupported schema from corrupt fields and never exposes values', () => {
-  assert.throws(() => validateRegistryCore({ ...paired(), schemaVersion: 3 }),error => error instanceof ApiError && error.code==='INCOMPATIBLE_VERSION' && error.status===409);
+  for (const fields of [{schemaVersion:3},{schemaVersion:3,assignmentContractVersion:4},
+    {schemaVersion:2,assignmentContractVersion:2},{schemaVersion:1,assignmentContractVersion:2}])
+    assert.throws(() => validateRegistryCore({...paired(),...fields}),
+      error => error instanceof ApiError && error.code==='INCOMPATIBLE_VERSION' && error.status===409);
   for (const schemaVersion of [undefined,null,0,-1,1.5,'1',NaN,Infinity])
     assert.throws(() => validateRegistryCore({ ...paired(), schemaVersion }),corrupt);
   for (const source of [{ ...paired(), adminHash: 'SECRET-DO-NOT-RETURN' },{ ...paired(), issuer: 'https://secret.example/path?token=PRIVATE' }]) {

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { approveSyntheticOfflineAccess, authorizeSyntheticOfflineAccess, refreshSyntheticSession, settleSyntheticOAuthTasks } from '../fixtures/oauth-refresh-client.js';
+import { approveSyntheticOfflineAccess, authorizeSyntheticOfflineAccess, refreshSyntheticSession, settleSyntheticOAuthTasks, type SyntheticOAuthSession } from '../fixtures/oauth-refresh-client.js';
 import { createCapacityHarness } from './gateway-capacity-harness.js';
 const admin='/api/v1/admin';
 const base='https://capacity.test';
@@ -133,6 +136,84 @@ test('REM-R23 an invalid finite v2 Grant is denied and retained outside the acti
     await h.internal(h.registry,'/__fixture_alarm',{});
     assert.equal((await grants()).find(row=>row.id===original.id)?.expiresAt,expiresAt);
   }finally{await h.close();}
+});
+
+test('REM-R25 mixed persisted consent retains lifetime and audience across rollout restarts and pause',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'perch-mixed-oauth-'));
+  const accessPolicy={OAUTH_ACCESS_TOKEN_TTL_SECONDS:'3600'};
+  const enabled={...accessPolicy,DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true'};
+  try{
+    const h=await createCapacityHarness(1,enabled,{persistDirectory:directory});
+    try{
+      const readConfig=()=>h.internal(h.registry,'/internal/config',{agentId:h.fixtures[0]!.agentId});
+      assert.equal((await readConfig()).assignmentContractVersion,1);
+      const legacyIssuanceStarted=Math.floor(Date.now()/1000);
+      let legacy=await authorizeSyntheticOfflineAccess(h,h.fixtures[0]!);
+      const legacyIssued=Math.floor(Date.now()/1000);
+      assert.equal(legacy.expiresIn,900);
+      const connector=await h.request(admin+'/connectors',{expectedRevision:(await h.get(admin+'/state')).revision,label:'Persistent consent'});
+      let persistent=await authorizeSyntheticOfflineAccess(h,{agentId:String(connector.id),workspaceId:'',binding:{},lease:{},props:{},permissions:[]});
+      assert.equal(persistent.expiresIn,3600);
+      const consent=async(session:SyntheticOAuthSession)=>{
+        const kv=await h.mf.getKVNamespace('OAUTH_KV');
+        const matching=[];
+        for(const entry of (await kv.list({prefix:'grant:'})).keys){
+          const record=await kv.get(entry.name,'json') as {clientId:string;expiresAt?:number;resource:string}|null;
+          if(record?.clientId===session.clientId)matching.push({expiration:entry.expiration,expiresAt:record.expiresAt,resource:record.resource});
+        }
+        assert.equal(matching.length,1);
+        const client=(await kv.list({prefix:'client:'+session.clientId})).keys.find(row=>row.name==='client:'+session.clientId);
+        assert.ok(client);
+        const grants=(await h.get(admin+'/grants')).items as Record<string,unknown>[];
+        const grant=grants.find(row=>row.clientId===session.clientId);
+        assert.ok(grant);
+        return {...matching[0]!,clientExpiration:client.expiration,registry:{id:grant.id,expiresAt:grant.expiresAt,state:grant.state}};
+      };
+      const originalLegacy=await consent(legacy),originalPersistent=await consent(persistent);
+      assert.equal(originalLegacy.expiration,originalLegacy.expiresAt);
+      assert.ok(Number(originalLegacy.expiresAt)>=legacyIssuanceStarted+30*86400&&Number(originalLegacy.expiresAt)<=legacyIssued+30*86400);
+      assert.equal(originalLegacy.resource,legacy.resource);
+      assert.equal(originalPersistent.resource,persistent.resource);
+      assert.ok(Number.isSafeInteger(originalLegacy.clientExpiration));
+      assert.equal(originalPersistent.expiration,undefined);
+      assert.equal(originalPersistent.clientExpiration,undefined);
+      assert.equal(originalPersistent.registry.expiresAt,null);
+      const metadata=async()=>{
+        const reply=await h.mf.dispatchFetch(base+'/.well-known/oauth-authorization-server');
+        assert.equal(reply.status,200);
+        const {issuer,token_endpoint,registration_endpoint}=await reply.json() as Record<string,unknown>;
+        return {issuer,token_endpoint,registration_endpoint};
+      };
+      const identity=await metadata();
+      assert.deepEqual(identity,{issuer:base,token_endpoint:base+'/token',registration_endpoint:base+'/register'});
+      for (const bindings of [accessPolicy,enabled]){
+        await h.restart(bindings);
+        const config=await readConfig();
+        assert.equal(config.issuer,base);
+        assert.equal(config.assignmentContractVersion,2);
+        assert.deepEqual(await metadata(),identity);
+        const state=await h.get(admin+'/state');
+        await h.request(admin+'/pause',{expectedRevision:state.policyRevision,paused:true});
+        legacy=await refreshSyntheticSession(h,legacy);
+        persistent=await refreshSyntheticSession(h,persistent);
+        assert.equal(legacy.expiresIn,900);
+        assert.equal(persistent.expiresIn,3600);
+        assert.deepEqual(await consent(legacy),originalLegacy);
+        assert.deepEqual(await consent(persistent),originalPersistent);
+        const wrong=await h.mf.dispatchFetch(base+'/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+          body:new URLSearchParams({grant_type:'refresh_token',client_id:persistent.clientId,refresh_token:persistent.refreshToken,resource:legacy.resource})});
+        assert.equal(wrong.status,400);
+        assert.equal((await wrong.json() as {error:string}).error,'invalid_target');
+        const paused=await h.get(admin+'/state');
+        await h.request(admin+'/pause',{expectedRevision:paused.policyRevision,paused:false});
+        const catalog=await h.mf.dispatchFetch(persistent.resource,{method:'POST',headers:{Authorization:'Bearer '+persistent.accessToken,
+          'Content-Type':'application/json',Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+          body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+        assert.equal(catalog.status,bindings===enabled?200:409);
+        if(bindings!==enabled)assert.equal((await catalog.json() as {code:string}).code,'UPGRADE_REQUIRED');
+      }
+    }finally{await h.close();}
+  }finally{await rm(directory,{force:true,recursive:true});}
 });
 
 for (const ttl of [900,1800,3600,7200,86400,604800,2592000,31536000,24*86400,315360000]) {

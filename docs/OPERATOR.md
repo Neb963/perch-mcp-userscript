@@ -31,6 +31,8 @@ If pairing was truly lost and Worker reports BOOTSTRAP_CONSUMED, credential reco
 
 Normal v2 setup does not require storage migration. Preserve namespace/version markers and backup evidence. Before deliberate migration inspect per-domain legacy/prepare/native state, quiesce pre-index work where required, export and verify original bytes, and resolve blockers without deleting Holds. Preparation does not establish native authority; only verified cutover does. Never revert to stale readers after native markers; use compatible binary or forward repair. Never restore revoked Grants, reset storage or reuse old credentials to pass tests. Pause and verify writer stopped before changing XPI.
 
+The persisted installation contract selects OAuth registration policy. Each Grant keeps its original consent lifetime and audience across Worker restarts, execution rollout switches and execution pause. Legacy consent stays finite. V2 consent stays active until revoked and issues finite access tokens. If the gateway reports `INCOMPATIBLE_VERSION`, restore a Worker that supports the persisted contract and keep the existing Registry and OAuth KV namespaces.
+
 ## Acceptance checklist (explicitly authorized operator work)
 
 - Verify exact release hashes and compatible deployed Worker/flags, stable extension ID and activation. Demonstrate real Firefox isolation, restart, storage/recovery, writer exclusion, revocation and stale scope rejection.

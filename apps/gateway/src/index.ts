@@ -1,4 +1,4 @@
-import { persistentAccessTokenTTL } from './oauth-lifetime.js';
+import { LEGACY_ACCESS_TOKEN_TTL_SECONDS, LEGACY_CONSENT_TTL_SECONDS, persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { inspectDevelopmentCall } from './mcp-scope.js';
 import { discoveryInputSchema,branchGuidance } from './tool-catalog-compat.js';
 import { inspectWireBody,wireNeedsBody,oauthSdkReason } from './wire-diagnostics.js';
@@ -53,7 +53,7 @@ interface Configuration {
   issuer: string | null;
   paired: boolean;
   resources: string[];
-  assignmentContractVersion?: 2;
+  assignmentContractVersion: 1|2;
 }
 /**
  * Privileged installation routes remain Perchance-origin-only.
@@ -214,8 +214,10 @@ function callbackAlreadySubmitted(exchangeStarted:boolean): Response {
 function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string}) {
   if(perchOAuthLifecyclePatchVersion!==1)
     throw new ApiError('INCOMPATIBLE_VERSION','The pinned OAuth lifecycle adapter is unavailable.',503);
-  const persistent = config.assignmentContractVersion === 2 || env.DEVELOPMENT_CONTRACT_V2_ENABLED === 'true';
-  const accessTokenTTL = persistent ? persistentAccessTokenTTL(env.OAUTH_ACCESS_TOKEN_TTL_SECONDS) : 900;
+  if(config.assignmentContractVersion!==1&&config.assignmentContractVersion!==2)
+    throw new ApiError('INCOMPATIBLE_VERSION','Persisted OAuth contract is unavailable.',503);
+  const persistent = config.assignmentContractVersion === 2;
+  const accessTokenTTL = persistent ? persistentAccessTokenTTL(env.OAUTH_ACCESS_TOKEN_TTL_SECONDS) : LEGACY_ACCESS_TOKEN_TTL_SECONDS;
   if (!config.issuer)
     throw new ApiError(
       "SETUP_REQUIRED",
@@ -244,7 +246,7 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
     clientRegistrationEndpoint: "/register",
     scopesSupported: ["mcp", "offline_access"],
     accessTokenTTL,
-    refreshTokenTTL: persistent ? undefined : 30 * 86400,
+    refreshTokenTTL: persistent ? undefined : LEGACY_CONSENT_TTL_SECONDS,
     ...(persistent ? { clientRegistrationTTL: undefined } : {}),
     clientIdMetadataDocumentEnabled: true,
     clientIdMetadataDocumentFallback: false,
@@ -255,13 +257,24 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
     perchAfterGrantRevocation:event=>lifecycle('/internal/oauth/revoke-after',event),
     tokenExchangeCallback: async (options) => {
       try {
-        await rpc(registry(options.env), "/internal/oauth/token-authorize", {
+        const authority=await rpc<{contractVersion:1|2;consentExpiresAt:number|null}>(registry(options.env), "/internal/oauth/token-authorize", {
           props: options.props,
           agentId: options.props.agentId,
           authenticatedClientId:options.clientId,sdkGrantId:options.grantId,sdkUserId:options.userId,
           permissions: [],
           authorizationCodeExchange:options.grantType==='authorization_code',
         });
+        if(authority.contractVersion===2&&authority.consentExpiresAt===null){
+          if(!persistent)throw new ApiError('INCOMPATIBLE_VERSION','The persisted OAuth contract cannot read this Grant.',503);
+          return;
+        }
+        if(authority.contractVersion!==1||typeof authority.consentExpiresAt!=='number'||!Number.isSafeInteger(authority.consentExpiresAt))
+          throw new ApiError('INCOMPATIBLE_VERSION','The original Grant lifetime could not be verified.',503);
+        const remaining=Math.floor((authority.consentExpiresAt-Date.now())/1000);
+        if(remaining<60)throw new ApiError('REVOKED','The legacy consent cannot cover another token lifetime.',403);
+        // The SDK applies refreshTokenTTL on initial exchange only. It retains
+        // the original absolute expiry when rotating a legacy refresh token.
+        return {accessTokenTTL:Math.min(LEGACY_ACCESS_TOKEN_TTL_SECONDS,remaining),refreshTokenTTL:LEGACY_CONSENT_TTL_SECONDS};
       } catch (error) {
         if(error instanceof ApiError&&['OAUTH_CODE_EXPIRED','OAUTH_CODE_REPLAYED'].includes(error.code))
           audit.oauthReason=error.code;

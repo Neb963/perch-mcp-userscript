@@ -1,4 +1,4 @@
-import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantCleanupDue, grantIsActive, persistentAccessTokenTTL } from './oauth-lifetime.js';
+import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, LEGACY_ACCESS_TOKEN_TTL_SECONDS, LEGACY_CONSENT_TTL_SECONDS, grantCleanupDue, grantIsActive, persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
 import { appendOAuthDiagnostic, readOAuthDiagnostics } from "./oauth-diagnostics.js";
@@ -474,6 +474,7 @@ export class Registry {
       return json({
         issuer: c.issuer,
         paired: c.paired,
+        assignmentContractVersion:c.assignmentContractVersion??1,
         resources: keys
           .map((k) => this.db.get<AgentRecord|undefined>(k))
           .filter((a):a is AgentRecord => !!a && (!a.suspended || a.contractVersion === 2))
@@ -746,7 +747,7 @@ export class Registry {
             state: "active",
             clientId: a.clientId,
             authorizationReservationExpiresAt:a.expiresAt,
-            expiresAt: a.contractVersion === 2 ? null : Date.now() + 30 * 86400000,
+            expiresAt: a.contractVersion === 2 ? null : Date.now() + LEGACY_CONSENT_TTL_SECONDS * 1000,
             revision: 1,
           };
           a.state = "consumed";
@@ -893,7 +894,8 @@ export class Registry {
         }
         const initial=b.authorizationCodeExchange===true;
         const auth=props?.contractVersion === 2
-          ?this.authenticateConnector(b,true,initial):this.authorize(b,initial);
+          ?this.authenticateConnector(b,true,initial)
+          :this.authorize(b,{allowUnsealed:initial,renewal:!initial});
         const sdkGrantId=b.sdkGrantId===undefined?undefined:id(b.sdkGrantId);
         if(sdkGrantId&&(b.sdkUserId!=='operator'||auth.grant.clientId!==b.authenticatedClientId||
            auth.grant.sdkGrantId&&auth.grant.sdkGrantId!==sdkGrantId))
@@ -905,10 +907,12 @@ export class Registry {
           this.db.put("grant/"+original.id,{...original,authorizationCodeExchangeStarted:true,
             ...(sdkGrantId?{sdkGrantId,sdkReconcileAt:Date.now()+1000}:{})});
         }
-        return {reconcile:initial&&sdkGrantId!==undefined};
+        return {reconcile:initial&&sdkGrantId!==undefined,contractVersion:auth.grant.contractVersion??1,
+          consentExpiresAt:auth.grant.expiresAt};
       });
-      const response=json({ok:true});
-      if(decision.reconcile)response.headers.set('X-Perch-Sdk-Reconcile','scheduled');
+      const {reconcile,...lifetime}=decision;
+      const response=json({ok:true,...lifetime});
+      if(reconcile)response.headers.set('X-Perch-Sdk-Reconcile','scheduled');
       return response;
     }
     if (path === "/internal/authorize") {
@@ -1764,7 +1768,7 @@ export class Registry {
       return latest;
     });
   }
-  private authorize(b: Record<string, unknown>,allowUnsealed=false): {
+  private authorize(b: Record<string, unknown>,options: {allowUnsealed?:boolean;renewal?:boolean} = {}): {
     workspace: WorkspaceRecord;
     grant: GrantRecord;
     agent: AgentRecord;
@@ -1785,11 +1789,11 @@ export class Registry {
       throw new ApiError("AUTH_REQUIRED", "Grant context required.", 401);
     const c = this.core(),
       g = this.db.get<GrantRecord>("grant/" + id(props.grantId));
-    if (!g || g.contractVersion !== undefined || !grantIsActive(g) || !allowUnsealed&&g.sdkGrantId&&!g.sdkTokenGeneration)
+    if (!g || g.contractVersion !== undefined || !grantIsActive(g) || !options.allowUnsealed&&g.sdkGrantId&&!g.sdkTokenGeneration)
       throw new ApiError("REVOKED", "Grant is revoked or expired.", 403);
     const a = this.getAgent(g.agentId),
       w = this.getWorkspace(g.workspaceId);
-    if (c.paused || w.paused)
+    if (!options.renewal && (c.paused || w.paused))
       throw new ApiError("PAUSED", "Execution is paused.", 403);
     if (
       props.agentId !== a.id ||
@@ -1963,8 +1967,8 @@ export class Registry {
           actualPixelCapture: this.observedPixelCapture(),
           accountQuotaKnown: false,
           oauthGrantPersistence: c.assignmentContractVersion===2?'UNTIL_REVOKED':'LEGACY_FINITE',
-          oauthAccessTokenTtlSeconds: c.assignmentContractVersion===2 || this.env.DEVELOPMENT_CONTRACT_V2_ENABLED==='true' ?
-            persistentAccessTokenTTL(this.env.OAUTH_ACCESS_TOKEN_TTL_SECONDS) : 900,
+          oauthAccessTokenTtlSeconds: c.assignmentContractVersion===2 ?
+            persistentAccessTokenTTL(this.env.OAUTH_ACCESS_TOKEN_TTL_SECONDS) : LEGACY_ACCESS_TOKEN_TTL_SECONDS,
           oauthAccessTokenQualification: this.env.OAUTH_ACCESS_TOKEN_TTL_SECONDS===undefined?
             'DEFAULT_BROWSER_TIMER_SAFE' :
             persistentAccessTokenTTL(this.env.OAUTH_ACCESS_TOKEN_TTL_SECONDS)>DEFAULT_ACCESS_TOKEN_TTL_SECONDS?
