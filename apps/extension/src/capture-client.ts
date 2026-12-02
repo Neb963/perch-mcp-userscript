@@ -81,12 +81,13 @@ export function createFirefoxPreviewCapturePort(
       tabInstanceId:envelope.tabInstanceId,operationId:envelope.operationId,
       generatorId:identity.generatorId,draftId:identity.draftId,
       sourceRevision,previewRevision,previewEpoch,
-      deadlineMs:Math.min(envelope.deadlineMs,Date.now()+30000),
+      deadlineMs:Math.min(envelope.deadlineMs,Date.now()+30000,input.captureAuthority?.expiresAt??Infinity),
     };
     const requestedAt=Date.now();
     const request=parseCaptureRequest({
       type:"PERCH_PREVIEW_CAPTURE_V1",requestId:crypto.randomUUID(),
       scope,region,maxDimension,
+      ...(input.captureAuthority?{captureSequence:input.captureAuthority.sequence}:{}),
     });
     let raw:unknown;
     flights.set(request.requestId,{request,input});

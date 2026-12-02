@@ -34,7 +34,8 @@ import { MaintenanceIndex } from "./maintenance-index.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
 import { toolResultSchema } from "../../../packages/contracts/src/index.js";
-import { captureProofSchema, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema, stagedPublicationPayload, stagedPublicationSealSchema } from '../../../packages/contracts/src/operations-v2.js';
+import { capturePermitPayload, captureProofSchema, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema,
+  stagedPublicationPayload, stagedPublicationSealSchema } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope, OperationKeys } from './operation-keys.js';
 import { encodeTarget } from '../../../packages/contracts/src/target.js';
 import type { AuthProps, WorkspaceRecord } from "./registry.js";
@@ -57,6 +58,7 @@ interface Lease {
   permissions: string[];
   clientKind?: "firefox-xpi";
   segmentActionVersion?: 2;
+  captureFlightVersion?:1;
 }
 interface Operation {
   operationId: string;
@@ -72,6 +74,7 @@ interface Operation {
   effectPlan?: EffectPlan;
   effectPlanDigest?: string;
   segmentActionVersion?: 2;
+  captureFlightVersion?:1;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -1169,6 +1172,8 @@ export class Workspace {
         throw new ApiError("INCOMPATIBLE_VERSION", "Unsupported adapter protocol version.", 409);
       if(b.segmentActionVersion!==undefined&&(b.segmentActionVersion!==2||b.adapterVersion!=='2'))
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser segment action contract.',409);
+      if(b.captureFlightVersion!==undefined&&(b.captureFlightVersion!==1||b.segmentActionVersion!==2))
+        throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser capture flight contract.',409);
       let incomingKind:BrowserWriterKind;
       try { incomingKind=writerKind(b.clientKind); }
       catch { throw new ApiError("INVALID_INPUT","Unknown browser writer kind.",400); }
@@ -1221,6 +1226,7 @@ export class Workspace {
             contractVersion: 2, assignmentGeneration: approved.workspace.assignmentGeneration,
             bindingGeneration: approved.workspace.bindingGeneration,
             ...(b.segmentActionVersion===2?{segmentActionVersion:2 as const}:{}),
+            ...(b.captureFlightVersion===1?{captureFlightVersion:1 as const}:{}),
           } : {}),
           epoch: fresh.epoch,
           bindingRevision: approved.workspace.bindingRevision,
@@ -1247,6 +1253,7 @@ export class Workspace {
             bindingGeneration: l.bindingGeneration, installationId: approved.workspace.binding?.browserInstallationId,
             generatorId: approved.workspace.binding?.generatorId, draftId: approved.workspace.binding?.draftId,
             ...(l.segmentActionVersion===2?{segmentActionVersion:2}:{}),
+            ...(l.captureFlightVersion===1?{captureFlightVersion:1}:{}),
           } : {}),
           ...(this.push.enabled?{notifications:{version:1}}:{}),
           epoch: l.epoch,
@@ -1374,13 +1381,13 @@ export class Workspace {
             recoveryOnly:op.transferRecoveryOnly===true}}:{})});
       }
       if(b.capture!==undefined){
-        // Fixed non-renewing capture proof variant. It cannot acquire pixels,
-        // consume a segment, renew a lease or expose source/operation results.
+        // A claim fences one acquisition. Verification never consumes another
+        // segment, renews the lease or exposes source or operation results.
         if(Object.keys(b).some(k=>!['workspaceId','epoch','tabInstanceId','capture'].includes(k)))
           throw new ApiError('INVALID_INPUT','Exact capture proof required.');
         const parsed=captureProofSchema.safeParse(b.capture);
         if(!parsed.success)throw new ApiError('INVALID_INPUT','Invalid capture proof.');
-        const {scope}=parsed.data;
+        const {scope,flight}=parsed.data;
         const op=this.operations.get('operation/'+id(scope.operationId));
         const captureExpired=captureElapsedDeadline(scope.deadlineMs);
         const running=(o:Operation|undefined)=>!!o&&o.phase==='RUNNING'&&!o.cancelRequested&&!o.transferRecoveryOnly&&
@@ -1390,16 +1397,17 @@ export class Workspace {
           o.permissionRevision===scope.permissionRevision&&o.deadlineMs>=scope.deadlineMs&&!captureExpired()&&!this.operationExpired(o)&&
           (o.tool==='capture_page_image'||o.tool==='batch')&&
           ['PREVIEW_CONTROL','CAPTURE_PREVIEW'].every(p=>o.requiredPermissions.includes(p));
-        if(!running(op)||scope.workspaceId!==l.workspaceId||scope.epoch!==l.epoch||
+        if(!running(op)||!!flight!==(op?.captureFlightVersion===1)||scope.workspaceId!==l.workspaceId||scope.epoch!==l.epoch||
           scope.tabInstanceId!==l.tabInstanceId||scope.assignmentGeneration!==l.assignmentGeneration||
           scope.bindingGeneration!==l.bindingGeneration||scope.bindingRevision!==l.bindingRevision)
           throw new ApiError('SCOPE_DENIED','Capture has no current running operation.',403);
-        const proof=await rpc<{operationId:string;digest:string;expiresAt:number}>(registry(this.env),
+        const proof=await rpc<{operationId:string;digest:string;expiresAt:number;flightId?:string;segmentSequence?:number}>(registry(this.env),
           '/internal/v2/capture-proof',{props:op!.props,agentId:op!.agentId,target:op!.target,capture:parsed.data});
         const active=this.db.get<Lease>('lease');
         if(!active||active.secretHash!==l.secretHash||active.epoch!==l.epoch||active.tabInstanceId!==l.tabInstanceId||
           active.expiresAt<=Date.now()||!running(this.operations.get('operation/'+scope.operationId))||
-          proof.operationId!==scope.operationId||proof.expiresAt<=Date.now()||proof.expiresAt>scope.deadlineMs)
+          proof.operationId!==scope.operationId||proof.expiresAt<=Date.now()||proof.expiresAt>scope.deadlineMs||
+          flight&&(proof.flightId!==flight.id||proof.segmentSequence!==flight.sequence))
           throw new ApiError('REVOKED','Capture operation changed during authorization.',403);
         return json(proof);
       }
@@ -1546,7 +1554,8 @@ export class Workspace {
           planDigest:op.effectPlanDigest,permissions:[...op.effectPlan.permissions],
           policyRevision:op.policyRevision,permissionRevision:op.permissionRevision};
         attempt.intent=op.effectPlan.version===2?l.segmentActionVersion===2
-          ?{...dispatch,version:4,steps:effectPlanSteps(op.effectPlan)}
+          ?{...dispatch,version:4,steps:effectPlanSteps(op.effectPlan,l.captureFlightVersion),
+            ...(l.captureFlightVersion===1?{captureFlightVersion:1 as const}:{})}
           :{...dispatch,version:3,boundary:effectPlanBoundary(op.effectPlan)}:
           {...dispatch,version:2,
             allowedKinds:[...new Set(op.effectPlan.actions.flatMap(action=>action.segments.map(segment=>segment.kind)))].sort()};
@@ -1635,7 +1644,10 @@ export class Workspace {
         }
         fresh.phase = "DISPATCHED";
         fresh.permissions=dispatchPermissions;
-        if(attempt.intent?.version===4)fresh.segmentActionVersion=2;
+        if(attempt.intent?.version===4){
+          fresh.segmentActionVersion=2;
+          if(attempt.intent.captureFlightVersion===1)fresh.captureFlightVersion=1;
+        }
         delete fresh.dispatchAttempt;
         this.putOperation("operation/" + fresh.operationId, fresh);
         return fresh;
@@ -1680,13 +1692,15 @@ export class Workspace {
       if (!parsed.success) throw new ApiError('INVALID_INPUT', 'Exact bounded segment required.');
       const segment = parsed.data;
       let actionIndex:number|undefined,stageSeal:string|undefined;
+      let captureIdentity:{generatorId:string;draftId:string}|undefined;
       if(op.segmentActionVersion===2){
         const action=segmentActionSchema.safeParse(b.action);
         const planDigest=op.effectPlanDigest;
         if(!action.success||!op.effectPlan||!planDigest||versionedReceiptDigest(op.effectPlan)!==planDigest)
           throw new ApiError('SCOPE_DENIED','The segment lacks its original admitted action.',403);
         actionIndex=action.data.index;
-        const computePublication=segment.kind==='source-publication'&&op.effectPlan.actions[actionIndex]?.tool==='execute_js';
+        const planned=op.effectPlan.actions[actionIndex];
+        const computePublication=segment.kind==='source-publication'&&planned?.tool==='execute_js';
         if(computePublication){
           if(!publicationMatchesPlan(op.effectPlan,action.data))
             throw new ApiError('SCOPE_DENIED','Staged compute writes exceed the admitted publication set.',403);
@@ -1694,6 +1708,22 @@ export class Workspace {
             target:op.target,operationId:op.operationId},segment,action.data));
         }else if(action.data.publication!==undefined)
           throw new ApiError('SCOPE_DENIED','This segment does not accept a staged compute publication.',403);
+        if(op.captureFlightVersion===1&&segment.kind==='capture'){
+          const capture=action.data.capture,expected=planned?.segments.find(entry=>entry.kind==='capture')?.capture;
+          if(!capture||!expected||capture.maxDimension!==expected.maxDimension||
+            expected.expectedPreviewRevision!==undefined&&expected.expectedPreviewRevision!==capture.scope.previewRevision)
+            throw new ApiError('SCOPE_DENIED','The capture does not match the admitted dimensions or revision.',403);
+          const {scope,maxDimension}=capture;
+          if(scope.target!==op.target||scope.workspaceId!==op.workspaceId||scope.operationId!==op.operationId||
+            scope.connectorId!==op.agentId||scope.grantId!==op.props.grantId||scope.epoch!==op.epoch||
+            scope.bindingRevision!==op.bindingRevision||scope.assignmentGeneration!==l.assignmentGeneration||
+            scope.bindingGeneration!==l.bindingGeneration||scope.tabInstanceId!==l.tabInstanceId||
+            scope.policyRevision!==op.policyRevision||scope.permissionRevision!==op.permissionRevision||
+            scope.deadlineMs!==op.deadlineMs||createHash('sha256').update(capturePermitPayload(scope,maxDimension)).digest('hex')!==segment.digest)
+            throw new ApiError('SCOPE_DENIED','The capture does not identify the original operation and intent.',403);
+          captureIdentity={generatorId:scope.generatorId,draftId:scope.draftId};
+        }else if(action.data.capture)
+          throw new ApiError('SCOPE_DENIED','This segment does not accept a capture intent.',403);
       }
       const elapsedExpired = captureElapsedDeadline(Math.min(op.deadlineMs,l.expiresAt));
       const granted = await rpc<{issuedAt:unknown;expiresAt:unknown}>(registry(this.env), '/internal/v2/segment', {
@@ -1701,6 +1731,7 @@ export class Workspace {
         epoch: l.epoch, bindingRevision: l.bindingRevision, operationId: op.operationId,
         permissions: op.requiredPermissions, mutating: op.mutating, tool: op.tool, segment,
         operationDeadlineMs:op.deadlineMs,leaseExpiresAt:l.expiresAt,
+        ...(captureIdentity?{captureIdentity}:{}),
         ...(actionIndex===undefined?{}:{actionIndex,...(stageSeal===undefined?{}:{stageSeal})}),
       });
       const latest = this.operations.get('operation/' + op.operationId);
@@ -1713,7 +1744,7 @@ export class Workspace {
           active.expiresAt <= Date.now() || elapsedExpired() || this.operationExpired(latest)||window.data.expiresAt<=Date.now())
         throw new ApiError('CANCELLED', 'Operation authority changed before segment delivery.', 409);
       this.traceOperation(latest,'SEGMENT_ISSUED',undefined,maintenance);
-      return json(granted);
+      return json({...granted,...(segment.kind==='capture'&&op.captureFlightVersion===1?{captureFlightVersion:1}:{})});
     }
     if (path === "/api/v1/tab/reply") {
       const operationId = id(b.operationId),

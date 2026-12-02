@@ -1,5 +1,5 @@
 import type { BrowserToolV2 } from '../../../packages/contracts/src/development-v2.js';
-import { capturePermitPayload, type BrowserEnvelopeV2 } from '../../../packages/contracts/src/operations-v2.js';
+import { capturePermitPayload, type BrowserEnvelopeV2, type CaptureScope } from '../../../packages/contracts/src/operations-v2.js';
 import { ExecutionError } from './compute.js';
 import { publishViaRestrictedChannel, type DevelopmentContext } from './development-v2.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
@@ -26,6 +26,7 @@ export interface PreviewCapturePort {
     maxWidth?: number;
     maxHeight?: number;
     signal: AbortSignal;
+    captureAuthority?:{sequence:number;expiresAt:number};
     verifyCurrent: () => Promise<void>;
   }): Promise<EncodedCapture & {capturedAt:number;region:PreviewPixelRegion}>;
 }
@@ -140,20 +141,24 @@ export class DevelopmentPreview {
       const maxDimension: 1024 | 2048 =
         Math.max(maxWidth??1024,maxHeight??1024)>1024 ? 2048 : 1024;
       const e=context.envelope;
-      const proofDigest=await digest(capturePermitPayload({
+      const scope:CaptureScope={
         target:e.target,workspaceId:e.workspaceId,connectorId:e.connectorId,grantId:e.grantId,
         assignmentGeneration:e.assignmentGeneration,bindingGeneration:e.bindingGeneration,bindingRevision:e.bindingRevision,
         permissionRevision:e.permissionRevision,policyRevision:e.policyRevision,epoch:e.epoch,
         tabInstanceId:e.tabInstanceId,operationId:e.operationId,generatorId:identity.generatorId,draftId:identity.draftId,
-        sourceRevision,previewRevision,previewEpoch,
-      },maxDimension));
-      await context.permit('capture',proofDigest);
+        sourceRevision,previewRevision,previewEpoch,deadlineMs:e.deadlineMs,
+      };
+      const proofDigest=await digest(capturePermitPayload(scope,maxDimension));
+      const permit=await context.permit('capture',proofDigest,{capture:{scope,maxDimension}});
       await context.assertCurrent();
       if (context.signal.aborted) throw new BrowserError('CANCELLED','Screenshot request was cancelled.');
+      const captureAuthority=permit?.captureSequence===undefined?undefined:
+        {sequence:permit.captureSequence,expiresAt:permit.expiresAt};
+      permit?.consume();
       const pixels=await this.capturePort.capture({
         envelope:context.envelope,identity,frame,document:this.document,
         sourceRevision,previewRevision,previewEpoch,
-        maxDimension,maxWidth,maxHeight,format,quality,signal:context.signal,
+        maxDimension,maxWidth,maxHeight,format,quality,signal:context.signal,captureAuthority,
         verifyCurrent: async () => {
           await context.assertCurrent();
           if (context.signal.aborted)
@@ -183,12 +188,9 @@ export class DevelopmentPreview {
           requireExactPreviewForCapture(after)!==previewRevision)
         throw new BrowserError('STALE_EPOCH',
           'Preview or native generator changed during screenshot; pixels discarded.');
-      // The first capture segment authorizes admission; it is not evidence
-      // that the same Grant still exists after asynchronous Firefox pixel
-      // acquisition. Obtain a NEW scoped segment against the Registry before
-      // any image is returned for upload, and recheck native state after that
-      // external await. A revoked or rebound operation discards the pixels.
-      await context.permit('capture',proofDigest);
+      // Negotiated peers verify one durable capture flight before and after the pixels.
+      if(captureAuthority)permit?.assertCurrent();
+      else await context.permit('capture',proofDigest);
       await context.assertCurrent();
       const publication=await this.preview.freshness();
       if (this.preview.currentEpoch()!==previewEpoch ||
@@ -201,6 +203,7 @@ export class DevelopmentPreview {
           'Source or preview changed during post-capture Grant validation; pixels discarded.');
       if (context.signal.aborted)
         throw new BrowserError('CANCELLED','Screenshot was cancelled during Grant validation.');
+      if(captureAuthority)permit?.assertCurrent();
       if (!pixels || pixels.content?.length!==1 ||
           pixels.content[0]?.type!=='image' ||
           pixels.content[0].mimeType!==('image/'+format) ||

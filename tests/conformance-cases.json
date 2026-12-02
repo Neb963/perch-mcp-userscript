@@ -201,6 +201,14 @@
       "description": "Verify the privileged broker binds staging, chunk transfer and publication to the same byte set"
     },
     {
+      "id": "AUTH-003:privileged-capture-deadline",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-service.test.ts",
+      "name": "REM-R08 the privileged capture retains one flight and rejects expiry during final authorization",
+      "description": "Verify a shared capture flight and refuse a late authorization before Firefox acquires pixels"
+    },
+    {
       "id": "AUTH-003:revocation",
       "clauses": [
         "AUTH-003",

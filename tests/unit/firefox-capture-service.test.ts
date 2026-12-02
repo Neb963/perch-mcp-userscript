@@ -48,6 +48,29 @@ test("capture bound service requests Firefox pixels from exactly one rectangle",
   assert.match(result.sha256,/^[a-f0-9]{64}$/);
   assert.equal(result.byteLength,68);
 });
+test('REM-R08 the privileged capture retains one flight and rejects expiry during final authorization',async t=>{
+  let monotonic=0,captures=0,delayClaim=false;
+  t.mock.method(performance,'now',()=>monotonic);
+  const phases:string[]=[];
+  const service=new FirefoxCaptureService(sender.id!,{
+    captureTab:async()=>{captures++;return PNG;},
+  },{revalidate:async(req,_sender,phase)=>{
+    phases.push(phase);
+    if(delayClaim){await Promise.resolve();monotonic+=5000;}
+    return {...proof(req),expiresAt:req.scope.deadlineMs};
+  }},decode);
+  const sample=request();
+  sample.captureSequence=0;
+  sample.scope.deadlineMs=Date.now()+5000;
+  await service.captureCurrentPreview(sample,sender);
+  assert.deepEqual(phases,['claim','verify']);
+  assert.equal(captures,1);
+  delayClaim=true;
+  await assert.rejects(service.captureCurrentPreview(sample,sender),{code:'TIMEOUT'});
+  assert.deepEqual(phases,['claim','verify','claim']);
+  assert.equal(captures,1);
+  assert.throws(()=>parseCaptureRequest({...sample,captureSequence:128}),{code:'INVALID_INPUT'});
+});
 test("capture denies forged sender before browser capture",async()=>{
   let calls=0;
   const service=new FirefoxCaptureService(sender.id!,{

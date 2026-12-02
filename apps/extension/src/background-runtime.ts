@@ -277,7 +277,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   const service=new FirefoxCaptureService(api.runtime.id,{
     captureTab:(tabId,options)=>api.tabs.captureTab(tabId,options),
   },{
-    revalidate:async(request:CaptureRequest,sender:ExtensionSender)=>{
+    revalidate:async(request:CaptureRequest,sender:ExtensionSender,phase)=>{
       if(!await verifyActiveEditorDocument(api,sender,activation))return null;
       let raw:unknown;
       try {
@@ -289,13 +289,14 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       const proof=raw as Record<string,unknown>;
       if(proof.ok!==true||proof.requestId!==request.requestId||
          !proof.scope||!proof.region)return null;
-      const expiresAt=await leaseAuthority.captureCurrent(sender,{scope:request.scope,maxDimension:request.maxDimension??1024});
+      const expiresAt=await leaseAuthority.captureCurrent(sender,{scope:request.scope,maxDimension:request.maxDimension??1024,
+        ...(request.captureSequence===undefined?{}:{flight:{id:request.requestId,sequence:request.captureSequence,phase}})});
       if(expiresAt===null||!await verifyActiveEditorDocument(api,sender,activation)||expiresAt<=Date.now())return null;
       return {
         scope:proof.scope as CaptureRequest["scope"],
         region:proof.region as CaptureRequest["region"],
         tabId:sender.tab!.id!,documentId:sender.documentId!,
-        permitted:true,
+        permitted:true,expiresAt,
       };
     },
   },decoder);

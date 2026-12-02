@@ -1040,8 +1040,9 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
     previewHook: true,
     tabRequests: capReqs,
     capturePort: {
-      capture: async ({ frame, verifyCurrent }) => {
+      capture: async ({ frame, verifyCurrent, captureAuthority }) => {
         assert.equal(frame.id, 'outputIframeEl');
+        assert.ok(captureAuthority&&captureAuthority.sequence===0&&captureAuthority.expiresAt>Date.now());
         await verifyCurrent();
         if (raceDuringCapture) ctxCap.setModel('race edit mid-capture\n');
         if (swapDuringCapture) ctxCap.swapFrame();
@@ -1065,7 +1066,7 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
       capReqs.length = 0;
       const capOk = await callDevTool(ctxCap.h, ctxCap.f, ctxCap.token, 'capture_page_image', { target: ctxCap.target });
       assert.equal(capOk.phase, 'SUCCEEDED', JSON.stringify(capOk));
-      assert.equal(capReqs.filter((p) => p === '/api/v1/tab/segment').length, 2);
+      assert.equal(capReqs.filter((p) => p === '/api/v1/tab/segment').length, 1);
       assert.ok(capReqs.includes('/api/v1/tab/image'));
     });
 

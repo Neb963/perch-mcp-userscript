@@ -44,6 +44,7 @@ interface Lease {
   draftId?: string;
   xpiWriterExclusionVersion?: number;
   segmentActionVersion?: 2;
+  captureFlightVersion?:1;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -221,7 +222,7 @@ export class BrowserController {
       const claim = (await this.transport.tab("/api/v1/tab/claim", {
         workspaceId, binding: claimBinding, tabInstanceId: this.tabInstanceId,
         adapterVersion: scoped ? "2" : "1",
-        ...(scoped?{segmentActionVersion:2}:{}),
+        ...(scoped?{segmentActionVersion:2,captureFlightVersion:1}:{}),
         ...(this.storageLease?{clientKind:"firefox-xpi"}:{}),
       })) as Lease;
       if (!claim || claim.workspaceId !== workspaceId ||
@@ -229,6 +230,7 @@ export class BrowserController {
           !Number.isInteger(claim.epoch) || claim.epoch < 1 ||
           !claim.leaseCredential || !Array.isArray(claim.permissions) ||
           (claim.segmentActionVersion!==undefined&&claim.segmentActionVersion!==2) ||
+          (claim.captureFlightVersion!==undefined&&(claim.captureFlightVersion!==1||claim.segmentActionVersion!==2)) ||
           (this.storageLease && claim.xpiWriterExclusionVersion!==1) ||
           (scoped ? claim.contractVersion !== 2 || claim.installationId !== installationId ||
             claim.generatorId !== identity.generatorId || claim.draftId !== identity.draftId ||
@@ -1314,7 +1316,9 @@ export class BrowserController {
       permit: async (kind, inputDigest, details) => {
         await assertCurrent();
         const segment = {sequence:intent.segments.length,kind,digest:inputDigest};
-        const action=lease.segmentActionVersion===2?{...details,index:details?.index??0}:undefined;
+        const action=lease.segmentActionVersion===2?{index:details?.index??0,
+          ...(details?.publication?{publication:details.publication}:{}),
+          ...(details?.capture&&lease.captureFlightVersion===1?{capture:details.capture}:{})}:undefined;
         intent.segments.push(segment);
         await writeJournal(intent);
         const requestExpired=captureElapsedDeadline(Math.min(lease.expiresAt,envelope.deadlineMs,Date.now()+MAX_SEGMENT_LIFETIME_MS));
@@ -1322,7 +1326,7 @@ export class BrowserController {
           ...this.ids(lease),operationId,segment,...(action?{action}:{}),
         },lease.leaseCredential,{signal}) as {operationId?:unknown;sequence?:unknown;digest?:unknown;expiresAt?:number;issuedAt?:unknown;
           kind?:unknown;target?:unknown;workspaceId?:unknown;connectorId?:unknown;grantId?:unknown;bindingRevision?:unknown;epoch?:unknown;
-          actionIndex?:unknown;stageSeal?:unknown;planDigest?:unknown};
+          actionIndex?:unknown;stageSeal?:unknown;planDigest?:unknown;captureFlightVersion?:unknown};
         if (permit.operationId!==operationId || permit.sequence!==segment.sequence ||
             permit.digest!==inputDigest || !Number.isSafeInteger(permit.expiresAt) || permit.expiresAt!<=Date.now())
           throw new BrowserError('REVOKED','Segment receipt is unavailable or stale.');
@@ -1340,7 +1344,11 @@ export class BrowserController {
         const window=segmentWindowSchema.safeParse({issuedAt:permit.issuedAt,expiresAt:permit.expiresAt});
         if((action||permit.issuedAt!==undefined)&&(!window.success||window.data.expiresAt>Math.min(envelope.deadlineMs,lease.expiresAt)))
           throw new BrowserError('SCOPE_DENIED','The original segment window does not match the lease or operation.');
-        const original=window.success?retainSegmentPermit(window.data,assertTimeAndLease,requestExpired):undefined;
+        const captureFlight=kind==='capture'&&lease.captureFlightVersion===1;
+        if(captureFlight&&permit.captureFlightVersion!==1)
+          throw new BrowserError('SCOPE_DENIED','The original capture flight was not granted.');
+        const original=window.success?retainSegmentPermit(window.data,assertTimeAndLease,requestExpired,
+          captureFlight?segment.sequence:undefined):undefined;
         trace('SEGMENT_ISSUED',undefined,inputDigest);
         await assertCurrent();
         original?.assertCurrent();

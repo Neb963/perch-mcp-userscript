@@ -149,7 +149,7 @@ interface Approval {
 }
 type Core = RegistryCore;
 type SegmentBoundary = Pick<Extract<DispatchIntent,{version:3}>,'deadlineMs'|'policyRevision'|'permissionRevision'|'boundary'>;
-type SegmentActionBoundary = Pick<Extract<DispatchIntent,{version:4}>,'deadlineMs'|'policyRevision'|'permissionRevision'|'planDigest'|'steps'>;
+type SegmentActionBoundary = Pick<Extract<DispatchIntent,{version:4}>,'deadlineMs'|'policyRevision'|'permissionRevision'|'planDigest'|'steps'|'captureFlightVersion'>;
 type SegmentActionReceipt = {actionIndex:number;stageSeal?:string;planDigest?:string};
 export interface AuthProps {
   contractVersion?: 2;
@@ -1175,13 +1175,14 @@ export class Registry {
     if(path==='/internal/v2/capture-proof'){
       const b=await parseBody(request,8192),parsed=captureProofSchema.safeParse(b.capture);
       if(!parsed.success)throw new ApiError('INVALID_INPUT','Exact capture scope required.');
-      const {scope,maxDimension}=parsed.data;
+      const {scope,maxDimension,flight}=parsed.data;
       const proofDigest=await digest(capturePermitPayload(scope,maxDimension));
       return json(this.db.transaction(()=>{
         const {workspace:w,grant,agent,policyRevision}=this.authorize({...b,
           permissions:['PREVIEW_CONTROL','CAPTURE_PREVIEW'],mutating:false,tool:'capture_page_image'});
         const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string;
-          segments?:SegmentRequest[];segmentWindows?:(SegmentWindow|null)[];transferRecoveryOnly?:true}|undefined>('permit/'+id(scope.operationId));
+          segments?:SegmentRequest[];segmentWindows?:(SegmentWindow|null)[];transferRecoveryOnly?:true;
+          actionBoundary?:SegmentActionBoundary;captureFlights?:Record<number,string>}|undefined>('permit/'+id(scope.operationId));
         const segment=parent?.segments?.at(-1);
         if(scope.deadlineMs<=Date.now()||scope.target!==b.target||scope.workspaceId!==w.id||
           scope.connectorId!==agent.id||scope.grantId!==grant.id||scope.assignmentGeneration!==w.assignmentGeneration||
@@ -1195,8 +1196,21 @@ export class Registry {
         const window=segmentWindowSchema.safeParse(parent.segmentWindows?.[segment.sequence]);
         if(!window.success||window.data.expiresAt<=Date.now())
           throw new ApiError('TIMEOUT','The original capture segment expired.',409);
+        if(parent.actionBoundary?.captureFlightVersion===1){
+          if(!flight||flight.sequence!==segment.sequence)
+            throw new ApiError('SCOPE_DENIED','The exact original capture flight is required.',403);
+          const claimed=parent.captureFlights?.[flight.sequence];
+          if(flight.phase==='claim'){
+            if(claimed!==undefined)
+              throw new ApiError('CONFLICT','The capture segment already has an acquisition.',409);
+            this.db.put('permit/'+scope.operationId,{...parent,captureFlights:{...parent.captureFlights,[flight.sequence]:flight.id}});
+          }else if(claimed!==flight.id)
+            throw new ApiError('SCOPE_DENIED','The original capture acquisition could not be verified.',403);
+        }else if(flight)
+          throw new ApiError('INCOMPATIBLE_VERSION','The original capture segment has no flight contract.',409);
         return {operationId:scope.operationId,digest:proofDigest,issuedAt:window.data.issuedAt,
-          expiresAt:Math.min(scope.deadlineMs,window.data.expiresAt)};
+          expiresAt:Math.min(scope.deadlineMs,window.data.expiresAt),
+          ...(flight?{flightId:flight.id,segmentSequence:flight.sequence}:{})};
       }));
     }
     if (path === '/internal/v2/segment') {
@@ -1256,6 +1270,11 @@ export class Registry {
             throw new ApiError('GATEWAY_DEGRADED','The retained action boundary is unavailable.',503);
           if(plan.deadlineMs<=Date.now()||(w.permissionRevision??1)!==plan.permissionRevision||policyRevision!==plan.policyRevision)
             throw new ApiError('STALE_EPOCH','The admitted action authority expired or changed.',409);
+          if(plan.captureFlightVersion===1&&segment.kind==='capture'){
+            const identity=b.captureIdentity as {generatorId?:unknown;draftId?:unknown}|undefined;
+            if(!identity||!w.binding||identity.generatorId!==w.binding.generatorId||identity.draftId!==w.binding.draftId)
+              throw new ApiError('SCOPE_DENIED','The original capture Binding does not match.',403);
+          }
           let {step,used}=actionCursor??{step:0,used:0};
           let expected=plan.steps[step];
           while(used===0&&expected?.omittable&&(b.actionIndex!==expected.index||segment.kind!==expected.kind))
@@ -1308,7 +1327,8 @@ export class Registry {
             if(intent.version===3)intentBoundary={boundary:intent.boundary,deadlineMs:intent.deadlineMs,
               permissionRevision:intent.permissionRevision,policyRevision:intent.policyRevision};
             if(intent.version===4)actionBoundary={planDigest:intent.planDigest,steps:intent.steps,deadlineMs:intent.deadlineMs,
-              permissionRevision:intent.permissionRevision,policyRevision:intent.policyRevision};
+              permissionRevision:intent.permissionRevision,policyRevision:intent.policyRevision,
+              ...(intent.captureFlightVersion===1?{captureFlightVersion:1}:{})};
             if(intent.deadlineMs<=now||intent.reconcileAt<=now)
               throw new ApiError('TIMEOUT','The original dispatch attempt expired.',409);
             if(b.workspaceId!==w.id||intent.policyRevision!==result.policyRevision||intent.permissionRevision!==(w.permissionRevision??1)||

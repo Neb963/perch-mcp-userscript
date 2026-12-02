@@ -3,7 +3,7 @@ import { captureElapsedBudget, versionedOperationDigest } from '../../../package
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import { type ExtensionSender, authorizeStorageSender } from "./state-broker.js";
 import type { VerifiedStorageScope, VerifiedOperationJournal } from "./storage-scope.js";
-import { capturePermitPayload, captureProofSchema, operationKeySchema, segmentRequestSchema, stagedPublicationSealSchema, type CaptureProof } from "../../../packages/contracts/src/operations-v2.js";
+import { capturePermitPayload, captureProofSchema, operationKeySchema, segmentRequestSchema, segmentWindowSchema, stagedPublicationSealSchema, type CaptureProof } from "../../../packages/contracts/src/operations-v2.js";
 
 import { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
 export { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
@@ -349,12 +349,12 @@ export class FirefoxStorageLeaseAuthority {
   }
   /** Independent original-Grant/Operation proof using the background-owned
    * lease and approved pairing. No caller chooses a credential or endpoint.
-   * This read-only proof does not renew leases or consume another segment. */
+   * A flight claim may fence one acquisition. Verification never renews it. */
   async captureCurrent(sender:ExtensionSender,raw:CaptureProof):Promise<number|null>{
     if(!authorizeStorageSender(sender,this.extensionId))return null;
     const parsed=captureProofSchema.safeParse(raw);
     if(!parsed.success)return null;
-    const {scope,maxDimension}=parsed.data,key=sessionKey(sender),saved=this.sessions.get(key);
+    const {scope,maxDimension,flight}=parsed.data,key=sessionKey(sender),saved=this.sessions.get(key);
     if(!saved)return null;
     const e=saved.established;
     const remaining=captureElapsedBudget(scope.deadlineMs);
@@ -377,10 +377,13 @@ export class FirefoxStorageLeaseAuthority {
           tabInstanceId:saved.claim.tabInstanceId,capture:parsed.data}),
       });
       if(!response.ok)return null;
-      const proof=await boundedProofBody(response) as {operationId?:unknown;digest?:unknown;expiresAt?:number};
+      const proof=await boundedProofBody(response) as {operationId?:unknown;digest?:unknown;expiresAt?:number;
+        issuedAt?:unknown;flightId?:unknown;segmentSequence?:unknown};
       if(!samePairing(saved.pairing,await this.pairing())||this.sessions.get(key)!==saved||
         abort.signal.aborted||!remaining()||!proof||proof.operationId!==scope.operationId||proof.digest!==expectedDigest||
-        !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt!<=Date.now()||proof.expiresAt!>scope.deadlineMs)return null;
+        !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt!<=Date.now()||proof.expiresAt!>scope.deadlineMs||
+        flight&&(proof.flightId!==flight.id||proof.segmentSequence!==flight.sequence||
+          !segmentWindowSchema.safeParse({issuedAt:proof.issuedAt,expiresAt:proof.expiresAt}).success))return null;
       return proof.expiresAt!;
     }catch{return null;}finally{clearTimeout(timeout);}
   }

@@ -15,6 +15,7 @@ type PlannedSegment = {
   endpointDigests?: string[];
   intentDigest?: string;
   maxStagedPaths?: number;
+  capture?:{maxDimension:1024|2048;expectedPreviewRevision?:string};
 };
 type PlannedAction = {
   index: number;
@@ -58,14 +59,15 @@ export const dispatchIntentSchema=z.discriminatedUnion('version',[
   dispatchIntentBase.extend({version:z.literal(2),
     allowedKinds:z.array(segmentKindSchema).max(segmentKindSchema.options.length).refine(kinds=>new Set(kinds).size===kinds.length)}),
   dispatchIntentBase.extend({version:z.literal(3),boundary:planBoundarySchema}),
-  dispatchIntentBase.extend({version:z.literal(4),steps:actionBoundarySchema}),
+  dispatchIntentBase.extend({version:z.literal(4),steps:actionBoundarySchema,captureFlightVersion:z.literal(1).optional()}),
 ]);
 export type DispatchIntent=z.infer<typeof dispatchIntentSchema>;
 
-export function effectPlanSteps(plan:EffectPlan):z.infer<typeof actionBoundarySchema> {
+export function effectPlanSteps(plan:EffectPlan,captureFlightVersion?:1):z.infer<typeof actionBoundarySchema> {
   return actionBoundarySchema.parse(plan.actions.flatMap(action=>{
     if(action.publicationGroup!==undefined&&action.publicationGroup!==action.index)return [];
-    return action.segments.map(segment=>({index:action.index,kind:segment.kind,invocations:segment.invocations,
+    return action.segments.map(segment=>({index:action.index,kind:segment.kind,
+      invocations:segment.kind==='capture'&&captureFlightVersion===1?1:segment.invocations,
       ...(segment.intentDigest?{digest:segment.intentDigest}:{}),
       ...(segment.kind==='source-publication'&&action.tool==='execute_js'?{stagedCompute:true}:{}),
       ...(segment.kind==='source-publication'&&(action.tool==='execute_js'||action.publicationGroup!==undefined)?{omittable:true}:{})}));
@@ -135,7 +137,12 @@ function planSegments(tool:PlanTool, args:Record<string,unknown>, scope:{target:
         ...(writes.length?[{...publish([...writes]),...(wireDigest?{maxStagedPaths:request.access.maxWrites??64}:{})}]:[]),
       ];
     }
-    case 'capture_page_image': return [{kind:'capture',invocations:2}];
+    case 'capture_page_image': {
+      const {maxWidth,maxHeight,expectedPreviewRevision}=browserToolSchemas.capture_page_image.parse(args);
+      return [{kind:'capture',invocations:2,...(wireDigest?{capture:{
+        maxDimension:Math.max(maxWidth??1024,maxHeight??1024)>1024?2048:1024,
+        ...(expectedPreviewRevision?{expectedPreviewRevision}:{})}}:{})}];
+    }
     case 'page_eval': {
       const request=browserToolSchemas.page_eval.parse(args);
       return [segment('preview-effect'),...(request.resultPath?[publish([request.resultPath])]:[])];

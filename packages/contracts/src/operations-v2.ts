@@ -65,26 +65,6 @@ export const segmentWindowSchema=z.strictObject({issuedAt:generation.min(1),expi
   .refine(({issuedAt,expiresAt})=>expiresAt>issuedAt&&expiresAt-issuedAt<=MAX_SEGMENT_LIFETIME_MS);
 export type SegmentWindow=z.infer<typeof segmentWindowSchema>;
 
-const stagedWriteSchema = z.tuple([z.string().min(1).max(512), z.string().regex(/^[a-f0-9]{64}$/).nullable()]);
-export const segmentActionSchema = z.strictObject({
-  index:z.number().int().min(0).max(31),
-  publication:z.strictObject({
-    writes:z.array(stagedWriteSchema).min(1).max(64),
-  }).optional(),
-});
-export type SegmentAction = z.infer<typeof segmentActionSchema>;
-export type StagedPublication = NonNullable<SegmentAction['publication']>;
-export const stagedPublicationSealSchema=z.strictObject({actionIndex:z.number().int().min(0).max(31),
-  planDigest:z.string().regex(/^v2:[a-f0-9]{64}$/),stageSeal:z.string().regex(/^v2:[a-f0-9]{64}$/)});
-export type StagedPublicationSeal=z.infer<typeof stagedPublicationSealSchema>;
-
-/** Seal the operation's staged byte digests independently of its legacy intent digest. */
-export function stagedPublicationPayload(input:{planDigest:string; target:string; operationId:string},
-  segment:SegmentRequest,action:SegmentAction):unknown {
-  return ['staged-publication-v1',input.planDigest,input.target,input.operationId,segment.sequence,
-    segment.digest,action.index,action.publication?.writes];
-}
-
 /** Preserve the original wire encoding shared by admission and both browser authorities. */
 export function readViewPermitPayload(target:string,access:unknown,modules:readonly unknown[],stepIndex?:number):string {
   return JSON.stringify([target,access,modules,...(stepIndex===undefined?[]:[stepIndex])]);
@@ -103,7 +83,10 @@ export const captureScopeSchema = z.strictObject({
     ctx.addIssue({code:'custom',message:'Capture scope does not identify the current preview.'});
 });
 export type CaptureScope = z.infer<typeof captureScopeSchema>;
-export const captureProofSchema = z.strictObject({scope:captureScopeSchema,maxDimension:z.union([z.literal(1024),z.literal(2048)])});
+const captureFlightSchema=z.strictObject({id:z.string().uuid(),sequence:z.number().int().min(0).max(127),
+  phase:z.enum(['claim','verify'])});
+const captureIntentSchema=z.strictObject({scope:captureScopeSchema,maxDimension:z.union([z.literal(1024),z.literal(2048)])});
+export const captureProofSchema=captureIntentSchema.extend({flight:captureFlightSchema.optional()});
 export type CaptureProof = z.infer<typeof captureProofSchema>;
 /** Bind the consumed segment to the actual original operation and revision,
  * not a generic capture privilege. The local deadline can only narrow the
@@ -112,4 +95,23 @@ export function capturePermitPayload(s:Omit<CaptureScope,'deadlineMs'>,maxDimens
   return JSON.stringify([s.target,s.workspaceId,s.connectorId,s.grantId,s.assignmentGeneration,
     s.bindingGeneration,s.bindingRevision,s.permissionRevision,s.policyRevision,s.epoch,
     s.tabInstanceId,s.operationId,s.generatorId,s.draftId,s.sourceRevision,s.previewRevision,s.previewEpoch,maxDimension]);
+}
+
+const stagedWriteSchema=z.tuple([z.string().min(1).max(512),z.string().regex(/^[a-f0-9]{64}$/).nullable()]);
+export const segmentActionSchema=z.strictObject({
+  index:z.number().int().min(0).max(31),
+  capture:captureIntentSchema.optional(),
+  publication:z.strictObject({writes:z.array(stagedWriteSchema).min(1).max(64)}).optional(),
+});
+export type SegmentAction=z.infer<typeof segmentActionSchema>;
+export type StagedPublication=NonNullable<SegmentAction['publication']>;
+export const stagedPublicationSealSchema=z.strictObject({actionIndex:z.number().int().min(0).max(31),
+  planDigest:z.string().regex(/^v2:[a-f0-9]{64}$/),stageSeal:z.string().regex(/^v2:[a-f0-9]{64}$/)});
+export type StagedPublicationSeal=z.infer<typeof stagedPublicationSealSchema>;
+
+/** Seal the operation's staged byte digests independently of its legacy intent digest. */
+export function stagedPublicationPayload(input:{planDigest:string;target:string;operationId:string},
+  segment:SegmentRequest,action:SegmentAction):unknown {
+  return ['staged-publication-v1',input.planDigest,input.target,input.operationId,segment.sequence,
+    segment.digest,action.index,action.publication?.writes];
 }

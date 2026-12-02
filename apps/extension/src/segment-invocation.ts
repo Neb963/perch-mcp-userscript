@@ -3,12 +3,14 @@ import type { SegmentWindow } from '../../../packages/contracts/src/operations-v
 import { BrowserError } from './native-types.js';
 
 export interface ActiveSegmentPermit extends Readonly<SegmentWindow> {
+  readonly captureSequence?:number;
   assertCurrent():void;
   consume():void;
 }
 
 /** Freeze the received window and spend this local permit at most once. */
-export function retainSegmentPermit(window:SegmentWindow,assertOperation:()=>void,requestExpired:()=>boolean):ActiveSegmentPermit {
+export function retainSegmentPermit(window:SegmentWindow,assertOperation:()=>void,requestExpired:()=>boolean,
+    captureSequence?:number):ActiveSegmentPermit {
   const {issuedAt,expiresAt}=window;
   const expired=captureElapsedDeadline(expiresAt);
   let consumed=false;
@@ -16,7 +18,7 @@ export function retainSegmentPermit(window:SegmentWindow,assertOperation:()=>voi
     assertOperation();
     if(expired()||requestExpired())throw new BrowserError('TIMEOUT','The original segment permit expired.');
   };
-  return Object.freeze({issuedAt,expiresAt,assertCurrent,consume(){
+  return Object.freeze({issuedAt,expiresAt,...(captureSequence===undefined?{}:{captureSequence}),assertCurrent,consume(){
     assertCurrent();
     if(consumed)throw new BrowserError('CONFLICT','The original segment permit has already been used.');
     consumed=true;
