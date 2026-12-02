@@ -25,7 +25,7 @@ import {
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
-import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
+import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, publicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
@@ -34,7 +34,7 @@ import { MaintenanceIndex } from "./maintenance-index.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
 import { toolResultSchema } from "../../../packages/contracts/src/index.js";
-import { captureProofSchema, operationKeySchema, segmentRequestSchema } from '../../../packages/contracts/src/operations-v2.js';
+import { captureProofSchema, operationKeySchema, segmentActionSchema, segmentRequestSchema, stagedPublicationPayload, stagedPublicationSealSchema } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope, OperationKeys } from './operation-keys.js';
 import { encodeTarget } from '../../../packages/contracts/src/target.js';
 import type { AuthProps, WorkspaceRecord } from "./registry.js";
@@ -56,6 +56,7 @@ interface Lease {
   credentialEpoch: number;
   permissions: string[];
   clientKind?: "firefox-xpi";
+  segmentActionVersion?: 2;
 }
 interface Operation {
   operationId: string;
@@ -70,6 +71,7 @@ interface Operation {
   argsCanonicalDigest?: string;
   effectPlan?: EffectPlan;
   effectPlanDigest?: string;
+  segmentActionVersion?: 2;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -1165,6 +1167,8 @@ export class Workspace {
         credential = bearer(request);
       if (b.adapterVersion !== "1" && b.adapterVersion !== "2")
         throw new ApiError("INCOMPATIBLE_VERSION", "Unsupported adapter protocol version.", 409);
+      if(b.segmentActionVersion!==undefined&&(b.segmentActionVersion!==2||b.adapterVersion!=='2'))
+        throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser segment action contract.',409);
       let incomingKind:BrowserWriterKind;
       try { incomingKind=writerKind(b.clientKind); }
       catch { throw new ApiError("INVALID_INPUT","Unknown browser writer kind.",400); }
@@ -1216,6 +1220,7 @@ export class Workspace {
           ...(approved.workspace.contractVersion === 2 ? {
             contractVersion: 2, assignmentGeneration: approved.workspace.assignmentGeneration,
             bindingGeneration: approved.workspace.bindingGeneration,
+            ...(b.segmentActionVersion===2?{segmentActionVersion:2 as const}:{}),
           } : {}),
           epoch: fresh.epoch,
           bindingRevision: approved.workspace.bindingRevision,
@@ -1241,6 +1246,7 @@ export class Workspace {
             connectorId: approved.workspace.connectorId, assignmentGeneration: l.assignmentGeneration,
             bindingGeneration: l.bindingGeneration, installationId: approved.workspace.binding?.browserInstallationId,
             generatorId: approved.workspace.binding?.generatorId, draftId: approved.workspace.binding?.draftId,
+            ...(l.segmentActionVersion===2?{segmentActionVersion:2}:{}),
           } : {}),
           ...(this.push.enabled?{notifications:{version:1}}:{}),
           epoch: l.epoch,
@@ -1328,7 +1334,7 @@ export class Workspace {
           !o.cancelRequested&&!this.operationExpired(o);
         const phase=op.phase,terminalDigest=op.terminalResultDigest??null,progress=mayProgress(op);
         const proof=await rpc<{operationId:string;grantId:string;storageScope:unknown;permissions:string[];
-          computeSegment?:unknown;writeAuthority?:boolean;writeSegment?:unknown}>(registry(this.env),
+          computeSegment?:unknown;computeSeal?:unknown;writeAuthority?:boolean;writeSegment?:unknown}>(registry(this.env),
           '/internal/v2/operation-journal-proof',{props:op.props,agentId:op.agentId,target:op.target,
             operationId,phase,epoch:l.epoch,bindingRevision:l.bindingRevision,credentialEpoch:l.credentialEpoch,
             permissions:op.requiredPermissions,mutating:op.mutating,tool:op.tool});
@@ -1341,14 +1347,16 @@ export class Workspace {
           throw new ApiError('REVOKED','Operation journal authority changed.',403);
         const expiresAt=Math.min(active.expiresAt,Date.now()+5000,
           current.terminalAt===undefined?current.deadlineMs+(progress?0:600_000):current.terminalAt+600_000);
-        const {computeSegment,writeAuthority,writeSegment,...journalProof}=proof;
+        const {computeSegment,computeSeal,writeAuthority,writeSegment,...journalProof}=proof;
         const segment=segmentRequestSchema.safeParse(computeSegment);
+        const seal=stagedPublicationSealSchema.safeParse(computeSeal);
         const computePublication=progress&&phase==='RUNNING'&&['execute_js','batch'].includes(op.tool)&&op.mutating&&
           !op.transferRecoveryOnly&&current.argsDigest===op.argsDigest&&
           ['COMPUTE','WRITE_SOURCE'].every(p=>op.requiredPermissions.includes(p)&&proof.permissions.includes(p))&&
           !proof.permissions.includes('READ_SOURCE')&&segment.success&&
-          (segment.data.kind==='read-view'||segment.data.kind==='source-publication')
-          ?{argsDigest:op.argsDigest,segment:segment.data}:undefined;
+          (segment.data.kind==='read-view'||segment.data.kind==='source-publication'&&
+            (op.segmentActionVersion!==2||seal.success&&seal.data.planDigest===op.effectPlanDigest))
+          ?{argsDigest:op.argsDigest,segment:segment.data,...(seal.success?{seal:seal.data}:{})}:undefined;
         const parsedWriteSeg=segmentRequestSchema.safeParse(writeSegment);
         const writePublication=progress&&phase==='RUNNING'&&['page_eval','fetch_url','fetch_generator','batch'].includes(op.tool)&&op.mutating&&
           !op.transferRecoveryOnly&&current.argsDigest===op.argsDigest&&writeAuthority===true&&
@@ -1537,7 +1545,9 @@ export class Workspace {
         const dispatch={attemptId:attempt.id,reconcileAt:attempt.reconcileAt,deadlineMs:op.deadlineMs,
           planDigest:op.effectPlanDigest,permissions:[...op.effectPlan.permissions],
           policyRevision:op.policyRevision,permissionRevision:op.permissionRevision};
-        attempt.intent=op.effectPlan.version===2?{...dispatch,version:3,boundary:effectPlanBoundary(op.effectPlan)}:
+        attempt.intent=op.effectPlan.version===2?l.segmentActionVersion===2
+          ?{...dispatch,version:4,steps:effectPlanSteps(op.effectPlan)}
+          :{...dispatch,version:3,boundary:effectPlanBoundary(op.effectPlan)}:
           {...dispatch,version:2,
             allowedKinds:[...new Set(op.effectPlan.actions.flatMap(action=>action.segments.map(segment=>segment.kind)))].sort()};
         dispatchIdentity=versionedReceiptDigest(dispatchIdentityPayload({operationId:op.operationId,target:op.target,
@@ -1625,6 +1635,7 @@ export class Workspace {
         }
         fresh.phase = "DISPATCHED";
         fresh.permissions=dispatchPermissions;
+        if(attempt.intent?.version===4)fresh.segmentActionVersion=2;
         delete fresh.dispatchAttempt;
         this.putOperation("operation/" + fresh.operationId, fresh);
         return fresh;
@@ -1668,11 +1679,28 @@ export class Workspace {
       const parsed = segmentRequestSchema.safeParse(b.segment);
       if (!parsed.success) throw new ApiError('INVALID_INPUT', 'Exact bounded segment required.');
       const segment = parsed.data;
+      let actionIndex:number|undefined,stageSeal:string|undefined;
+      if(op.segmentActionVersion===2){
+        const action=segmentActionSchema.safeParse(b.action);
+        const planDigest=op.effectPlanDigest;
+        if(!action.success||!op.effectPlan||!planDigest||versionedReceiptDigest(op.effectPlan)!==planDigest)
+          throw new ApiError('SCOPE_DENIED','The segment lacks its original admitted action.',403);
+        actionIndex=action.data.index;
+        const computePublication=segment.kind==='source-publication'&&op.effectPlan.actions[actionIndex]?.tool==='execute_js';
+        if(computePublication){
+          if(!publicationMatchesPlan(op.effectPlan,action.data))
+            throw new ApiError('SCOPE_DENIED','Staged compute writes exceed the admitted publication set.',403);
+          stageSeal=versionedReceiptDigest(stagedPublicationPayload({planDigest,
+            target:op.target,operationId:op.operationId},segment,action.data));
+        }else if(action.data.publication!==undefined)
+          throw new ApiError('SCOPE_DENIED','This segment does not accept a staged compute publication.',403);
+      }
       const elapsedExpired = captureElapsedDeadline(Math.min(op.deadlineMs,l.expiresAt));
       const granted = await rpc(registry(this.env), '/internal/v2/segment', {
         props: op.props, agentId: op.agentId, target: op.target, workspaceId: l.workspaceId,
         epoch: l.epoch, bindingRevision: l.bindingRevision, operationId: op.operationId,
         permissions: op.requiredPermissions, mutating: op.mutating, tool: op.tool, segment,
+        ...(actionIndex===undefined?{}:{actionIndex,...(stageSeal===undefined?{}:{stageSeal})}),
       });
       const latest = this.operations.get('operation/' + op.operationId);
       const active = this.db.get<Lease>('lease');

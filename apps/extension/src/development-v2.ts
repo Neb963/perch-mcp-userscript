@@ -2,7 +2,7 @@ import { browserToolSchemas, developmentToolArgs, type BatchArgumentsV2, type Br
   type BrowserToolV2, batchEvidenceReserve, batchResultBudget, hasEffectV2, parseDevelopmentCall, preflightDevelopmentBatch, requiredPermissionsV2 } from '../../../packages/contracts/src/development-v2.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { assertNoFilePathConflicts, pathMatchesRules } from '../../../packages/contracts/src/paths.js';
-import { readViewPermitPayload, type BrowserEnvelopeV2, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { readViewPermitPayload, type BrowserEnvelopeV2, type SegmentAction, type SegmentRequest, type StagedPublication } from '../../../packages/contracts/src/operations-v2.js';
 import { filesystemV2Schemas, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
 import { NativeEffectNotInvoked } from './adapter.js';
 import { ExecutionError, type ComputeWorkerClient, type ComputeWrite, type ComputeResult } from './compute.js';
@@ -18,10 +18,11 @@ export interface DevelopmentContext {
   vfs: VirtualFileSystem;
   signal: AbortSignal;
   assertCurrent: () => Promise<void>;
-  permit(kind: SegmentRequest['kind'], digest: string): Promise<void>;
+  permit(kind: SegmentRequest['kind'], digest: string, action?:Partial<SegmentAction>): Promise<void>;
   recordStep(step: Omit<BatchStep, 'result'>): Promise<void>;
   transferCapture?(result:unknown,index:number):Promise<unknown>;
-  additional(name: BrowserToolV2, args: Record<string, unknown>, scope: FilesystemCallScope, stepIndex?: number): Promise<unknown>;
+  additional(name: BrowserToolV2, args: Record<string, unknown>, scope: FilesystemCallScope,
+    stepIndex: number|undefined, actionContext: DevelopmentContext): Promise<unknown>;
 }
 const utf8 = new TextEncoder();
 const native = (path: string) => !path.startsWith('scratch/') && !path.startsWith('imports/');
@@ -39,14 +40,15 @@ export async function publishViaRestrictedChannel(opts: {
   onStartPublication: () => void;
   allowUncertainReadback?: boolean;
   wrapPermitError?: boolean;
+  sealStagedCompute?: true;
 }): Promise<{ revision: string; nativeRevision?: string; committed: string[] }> {
   const { channel, key, token, context, versionOrTool, writes, beforeNative, assertCurrent, onStartPublication } = opts;
-  const writeSet = await Promise.all(writes.map(async entry =>
+  const writeSet = await Promise.all(writes.map(async (entry):Promise<StagedPublication['writes'][number]> =>
     [entry.path, entry.bytes === null ? null : await digest(entry.bytes)]));
   const beforeNativeRevision = beforeNative?.revision ?? null;
   const publication = await digest(JSON.stringify([versionOrTool, beforeNativeRevision, token, writeSet]));
   try {
-    await context.permit('source-publication', publication);
+    await context.permit('source-publication', publication,opts.sealStagedCompute?{publication:{writes:writeSet}}:undefined);
   } catch (error) {
     if (!opts.wrapPermitError) throw error;
     const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'REVOKED';
@@ -472,14 +474,14 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
       beforeNative:before?{identity:before.identity,revision:beforeNativeRevision!,files:before.files}:null,
       assertCurrent:assertComputeCurrent,
       onStartPublication:()=>{publicationStarted=true;},
-      allowUncertainReadback:true,wrapPermitError:true,
+      allowUncertainReadback:true,wrapPermitError:true,sealStagedCompute:true,
     });
     revision=published.revision;
   }else{
-    const writeSet=await Promise.all(writes.map(async entry=>
+    const writeSet=await Promise.all(writes.map(async (entry):Promise<StagedPublication['writes'][number]>=>
       [entry.path,entry.bytes===null?null:await digest(entry.bytes)]));
     const publication=await digest(JSON.stringify([version,beforeNativeRevision,publicationView,writeSet]));
-    try{await context.permit('source-publication',publication);}
+    try{await context.permit('source-publication',publication,{publication:{writes:writeSet}});}
     catch(error){
       const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
       throw new ExecutionError(code,'Staged write publication was denied or unavailable.');
@@ -757,7 +759,7 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
       {target:operation.target,grantId:operation.grantId,operationId:operation.operationId,
         assertCurrent:context.assertCurrent,authorizePublication:async()=>{
           throw new BrowserError('SCOPE_DENIED','Verified Workspace status cannot publish.');
-        }});
+        }},undefined,context);
   }
   if (!Object.hasOwn(developmentToolArgs,operation.tool)) throw new BrowserError('INVALID_INPUT','Unknown v2 execution tool.');
   const tool = operation.tool as keyof typeof developmentToolArgs;
@@ -791,15 +793,18 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     }
   }
   const fs = new FilesystemV2(context.vfs);
-  const scope: FilesystemCallScope = {
+  const actionContext=(index?:number):DevelopmentContext=>index===undefined?context:{...context,
+    permit:(kind,digest,details)=>context.permit(kind,digest,{...details,index})};
+  const scopeFor=(action:DevelopmentContext):FilesystemCallScope=>({
     target:operation.target,grantId:operation.grantId,operationId:operation.operationId,
     operationKey:operation.operationKey,
     transferRecoveryOnly: operation.transferRecoveryOnly,
     assertCurrent:context.assertCurrent,
-    authorizePublication: input=>context.permit('source-publication',input.digest),
-  };
+    authorizePublication: input=>action.permit('source-publication',input.digest),
+  });
   const run = async (name: BrowserToolV2, args: Record<string,unknown>, stepIndex?:number) => {
     await context.assertCurrent();
+    const active=actionContext(stepIndex),scope=scopeFor(active);
     if (name==='write'&&['start','chunk','abort'].includes(String(args.mode))&&context.vfs.store.stageTransfer){
       if(!context.vfs.scope)throw new BrowserError('INCOMPATIBLE_VERSION','Private staging requires an exact Binding.');
       const result=await context.vfs.store.stageTransfer(context.vfs.scope.epochPrefix+':operation:'+operation.operationId,operation.args);
@@ -810,14 +815,14 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     if (Object.hasOwn(filesystemV2Schemas,name)) return fs.run(name as FilesystemToolV2,args,scope);
     if (name === 'execute_js') {
       if (!engine) throw new BrowserError('UNSUPPORTED_INTERFACE','Isolated compute worker unavailable.');
-      return scopedCompute(browserToolSchemas.execute_js.parse(args),context,engine,stepIndex);
+      return scopedCompute(browserToolSchemas.execute_js.parse(args),active,engine,stepIndex);
     }
-    if (name === 'fetch_url') return retrieve(browserToolSchemas.fetch_url.parse(args),context,fs,scope,fetchImpl,stepIndex);
-    if (name === 'fetch_generator') return importPublic(browserToolSchemas.fetch_generator.parse(args),context,fetchImpl,stepIndex);
-    return context.additional(name,args,scope,stepIndex);
+    if (name === 'fetch_url') return retrieve(browserToolSchemas.fetch_url.parse(args),active,fs,scope,fetchImpl,stepIndex);
+    if (name === 'fetch_generator') return importPublic(browserToolSchemas.fetch_generator.parse(args),active,fetchImpl,stepIndex);
+    return active.additional(name,args,scope,stepIndex,active);
   };
   if (tool !== 'batch') return run(tool,args);
-  return executeBatch(args as unknown as BatchArgumentsV2, context, fs, scope, run);
+  return executeBatch(args as unknown as BatchArgumentsV2, context, fs, index=>scopeFor(actionContext(index)), run);
 }
 
 type BatchAction = BatchArgumentsV2['actions'][number];
@@ -868,7 +873,8 @@ function compactRead(result: Awaited<ReturnType<FilesystemV2['read']>>) {
 }
 
 async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext, fs: FilesystemV2,
-    scope: FilesystemCallScope, run: (tool: BrowserToolV2, args: Record<string, unknown>, stepIndex?:number) => Promise<unknown>) {
+    scopeFor: (index:number)=>FilesystemCallScope,
+    run: (tool: BrowserToolV2, args: Record<string, unknown>, stepIndex?:number) => Promise<unknown>) {
   const actions = batch.actions;
   const steps: BatchStep[] = [];
   let known = false;
@@ -931,7 +937,7 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
       }
       // The same staged publication path gives even one mutation exact
       // per-path evidence while preserving batch stop-on-error semantics.
-      const publication = await fs.publishCoherent(group, scope, async (offset, paths) => {
+      const publication = await fs.publishCoherent(group, scopeFor(begin), async (offset, paths) => {
         await context.recordStep({...base(begin + offset, 'STAGED', 'NONE'),
           paths: paths.map(path => ({path, outcome: 'STAGED'}))});
       });

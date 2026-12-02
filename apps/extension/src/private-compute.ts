@@ -1,7 +1,7 @@
 import {z} from 'zod/v4';
-import {captureElapsedBudget} from '../../../packages/contracts/src/canonical-operation.js';
+import {canonicalOperationJson,captureElapsedBudget} from '../../../packages/contracts/src/canonical-operation.js';
 import {browserToolSchemas,developmentToolArgs} from '../../../packages/contracts/src/development-v2.js';
-import {readViewPermitPayload} from '../../../packages/contracts/src/operations-v2.js';
+import {readViewPermitPayload,stagedPublicationPayload,type StagedPublication} from '../../../packages/contracts/src/operations-v2.js';
 import {assertNoFilePathConflicts,pathMatchesRules} from '../../../packages/contracts/src/paths.js';
 import {encodeTarget,nextGeneration} from '../../../packages/contracts/src/target.js';
 import {BoundObjectStore} from './binding-storage.js';
@@ -70,6 +70,7 @@ export type RestrictedNativePrepared={
 };
 export type RestrictedStage={
   files:Array<RestrictedEntry&{bytes:Uint8Array|null;offset:number}>;digest:string;reserved:number;
+  computeSeal?:string;
   nativeBefore?:RestrictedNativeSnapshotStage;nativePrepared?:RestrictedNativePrepared;
   nativeDispatched?:boolean;nativeAfter?:RestrictedNativeSnapshotStage;
 };
@@ -603,12 +604,18 @@ export class RestrictedPrivateCompute{
       const total=req.files.reduce((sum,file)=>sum+(file.length??0),0);
       if(total>current.maxBytes)throw new BrowserError('LIMIT_EXCEEDED','Private staged bytes exceed the admitted limit.');
       const nativeBytes=req.native?await parseRestrictedNativeMeta(req.native,proof.scope.nativeIdentityDigest):0;
-      const writeSet=req.files.map(file=>[file.path,file.sha256]);
+      const writeSet=req.files.map((file):StagedPublication['writes'][number]=>[file.path,file.sha256]);
       const writeDigest=await digest(JSON.stringify([current.version,req.native?.revision??null,current.token,writeSet]));
       if(writeDigest!==p.segment.digest)throw denied();
+      if(p.seal){
+        const index=current.stepIndex??0;
+        const payload=stagedPublicationPayload({planDigest:p.seal.planDigest,target:encodeTarget(proof.scope),
+          operationId:proof.operationId},p.segment,{index,publication:{writes:writeSet}});
+        if(p.seal.actionIndex!==index||p.seal.stageSeal!=='v2:'+await digest(canonicalOperationJson(payload)))throw denied();
+      }
       await fence();assertIdle();
       if(current.stage){
-        if(current.stage.digest!==writeDigest||
+        if(current.stage.digest!==writeDigest||current.stage.computeSeal!==p.seal?.stageSeal||
           JSON.stringify(current.stage.files.map(({path,length,sha256})=>({path,length,sha256})))!==JSON.stringify(req.files)||
           (!!current.stage.nativeBefore!==!!req.native)||
           (req.native&&current.stage.nativeBefore&&(current.stage.nativeBefore.revision!==req.native.revision||
@@ -624,11 +631,11 @@ export class RestrictedPrivateCompute{
         files:req.native.files.map(file=>({...file,bytes:new Uint8Array(file.length),offset:0})),
         reserved:nativeBytes,
       }:undefined;
-      current.stage={files,digest:writeDigest,reserved:total,nativeBefore};
+      current.stage={files,digest:writeDigest,reserved:total,nativeBefore,computeSeal:p.seal?.stageSeal};
       return {staged:true};
     }
     const stage=current.stage;
-    if(!stage||stage.digest!==p.segment.digest)throw denied();
+    if(!stage||stage.digest!==p.segment.digest||stage.computeSeal!==p.seal?.stageSeal)throw denied();
     if(req.action==='chunk'){
       const target=req.phase==='native_before'?stage.nativeBefore?.files:req.phase==='native_after'?stage.nativeAfter?.files:stage.files;
       return applyRestrictedChunk(target,req.index,req.offset,req.data,async()=>{await fence();assertIdle();});

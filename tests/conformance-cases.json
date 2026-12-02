@@ -153,6 +153,14 @@
       "description": "Verify exact admitted read-view digest, action order and non-advancement after denial"
     },
     {
+      "id": "AUTH-003:private-compute-seal",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/private-compute.test.ts",
+      "name": "REM-R07 restricted publication rechecks the independently sealed exact byte set",
+      "description": "Verify the privileged broker binds staging, chunk transfer and publication to the same byte set"
+    },
+    {
       "id": "AUTH-003:revocation",
       "clauses": [
         "AUTH-003",
@@ -162,6 +170,14 @@
       "file": "tests/integration/remediation-scoped-authorize.test.ts",
       "name": "R04 v2 single authorization still fails closed after suspension and explicit Grant revoke",
       "description": "Integration conformance verification for AUTH-003:revocation"
+    },
+    {
+      "id": "AUTH-003:staged-compute-action",
+      "clauses": ["AUTH-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 staged compute publication seals admitted paths after the same action read-view",
+      "description": "Verify negotiated action order, declared destinations and the staged publication seal"
     },
     {
       "id": "AUTH-004:original-scope",

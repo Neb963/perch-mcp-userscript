@@ -3,7 +3,7 @@ import { captureElapsedBudget, versionedOperationDigest } from '../../../package
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import { type ExtensionSender, authorizeStorageSender } from "./state-broker.js";
 import type { VerifiedStorageScope, VerifiedOperationJournal } from "./storage-scope.js";
-import { capturePermitPayload, captureProofSchema, operationKeySchema, segmentRequestSchema, type CaptureProof } from "../../../packages/contracts/src/operations-v2.js";
+import { capturePermitPayload, captureProofSchema, operationKeySchema, segmentRequestSchema, stagedPublicationSealSchema, type CaptureProof } from "../../../packages/contracts/src/operations-v2.js";
 
 import { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
 export { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
@@ -413,13 +413,15 @@ export class FirefoxStorageLeaseAuthority {
         !operationKeySchema.safeParse(staging.operationKey).success||typeof staging.recoveryOnly!=='boolean'))return null;
       const computePublication=proof.computePublication;
       if(computePublication!==undefined&&(!computePublication||
-        Object.keys(computePublication).sort().join(',')!=='argsDigest,segment'||
+        Object.keys(computePublication).some(key=>!['argsDigest','segment','seal'].includes(key))||
         !['execute_js','batch'].includes(proof.tool!)||proof.phase!=='RUNNING'||!proof.mayProgress||
         !['COMPUTE','WRITE_SOURCE'].every(p=>proof.permissions!.includes(p))||
         proof.permissions.includes('READ_SOURCE')||
         !/^[a-f0-9]{64}$/.test(computePublication.argsDigest)||
         !segmentRequestSchema.safeParse(computePublication.segment).success||
-        !['read-view','source-publication'].includes(computePublication.segment.kind)))return null;
+        !['read-view','source-publication'].includes(computePublication.segment.kind)||
+        (computePublication.seal!==undefined&&(computePublication.segment.kind!=='source-publication'||
+          !stagedPublicationSealSchema.safeParse(computePublication.seal).success))))return null;
       const writePublication=proof.writePublication;
       if(writePublication!==undefined&&(!writePublication||
         Object.keys(writePublication).sort().join(',')!=='argsDigest,segment'||

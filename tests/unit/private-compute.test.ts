@@ -8,6 +8,7 @@ import {BrowserError,digest,bytesToBase64} from '../../apps/extension/src/native
 import {canonicalOperationValue} from '../../apps/extension/src/operation-journal-access.js';
 import type {VerifiedOperationJournal} from '../../apps/extension/src/storage-scope.js';
 import {encodeTarget} from '../../packages/contracts/src/target.js';
+import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
 
 const bytes=new TextEncoder().encode('abc');
 const path='scratch/declared.txt';
@@ -77,6 +78,27 @@ test('restricted compute rejects revoked publication before mutation',async()=>{
     assert.equal((await objects.localView()).files.length,0);
     assert.equal((await store.list()).some(key=>key.endsWith(':root:local')),false);
   }finally{await broker.run(publication,{action:'abort',token},allow).catch(()=>undefined);}
+});
+
+test('REM-R07 restricted publication rechecks the independently sealed exact byte set',async()=>{
+  const {broker,objects,prepare}=await fixture();
+  const {publication,begin,chunk,publish,token}=await prepare();
+  const authorized=publication.computePublication!,planDigest='v2:'+'d'.repeat(64);
+  const payload=['staged-publication-v1',planDigest,encodeTarget(publication.scope),publication.operationId,
+    authorized.segment.sequence,authorized.segment.digest,0,[[path,begin.files[0]!.sha256]]];
+  const seal={actionIndex:0,planDigest,stageSeal:'v2:'+await digest(canonicalOperationJson(payload))};
+  const sealed={...publication,computePublication:{...authorized,seal}};
+  const changed={...sealed,computePublication:{...authorized,seal:{...seal,stageSeal:'v2:'+'e'.repeat(64)}}};
+  try{
+    await assert.rejects(broker.run(changed,begin,allow),{code:'SCOPE_DENIED'});
+    assert.deepEqual(await broker.run(sealed,begin,allow),{staged:true});
+    await assert.rejects(broker.run(changed,chunk,allow),{code:'SCOPE_DENIED'});
+    await broker.run(sealed,chunk,allow);
+    await assert.rejects(broker.run(changed,publish,allow),{code:'SCOPE_DENIED'});
+    assert.equal((await objects.localView()).files.length,0);
+    await broker.run(sealed,publish,allow);
+    assert.deepEqual(await (await objects.localView()).read(path),bytes);
+  }finally{await broker.run(sealed,{action:'abort',token},allow).catch(()=>undefined);}
 });
 
 test('REM-R22 restricted computation keeps its elapsed deadline across authorization and a wall-clock rollback',async t=>{

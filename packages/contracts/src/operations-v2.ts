@@ -61,6 +61,26 @@ export const segmentRequestSchema = z.strictObject({
 });
 export type SegmentRequest = z.infer<typeof segmentRequestSchema>;
 
+const stagedWriteSchema = z.tuple([z.string().min(1).max(512), z.string().regex(/^[a-f0-9]{64}$/).nullable()]);
+export const segmentActionSchema = z.strictObject({
+  index:z.number().int().min(0).max(31),
+  publication:z.strictObject({
+    writes:z.array(stagedWriteSchema).min(1).max(64),
+  }).optional(),
+});
+export type SegmentAction = z.infer<typeof segmentActionSchema>;
+export type StagedPublication = NonNullable<SegmentAction['publication']>;
+export const stagedPublicationSealSchema=z.strictObject({actionIndex:z.number().int().min(0).max(31),
+  planDigest:z.string().regex(/^v2:[a-f0-9]{64}$/),stageSeal:z.string().regex(/^v2:[a-f0-9]{64}$/)});
+export type StagedPublicationSeal=z.infer<typeof stagedPublicationSealSchema>;
+
+/** Seal the operation's staged byte digests independently of its legacy intent digest. */
+export function stagedPublicationPayload(input:{planDigest:string; target:string; operationId:string},
+  segment:SegmentRequest,action:SegmentAction):unknown {
+  return ['staged-publication-v1',input.planDigest,input.target,input.operationId,segment.sequence,
+    segment.digest,action.index,action.publication?.writes];
+}
+
 /** Preserve the original wire encoding shared by admission and both browser authorities. */
 export function readViewPermitPayload(target:string,access:unknown,modules:readonly unknown[],stepIndex?:number):string {
   return JSON.stringify([target,access,modules,...(stepIndex===undefined?[]:[stepIndex])]);

@@ -3,6 +3,7 @@ import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
 import { appendOAuthDiagnostic, readOAuthDiagnostics } from "./oauth-diagnostics.js";
 import { inspectSdkExchange, removeRevokedSdkRecords } from './oauth-lifecycle-evidence.js';
+import { versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
 import { resourceStorageMaintenance, resourceStorageNeedsMaintenance, resourceStorageStatus, resourceLibraryIsNative, resourceLibraryRevision } from "./resource-storage.js";
 import { ResourceError } from "../../../packages/resource-library/src/index.js";
 import type { DurableObjectState } from "@cloudflare/workers-types";
@@ -147,6 +148,8 @@ interface Approval {
 }
 type Core = RegistryCore;
 type SegmentBoundary = Pick<Extract<DispatchIntent,{version:3}>,'deadlineMs'|'policyRevision'|'permissionRevision'|'boundary'>;
+type SegmentActionBoundary = Pick<Extract<DispatchIntent,{version:4}>,'deadlineMs'|'policyRevision'|'permissionRevision'|'planDigest'|'steps'>;
+type SegmentActionReceipt = {actionIndex:number;stageSeal?:string;planDigest?:string};
 export interface AuthProps {
   contractVersion?: 2;
   audience?: string;
@@ -1134,7 +1137,7 @@ export class Registry {
         const {workspace:w,grant,agent}=this.authorize(b);
         const core=this.core();
         const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string;
-          segments?:SegmentRequest[];transferRecoveryOnly?:true}>('permit/'+operationId);
+          segments?:SegmentRequest[];transferRecoveryOnly?:true;segmentActions?:SegmentActionReceipt[]}>('permit/'+operationId);
         const active=['DISPATCHED','RUNNING'].includes(String(b.phase));
         const terminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL'].includes(String(b.phase));
         if(!w.binding||w.contractVersion!==2||core.credentialEpoch!==b.credentialEpoch||
@@ -1159,7 +1162,9 @@ export class Registry {
           !permissions.includes('READ_SOURCE');
         const writeSegment=writeAuthority&&segment&&
           ['preview-effect','public-get','public-post','source-publication'].includes(segment.kind)?segment:undefined;
+        const action=computeSegment?.kind==='source-publication'?parent.segmentActions?.[computeSegment.sequence]:undefined;
         return {operationId,grantId:grant.id,permissions,...(computeSegment?{computeSegment}:{}),
+          ...(action?.stageSeal?{computeSeal:action}:{}),
           ...(writeAuthority?{writeAuthority:true}:{}),...(writeSegment?{writeSegment}:{}),
           storageScope:{workspaceId:w.id,connectorId:agent.id,assignmentGeneration:w.assignmentGeneration,
             bindingGeneration:w.bindingGeneration,bindingRevision:w.bindingRevision,epoch:w.epoch,
@@ -1201,7 +1206,9 @@ export class Registry {
         const key = 'permit/' + operationId;
         const parent = this.db.get<{workspaceId: string; epoch: number; state: string; target?: string;
           grantId?: string; segments?: SegmentRequest[]; transferRecoveryOnly?: true;
-          dispatchPlanVersion?:2|3; allowedKinds?:SegmentRequest['kind'][]; intentBoundary?:SegmentBoundary} | undefined>(key);
+          dispatchPlanVersion?:2|3|4; allowedKinds?:SegmentRequest['kind'][]; intentBoundary?:SegmentBoundary;
+          actionBoundary?:SegmentActionBoundary;actionCursor?:{step:number;used:number};
+          segmentActions?:SegmentActionReceipt[]} | undefined>(key);
         if (!parent || parent.state !== 'consumed' || parent.workspaceId !== w.id || parent.grantId !== grant.id ||
             parent.target !== b.target || parent.epoch !== w.epoch || b.epoch !== w.epoch ||
             b.bindingRevision !== w.bindingRevision)
@@ -1228,8 +1235,31 @@ export class Registry {
               throw new ApiError('SCOPE_DENIED','The segment intent is outside the admitted action order.',403);
           }
         }
-        this.db.put(key, {...parent, segments: [...previous, segment]});
-        return {operationId, sequence: segment.sequence, digest: segment.digest, expiresAt: Date.now() + 5000};
+        let actionCursor=parent.actionCursor;
+        let actionReceipt:SegmentActionReceipt|undefined;
+        if(parent.dispatchPlanVersion===4){
+          const plan=parent.actionBoundary;
+          if(!plan||(parent.segmentActions?.length??0)!==previous.length)
+            throw new ApiError('GATEWAY_DEGRADED','The retained action boundary is unavailable.',503);
+          if(plan.deadlineMs<=Date.now()||(w.permissionRevision??1)!==plan.permissionRevision||policyRevision!==plan.policyRevision)
+            throw new ApiError('STALE_EPOCH','The admitted action authority expired or changed.',409);
+          let {step,used}=actionCursor??{step:0,used:0};
+          let expected=plan.steps[step];
+          while(used===0&&expected?.omittable&&(b.actionIndex!==expected.index||segment.kind!==expected.kind))
+            expected=plan.steps[++step];
+          if(!expected||expected.index!==b.actionIndex||expected.kind!==segment.kind||used>=expected.invocations||
+             expected.digest!==undefined&&expected.digest!==segment.digest||used>0&&previous.at(-1)?.digest!==segment.digest)
+            throw new ApiError('SCOPE_DENIED','The segment is outside the admitted action or its prerequisites.',403);
+          const stageSeal=b.stageSeal;
+          if(expected.stagedCompute?(typeof stageSeal!=='string'||!versionedOperationDigest.test(stageSeal)):stageSeal!==undefined)
+            throw new ApiError('SCOPE_DENIED','The segment has no exact staged publication seal.',403);
+          actionCursor=++used===expected.invocations?{step:step+1,used:0}:{step,used};
+          actionReceipt={actionIndex:expected.index,...(typeof stageSeal==='string'?{stageSeal,planDigest:plan.planDigest}:{})};
+        }
+        this.db.put(key, {...parent, segments: [...previous, segment],...(actionCursor?{actionCursor}:{}),
+          ...(actionReceipt?{segmentActions:[...parent.segmentActions??[],actionReceipt]}:{})});
+        return {operationId, sequence: segment.sequence, digest: segment.digest,
+          expiresAt: Date.now() + 5000,...actionReceipt};
       }));
     }
     if (path === "/internal/dispatch") {
@@ -1245,6 +1275,7 @@ export class Registry {
           let dispatchIdentity:string|undefined;
           let allowedKinds:SegmentRequest['kind'][]|undefined;
           let intentBoundary:SegmentBoundary|undefined;
+          let actionBoundary:SegmentActionBoundary|undefined;
           if(b.dispatchIntent!==undefined){
             const parsed=dispatchIntentSchema.safeParse(b.dispatchIntent);
             if(!parsed.success||result.grant.contractVersion!==2||typeof b.target!=='string')
@@ -1252,6 +1283,8 @@ export class Registry {
             const intent=parsed.data,now=Date.now();
             if(intent.version===2)allowedKinds=intent.allowedKinds;
             if(intent.version===3)intentBoundary={boundary:intent.boundary,deadlineMs:intent.deadlineMs,
+              permissionRevision:intent.permissionRevision,policyRevision:intent.policyRevision};
+            if(intent.version===4)actionBoundary={planDigest:intent.planDigest,steps:intent.steps,deadlineMs:intent.deadlineMs,
               permissionRevision:intent.permissionRevision,policyRevision:intent.policyRevision};
             if(intent.deadlineMs<=now||intent.reconcileAt<=now)
               throw new ApiError('TIMEOUT','The original dispatch attempt expired.',409);
@@ -1299,6 +1332,7 @@ export class Registry {
             ...(dispatchIdentity ? {dispatchIdentity} : {}),
             ...(allowedKinds ? {dispatchPlanVersion:2,allowedKinds} : {}),
             ...(intentBoundary ? {dispatchPlanVersion:3,intentBoundary} : {}),
+            ...(actionBoundary ? {dispatchPlanVersion:4,actionBoundary} : {}),
             ...(transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
           });
           if (!transferRecoveryOnly && requiresGeneratorReservation(String(b.tool ?? ''), b.mutating === true) && w.binding) {

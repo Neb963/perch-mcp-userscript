@@ -46,9 +46,9 @@ export class RuntimeTools implements AdditionalTools {
     const proofs=this.developmentProofs.get(context.vfs)??{};
     this.developmentProofs.set(context.vfs,proofs);
     try {
-      const outcome=await executeDevelopment({...context, additional: async (name,args,scope,stepIndex) => {
-      if (name==='generator_info') return developmentInfo(args,context);
-      if (name==='save_generator') return saveDevelopment(args,context);
+      const outcome=await executeDevelopment({...context, additional: async (name,args,scope,stepIndex,action) => {
+      if (name==='generator_info') return developmentInfo(args,action);
+      if (name==='save_generator') return saveDevelopment(args,action);
       const key = context.vfs.prefix;
       let preview = this.developmentPreviews.get(key);
       if (!preview) {
@@ -59,7 +59,7 @@ export class RuntimeTools implements AdditionalTools {
       }
       const started=Date.now();
       try {
-        const result=await preview.run(name,args,context,scope,stepIndex);
+        const result=await preview.run(name,args,action,scope,stepIndex);
         this.recordPreview({at:started,tool:name,durationMs:Date.now()-started,code:'OK',outcome:'ok'});
         if(name==='capture_page_image')proofs.capture={at:Date.now(),state:'READY',epoch:preview.preview.currentEpoch()};
         if(name==='page_refresh'||name==='page_eval'||name==='set_viewport_size')

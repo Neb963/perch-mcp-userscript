@@ -1,11 +1,11 @@
-import { browserEnvelopeV2, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { browserEnvelopeV2, stagedPublicationPayload, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
 import { parseTarget, type CapabilityObservation } from '../../../packages/contracts/src/target.js';
 import { executeDevelopment, successfulDevelopmentEffect, type DevelopmentContext } from './development-v2.js';
 import type { NotificationChannel } from "./notifications.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { uploadCaptureImageResult } from "./image-transfer.js";
 import { errorCodes } from "../../../packages/contracts/src/index.js";
-import { captureElapsedDeadline } from '../../../packages/contracts/src/canonical-operation.js';
+import { canonicalOperationJson, captureElapsedDeadline, versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { NativeAdapter } from "./adapter.js";
 import { listCheckpointMetadata, readHistoricalCheckpoint, VirtualFileSystem, type CheckpointSummary } from "./vfs.js";
@@ -42,6 +42,7 @@ interface Lease {
   generatorId?: string;
   draftId?: string;
   xpiWriterExclusionVersion?: number;
+  segmentActionVersion?: 2;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -219,12 +220,14 @@ export class BrowserController {
       const claim = (await this.transport.tab("/api/v1/tab/claim", {
         workspaceId, binding: claimBinding, tabInstanceId: this.tabInstanceId,
         adapterVersion: scoped ? "2" : "1",
+        ...(scoped?{segmentActionVersion:2}:{}),
         ...(this.storageLease?{clientKind:"firefox-xpi"}:{}),
       })) as Lease;
       if (!claim || claim.workspaceId !== workspaceId ||
           claim.tabInstanceId !== this.tabInstanceId ||
           !Number.isInteger(claim.epoch) || claim.epoch < 1 ||
           !claim.leaseCredential || !Array.isArray(claim.permissions) ||
+          (claim.segmentActionVersion!==undefined&&claim.segmentActionVersion!==2) ||
           (this.storageLease && claim.xpiWriterExclusionVersion!==1) ||
           (scoped ? claim.contractVersion !== 2 || claim.installationId !== installationId ||
             claim.generatorId !== identity.generatorId || claim.draftId !== identity.draftId ||
@@ -1307,17 +1310,27 @@ export class BrowserController {
     },index);
     const context: DevelopmentContext = {
       envelope,vfs,signal,assertCurrent,transferCapture,
-      permit: async (kind, inputDigest) => {
+      permit: async (kind, inputDigest, details) => {
         await assertCurrent();
         const segment = {sequence:intent.segments.length,kind,digest:inputDigest};
+        const action=lease.segmentActionVersion===2?{...details,index:details?.index??0}:undefined;
         intent.segments.push(segment);
         await writeJournal(intent);
         const permit = await this.transport.tab('/api/v1/tab/segment', {
-          ...this.ids(lease),operationId,segment,
-        },lease.leaseCredential,{signal}) as {operationId?:unknown;sequence?:unknown;digest?:unknown;expiresAt?:number};
+          ...this.ids(lease),operationId,segment,...(action?{action}:{}),
+        },lease.leaseCredential,{signal}) as {operationId?:unknown;sequence?:unknown;digest?:unknown;expiresAt?:number;
+          actionIndex?:unknown;stageSeal?:unknown;planDigest?:unknown};
         if (permit.operationId!==operationId || permit.sequence!==segment.sequence ||
             permit.digest!==inputDigest || !Number.isSafeInteger(permit.expiresAt) || permit.expiresAt!<=Date.now())
           throw new BrowserError('REVOKED','Segment receipt is unavailable or stale.');
+        if(action&&permit.actionIndex!==action.index)
+          throw new BrowserError('SCOPE_DENIED','The segment receipt does not identify the admitted action.');
+        if(action?.publication){
+          if(typeof permit.planDigest!=='string'||!versionedOperationDigest.test(permit.planDigest)||
+             permit.stageSeal!==`v2:${await digest(canonicalOperationJson(stagedPublicationPayload({planDigest:permit.planDigest,
+               operationId,target:envelope.target},segment,action)))}`)
+            throw new BrowserError('SCOPE_DENIED','The segment receipt does not seal the staged publication.');
+        }
         trace('SEGMENT_ISSUED',undefined,inputDigest);
         await assertCurrent();
       },

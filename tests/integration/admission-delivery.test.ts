@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import {createCapacityHarness} from './gateway-capacity-harness.js';
 import {developmentFixtureFlags,issueSyntheticToken,syntheticMcp,upgradeSyntheticDevelopment} from '../fixtures/optimization-client.js';
+import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
 
 test('REM-R11 adjudicates definite rejections and lost admissions without confusing execution with result delivery',async()=>{
   const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
@@ -150,6 +151,41 @@ test('REM-R07 ordered admitted read-view intents and invocation counts fence seg
     await assert.rejects(send(1,digests[0]!),/SCOPE_DENIED/);
     assert.equal((await send(1,digests[1]!)).sequence,1);
     await assert.rejects(send(2,digests[1]!),/SCOPE_DENIED/);
+    await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
+  }finally{await h.close();}
+});
+
+test('REM-R07 staged compute publication seals admitted paths after the same action read-view',async()=>{
+  const h=await createCapacityHarness(1,developmentFixtureFlags);
+  try{
+    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f,2);
+    assert.equal(f.lease.segmentActionVersion,2);
+    const connectors='/api/v1/admin/connectors',workspace='/api/v1/admin/workspaces/'+f.workspaceId;
+    const connector=((await h.get(connectors)).items as Record<string,unknown>[]).find(row=>row.id===f.agentId);
+    assert.ok(connector);
+    const permissions=['COMPUTE','WRITE_SOURCE'];
+    await h.update(connectors+'/'+f.agentId,{expectedRevision:connector.revision,permissionCeiling:permissions});
+    await h.update(workspace,{expectedRevision:(await h.get(workspace)).revision,permissions});
+    const token=await issueSyntheticToken(h,f),operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+    const destination='scratch/staged.txt',access={write:[destination],maxWrites:1};
+    const {operationId}=await syntheticMcp(h,f,token,'execute_js',{target,operationKey,js:'return 1;',access});
+    await h.browser(f,'poll',{waitMs:0});
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const send=(segment:Record<string,unknown>,action:Record<string,unknown>)=>h.browser(f,'segment',{operationId,segment,action});
+    const publication={sequence:1,kind:'source-publication',digest:'a'.repeat(64)};
+    const writes=[[destination,'b'.repeat(64)]],action={index:0,publication:{writes}};
+    await assert.rejects(send({...publication,sequence:0},action),/SCOPE_DENIED/);
+    const readView={sequence:0,kind:'read-view',digest:createHash('sha256').update(JSON.stringify([target,access,[]])).digest('hex')};
+    assert.equal((await send(readView,{index:0})).sequence,0);
+    await assert.rejects(send(publication,{index:0}),/SCOPE_DENIED/);
+    await assert.rejects(send(publication,{...action,index:1}),/SCOPE_DENIED/);
+    await assert.rejects(send(publication,{index:0,publication:{writes:[['scratch/other.txt',writes[0]![1]]]}}),/SCOPE_DENIED/);
+    const permit=await send(publication,action);
+    assert.equal(permit.sequence,1);
+    assert.equal(permit.actionIndex,0);
+    const payload=['staged-publication-v1',permit.planDigest,target,operationId,1,publication.digest,0,writes];
+    assert.equal(permit.stageSeal,'v2:'+createHash('sha256').update(canonicalOperationJson(payload)).digest('hex'));
+    await assert.rejects(send({...publication,sequence:2},action),/SCOPE_DENIED/);
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
   }finally{await h.close();}
 });

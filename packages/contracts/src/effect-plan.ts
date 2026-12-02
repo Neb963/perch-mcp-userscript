@@ -1,7 +1,8 @@
 import { z } from 'zod/v4';
 import { browserToolSchemas, developmentToolArgs, requiredPermissionsV2, type BrowserToolV2 } from './development-v2.js';
-import { readViewPermitPayload, segmentKindSchema, type SegmentRequest } from './operations-v2.js';
+import { readViewPermitPayload, segmentKindSchema, type SegmentAction, type SegmentRequest } from './operations-v2.js';
 import { ToolError } from './errors.js';
+import { assertNoPathCollisions, pathMatchesRules } from './paths.js';
 import { v2Permissions } from './target.js';
 import { versionedOperationDigest } from './canonical-operation.js';
 
@@ -13,6 +14,7 @@ type PlannedSegment = {
   transferId?: string;
   endpointDigests?: string[];
   intentDigest?: string;
+  maxStagedPaths?: number;
 };
 type PlannedAction = {
   index: number;
@@ -46,13 +48,39 @@ const planBoundarySchema=z.strictObject({
   intents:z.array(z.strictObject({actionIndex:z.number().int().min(0).max(31),
     kind:intentKindSchema,digest:z.string().regex(/^[a-f0-9]{64}$/)})).max(32),
 });
+const actionBoundarySchema=z.array(z.strictObject({
+  index:z.number().int().min(0).max(31),kind:segmentKindSchema,invocations:z.union([z.literal(1),z.literal(2)]),
+  digest:z.string().regex(/^[a-f0-9]{64}$/).optional(),omittable:z.literal(true).optional(),
+  stagedCompute:z.literal(true).optional(),
+})).max(64);
 export const dispatchIntentSchema=z.discriminatedUnion('version',[
   dispatchIntentBase.extend({version:z.literal(1)}),
   dispatchIntentBase.extend({version:z.literal(2),
     allowedKinds:z.array(segmentKindSchema).max(segmentKindSchema.options.length).refine(kinds=>new Set(kinds).size===kinds.length)}),
   dispatchIntentBase.extend({version:z.literal(3),boundary:planBoundarySchema}),
+  dispatchIntentBase.extend({version:z.literal(4),steps:actionBoundarySchema}),
 ]);
 export type DispatchIntent=z.infer<typeof dispatchIntentSchema>;
+
+export function effectPlanSteps(plan:EffectPlan):z.infer<typeof actionBoundarySchema> {
+  return actionBoundarySchema.parse(plan.actions.flatMap(action=>{
+    if(action.publicationGroup!==undefined&&action.publicationGroup!==action.index)return [];
+    return action.segments.map(segment=>({index:action.index,kind:segment.kind,invocations:segment.invocations,
+      ...(segment.intentDigest?{digest:segment.intentDigest}:{}),
+      ...(segment.kind==='source-publication'&&action.tool==='execute_js'?{stagedCompute:true}:{}),
+      ...(segment.kind==='source-publication'&&(action.tool==='execute_js'||action.publicationGroup!==undefined)?{omittable:true}:{})}));
+  }));
+}
+
+export function publicationMatchesPlan(plan:EffectPlan,action:SegmentAction):boolean {
+  const step=plan.actions[action.index],publication=action.publication;
+  const segment=step?.segments.find(entry=>entry.kind==='source-publication');
+  if(step?.tool!=='execute_js'||!segment||!publication||step.index!==action.index||
+     segment.maxStagedPaths===undefined||publication.writes.length>segment.maxStagedPaths)return false;
+  const paths=publication.writes.map(([path])=>path);
+  assertNoPathCollisions(paths);
+  return paths.every(path=>pathMatchesRules(path,segment.paths??[]));
+}
 
 export type EffectPlanBoundary=z.infer<typeof planBoundarySchema>;
 export function effectPlanBoundary(plan:EffectPlan):EffectPlanBoundary {
@@ -104,7 +132,7 @@ function planSegments(tool:PlanTool, args:Record<string,unknown>, scope:{target:
       const readView=readViewPermitPayload(scope.target,request.access,request.modules??[],scope.stepIndex);
       return [
         ...(reads.length||writes.length?[{...withIntent('read-view',readView),paths:[...new Set([...reads,...writes])]}]:[]),
-        ...(writes.length?[publish([...writes])]:[]),
+        ...(writes.length?[{...publish([...writes]),...(wireDigest?{maxStagedPaths:request.access.maxWrites??64}:{})}]:[]),
       ];
     }
     case 'capture_page_image': return [{kind:'capture',invocations:2}];
