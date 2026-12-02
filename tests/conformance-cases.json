@@ -134,7 +134,8 @@
     {
       "id": "AUTH-002:development-profile",
       "clauses": [
-        "AUTH-002"
+        "AUTH-002",
+        "INV-001"
       ],
       "tier": "Integration",
       "file": "tests/integration/assignment-contract.test.ts",
@@ -144,7 +145,8 @@
     {
       "id": "AUTH-003:revocation",
       "clauses": [
-        "AUTH-003"
+        "AUTH-003",
+        "INV-003"
       ],
       "tier": "Integration",
       "file": "tests/integration/remediation-scoped-authorize.test.ts",
@@ -155,7 +157,8 @@
       "id": "AUTH-004:original-scope",
       "clauses": [
         "AUTH-004",
-        "ID-002"
+        "ID-002",
+        "INV-001"
       ],
       "tier": "Integration",
       "file": "tests/integration/result-scope-v2.test.ts",
@@ -1499,7 +1502,8 @@
       "clauses": [
         "ID-003",
         "PREVIEW-002",
-        "PREVIEW-003"
+        "PREVIEW-003",
+        "INV-008"
       ],
       "tier": "Browser",
       "file": "tests/browser/firefox-xpi.test.ts",
@@ -1509,7 +1513,8 @@
     {
       "id": "ID-004:explicit-target-routing",
       "clauses": [
-        "ID-004"
+        "ID-004",
+        "INV-007"
       ],
       "tier": "Integration",
       "file": "tests/integration/conformance-obligations.test.ts",
@@ -1532,7 +1537,8 @@
         "AUTH-005",
         "MCP-001",
         "MCP-003",
-        "SYS-005"
+        "SYS-005",
+        "INV-003"
       ],
       "tier": "Integration",
       "file": "tests/integration/connector-initialize-v2.test.ts",
@@ -1685,7 +1691,9 @@
       "id": "OP-003:restart-outbox",
       "clauses": [
         "OP-003",
-        "STORE-001"
+        "STORE-001",
+        "INV-004",
+        "INV-006"
       ],
       "tier": "Integration",
       "file": "tests/integration/optimization-faults.test.ts",
@@ -2261,7 +2269,8 @@
         "SCOPE-002",
         "SCOPE-003",
         "SCOPE-004",
-        "SCOPE-006"
+        "SCOPE-006",
+        "INV-001"
       ],
       "tier": "Integration",
       "file": "tests/integration/assignment-contract.test.ts",
@@ -2467,7 +2476,8 @@
     {
       "id": "SCOPE-007:pre-effect-installation-fence",
       "clauses": [
-        "SCOPE-007"
+        "SCOPE-007",
+        "INV-002"
       ],
       "tier": "Unit",
       "file": "tests/unit/firefox-storage-broker-scope.test.ts",
@@ -2608,7 +2618,8 @@
     {
       "id": "STORE-001:native-receipt",
       "clauses": [
-        "STORE-001"
+        "STORE-001",
+        "INV-006"
       ],
       "tier": "Integration",
       "file": "tests/integration/workspace-native.test.ts",
@@ -2628,7 +2639,8 @@
     {
       "id": "STORE-002:argument-byte-limit",
       "clauses": [
-        "STORE-002"
+        "STORE-002",
+        "INV-007"
       ],
       "tier": "Integration",
       "file": "tests/integration/workspace-byte-accounting.test.ts",
@@ -2638,7 +2650,8 @@
     {
       "id": "STORE-002:result-byte-limit",
       "clauses": [
-        "STORE-002"
+        "STORE-002",
+        "INV-007"
       ],
       "tier": "Integration",
       "file": "tests/integration/workspace-byte-accounting.test.ts",
@@ -2668,7 +2681,8 @@
     {
       "id": "STORE-003:authority-transaction",
       "clauses": [
-        "STORE-003"
+        "STORE-003",
+        "INV-002"
       ],
       "tier": "Unit",
       "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
@@ -2688,7 +2702,8 @@
     {
       "id": "STORE-003:dispatch-postflight",
       "clauses": [
-        "STORE-003"
+        "STORE-003",
+        "INV-002"
       ],
       "tier": "Unit",
       "file": "tests/unit/private-compute.test.ts",
@@ -3232,7 +3247,9 @@
         "STORE-003",
         "SYS-001",
         "UI-001",
-        "UI-003"
+        "UI-003",
+        "INV-005",
+        "INV-008"
       ],
       "tier": "Browser",
       "file": "tests/browser/firefox-obligations.test.ts",
@@ -3308,7 +3325,8 @@
         "SYS-002",
         "SYS-003",
         "UI-001",
-        "UI-002"
+        "UI-002",
+        "INV-005"
       ],
       "tier": "Browser",
       "file": "tests/browser/firefox-xpi.test.ts",
@@ -3322,7 +3340,8 @@
         "PREVIEW-001",
         "PREVIEW-003",
         "SYS-002",
-        "SYS-003"
+        "SYS-003",
+        "INV-005"
       ],
       "tier": "Browser",
       "file": "tests/browser/firefox-obligations.test.ts",
@@ -3370,7 +3389,8 @@
       "id": "SYS-004:source-save",
       "clauses": [
         "SAVE-001",
-        "SYS-004"
+        "SYS-004",
+        "INV-006"
       ],
       "tier": "Integration",
       "file": "tests/integration/conformance-obligations.test.ts",
@@ -3390,7 +3410,8 @@
     {
       "id": "SYS-005:authority-transition",
       "clauses": [
-        "SYS-005"
+        "SYS-005",
+        "INV-004"
       ],
       "tier": "Integration",
       "file": "tests/integration/gateway-capacity.test.ts",
@@ -3421,7 +3442,8 @@
     {
       "id": "SYS-005:no-retired-dispatch",
       "clauses": [
-        "SYS-005"
+        "SYS-005",
+        "INV-003"
       ],
       "tier": "Integration",
       "file": "tests/integration/remediation-resource-retirement.test.ts",

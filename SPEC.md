@@ -1,21 +1,36 @@
 # Perch MCP specification
 
+<!-- perch-spec-grammar: 1 -->
+
 > Sole normative product specification; `packages/contracts/src/` defines schemas/caps. Tags declare verification tiers.
 
-### Invariants (I1-I8) & schemas
-
-| ID | Rule |
-|---|---|
-| I1 | Authority: Derive routing, Connector/Grant/Workspace/Assignment/Binding/Epoch, perm ceiling, keys & endpoints from auth state; never model args, Target/Slug hints, Host/Origin alone or stale cache. |
-| I2 | Fencing: Recheck revoke, suspend, pause, lease/Epoch, Assignment/Binding gens/revs, Source/Local/Preview/Saved preconds, cancel & deadline at admit, post-await & pre-effect/publish/disclosure. |
-| I3 | Fail-closed: Reject bad, ambiguous, oversized, foreign, stale or revoked inputs (INVALID_INPUT, SCOPE_DENIED, TARGET_NOT_FOUND, STALE_TARGET, STALE_EPOCH, STALE_REVISION, BINDING_MISMATCH, PAUSED, TAB_OFFLINE, LIMIT_EXCEEDED, UNSUPPORTED_INTERFACE) pre-admit/permit/mutate; 0 fallbacks. |
-| I4 | Effect honesty: Pre-effect -> REJECTED/NONE (CANCELLED/NONE only if 0 effect proven); dispatched/uncertain/timeout -> UNKNOWN (EFFECT_UNKNOWN) or PARTIAL (PARTIAL_EFFECT) + Holds/reserves; 0 auto-replay or lost-ACK success. |
-| I5 | Isolation: Separate client, Worker, DOs, bg, content, page/preview, QuickJS Worker & UI; keep creds, source, raw URLs/bodies, pixels & internals out of untrusted DOM/guest/agent/logs/exports; 0 generic bridges. |
-| I6 | Durability: Keep IDs, version markers, native drafts, checkpoints, Holds, terminal outbox/receipts & R/O archives across restarts/transitions/cleanups; 0 implicit Save. |
-| I7 | Bounds: >=128b IDs (`[A-Za-z0-9_-]{1,128}`), >=256b secrets, 1-100 keyset paging, UTF-8 caps (512 KiB env, 256 KiB meta/worker/storage, 192 KiB payload, 64 KiB log), bounded queues/retries/observers/GC, 0 SQL wait poll. |
-| I8 | Honesty: Report capabilities, Source/Local/Preview/Saved revs, readiness, failures & tiers truthfully; mocks never replace `[Browser]` or `[Owner]`. |
-
 Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesystem-v2, development-v2, paths, compute, capture-image, public-fetch, effect-policy, errors.
+
+## Invariants (INV)
+
+**INV-001 — Authority (I1).** [Integration]
+- **INV-001.01** [Integration] Derive routing, Connector/Grant/Workspace/Assignment/Binding/Epoch, perm ceiling, keys & endpoints from auth state; never model args, Target/Slug hints, Host/Origin alone or stale cache. Cases: `AUTH-004:original-scope`, `SCOPE-004:binding-fence`, `AUTH-002:development-profile`.
+
+**INV-002 — Fencing (I2).** [Unit]
+- **INV-002.01** [Unit] Recheck revoke, suspend, pause, lease/Epoch, Assignment/Binding gens/revs, Source/Local/Preview/Saved preconds, cancel & deadline at admit, post-await & pre-effect/publish/disclosure. Cases: `SCOPE-007:pre-effect-installation-fence`, `STORE-003:authority-transaction`, `STORE-003:dispatch-postflight`.
+
+**INV-003 — Fail-closed (I3).** [Integration]
+- **INV-003.01** [Integration] Reject bad, ambiguous, oversized, foreign, stale or revoked inputs (INVALID_INPUT, SCOPE_DENIED, TARGET_NOT_FOUND, STALE_TARGET, STALE_EPOCH, STALE_REVISION, BINDING_MISMATCH, PAUSED, TAB_OFFLINE, LIMIT_EXCEEDED, UNSUPPORTED_INTERFACE) pre-admit/permit/mutate; 0 fallbacks. Cases: `MCP-001:authenticated-wire`, `SYS-005:no-retired-dispatch`, `AUTH-003:revocation`.
+
+**INV-004 — Effect honesty (I4).** [Integration]
+- **INV-004.01** [Integration] Pre-effect -> REJECTED/NONE (CANCELLED/NONE only if 0 effect proven); dispatched/uncertain/timeout -> UNKNOWN (EFFECT_UNKNOWN) or PARTIAL (PARTIAL_EFFECT) + Holds/reserves; 0 auto-replay or lost-ACK success. Cases: `SYS-005:authority-transition`, `OP-003:restart-outbox`.
+
+**INV-005 — Isolation (I5).** [Browser]
+- **INV-005.01** [Browser] Separate client, Worker, DOs, bg, content, page/preview, QuickJS Worker & UI; keep creds, source, raw URLs/bodies, pixels & internals out of untrusted DOM/guest/agent/logs/exports; 0 generic bridges. Cases: `SYS-003:preview-message`, `SYS-003:console-credentials`, `SYS-001:firefox-lifecycle`.
+
+**INV-006 — Durability (I6).** [Integration]
+- **INV-006.01** [Integration] Keep IDs, version markers, native drafts, checkpoints, Holds, terminal outbox/receipts & R/O archives across restarts/transitions/cleanups; 0 implicit Save. Cases: `STORE-001:native-receipt`, `OP-003:restart-outbox`, `SYS-004:source-save`.
+
+**INV-007 — Bounds (I7).** [Integration]
+- **INV-007.01** [Integration] >=128b IDs (`[A-Za-z0-9_-]{1,128}`), >=256b secrets, 1-100 keyset paging, UTF-8 caps (512 KiB env, 256 KiB meta/worker/storage, 192 KiB payload, 64 KiB log), bounded queues/retries/observers/GC, 0 SQL wait poll. Cases: `STORE-002:argument-byte-limit`, `STORE-002:result-byte-limit`, `ID-004:explicit-target-routing`.
+
+**INV-008 — Honesty (I8).** [Browser]
+- **INV-008.01** [Browser] Report capabilities, Source/Local/Preview/Saved revs, readiness, failures & tiers truthfully; mocks never replace `[Browser]` or `[Owner]`. Cases: `ID-003:revision-semantics`, `SYS-001:firefox-lifecycle`.
 
 
 ## Product and trust boundaries (SYS)
@@ -323,7 +338,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 
 **STORE-003 — Local bounds, provenance and recovery.** [Unit, Integration, Browser]
 - **STORE-003.01** [Unit] Cap <=4,096 keys & <=64 MiB physical/Binding across Epochs incl encoding/staging; dedup unchanged bytes solely within 1 Binding across verified Epochs with 0 cross-Binding inheritance (I5,I7). Cases: `STORE-003:historical-storage`, `STORE-003:idb-key-inventory`, `STORE-003:known-quota-rejection`, `STORE-003:deduplication`, `STORE-003:epoch-adoption`, `STORE-003:adapter-free-adoption`, `STORE-003:unchanged-adoption-stage-race`.
-- **STORE-003.02** [Unit] Check manifests & staged/prior pointers on lost receipts keeping orphans & fencing races; archive/quarantine old Epoch or corrupt legacy data fencing unresolved intents; bound terminal op/xfer cleanup keeping protected evidence (I4,I6,I7). Cases: `STORE-003:lost-publication-receipt`, `STORE-003:stage-byte-revalidation`, `STORE-003:pointer-race-fence`, `STORE-003:private-publication-revision-fence`, `STORE-003:atomic-cross-epoch-gc`, `STORE-003:cross-epoch-gc-authority`, `STORE-003:offline-hold-resolution`, `STORE-003:corrupt-path-archive`, `STORE-003:archive-isolation`, `STORE-003:quarantined-reference-export`, `STORE-003:atomic-terminal-retention`, `STORE-003:terminal-retention-reference-fence`, `STORE-003:terminal-retention-authority`, `STORE-003:transfer-retirement-receipt-fence`, `STORE-003:strict-operation-cas`, `STORE-003:compacted-journal-proof`.
+- **STORE-003.02** [Unit] Check manifests & staged/prior pointers on lost receipts keeping orphans & fencing races; archive/quarantine old Epoch or corrupt legacy data fencing unresolved intents; bound terminal op/xfer cleanup keeping protected evidence (I4,I6,I7). Cases: `STORE-003:lost-publication-receipt`, `STORE-003:stage-byte-revalidation`, `STORE-003:pointer-race-fence`, `STORE-003:private-publication-revision-fence`, `STORE-003:atomic-cross-epoch-gc`, `STORE-003:cross-epoch-gc-authority`, `STORE-003:offline-hold-resolution`, `STORE-003:corrupt-path-archive`, `STORE-003:archive-isolation`, `STORE-003:quarantined-reference-export`, `STORE-003:bounded-key-pagination`, `STORE-003:stale-key-pagination`, `STORE-003:transfer-retention`, `STORE-003:atomic-terminal-retention`, `STORE-003:terminal-retention-reference-fence`, `STORE-003:terminal-retention-authority`, `STORE-003:transfer-retirement-receipt-fence`, `STORE-003:strict-operation-cas`, `STORE-003:compacted-journal-proof`.
 - **STORE-003.03** [Unit] List/export exact historical scope offline secret-free with race-free paging; verify digests pre-Hold ack rejecting vanished/changed evidence; keep checkpoint pins alongside Holds & 5 unpinned checkpoints (I4,I5,I6). Cases: `STORE-003:exact-offline-export`, `STORE-003:archive-reference-race`, `STORE-003:historical-hold`, `STORE-003:stage-ack`, `STORE-003:native-ack`, `STORE-003:vanished-journal`, `STORE-003:atomic-checkpoint-retention`, `STORE-003:checkpoint-retention-authority`, `STORE-003:atomic-checkpoint-pin`, `STORE-003:checkpoint-pin-authority`.
 - **STORE-003.04** [Integration] Qualify physical quota & ban cross-scope dedup; retain uncertainty on missing proofs blocking new writers; stamp exports/backups with scope+SHA-256; unpin verified Save; gate historical restore & source-only import by authority+provenance; keep prior bytes read-only on migration; recover unresolved paid intents read-only sans replay (I1,I4,I5,I6,I8). Cases: `STORE-003:physical-limits`, `STORE-003:no-cross-scope-dedup`, `STORE-003:unavailable-proof`, `STORE-003:backup-provenance`, `STORE-003:save-pin-release`, `STORE-003:historical-restore`, `STORE-003:migration-restart`, `STORE-003:source-only-import`, `STORE-003:paid-intent-recovery`.
 - **STORE-003.05** [Browser] Stage/quarantine selected offline files with provenance & verify Firefox storage denial, recovery export & restart persistence. Cases: `SYS-001:firefox-lifecycle`.

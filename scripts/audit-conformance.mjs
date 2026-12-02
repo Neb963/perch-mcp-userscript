@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { sourceIdentity } from './conformance-source.mjs';
+import { parseSpecification } from './specification-grammar.mjs';
 
 const identity = sourceIdentity(), { sourceCommit, sourceTree } = identity;
 const listTests = (dirs, pattern) => new Set(
@@ -12,46 +13,7 @@ const trackedTests = listTests(['tests/unit', 'tests/integration'], /^tests\/(un
 const trackedBrowserTests = listTests(['tests/browser'], /^tests\/browser\/[^/]+\.test\.ts$/);
 
 const spec = readFileSync('SPEC.md', 'utf8');
-const clauses = new Map(), unstructured = new Set();
-const header = /^\*\*([A-Z]+-\d+) —[^\n]*?\*\* \[([^\]]+)\]([^\n]*)$/gm;
-const headers = [...spec.matchAll(header)];
-for (const [index, m] of headers.entries()) {
-  if (clauses.has(m[1])) throw new Error('Duplicate clause ' + m[1]);
-  const tiers = m[2].split(',').map((x) => x.trim());
-  if (!tiers.length || new Set(tiers).size !== tiers.length || tiers.some((t) => !['Unit', 'Integration', 'Browser', 'Owner'].includes(t)))
-    throw new Error('Invalid clause tiers ' + m[1]);
-  clauses.set(m[1], tiers);
-  // A migrated group has only atomic requirements; residual normative prose
-  // or table rows cannot inherit a passing status from one mapped obligation.
-  const body = spec.slice(m.index + m[0].length, headers[index + 1]?.index ?? spec.length);
-  if (m[3].trim() || body.split('\n').some((line) => line.trim() && !/^## /.test(line) && !/^\s*- \*\*[A-Z]+-\d+\.\d+\*\*/.test(line)))
-    unstructured.add(m[1]);
-}
-if (!clauses.size) throw new Error('No SPEC clauses');
-
-const obligations = new Map(), obligatedCases = new Set();
-const groupHeader = /^\*\*([A-Z]+-\d+) —[^\n]*?\*\* \[([^\]]+)\]([^\n]*)$/;
-let activeClause = null, domainStarted = false;
-for (const line of spec.split('\n')) {
-  if (/^## /.test(line)) { activeClause = null; domainStarted = true; continue; }
-  const group = groupHeader.exec(line);
-  if (group) { activeClause = group[1]; domainStarted = true; continue; }
-  if (/^\s*\*\*[A-Z]+-\d+\b/.test(line)) throw new Error('Malformed clause header ' + line);
-  if (!/^\s*-\s*\*\*[A-Z]+-\d+\./.test(line)) {
-    if (domainStarted && !activeClause && line.trim()) throw new Error('Ungrouped normative text ' + line);
-    continue;
-  }
-  const m = /^- \*\*([A-Z]+-\d+\.\d+)\*\* \[(Unit|Integration|Browser|Owner)\] .+ Cases: (.+)\.$/.exec(line);
-  if (!m || obligations.has(m[1])) throw new Error('Invalid/duplicate atomic requirement ' + line);
-  const [, id, tier, refs] = m, clause = id.split('.')[0];
-  if (activeClause !== clause) throw new Error('Atomic requirement outside its clause ' + id);
-  if (!clauses.get(clause)?.includes(tier)) throw new Error('Atomic requirement has invalid clause/tier ' + id);
-  const cases = refs.split(', ').map((x) => /^\x60([^\x60]+)\x60$/.exec(x)?.[1]);
-  if (!cases.length || new Set(cases).size !== cases.length || cases.some((c) => !c || !/^[A-Z]+-\d+:[a-z0-9-]+$/.test(c)))
-    throw new Error('Invalid mandatory case list ' + id);
-  for (const cid of cases) obligatedCases.add(cid);
-  obligations.set(id, { id, clause, tier, cases });
-}
+const {clauses, obligations, caseGroups, unstructured, grammarVersion} = parseSpecification(spec);
 
 const definitions = JSON.parse(readFileSync('tests/conformance-cases.json', 'utf8'));
 if (definitions.schemaVersion !== 1 || !Array.isArray(definitions.cases)) throw new Error('Invalid case schema');
@@ -60,9 +22,10 @@ for (const c of definitions.cases) {
   if (typeof c.id !== 'string' || !/^([A-Z]+-\d+):[a-z0-9-]+$/.test(c.id) || identifiers.has(c.id))
     throw new Error('Invalid/duplicate case ' + c.id);
   identifiers.set(c.id, c);
-  if (!obligatedCases.has(c.id)) throw new Error('Unreferenced case definition ' + c.id);
+  if (!caseGroups.has(c.id)) throw new Error('Unreferenced case definition ' + c.id);
   if (!Array.isArray(c.clauses) || !c.clauses.length || new Set(c.clauses).size !== c.clauses.length || !c.clauses.includes(c.id.split(':')[0]))
     throw new Error('Invalid case mapping ' + c.id);
+  if (c.clauses.some(id => !caseGroups.get(c.id).has(id))) throw new Error('Unreferenced case mapping ' + c.id);
   for (const cid of c.clauses) if (!clauses.get(cid)?.includes(c.tier)) throw new Error('Unknown clause/tier ' + cid + ' ' + c.tier + ' in ' + c.id);
   if (c.file === null && c.name === null) {
     if (!c.description) throw new Error('Missing planned case purpose ' + c.id);
@@ -157,7 +120,7 @@ const browserComplete = browser.runnerComplete && specificationComplete && track
   coverage.filter((x) => x.tier === 'Browser').every((x) => x.status === 'PASS');
 
 const report = {
-  schemaVersion: 2, ...identity, nodeVersion: unitInt.data?.nodeVersion ?? null, platform: unitInt.data?.platform ?? null,
+  schemaVersion: 2, grammarVersion, ...identity, nodeVersion: unitInt.data?.nodeVersion ?? null, platform: unitInt.data?.platform ?? null,
   testSummary: unitInt.data?.summary ?? null, browserTestSummary: browser.data?.summary ?? null,
   offlineComplete, specificationComplete, evidenceConsistent: unitInt.consistent, missingTestFiles: unitInt.missingFiles,
   browserComplete, browserEvidenceConsistent: browser.consistent, missingBrowserTestFiles: browser.missingFiles,

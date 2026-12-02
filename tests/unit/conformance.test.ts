@@ -47,7 +47,8 @@ test('mandatory obligations fail closed independently of the registered test inv
   try{
     mkdirSync(join(cwd,'tests/unit'),{recursive:true});mkdirSync(join(cwd,'tests/fixtures'),{recursive:true});
     git('init','-q');git('config','user.email','fixture@example.invalid');git('config','user.name','Conformance fixture');
-    put('SPEC.md','**TEST-001 — Fixture.** [Unit]\n\n- **TEST-001.01** [Unit] Verify both branches. Cases: `TEST-001:first`, `TEST-001:second`.\n');
+    const metadata=read('SPEC.md').split('\n\n## Invariants (INV)')[0]!;
+    put('SPEC.md',metadata+'\n\n## Fixture (TEST)\n\n**TEST-001 — Fixture.** [Unit]\n\n- **TEST-001.01** [Unit] Verify both branches. Cases: `TEST-001:first`, `TEST-001:second`.\n');
     put('tests/fixtures/mcp-wire-v2.json','{}');put(a.file,'// synthetic selector fixture\n');
     mapping([a]);evidence([results[0]]);expectGap('MISSING_CASE_DEFINITION');
     mapping([a,b]);evidence([results[0]]);expectGap('MISSING_RESULT');
@@ -80,8 +81,10 @@ test('mandatory obligations fail closed independently of the registered test inv
       assert.equal(report.coverage[0].status,'UNREVIEWED_OBLIGATIONS');
     }
     for(const [invalid,expected] of [
-      ['## Unmapped domain\nUnmapped behavior.\n'+originalSpec,/Ungrouped normative text/],
-      ['**TEST-002 — Missing tier.**\n'+originalSpec,/Malformed clause header/],
+      ['An unclassified requirement.\n'+originalSpec,/Unclassified or missing specification front matter/],
+      [originalSpec.replace('<!-- perch-spec-grammar: 1 -->','<!-- perch-spec-grammar: 2 -->'),/Unclassified or missing specification front matter/],
+      [originalSpec.replace('## Fixture (TEST)','## Fixture (TEST)\nUnmapped behavior.'),/Ungrouped normative text/],
+      [originalSpec.replace('**TEST-001 — Fixture.**','**TEST-002 — Missing tier.**\n**TEST-001 — Fixture.**'),/Malformed clause header/],
       [originalSpec.replace('- **TEST-001.01**','**TEST-002 — Other.** [Unit]\n- **TEST-001.01**'),/Atomic requirement outside its clause/],
       [originalSpec.replace('[Unit]','[Unit, Unit]'),/Invalid clause tiers/],
     ] as const){
@@ -92,7 +95,7 @@ test('mandatory obligations fail closed independently of the registered test inv
     assert.equal(run().status,0);
     // Deferral permits an external observation, not an undefined obligation.
     const planned={id:'EXT-001:real-browser',clauses:['EXT-001'],tier:'Browser',file:null,name:null,description:'Verify the packaged fixture.'};
-    const externalSpec=originalSpec+'\n**EXT-001 — Browser fixture.** [Browser]\n\n- **EXT-001.01** [Browser] Verify real browser behavior. Cases: `EXT-001:real-browser`.\n';
+    const externalSpec=originalSpec+'\n## Browser fixture (EXT)\n\n**EXT-001 — Browser fixture.** [Browser]\n\n- **EXT-001.01** [Browser] Verify real browser behavior. Cases: `EXT-001:real-browser`.\n';
     put('SPEC.md',externalSpec);mapping([a,b]);evidence(results);
     assert.notEqual(run().status,0);
     assert.equal(JSON.parse(readFileSync(reportPath,'utf8')).specificationComplete,false);
