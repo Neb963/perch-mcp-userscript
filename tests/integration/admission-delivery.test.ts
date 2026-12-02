@@ -28,6 +28,10 @@ test('REM-R11 adjudicates definite rejections and lost admissions without confus
     assert.equal(missing.structuredContent.phase,'REJECTED');
     assert.equal(missing.structuredContent.effectState,'NONE');
     assert.equal(missing.structuredContent.admissionOutcome,undefined);
+    const invalidLookup=await request('operation_status',{target,operationId:'invalid',waitMs:0});
+    assert.equal(invalidLookup.isError,true);
+    assert.equal(invalidLookup.structuredContent.phase,'REJECTED');
+    assert.equal(invalidLookup.structuredContent.admissionOutcome,undefined);
 
     const replayArgs=args(),stub=h.wns.get(h.wns.idFromName(f.workspaceId));
     await h.internal(stub,'/__fixture_lose_admission',{});

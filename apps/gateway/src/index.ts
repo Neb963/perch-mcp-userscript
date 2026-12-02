@@ -338,7 +338,7 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
       let operationKey: string | undefined;
       let operationId: string | undefined;
       let submitted = false;
-      let resultOp = false;
+      const resultOp = incoming.params.name === 'operation_status' || incoming.params.name === 'cancel_operation';
       let cancelSent = false;
       let admitted: Record<string,unknown> | undefined;
       let name = incoming.params.name;
@@ -346,7 +346,6 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
         const call = parseDevelopmentCall(incoming.params.name,incoming.params.arguments ?? {});
         name=call.name;
         target = call.delivery?.target ?? (typeof call.args.target === 'string' ? call.args.target : undefined);
-        resultOp = call.name === 'operation_status' || call.name === 'cancel_operation';
         operationKey = call.delivery?.operationKey ??
           (resultOp && typeof call.args.operationKey === 'string' ? call.args.operationKey : undefined);
         if (resultOp && typeof call.args.operationId === 'string') operationId = call.args.operationId;
@@ -422,7 +421,8 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
         const uncertain = (submitted||cancelSent) && !rejectedBeforeEffect && !admitted;
         if(admitted&&!deniedProjection){
           data={...omitDevelopmentResult(admitted,'UNAVAILABLE'),admissionOutcome:'ADMITTED'};
-        }else data = {contractVersion:2,target:target ?? null,operationId:null,
+        }else data = {contractVersion:2,target:target ?? null,
+          operationId:uncertain&&cancelSent ? operationId??null : null,
           operationKey:operationKey ?? null,serverTimeMs:Date.now(),traceId:crypto.randomUUID(),
           phase:uncertain ? 'UNKNOWN' : 'REJECTED',effectState:uncertain ? 'UNKNOWN' : 'NONE',result:null,
           ...(!resultOp&&name!=='workspace_status'?{admissionOutcome:admitted?'ADMITTED':uncertain?'UNKNOWN':'REJECTED'}:{}),

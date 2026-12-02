@@ -10,14 +10,16 @@ export function keyScope(connectorId: string, grantId: string, target: string): 
   return canonical([connectorId, grantId, target]);
 }
 export class OperationKeys {
-  constructor(private db: SqlRecords) {
-    db.query(`CREATE TABLE IF NOT EXISTS ${table} (
-      scope TEXT NOT NULL, key TEXT NOT NULL, digest TEXT NOT NULL, canonicalDigest TEXT,
-      operationId TEXT NOT NULL, retainUntil INTEGER NOT NULL,
-      PRIMARY KEY (scope, key)) WITHOUT ROWID`);
-    db.query(`CREATE INDEX IF NOT EXISTS operation_key_due_v2 ON ${table}(retainUntil, scope, key)`);
-    if(!db.query(`SELECT name FROM pragma_table_info('${table}') WHERE name='canonicalDigest'`).length)
-      db.query(`ALTER TABLE ${table} ADD COLUMN canonicalDigest TEXT`);
+  constructor(private db: SqlRecords, mode: 'open' | 'create' = 'open') {
+    db.transaction(()=>{
+      db.query(`CREATE TABLE ${mode==='open'?'IF NOT EXISTS ':''}${table} (
+        scope TEXT NOT NULL, key TEXT NOT NULL, digest TEXT NOT NULL, canonicalDigest TEXT,
+        operationId TEXT NOT NULL, retainUntil INTEGER NOT NULL,
+        PRIMARY KEY (scope, key)) WITHOUT ROWID`);
+      db.query(`CREATE INDEX IF NOT EXISTS operation_key_due_v2 ON ${table}(retainUntil, scope, key)`);
+      if(mode==='open'&&!db.query(`SELECT name FROM pragma_table_info('${table}') WHERE name='canonicalDigest'`).length)
+        db.query(`ALTER TABLE ${table} ADD COLUMN canonicalDigest TEXT`);
+    });
   }
   get(scope: string, key: string): OperationKeyRow | undefined {
     issuedAt(key);

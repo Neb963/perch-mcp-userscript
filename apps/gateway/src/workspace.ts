@@ -122,8 +122,9 @@ export class Workspace {
       this.db.afterCommit(()=>this.deliveryWaiters.notify(op.operationId));
   }
   private operationKeys(): OperationKeys {
-    // Installation of the new table never touches a v1 operation.
-    return this.keysV2 ??= new OperationKeys(this.db);
+    // The constructor opens every existing table. First admission creates
+    // the current schema directly, without running a legacy migration probe.
+    return this.keysV2 ??= new OperationKeys(this.db,'create');
   }
   constructor(
     private state: DurableObjectState,
@@ -960,7 +961,7 @@ export class Workspace {
         const props = b.props as AuthProps | undefined;
         if (typeof b.agentId !== 'string' || typeof b.target !== 'string' || props?.contractVersion !== 2)
           throw new ApiError('NOT_FOUND', 'Operation not found in this scope.', 404);
-        const found = this.operationKeys().get(keyScope(b.agentId, props.grantId, b.target), b.operationKey);
+        const found = this.keysV2?.get(keyScope(b.agentId, props.grantId, b.target), b.operationKey);
         if (!found) throw new ApiError('NOT_FOUND', 'Operation key was not retained for this scope.', 404);
         operationId = id(found.operationId);
       } else {

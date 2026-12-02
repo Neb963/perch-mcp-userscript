@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCapacityHarness,type CapacityFixture} from './gateway-capacity-harness.js';
-import {issueSyntheticToken,syntheticMcp,developmentFixtureFlags} from '../fixtures/optimization-client.js';
+import {issueSyntheticToken,syntheticMcp,syntheticMcpResult,developmentFixtureFlags} from '../fixtures/optimization-client.js';
 import {digest} from '../../apps/extension/src/native-types.js';
 import {NativeAdapter} from '../../apps/extension/src/adapter.js';
 import {BrowserController} from '../../apps/extension/src/controller.js';
@@ -129,7 +129,8 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
      const uncertainKey='k2.'+Date.now()+'.'+crypto.randomUUID();
      const uncertainArgs={target,operationKey:uncertainKey,js:'await fs.writeTextFile("scratch/restricted.txt", "committed without acknowledgement");',
        access:{write:['scratch/restricted.txt']},waitMs:10000};
-     const first=await syntheticMcp(h,f,token,'execute_js',uncertainArgs);
+     const {structuredContent:first,isError}=await syntheticMcpResult(h,f,token,'execute_js',uncertainArgs);
+     assert.equal(isError,first.phase==='UNKNOWN',JSON.stringify(first));
      const uncertain=first.phase==='UNKNOWN'?first:await syntheticMcp(h,f,token,'operation_status',{target,operationKey:uncertainKey,waitMs:10000});
      assert.equal(uncertain.phase,'UNKNOWN',JSON.stringify(uncertain));
      assert.equal(uncertain.effectState,'UNKNOWN');
@@ -137,7 +138,7 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
      const committed=await new BoundObjectStore(store,scope,64*1024*1024).localView();
      assert.equal(new TextDecoder().decode(await committed.read('scratch/restricted.txt')),'committed without acknowledgement');
      assert.notEqual(committed.revision.value,view.revision.value);
-     assert.equal((await syntheticMcp(h,f,token,'execute_js',uncertainArgs)).operationId,uncertain.operationId);
+     assert.equal((await syntheticMcp(h,f,token,'execute_js',uncertainArgs,true)).operationId,uncertain.operationId);
      assert.equal((await new BoundObjectStore(store,scope,64*1024*1024).localView()).revision.value,committed.revision.value);
      assert.equal(privateCalls.filter(call=>call.action==='publish'&&call.ok).length,4);
      await assert.rejects(client.get(root));
@@ -204,10 +205,11 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
    // for both a completed batch and a rejected child with skipped successors.
    // No source permission, native mutation or simulated journal shortcut.
    const batchAction=(id:string,js:string)=>({id,tool:'execute_js',args:{js,access:{}}});
-   const runBatch=async(actions:ReturnType<typeof batchAction>[])=>{
+   const runBatch=async(actions:ReturnType<typeof batchAction>[],expectedPhase:'SUCCEEDED'|'REJECTED')=>{
      const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
      const args={target,operationKey,actions,waitMs:10000};
-     const first=await syntheticMcp(h,f,token,'batch',args);
+     const {structuredContent:first,isError}=await syntheticMcpResult(h,f,token,'batch',args);
+     assert.equal(isError,expectedPhase==='REJECTED'&&first.phase===expectedPhase,JSON.stringify(first));
      const result=['SUCCEEDED','REJECTED','CANCELLED','PARTIAL','UNKNOWN'].includes(String(first.phase))
        ? first:await syntheticMcp(h,f,token,'operation_status',{target,operationKey,waitMs:10000});
      const journalKey=(await store.list()).find(k=>k.endsWith(':operation:'+result.operationId));
@@ -224,16 +226,16 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
      const steps=row?.steps as {index:number;stepId:string;id:string;tool:string;status:string;effectState:string}[];
      assert.deepEqual(steps.map(s=>[s.index,s.stepId,s.id,s.tool,s.effectState]),
        actions.map((a,i)=>[i,result.operationId+':'+i,a.id,'execute_js','NONE']));
-     assert.equal((await syntheticMcp(h,f,token,'batch',args)).operationId,result.operationId);
+     assert.equal((await syntheticMcp(h,f,token,'batch',args,expectedPhase==='REJECTED')).operationId,result.operationId);
      return {result,steps,row};
    };
-   const completed=await runBatch([batchAction('first','return 7;'),batchAction('second','return 11;')]);
+   const completed=await runBatch([batchAction('first','return 7;'),batchAction('second','return 11;')],'SUCCEEDED');
    assert.equal(completed.result.phase,'SUCCEEDED');
    assert.deepEqual(completed.steps.map(s=>s.status),['SUCCEEDED','SUCCEEDED']);
    const completedReceipt=completed.row?.result as {data:{steps:{result:{result:unknown}}[]}};
    assert.deepEqual(completedReceipt.data.steps.map(s=>s.result.result),[7,11]);
    const rejected=await runBatch([batchAction('first','return 13;'),batchAction('failure','throw new Error("synthetic child failure");'),
-     batchAction('skipped','throw new Error("must not execute");')]);
+     batchAction('skipped','throw new Error("must not execute");')],'REJECTED');
    assert.equal(rejected.result.phase,'REJECTED');
    assert.deepEqual(rejected.steps.map(s=>s.status),['SUCCEEDED','REJECTED','SKIPPED']);
    const rejectedReceipt=rejected.row?.result as {data:{skipped:number;steps:{status:string}[]}};
@@ -336,10 +338,11 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    const f:CapacityFixture={workspaceId:String(w.id),agentId:String(connector.id),binding,lease:{},props:{},permissions};
    const token=await issueSyntheticToken(h,f);
    const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),bindingGeneration:Number(bound.bindingGeneration)});
-   const callTool=async(tool:string,extra:Record<string,unknown>)=>{
+   const callTool=async(tool:string,extra:Record<string,unknown>,expectedPhase:'SUCCEEDED'|'UNKNOWN'='SUCCEEDED')=>{
      const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
      const args={target,operationKey,waitMs:10000,...extra};
-     const first=await syntheticMcp(h,f,token,tool,args);
+     const {structuredContent:first,isError}=await syntheticMcpResult(h,f,token,tool,args);
+     assert.equal(isError,expectedPhase==='UNKNOWN'&&first.phase===expectedPhase,JSON.stringify(first));
      return ['SUCCEEDED','REJECTED','CANCELLED','PARTIAL','UNKNOWN'].includes(String(first.phase))
        ? first : syntheticMcp(h,f,token,'operation_status',{target,operationKey,waitMs:10000});
    };
@@ -384,7 +387,7 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
 
    // Post-dispatch native throw retains unresolved Hold & checkpoint and blocks new mutating work.
    throwNativeSetter=true;
-   const faultRes=await callTool('execute_js',{js:'await fs.writeTextFile("main.pjs","should hold");',access:{write:['main.pjs']}});
+   const faultRes=await callTool('execute_js',{js:'await fs.writeTextFile("main.pjs","should hold");',access:{write:['main.pjs']}},'UNKNOWN');
    assert.equal(faultRes.phase,'UNKNOWN',JSON.stringify(faultRes));
    assert.equal(faultRes.effectState,'UNKNOWN');
    const journals=await Promise.all((await store.list()).filter(k=>k.includes(':journal:')).map(k=>store.get<{state:string;checkpointId?:string;gatewayOperationId?:string}>(k)));
@@ -396,7 +399,7 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
        arguments:{target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),js:'await fs.writeTextFile("main.pjs","blocked");',access:{write:['main.pjs']},waitMs:10000}}})});
    const heldJson=await heldResp.json() as {result:{isError:boolean;structuredContent:{phase:string;error?:{code:string}}}};
    assert.equal(heldJson.result.isError,true);
-   assert.equal(heldJson.result.structuredContent.phase,'UNKNOWN');
+   assert.equal(heldJson.result.structuredContent.phase,'REJECTED');
    assert.equal(heldJson.result.structuredContent.error?.code,'EFFECT_UNKNOWN');
  }finally{await controller?.pause();await h.close();}
 });

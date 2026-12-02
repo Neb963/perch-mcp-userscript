@@ -128,7 +128,7 @@ test(
 
 test('bundled v2 controller obtains one permit and publishes through the real local MCP and scoped lease', {timeout:30000}, async()=>{
   const { createCapacityHarness }=await import('./gateway-capacity-harness.js');
-  const { issueSyntheticToken, syntheticMcp }=await import('../fixtures/optimization-client.js');
+  const { issueSyntheticToken, syntheticMcp, syntheticMcpResult }=await import('../fixtures/optimization-client.js');
   const h=await createCapacityHarness(1,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true'});
   const f=h.fixtures[0]!;
   const admin='/api/v1/admin';
@@ -143,7 +143,7 @@ test('bundled v2 controller obtains one permit and publishes through the real lo
     export {NativeAdapter} from './apps/extension/src/adapter.ts';`,resolveDir:process.cwd()},
     bundle:true,write:false,format:'iife',globalName:'V2Fixture',platform:'browser',target:'firefox128'});
   const realm=vm.createContext({TextEncoder,TextDecoder,crypto,console,fetch:()=>{throw new Error('NO_NETWORK');},
-    setTimeout,clearTimeout,setInterval,clearInterval,AbortController,AbortSignal,structuredClone,atob,btoa,URL,
+    setTimeout,clearTimeout,setInterval,clearInterval,AbortController,AbortSignal,structuredClone,atob,btoa,URL,performance,
     Uint8Array,ArrayBuffer});
   vm.runInContext(bundled.outputFiles[0]!.text,realm);
   const {BrowserController:Controller,NativeAdapter:Adapter}=realm.V2Fixture as
@@ -200,7 +200,8 @@ test('bundled v2 controller obtains one permit and publishes through the real lo
     store.pruneBindingTransfers=async()=>{throw Object.assign(new Error('Synthetic storage acknowledgement loss'),{code:'STORAGE_EFFECT_UNKNOWN'});};
     const uncertainKey='k2.'+Date.now()+'.'+crypto.randomUUID();
     const uncertainArgs={target,operationKey:uncertainKey,waitMs:10000,mode:'start',path:'scratch/uncertain',totalBytes:0,encoding:'utf8',ifAbsent:true,sha256:'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'};
-    const initial=await syntheticMcp(h,f,token,'write',uncertainArgs);
+    const {structuredContent:initial,isError}=await syntheticMcpResult(h,f,token,'write',uncertainArgs);
+    assert.equal(isError,initial.phase==='UNKNOWN',JSON.stringify(initial));
     const uncertain=initial.phase==='UNKNOWN'?initial:await syntheticMcp(h,f,token,'operation_status',{target,operationKey:uncertainKey,waitMs:10000});
     assert.equal(uncertain.phase,'UNKNOWN',JSON.stringify(uncertain));
     assert.equal(uncertain.effectState,'UNKNOWN');
@@ -209,7 +210,7 @@ test('bundled v2 controller obtains one permit and publishes through the real lo
     assert.equal(uncertainRow?.result?.effectState,'POSSIBLE');
     assert.equal(uncertainRow?.result?.error?.code,'EFFECT_UNKNOWN');
     assert.equal(uncertainRow?.result?.error?.retryable,false);
-    assert.equal((await syntheticMcp(h,f,token,'write',uncertainArgs)).operationId,uncertain.operationId);
+    assert.equal((await syntheticMcp(h,f,token,'write',uncertainArgs,true)).operationId,uncertain.operationId);
   } finally {
     await controller.pause();
     await h.close();

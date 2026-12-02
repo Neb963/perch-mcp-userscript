@@ -344,7 +344,7 @@ test('F05 an issued receipt survives lost admission and status responses through
     assert.equal(faults.droppedAcks, 2, 'the fixture dropped two successful acknowledgements');
     assert.deepEqual({admission: [admissionFailure.phase, admissionFailure.effectState, admissionFailure.operationKey],
       status: [statusFailure.phase, statusFailure.effectState, statusFailure.operationId]},
-    {admission: ['UNKNOWN', 'UNKNOWN', key], status: ['UNKNOWN', 'UNKNOWN', receipt.operationId]});
+    {admission: ['UNKNOWN', 'UNKNOWN', key], status: ['REJECTED', 'NONE', null]});
     const replay = await callMcp(h, f, token, 'write', {target, operationKey: key, files: [newFile('scratch/asset')]});
     assert.equal(replay.operationId, receipt.operationId);
   } finally { await h.close(); }

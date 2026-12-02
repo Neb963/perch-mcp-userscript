@@ -58,15 +58,19 @@ export async function issueSyntheticToken(h:Harness,f:CapacityFixture):Promise<s
   assert.equal(exchange.status,200);
   return (await exchange.json() as {access_token:string}).access_token;
 }
-export async function syntheticMcp(h:Harness,f:CapacityFixture,token:string,name:string,args:Record<string,unknown>={}) {
+export async function syntheticMcpResult(h:Harness,f:CapacityFixture,token:string,name:string,args:Record<string,unknown>={}) {
   if(name!=='workspace_status'&&name!=='cancel_operation')args={waitMs:0,...args};
   const r=await h.mf.dispatchFetch(base+'/mcp/'+f.agentId,{method:'POST',headers:{
     Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json, text/event-stream',
     'MCP-Protocol-Version':'2025-11-25'},body:JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',params:{name,arguments:args}})});
   assert.equal(r.status,200);
   const body=await r.json() as {result:{structuredContent:Record<string,unknown>;isError:boolean}};
-  assert.equal(body.result.isError,false,JSON.stringify(body.result.structuredContent));
-  return body.result.structuredContent;
+  return body.result;
+}
+export async function syntheticMcp(h:Harness,f:CapacityFixture,token:string,name:string,args:Record<string,unknown>={},isError=false) {
+  const result=await syntheticMcpResult(h,f,token,name,args);
+  assert.equal(result.isError,isError,JSON.stringify(result.structuredContent));
+  return result.structuredContent;
 }
 export async function fixtureSnapshot(h:Harness,f:CapacityFixture) {
   const registry=await h.registry.fetch('https://internal/__fixture_metrics');

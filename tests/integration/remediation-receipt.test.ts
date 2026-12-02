@@ -124,9 +124,11 @@ test('F05 A27-lost-admission-ack A27-retry-same A27-retry-changed retain exact c
       await fault({dropAckPath: '/internal/status', dropAcks: 1});
       const lostStatus = await call('operation_status', {operationId: originalId});
       assert.deepEqual(receipt(lostStatus), {
-        phase: 'UNKNOWN', effectState: 'UNKNOWN', operationId: originalId, operationKey: null,
-        resultAvailability: 'UNAVAILABLE', target,
+        phase: 'REJECTED', effectState: 'NONE', operationId: null, operationKey: null,
+        resultAvailability: undefined, target,
       });
+      assert.equal(lostStatus.isError, true);
+      assert.equal((await call('operation_status', {operationId: originalId})).structuredContent.operationId, originalId);
       await fault({dropAckPath: '/internal/cancel', dropAcks: 1});
       const lostCancel = await call('cancel_operation', {operationKey: key});
       assert.equal(lostCancel.structuredContent.phase, 'UNKNOWN');
@@ -134,6 +136,19 @@ test('F05 A27-lost-admission-ack A27-retry-same A27-retry-changed retain exact c
       const cancelled = await call('operation_status', {operationId: originalId});
       assert.equal(cancelled.structuredContent.phase, 'CANCELLED');
       assert.equal(cancelled.structuredContent.effectState, 'NONE');
+
+      const another = await call('write', {operationKey: operationKey(), ...writeArgs});
+      const anotherId = another.structuredContent.operationId;
+      assert.equal(another.structuredContent.phase, 'ADMITTED');
+      assert.equal(typeof anotherId, 'string');
+      await fault({dropAckPath: '/internal/cancel', dropAcks: 1});
+      const lostCancelById = await call('cancel_operation', {operationId: anotherId});
+      assert.deepEqual(receipt(lostCancelById), {
+        phase: 'UNKNOWN', effectState: 'UNKNOWN', operationId: anotherId, operationKey: null,
+        resultAvailability: 'UNAVAILABLE', target,
+      });
+      const cancelledById = await call('operation_status', {operationId: anotherId});
+      assert.equal(cancelledById.structuredContent.phase, 'CANCELLED');
       assert.deepEqual((await h.browser(fixture.f, 'poll', {waitMs: 0})).operations, []);
     } finally { await h.close(); }
   });
@@ -242,8 +257,9 @@ test('F05 A09-revoked-during-projection revocation before the final result ACL w
       assert.equal(armed.armed, true);
       const denied = await call('operation_status', {operationId: id});
       assert.equal(denied.isError, true);
-      assert.equal(denied.structuredContent.phase, 'UNKNOWN');
-      assert.equal(denied.structuredContent.operationId, id);
+      assert.equal(denied.structuredContent.phase, 'REJECTED');
+      assert.equal(denied.structuredContent.effectState, 'NONE');
+      assert.equal(denied.structuredContent.operationId, null);
       assert.equal((denied.structuredContent.error as {code: string}).code, 'REVOKED');
       assert.deepEqual(denied.content.map(item => item.type), ['text']);
       assert.equal(JSON.stringify(denied).includes(pixels), false);

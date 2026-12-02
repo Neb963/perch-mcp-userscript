@@ -15,6 +15,7 @@ import {
   issueSyntheticToken,
   metricDelta,
   syntheticMcp,
+  syntheticMcpResult,
 } from '../fixtures/optimization-client.js';
 import { captureFixtures } from '../fixtures/capture-images.js';
 import { encodeTarget } from '../../packages/contracts/src/target.js';
@@ -80,6 +81,7 @@ async function callDevTool(
   token: string,
   tool: string,
   args: Record<string, unknown>,
+  expected: 'success' | 'failure' = 'success',
 ) {
   const key = typeof args.operationKey === 'string' ? args.operationKey : opKey();
   const fullArgs = tool === 'workspace_status' || tool === 'cancel_operation'
@@ -87,9 +89,10 @@ async function callDevTool(
     : ['generator_info', 'preview_diagnostics'].includes(tool)
       ? { waitMs: 5_000, ...args }
       : { operationKey: key, waitMs: 5_000, ...args };
-  const first = await syntheticMcp(h, f, token, tool, fullArgs);
-  if (['SUCCEEDED', 'REJECTED', 'CANCELLED', 'PARTIAL', 'UNKNOWN'].includes(String(first.phase))) return first;
-  if (tool === 'cancel_operation') return first;
+  const {structuredContent:first, isError} = await syntheticMcpResult(h, f, token, tool, fullArgs);
+  const terminal = ['SUCCEEDED', 'REJECTED', 'CANCELLED', 'PARTIAL', 'UNKNOWN'].includes(String(first.phase));
+  assert.equal(isError, terminal && expected === 'failure', JSON.stringify(first));
+  if (terminal || tool === 'cancel_operation') return first;
   let last = first;
   for (let i = 0; i < 40; i++) {
     last = await syntheticMcp(h, f, token, 'operation_status', {
@@ -421,7 +424,7 @@ test('ID-001/ID-004/SYS-003/SYS-004 connector isolation, explicit target routing
       intendedRev1 = (await saveCtx.adapter.snapshot()).revision;
       const staleSave = await callDevTool(saveCtx.h, saveCtx.f, saveCtx.token, 'save_generator', {
         target: saveCtx.target, intendedSourceRevision: intendedRev1, expectedSavedRevision: '0'.repeat(64),
-      });
+      }, 'failure');
       assert.equal(staleSave.phase, 'REJECTED');
       assert.equal(saveCounter, 0);
     });
@@ -450,7 +453,7 @@ test('ID-001/ID-004/SYS-003/SYS-004 connector isolation, explicit target routing
       throwOnSave = true;
       const uncertainSave = await callDevTool(saveCtx.h, saveCtx.f, saveCtx.token, 'save_generator', {
         target: saveCtx.target, intendedSourceRevision: rev2, expectedSavedRevision: intendedRev1,
-      });
+      }, 'failure');
       assert.equal(uncertainSave.phase, 'UNKNOWN', JSON.stringify(uncertainSave));
       assert.ok((await saveCtx.store.list()).some((k) => k.includes(':journal:')));
     });
@@ -736,7 +739,7 @@ test('FS-001..006 real gateway/controller bytes, preflight, read/list isolation,
           { path: 'scratch/never-written.txt', encoding: 'utf8', content: 'no', ifAbsent: true },
           { path: 'scratch/empty.txt', encoding: 'utf8', content: 'conflict', ifAbsent: true },
         ],
-      });
+      }, 'failure');
       assert.equal(prefail.phase, 'REJECTED');
       const checkAbsent = await callDevTool(ctx.h, ctx.f, ctx.token, 'read', {
         target: ctx.target, files: [{ path: 'scratch/never-written.txt' }],
@@ -782,7 +785,7 @@ test('FS-001..006 real gateway/controller bytes, preflight, read/list isolation,
       ctx.setModel(bom.replace('p', 'P'));
       const sameSizeEdit = await callDevTool(ctx.h, ctx.f, ctx.token, 'write', {
         target: ctx.target, expectedSourceRevision: oldRev, files: [{ path: 'scratch/after-edit.txt', encoding: 'utf8', content: 'no', ifAbsent: true }],
-      });
+      }, 'failure');
       assert.equal(sameSizeEdit.phase, 'REJECTED');
     });
   } finally {
@@ -805,7 +808,7 @@ test('OP-002/OP-005/COMPUTE-001..004 batch execution, late evidence, failure/dea
           { tool: 'delete', args: { paths: [{ path: 'scratch/nonexistent.txt', ifSha256: '0'.repeat(64) }] } },
           { tool: 'write', args: { files: [{ path: 'scratch/b2-skip.txt', encoding: 'utf8', content: 'skip', ifAbsent: true }] } },
         ],
-      });
+      }, 'failure');
       assert.equal(batch.phase, 'PARTIAL', JSON.stringify(batch));
       const b0 = await callDevTool(ctx1.h, ctx1.f, ctx1.token, 'read', {
         target: ctx1.target, files: [{ path: 'scratch/b0.txt', encoding: 'utf8' }, { path: 'scratch/b2-skip.txt' }],
@@ -838,7 +841,7 @@ test('OP-002/OP-005/COMPUTE-001..004 batch execution, late evidence, failure/dea
     await t.test('COMPUTE-001:failure-isolation', async () => {
       const timeoutRes = await callDevTool(ctx1.h, ctx1.f, ctx1.token, 'execute_js', {
         target: ctx1.target, js: 'while (true) {}', timeoutMs: 80, access: {},
-      });
+      }, 'failure');
       assert.equal(timeoutRes.phase, 'REJECTED');
       const c2Read = await callDevTool(ctx2.h, ctx2.f, ctx2.token, 'read', {
         target: ctx2.target, files: [{ path: 'main.pjs', encoding: 'utf8' }],
@@ -922,7 +925,7 @@ test('PREVIEW-002..005/FETCH-001..003 verified refresh/eval, diagnostics cursor 
       const ref1 = await callDevTool(ctx.h, ctx.f, ctx.token, 'page_refresh', { target: ctx.target, preambleJs: 'console.log("p1");' });
       assert.equal(ref1.phase, 'SUCCEEDED', JSON.stringify(ref1));
       ctx.setMutateDuringRefresh(true);
-      const conflictRef = await callDevTool(ctx.h, ctx.f, ctx.token, 'page_refresh', { target: ctx.target });
+      const conflictRef = await callDevTool(ctx.h, ctx.f, ctx.token, 'page_refresh', { target: ctx.target }, 'failure');
       assert.equal(conflictRef.phase, 'PARTIAL');
       const wsRow = await ctx.h.get(`${ADMIN}/workspaces/${ctx.f.workspaceId}`);
       await ctx.h.request(`${ADMIN}/workspaces/${ctx.f.workspaceId}/resolve`, {
@@ -955,14 +958,14 @@ test('PREVIEW-002..005/FETCH-001..003 verified refresh/eval, diagnostics cursor 
       assert.equal(d1.phase, 'SUCCEEDED');
       const cursor = payloadOf(d1).nextCursor as Record<string, unknown>;
       ctx.swapFrame();
-      const dSwapped = await callDevTool(ctx.h, ctx.f, ctx.token, 'preview_diagnostics', { target: ctx.target, cursor });
+      const dSwapped = await callDevTool(ctx.h, ctx.f, ctx.token, 'preview_diagnostics', { target: ctx.target, cursor }, 'failure');
       assert.equal(dSwapped.phase, 'REJECTED');
     });
 
     await t.test('FETCH-001:gateway-policy', async () => {
       const deniedHost = await callDevTool(ctx.h, ctx.f, ctx.token, 'fetch_url', {
         target: ctx.target, requests: [{ url: 'https://evil.example/a', path: 'scratch/no.txt', ifAbsent: true }], timeoutMs: 2000,
-      });
+      }, 'failure');
       assert.equal(deniedHost.phase, 'REJECTED');
     });
 
@@ -978,13 +981,13 @@ test('PREVIEW-002..005/FETCH-001..003 verified refresh/eval, diagnostics cursor 
         target: ctx.target, operationKey: postKey,
         requests: [{ method: 'POST', url: 'https://cdn.perchance.org/src.txt', body: 'hi', path: 'scratch/post.txt', ifAbsent: true }],
         timeoutMs: 3000,
-      });
+      }, 'failure');
       assert.equal(postUnknown.phase, 'UNKNOWN', JSON.stringify(postUnknown));
       assert.equal((await callDevTool(ctx.h, ctx.f, ctx.token, 'fetch_url', {
         target: ctx.target, operationKey: postKey,
         requests: [{ method: 'POST', url: 'https://cdn.perchance.org/src.txt', body: 'hi', path: 'scratch/post.txt', ifAbsent: true }],
         timeoutMs: 3000,
-      })).operationId, postUnknown.operationId);
+      }, 'failure')).operationId, postUnknown.operationId);
       const wsResolve = await ctx.h.get(`${ADMIN}/workspaces/${ctx.f.workspaceId}`);
       await ctx.h.request(`${ADMIN}/workspaces/${ctx.f.workspaceId}/resolve`, {
         expectedRevision: wsResolve.revision,
@@ -1020,7 +1023,7 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
   try {
     const ref = await callDevTool(ctx.h, ctx.f, ctx.token, 'page_refresh', { target: ctx.target });
     assert.equal(ref.phase, 'SUCCEEDED');
-    const noCap = await callDevTool(ctx.h, ctx.f, ctx.token, 'capture_page_image', { target: ctx.target });
+    const noCap = await callDevTool(ctx.h, ctx.f, ctx.token, 'capture_page_image', { target: ctx.target }, 'failure');
     assert.equal(noCap.phase, 'REJECTED');
   } finally {
     await ctx.close();
@@ -1076,7 +1079,7 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
       capReqs.length = 0;
       swapDuringCapture = false;
       raceDuringCapture = true;
-      const raced = await callDevTool(ctxCap.h, ctxCap.f, ctxCap.token, 'capture_page_image', { target: ctxCap.target });
+      const raced = await callDevTool(ctxCap.h, ctxCap.f, ctxCap.token, 'capture_page_image', { target: ctxCap.target }, 'failure');
       assert.equal(raced.phase, 'REJECTED');
       assert.equal(capReqs.includes('/api/v1/tab/image'), false);
     });
@@ -1087,7 +1090,7 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
       capReqs.length = 0;
       raceDuringCapture = false;
       swapDuringCapture = true;
-      const frameChanged = await callDevTool(ctxCap.h, ctxCap.f, ctxCap.token, 'capture_page_image', { target: ctxCap.target });
+      const frameChanged = await callDevTool(ctxCap.h, ctxCap.f, ctxCap.token, 'capture_page_image', { target: ctxCap.target }, 'failure');
       assert.equal(frameChanged.phase, 'REJECTED');
       assert.equal(capReqs.includes('/api/v1/tab/image'), false);
     });

@@ -2,9 +2,10 @@
 
 Local branch `codex/perch-remediation` began at `25c035e895cf04173199be1a6a4e02d3a145842d`. The pinned audit baseline has the same source tree. The E0 preservation archive verified against all 22 manifest entries. Missing A01 incident originals and historical implementation-plan bytes remain evidence limitations under the owner’s E0.02 amendment. The preserved evidence and clause-level ledger are in `/workspace/work/perch-remediation-evidence`.
 
-- R21 exact UTF-8 byte accounting is implemented on both Workspace storage authorities. Local focused verification passed 90 checks, and the committed workerd quota matrix passed 74 cases.
-- R32 IndexedDB authority fencing and atomic publication are in progress. Release acceptance remains pending.
-- Keep the package dependency order in the remediation specification. No release candidate has completed exact-source qualification.
+- R21 covers exact UTF-8 accounting in both Workspace storage authorities. Its committed workerd quota matrix passed 74 cases. R32 covers IndexedDB authority fencing and atomic publication. Real Firefox exercised invalidated queued writes, conflicting root commits and restart without discarding the surviving stage.
+- R33 has verified installation and Binding accounting with terminal and Stop reserves. Per-active-Binding control reserves and late-evidence conversion remain open. R22, R66, R30, R11, R40 and R20 also have partial implementation and focused evidence. The clause ledger records their remaining work and dependency edges.
+- Exact checkpoint `d9f8c3c` passed build, artifact verification and all 23 packaged Firefox cases. The full offline run completed 1,049 tests with 1,020 passing and 29 failures. The strict auditor recognized the browser inventory and rejected the offline tier. Its reports and the runtime SQL trace remain in the evidence directory.
+- Follow-up checks exercise the corrected MCP fixtures, first-admission SQL read budget, lost cancellation response and monotonic-clock fixture. The next clean tree requires unfiltered qualification again. No branch protection, deployed version or Owner acceptance is verified for this branch.
 
 ## Previous consolidation checkpoint
 

@@ -34,8 +34,9 @@ test('STORE-003 acknowledged compacted journal remains readable only under match
  const proof:VerifiedOperationJournal={scope:{installationId:crypto.randomUUID(),pairingInstanceId:crypto.randomUUID(),workspaceId:'ws',connectorId:'connector',assignmentGeneration:1,bindingGeneration:1,bindingRevision:1,epoch:1,nativeIdentityDigest:'a'.repeat(64),permissions:['COMPUTE'],expiresAt:now+5000,tabId:1,documentId:crypto.randomUUID()},operationId,grantId:'grant',phase:'SUCCEEDED',tool:'execute_js',deadlineMs,mayProgress:false,terminalDigest:'c'.repeat(64)};
  const row={operationId,digest:'b'.repeat(64),epoch:1,tool:'execute_js',createdAt:now-2000,deadlineMs,status:'SUCCEEDED',segments:[],steps:[],gatewayAcceptedAt:now-1500};
  assert.doesNotThrow(()=>validateJournalRead(row,proof));
+ assert.doesNotThrow(()=>validateJournalRead({...row,gatewayAcceptedAt:now+1000},proof));
  const {gatewayAcceptedAt:_,...unacknowledged}=row;
- for(const invalid of [unacknowledged,{...row,status:'UNKNOWN'},{...row,operationId:crypto.randomUUID()},{...row,resultExpiresAt:now},{...row,gatewayAcceptedAt:now+1000}])
+ for(const invalid of [unacknowledged,{...row,status:'UNKNOWN'},{...row,operationId:crypto.randomUUID()},{...row,resultExpiresAt:now},{...row,gatewayAcceptedAt:now-3000}])
    assert.throws(()=>validateJournalRead(invalid,proof),{code:'STORAGE_CORRUPT'});
  assert.throws(()=>validateJournalRead(row,{...proof,phase:'RUNNING',mayProgress:true,terminalDigest:null}),{code:'STORAGE_CORRUPT'});
  assert.throws(()=>validateJournalRead(row,{...proof,phase:'REJECTED'}),{code:'STORAGE_CORRUPT'});
