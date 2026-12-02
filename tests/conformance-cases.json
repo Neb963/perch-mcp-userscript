@@ -176,6 +176,26 @@
       "description": "Integration conformance verification for AUTH-005:target-discovery-honesty"
     },
     {
+      "id": "AUTH-006:provisional-grant-expiry",
+      "clauses": [
+        "AUTH-006"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 an abandoned pre-SDK authorization reservation expires after restart and recovers quota",
+      "description": "Lose the committed reservation acknowledgement before SDK issuance and exercise the real Registry alarm and quota recovery."
+    },
+    {
+      "id": "AUTH-006:malformed-v2-grant",
+      "clauses": [
+        "AUTH-006"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 an invalid finite v2 Grant is denied and retained outside the active quota",
+      "description": "Verify a finite v2 lifetime denies SDK access, frees active quota and remains inspectable after maintenance."
+    },
+    {
       "id": "AUTH-006:code-expiry",
       "clauses": [
         "AUTH-006"

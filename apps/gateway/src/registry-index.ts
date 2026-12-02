@@ -1,5 +1,6 @@
 import { SqlRecords } from "./sql.js";
 import { ApiError } from "./common.js";
+import { grantLifetimeValid, grantReservationDeadline } from './oauth-lifetime.js';
 import { CanonicalActivity, type ActivityStorageMode, type ActivityMigrationStatus, type ActivityPage } from "./activity-storage.js";
 type Event = Record<string,unknown>;
 type Key = { key: string };
@@ -101,7 +102,18 @@ export class RegistryIndex {
             if(!v||typeof v!=="object"||Array.isArray(v))throw new Error("SQLITE_RECORD_CORRUPT");
             let due:number|null=null, expires:number|null=null, hold=0;
             const event=v.event as Event|undefined;
-            if(kind==="approval"||kind==="grant"){due=expires=num(v.expiresAt); if(kind==="grant"&&v.state==="revoked"&&num(v.revokedAt)!==null)due=Number(v.revokedAt)+RETENTION;}
+            const malformedGrant=kind==='grant'&&!grantLifetimeValid(v);
+            if(kind==='approval'||kind==='grant'&&!malformedGrant){
+              due=expires=num(v.expiresAt);
+              if(kind==='grant'){
+                const reservation=grantReservationDeadline(v);
+                if(reservation!==undefined){
+                  expires=expires===null?reservation:Math.min(expires,reservation);
+                  due=reservation>0?expires:null;
+                }
+                if(v.state==='revoked'&&num(v.revokedAt)!==null)due=Number(v.revokedAt)+RETENTION;
+              }
+            }
             else if(kind==="idempotency")due=num(v.expires);
             else if(kind==="permit"&&v.state==="terminal"&&num(v.createdAt)!==null)due=Number(v.createdAt)+RETENTION;
             else if(kind==="terminal-notice"){
@@ -116,7 +128,8 @@ export class RegistryIndex {
                 this.setActivity(key.slice("terminal-notice/".length),"notice",event);
             }
             const workspace=kind==="terminal-notice"?key.split("/")[1]??"":String(v.workspaceId??"");
-            const state=kind==="agent"?(v.suspended?"suspended":"active"):String(v.state??v.phase??"");
+            const state=kind==='agent'?(v.suspended?'suspended':'active'):
+              malformedGrant?'invalid-lifetime':String(v.state??v.phase??'');
             this.db.query("INSERT INTO registry_entity_v1 VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET due=excluded.due,expires=excluded.expires,workspace=excluded.workspace,state=excluded.state,hold=excluded.hold,revision=excluded.revision,endpoint=excluded.endpoint",
               key,kind,due,expires,workspace,state,hold,kind==="library"?num(v.revision):null,kind==="agent"&&typeof v.endpoint==="string"?v.endpoint:null);
           }
@@ -189,6 +202,9 @@ export class RegistryIndex {
     return stage!=="NATIVE"&&stage!=="BLOCKED"&&(stage!=="VERIFIED"||this.activityMode==="native");
   }
   due(kind:Kind,now:number):string[]{this.sync();return this.db.query<Key>("SELECT key FROM registry_entity_v1 WHERE kind=? AND due IS NOT NULL AND due<? ORDER BY due LIMIT 128",kind,now).map(r=>r.key);}
+  refreshGrantProjection(key:string):void {
+    this.db.query('INSERT OR IGNORE INTO registry_dirty_v1(key) VALUES(?)',key);
+  }
   nextDue():number|undefined {this.sync();const times=(["approval","grant","permit","terminal-notice","idempotency"] as const).map(kind=>this.db.query<{due:number}>("SELECT due FROM registry_entity_v1 WHERE kind=? AND due IS NOT NULL ORDER BY due LIMIT 1",kind)[0]?.due).filter((n):n is number=>n!==undefined);return times.length?Math.min(...times):undefined;}
   count(kind:Kind):number {
     this.sync();

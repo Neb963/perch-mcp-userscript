@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, MAX_ACCESS_TOKEN_TTL_SECONDS, MAX_SINGLE_TIMER_MS, grantIsActive, grantCleanupDue, persistentAccessTokenTTL } from '../../apps/gateway/src/oauth-lifetime.js';
+
+test('REM-R23 finite v2 Grant lifetimes fail closed and remain available for inspection',()=>{
+  const now=1795000000000;
+  const malformed={contractVersion:2,state:'active',expiresAt:now+60_000};
+  assert.equal(grantIsActive(malformed,now),false);
+  assert.equal(grantCleanupDue(malformed,now+90_000),false);
+  assert.equal(grantIsActive({...malformed,expiresAt:null},now),true);
+  const legacy={state:'active',expiresAt:now+60_000};
+  assert.equal(grantIsActive(legacy,now),true);
+  assert.equal(grantCleanupDue(legacy,now+90_000),true);
+});
 test('F16 persistent Grants have no age-based expiry or cleanup; old finite and revoked records fail closed', () => {
   const now = 10 * 365 * 86400000;
   const persistent = {contractVersion:2,state:'active',expiresAt:null};

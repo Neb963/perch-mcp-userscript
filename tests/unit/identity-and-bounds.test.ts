@@ -154,12 +154,12 @@ test('AUTH-006 OAuth timing, timer overflow, origin checks and expiry ticks fail
     assert.throws(() => persistentAccessTokenTTL(bad));
   }
   const exp = 1795000000000;
-  const grant = { contractVersion: 2, state: 'active', expiresAt: exp, authorizationCodeExpiresAt: exp + 60_000 };
+  const grant = { state: 'active', expiresAt: exp, authorizationCodeExpiresAt: exp + 60_000 };
   assert.equal(grantIsActive(grant, exp - 1), true);
   assert.equal(grantIsActive(grant, exp), false);
   const y2038 = 2_147_483_648_000;
-  assert.equal(grantIsActive({ contractVersion: 2, state: 'active', expiresAt: y2038 }, y2038 - 1), true);
-  assert.equal(grantIsActive({ contractVersion: 2, state: 'active', expiresAt: y2038 }, y2038), false);
+  assert.equal(grantIsActive({ state: 'active', expiresAt: y2038 }, y2038 - 1), true);
+  assert.equal(grantIsActive({ state: 'active', expiresAt: y2038 }, y2038), false);
   assert.equal(origin('https://gateway.example/'), 'https://gateway.example');
   assert.equal(origin('http://127.0.0.1:8787/'), 'http://127.0.0.1:8787');
   assert.throws(() => origin('http://gateway.example/'));

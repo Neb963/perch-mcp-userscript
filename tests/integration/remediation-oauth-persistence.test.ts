@@ -1,9 +1,65 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { authorizeSyntheticOfflineAccess, refreshSyntheticSession, settleSyntheticOAuthTasks } from '../fixtures/oauth-refresh-client.js';
+import { approveSyntheticOfflineAccess, authorizeSyntheticOfflineAccess, refreshSyntheticSession, settleSyntheticOAuthTasks } from '../fixtures/oauth-refresh-client.js';
 import { createCapacityHarness } from './gateway-capacity-harness.js';
 const admin='/api/v1/admin';
 const base='https://capacity.test';
+
+test('REM-R23 an abandoned pre-SDK authorization reservation expires after restart and recovers quota',async()=>{
+  const h=await createCapacityHarness(0,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true',
+    REGISTRY_GRANT_BUDGET:'1'},{entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
+  try{
+    const connector=await h.request(admin+'/connectors',{expectedRevision:(await h.get(admin+'/state')).revision,label:'Reservation fixture'});
+    const fixture={agentId:String(connector.id),workspaceId:'',binding:{},lease:{},props:{},permissions:[]};
+    const approved=await approveSyntheticOfflineAccess(h,fixture);
+    await h.internal(h.registry,'/__fixture_faults',{dropAckPath:'/internal/oauth/consume',dropAcks:1});
+    const lost=await approved.complete();
+    assert.equal(lost.status,503);
+    const grants=async()=>((await h.get(admin+'/grants')).items as Record<string,unknown>[]);
+    const [reserved]=await grants();
+    assert.ok(reserved);
+    const deadline=Number(reserved.authorizationReservationExpiresAt);
+    assert.ok(Number.isSafeInteger(deadline)&&deadline>Date.now());
+    assert.equal(reserved.authorizationCodeExpiresAt,undefined);
+    const kv=await h.mf.getKVNamespace('OAUTH_KV');
+    assert.deepEqual((await kv.list({prefix:'grant:'})).keys,[]);
+    await h.internal(h.registry,'/__fixture_restart',{});
+    await h.internal(h.registry,'/__fixture_faults',{now:deadline+1001});
+    const alarm=await h.internal(h.registry,'/__fixture_alarm_if_due',{});
+    assert.equal(alarm.fired,true);
+    assert.ok(!(await grants()).some(row=>row.id===reserved.id));
+    await h.internal(h.registry,'/__fixture_faults',{now:Date.now()});
+    const session=await authorizeSyntheticOfflineAccess(h,fixture);
+    assert.equal(typeof session.refreshToken,'string');
+    assert.equal((await kv.list({prefix:'grant:'})).keys.length,1);
+  }finally{await h.close();}
+});
+
+test('REM-R23 an invalid finite v2 Grant is denied and retained outside the active quota',async()=>{
+  const h=await createCapacityHarness(0,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true',
+    REGISTRY_GRANT_BUDGET:'1'},{entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
+  try{
+    const connector=await h.request(admin+'/connectors',{expectedRevision:(await h.get(admin+'/state')).revision,label:'Lifetime fixture'});
+    const fixture={agentId:String(connector.id),workspaceId:'',binding:{},lease:{},props:{},permissions:[]};
+    const session=await authorizeSyntheticOfflineAccess(h,fixture);
+    const grants=async()=>((await h.get(admin+'/grants')).items as Record<string,unknown>[]);
+    const [original]=await grants();
+    assert.ok(original);
+    const expiresAt=Date.now()+60_000;
+    await h.internal(h.registry,'/__fixture_finite_v2_grant',{grantId:original.id,expiresAt});
+    const invoke=(token:string)=>h.mf.dispatchFetch(String(connector.endpoint),{
+      method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',
+        Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'}),
+    });
+    assert.equal((await invoke(session.accessToken)).status,403);
+    const valid=await authorizeSyntheticOfflineAccess(h,fixture);
+    assert.equal((await invoke(valid.accessToken)).status,200);
+    await h.internal(h.registry,'/__fixture_faults',{now:expiresAt+1001});
+    await h.internal(h.registry,'/__fixture_alarm',{});
+    assert.equal((await grants()).find(row=>row.id===original.id)?.expiresAt,expiresAt);
+  }finally{await h.close();}
+});
 
 for (const ttl of [900,1800,3600,7200,86400,604800,2592000,31536000,24*86400,315360000]) {
   test('F16 actual SDK persistent v2 consent, KV expiry and revocation: '+ttl+' seconds', {timeout:30_000}, async()=>{

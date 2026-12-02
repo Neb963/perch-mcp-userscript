@@ -85,6 +85,8 @@ export interface GrantRecord {
   authorizationCodeExchangeStarted?: boolean;
   /** Authoritative deadline from the first sealed callback publication, not a token lifetime. */
   authorizationCodeExpiresAt?: number;
+  /** Bounds consent capacity before calling the SDK to issue a code. */
+  authorizationReservationExpiresAt?:number;
   contractVersion?: 2;
   audience?: string;
   credentialEpoch?: number;
@@ -145,6 +147,7 @@ export interface AuthProps {
 }
 export class Registry {
   private records?: SqlRecords;
+  private cleanupScheduling:Promise<void>=Promise.resolve();
   private derived?: RegistryIndex;
   private storageWakeScheduled = false;
   private get catalog():RegistryIndex {
@@ -186,6 +189,7 @@ export class Registry {
     for (const key of this.catalog.due("grant",now)) {
       const grant = this.db.get<GrantRecord>(key);
       if (grant && grantCleanupDue(grant, now)) this.db.delete(key);
+      else if(grant)this.catalog.refreshGrantProjection(key);
     }
     for (const key of this.catalog.due("permit",now)) {
       const row = this.db.get<{ state: string; createdAt?: number }>(key);
@@ -243,11 +247,18 @@ export class Registry {
       await this.scheduleCleanup();
     });
   }
-  private async scheduleCleanup():Promise<void> {
-    const due=Math.min(this.catalog.nextDue()??Infinity,this.storagePending()?Date.now()+1000:Infinity), existing=await this.state.storage.getAlarm();
+  private scheduleCleanup():Promise<void> {
+    const pending=this.cleanupScheduling.then(()=>this.reconcileCleanupAlarm());
+    this.cleanupScheduling=pending.catch(()=>undefined);
+    return pending;
+  }
+  private async reconcileCleanupAlarm():Promise<void> {
+    const existing=await this.state.storage.getAlarm();
+    const now=Date.now();
+    const due=Math.min(this.catalog.nextDue()??Infinity,this.storagePending()?now+1000:Infinity);
     if(!Number.isFinite(due)){if(existing!==null)await this.state.storage.deleteAlarm();return;}
-    const next=Math.max(Date.now()+1000,due+1);
-    if(existing===null||existing<=Date.now()||next<existing)await this.state.storage.setAlarm(next);
+    const next=Math.max(now+1000,due+1);
+    if(existing===null||existing<=now||next<existing)await this.state.storage.setAlarm(next);
   }
   private storagePending(): boolean {
     const mode=this.env.CANONICAL_STORAGE_MODE??"legacy";
@@ -682,6 +693,7 @@ export class Registry {
               audience: a.audience, credentialEpoch: a.credentialEpoch } : {}),
             state: "active",
             clientId: a.clientId,
+            authorizationReservationExpiresAt:a.expiresAt,
             expiresAt: a.contractVersion === 2 ? null : Date.now() + 30 * 86400000,
             revision: 1,
           };
@@ -740,7 +752,7 @@ export class Registry {
             received.searchParams.get(key) !== value)
         ) throw new ApiError("INVALID_INPUT", "OAuth callback redirect does not match the approved client.");
         const g = this.db.get<GrantRecord>("grant/" + grantId);
-        if (!g || g.state !== "active" || g.agentId !== a.agentId ||
+        if (!grantIsActive(g) || g.agentId !== a.agentId ||
             g.workspaceId !== a.workspaceId || g.clientId !== a.clientId)
           throw new ApiError("REVOKED", "OAuth grant was invalidated.", 403);
         a.completionRedirect = redirectTo;
@@ -748,7 +760,8 @@ export class Registry {
         // The pinned SDK retains an unredeemed code for 600 seconds. Apply
         // the shorter contract deadline at the authoritative exchange
         // boundary; never edit the SDK's encrypted KV records.
-        this.db.put("grant/"+g.id,{...g,authorizationCodeExpiresAt:Date.now()+AUTHORIZATION_CODE_TTL_MS});
+        this.db.put("grant/"+g.id,{...g,authorizationCodeExpiresAt:
+          Math.min(Date.now()+AUTHORIZATION_CODE_TTL_MS,g.authorizationReservationExpiresAt??Infinity)});
         return { ok: true };
       }));
     }
@@ -1187,7 +1200,7 @@ export class Registry {
               epoch: w.epoch,
             });
           }
-          return result;
+          return authority;
         }),
       );
     }

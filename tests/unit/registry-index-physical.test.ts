@@ -37,7 +37,7 @@ test('R04 fresh Registry index avoids redundant kind/key B-tree while keyset pag
       .all('grant/','grant/\uffff',0);
   assert.match(query.map(x=>String(x.detail)).join(' '),/PRIMARY KEY/);
   for(let n=0;n<213;n++)f.db.put('grant/g'+String(n).padStart(4,'0'),{
-    id:'g'+n,state:'active',workspaceId:'workspace-1',expiresAt:null});
+    id:'g'+n,state:'active',workspaceId:'workspace-1',contractVersion:2,expiresAt:null});
   const first=f.index.page('grant',0,Date.now());
   const second=f.index.page('grant',100,Date.now());
   const third=f.index.page('grant',200,Date.now());
@@ -120,9 +120,9 @@ test('R04 partial workspace indexes preserve grant and Hold predicates with term
       f.db.put('terminal-notice/w1/old-'+i,{phase:'SUCCEEDED',expires:now+60000,
         event:{workspaceId:'w1',operationId:'old-'+i,tool:'read',phase:'SUCCEEDED',timestamp:now}});
     }
-    f.db.put('grant/active',{workspaceId:'w1',state:'active',expiresAt:null});
-    f.db.put('grant/revoked',{workspaceId:'w1',state:'revoked',revokedAt:now,expiresAt:null});
-    f.db.put('grant/foreign',{workspaceId:'w2',state:'active',expiresAt:null});
+    f.db.put('grant/active',{workspaceId:'w1',state:'active',contractVersion:2,expiresAt:null});
+    f.db.put('grant/revoked',{workspaceId:'w1',state:'revoked',contractVersion:2,revokedAt:now,expiresAt:null});
+    f.db.put('grant/foreign',{workspaceId:'w2',state:'active',contractVersion:2,expiresAt:null});
     assert.deepEqual(f.index.grants('w1'),['grant/active']);
     assert.equal(f.index.bindingBlocked('w1'),false);
     f.db.put('permit/live',{workspaceId:'w1',state:'consumed',createdAt:now});

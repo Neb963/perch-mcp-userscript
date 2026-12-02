@@ -59,6 +59,17 @@ class FixtureObject {
   }
   async fetch(request:Request):Promise<Response> {
     const path=new URL(request.url).pathname;
+    if(path==='/__fixture_finite_v2_grant'&&this.kind==='registry'){
+      const {grantId,expiresAt}=await request.json() as {grantId:string;expiresAt:number};
+      if(!/^[a-f0-9-]{36}$/.test(grantId)||!Number.isSafeInteger(expiresAt))throw Error('Invalid synthetic Grant fixture');
+      const db=new SqlRecords(this.state.storage),key='grant/'+grantId;
+      db.transaction(()=>{
+        const grant=db.get<Record<string,unknown>>(key);
+        if(grant?.contractVersion!==2||grant.state!=='active')throw Error('Only an active synthetic v2 Grant is eligible');
+        db.put(key,{...grant,expiresAt});
+      });
+      return Response.json({updated:true});
+    }
     if(path==='/__fixture_key_alarm'&&this.kind==='workspace'){
       const {retainUntil}=await request.json() as {retainUntil:number};
       const issued=retainUntil-7*86400000;

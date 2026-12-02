@@ -21,18 +21,35 @@ export function persistentAccessTokenTTL(raw: string | undefined): number {
   return ttl;
 }
 
-type GrantLifetime = { contractVersion?: number; state: string; expiresAt: number | null; revokedAt?: number; authorizationCodeExpiresAt?:number; authorizationCodeExchangeStarted?:boolean };
+type GrantLifetime = { contractVersion?: number; state: string; expiresAt: number | null; revokedAt?: number;
+  authorizationCodeExpiresAt?:number; authorizationReservationExpiresAt?:number; authorizationCodeExchangeStarted?:boolean };
+export function grantLifetimeValid(grant:{contractVersion?:unknown;expiresAt?:unknown}):boolean {
+  if(grant.contractVersion===2)return grant.expiresAt===null;
+  return grant.contractVersion===undefined&&typeof grant.expiresAt==='number'&&
+    Number.isSafeInteger(grant.expiresAt)&&grant.expiresAt>0;
+}
+export function grantReservationDeadline(grant:{authorizationCodeExchangeStarted?:unknown;
+  authorizationReservationExpiresAt?:unknown;authorizationCodeExpiresAt?:unknown}):number|undefined {
+  if(grant.authorizationCodeExchangeStarted===true)return undefined;
+  let deadline:number|undefined;
+  for(const stamp of [grant.authorizationReservationExpiresAt,grant.authorizationCodeExpiresAt]){
+    if(stamp===undefined)continue;
+    if(typeof stamp!=='number'||!Number.isSafeInteger(stamp)||stamp<=0)return 0;
+    deadline=deadline===undefined?stamp:Math.min(deadline,stamp);
+  }
+  return deadline;
+}
 export function grantIsActive(grant: GrantLifetime | null | undefined, now = Date.now()): boolean {
-  if (!grant || grant.state !== 'active') return false;
-  if(grant.authorizationCodeExpiresAt!==undefined&&!grant.authorizationCodeExchangeStarted&&
-    (!Number.isSafeInteger(grant.authorizationCodeExpiresAt)||grant.authorizationCodeExpiresAt<=now))return false;
-  return grant.contractVersion === 2 && grant.expiresAt === null ||
-    typeof grant.expiresAt === 'number' && Number.isSafeInteger(grant.expiresAt) && grant.expiresAt > now;
+  if (!grant || grant.state !== 'active' || !grantLifetimeValid(grant)) return false;
+  const reservation=grantReservationDeadline(grant);
+  if(reservation!==undefined&&reservation<=now)return false;
+  return grant.expiresAt===null||grant.expiresAt>now;
 }
 export function grantCleanupDue(grant: GrantLifetime, now: number): boolean {
+  if(!grantLifetimeValid(grant))return false;
   if (grant.state === 'revoked' && Number.isSafeInteger(grant.revokedAt))
     return grant.revokedAt! + 7 * 86400000 < now;
-  return (grant.authorizationCodeExpiresAt!==undefined&&!grant.authorizationCodeExchangeStarted&&
-    Number.isSafeInteger(grant.authorizationCodeExpiresAt)&&grant.authorizationCodeExpiresAt<=now)||
+  const reservation=grantReservationDeadline(grant);
+  return (reservation!==undefined&&reservation>0&&reservation<=now)||
     typeof grant.expiresAt === 'number' && Number.isSafeInteger(grant.expiresAt) && grant.expiresAt < now;
 }
