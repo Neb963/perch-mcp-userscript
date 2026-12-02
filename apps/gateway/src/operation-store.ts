@@ -256,9 +256,13 @@ export class OperationStore<T extends StoredOperation> {
   receiptDigest(key:string):string|undefined {return this.native?this.db.query<{receiptDigest:string|null}>(`SELECT receiptDigest FROM ${TABLE} WHERE key=?`,key)[0]?.receiptDigest??undefined:undefined;}
   put(key:string,value:T):void {
     this.db.transaction(()=>{
-      if(this.native)this.writeNative(key,value,true);
-      else this.db.put(key,value);
-      this.accounting.record(key,value);
+      if(this.native) {
+        const payloadChanged=this.writeNative(key,value,true);
+        if(payloadChanged||!this.accounting.ready)this.accounting.record(key,value);
+      } else {
+        this.db.put(key,value);
+        this.accounting.record(key,value);
+      }
     });
   }
   delete(key:string):void {
@@ -272,7 +276,7 @@ export class OperationStore<T extends StoredOperation> {
     for(const kind of PAYLOADS)this.db.query(`DELETE FROM operation_${kind}_v2 WHERE key=?`,key);
     this.db.query(`DELETE FROM ${TABLE} WHERE key=?`,key);
   }
-  private writeNative(key:string,value:T,guard=false):void {
+  private writeNative(key:string,value:T,guard=false):boolean {
     const next=shape(value);
     const record=value as StoredOperation&{operationId?:unknown};
     if(record.operationId!==undefined&&key!=='operation/'+record.operationId)corrupt();
@@ -306,6 +310,15 @@ export class OperationStore<T extends StoredOperation> {
       else if(previous?.[kind==='args'?'hasArgs':'hasResult']===1)
         this.db.query(`DELETE FROM operation_${kind}_v2 WHERE key=?`,key);
     }
+    if(!guard||!previous||previous.hasArgs!==next.hasArgs||previous.hasResult!==next.hasResult||
+       next.hasArgs===1||(next.hasResult===1&&(!next.receiptDigest||next.receiptDigest!==previous.receiptDigest))) return true;
+    // Native phase and notice updates can leave both sizes unchanged. The
+    // retained terminal digest already covers external result values. Inline
+    // arguments and late observations are available in the prior context row.
+    const prior=parsed(previous.context);
+    if(!object(prior))return corrupt();
+    return serializedBytes(JSON.stringify(prior.args))!==serializedBytes(JSON.stringify(value.args))||
+      serializedBytes(JSON.stringify(prior.lateObservation))!==serializedBytes(JSON.stringify(value.lateObservation));
   }
   /** One transaction, at most 16 logical records and 1 MiB JSON plus one accepted record. */
   prepareStep(limit=16):Record<string,unknown> {

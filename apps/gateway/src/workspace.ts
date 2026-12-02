@@ -255,13 +255,14 @@ export class Workspace {
   }
   private async drainTerminalOutboxOnce(): Promise<void> {
     let failed = false;
-    const retryAt = this.journal.pendingExists() ? this.db.get<number>("outbox-retry-at", 0) : 0;
+    const pending = this.journal.pendingKeys();
+    const retryAt = pending.length ? this.db.get<number>("outbox-retry-at", 0) : 0;
     if (retryAt > Date.now()) {
       // Ordinary traffic must not bypass a durable outage backoff.
       try { await this.scheduleAlarm(retryAt); } catch { /* Retain durable outbox. */ }
       return;
     }
-    for (const {key} of this.journal.pendingKeys()) {
+    for (const {key} of pending) {
       const op=this.operations.get(key);
       if(!op?.terminalAt||op.terminalNotified)continue;
       const error = (op.result as { error?: { code?: unknown } } | undefined)
