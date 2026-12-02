@@ -1,0 +1,103 @@
+import { browserToolSchemas, developmentToolArgs, requiredPermissionsV2, type BrowserToolV2 } from './development-v2.js';
+import type { SegmentRequest } from './operations-v2.js';
+import { ToolError } from './errors.js';
+
+type PlanTool = BrowserToolV2 | 'workspace_status_verified';
+type PlannedSegment = {
+  kind: SegmentRequest['kind'];
+  invocations: 1 | 2;
+  paths?: string[];
+  transferId?: string;
+  endpointDigests?: string[];
+};
+type PlannedAction = {
+  index: number;
+  tool: PlanTool;
+  argsDigest: string;
+  permissions: string[];
+  segments: PlannedSegment[];
+  publicationGroup?: number;
+};
+export type EffectPlan = {
+  version: 1;
+  target: string;
+  epoch: number;
+  permissions: string[];
+  actions: PlannedAction[];
+};
+
+const segment = (kind: SegmentRequest['kind']): PlannedSegment => ({kind,invocations:1});
+const publish = (paths:string[]): PlannedSegment => ({...segment('source-publication'),paths});
+const groupedMutation = (tool:PlanTool) => tool==='write'||tool==='rename'||tool==='delete';
+
+/** Record the maximum effect scope of canonical admitted arguments. A live
+ * permit must still prove the exact action and staged or captured bytes. */
+function planSegments(tool:PlanTool, args:Record<string,unknown>, fingerprint:(value:unknown)=>string):PlannedSegment[] {
+  switch(tool){
+    case 'read': case 'list_files': case 'generator_info': case 'preview_diagnostics': case 'workspace_status_verified':
+      return [];
+    case 'write': {
+      const request=browserToolSchemas.write.parse(args);
+      if('files' in request)return [publish(request.files.map(file=>file.path))];
+      if(request.mode==='commit')return [{...segment('source-publication'),transferId:request.transferId}];
+      return [];
+    }
+    case 'delete': return [publish(browserToolSchemas.delete.parse(args).paths.map(file=>file.path))];
+    case 'rename': return [publish(browserToolSchemas.rename.parse(args).moves.flatMap(move=>[move.from,move.to]))];
+    case 'execute_js': {
+      const request=browserToolSchemas.execute_js.parse(args);
+      const reads=[...new Set([...(request.access.read??[]),...(request.modules??[]).map(module=>module.path)])];
+      const writes=request.access.write??[];
+      return [
+        ...(reads.length||writes.length?[{...segment('read-view'),paths:[...new Set([...reads,...writes])]}]:[]),
+        ...(writes.length?[publish([...writes])]:[]),
+      ];
+    }
+    case 'capture_page_image': return [{kind:'capture',invocations:2}];
+    case 'page_eval': {
+      const request=browserToolSchemas.page_eval.parse(args);
+      return [segment('preview-effect'),...(request.resultPath?[publish([request.resultPath])]:[])];
+    }
+    case 'page_refresh': case 'set_viewport_size': return [segment('preview-effect')];
+    case 'save_generator': return [segment('save')];
+    case 'fetch_url': {
+      const {requests}=browserToolSchemas.fetch_url.parse(args);
+      return [
+        {...segment(requests[0]?.method==='POST'?'public-post':'public-get'),
+          endpointDigests:requests.map(request=>fingerprint(request.url))},
+        publish(requests.map(request=>request.path)),
+      ];
+    }
+    case 'fetch_generator': {
+      const {generators}=browserToolSchemas.fetch_generator.parse(args);
+      return [segment('public-get'),publish(generators.flatMap(({slug,paths})=>paths
+        ? paths.map(path=>'imports/'+slug+'/'+path) : ['imports/'+slug+'/']))];
+    }
+  }
+}
+
+export function deriveEffectPlan(input:{tool:string; args:Record<string,unknown>; target:string; epoch:number;
+  permissions:readonly string[]; recoveryOnly?:true},fingerprint:(value:unknown)=>string):EffectPlan {
+  if(input.tool!=='workspace_status_verified'&&!Object.hasOwn(developmentToolArgs,input.tool))
+    throw new ToolError('INVALID_INPUT','Unknown tool for effect planning.');
+  const tool=input.tool as PlanTool|'batch';
+  const batch=tool==='batch'?developmentToolArgs.batch.parse(input.args).actions:undefined;
+  const actions=batch??[{tool:tool as PlanTool,args:input.args}];
+  const ceiling=new Set(input.permissions);
+  let publicationGroup:number|undefined;
+  return {version:1,target:input.target,epoch:input.epoch,permissions:[...ceiling].sort(),
+    actions:actions.map(({tool,args},index)=>{
+      const permissions=tool==='workspace_status_verified'?['READ_SOURCE']:requiredPermissionsV2(tool,args);
+      if(!permissions.every(permission=>ceiling.has(permission)))
+        throw new ToolError('SCOPE_DENIED','The effect plan exceeds the admitted permission ceiling.');
+      // The publisher collapses each contiguous batch mutation group into a
+      // single publication. Paths remain associated with the original steps.
+      publicationGroup=batch&&groupedMutation(tool)?publicationGroup??index:undefined;
+      const executableArgs=batch&&groupedMutation(tool)?Object.fromEntries(Object.entries(args).filter(([key])=>key!=='base')):args;
+      return {index,tool,argsDigest:fingerprint(args),permissions:permissions.slice().sort(),
+        segments:input.recoveryOnly?[]:planSegments(tool,executableArgs,fingerprint),
+        ...(publicationGroup===undefined?{}:{publicationGroup}),
+      };
+    }),
+  };
+}

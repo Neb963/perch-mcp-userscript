@@ -24,6 +24,13 @@ export class Workspace extends ProductWorkspace {
       journal.put(key,{...row,terminalAt:Date.now()-600_001});
       return Response.json({ok:true});
     }
+    if(path==='/__fixture_operation_plan'){
+      const {operationId}=await request.json() as {operationId:string};
+      if(!/^[a-f0-9-]{36}$/.test(operationId))throw Error('Fixture needs an exact operation');
+      const journal=new OperationStore(new SqlRecords(this.fixtureState.storage),'legacy');
+      const row=journal.get('operation/'+operationId) as {effectPlan?:unknown;effectPlanDigest?:unknown}|undefined;
+      return Response.json({effectPlan:row?.effectPlan,effectPlanDigest:row?.effectPlanDigest});
+    }
     const response=await super.fetch(request);
     if(path==='/internal/admit'&&this.loseNextAdmission){
       this.loseNextAdmission=false;

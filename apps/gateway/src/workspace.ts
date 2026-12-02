@@ -24,6 +24,7 @@ import {
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
+import { deriveEffectPlan, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
@@ -66,6 +67,8 @@ interface Operation {
   sequence: number;
   argsDigest: string;
   argsCanonicalDigest?: string;
+  effectPlan?: EffectPlan;
+  effectPlanDigest?: string;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -951,6 +954,18 @@ export class Workspace {
           if (op.target && op.tool === 'write' && (args.mode === 'commit' || args.mode === 'abort'))
             op.transferRecoveryOnly = true;
           else throw new ApiError('EFFECT_UNKNOWN', 'Workspace holds an unresolved effect.', 409);
+        }
+        // Prepare versioned metadata alongside the original request. A
+        // mixed-version Worker can still complete its previously admitted
+        // records, and the existing permit policy does not consume this plan.
+        if(target&&b.effectPlanVersion===1){
+          try {
+            op.effectPlan=deriveEffectPlan({tool,args,target,epoch:op.epoch,permissions,
+              recoveryOnly:op.transferRecoveryOnly},versionedReceiptDigest);
+            op.effectPlanDigest=versionedReceiptDigest(op.effectPlan);
+          } catch {
+            throw new ApiError('INVALID_INPUT','Canonical effect planning failed before admission.');
+          }
         }
         if (all.length >= 8)
           throw new ApiError(

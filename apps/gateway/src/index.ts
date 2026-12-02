@@ -378,6 +378,7 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
             data = await rpc(stub,'/internal/admit',{
               ...inputScope,workspace:auth.workspace,policyRevision:auth.policyRevision,
               tool:verifiedStatus?'workspace_status_verified':call.name,args:verifiedStatus?{}:call.args,
+              effectPlanVersion:1,
               operationKey,mutating:!verifiedStatus&&hasEffectV2(name,call.args),
               requiredPermissions:needed,permissions:auth.grant.permissions.filter(permission=>auth.workspace.permissions.includes(permission)),
             });

@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {test} from 'node:test';
+import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
+import {deriveEffectPlan} from '../../packages/contracts/src/effect-plan.js';
+
+const target='w2.working.3.8';
+const fingerprint=(value:unknown)=>'v2:'+createHash('sha256').update(canonicalOperationJson(value)).digest('hex');
+
+test('REM-R07 admitted plans isolate preview, capture, network and staged destinations by action',()=>{
+  const permissions=['PREVIEW_CONTROL','CAPTURE_PREVIEW','PREVIEW_EXECUTE','FETCH_PUBLIC','READ_SOURCE','WRITE_SOURCE','COMPUTE'];
+  const plan=deriveEffectPlan({tool:'batch',target,epoch:6,permissions,args:{actions:[
+    {tool:'write',args:{files:[{path:'scratch/one.txt',content:'text',encoding:'utf8',ifAbsent:true}]}},
+    {tool:'rename',args:{base:'previous',moves:[{from:'scratch/one.txt',to:'scratch/two.txt',destination:'absent'}]}},
+    {tool:'capture_page_image',args:{}},
+    {tool:'page_eval',args:{js:'return "fixture";',resultPath:'scratch/eval.txt'}},
+    {tool:'fetch_url',args:{requests:[{url:'https://synthetic.example/source',path:'scratch/input.txt',ifAbsent:true}]}},
+    {tool:'execute_js',args:{js:'return 1;',access:{read:['scratch/input.txt']}}},
+  ]}},fingerprint);
+  assert.deepEqual(plan.actions.map(({index,publicationGroup,segments})=>({index,publicationGroup,segments})),[
+    {index:0,publicationGroup:0,segments:[{kind:'source-publication',invocations:1,paths:['scratch/one.txt']}]},
+    {index:1,publicationGroup:0,segments:[{kind:'source-publication',invocations:1,paths:['scratch/one.txt','scratch/two.txt']}]},
+    {index:2,publicationGroup:undefined,segments:[{kind:'capture',invocations:2}]},
+    {index:3,publicationGroup:undefined,segments:[{kind:'preview-effect',invocations:1},{kind:'source-publication',invocations:1,paths:['scratch/eval.txt']}]},
+    {index:4,publicationGroup:undefined,segments:[{kind:'public-get',invocations:1,endpointDigests:[fingerprint('https://synthetic.example/source')]},
+      {kind:'source-publication',invocations:1,paths:['scratch/input.txt']}]},
+    {index:5,publicationGroup:undefined,segments:[{kind:'read-view',invocations:1,paths:['scratch/input.txt']}]},
+  ]);
+  assert.equal(JSON.stringify(plan).includes('synthetic.example'),false);
+});
+
+test('REM-R07 no ordinary effects are planned for pure compute or recovery-only transfers',()=>{
+  const pure=deriveEffectPlan({tool:'execute_js',target,epoch:6,permissions:['COMPUTE'],args:{js:'return 1;',access:{}}},fingerprint);
+  assert.deepEqual(pure.actions[0]?.segments,[]);
+  const transfer={tool:'write',target,epoch:6,permissions:['READ_SOURCE','WRITE_SOURCE'],
+    args:{mode:'commit',transferId:'f104cd4a-ed7f-4f77-bdd7-b15539f4ca0b'}};
+  const ordinary=deriveEffectPlan(transfer,fingerprint);
+  assert.deepEqual(ordinary.actions[0]?.segments,[{kind:'source-publication',invocations:1,transferId:transfer.args.transferId}]);
+  assert.deepEqual(deriveEffectPlan({...transfer,recoveryOnly:true},fingerprint).actions[0]?.segments,[]);
+  assert.throws(()=>deriveEffectPlan({...transfer,permissions:['READ_SOURCE']},fingerprint),{code:'SCOPE_DENIED'});
+});

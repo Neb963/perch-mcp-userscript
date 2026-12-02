@@ -1666,6 +1666,16 @@
       "description": "Integration conformance verification for OP-001:receipt-retry"
     },
     {
+      "id": "OP-001:durable-effect-plan",
+      "clauses": [
+        "OP-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 retains a versioned plan with durable admission and an exact delivery-control replay",
+      "description": "Read the persisted plan, compare its action intent with independently encoded admitted arguments, then verify replay and terminal retention."
+    },
+    {
       "id": "OP-002:admission-delivery-outcome",
       "clauses": [
         "OP-002"

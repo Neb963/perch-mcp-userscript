@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import {createCapacityHarness} from './gateway-capacity-harness.js';
-import {developmentFixtureFlags,issueSyntheticToken,upgradeSyntheticDevelopment} from '../fixtures/optimization-client.js';
+import {developmentFixtureFlags,issueSyntheticToken,syntheticMcp,upgradeSyntheticDevelopment} from '../fixtures/optimization-client.js';
 
 test('REM-R11 adjudicates definite rejections and lost admissions without confusing execution with result delivery',async()=>{
   const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
@@ -64,4 +65,35 @@ test('REM-R11 adjudicates definite rejections and lost admissions without confus
     assert.equal(older.structuredContent.resultAvailability,'TOO_LARGE');
     assert.equal((older.structuredContent.error as {code:string}).code,'RESULT_TOO_LARGE');
   } finally {await h.close();}
+});
+
+test('REM-R07 retains a versioned plan with durable admission and an exact delivery-control replay',async()=>{
+  const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
+  try{
+    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f),token=await issueSyntheticToken(h,f);
+    const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+    const file={path:'scratch/planned.txt',ifAbsent:true,encoding:'utf8',content:'synthetic'};
+    const args={target,operationKey,files:[file]};
+    const admitted=await syntheticMcp(h,f,token,'write',args);
+    assert.equal(admitted.phase,'ADMITTED');
+    const operationId=String(admitted.operationId);
+    const stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+    const stored=()=>h.internal(stub,'/__fixture_operation_plan',{operationId});
+    const snapshot=await stored();
+    const plan=snapshot.effectPlan as {version:number;target:string;epoch:number;actions:unknown[]};
+    assert.equal(plan.version,1);
+    assert.equal(plan.target,target);
+    assert.equal(plan.epoch,admitted.epoch);
+    const canonical='{"files":[{"content":"synthetic","encoding":"utf8","ifAbsent":true,"path":"scratch/planned.txt"}]}';
+    assert.deepEqual(plan.actions,[{index:0,tool:'write',argsDigest:'v2:'+createHash('sha256').update(canonical).digest('hex'),
+      permissions:['READ_SOURCE','WRITE_SOURCE'],segments:[{kind:'source-publication',invocations:1,paths:[file.path]}]}]);
+    assert.match(String(snapshot.effectPlanDigest),/^v2:[a-f0-9]{64}$/);
+    assert.equal(JSON.stringify(plan).includes('synthetic'),false);
+    const retry=await syntheticMcp(h,f,token,'write',{...args,waitMs:2});
+    assert.equal(retry.operationId,operationId);
+    await h.browser(f,'poll',{waitMs:0});
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'VERIFIED'}});
+    assert.deepEqual(await stored(),snapshot);
+  }finally{await h.close();}
 });
