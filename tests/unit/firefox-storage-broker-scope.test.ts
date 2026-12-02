@@ -580,11 +580,10 @@ test('REM-R30 private staging crosses proof expiry intervals without extending t
 });
 
 test('REM-R30 separately refreshed maintenance and capacity proofs verify elapsed work against the same scope',async t=>{
-  const store=new MemoryStore();
-  await store.set('perch:installation-id',installation);
   let now=Date.now(),epoch=scope.epoch,replaceEpoch=false;
+  const store=Object.assign(new MemoryStore(),{checkBindingRoom:async()=>{now+=6000;}});
+  await store.set('perch:installation-id',installation);
   t.mock.method(Date,'now',()=>now);
-  store.checkBindingRoom=async()=>{now+=6000;};
   store.pruneBindingTransfers=async()=>{
     now+=6000;
     if(replaceEpoch)epoch++;
