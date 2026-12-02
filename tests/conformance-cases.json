@@ -2180,6 +2180,16 @@
       "description": "Integration conformance obligation for REL-001:package-isolation"
     },
     {
+      "id": "REL-002:release-status",
+      "clauses": [
+        "REL-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/verification-scope.test.ts",
+      "name": "REM-R73 targeted, failed, cancelled and changed-tree checkpoints cannot qualify a release",
+      "description": "Check the exact full status marker and independent diagnostic workflow guards."
+    },
+    {
       "id": "REL-002:run-inventory",
       "clauses": [
         "REL-002"

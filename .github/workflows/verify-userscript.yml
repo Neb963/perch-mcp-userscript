@@ -2,12 +2,19 @@ name: Verify Perch MCP
 
 on:
   pull_request:
+  merge_group:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       qualification:
         description: Run qualification diagnostics even after an independent check fails
         type: boolean
         default: false
+      targeted_base:
+        description: Use targeted checks from this successfully qualified main commit
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -38,25 +45,33 @@ jobs:
         id: scope
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ inputs.targeted_base }}
           EVENT: ${{ github.event_name }}
+          DIAGNOSTICS: ${{ inputs.qualification }}
         run: |
           set -o pipefail
           scope=full
           previous=unavailable
-          if [[ "$EVENT" == pull_request && "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE^{commit}" && git merge-base --is-ancestor "$BEFORE" HEAD; then
-            if candidate=$(git diff --name-only --no-renames -z "$BEFORE" HEAD | node scripts/verification-scope.mjs) && [[ "$candidate" == docs || "$candidate" == knowledge || "$candidate" == artifact ]]; then
-              if previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify-userscript.yml/runs?head_sha=$BEFORE&status=completed" --jq '.workflow_runs[0].conclusion // empty') && [[ -n "$previous" ]]; then
-                scope="$candidate"
-              fi
+          if [[ "$EVENT" == workflow_dispatch && "$DIAGNOSTICS" != true && "$BEFORE" =~ ^[0-9a-f]{40}$ ]] &&
+             git cat-file -e "$BEFORE^{commit}" && git merge-base --is-ancestor "$BEFORE" HEAD &&
+             git merge-base --is-ancestor "$BEFORE" origin/main; then
+            if candidate=$(git diff --name-only --no-renames -z "$BEFORE" HEAD | node scripts/verification-scope.mjs) &&
+               [[ "$candidate" == docs || "$candidate" == knowledge || "$candidate" == artifact ]] &&
+               qualified_run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify-userscript.yml/runs?head_sha=$BEFORE&branch=main&event=push&status=success" --jq '.workflow_runs[0].id // empty') &&
+               [[ "$qualified_run" =~ ^[0-9]+$ ]] &&
+               [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$qualified_run/jobs" --jq '.jobs[] | select(.name=="Full release qualification") | .conclusion')" == success ]] &&
+               gh run download "$qualified_run" --repo "$GITHUB_REPOSITORY" --name perch-full-release-qualification --dir "$RUNNER_TEMP/perch-qualified-base" &&
+               node scripts/qualification-marker.mjs check "$RUNNER_TEMP/perch-qualified-base/full-qualification.json" "$GITHUB_REPOSITORY" "$qualified_run" "$BEFORE" "$(git rev-parse "$BEFORE^{tree}")"; then
+              scope="$candidate"
+              previous="$qualified_run"
             fi
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           {
             echo "### Verification scope: $scope"
             echo "Exact checkout: $(git rev-parse HEAD)"
-            echo "Previous checkpoint: ${BEFORE:-none}; prior run conclusion: ${previous:-unavailable}"
-            echo "Targeted checks are not release qualification and do not resolve previous source failures."
+            echo "Trusted successful full base run: $previous"
+            echo "Targeted checks cannot satisfy Full release qualification."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Validate engineering documents
         run: node scripts/check-handoff.mjs
@@ -64,7 +79,7 @@ jobs:
         if: steps.scope.outputs.scope != 'full'
         run: git diff --check "$BEFORE" HEAD
         env:
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ inputs.targeted_base }}
       - name: Verify scope selection
         run: node --experimental-strip-types --test tests/unit/verification-scope.test.ts
       - uses: actions/setup-node@v4
@@ -80,7 +95,7 @@ jobs:
         if: steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'artifact'
         run: npm run typecheck
       - name: Unit and integration tests
-        if: steps.scope.outputs.scope == 'full'
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' && (success() || inputs.qualification == true) }}
         run: timeout --signal=TERM --kill-after=10s 2400s node scripts/run-test-qualification.mjs offline "$RUNNER_TEMP/test-evidence.json" "$RUNNER_TEMP/test-run-manifest.json"
       - name: Knowledge and specification consistency
         if: steps.scope.outputs.scope == 'knowledge'
@@ -99,7 +114,7 @@ jobs:
           BENCHMARK_NATIVE=false timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-internal.ts "$RUNNER_TEMP/capacity-internal-legacy.json"
           BENCHMARK_NATIVE=true timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-internal.ts "$RUNNER_TEMP/capacity-internal-native.json"
       - name: Publish offline cost measurements
-        if: steps.scope.outputs.scope == 'full'
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' }}
         uses: actions/upload-artifact@v4
         with:
           name: perch-mcp-cost-evidence
@@ -122,7 +137,7 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' && (success() || inputs.qualification == true) }}
         run: npx wrangler deploy --dry-run --config apps/gateway/wrangler.jsonc
       - name: Provision pinned Firefox Developer Edition
-        if: steps.scope.outputs.scope == 'full' && steps.artifacts.outcome == 'success'
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.artifacts.outcome == 'success' && (success() || inputs.qualification == true) }}
         id: firefox
         shell: bash
         run: |
@@ -148,7 +163,7 @@ jobs:
           cat "$install/firefox.sha512" >> "$RUNNER_TEMP/firefox-runtime.txt"
           echo "$install/bin" >> "$GITHUB_PATH"
       - name: Packaged Firefox browser conformance (local fixtures only)
-        if: steps.scope.outputs.scope == 'full' && steps.firefox.outcome == 'success'
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.firefox.outcome == 'success' && (success() || inputs.qualification == true) }}
         shell: bash
         run: |
           set -euo pipefail
@@ -178,6 +193,17 @@ jobs:
             ${{ runner.temp }}/browser-xpi.sha256
           if-no-files-found: error
           retention-days: 30
+      - name: Record successful full release qualification
+        if: ${{ success() && steps.scope.outputs.scope == 'full' }}
+        run: node scripts/qualification-marker.mjs write "$RUNNER_TEMP/full-qualification.json" "$RUNNER_TEMP/conformance.json"
+      - name: Publish exact qualification marker
+        if: ${{ success() && steps.scope.outputs.scope == 'full' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: perch-full-release-qualification
+          path: ${{ runner.temp }}/full-qualification.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Publish tested release packages
         if: steps.scope.outputs.scope == 'full'
         uses: actions/upload-artifact@v4
@@ -192,3 +218,24 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
+
+
+  full-release-qualification:
+    name: Full release qualification
+    needs: verify
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful verification
+        env:
+          VERIFICATION_RESULT: ${{ needs.verify.result }}
+        run: test "$VERIFICATION_RESULT" = success
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: perch-full-release-qualification
+          path: ${{ runner.temp }}/perch-qualification
+      - name: Require a full marker for this exact tree
+        run: node scripts/qualification-marker.mjs check "$RUNNER_TEMP/perch-qualification/full-qualification.json" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
