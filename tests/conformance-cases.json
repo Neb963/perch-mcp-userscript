@@ -153,14 +153,6 @@
       "description": "Verify exact admitted read-view digest, action order and non-advancement after denial"
     },
     {
-      "id": "AUTH-003:capture-segment-window",
-      "clauses": ["AUTH-003"],
-      "tier": "Integration",
-      "file": "tests/integration/firefox-capture-proof.test.ts",
-      "name": "XPI capture proof requires original running SDK operation, exact consumed segment and current Grant",
-      "description": "Verify repeated capture authorization retains the first segment issuance and expiry"
-    },
-    {
       "id": "AUTH-003:issued-segment-window",
       "clauses": ["AUTH-003"],
       "tier": "Integration",
@@ -434,6 +426,7 @@
     {
       "id": "CAP-001:original-permit",
       "clauses": [
+        "AUTH-003",
         "CAP-001"
       ],
       "tier": "Integration",
