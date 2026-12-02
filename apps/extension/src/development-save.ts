@@ -1,6 +1,7 @@
 import { BrowserError, digest, equalIdentity, type NativeSnapshot } from './native-types.js';
 import { NativeEffectNotInvoked } from './adapter.js';
 import type { DevelopmentContext } from './development-v2.js';
+import type { ActiveSegmentPermit } from './segment-invocation.js';
 import { SavedSourceReader } from './lifecycle.js';
 
 type Reader = () => Promise<NativeSnapshot>;
@@ -55,16 +56,19 @@ export async function saveDevelopment(args: Record<string,unknown>, context: Dev
     state:'INTENT',kind:'SAVE',paths:Object.keys(intended.files),baseRevision:intended.revision,
     createdAt:Date.now(),identity:intended.identity,plannedHash:intended.revision});
   let dispatched = false;
+  let permit:ActiveSegmentPermit|void;
   try {
     const result = await adapter.save(intended.revision,{
       operationId,permission:true,previousSavedSnapshot,readSavedSnapshot,assertCurrent:context.assertCurrent,
       onDispatch: async () => {
         const inputDigest = await digest(JSON.stringify([context.envelope.target,intended.revision,previousSavedSnapshot.revision]));
-        await context.permit('save',inputDigest);
+        permit=await context.permit('save',inputDigest);
         await context.assertCurrent();
+        permit?.assertCurrent();
         await context.vfs.persistSaveJournal({...row,state:'DISPATCHED'});
         dispatched = true;
       },
+      beforeInvoke:()=>permit?.consume(),
     });
     await context.vfs.persistSaveJournal({...row,state:result.status});
     if (result.status === 'SUCCEEDED') await context.vfs.settleCheckpointRetention().catch(() => undefined);

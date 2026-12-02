@@ -189,3 +189,26 @@ test('REM-R07 staged compute publication seals admitted paths after the same act
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
   }finally{await h.close();}
 });
+
+test('REM-R08 the Registry clamps the original segment to its exact shorter lease',async()=>{
+  const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
+  try{
+    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f,2);
+    const token=await issueSyntheticToken(h,f);
+    const admitted=await syntheticMcp(h,f,token,'write',{target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),
+      files:[{path:'scratch/permit.txt',encoding:'utf8',content:'fixture',ifAbsent:true}]});
+    const operationId=admitted.operationId;
+    const ws=h.wns.get(h.wns.idFromName(f.workspaceId));
+    await h.browser(f,'poll',{waitMs:0});
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const lease=await h.internal(ws,'/__fixture_narrow_lease',{remaining:4000});
+    const permit=await h.browser(f,'segment',{operationId,action:{index:0},
+      segment:{sequence:0,kind:'source-publication',digest:'a'.repeat(64)}});
+    assert.equal(permit.operationId,operationId);
+    assert.equal(permit.target,target);
+    assert.equal(permit.kind,'source-publication');
+    assert.equal(permit.expiresAt,lease.expiresAt);
+    assert.ok(Number(permit.expiresAt)>Number(permit.issuedAt));
+    assert.ok(Number(permit.expiresAt)-Number(permit.issuedAt)<=4000);
+  }finally{await h.close();}
+});

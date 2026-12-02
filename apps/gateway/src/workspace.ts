@@ -34,7 +34,7 @@ import { MaintenanceIndex } from "./maintenance-index.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
 import { toolResultSchema } from "../../../packages/contracts/src/index.js";
-import { captureProofSchema, operationKeySchema, segmentActionSchema, segmentRequestSchema, stagedPublicationPayload, stagedPublicationSealSchema } from '../../../packages/contracts/src/operations-v2.js';
+import { captureProofSchema, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema, stagedPublicationPayload, stagedPublicationSealSchema } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope, OperationKeys } from './operation-keys.js';
 import { encodeTarget } from '../../../packages/contracts/src/target.js';
 import type { AuthProps, WorkspaceRecord } from "./registry.js";
@@ -1696,17 +1696,21 @@ export class Workspace {
           throw new ApiError('SCOPE_DENIED','This segment does not accept a staged compute publication.',403);
       }
       const elapsedExpired = captureElapsedDeadline(Math.min(op.deadlineMs,l.expiresAt));
-      const granted = await rpc(registry(this.env), '/internal/v2/segment', {
+      const granted = await rpc<{issuedAt:unknown;expiresAt:unknown}>(registry(this.env), '/internal/v2/segment', {
         props: op.props, agentId: op.agentId, target: op.target, workspaceId: l.workspaceId,
         epoch: l.epoch, bindingRevision: l.bindingRevision, operationId: op.operationId,
         permissions: op.requiredPermissions, mutating: op.mutating, tool: op.tool, segment,
+        operationDeadlineMs:op.deadlineMs,leaseExpiresAt:l.expiresAt,
         ...(actionIndex===undefined?{}:{actionIndex,...(stageSeal===undefined?{}:{stageSeal})}),
       });
       const latest = this.operations.get('operation/' + op.operationId);
       const active = this.db.get<Lease>('lease');
+      const window=segmentWindowSchema.safeParse({issuedAt:granted.issuedAt,expiresAt:granted.expiresAt});
+      if(!window.success||window.data.expiresAt>Math.min(l.expiresAt,op.deadlineMs))
+        throw new ApiError('GATEWAY_DEGRADED','Registry returned an invalid segment deadline.',503);
       if (latest?.phase !== 'RUNNING' || latest.cancelRequested || !active ||
           active.epoch !== l.epoch || active.secretHash !== l.secretHash ||
-          active.expiresAt <= Date.now() || elapsedExpired() || this.operationExpired(latest))
+          active.expiresAt <= Date.now() || elapsedExpired() || this.operationExpired(latest)||window.data.expiresAt<=Date.now())
         throw new ApiError('CANCELLED', 'Operation authority changed before segment delivery.', 409);
       this.traceOperation(latest,'SEGMENT_ISSUED',undefined,maintenance);
       return json(granted);

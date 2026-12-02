@@ -44,10 +44,13 @@ test('XPI capture proof requires original running SDK operation, exact consumed 
     await h.browser(f,'reply',{operationId:e.operationId,phase:'RUNNING'});
     await assert.rejects(proof(),/SCOPE_DENIED/);
     const digest=createHash('sha256').update(capturePermitPayload(scope,1024)).digest('hex');
-    await h.browser(f,'segment',{operationId:e.operationId,segment:{sequence:0,kind:'capture',digest}});
+    const issued=await h.browser(f,'segment',{operationId:e.operationId,segment:{sequence:0,kind:'capture',digest}});
     const accepted=await proof();
     assert.equal(accepted.operationId,e.operationId);assert.equal(accepted.digest,digest);
     assert.ok(Number(accepted.expiresAt)>Date.now()&&Number(accepted.expiresAt)<=scope.deadlineMs);
+    assert.equal(accepted.issuedAt,issued.issuedAt);
+    assert.equal(accepted.expiresAt,issued.expiresAt);
+    assert.deepEqual(await proof(),accepted);
     await assert.rejects(proof({...scope,grantId:'other-grant'}),/SCOPE_DENIED/);
     await assert.rejects(proof({...scope,draftId:'other-draft'}),/SCOPE_DENIED/);
     await assert.rejects(proof({...scope,previewEpoch:2}),/SCOPE_DENIED/);

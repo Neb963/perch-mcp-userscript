@@ -12,13 +12,14 @@ import type { VirtualFileSystem } from './vfs.js';
 import { fetchPublic, validatePublicFetchUrl } from './public-fetch.js';
 import { readPublicGenerator } from './public-generator.js';
 import { captureElapsedBudget } from '../../../packages/contracts/src/canonical-operation.js';
+import type { ActiveSegmentPermit } from './segment-invocation.js';
 
 export interface DevelopmentContext {
   envelope: BrowserEnvelopeV2;
   vfs: VirtualFileSystem;
   signal: AbortSignal;
   assertCurrent: () => Promise<void>;
-  permit(kind: SegmentRequest['kind'], digest: string, action?:Partial<SegmentAction>): Promise<void>;
+  permit(kind: SegmentRequest['kind'], digest: string, action?:Partial<SegmentAction>): Promise<ActiveSegmentPermit|void>;
   recordStep(step: Omit<BatchStep, 'result'>): Promise<void>;
   transferCapture?(result:unknown,index:number):Promise<unknown>;
   additional(name: BrowserToolV2, args: Record<string, unknown>, scope: FilesystemCallScope,
@@ -580,7 +581,8 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
   try {
     await context.assertCurrent();
     const effect = await digest(JSON.stringify(args.requests));
-    await context.permit(post ? 'public-post' : 'public-get', effect);
+    const permit=await context.permit(post ? 'public-post' : 'public-get', effect);
+    let invoked=false;
     for (const request of args.requests) {
       await context.assertCurrent();
       const time = Math.min(args.timeoutMs ?? 30_000, operationRemaining());
@@ -590,6 +592,11 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
         approvedHosts: hosts, allowPost: post, method: request.method, fetchImpl,
         ...(request.method === 'POST' ? {body:request.body} : {}), timeoutMs:time,
         maxBytes:16 * 1024 * 1024 - transferred, signal:context.signal,
+        beforeInvoke:()=>{
+          if(invoked)permit?.assertCurrent();
+          else permit?.consume();
+          invoked=true;
+        },
       });
       transferred += response.bytes.length;
       rawWrites.push({path:request.path, bytes:response.bytes});
@@ -652,7 +659,14 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
     privateToken = preflight.token;
   }
   try {
-  await context.permit('public-get', await digest(JSON.stringify(args.generators)));
+  const permit=await context.permit('public-get', await digest(JSON.stringify(args.generators)));
+  let invoked=false;
+  const fetchAuthorized:typeof fetch=(...request)=>{
+    if(invoked)permit?.assertCurrent();
+    else permit?.consume();
+    invoked=true;
+    return (fetchImpl??fetch)(...request);
+  };
   for (const generator of args.generators) {
     await context.assertCurrent();
     const remaining = Math.min(args.timeoutMs ?? 30_000, operationRemaining());
@@ -665,9 +679,9 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
     let first: Awaited<ReturnType<typeof readPublicGenerator>>;
     let second: Awaited<ReturnType<typeof readPublicGenerator>>;
     try {
-      first=await readPublicGenerator(generator.slug,fetchImpl,controller.signal);
+      first=await readPublicGenerator(generator.slug,fetchAuthorized,controller.signal);
       await context.assertCurrent();
-      second=await readPublicGenerator(generator.slug,fetchImpl,controller.signal);
+      second=await readPublicGenerator(generator.slug,fetchAuthorized,controller.signal);
     } catch(error) {
       if(controller.signal.aborted && !context.signal.aborted)
         throw new BrowserError('TIMEOUT','Public source verification exceeded its deadline.');
@@ -800,7 +814,7 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     operationKey:operation.operationKey,
     transferRecoveryOnly: operation.transferRecoveryOnly,
     assertCurrent:context.assertCurrent,
-    authorizePublication: input=>action.permit('source-publication',input.digest),
+    authorizePublication: async input=>{await action.permit('source-publication',input.digest);},
   });
   const run = async (name: BrowserToolV2, args: Record<string,unknown>, stepIndex?:number) => {
     await context.assertCurrent();

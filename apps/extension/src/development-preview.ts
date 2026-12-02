@@ -304,7 +304,7 @@ export class DevelopmentPreview {
       ? await digest(expected.files[resultPath]!)
       : local?.files.find(file => file.path === resultPath)?.sha256;
     const inputDigest = await digest(JSON.stringify([name,callArgs,expected.revision,initialEpoch]));
-    await context.permit('preview-effect',inputDigest);
+    const permit=await context.permit('preview-effect',inputDigest);
     let privateToken: string | null = null;
     let publicationStarted = false;
     if (writePrivate && privateKey) {
@@ -324,13 +324,14 @@ export class DevelopmentPreview {
           signal,
           assertCurrent: async () => {
             await assertActive();
+            permit?.assertCurrent();
             if ((await context.vfs.adapter.snapshot()).revision !== expected.revision)
               throw new BrowserError('STALE_REVISION','Native draft changed before preview dispatch.');
             await assertActive();
             if (name!=='page_refresh' && initialEpoch!==this.observeEpoch())
               throw new BrowserError('STALE_EPOCH','Preview document changed before dispatch.');
           },
-          onDispatch: () => { dispatched = true; },
+          onDispatch: () => { permit?.consume();dispatched = true; },
         }) as Record<string,unknown>;
       } catch (error) {
         if (!dispatched) {

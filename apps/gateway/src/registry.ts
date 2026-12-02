@@ -41,7 +41,8 @@ import {
   assignmentCount, changeAssignmentIndex, discoverAssignments, initializeAssignments, permissionCeiling,
   projectAssignment, projectWorkspaceCapabilities, currentAssignmentObservation, requireAssignment, resolveTarget,
 } from './assignments.js';
-import { capturePermitPayload, captureProofSchema, segmentRequestSchema, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { capturePermitPayload, captureProofSchema, MAX_SEGMENT_LIFETIME_MS, segmentRequestSchema, segmentWindowSchema,
+  type SegmentRequest, type SegmentWindow } from '../../../packages/contracts/src/operations-v2.js';
 import { carriesAdmittedIntent, dispatchIdentityPayload, dispatchIntentSchema, type DispatchIntent } from '../../../packages/contracts/src/effect-plan.js';
 import { versionedReceiptDigest } from './operation-store.js';
 import { capabilityObservationSchema, type CapabilityObservation, nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
@@ -1180,7 +1181,7 @@ export class Registry {
         const {workspace:w,grant,agent,policyRevision}=this.authorize({...b,
           permissions:['PREVIEW_CONTROL','CAPTURE_PREVIEW'],mutating:false,tool:'capture_page_image'});
         const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string;
-          segments?:SegmentRequest[];transferRecoveryOnly?:true}|undefined>('permit/'+id(scope.operationId));
+          segments?:SegmentRequest[];segmentWindows?:(SegmentWindow|null)[];transferRecoveryOnly?:true}|undefined>('permit/'+id(scope.operationId));
         const segment=parent?.segments?.at(-1);
         if(scope.deadlineMs<=Date.now()||scope.target!==b.target||scope.workspaceId!==w.id||
           scope.connectorId!==agent.id||scope.grantId!==grant.id||scope.assignmentGeneration!==w.assignmentGeneration||
@@ -1191,7 +1192,11 @@ export class Registry {
           parent.epoch!==w.epoch||parent.target!==scope.target||parent.grantId!==grant.id||
           segment?.kind!=='capture'||segment.digest!==proofDigest)
           throw new ApiError('SCOPE_DENIED','Capture has no exact current consumed segment.',403);
-        return {operationId:scope.operationId,digest:proofDigest,expiresAt:Math.min(scope.deadlineMs,Date.now()+5000)};
+        const window=segmentWindowSchema.safeParse(parent.segmentWindows?.[segment.sequence]);
+        if(!window.success||window.data.expiresAt<=Date.now())
+          throw new ApiError('TIMEOUT','The original capture segment expired.',409);
+        return {operationId:scope.operationId,digest:proofDigest,issuedAt:window.data.issuedAt,
+          expiresAt:Math.min(scope.deadlineMs,window.data.expiresAt)};
       }));
     }
     if (path === '/internal/v2/segment') {
@@ -1200,6 +1205,10 @@ export class Registry {
       if (!parsed.success || (b.props as AuthProps | undefined)?.contractVersion !== 2)
         throw new ApiError('INVALID_INPUT', 'Exact v2 segment required.');
       const segment = parsed.data;
+      const {operationDeadlineMs,leaseExpiresAt}=b;
+      if(typeof operationDeadlineMs!=='number'||typeof leaseExpiresAt!=='number'||
+         !Number.isSafeInteger(operationDeadlineMs)||!Number.isSafeInteger(leaseExpiresAt))
+        throw new ApiError('INVALID_INPUT','The original segment deadlines are required.');
       return json(this.db.transaction(() => {
         const {workspace: w, grant,policyRevision} = this.authorize({...b,resultAccess:false});
         const operationId = id(b.operationId);
@@ -1208,7 +1217,7 @@ export class Registry {
           grantId?: string; segments?: SegmentRequest[]; transferRecoveryOnly?: true;
           dispatchPlanVersion?:2|3|4; allowedKinds?:SegmentRequest['kind'][]; intentBoundary?:SegmentBoundary;
           actionBoundary?:SegmentActionBoundary;actionCursor?:{step:number;used:number};
-          segmentActions?:SegmentActionReceipt[]} | undefined>(key);
+          segmentActions?:SegmentActionReceipt[];segmentWindows?:(SegmentWindow|null)[];deadlineMs?:number;planDigest?:string} | undefined>(key);
         if (!parent || parent.state !== 'consumed' || parent.workspaceId !== w.id || parent.grantId !== grant.id ||
             parent.target !== b.target || parent.epoch !== w.epoch || b.epoch !== w.epoch ||
             b.bindingRevision !== w.bindingRevision)
@@ -1220,6 +1229,10 @@ export class Registry {
         const previous = parent.segments ?? [];
         if (segment.sequence !== previous.length || previous.length >= 128)
           throw new ApiError('CONFLICT', 'Segment permit is already consumed or out of sequence.', 409);
+        const issuedAt=Date.now(),expiresAt=Math.min(issuedAt+MAX_SEGMENT_LIFETIME_MS,leaseExpiresAt,operationDeadlineMs,
+          parent.deadlineMs??parent.actionBoundary?.deadlineMs??parent.intentBoundary?.deadlineMs??Infinity);
+        if(expiresAt<=issuedAt)
+          throw new ApiError('TIMEOUT','The lease or operation expired before the segment was issued.',409);
         if(parent.dispatchPlanVersion===3){
           if(!parent.intentBoundary)
             throw new ApiError('GATEWAY_DEGRADED','The retained segment boundary is unavailable.',503);
@@ -1256,10 +1269,16 @@ export class Registry {
           actionCursor=++used===expected.invocations?{step:step+1,used:0}:{step,used};
           actionReceipt={actionIndex:expected.index,...(typeof stageSeal==='string'?{stageSeal,planDigest:plan.planDigest}:{})};
         }
-        this.db.put(key, {...parent, segments: [...previous, segment],...(actionCursor?{actionCursor}:{}),
+        const window={issuedAt,expiresAt};
+        const segmentWindows=parent.segmentWindows??previous.map(()=>null);
+        if(segmentWindows.length!==previous.length)
+          throw new ApiError('GATEWAY_DEGRADED','The retained segment windows are inconsistent.',503);
+        this.db.put(key, {...parent, segments: [...previous, segment],segmentWindows:[...segmentWindows,window],
+          ...(actionCursor?{actionCursor}:{}),
           ...(actionReceipt?{segmentActions:[...parent.segmentActions??[],actionReceipt]}:{})});
-        return {operationId, sequence: segment.sequence, digest: segment.digest,
-          expiresAt: Date.now() + 5000,...actionReceipt};
+        return {operationId, sequence: segment.sequence,kind:segment.kind,digest:segment.digest,target:b.target,
+          workspaceId:w.id,connectorId:grant.agentId,grantId:grant.id,bindingRevision:w.bindingRevision,epoch:w.epoch,
+          ...(parent.planDigest?{planDigest:parent.planDigest}:{}),...window,...actionReceipt};
       }));
     }
     if (path === "/internal/dispatch") {
@@ -1276,11 +1295,15 @@ export class Registry {
           let allowedKinds:SegmentRequest['kind'][]|undefined;
           let intentBoundary:SegmentBoundary|undefined;
           let actionBoundary:SegmentActionBoundary|undefined;
+          let deadlineMs:number|undefined;
+          let planDigest:string|undefined;
           if(b.dispatchIntent!==undefined){
             const parsed=dispatchIntentSchema.safeParse(b.dispatchIntent);
             if(!parsed.success||result.grant.contractVersion!==2||typeof b.target!=='string')
               throw new ApiError('INVALID_INPUT','Exact versioned dispatch attempt required.');
             const intent=parsed.data,now=Date.now();
+            deadlineMs=intent.deadlineMs;
+            planDigest=intent.planDigest;
             if(intent.version===2)allowedKinds=intent.allowedKinds;
             if(intent.version===3)intentBoundary={boundary:intent.boundary,deadlineMs:intent.deadlineMs,
               permissionRevision:intent.permissionRevision,policyRevision:intent.policyRevision};
@@ -1333,6 +1356,8 @@ export class Registry {
             ...(allowedKinds ? {dispatchPlanVersion:2,allowedKinds} : {}),
             ...(intentBoundary ? {dispatchPlanVersion:3,intentBoundary} : {}),
             ...(actionBoundary ? {dispatchPlanVersion:4,actionBoundary} : {}),
+            ...(deadlineMs===undefined?{}:{deadlineMs}),
+            ...(planDigest===undefined?{}:{planDigest}),
             ...(transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
           });
           if (!transferRecoveryOnly && requiresGeneratorReservation(String(b.tool ?? ''), b.mutating === true) && w.binding) {

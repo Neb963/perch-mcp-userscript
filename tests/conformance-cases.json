@@ -153,6 +153,38 @@
       "description": "Verify exact admitted read-view digest, action order and non-advancement after denial"
     },
     {
+      "id": "AUTH-003:capture-segment-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Integration",
+      "file": "tests/integration/firefox-capture-proof.test.ts",
+      "name": "XPI capture proof requires original running SDK operation, exact consumed segment and current Grant",
+      "description": "Verify repeated capture authorization retains the first segment issuance and expiry"
+    },
+    {
+      "id": "AUTH-003:issued-segment-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R08 the Registry clamps the original segment to its exact shorter lease",
+      "description": "Verify the original Registry segment window uses the shorter lease deadline"
+    },
+    {
+      "id": "AUTH-003:local-segment-cancellation",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/segment-invocation.test.ts",
+      "name": "REM-R08 the final synchronous invocation rechecks cancellation and the acquisition budget",
+      "description": "Verify the invocation fence checks the current operation immediately before consumption"
+    },
+    {
+      "id": "AUTH-003:local-segment-deadline",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/segment-invocation.test.ts",
+      "name": "REM-R08 original segment authority expires at five seconds across wall-clock rollback",
+      "description": "Verify the original segment authority expires on time and may be spent only once"
+    },
+    {
       "id": "AUTH-003:private-compute-seal",
       "clauses": ["AUTH-003"],
       "tier": "Unit",

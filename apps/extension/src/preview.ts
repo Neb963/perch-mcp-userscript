@@ -624,7 +624,7 @@ export class NativeProtocolPreviewBridge implements PreviewBridge {
     const {frame,view,origin}=this.target(),callerId=`perch-${crypto.randomUUID()}`;
     return new Promise((resolve,reject)=>{
       let settled=false;
-      const finish=(error?:ExecutionError,result?:unknown)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',aborted);this.options.host.removeEventListener('message',message as EventListener);frame.removeEventListener('load',loaded);error?reject(error):resolve(result)};
+      const finish=(error?:unknown,result?:unknown)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',aborted);this.options.host.removeEventListener('message',message as EventListener);frame.removeEventListener('load',loaded);error?reject(error):resolve(result)};
       const aborted=()=>finish(new ExecutionError((signal?.reason?.code==='TIMEOUT'||signal?.reason?.name==='TimeoutError')?'TIMEOUT':'CANCELLED',
         'Preview reply observation was cancelled after dispatch. Reconcile before retrying.', 'UNKNOWN'));
       const loaded=()=>finish(new ExecutionError('STALE_EPOCH','Native preview document reloaded during evaluation.','UNKNOWN'));
@@ -648,7 +648,7 @@ export class NativeProtocolPreviewBridge implements PreviewBridge {
         return;
       }
       signal?.addEventListener('abort',aborted,{once:true});
-      effect?.onDispatch();
+      try {effect?.onDispatch();} catch(error){finish(error);return;}
       try{view.postMessage({command:'evaluateJs',callerId,js},origin)}catch{finish(new ExecutionError('UNSUPPORTED_INTERFACE','Browser refused the fixed native preview command.'))}
     });
   }

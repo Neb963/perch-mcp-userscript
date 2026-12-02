@@ -60,6 +60,10 @@ export const segmentRequestSchema = z.strictObject({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type SegmentRequest = z.infer<typeof segmentRequestSchema>;
+export const MAX_SEGMENT_LIFETIME_MS=5000;
+export const segmentWindowSchema=z.strictObject({issuedAt:generation.min(1),expiresAt:generation.min(1)})
+  .refine(({issuedAt,expiresAt})=>expiresAt>issuedAt&&expiresAt-issuedAt<=MAX_SEGMENT_LIFETIME_MS);
+export type SegmentWindow=z.infer<typeof segmentWindowSchema>;
 
 const stagedWriteSchema = z.tuple([z.string().min(1).max(512), z.string().regex(/^[a-f0-9]{64}$/).nullable()]);
 export const segmentActionSchema = z.strictObject({

@@ -1,6 +1,7 @@
 import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { parsePublicFetchDestination } from '../../../packages/contracts/src/public-fetch.js';
 import { ExecutionError } from './compute.js';
+import { BrowserError } from './native-types.js';
 
 export interface PublicFetchOptions {
   /** Exact hosts explicitly approved by the Operator; no wildcards or model-provided additions. */
@@ -12,6 +13,7 @@ export interface PublicFetchOptions {
   maxBytes?: number;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
+  beforeInvoke?:()=>void;
 }
 export interface PublicFetchResult { bytes: Uint8Array; status: number; contentType: string; textPreview?: string; url: string }
 const encoder = new TextEncoder();
@@ -41,6 +43,7 @@ export async function fetchPublic(raw: string, options: PublicFetchOptions): Pro
   const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeout);
   let dispatched = false;
   try {
+    options.beforeInvoke?.();
     dispatched = true;
     const response = await (options.fetchImpl ?? fetch)(url.href, { method, ...(options.body === undefined ? {} : { body: options.body }), credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal: controller.signal, headers: { Accept: '*/*' } });
     if (response.redirected || response.status >= 300 && response.status <= 399 || response.type === 'opaqueredirect' || response.type === 'opaque' || response.url && new URL(response.url).origin !== url.origin) throw new ExecutionError('PATH_DENIED', 'Fetch redirects and opaque responses are denied.');
@@ -67,6 +70,7 @@ export async function fetchPublic(raw: string, options: PublicFetchOptions): Pro
     const textPreview = /^(?:text\/|application\/(?:json|javascript|xml|[^;]+\+json))/.test(contentType) ? new TextDecoder().decode(data.subarray(0, 8192)).slice(0, 2000) : undefined;
     return { bytes: data, status: response.status, contentType, textPreview, url: url.href };
   } catch (error) {
+    if(!dispatched&&error instanceof BrowserError)throw error;
     const state = method === 'POST' && dispatched ? 'UNKNOWN' : 'NONE';
     if (error instanceof ExecutionError) throw new ExecutionError(error.code, error.message, state);
     throw new ExecutionError(options.signal?.aborted ? 'CANCELLED' : timedOut ? 'TIMEOUT' : 'PROVIDER_REJECTED', options.signal?.aborted ? 'Public fetch was cancelled.' : timedOut ? 'Public fetch exceeded its deadline.' : 'Public fetch failed; check the approved host, CORS and network. Redirects are not followed.', state);

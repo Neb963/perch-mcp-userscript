@@ -1,4 +1,5 @@
-import { browserEnvelopeV2, stagedPublicationPayload, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { browserEnvelopeV2, MAX_SEGMENT_LIFETIME_MS, segmentWindowSchema, stagedPublicationPayload, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { retainSegmentPermit } from './segment-invocation.js';
 import { parseTarget, type CapabilityObservation } from '../../../packages/contracts/src/target.js';
 import { executeDevelopment, successfulDevelopmentEffect, type DevelopmentContext } from './development-v2.js';
 import type { NotificationChannel } from "./notifications.js";
@@ -1316,14 +1317,19 @@ export class BrowserController {
         const action=lease.segmentActionVersion===2?{...details,index:details?.index??0}:undefined;
         intent.segments.push(segment);
         await writeJournal(intent);
+        const requestExpired=captureElapsedDeadline(Math.min(lease.expiresAt,envelope.deadlineMs,Date.now()+MAX_SEGMENT_LIFETIME_MS));
         const permit = await this.transport.tab('/api/v1/tab/segment', {
           ...this.ids(lease),operationId,segment,...(action?{action}:{}),
-        },lease.leaseCredential,{signal}) as {operationId?:unknown;sequence?:unknown;digest?:unknown;expiresAt?:number;
+        },lease.leaseCredential,{signal}) as {operationId?:unknown;sequence?:unknown;digest?:unknown;expiresAt?:number;issuedAt?:unknown;
+          kind?:unknown;target?:unknown;workspaceId?:unknown;connectorId?:unknown;grantId?:unknown;bindingRevision?:unknown;epoch?:unknown;
           actionIndex?:unknown;stageSeal?:unknown;planDigest?:unknown};
         if (permit.operationId!==operationId || permit.sequence!==segment.sequence ||
             permit.digest!==inputDigest || !Number.isSafeInteger(permit.expiresAt) || permit.expiresAt!<=Date.now())
           throw new BrowserError('REVOKED','Segment receipt is unavailable or stale.');
-        if(action&&permit.actionIndex!==action.index)
+        if(action&&(permit.actionIndex!==action.index||permit.kind!==kind||permit.target!==envelope.target||
+          permit.workspaceId!==envelope.workspaceId||permit.connectorId!==envelope.connectorId||permit.grantId!==envelope.grantId||
+          permit.bindingRevision!==envelope.bindingRevision||permit.epoch!==envelope.epoch||
+          typeof permit.planDigest!=='string'||!versionedOperationDigest.test(permit.planDigest)))
           throw new BrowserError('SCOPE_DENIED','The segment receipt does not identify the admitted action.');
         if(action?.publication){
           if(typeof permit.planDigest!=='string'||!versionedOperationDigest.test(permit.planDigest)||
@@ -1331,8 +1337,14 @@ export class BrowserController {
                operationId,target:envelope.target},segment,action)))}`)
             throw new BrowserError('SCOPE_DENIED','The segment receipt does not seal the staged publication.');
         }
+        const window=segmentWindowSchema.safeParse({issuedAt:permit.issuedAt,expiresAt:permit.expiresAt});
+        if((action||permit.issuedAt!==undefined)&&(!window.success||window.data.expiresAt>Math.min(envelope.deadlineMs,lease.expiresAt)))
+          throw new BrowserError('SCOPE_DENIED','The original segment window does not match the lease or operation.');
+        const original=window.success?retainSegmentPermit(window.data,assertTimeAndLease,requestExpired):undefined;
         trace('SEGMENT_ISSUED',undefined,inputDigest);
         await assertCurrent();
+        original?.assertCurrent();
+        return original;
       },
       recordStep: async step => {
         intent.steps[step.index]=step;

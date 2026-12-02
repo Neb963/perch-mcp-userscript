@@ -12,6 +12,7 @@ export interface SaveContext {
   readSavedSnapshot(): Promise<NativeSnapshot>;
   /** Durable dispatch fence, persisted before invoking native Save. */
   onDispatch?(): Promise<void>;
+  beforeInvoke?(): void;
   receipt?: { status: string };
 }
 /** The live adapter observed a stop after the journal fence but before calling native code. */
@@ -501,6 +502,7 @@ export class NativeAdapter {
         if (typeof this.page.app?.saveGenerator !== 'function')
           throw new BrowserError('UNSUPPORTED_INTERFACE', 'Native Save method became unavailable.');
       }
+      context.beforeInvoke?.();
     } catch (error) {
       if (context.onDispatch) throw new NativeEffectNotInvoked(error);
       throw error;
