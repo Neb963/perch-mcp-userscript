@@ -69,7 +69,7 @@ export class OperationIndex<T extends IndexedOperation> {
             if(typeof o.dispatchAttempt.id!=='string'||!Number.isSafeInteger(o.dispatchAttempt.reconcileAt))throw new Error('SQLITE_RECORD_CORRUPT');
             deadlines.push(o.dispatchAttempt.reconcileAt);
           }
-          if (terminal && o.result !== undefined) deadlines.push(terminal + RESULT_MS);
+          if (retention !== null && o.result !== undefined) deadlines.push(terminal + RESULT_MS);
           if (normalize) deadlines.push(0);
           if (retention !== null) deadlines.push(retention);
           this.db.query("INSERT INTO operation_index_v1 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET sequence=excluded.sequence, created=excluded.created, terminal=excluded.terminal, phase=excluded.phase, active=excluded.active, pending=excluded.pending, hold=excluded.hold, leaseBlock=excluded.leaseBlock, retention=excluded.retention, due=excluded.due, argSize=excluded.argSize, resultSize=excluded.resultSize",

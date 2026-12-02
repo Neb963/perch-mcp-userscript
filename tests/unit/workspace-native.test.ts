@@ -7,8 +7,60 @@ import { OperationStore, type StoredOperation } from '../../apps/gateway/src/ope
 function fixture(){const sqlite=new DatabaseSync(':memory:');const storage={sql:{exec(sql:string,...args:(string|number|null)[]){const q=sqlite.prepare(sql);const rows=/^\s*(SELECT|EXPLAIN)/i.test(sql)?q.all(...args):(q.run(...args),[]);return{toArray:()=>rows,rowsRead:rows.length,rowsWritten:0};}},transactionSync<T>(fn:()=>T){sqlite.exec('BEGIN');try{const result=fn();sqlite.exec('COMMIT');return result;}catch(error){sqlite.exec('ROLLBACK');throw error;}}}as unknown as DurableObjectStorage;return{sqlite,db:new SqlRecords(storage),close:()=>sqlite.close()};}
 function op(id:string,n=1){return{operationId:id,sequence:n,phase:'SUCCEEDED',tool:'read',createdAt:Date.now()-1000,deadlineMs:Date.now()+30000,terminalAt:Date.now(),terminalNotified:true,argsDigest:'a'.repeat(64),workspaceId:'workspace',epoch:1,bindingRevision:1,tabInstanceId:'tab',permissions:['READ_SOURCE'],requiredPermissions:['READ_SOURCE'],mutating:false,props:{grantId:'grant',agentId:'agent',workspaceId:'workspace',bindingRevision:1},agentId:'agent',traceId:'trace',result:{operationId:id,status:'SUCCEEDED',effectState:'VERIFIED',data:{text:'😀'.repeat(40000)}},custom:{explicitNull:null,empty:''}};}
 function finish<T extends StoredOperation>(store:OperationStore<T>,max=500){for(let i=0;i<max&&!store.native;i++)store.prepareStep();assert.equal(store.native,true);}
-test('typed canonical migration preserves chunked Unicode, missing/null extensions and restart progress',()=>{const f=fixture();try{for(let n=0;n<35;n++)f.db.put('operation/op-'+n,op('op-'+n,n));let store=new OperationStore<ReturnType<typeof op>>(f.db,'prepare');for(let n=0;n<5;n++)store.prepareStep(2);const progress=store.progress();store=new OperationStore(f.db,'prepare');assert.deepEqual(store.progress(),progress);for(let n=0;n<200&&store.progress().stage!=='READY';n++)store.prepareStep();assert.equal(store.progress().stage,'READY');assert.equal(store.native,false);const original=f.db.get('operation/op-2');assert.deepEqual(store.get('operation/op-2'),original);const next=new OperationStore<ReturnType<typeof op>>(f.db,'native');finish(next);assert.equal(f.db.get('schema'),2);for(let n=0;n<35;n++)assert.deepEqual(next.get('operation/op-'+n),opSnapshot(f.db,'operation/op-'+n));const disabled=new OperationStore<ReturnType<typeof op>>(f.db,'legacy');assert.equal(disabled.native,true);const changed=disabled.get('operation/op-2')!;changed.custom.explicitNull=null;(changed as ReturnType<typeof op>&{resolution?:unknown}).resolution={observed:'latest'};disabled.put('operation/op-2',changed);assert.deepEqual((new OperationStore<ReturnType<typeof op>>(f.db,'legacy').get('operation/op-2')as ReturnType<typeof op>&{resolution?:unknown}).resolution,{observed:'latest'});assert.throws(()=>f.db.put('operation/op-2',original),/INCOMPATIBLE_OPERATION_WRITER/);}finally{f.close();}});
+test('typed canonical migration preserves chunked Unicode, missing/null extensions and restart progress',()=>{const f=fixture();try{for(let n=0;n<35;n++)f.db.put('operation/op-'+n,op('op-'+n,n));let store=new OperationStore<ReturnType<typeof op>>(f.db,'prepare');for(let n=0;n<5;n++)store.prepareStep(2);const progress=store.progress();store=new OperationStore(f.db,'prepare');assert.deepEqual(store.progress(),progress);for(let n=0;n<200&&store.progress().stage!=='READY';n++)store.prepareStep();assert.equal(store.progress().stage,'READY');assert.equal(store.native,false);const original=f.db.get('operation/op-2');assert.deepEqual(store.get('operation/op-2'),original);const next=new OperationStore<ReturnType<typeof op>>(f.db,'native');finish(next);assert.equal(f.db.get('schema'),3);for(let n=0;n<35;n++)assert.deepEqual(next.get('operation/op-'+n),opSnapshot(f.db,'operation/op-'+n));const disabled=new OperationStore<ReturnType<typeof op>>(f.db,'legacy');assert.equal(disabled.native,true);const changed=disabled.get('operation/op-2')!;changed.custom.explicitNull=null;(changed as ReturnType<typeof op>&{resolution?:unknown}).resolution={observed:'latest'};disabled.put('operation/op-2',changed);assert.deepEqual((new OperationStore<ReturnType<typeof op>>(f.db,'legacy').get('operation/op-2')as ReturnType<typeof op>&{resolution?:unknown}).resolution,{observed:'latest'});assert.throws(()=>f.db.put('operation/op-2',original),/INCOMPATIBLE_OPERATION_WRITER/);}finally{f.close();}});
 function opSnapshot(db:SqlRecords,key:string){return db.get(key);}
+test('REM-R21 bounded byte backfill preserves canonical payloads, receipts and concurrent changes',()=>{
+  const f=fixture();
+  try {
+    const variants=['ASCII','😀','漢字','e\u0301','"\\\n\u0000','\ud800',undefined];
+    const originals=variants.map((text,index)=>{
+      const operationId='unicode-'+index;
+      return {
+        ...op(operationId,index),
+        result:text===undefined?undefined:{text},
+        lateObservation:index===1 ? {text:'補足'} : undefined,
+        terminalResultDigest:'a'.repeat(64),
+      };
+    });
+    for(const row of originals)f.db.put('operation/'+row.operationId,row);
+    let store=new OperationStore(f.db,'legacy');
+    const before=store.accountingProgress();
+    assert.equal(store.payloadUsage(),undefined);
+    f.sqlite.exec(`CREATE TRIGGER fixture_byte_fault BEFORE INSERT ON op_bytes_v1
+      WHEN NEW.key='operation/unicode-2' BEGIN SELECT RAISE(ABORT, 'fixture byte backfill fault'); END`);
+    assert.throws(()=>store.prepareAccounting(),/fixture byte backfill fault/);
+    assert.deepEqual(store.accountingProgress(),before);
+    assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM op_bytes_v1').get()?.n,0);
+    assert.deepEqual(f.db.get('operation/unicode-2'),JSON.parse(JSON.stringify(originals[2])));
+    f.sqlite.exec('DROP TRIGGER fixture_byte_fault');
+    store.prepareAccounting();
+    store.prepareAccounting();
+    assert.equal(store.accountingProgress().phase,'VERIFY');
+    const newest={...originals[0]!,result:{text:'変更'}};
+    // Simulate an older supported canonical writer before shadow cutover.
+    f.db.put('operation/'+newest.operationId,newest);
+    originals[0]=newest;
+    store=new OperationStore(f.db,'legacy');
+    for(let step=0;step<12&&!store.accountingReady;step++)store.prepareAccounting();
+    const bytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value)??'');
+    const expected={
+      argBytes:0,
+      resultBytes:originals.reduce((sum,row)=>sum+bytes(row.result),0),
+      lateBytes:originals.reduce((sum,row)=>sum+bytes(row.lateObservation),0),
+    };
+    assert.deepEqual(store.payloadUsage(),expected);
+    assert.equal(store.accountingProgress().accountingVersion,1);
+    assert.equal(f.db.get('schema'),3);
+    assert.deepEqual(store.get('operation/unicode-1'),JSON.parse(JSON.stringify(originals[1])));
+    const removed=originals[2]!;
+    store.put('operation/'+removed.operationId,{...removed,result:undefined});
+    assert.deepEqual(store.payloadUsage(),{...expected,resultBytes:expected.resultBytes-bytes(removed.result)});
+    assert.equal(store.get('operation/'+removed.operationId)?.terminalResultDigest,removed.terminalResultDigest);
+    assert.deepEqual(new OperationStore(f.db,'legacy').payloadUsage(),store.payloadUsage());
+  } finally {
+    f.close();
+  }
+});
 test('migration tracks old-writer update/delete/insert while backfilling and never cuts over stale rows',()=>{const f=fixture();try{for(let n=0;n<20;n++)f.db.put('operation/op-'+String(n).padStart(2,'0'),op('op-'+String(n).padStart(2,'0'),n));let store=new OperationStore<ReturnType<typeof op>>(f.db,'native');store.prepareStep(2);const updated={...op('op-00',0),resolution:{observed:null}};f.db.put('operation/op-00',updated);f.db.delete('operation/op-01');f.db.put('operation/earlier',op('earlier',99));store=new OperationStore(f.db,'native');finish(store);assert.deepEqual(store.get('operation/op-00'),updated);assert.equal(store.get('operation/op-01'),undefined);assert.deepEqual(store.get('operation/earlier'),f.db.get('operation/earlier'));assert.equal(store.stats().eligible,20);}finally{f.close();}});
 test('corruption blocks migration without marker switch or guessed default and leaves legacy bytes intact',()=>{const f=fixture();try{f.db.put('operation/corrupt',{phase:'RUNNING',tool:'read',sequence:1,createdAt:1,deadlineMs:'not-time'});const store=new OperationStore(f.db,'native');assert.throws(()=>store.prepareStep(),/SQLITE_RECORD_CORRUPT/);assert.equal(store.native,false);assert.equal(f.db.get('schema'),undefined);assert.equal(f.db.get<{deadlineMs:string}>('operation/corrupt').deadlineMs,'not-time');assert.equal(store.progress().stage,'BLOCKED');assert.equal(store.blocked,true);}finally{f.close();}});
 test('native phase guards preserve RUNNING and terminal identity while arguments and results have independent rows',()=>{const f=fixture();try{const store=new OperationStore<StoredOperation&Record<string,unknown>>(f.db,'native');finish(store);const value={...op('live'),phase:'ADMITTED',terminalAt:undefined,terminalNotified:undefined,result:undefined,args:{source:'😀'.repeat(40000)}};store.put('operation/live',value);assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM operation_args_v2').get()!.n,1);const running=store.get('operation/live')!;running.phase='DISPATCHED';store.put('operation/live',running);running.phase='RUNNING';store.put('operation/live',running);assert.deepEqual(store.get('operation/live')!.args,value.args);const terminal=store.get('operation/live')!;terminal.phase='UNKNOWN';terminal.terminalAt=Date.now();terminal.result={error:{code:'EFFECT_UNKNOWN'}};delete terminal.args;store.put('operation/live',terminal);assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM operation_args_v2').get()!.n,0);assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM operation_result_v2').get()!.n,1);assert.equal(store.holds(),true);assert.throws(()=>store.put('operation/live',{...terminal,phase:'SUCCEEDED'}),/SQLITE_OPERATION_CONFLICT/);assert.equal(store.get('operation/live')!.phase,'UNKNOWN');}finally{f.close();}});
@@ -25,7 +77,7 @@ test('migration rejects derived hold tampering and aggregate corruption before c
       f.sqlite.exec(tamper);
       assert.throws(()=>finish(store),/SQLITE_RECORD_CORRUPT/);
       assert.equal(store.native,false);assert.equal(store.blocked,true);
-      assert.equal(f.db.get('schema'),undefined);
+      assert.equal(f.sqlite.prepare('SELECT stage FROM operation_migration_v2 WHERE id=1').get()?.stage,'BLOCKED');
     }finally{f.close();}
   }
 });

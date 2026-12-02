@@ -2616,6 +2616,36 @@
       "description": "Integration conformance verification for STORE-001:native-receipt"
     },
     {
+      "id": "STORE-002:exact-byte-accounting",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R21 bounded byte backfill preserves canonical payloads, receipts and concurrent changes",
+      "description": "Check persisted UTF-8 byte counters against Unicode, interrupted backfill, a concurrent legacy update and compaction."
+    },
+    {
+      "id": "STORE-002:argument-byte-limit",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/workspace-byte-accounting.test.ts",
+      "name": "REM-R21 Workspace admission uses exact UTF-8 at the 2 MiB argument boundary",
+      "description": "Exercise the real Workspace quota boundary with independent byte sizing in both canonical storage modes."
+    },
+    {
+      "id": "STORE-002:result-byte-limit",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/workspace-byte-accounting.test.ts",
+      "name": "REM-R21 Workspace retention uses exact UTF-8 at the 8 MiB boundary and always keeps the receipt",
+      "description": "Exercise the real Workspace quota boundary with independent byte sizing in both canonical storage modes."
+    },
+    {
       "id": "STORE-002:migration-retry",
       "clauses": [
         "STORE-002"

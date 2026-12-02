@@ -153,11 +153,12 @@ test('failed migration action receipt rolls back cutover marker and restores cac
     f.env.CANONICAL_STORAGE_MODE='prepare';let workspace=new Workspace(f.state,f.env);
     const step=(key=crypto.randomUUID())=>workspace.fetch(request('/internal/migration',{workspaceId:'workspace-fixture',action:'step',idempotencyKey:key}));
     for(let n=0;n<30;n++){const response=await step();assert.equal(response.status,200);if((await response.json()as{stage:string}).stage==='READY')break;}
+    const schemaBeforeCutover=f.records.get('schema');
     f.sqlite.exec("CREATE TRIGGER fail_migration_receipt BEFORE INSERT ON operation_migration_actions_v2 BEGIN SELECT RAISE(ABORT,'fixture receipt storage unavailable'); END");
     f.env.CANONICAL_STORAGE_MODE='native';workspace=new Workspace(f.state,f.env);
-    const key=crypto.randomUUID();assert.equal((await step(key)).status,500);assert.equal(f.records.get('schema'),1);
+    const key=crypto.randomUUID();assert.equal((await step(key)).status,500);assert.equal(f.records.get('schema'),schemaBeforeCutover);
     const status=await workspace.fetch(request('/internal/migration',{action:'status'}));assert.equal((await status.json()as{stage:string}).stage,'READY');
-    f.sqlite.exec('DROP TRIGGER fail_migration_receipt');const retry=await step(key);assert.equal(retry.status,200);assert.equal((await retry.json()as{stage:string}).stage,'NATIVE');assert.equal(f.records.get('schema'),2);
+    f.sqlite.exec('DROP TRIGGER fail_migration_receipt');const retry=await step(key);assert.equal(retry.status,200);assert.equal((await retry.json()as{stage:string}).stage,'NATIVE');assert.equal(f.records.get('schema'),3);
     assert.equal((await step(key)).status,200);
   }finally{f.close();}
 });
@@ -170,6 +171,7 @@ test('first admission budget allocation prepares unknown retained media outside 
     f.records.put('image/manifest/retained/0',{operationId:'retained',index:0,byteLength:8,sha256:'b'.repeat(64),workspaceId:'workspace-fixture',epoch:1,bindingRevision:1,tabInstanceId:'tab-fixture',agentId:'agent-fixture',mimeType:'image/png',nextOffset:0,state:'STAGING',expiresAt:Date.now()+600000});
     const workspace=new Workspace(f.state,f.env);
     const admit=()=>workspace.fetch(request('/internal/admit',{workspace:{id:'workspace-fixture',epoch:1,bindingRevision:1},tool:'read',args:{path:'main.pjs'},permissions:['READ_SOURCE'],requiredPermissions:['READ_SOURCE'],mutating:false,props:{grantId:'grant-fixture',agentId:'agent-fixture',workspaceId:'workspace-fixture',bindingRevision:1},agentId:'agent-fixture'}));
+    for(let step=0;step<4;step++)await workspace.alarm();
     const first=await admit();assert.equal(first.status,503);assert.equal(f.records.get('admission-budget/v1'),undefined);
     assert.ok((await f.state.storage.getAlarm())!>Date.now());
     await workspace.alarm();

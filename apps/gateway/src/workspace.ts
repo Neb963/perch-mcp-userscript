@@ -23,6 +23,7 @@ import {
 } from "./common.js";
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest } from "./operation-store.js";
+import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
   type BrowserWriterKind} from "./writer-exclusion.js";
 import { MaintenanceIndex } from "./maintenance-index.js";
@@ -117,7 +118,7 @@ export class Workspace {
     const schema = this.db.get<number>("schema");
     const nativeMarker = schema===2 && this.db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='operation_migration_v2'").length &&
       this.db.query<{stage:string}>("SELECT stage FROM operation_migration_v2 WHERE id=1")[0]?.stage==='NATIVE';
-    if (schema !== undefined && schema !== 1 && !nativeMarker)
+    if (schema !== undefined && schema !== 1 && schema !== 3 && !nativeMarker)
       throw new ApiError(
         "INCOMPATIBLE_VERSION",
         "Workspace schema is newer than this Worker.",
@@ -184,6 +185,13 @@ export class Workspace {
       try { this.operations.prepareStep(); await this.scheduleAlarm(); }
       catch { console.error(JSON.stringify({kind:"workspace-migration-deferred"})); }
     }
+    if (!this.operations.accountingReady && !["/internal/sql-usage", "/internal/status", "/internal/migration"].includes(path) &&
+        (response.ok || path === "/internal/admit" || (path === "/api/v1/tab/reply" && response.status === 503))) {
+      try { this.operations.prepareAccounting(); }
+      catch { console.error(JSON.stringify({kind:"workspace-byte-accounting-deferred"})); }
+      try { await this.scheduleAlarm(); }
+      catch { console.error(JSON.stringify({kind:"workspace-migration-alarm-deferred"})); }
+    }
     if (this.operations.journalReady && !maintenance.settled && path !== "/internal/sql-usage" && (response.ok || path.startsWith("/internal/"))) {
       try {await this.drainTerminalOutbox();}
       catch {console.error(JSON.stringify({kind:"workspace-maintenance-deferred"}));}
@@ -193,6 +201,10 @@ export class Workspace {
   async alarm(): Promise<void> {
     return withSqlUsage(this.env.SQL_TELEMETRY_ENABLED==="true","workspace","alarm",async()=>{
       if(this.operations.migrating)this.operations.prepareStep();
+      if(!this.operations.accountingReady) {
+        try { this.operations.prepareAccounting(); }
+        catch { console.error(JSON.stringify({kind:"workspace-byte-accounting-deferred"})); }
+      }
       if(this.mediaPreparing){const imagesReady=this.images.prepareStorage(),musicReady=this.music.prepareStorage();this.mediaPreparing=!(imagesReady&&musicReady);}
       if(!this.operations.journalReady){await this.scheduleAlarm();return;}
       this.expire();
@@ -208,7 +220,7 @@ export class Workspace {
   webSocketError(socket:DurableSocket,_error:unknown):void {this.push.webSocketError(socket);}
   private async scheduleAlarm(retryAt?: number): Promise<void> {
     const deadlines: number[] = [];
-    if(this.operations.migrating||this.mediaPreparing)deadlines.push(Date.now()+1000);
+    if(this.operations.migrating||!this.operations.accountingReady||this.mediaPreparing)deadlines.push(Date.now()+1000);
     if(!this.operations.journalReady) {
       const existing=await this.state.storage.getAlarm();
       if(deadlines.length){const next=Date.now()+1000;if(existing===null||existing<=Date.now()||next<existing)await this.state.storage.setAlarm(next);}
@@ -220,7 +232,7 @@ export class Workspace {
     if (keyDue !== undefined) deadlines.push(keyDue);
     if (due !== undefined) deadlines.push(due);
     if (this.journal.pendingExists()) deadlines.push(retryAt ?? Date.now() + 1000);
-    if (this.journal.stats().eligible > 1000) deadlines.push(Date.now());
+    if (this.journal.eligible() > 1000) deadlines.push(Date.now());
     const maintenanceDue=this.maintenance.nextDue();
     if(maintenanceDue!==undefined)deadlines.push(maintenanceDue);
     const existing = await this.state.storage.getAlarm();
@@ -383,6 +395,8 @@ export class Workspace {
       this.putOperation("operation/" + op.operationId, op);
     } else if (
       op.terminalAt &&
+      op.terminalNotified &&
+      (!["UNKNOWN","PARTIAL"].includes(op.phase) || op.resolution || isTerminalViewportEffect(op)) &&
       op.terminalAt + 600000 <= now &&
       op.result !== undefined
     ) {
@@ -633,7 +647,7 @@ export class Workspace {
       let maintenanceReady:boolean|null=null;
       try{maintenanceReady=this.maintenance.idleReady();}catch{ /* Unknown readiness is explicit. */ }
       const status=(read:()=>Record<string,unknown>):Record<string,unknown>=>{try{return read();}catch{return {metadata:{stage:"UNAVAILABLE"}};}};
-      return {...this.operations.progress(),maintenanceReady,media:{image:status(()=>this.images.storageStatus()),music:status(()=>this.music.storageStatus())}};
+      return {...this.operations.progress(),accounting:this.operations.accountingProgress(),maintenanceReady,media:{image:status(()=>this.images.storageStatus()),music:status(()=>this.music.storageStatus())}};
     }
     if(action!=="step"&&action!=="resume")throw new ApiError("INVALID_INPUT","Unknown storage migration action.");
     if(this.operations.progress().stage==="LEGACY")throw new ApiError("INCOMPATIBLE_VERSION","Set CANONICAL_STORAGE_MODE to prepare or native before starting migration.",409);
@@ -845,14 +859,18 @@ export class Workspace {
           );
         if (
           all.reduce((n,o)=>n+o.argSize,0) +
-            JSON.stringify(args).length >
-          2 * 1024 * 1024
+            serializedBytes(JSON.stringify(args)) >
+          ACTIVE_ARGUMENT_BYTES
         )
           throw new ApiError(
             "QUOTA_EXCEEDED",
             "Workspace queue byte budget exhausted.",
             429,
           );
+        const retained = this.operations.payloadUsage();
+        if (!retained) throw new ApiError("GATEWAY_DEGRADED", "Workspace payload accounting is being verified.", 503);
+        if (retained.resultBytes + retained.lateBytes > RETAINED_RESULT_BYTES)
+          throw new ApiError("QUOTA_EXCEEDED", "Workspace retained payloads exceed the byte budget. Await ordinary expiry or reconcile protected results.", 429);
         const budget=reserveAdmission(this.db,admissionBudgetPolicy(this.env),op,()=>this.operations.budgetObligations(),Date.now(),()=>this.retainedCleanupSummary());
         if(budget)op.budgetReservation=budget.reservation;
         op.sequence = this.db.get<number>("sequence", 0) + 1;
@@ -1563,17 +1581,22 @@ export class Workspace {
           }
         }
         if (op.terminalAt) {
-          if (op.phase === "UNKNOWN" && phase !== "RUNNING") {
-            op.lateObservation = b.result;
-            this.putOperation("operation/" + operationId, op);
+          const receiptDigest = phase === "RUNNING" ? undefined : operationReceiptDigest(b.result);
+          if (op.phase === phase &&
+              (canonical(op.result) === canonical(b.result) ||
+               (op.terminalResultDigest ?? this.operations.receiptDigest("operation/"+operationId)) === receiptDigest)) {
+            exactTerminalAccepted=true;
             return;
           }
-          if (
-            op.phase === phase &&
-            (canonical(op.result) === canonical(b.result) ||
-              (op.terminalResultDigest ?? this.operations.receiptDigest("operation/"+operationId)) === operationReceiptDigest(b.result))
-          ) {
-            exactTerminalAccepted=true;
+          if (op.phase === "UNKNOWN" && phase !== "RUNNING") {
+            if (op.lateObservation !== undefined) {
+              if (operationReceiptDigest(op.lateObservation) !== receiptDigest)
+                throw new ApiError("CONFLICT", "A different unresolved observation is retained.", 409,
+                  "Retain the new observation and reconcile the original operation.");
+              return;
+            }
+            op.lateObservation = b.result;
+            this.putOperation("operation/" + operationId, op);
             return;
           }
           throw new ApiError(
@@ -1604,11 +1627,14 @@ export class Workspace {
           op.terminalResultDigest=operationReceiptDigest(b.result);
           const errorCode=(b.result as {error?:{code?:unknown}})?.error?.code;
           if(typeof errorCode==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(errorCode))op.terminalErrorCode=errorCode;
-          const retained = this.journal.stats().resultSize;
-          op.result =
-            retained + JSON.stringify(b.result).length <= 8 * 1024 * 1024
-              ? b.result
-              : undefined;
+          const retained = this.operations.payloadUsage();
+          const resultBytes = serializedBytes(JSON.stringify(b.result));
+          const protectedResult = phase === "UNKNOWN" || phase === "PARTIAL";
+          if (!protectedResult && !retained)
+            throw new ApiError("GATEWAY_DEGRADED", "Workspace payload accounting is being verified. Retain and retry the terminal reply.", 503);
+          op.result = protectedResult ||
+            (retained && retained.resultBytes + retained.lateBytes + resultBytes <= RETAINED_RESULT_BYTES)
+            ? b.result : undefined;
           op.terminalAt = Date.now();
           delete op.args;
           exactTerminalAccepted=true;

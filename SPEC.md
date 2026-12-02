@@ -315,9 +315,11 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **STORE-001.02** [Unit] Verify Activity keyset cursor bounds & unresolved overlay isolation. Cases: `STORE-001:activity-storage`.
 - **STORE-001.03** [Owner] durable SQL/KV persistence across deployed updates. Cases: `SYS-004:deployment-identity`.
 
-**STORE-002 — Migration and rollback.** [Integration, Owner]
+**STORE-002 — Migration and rollback.** [Unit, Integration, Owner]
 - **STORE-002.01** [Integration] Explicit `CANONICAL_STORAGE_MODE` (`legacy|prepare|native`) drives resumable bounded prep (Registry <=32k char part / <=32 events <=512 KiB / <=32 notices <1 MiB / <=32 shadow deletes; Workspace <=16 recs / 1 MiB + 1 overshoot; <=128 24h receipts), atomic markers (Registry >=2/v2 >=3, Workspace 2+NATIVE), pre-cutover `503 GATEWAY_DEGRADED` on nonempty pre-index Workspaces & 0 auto-delete/re-pair (I6,I7). Cases: `STORE-002:pre-index-migration`, `STORE-002:migration-retry`.
 - **STORE-002.02** [Owner] real migration, rollback compatibility & quota post-deploy. Cases: `SYS-004:deployment-identity`.
+- **STORE-002.03** [Unit] Measure the exact serialized UTF-8 bytes of stored arguments, results and late observations. Absent payloads cost zero bytes. Build and verify versioned counters in bounded resumable batches before using them for admission and result omission. Preserve canonical payloads and receipt digests across failure. Workspace schema 3 fences older writers after verified accounting becomes authoritative in either canonical storage mode. Cases: `STORE-002:exact-byte-accounting`.
+- **STORE-002.04** [Integration] Limit active operation arguments to 2 MiB and ordinary retained results to 8 MiB including late evidence. At capacity, preserve minimal receipts, unresolved evidence and outstanding delivery. Stop new payload admission while already above the retained limit. Cases: `STORE-002:argument-byte-limit`, `STORE-002:result-byte-limit`.
 
 **STORE-003 — Local bounds, provenance and recovery.** [Unit, Integration, Browser]
 - **STORE-003.01** [Unit] Cap <=4,096 keys & <=64 MiB physical/Binding across Epochs incl encoding/staging; dedup unchanged bytes solely within 1 Binding across verified Epochs with 0 cross-Binding inheritance (I5,I7). Cases: `STORE-003:historical-storage`, `STORE-003:idb-key-inventory`, `STORE-003:known-quota-rejection`, `STORE-003:deduplication`, `STORE-003:epoch-adoption`, `STORE-003:adapter-free-adoption`, `STORE-003:unchanged-adoption-stage-race`.

@@ -3,12 +3,15 @@ import { SqlRecords } from './sql.js';
 import { OperationIndex } from './operation-index.js';
 import type { BudgetOperation, BudgetVector } from './admission-budget.js';
 import { ApiError, canonical } from './common.js';
+import { OperationAccounting } from './operation-accounting.js';
+import { serializedBytes } from './serialized-bytes.js';
 import { blocksNewLease, blocksNewMutation, isTerminalViewportEffect } from '../../../packages/contracts/src/effect-policy.js';
 
 export interface StoredOperation {
   phase: string; tool: string; sequence: number; createdAt: number; deadlineMs: number;
   terminalAt?: number; terminalNotified?: boolean; resolution?: unknown; result?: unknown;
   terminalErrorCode?: string; terminalResultDigest?: string; dispatchAttempt?: {id:string;reconcileAt:number}; args?: unknown;
+  lateObservation?: unknown;
 }
 export type CanonicalMode = 'legacy' | 'prepare' | 'native';
 type Stage = 'BACKFILL' | 'VERIFY' | 'VERIFY_NATIVE' | 'READY' | 'NATIVE' | 'BLOCKED';
@@ -33,9 +36,7 @@ const INLINE_READ_ARGS_MAX_BYTES=512;
 function inlineReadArgs(value:StoredOperation):boolean {
   if(value.tool!=='read'||(value as {mutating?:unknown}).mutating!==false||
      !object(value.args))return false;
-  const encoded=JSON.stringify(value.args);
-  return typeof encoded==='string' &&
-    new TextEncoder().encode(encoded).byteLength<=INLINE_READ_ARGS_MAX_BYTES;
+  return serializedBytes(JSON.stringify(value.args))<=INLINE_READ_ARGS_MAX_BYTES;
 }
 const TABLE = 'operation_native_v2';
 const RECOVERY = '(pending=1 OR hold=1 OR leaseBlock=1)';
@@ -88,7 +89,7 @@ function shape(value:StoredOperation): Record<string,string|number|null> {
   const deadlines:number[]=[];
   if(active&&value.dispatchAttempt) {if(typeof value.dispatchAttempt.id!=='string'||!Number.isSafeInteger(value.dispatchAttempt.reconcileAt))corrupt();deadlines.push(value.dispatchAttempt.reconcileAt);}
   if(active)deadlines.push(value.deadlineMs);
-  if(terminal&&value.result!==undefined)deadlines.push(terminal+RESULT_MS);
+  if(retention!==null&&value.result!==undefined)deadlines.push(terminal+RESULT_MS);
   if(normalize)deadlines.push(0);
   if(retention!==null)deadlines.push(retention);
   return {...row,active,pending,hold:Number(blocksNewMutation(value)),leaseBlock:Number(blocksNewLease(value)||(active&&!!value.dispatchAttempt)),
@@ -124,6 +125,7 @@ export class OperationStore<T extends StoredOperation> {
   private stage:Stage|undefined;
   private legacyIndex?:OperationIndex<T>;
   private initialized=false;
+  private readonly accounting: OperationAccounting;
   constructor(private db:SqlRecords,private mode:CanonicalMode='legacy') {
     if(!['legacy','prepare','native'].includes(mode))throw new Error('INVALID_CANONICAL_STORAGE_MODE');
     const exists=db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='operation_migration_v2'").length>0;
@@ -131,7 +133,7 @@ export class OperationStore<T extends StoredOperation> {
       const state=this.migration();
       if(!state||!['BACKFILL','VERIFY','VERIFY_NATIVE','READY','NATIVE','BLOCKED'].includes(state.stage)||state.generation!==2)
         throw new Error('SQLITE_SCHEMA_INCOMPATIBLE');
-      if(state.stage==='NATIVE'&&db.get<number>('schema')!==2)throw new Error('SQLITE_SCHEMA_INCOMPATIBLE');
+      if(state.stage==='NATIVE'&&![2,3].includes(db.get<number>('schema')))throw new Error('SQLITE_SCHEMA_INCOMPATIBLE');
       this.stage=state.stage as Stage;this.initialized=true;
     } else if(mode!=='legacy')this.prepare();
     // Initialize legacy projection outside admission transactions. A later
@@ -141,10 +143,35 @@ export class OperationStore<T extends StoredOperation> {
       const ready=mode==='legacy'||empty||(db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='operation_index_state_v1'").length>0&&db.query("SELECT id FROM operation_index_state_v1 WHERE id=1").length>0);
       if(ready)this.legacyIndex=new OperationIndex<T>(db);
     }
+    this.accounting=new OperationAccounting(db,()=>this.native);
   }
   get native():boolean {return this.stage==='NATIVE';}
   get blocked():boolean {return this.stage==='BLOCKED';}
   get journalReady():boolean {return this.native||this.legacyIndex!==undefined;}
+  get accountingReady():boolean {return this.accounting.ready;}
+  accountingProgress(){return this.accounting.progress();}
+  payloadUsage(){return this.accounting.usage();}
+  prepareAccounting():void {
+    this.accounting.step(key=>{
+      const value=this.native?this.readNative(key):this.readLegacy(key);
+      if(value?.terminalAt!==undefined && (!value.terminalNotified || blocksNewMutation(value))) {
+        // Historical projections also scheduled protected bodies for ordinary
+        // expiry. Remove that deadline without touching the canonical receipt.
+        const table=this.native?TABLE:this.legacyIndex?'operation_index_v1':undefined;
+        if(table)this.db.query(`UPDATE ${table} SET due=NULL WHERE key=? AND retention IS NULL AND due=?`,
+          key,value.terminalAt+RESULT_MS);
+      }
+      return value;
+    }, key=>{
+      const size=this.native
+        ? this.db.query<{bytes:number}>(`SELECT length(CAST(o.context AS BLOB))+length(CAST(o.presence AS BLOB))
+          +COALESCE(length(CAST(a.value AS BLOB)),0)+COALESCE(length(CAST(r.value AS BLOB)),0) AS bytes
+          FROM ${TABLE} o LEFT JOIN operation_args_v2 a USING(key) LEFT JOIN operation_result_v2 r USING(key) WHERE o.key=?`,key)[0]?.bytes??0
+        : this.legacyByteLength(key);
+      if(size>4*1024*1024)corrupt();
+      return size;
+    });
+  }
   get migrating():boolean {return this.initialized&&!this.native&&!this.blocked&&this.mode!=='legacy'&&(this.stage!=='READY'||this.mode==='native');}
   private legacy():OperationIndex<T> {if(!this.legacyIndex)throw new ApiError('GATEWAY_DEGRADED','Legacy operation index is unavailable while bounded storage migration prepares its authority; preserve pending browser replies and retry after migration.',503);return this.legacyIndex;}
   private migration():Migration|undefined {return this.db.query<Migration>("SELECT stage,cursor,generation,resumeStage,verification FROM operation_migration_v2 WHERE id=1")[0];}
@@ -187,18 +214,18 @@ export class OperationStore<T extends StoredOperation> {
     });
     this.initialized=true;this.stage='BACKFILL';
   }
-  private legacyPartsPresent(key:string):boolean {
+  private legacyByteLength(key:string):number {
     // Legacy writers used <=32k UTF-16 units per part. Preflight a bounded
     // metadata page before loading bytes; corrupt/oversized records remain intact.
     // 4 MiB exceeds args + retained reply + late observation accepted by the
     // 512 KiB HTTP boundary, including legacy metadata; it raises no wire limit.
     const parts=this.db.query<{part:number;chars:number;bytes:number}>("SELECT part,length(value) AS chars,length(CAST(value AS BLOB)) AS bytes FROM records WHERE key=? ORDER BY part LIMIT 134",key);
-    if(!parts.length)return false;
-    if(parts.length>133||parts.some((p,n)=>p.part!==n||p.chars>32000)||parts.reduce((n,p)=>n+p.bytes,0)>4*1024*1024)corrupt();
-    return true;
+    const bytes=parts.reduce((n,p)=>n+p.bytes,0);
+    if(parts.length>133||parts.some((p,n)=>p.part!==n||p.chars>32000)||bytes>4*1024*1024)corrupt();
+    return bytes;
   }
   private readLegacy(key:string):T|undefined {
-    if(!this.legacyPartsPresent(key))return undefined;
+    if(!this.legacyByteLength(key))return undefined;
     const value=this.db.get<T>(key);validate(value);
     const record=value as StoredOperation&{operationId?:unknown};
     if(record.operationId!==undefined&&key!=="operation/"+record.operationId)corrupt();
@@ -209,6 +236,11 @@ export class OperationStore<T extends StoredOperation> {
     if(!row||canonical(legacy)!==canonical(decode<T>(row)))corrupt();
     const expected=shape(legacy);
     expected.receiptDigest=legacy.terminalResultDigest??(legacy.terminalAt&&legacy.result!==undefined?operationReceiptDigest(legacy.result):null);
+    if(expected.due===null && expected.retention===null && typeof row.terminal==='number' &&
+        row.due===row.terminal+RESULT_MS && legacy.result!==undefined) {
+      this.db.query(`UPDATE ${TABLE} SET due=NULL WHERE key=?`,key);
+      row.due=null;
+    }
     if(Object.entries(expected).some(([column,v])=>row[column]!==v))corrupt();
     return expected;
   }
@@ -222,8 +254,20 @@ export class OperationStore<T extends StoredOperation> {
   }
   get(key:string):T|undefined {return this.native?this.readNative(key):this.initialized?this.readLegacy(key):this.db.get<T>(key);}
   receiptDigest(key:string):string|undefined {return this.native?this.db.query<{receiptDigest:string|null}>(`SELECT receiptDigest FROM ${TABLE} WHERE key=?`,key)[0]?.receiptDigest??undefined:undefined;}
-  put(key:string,value:T):void {if(this.native)this.db.transaction(()=>this.writeNative(key,value,true));else this.db.put(key,value);}
-  delete(key:string):void {if(this.native)this.db.transaction(()=>this.deleteNative(key));else this.db.delete(key);}
+  put(key:string,value:T):void {
+    this.db.transaction(()=>{
+      if(this.native)this.writeNative(key,value,true);
+      else this.db.put(key,value);
+      this.accounting.record(key,value);
+    });
+  }
+  delete(key:string):void {
+    this.db.transaction(()=>{
+      if(this.native)this.deleteNative(key);
+      else this.db.delete(key);
+      this.accounting.record(key,undefined);
+    });
+  }
   private deleteNative(key:string):void {
     for(const kind of PAYLOADS)this.db.query(`DELETE FROM operation_${kind}_v2 WHERE key=?`,key);
     this.db.query(`DELETE FROM ${TABLE} WHERE key=?`,key);
@@ -265,7 +309,7 @@ export class OperationStore<T extends StoredOperation> {
   }
   /** One transaction, at most 16 logical records and 1 MiB JSON plus one accepted record. */
   prepareStep(limit=16):Record<string,unknown> {
-    if(!this.migrating)return this.progress();
+    if(!this.migrating){this.prepareAccounting();return this.progress();}
     if(!Number.isSafeInteger(limit)||limit<1||limit>16)throw new Error('INVALID_MIGRATION_LIMIT');
     let completed:Stage|undefined;
     try {this.db.transaction(()=>{
@@ -294,7 +338,8 @@ export class OperationStore<T extends StoredOperation> {
           this.verifyStats(verification);
           // All copies and both verification traversals are complete, and no
           // legacy mutation can interleave with this durable authority switch.
-          this.db.put('schema',2);
+          this.accounting.switchToNative();
+          if(this.db.get<number>('schema')!==3)this.db.put('schema',2);
           this.db.query("UPDATE operation_migration_v2 SET stage='NATIVE',cursor='' WHERE id=1");
           completed='NATIVE';
         }
@@ -334,6 +379,7 @@ export class OperationStore<T extends StoredOperation> {
       throw error;
     }
     if(completed)this.stage=completed;else this.refreshMigrationState();
+    this.prepareAccounting();
     return this.progress();
   }
   resumeMigration():Record<string,unknown> {
@@ -347,13 +393,9 @@ export class OperationStore<T extends StoredOperation> {
   private keys(sql:string,...args:number[]):Key[] {return this.db.query<Key>(sql,...args);}
   private load(rows:Key[]):T[] {return rows.map(({key})=>{const op=this.get(key);if(!op)corrupt();return op;});}
   retainedOperationSummary():{retainedOperations:number;retainedResultBytes:number} {
-    if(this.native) {
-      const row=this.db.query<{total:number;resultSize:number}>('SELECT total,resultSize FROM operation_native_stats_v2 WHERE id=1')[0];
-      if(!row||!Number.isSafeInteger(row.total)||row.total<0||!Number.isSafeInteger(row.resultSize)||row.resultSize<0)corrupt();
-      return {retainedOperations:row.total,retainedResultBytes:row.resultSize*4};
-    }
-    const stats=this.legacy().stats(),obligations=this.legacy().obligationKeys();
-    return {retainedOperations:stats.eligible+obligations.length,retainedResultBytes:stats.resultSize*4};
+    const usage=this.accounting.usage();
+    if(!usage)throw new ApiError('GATEWAY_DEGRADED','Workspace payload accounting is being verified.',503);
+    return {retainedOperations:this.accounting.progress().rowCount,retainedResultBytes:usage.resultBytes+usage.lateBytes};
   }
   /** A rollover reads bounded obligation metadata, never retained result bodies. */
   budgetObligations():BudgetOperation[] {
@@ -370,7 +412,7 @@ export class OperationStore<T extends StoredOperation> {
       let row:{tool:string;args:string|null;reservation:string|null}|undefined;
       if(this.native)row=this.db.query<{tool:string;args:string|null;reservation:string|null}>(`SELECT o.tool,COALESCE(a.value,json_extract(o.context,'$.args')) AS args,json_extract(o.context,'$.budgetReservation') AS reservation FROM ${TABLE} o LEFT JOIN operation_args_v2 a USING(key) WHERE o.key=?`,key)[0];
       else {
-        if(!this.legacyPartsPresent(key))corrupt();
+        if(!this.legacyByteLength(key))corrupt();
         row=this.db.query<{tool:string;args:string|null;reservation:string|null}>("SELECT json_extract(value,'$.tool') AS tool,json_extract(value,'$.args') AS args,json_extract(value,'$.budgetReservation') AS reservation FROM (SELECT group_concat(value,'') AS value FROM (SELECT value FROM records WHERE key=? ORDER BY part))",key)[0];
       }
       if(!row||typeof row.tool!=='string')corrupt();
@@ -380,7 +422,16 @@ export class OperationStore<T extends StoredOperation> {
       return result;
     });
   }
-  activeStats():{argSize:number}[] {return this.native?this.db.query<{argSize:number}>(`SELECT argSize FROM ${TABLE} WHERE active=1 ORDER BY sequence LIMIT 9`):this.legacy().activeStats();}
+  activeStats():{argSize:number}[] {
+    if(!this.native)this.legacy();
+    if(!this.accounting.ready)throw new ApiError('GATEWAY_DEGRADED','Workspace payload counter authority is being verified.',503);
+    const table=this.native?TABLE:'operation_index_v1';
+    return this.db.query<{argSize:number}>(`SELECT b.argBytes AS argSize FROM ${table} o
+      LEFT JOIN op_bytes_v1 b USING(key) WHERE o.active=1 ORDER BY o.sequence LIMIT 9`).map(row=>{
+      if(!Number.isSafeInteger(row.argSize)||row.argSize<0)corrupt();
+      return row;
+    });
+  }
   running():boolean {return this.native?this.keys(`SELECT key FROM ${TABLE} WHERE active=1 AND phase IN ('DISPATCHED','RUNNING') ORDER BY sequence LIMIT 1`).length>0:this.legacy().running();}
   workAvailable():boolean{return this.native?this.keys(`SELECT key FROM ${TABLE} WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1`).length>0:this.legacy().admittedExists();}
   nextAdmitted():T|undefined {return this.native?this.load(this.keys(`SELECT key FROM ${TABLE} WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1`))[0]:this.legacy().nextAdmitted();}
@@ -409,6 +460,13 @@ export class OperationStore<T extends StoredOperation> {
   due(now:number):T[]{return this.native?this.load(this.keys(`SELECT key FROM ${TABLE} WHERE active=1 AND due<=? ORDER BY sequence LIMIT 9`,now)).concat(this.load(this.keys(`SELECT key FROM ${TABLE} WHERE active=0 AND due IS NOT NULL AND due<=? ORDER BY due LIMIT 128`,now))):this.legacy().due(now);}
   nextDue():number|undefined{return this.native?this.db.query<{due:number}>(`SELECT due FROM ${TABLE} WHERE due IS NOT NULL ORDER BY due LIMIT 1`)[0]?.due:this.legacy().nextDue();}
   lastActivityAt():number{return this.native?this.db.query<{lastTerminal:number}>('SELECT lastTerminal FROM operation_native_stats_v2 WHERE id=1')[0]!.lastTerminal:this.legacy().lastActivityAt();}
-  stats():{eligible:number;resultSize:number}{return this.native?this.db.query<{eligible:number;resultSize:number}>('SELECT eligible,resultSize FROM operation_native_stats_v2 WHERE id=1')[0]!:this.legacy().stats();}
-  excessRetention():Key[]{if(!this.native)return this.legacy().excessRetention();const excess=Math.max(0,this.stats().eligible-1000);return excess?this.keys(`SELECT key FROM ${TABLE} WHERE retention IS NOT NULL ORDER BY retention LIMIT ?`,Math.min(excess,128)):[];}
+  eligible():number {
+    return this.native?this.db.query<{eligible:number}>('SELECT eligible FROM operation_native_stats_v2 WHERE id=1')[0]!.eligible:this.legacy().stats().eligible;
+  }
+  stats():{eligible:number;resultSize:number}{
+    const usage=this.accounting.usage();
+    if(!usage)throw new ApiError('GATEWAY_DEGRADED','Workspace payload counter authority is being verified.',503);
+    return {eligible:this.eligible(),resultSize:usage.resultBytes};
+  }
+  excessRetention():Key[]{if(!this.native)return this.legacy().excessRetention();const excess=Math.max(0,this.eligible()-1000);return excess?this.keys(`SELECT key FROM ${TABLE} WHERE retention IS NOT NULL ORDER BY retention LIMIT ?`,Math.min(excess,128)):[];}
 }

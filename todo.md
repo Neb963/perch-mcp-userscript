@@ -1,4 +1,12 @@
-# Current work
+# Remediation branch checkpoint
+
+Local branch `codex/perch-remediation` began at `25c035e895cf04173199be1a6a4e02d3a145842d`. The pinned audit baseline has the same source tree. The E0 preservation archive verified against all 22 manifest entries. Missing A01 incident originals and historical implementation-plan bytes remain evidence limitations under the owner’s E0.02 amendment. The preserved evidence and clause-level ledger are in `/workspace/work/perch-remediation-evidence`.
+
+- R21 exact UTF-8 byte accounting is implemented on both Workspace storage authorities. Local focused verification passed 90 checks, and the committed workerd quota matrix passed 74 cases.
+- R32 IndexedDB authority fencing and atomic publication are in progress. Release acceptance remains pending.
+- Keep the package dependency order in the remediation specification. No release candidate has completed exact-source qualification.
+
+## Previous consolidation checkpoint
 
 Branch `consolidation` — [draft PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46) (base `main`).
 
