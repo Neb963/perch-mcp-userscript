@@ -101,7 +101,7 @@ function strictWrite(db:IDBDatabase, fence?:TransactionFence):IDBTransaction {
   catch{throw new BrowserError("STORAGE_UNAVAILABLE","Strict extension transaction unavailable.");}
   if(tx.durability!=="strict"){
     tx.abort();
-    throw new BrowserError("STORAGE_UNSUPPORTED","Strict extension journal durability was not accepted.");
+    throw new BrowserError("STORAGE_UNAVAILABLE","Strict extension journal durability was not accepted.");
   }
   return tx;
 }
