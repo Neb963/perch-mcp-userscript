@@ -24,6 +24,7 @@ import {
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
 import { digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
+import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
   type BrowserWriterKind} from "./writer-exclusion.js";
@@ -94,6 +95,7 @@ interface Operation {
   budgetReservation?: BudgetVector;
 }
 export class Workspace {
+  private readonly operationTrace=new OperationTrace();
   private db: SqlRecords;
   private operations: OperationStore<Operation>;
   private journal: OperationStore<Operation>;
@@ -105,6 +107,13 @@ export class Workspace {
   private terminalDrain?: Promise<void>;
   private keysV2?: OperationKeys;
   private readonly deliveryWaiters=new DeliveryWaiters();
+  private traceOperation(op:Operation,stage:OperationTraceStage,causeCode?:string):void {
+    try {
+      this.operationTrace.record({stage,causeCode,operationId:op.operationId,traceId:op.traceId,
+        receiptId:op.terminalResultDigest,sessionGeneration:op.epoch,
+        scopeFingerprint:operationReceiptDigest([op.target??op.workspaceId,op.epoch,op.bindingRevision])});
+    } catch { /* Optional trace work cannot affect committed state. */ }
+  }
   private putOperation(key:string,op:Operation):void {
     this.operations.put(key,op);
     if((op.terminalAt!==undefined||op.cancelRequested)&&this.deliveryWaiters.has(op.operationId))
@@ -185,6 +194,7 @@ export class Workspace {
     // Invalid public requests must not amplify maintenance work. An alarm or
     // next authorized request drains any pending canonical terminal state.
     const path = new URL(request.url).pathname;
+    if(path==='/internal/operation-diagnostics')return response;
     if (response.ok && this.operations.migrating && path !== "/internal/sql-usage" && path !== "/internal/migration") {
       try { this.operations.prepareStep(); await this.scheduleAlarm(); }
       catch { console.error(JSON.stringify({kind:"workspace-migration-deferred"})); }
@@ -303,6 +313,7 @@ export class Workspace {
               canonical(current.resolution) === canonical(op.resolution) && !current.terminalNotified) {
             current.terminalNotified = true;
             this.putOperation("operation/" + current.operationId, current);
+            this.db.afterCommit(()=>this.traceOperation(current,'ACK_PERSISTED'));
             if (current.tool === operatorRestoreTool && !['UNKNOWN', 'PARTIAL'].includes(current.phase) &&
                 this.db.get(operatorRestoreKey) === current.operationId)
               this.db.delete(operatorRestoreKey);
@@ -701,6 +712,7 @@ export class Workspace {
     const path = new URL(request.url).pathname;
     if(path==="/api/v1/tab/socket"){maintenance.settled=true;return this.push.upgrade(request);}
     const b=await parseBody(request);
+    if(path==='/internal/operation-diagnostics')return json(this.operationTrace.snapshot());
     if (path === "/internal/sql-usage") return json(this.db.snapshotUsage());
     if (path === "/internal/migration") {
       maintenance.settled=true;
@@ -901,6 +913,7 @@ export class Workspace {
         if (keys && scope && operationKey && requestDigest)
           keys.add(scope, operationKey, requestDigest, op.operationId, op.createdAt);
         this.putOperation("operation/" + op.operationId, op);
+        this.db.afterCommit(()=>this.traceOperation(op,'ADMITTED'));
         return {committedLease: current} as const;
       });
       if ('existing' in admission) {
@@ -1507,6 +1520,7 @@ export class Workspace {
       });
       if (!dispatched || dispatched.phase !== "DISPATCHED")
         return json({ operations: [], expiresAt: l.expiresAt });
+      this.traceOperation(dispatched,'DISPATCH_EXPOSED');
       return json({
         operations: [
           {
@@ -1553,6 +1567,7 @@ export class Workspace {
           active.epoch !== l.epoch || active.secretHash !== l.secretHash ||
           active.expiresAt <= Date.now() || op.deadlineMs <= Date.now())
         throw new ApiError('CANCELLED', 'Operation authority changed before segment delivery.', 409);
+      this.traceOperation(latest,'SEGMENT_ISSUED');
       return json(granted);
     }
     if (path === "/api/v1/tab/reply") {
@@ -1671,6 +1686,7 @@ export class Workspace {
           exactTerminalAccepted=true;
         }
         this.putOperation("operation/" + operationId, op);
+        if(phase!=="RUNNING")this.db.afterCommit(()=>this.traceOperation(op,'TERMINAL_PERSISTED',op.terminalErrorCode));
       });
       if(refusedLateRunningAck)
         throw new ApiError("CONFLICT","Operation expired or finished before RUNNING acknowledgement.",409,

@@ -490,6 +490,16 @@ async function route(
     }));
   }
   const recoveryMatch = /^\/api\/v1\/admin\/workspaces\/([a-zA-Z0-9_-]+)\/recovery$/.exec(path);
+  const operationTrace = /^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/operation-diagnostics$/.exec(path);
+  if(operationTrace){
+    if(request.method!=='GET')throw new ApiError('INVALID_INPUT','Operation diagnostics are read-only.',405);
+    const workspaceId=operationTrace[1]!;
+    const authenticated=await registry(env).fetch(new Request(new URL('/api/v1/admin/workspaces/'+workspaceId,request.url),
+      {method:'GET',headers:request.headers}) as never) as unknown as Response;
+    if(!authenticated.ok)return authenticated;
+    try { await authenticated.body?.cancel(); } catch { /* The authority was already checked. */ }
+    return json(await rpc(workspace(env,workspaceId),'/internal/operation-diagnostics',{workspaceId}));
+  }
   if (recoveryMatch) {
     if (request.method !== "GET")
       throw new ApiError("INVALID_INPUT", "Recovery status is read-only.", 405);

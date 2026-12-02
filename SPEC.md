@@ -399,6 +399,8 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **OBS-001.01** [Unit] Emit correlated redacted logs (traceId, operationId, scoped IDs, gens, Epoch, tool/seg, phase/effect, bytes/ms, revs, error codes) minus secrets/src/queries/prompts/pixels/args; split `/live` from uncached `/health` & cap KV/mem maps (I5,I7). Cases: `OBS-001:redaction`, `OBS-001:health-and-logs`.
 - **OBS-001.02** [Integration] Isolate telemetry/cleanup/notification fails from committed ops keeping redacted correlation across restarts (I6). Cases: `OBS-001:isolated-telemetry`.
 - **OBS-001.03** [Browser] redacted in-editor diagnostics & Options Copy/Save JSON reports (I5). Cases: `REL-001:manifest-and-diagnostics`.
+- **OBS-001.04** [Unit] Project bounded redacted operation traces with structured cause codes, timestamps and exact receipt correlation. Preserve unsupported strict storage durability as a distinct error. Exclude source, credentials, user code, screenshots and raw provider payloads. Cases: `OBS-001:bounded-operation-trace`, `OBS-001:strict-durability-code`.
+- **OBS-001.05** [Integration] Authorize operation trace export against the exact Workspace and operator credential. Trace committed admission, dispatch, terminal persistence and acknowledgement without changing the operation outcome. Cases: `OBS-001:authenticated-operation-trace`.
 
 
 ## Release and acceptance (REL)

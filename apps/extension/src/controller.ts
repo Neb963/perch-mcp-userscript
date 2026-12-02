@@ -6,6 +6,7 @@ import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { uploadCaptureImageResult } from "./image-transfer.js";
 import { errorCodes } from "../../../packages/contracts/src/index.js";
 import { captureElapsedDeadline } from '../../../packages/contracts/src/canonical-operation.js';
+import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { NativeAdapter } from "./adapter.js";
 import { listCheckpointMetadata, readHistoricalCheckpoint, VirtualFileSystem, type CheckpointSummary } from "./vfs.js";
 import { createSourceArchive, inspectSourceArchive, sameBackupBinding,
@@ -84,6 +85,7 @@ export interface AdditionalTools {
   developmentCapabilities?(vfs:VirtualFileSystem):Pick<CapabilityObservation,'preview'|'capture'|'compute'>;
 }
 export class BrowserController {
+  private readonly operationTrace=new OperationTrace();
   readonly tabInstanceId = crypto.randomUUID();
   readonly artifacts: ArtifactStore;
   private lease?: Lease;
@@ -153,6 +155,7 @@ export class BrowserController {
       localPendingHolds: this.localPendingHolds,
       localRecoveryWarning: this.localRecoveryWarning,
       sourceReadback: {...this.sourceReadback},
+      operationTrace:this.operationTrace.snapshot(),
     };
   }
   async attach(workspace: Record<string, unknown>): Promise<void> {
@@ -389,6 +392,8 @@ export class BrowserController {
     }
   }
   async pause(unload = false): Promise<void> {
+    if(this.lease)this.operationTrace.record({stage:'SESSION_LOST',operationId:this.scopedControl?.operationId,
+      sessionGeneration:this.lease.epoch,causeCode:'LOCAL_STOPPED',retry:'AFTER_RECONCILIATION'});
     const generation = ++this.connectionGeneration;
     this.stopped = true;
     this.push?.stop();
@@ -1225,6 +1230,15 @@ export class BrowserController {
       assertTimeAndLease();
     };
     const operationId = envelope.operationId;
+    const started=performance.now();
+    let scopeFingerprint:string|undefined;
+    void digest(JSON.stringify([envelope.target,lease.epoch,envelope.bindingRevision])).then(value=>{
+      scopeFingerprint=value;
+    }).catch(()=>undefined);
+    const trace=(stage:OperationTraceStage,causeCode?:string,receiptId?:string)=>
+      this.operationTrace.record({stage,operationId,traceId:envelope.traceId,receiptId,
+        sessionGeneration:lease.epoch,scopeFingerprint,started,causeCode,retry:'AFTER_RECONCILIATION'});
+    trace('DISPATCH_EXPOSED');
     assertTimeAndLease();
     this.abort = abort;
     this.scopedControl = {lease, operationId, abort,
@@ -1242,14 +1256,18 @@ export class BrowserController {
       '/api/v1/tab/reply', {...this.ids(lease),operationId,phase,...(result ? {result} : {})},lease.leaseCredential);
     const acceptTerminal = async (row:LocalOperation,result:Record<string,unknown>) => {
       const ack=await reply(String(result.status),result) as {ok?:unknown;terminalAccepted?:unknown;operationId?:unknown;phase?:unknown}|undefined;
+      trace('TERMINAL_DELIVERED');
       if(ack?.ok!==true||ack.terminalAccepted!==true||ack.operationId!==operationId||ack.phase!==row.status||
          !['SUCCEEDED','REJECTED','CANCELLED'].includes(row.status)||row.result!==result)return;
+      trace('ACK_RECEIVED',undefined,operationId);
       // A failed acknowledgement-marker write never causes effect replay.
       // Preserve the original terminal evidence if storage is unavailable.
-      await writeJournal({...row,gatewayAcceptedAt:Date.now()}).catch(()=>undefined);
+      await writeJournal({...row,gatewayAcceptedAt:Date.now()}).then(()=>trace('ACK_PERSISTED',undefined,operationId),
+        error=>trace('FAILURE',error instanceof BrowserError?error.code:'STORAGE_EFFECT_UNKNOWN'));
     };
     const existing = dedicatedJournal?await this.store.getOperationJournal!<LocalOperation>(key):await this.store.get<LocalOperation>(key);
     if (existing) {
+      trace('RECOVERY_DECISION');
       if (existing.digest !== seal) throw new BrowserError('NATIVE_CONFLICT','Operation envelope changed on replay.');
       const retained = existing.result;
       const result = retained && (existing.resultExpiresAt ?? 0) > Date.now() ? retained : {
@@ -1269,6 +1287,7 @@ export class BrowserController {
     };
     try { await writeJournal(intent); }
     catch(error) {
+      trace('FAILURE',error instanceof BrowserError?error.code:'STORAGE_EFFECT_UNKNOWN');
       if(!(error instanceof BrowserError)||error.code!=='STORAGE_QUOTA')throw error;
       await reply('REJECTED',{
         operationId,status:'REJECTED',effectState:'NONE',
@@ -1277,6 +1296,7 @@ export class BrowserController {
       });
       return;
     }
+    trace('INTENT_PERSISTED',undefined,operationId);
     await reply('RUNNING');
     let result: Record<string,unknown>;
     const transferCapture=(data:unknown,index=0)=>uploadCaptureImageResult(data,{
@@ -1298,17 +1318,20 @@ export class BrowserController {
         if (permit.operationId!==operationId || permit.sequence!==segment.sequence ||
             permit.digest!==inputDigest || !Number.isSafeInteger(permit.expiresAt) || permit.expiresAt!<=Date.now())
           throw new BrowserError('REVOKED','Segment receipt is unavailable or stale.');
+        trace('SEGMENT_ISSUED',undefined,inputDigest);
         await assertCurrent();
       },
       recordStep: async step => {
         intent.steps[step.index]=step;
         await writeJournal(intent);
+        trace('EFFECT_PROGRESS');
       },
       additional: async () => {
         throw new BrowserError('UNSUPPORTED_INTERFACE','The required v2 preview or native interface is unavailable.');
       },
     };
     try {
+      trace('EXECUTION_STARTED');
       let data = await (this.tools?.callDevelopment ? this.tools.callDevelopment(context) : executeDevelopment(context));
       if(envelope.tool==='workspace_status_verified'||envelope.tool==='generator_info'&&envelope.args.verifySource===true)
         this.sourceReadback={state:'verified',observedAt:Date.now()};
@@ -1329,6 +1352,7 @@ export class BrowserController {
         message:'Inspect exact operation or step evidence.',retryable:false,recovery:'Reconcile recorded effects before another mutation.'};
     } catch (error) {
       const fault = error as {code?:string;effectState?:string};
+      trace('FAILURE',fault.code??'UNCLASSIFIED');
       // Internal storage acknowledgement uncertainty is an unknown effect,
       // not a provider rejection or proof of no mutation.
       const code = fault.code === 'STORAGE_EFFECT_UNKNOWN' ? 'EFFECT_UNKNOWN' :
@@ -1345,6 +1369,7 @@ export class BrowserController {
     intent.result=result;
     intent.resultExpiresAt=Date.now()+600_000;
     await writeJournal(intent);
+    trace('TERMINAL_PERSISTED',undefined,operationId);
     await acceptTerminal(intent,result);
     this.scheduleCapabilityRefresh(lease);
   }

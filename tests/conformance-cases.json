@@ -1586,6 +1586,36 @@
       "description": "Unit conformance verification for MCP-002:permission-ceiling"
     },
     {
+      "id": "OBS-001:bounded-operation-trace",
+      "clauses": [
+        "OBS-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/diagnostics-report.test.ts",
+      "name": "REM-R66 operation diagnostics carry structured causes and drop private fields and oversized history",
+      "description": "Verify safe operation correlation and distinct failure classification."
+    },
+    {
+      "id": "OBS-001:strict-durability-code",
+      "clauses": [
+        "OBS-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-reopen.test.ts",
+      "name": "silently ignored strict hint aborts without publishing any journal write",
+      "description": "Verify safe operation correlation and distinct failure classification."
+    },
+    {
+      "id": "OBS-001:authenticated-operation-trace",
+      "clauses": [
+        "OBS-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/operation-diagnostics.test.ts",
+      "name": "REM-R66 authenticated trace correlates committed operation stages without exporting private data",
+      "description": "Verify safe operation correlation and distinct failure classification."
+    },
+    {
       "id": "OBS-001:health-and-logs",
       "clauses": [
         "OBS-001"

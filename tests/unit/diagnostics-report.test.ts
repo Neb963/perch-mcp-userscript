@@ -118,3 +118,24 @@ test("privileged storage diagnostics and Worker deployment evidence are bounded 
   assert.deepEqual(failures,[{at:1,operation:"bind",category:"LEASE_SCOPE",code:"SCOPE_ORIGIN_DENIED",status:403,elapsedMs:60,traceId}]);
   assert.doesNotMatch(JSON.stringify(report),/PRIVATE_/);
 });
+
+test('REM-R66 operation diagnostics carry structured causes and drop private fields and oversized history',async()=>{
+  const client=fixture(async()=>({events:[]}));
+  const id='11111111-1111-4111-8111-111111111111';
+  client.diagnostics=()=>({browser:{
+    reasonCode:'LOCAL_STOPPED',
+    operationTrace:{schemaVersion:1,observedAt:1795700000000,events:Array.from({length:140},(_,i)=>({
+      at:1795700000000+i,stage:'SESSION_LOST',operationId:id,traceId:id,causeCode:i===139?'LOCAL_STOPPED':'PRIVATE_SOURCE',
+      durationMs:i,source:'LEAK-ME-source',credentials:'LEAK-ME-token',screenshot:'LEAK-ME-pixels',
+    }))},
+  }});
+  const report=await buildDiagnosticReport(client,'0.3.0',{connection:'paused',reason:'Stopped'},true);
+  assert.equal((report.manager as {reasonCode:string}).reasonCode,'LOCAL_STOPPED');
+  const traces=report.operationTrace as {local:{events:{causeCode:string|null;operationId:string}[]};gateway:{missing:string}};
+  assert.equal(traces.local.events.length,100);
+  assert.equal(traces.local.events[0]?.causeCode,null);
+  assert.equal(traces.local.events.at(-1)?.causeCode,'LOCAL_STOPPED');
+  assert.equal(traces.local.events.at(-1)?.operationId,id);
+  assert.equal(traces.gateway.missing,'TRACE_UNAVAILABLE');
+  assert.doesNotMatch(JSON.stringify(report),/LEAK-ME|PRIVATE_SOURCE/);
+});

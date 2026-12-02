@@ -104,7 +104,7 @@ test("silently ignored strict hint aborts without publishing any journal write",
   const fake=fakeFactory(true);
   const store=new FirefoxIndexedDbStore(fake.factory);
   await assert.rejects(()=>store.set("perch:binding-v2:journal",{held:true}),
-    (error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&error.code==="STORAGE_UNAVAILABLE");
+    (error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&error.code==="STORAGE_UNSUPPORTED");
   assert.deepEqual(fake.transactions().at(-1),
     {mode:"readwrite",durability:"strict"});
 });
