@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { ExecutionError } from '../../apps/userscript/src/compute.js';
-import { executeDevelopment, type DevelopmentContext } from '../../apps/userscript/src/development-v2.js';
-import { digest, BrowserError } from '../../apps/userscript/src/native-types.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
+import { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { ExecutionError } from '../../apps/extension/src/compute.js';
+import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
+import { digest, BrowserError } from '../../apps/extension/src/native-types.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import { batchResultBudget, parseDevelopmentCall } from '../../packages/contracts/src/development-v2.js';
 
 const fixtureTarget = 'w2.fixture.1.1';
@@ -168,4 +168,24 @@ test('F08 net-zero coalesced publication retains proof of no effects', async () 
   assert.deepEqual(result.steps.map(step => step.paths?.[0]?.outcome), ['DISCARDED', 'DISCARDED']);
   assert.deepEqual(f.permits, []);
   assert.deepEqual((await f.vfs.localView()).files, []);
+});
+
+
+test('OP-005 batch storage acknowledgement uncertainty is retained and stops successors', async () => {
+  for (const priorEffect of [false,true]) {
+    const f=await fixture(priorEffect?[evaluate,evaluate,write('scratch/skipped')]:[evaluate,write('scratch/skipped')]);
+    let calls=0;
+    f.context.additional=async()=>{
+      calls++;
+      if(priorEffect&&calls===1)return {output:'complete'};
+      throw new BrowserError('STORAGE_EFFECT_UNKNOWN','Synthetic storage acknowledgement loss.');
+    };
+    const result=await executeDevelopment(f.context) as BatchResult;
+    assert.deepEqual([result.status,result.effectState],priorEffect?['PARTIAL','PARTIAL']:['UNKNOWN','UNKNOWN']);
+    assert.equal(result.steps.at(-2)?.code,'EFFECT_UNKNOWN');
+    assert.equal(result.steps.at(-2)?.status,'UNKNOWN');
+    assert.equal(result.steps.at(-1)?.status,'SKIPPED');
+    assert.equal(calls,priorEffect?2:1);
+    assert.deepEqual((await f.vfs.localView()).files,[]);
+  }
 });

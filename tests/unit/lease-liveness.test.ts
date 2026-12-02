@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BrowserController } from "../../apps/userscript/src/controller.js";
-import { GatewayTransport, TransportError } from "../../apps/userscript/src/transport.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
-import { NativeAdapter } from "../../apps/userscript/src/adapter.js";
+import { BrowserController } from "../../apps/extension/src/controller.js";
+import { GatewayTransport, TransportError } from "../../apps/extension/src/transport.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
+import { NativeAdapter } from "../../apps/extension/src/adapter.js";
 
 type Lease = {
   workspaceId: string;

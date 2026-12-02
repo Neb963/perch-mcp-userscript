@@ -25,7 +25,7 @@ function transactionalFactory(){
        strictMutations++;
      }
      const workEntries=new Map(entries),workMeta=new Map(meta);
-     let aborted=false,scheduled=false;
+     let aborted=false,scheduled=false,pending=0;
      const tx={
        durability:mode==="readwrite"?"strict":"default",
        oncomplete:undefined as (()=>void)|undefined,
@@ -41,21 +41,26 @@ function transactionalFactory(){
            get(key:string){
              const request={result:undefined as unknown,
                onsuccess:undefined as (()=>void)|undefined};
+             pending++;
              queueMicrotask(()=>{
                if(aborted)return;
                request.result=source.get(key);
                request.onsuccess?.();
-               if(mode==="readonly")schedule();
+               pending--;schedule();
              });
              return request;
            },
-           getAllKeys(limit:number){
+           getAllKeys(query?:string|number|null,count?:number){
              const request={result:[] as string[],
                onsuccess:undefined as (()=>void)|undefined};
+             pending++;
              queueMicrotask(()=>{
                if(aborted)return;
-               request.result=[...source.keys()].slice(0,limit);
-               request.onsuccess?.();schedule();
+               // Implement the native overload independently: a numeric
+               // first argument is an exact numeric key, not a row limit.
+               const keys=[...source.keys()].filter(key=>query===undefined||query===null||key===query);
+               request.result=keys.sort().slice(0,count??keys.length);
+               request.onsuccess?.();pending--;schedule();
              });
              return request;
            },
@@ -68,7 +73,7 @@ function transactionalFactory(){
        },
      };
      function schedule(){
-       if(scheduled)return;
+       if(scheduled||pending!==0)return;
        scheduled=true;
        queueMicrotask(()=>{
          if(aborted)return;
@@ -148,4 +153,256 @@ test("malformed existing entry aborts replacement before changing any retained v
    (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="STORAGE_CORRUPT");
  assert.equal((h.entries.get("perch:held") as {value:string}).value,"corrupted");
  assert.deepEqual(h.meta.get("usage"),before);
+});
+
+test("atomic insert-only fence never overwrites existing record or charges quota twice",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const key="perch:fence";
+ assert.equal(await store.setIfAbsent(key,{epoch:2}),true);
+ const before=structuredClone(h.meta.get("usage"));
+ assert.equal(await store.setIfAbsent(key,{epoch:3}),false);
+ assert.deepEqual(await store.get(key),{epoch:2});
+ assert.deepEqual(h.meta.get("usage"),before);
+ h.fail();await assert.rejects(()=>store.setIfAbsent("perch:next",{epoch:4}));
+ assert.equal(await store.get("perch:next"),undefined);
+ assert.deepEqual(h.meta.get("usage"),before);
+});
+
+test("IndexedDB key inventory uses unfiltered bounded enumeration and rejects overflow or malformed keys",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ assert.deepEqual(await store.list(),[]);
+ await store.set("perch:binding-v2:journal:retained",{state:"UNKNOWN"});
+ await store.set("perch:installation-id","fixture");
+ assert.deepEqual(await store.list(),["perch:binding-v2:journal:retained","perch:installation-id"]);
+ // Inject independently generated inventory, including the corruption boundary,
+ // without thousands of unrelated quota ledger mutation transactions.
+ for(let i=0;i<4094;i++)h.entries.set("perch:fixture:"+String(i).padStart(4,"0"),{});
+ const exact=await store.list();
+ assert.equal(exact.length,4096);
+ assert.ok(exact.includes("perch:binding-v2:journal:retained"));
+ h.entries.set("perch:overflow",{});
+ await assert.rejects(store.list(),(e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="STORAGE_CORRUPT");
+ h.entries.delete("perch:overflow");
+ h.entries.delete("perch:fixture:0000");
+ h.entries.set("perch:"+"x".repeat(507),{});
+ await assert.rejects(store.list(),(e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="STORAGE_CORRUPT");
+ assert.equal(h.entries.size,4096,"Enumeration never deletes or repairs the inventory");
+});
+
+
+test("strict checkpoint retention atomically removes only excess exact ordinary roots and metadata across Epochs",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:inst:workspace:1:2:"+"a".repeat(64);
+ const ids=Array.from({length:10},(_,i)=>String(i+1).padStart(8,"0")+"-1111-4111-8111-111111111111");
+ const sha256="b".repeat(64);
+ const key=(epoch:number,id:string,root=false)=>prefix+":epoch:"+epoch+":"+(root?"root:":"")+"checkpoint:"+id;
+ for(let i=0;i<ids.length;i++){
+   const epoch=i<5?1:2,id=ids[i]!;
+   await store.set(key(epoch,id,true),{version:3,sourceHash:sha256,sourceBytes:12,fields:{},files:{}});
+   await store.set(key(epoch,id),{id,revision:"fixture",createdAt:i+1,label:"fixture",pinned:i===0,bytes:12,sha256});
+ }
+ const hold=prefix+":epoch:1:journal:retained";
+ await store.set(hold,{id:"retained",state:"UNKNOWN",paths:["main.pjs"],baseRevision:"fixture",checkpointId:ids[1]});
+ const foreign="perch:binding-v2:inst:other:1:2:"+"a".repeat(64)+":epoch:1:checkpoint:"+ids[2];
+ await store.set(foreign,{id:ids[2],pinned:false});
+ const before=structuredClone(h.meta.get("usage"));
+ h.fail();
+ await assert.rejects(store.pruneBindingCheckpoints(prefix,2));
+ assert.deepEqual(h.meta.get("usage"),before);
+ assert.ok(await store.get(key(1,ids[2]!)));
+ assert.ok(await store.get(key(1,ids[2]!,true)));
+ assert.equal(await store.pruneBindingCheckpoints(prefix,2),3);
+ for(let i=0;i<ids.length;i++){
+   const epoch=i<5?1:2,id=ids[i]!;
+   assert.equal(await store.get(key(epoch,id))!==undefined,i<2||i>=5);
+   assert.equal(await store.get(key(epoch,id,true))!==undefined,i<2||i>=5);
+ }
+ assert.ok(await store.get(hold));
+ assert.ok(await store.get(foreign));
+ assert.equal(await store.pruneBindingCheckpoints(prefix,2),0);
+ const usage=h.meta.get("usage") as {count:number;bytes:number};
+ assert.equal(usage.count,h.entries.size);
+ assert.equal(usage.bytes,[...h.entries.values()].reduce<number>((total,entry)=>total+(entry as {bytes:number}).bytes,0));
+});
+
+
+test("strict historical checkpoint pin changes only existing matching metadata and survives transaction abort",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:inst:workspace:1:2:"+"a".repeat(64);
+ const id="11111111-1111-4111-8111-111111111111",sha256="b".repeat(64);
+ const key=prefix+":epoch:1:checkpoint:"+id,rootKey=prefix+":epoch:1:root:checkpoint:"+id;
+ const metadata={id,revision:"fixture",createdAt:1,label:"fixture",pinned:false,bytes:12,sha256};
+ const root={version:3,sourceHash:sha256,sourceBytes:12,fields:{},files:{}};
+ await store.set(key,metadata);await store.set(rootKey,root);
+ const before=structuredClone(h.meta.get("usage"));
+ h.fail();
+ await assert.rejects(store.setBindingCheckpointPin(prefix,2,1,id,true));
+ assert.deepEqual(await store.get(key),metadata);
+ assert.deepEqual(h.meta.get("usage"),before);
+ await store.setBindingCheckpointPin(prefix,2,1,id,true);
+ assert.deepEqual(await store.get(key),{...metadata,pinned:true});
+ assert.deepEqual(await store.get(rootKey),root);
+ const pinned=structuredClone(h.meta.get("usage"));
+ await store.setBindingCheckpointPin(prefix,2,1,id,true);
+ assert.deepEqual(h.meta.get("usage"),pinned);
+ await assert.rejects(store.setBindingCheckpointPin(prefix,2,3,id,false));
+ await store.set(rootKey,{...root,sourceHash:"c".repeat(64)});
+ await assert.rejects(store.setBindingCheckpointPin(prefix,2,1,id,false));
+ assert.deepEqual(await store.get(key),{...metadata,pinned:true});
+ await store.delete(rootKey);
+ await assert.rejects(store.setBindingCheckpointPin(prefix,2,1,id,false));
+ assert.deepEqual(await store.get(key),{...metadata,pinned:true});
+});
+
+
+test("strict orphan collection marks all retained Epoch roots stages and adoptable chunks before bounded atomic sweep",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:inst:workspace:1:2:"+"a".repeat(64);
+ const key=(epoch:number,suffix:string)=>prefix+":epoch:"+epoch+":"+suffix;
+ const digest=(i:number)=>i.toString(16).padStart(64,"0");
+ const chunk=(epoch:number,i:number)=>key(epoch,"chunk:"+digest(i)+":1");
+ const root=(i:number,epoch:number)=>({version:3,sourceHash:"b".repeat(64),sourceBytes:100,fields:{},files:{
+   "scratch/a":{sha256:digest(i),bytes:1,chunks:[{sha256:digest(i),bytes:1,epoch}]}}});
+ for(const [epoch,i] of [[1,1],[1,2],[2,3],[1,4],[2,5]] as const)await store.set(chunk(epoch,i),"AQ==");
+ await store.set(key(2,"root:local"),root(1,1));
+ await store.set(key(1,"root:checkpoint:11111111-1111-4111-8111-111111111111"),root(2,1));
+ const stage="stage:22222222-2222-4222-8222-222222222222";
+ await store.set(key(1,stage),{objectName:"local",root:root(4,1)});
+ await store.set(key(2,"adoptable"),[digest(3)+":1"]);
+ const currentStage=key(2,stage);
+ await store.set(currentStage,{objectName:"local",root:root(5,2),previous:root(1,1),previousEpoch:1});
+ for(let i=10;i<45;i++)await store.set(chunk(i%2+1,i),"AQ==");
+ const foreign="perch:binding-v2:inst:other:1:2:"+"a".repeat(64)+":epoch:1:chunk:"+digest(100)+":1";
+ await store.set(foreign,"AQ==");
+ assert.equal(await store.collectBindingOrphans(prefix,2),0,"Current stage fences sweep");
+ await store.delete(currentStage);
+ // Former current stage chunk now orphaned: 36 total.
+ const before=structuredClone(h.meta.get("usage"));
+ h.fail();await assert.rejects(store.collectBindingOrphans(prefix,2));
+ assert.deepEqual(h.meta.get("usage"),before);
+ assert.equal(await store.collectBindingOrphans(prefix,2),32);
+ assert.equal(await store.collectBindingOrphans(prefix,2),4);
+ for(const [epoch,i] of [[1,1],[1,2],[2,3],[1,4]] as const)assert.equal(await store.get(chunk(epoch,i)),"AQ==");
+ assert.equal(await store.get(chunk(2,5)),undefined);
+ assert.equal(await store.get(foreign),"AQ==");
+ assert.equal(await store.collectBindingOrphans(prefix,2),0);
+ // A missing marked chunk blocks deletion of even known orphan bytes.
+ await store.set(chunk(2,50),"AQ==");
+ await store.delete(chunk(1,1));
+ await assert.rejects(store.collectBindingOrphans(prefix,2));
+ assert.equal(await store.get(chunk(2,50)),"AQ==");
+});
+
+
+test("strict operation retention removes only acknowledged ordinary expired records and preserves unresolved evidence",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:install:workspace:1:1:"+"a".repeat(64);
+ const now=Date.now(),old=now-8*86400000,recent=now-900000;
+ const key=(id:string,epoch=1)=>prefix+":epoch:"+epoch+":operation:"+id;
+ const row=(id:string,createdAt=old,epoch=1)=>({operationId:id,epoch,status:"SUCCEEDED",createdAt,deadlineMs:createdAt+1000,gatewayAcceptedAt:createdAt+100,resultExpiresAt:createdAt+600000,result:{data:"fixture"}});
+ await store.set(key("expired"),row("expired"));
+ await store.set(key("recent",2),row("recent",recent,2));
+ await store.set(key("unknown"),{...row("unknown"),status:"UNKNOWN"});
+ const {gatewayAcceptedAt:_,...unacknowledged}=row("unacknowledged");
+ await store.set(key("unacknowledged"),unacknowledged);
+ await store.set(key("held"),row("held"));
+ await store.set(prefix+":epoch:1:journal:hold",{id:"hold",state:"UNKNOWN",paths:["main.pjs"],baseRevision:"base",gatewayOperationId:"held"});
+ await store.set(key("live",2),{...row("live",now,2),deadlineMs:now+60000,gatewayAcceptedAt:now});
+ const foreign=key("foreign").replace("workspace:1","foreign:1");
+ await store.set(foreign,row("foreign"));
+ const ledger=structuredClone(h.meta.get("usage"));
+ h.fail();await assert.rejects(store.pruneBindingOperations(prefix,2));
+ assert.deepEqual(h.meta.get("usage"),ledger);
+ assert.deepEqual(await store.get(key("expired")),row("expired"));
+ assert.equal(await store.pruneBindingOperations(prefix,2),2);
+ assert.equal(await store.get(key("expired")),undefined);
+ const {result:_result,resultExpiresAt:__,...summary}=row("recent",recent,2);
+ assert.deepEqual(await store.get(key("recent",2)),summary);
+ for(const id of ["unknown","unacknowledged","held"])assert.ok(await store.get(key(id)));
+ assert.ok(await store.get(key("live",2)));assert.ok(await store.get(foreign));
+ assert.equal(await store.pruneBindingOperations(prefix,2),0);
+});
+
+test("strict transfer retirement removes only expired proven predecessor stages and keeps unresolved or foreign evidence",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:install:workspace:1:1:"+"a".repeat(64);
+ const now=Date.now(),id=(i:number)=>String(i).padStart(8,"0")+"-1111-4111-8111-111111111111";
+ const stem=(i:number,epoch=1)=>prefix+":epoch:"+epoch+":transfer:"+id(i);
+ const row=(i:number,state:string)=>({version:2,transitionId:id(i+10),target:"w2.workspace.1.1",grantId:"grant",
+   path:"scratch/file",encoding:"base64",totalBytes:1,sha256:"b".repeat(64),expiresAt:now-1000,
+   cursor:1,state,chunks:[{offset:0,bytes:1,sha256:"b".repeat(64)}],
+   start:{operationId:"start-"+i,operationKey:null,digest:"c".repeat(64)}});
+ for(const [i,state,epoch] of [[1,"OPEN",1],[2,"HOLD",1],[3,"OPEN",2],[4,"COMMITTING",1],[5,"OPEN",1]] as const){
+   await store.set(stem(i,epoch)+":meta",row(i,state));
+   await store.set(stem(i,epoch)+":chunk:0","AQ==");
+ }
+ const heldJournal=prefix+":epoch:1:journal:held";
+ await store.set(heldJournal,{id:"held",state:"UNKNOWN",paths:["scratch/file"],baseRevision:"base",gatewayOperationId:"start-5"});
+ const foreign=stem(6).replace("workspace:1","foreign:1");
+ await store.set(foreign+":meta",row(6,"OPEN"));await store.set(foreign+":chunk:0","AQ==");
+ const before=structuredClone(h.meta.get("usage"));
+ h.fail();await assert.rejects(store.pruneBindingTransfers(prefix,2));
+ assert.deepEqual(h.meta.get("usage"),before);assert.ok(await store.get(stem(1)+":meta"));
+ assert.equal(await store.pruneBindingTransfers(prefix,2),2);
+ assert.equal(await store.get(stem(1)+":meta"),undefined);
+ assert.equal(await store.get(stem(1)+":chunk:0"),undefined);
+ for(const [i,epoch] of [[2,1],[3,2],[4,1],[5,1]] as const){
+   assert.ok(await store.get(stem(i,epoch)+":meta"));assert.equal(await store.get(stem(i,epoch)+":chunk:0"),"AQ==");
+ }
+ assert.ok(await store.get(foreign+":meta"));assert.ok(await store.get(heldJournal));
+ assert.equal(await store.pruneBindingTransfers(prefix,2),0);
+});
+
+
+test("terminal retention preserves transfer references and uncorrelated historical journals",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:install:workspace:1:1:"+"a".repeat(64);
+ const old=Date.now()-8*86400000;
+ const key=(id:string)=>prefix+":epoch:1:operation:"+id;
+ const row=(id:string)=>({operationId:id,epoch:1,status:"SUCCEEDED",createdAt:old,deadlineMs:old+1000,gatewayAcceptedAt:old+100,resultExpiresAt:old+600000,result:{data:"fixture"}});
+ for(const id of ["start","commit","ordinary"])await store.set(key(id),row(id));
+ const transfer=prefix+":epoch:1:transfer:11111111-1111-4111-8111-111111111111:meta";
+ await store.set(transfer,{target:"w2.workspace.1.1",grantId:"grant",path:"scratch/file",encoding:"base64",totalBytes:0,sha256:"b".repeat(64),expiresAt:old,cursor:0,state:"HOLD",chunks:[],start:{operationId:"start",operationKey:null,digest:"c".repeat(64)},commit:{operationId:"commit",operationKey:null}});
+ const journal=prefix+":epoch:1:journal:uncorrelated";
+ await store.set(journal,{id:"uncorrelated",state:"UNKNOWN",paths:["main.pjs"],baseRevision:"base"});
+ const ledger=structuredClone(h.meta.get("usage"));
+ assert.equal(await store.pruneBindingOperations(prefix,2),0);
+ assert.deepEqual(h.meta.get("usage"),ledger);
+ for(const id of ["start","commit","ordinary"])assert.deepEqual(await store.get(key(id)),row(id));
+ await store.set(journal,{id:"uncorrelated",state:"UNKNOWN",paths:["main.pjs"],baseRevision:"base",resolvedByOperator:true});
+ assert.equal(await store.pruneBindingOperations(prefix,2),1);
+ assert.equal(await store.get(key("ordinary")),undefined);
+ for(const id of ["start","commit"])assert.deepEqual(await store.get(key(id)),row(id));
+ assert.ok(await store.get(transfer));
+});
+
+
+test("predecessor transfer retirement requires exact terminal receipt identity and destination",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const prefix="perch:binding-v2:install:workspace:1:1:"+"a".repeat(64),old=Date.now()-600000;
+ const id=(i:number)=>String(i).padStart(8,"0")+"-1111-4111-8111-111111111111";
+ const key=(i:number)=>prefix+":epoch:1:transfer:"+id(i)+":meta";
+ const row=(i:number)=>({version:2,transitionId:id(i+10),target:"w2.workspace.1.1",grantId:"grant",path:"scratch/file",encoding:"base64",totalBytes:0,sha256:"b".repeat(64),expiresAt:old,cursor:0,state:"COMMITTED",chunks:[],start:{operationId:"start-"+i,operationKey:null,digest:"c".repeat(64)},commit:{operationId:"commit-"+i,operationKey:null},result:{status:"SUCCEEDED",transferId:id(i),commitOperationId:"commit-"+i,commitOperationKey:null,committed:["scratch/file"]}});
+ await store.set(key(1),row(1));
+ await store.set(key(2),{...row(2),result:{...row(2).result,transferId:id(1)}});
+ await store.set(key(3),{...row(3),result:{...row(3).result,committed:["scratch/foreign"]}});
+ assert.equal(await store.pruneBindingTransfers(prefix,2),1);
+ assert.equal(await store.get(key(1)),undefined);
+ assert.ok(await store.get(key(2)));assert.ok(await store.get(key(3)));
+ assert.equal(await store.pruneBindingTransfers(prefix,2),0);
+});
+
+test("strict operation CAS rejects stale expected values and preserves payload and quota ledger on abort",async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory),key="perch:operation";
+ const intent={status:"RUNNING"},terminal={status:"SUCCEEDED",result:42};
+ assert.equal(await store.compareAndSet(key,undefined,intent),true);
+ const before=structuredClone(h.meta.get("usage"));
+ assert.equal(await store.compareAndSet(key,undefined,terminal),false);
+ assert.equal(await store.compareAndSet(key,{status:"REJECTED"},terminal),false);
+ assert.deepEqual(await store.get(key),intent);assert.deepEqual(h.meta.get("usage"),before);
+ h.fail();await assert.rejects(()=>store.compareAndSet(key,intent,terminal));
+ assert.deepEqual(await store.get(key),intent);assert.deepEqual(h.meta.get("usage"),before);
+ assert.equal(await store.compareAndSet(key,intent,terminal),true);
+ assert.deepEqual(await store.get(key),terminal);
+ assert.deepEqual(h.meta.get("usage"),{key:"usage",bytes:encodedEntryBytes(key,terminal),count:1});
 });

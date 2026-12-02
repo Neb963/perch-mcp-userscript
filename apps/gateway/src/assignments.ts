@@ -1,4 +1,4 @@
-import { encodeTarget, nextGeneration, parseTarget, validGeneration, v2Permissions } from '../../../packages/contracts/src/target.js';
+import { encodeTarget, nextGeneration, parseTarget, validGeneration, v2Permissions, developmentProfilePermissions } from '../../../packages/contracts/src/target.js';
 import { ApiError } from './common.js';
 import type { WorkspaceRecord } from './registry.js';
 import type { SqlRecords } from './sql.js';
@@ -79,16 +79,74 @@ export function resolveTarget(db: SqlRecords, connectorId: string, raw: unknown)
   return assigned;
 }
 
-export function projectAssignment(workspace: AssignedWorkspace, ceiling: readonly string[]) {
-  const effective = ceiling.filter((permission) => workspace.permissions.includes(permission));
-  const readable = effective.includes('READ_SOURCE');
+/** Pre-upgrade heartbeat records have no generation fence: retain but do not project them as current. */
+export function currentAssignmentObservation(
+  workspace: Pick<WorkspaceRecord, 'observation' | 'epoch' | 'assignmentGeneration' | 'bindingGeneration'>,
+) {
+  const o=workspace.observation;
+  return o?.epoch===workspace.epoch && o.assignmentGeneration===workspace.assignmentGeneration &&
+    o.bindingGeneration===workspace.bindingGeneration ? o : undefined;
+}
+
+export function projectWorkspaceCapabilities(
+  workspace: Pick<WorkspaceRecord, 'connectorId' | 'binding' | 'transition' | 'paused' | 'permissions' | 'epoch' | 'assignmentGeneration' | 'bindingGeneration' | 'observation'>,
+  ceiling: readonly string[],
+) {
+  const effective = workspace.connectorId ? ceiling.filter((permission) => workspace.permissions.includes(permission)) : [];
   const binding = workspace.binding;
-  const observation = workspace.observation?.epoch === workspace.epoch ? workspace.observation : undefined;
+  const observation = currentAssignmentObservation(workspace);
   const now=Date.now();
   const fresh = observation !== undefined && Number.isSafeInteger(observation.observedAt) &&
-    observation.observedAt <= now + 60_000 && observation.observedAt + 60_000 > now;
-  const readinessReason=!binding?'UNBOUND':workspace.transition?'TRANSITION_PENDING':
+    observation.observedAt <= now && observation.observedAt + 60_000 > now;
+  const readinessReason=!workspace.connectorId?'UNASSIGNED':!binding?'UNBOUND':workspace.transition?'TRANSITION_PENDING':
     workspace.paused?'PAUSED':!observation?'NO_OBSERVATION':!fresh?'STALE_HEARTBEAT':'HEARTBEAT_NOT_SOURCE_PROOF';
+  const capability=(key:'sourceRead'|'sourceWrite'|'preview'|'capture'|'compute'|'save',required:readonly string[])=>{
+    const permitted=required.every(p=>effective.includes(p));
+    const state=observation?.capabilities?.[key];
+    const availability=!permitted?'DENIED':!binding||workspace.paused||!fresh?'OFFLINE':
+      workspace.transition?'TEMPORARY_FAILURE':
+      state==='READY'||state==='NOT_SUPPORTED'||state==='TEMPORARY_FAILURE'?state:'UNQUALIFIED';
+    const reason=!permitted?(!workspace.connectorId?'UNASSIGNED':'MISSING_PERMISSION'):
+      availability==='OFFLINE'||workspace.transition?readinessReason:
+      availability==='READY'?'OBSERVED_CAPABILITY':availability==='NOT_SUPPORTED'?'INTERFACE_NOT_SUPPORTED':
+      availability==='TEMPORARY_FAILURE'?'OBSERVED_TEMPORARY_FAILURE':'NO_CURRENT_QUALIFICATION';
+    return {permitted,availability,reason};
+  };
+  const capabilities={
+    sourceRead:capability('sourceRead',['READ_SOURCE']),
+    sourceWrite:capability('sourceWrite',['WRITE_SOURCE']),
+    preview:capability('preview',['PREVIEW_CONTROL']),
+    capture:capability('capture',['PREVIEW_CONTROL','CAPTURE_PREVIEW']),
+    compute:capability('compute',['COMPUTE']),
+    save:capability('save',['READ_SOURCE','SAVE']),
+  };
+  const missingDevelopmentPermissions=developmentProfilePermissions.filter(p=>!effective.includes(p));
+  const developmentReady=missingDevelopmentPermissions.length===0&&
+    [capabilities.sourceRead,capabilities.sourceWrite,capabilities.preview,capabilities.capture,capabilities.compute]
+      .every(value=>value.availability==='READY');
+  return {
+    effective,
+    binding,
+    observation,
+    now,
+    fresh,
+    readinessReason,
+    capabilities,
+    developmentProfile:{
+      permitted:missingDevelopmentPermissions.length===0,
+      missingPermissions:missingDevelopmentPermissions,
+      ready:developmentReady,
+      reason:!workspace.connectorId?'UNASSIGNED':
+        missingDevelopmentPermissions.length?'MISSING_PERMISSION':
+        developmentReady?'OBSERVED_CAPABILITIES':readinessReason,
+    },
+  };
+}
+
+export function projectAssignment(workspace: AssignedWorkspace, ceiling: readonly string[]) {
+  const {effective, binding, observation, now, fresh, readinessReason, capabilities, developmentProfile} =
+    projectWorkspaceCapabilities(workspace, ceiling);
+  const readable = effective.includes('READ_SOURCE');
   return {
     label: workspace.label,
     target: binding ? encodeTarget({
@@ -100,18 +158,13 @@ export function projectAssignment(workspace: AssignedWorkspace, ceiling: readonl
     identity: readable && binding ? { generatorId: binding.generatorId, draftId: binding.draftId } : null,
     connection: !binding ? 'UNBOUND' : fresh ? 'CONNECTED' : observation ? 'STALE' : 'UNKNOWN',
     paused: workspace.paused,
-    dirty: readable && fresh ? observation.dirty : null,
+    dirty: readable && fresh && observation ? observation.dirty : null,
     observedAt: observation?.observedAt ?? null,
     observationAgeMs: observation ? Math.max(0,now-observation.observedAt) : null,
     freshness: fresh ? 'HEARTBEAT_OBSERVED' : observation ? 'STALE' : 'UNKNOWN',
     readinessReason,
-    capabilities: {
-      sourceRead: {permitted:readable,availability:binding?'REQUIRES_EXPLICIT_READ':'UNBOUND'},
-      sourceWrite: {permitted:effective.includes('WRITE_SOURCE'),availability:'REQUIRES_FRESH_VERIFICATION'},
-      preview: {permitted:effective.includes('PREVIEW_CONTROL'),availability:'REQUIRES_BROWSER_PROBE'},
-      capture: {permitted:effective.includes('CAPTURE_PREVIEW'),availability:'UNSUPPORTED_INTERFACE'},
-      save: {permitted:effective.includes('SAVE'),availability:'REQUIRES_NATIVE_PROVIDER_PROOF'},
-    },
+    capabilities,
+    developmentProfile,
     permissions: effective,
   };
 }

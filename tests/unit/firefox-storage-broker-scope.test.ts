@@ -1,8 +1,10 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {MemoryStore} from "../../apps/userscript/src/storage.js";
+import {MemoryStore} from "../../apps/extension/src/storage.js";
 import {BackgroundStateClient,installExtensionStateBroker,
  type ExtensionRuntime,type ExtensionSender} from "../../apps/extension/src/state-broker.js";
+import {digest} from "../../apps/extension/src/native-types.js";
+import {canonicalOperationValue} from "../../apps/extension/src/operation-journal-access.js";
 import type {VerifiedStorageScope} from "../../apps/extension/src/storage-scope.js";
 const installation="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const sender:ExtensionSender={
@@ -11,7 +13,7 @@ const sender:ExtensionSender={
  url:"https://perchance.org/gen#edit",tab:{id:42,url:"https://perchance.org/gen#edit"},
  origin:"https://perchance.org",documentLifecycle:"active",
 };
-const scope:VerifiedStorageScope={
+const scope:VerifiedStorageScope={pairingInstanceId:'fixture-pairing',
  installationId:installation,workspaceId:"wsA",connectorId:"connectorA",
  assignmentGeneration:2,bindingGeneration:3,bindingRevision:4,epoch:7,
  nativeIdentityDigest:"b".repeat(64),permissions:["READ_SOURCE","WRITE_SOURCE"],
@@ -19,7 +21,7 @@ const scope:VerifiedStorageScope={
 };
 const key=(ws="wsA",epoch=7)=>"perch:binding-v2:"+installation+":"+ws+
  ":2:3:"+scope.nativeIdentityDigest+":epoch:"+epoch+":root:local";
-function harness(store:MemoryStore) {
+function harness(store:MemoryStore,afterScope?:()=>Promise<void>) {
  let current:VerifiedStorageScope|null=scope,documentCurrent=true;
  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
  const runtime:ExtensionRuntime={id:sender.id!,
@@ -30,8 +32,8 @@ function harness(store:MemoryStore) {
    },
  };
  installExtensionStateBroker(runtime,store,async()=>documentCurrent,
-   async()=>current);
- return {client:new BackgroundStateClient(runtime),revoke:()=>{current=null;},
+   async()=>{const snapshot=current;await afterScope?.();return snapshot;});
+ return {runtime,client:new BackgroundStateClient(runtime),revoke:()=>{current=null;},
    rotate:()=>{current={...scope,bindingGeneration:4};},
    navigate:()=>{documentCurrent=false;}};
 }
@@ -88,6 +90,20 @@ test("revocation during delayed read discards secret before content receives it"
  assert.equal(seen,true);
  assert.equal(await original(key()),"sensitive");
 });
+test("bound mutations reject installation changes during initial proof before writing or deleting",async()=>{
+ for(const op of ["set","delete"] as const){
+   const store=new MemoryStore();
+   await store.set("perch:installation-id",installation);
+   await store.set(key(),"original");
+   let checks=0;
+   const h=harness(store,async()=>{
+     if(++checks===1)await store.set("perch:installation-id","cccccccc-cccc-cccc-cccc-cccccccccccc");
+   });
+   await assert.rejects(op==="set"?()=>h.client.set(key(),"unauthorized"):()=>h.client.delete(key()),
+     (error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&error.code==="SCOPE_DENIED");
+   assert.equal(await store.get(key()),"original",op+" must not affect the old installation");
+ }
+});
 test("revocation following committed local write yields UNKNOWN, not success or replay",async()=>{
  const store=new MemoryStore();
  await store.set("perch:installation-id",installation);
@@ -102,4 +118,408 @@ test("revocation following committed local write yields UNKNOWN, not success or 
    (error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&
      error.code==="STORAGE_EFFECT_UNKNOWN");
  assert.equal(await store.get(key()),"maybe committed");
+});
+
+test("large exact Binding key inventories paginate without exposing foreign metadata",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ const prefix=key().slice(0,-"root:local".length);
+ const own=Array.from({length:2048},(_,i)=>prefix+"fixture:"+String(i).padStart(4,"0")+":"+"x".repeat(200));
+ for(const k of own)await store.set(k,true);
+ await store.set(key("wsB"),"foreign");
+ const h=harness(store);
+ const first=await h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"list"}) as {ok:boolean;keys:string[];nextCursor:string};
+ assert.equal(first.ok,true);
+ assert.ok(first.keys.length<own.length);
+ assert.match(first.nextCursor,/^[a-f0-9]{64}\.[1-9][0-9]*$/);
+ assert.ok(new TextEncoder().encode(JSON.stringify(first)).length<384*1024);
+ assert.deepEqual(await h.client.list(),own);
+ // A changing key inventory cannot be combined into an apparently valid snapshot.
+ await store.set(prefix+"new-record",true);
+ const stale=await h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"list",cursor:first.nextCursor}) as {ok:boolean;code:string};
+ assert.equal(stale.ok,false);
+ assert.equal(stale.code,"STALE_REVISION");
+ const fresh=await h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"list"}) as {nextCursor:string};
+ h.revoke();
+ const revoked=await h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"list",cursor:fresh.nextCursor}) as {ok:boolean;keys?:string[]};
+ assert.equal(revoked.ok,false);
+ assert.equal(revoked.keys,undefined);
+});
+test("client rejects changed scope or inventory during multi-page listing without returning partial keys",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ const prefix=key().slice(0,-"root:local".length);
+ for(let i=0;i<2048;i++)await store.set(prefix+"fixture:"+String(i).padStart(4,"0")+":"+"x".repeat(200),true);
+ const h=harness(store);
+ const send=h.runtime.sendMessage.bind(h.runtime);
+ let first=true;
+ h.runtime.sendMessage=async m=>{
+   const result=await send(m);
+   if(first&&(m as {op?:string}).op==="list"){
+     first=false;
+     await store.set(prefix+"added",true);
+   }
+   return result;
+ };
+ await assert.rejects(h.client.list(),(error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&error.code==="STALE_REVISION");
+});
+
+
+test("checkpoint retention uses only fresh derived Binding authority and never accepts a caller-selected historical key",async()=>{
+ class PruneStore extends MemoryStore{
+   calls:Array<[string,number]>=[];
+   async pruneBindingCheckpoints(prefix:string,epoch:number){this.calls.push([prefix,epoch]);return 2;}
+ }
+ const store=new PruneStore();
+ await store.set("perch:installation-id",installation);
+ const h=harness(store);
+ const exact=key().split(":epoch:")[0]!;
+ const expected=exact+":epoch:"+scope.epoch;
+ const call=(extra:Record<string,unknown>={})=>h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"prune_checkpoints",key:expected,...extra}) as Promise<{ok:boolean;removed?:number;code?:string}>;
+ assert.equal((await call({key:key("wsB",6)})).code,"STALE_EPOCH");
+ assert.equal((await call({key:exact+":epoch:6"})).code,"STALE_EPOCH");
+ assert.equal((await call({value:{workspaceId:"wsB"}})).code,"INVALID_INPUT");
+ assert.equal(store.calls.length,0);
+ const result=await call();
+ assert.equal(result.ok,true);
+ assert.equal(result.removed,2);
+ assert.deepEqual(store.calls,[[exact,scope.epoch]]);
+ h.rotate();
+ assert.equal((await call()).code,"STALE_EPOCH");
+ assert.equal(store.calls.length,1);
+ h.revoke();
+ assert.equal((await call()).code,"SCOPE_UNBOUND");
+ assert.equal(store.calls.length,1);
+});
+
+
+test("historical checkpoint pin broker accepts only exact current caller and bounded retained checkpoint selector",async()=>{
+ class PinStore extends MemoryStore{
+   calls:unknown[][]=[];
+   async setBindingCheckpointPin(...args:[string,number,number,string,boolean]){this.calls.push(args);}
+ }
+ const store=new PinStore();await store.set("perch:installation-id",installation);
+ const h=harness(store),prefix=key().split(":epoch:")[0]!,id="11111111-1111-4111-8111-111111111111";
+ const call=(value:unknown,expected=prefix+":epoch:"+scope.epoch)=>h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"pin_checkpoint",key:expected,value}) as Promise<{ok:boolean;code?:string}>;
+ const valid={ownerEpoch:6,id,pinned:true};
+ assert.equal((await call({...valid,workspaceId:"foreign"})).code,"INVALID_INPUT");
+ assert.equal((await call({...valid,ownerEpoch:8})).code,"STALE_EPOCH");
+ assert.equal((await call(valid,prefix+":epoch:6")).code,"STALE_EPOCH");
+ assert.equal(store.calls.length,0);
+ assert.equal((await call(valid)).ok,true);
+ assert.deepEqual(store.calls,[[prefix,7,6,id,true]]);
+ h.rotate();
+ assert.equal((await call(valid)).code,"STALE_EPOCH");
+ h.revoke();
+ assert.equal((await call(valid)).code,"SCOPE_UNBOUND");
+ assert.equal(store.calls.length,1);
+});
+
+
+test("orphan collection broker derives exact current Binding and rejects stale caller or deletion selectors",async()=>{
+ class SweepStore extends MemoryStore{
+   calls:unknown[][]=[];
+   async collectBindingOrphans(...args:[string,number]){this.calls.push(args);return 32;}
+ }
+ const store=new SweepStore();await store.set("perch:installation-id",installation);
+ const h=harness(store),prefix=key().split(":epoch:")[0]!,expected=prefix+":epoch:"+scope.epoch;
+ const call=(extra:Record<string,unknown>={})=>h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"collect_orphans",key:expected,...extra}) as Promise<{ok:boolean;removed?:number;code?:string}>;
+ assert.equal((await call({value:[key("wsB",6)]})).code,"INVALID_INPUT");
+ assert.equal((await call({key:prefix+":epoch:6"})).code,"STALE_EPOCH");
+ assert.equal(store.calls.length,0);
+ assert.equal((await call()).removed,32);
+ assert.deepEqual(store.calls,[[prefix,7]]);
+ h.rotate();assert.equal((await call()).code,"STALE_EPOCH");
+ h.revoke();assert.equal((await call()).code,"SCOPE_UNBOUND");
+ assert.equal(store.calls.length,1);
+});
+
+
+test("operation retention broker accepts no caller-selected historical or deletion keys",async()=>{
+ class RetentionStore extends MemoryStore{
+   calls:unknown[][]=[];
+   async pruneBindingOperations(...args:[string,number]){this.calls.push(args);return 1;}
+ }
+ const store=new RetentionStore();await store.set("perch:installation-id",installation);
+ const h=harness(store),prefix=key().split(":epoch:")[0]!,expected=prefix+":epoch:"+scope.epoch;
+ const call=(extra:Record<string,unknown>={})=>h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"prune_operations",key:expected,...extra}) as Promise<{ok:boolean;removed?:number;code?:string}>;
+ assert.equal((await call({value:[key("wsB",6)]})).code,"INVALID_INPUT");
+ assert.equal((await call({key:prefix+":epoch:6"})).code,"STALE_EPOCH");
+ assert.equal(store.calls.length,0);
+ assert.equal((await call()).removed,1);
+ assert.deepEqual(store.calls,[[prefix,7]]);
+ h.revoke();assert.equal((await call()).code,"SCOPE_UNBOUND");
+ assert.equal(store.calls.length,1);
+});
+
+
+test("restricted operation journal RPC proves only exact current Operation and atomically preserves its terminal evidence",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ const restricted={...scope,permissions:["COMPUTE"]};
+ const operationId=crypto.randomUUID(),grantId=crypto.randomUUID(),deadlineMs=Date.now()+60000;
+ const journalKey=key().replace(/root:local$/,"operation:"+operationId);
+ let proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal|null={
+   scope:restricted,operationId,grantId,phase:"DISPATCHED",mayProgress:true,tool:"execute_js",deadlineMs,terminalDigest:null};
+ const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+ const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>listeners.push(f)},
+   sendMessage:async m=>{for(const f of listeners){const p=f(m,sender);if(p!==undefined)return p;}throw Error("No handler");}};
+ installExtensionStateBroker(runtime,store,async()=>true,async()=>restricted,async()=>null,
+   async(_sender,id)=>id===operationId?proof:null);
+ const client=new BackgroundStateClient(runtime);
+ await store.set(key(),"private source");
+ await assert.rejects(()=>client.get(key()));
+ await assert.rejects(()=>client.getOperationJournal(key()));
+ await assert.rejects(()=>client.getOperationJournal(journalKey.replace(":epoch:7:",":epoch:6:")));
+ assert.equal(await client.getOperationJournal(journalKey),undefined);
+ const row={operationId,epoch:7,tool:"execute_js",deadlineMs,createdAt:Date.now(),digest:"a".repeat(64),
+   status:"RUNNING",segments:[],steps:[]};
+ await client.setOperationJournal(journalKey,row);
+ await assert.rejects(()=>client.setOperationJournal(journalKey,row));
+ assert.deepEqual(await client.getOperationJournal(journalKey),row);
+ await assert.rejects(()=>client.delete(journalKey));
+ await assert.rejects(()=>client.setOperationJournal(journalKey,{...row,tool:"save_generator"}));
+ proof={...proof!,phase:"RUNNING"};
+ proof={...proof,mayProgress:false};
+ await assert.rejects(()=>client.setOperationJournal(journalKey,{...row,segments:[{sequence:0,kind:"read-view",digest:"b".repeat(64)}]}));
+ const result={operationId,status:"SUCCEEDED",effectState:"NONE",data:{result:42}};
+ const terminal={...row,status:"SUCCEEDED",result,resultExpiresAt:Date.now()+600000};
+ await client.setOperationJournal(journalKey,terminal);
+ await assert.rejects(()=>client.setOperationJournal(journalKey,row));
+ const canonical=JSON.stringify({data:{result:42},effectState:"NONE",operationId,status:"SUCCEEDED"});
+ const terminalDigest=await (await import("../../apps/extension/src/native-types.js")).digest(canonical);
+ proof={...proof!,phase:"SUCCEEDED",mayProgress:false,terminalDigest};
+ await assert.rejects(()=>client.setOperationJournal(journalKey,{...terminal,result:{...result,data:{result:43}},gatewayAcceptedAt:Date.now()}));
+ const accepted={...terminal,gatewayAcceptedAt:Date.now()};
+ await client.setOperationJournal(journalKey,accepted);
+ assert.deepEqual(await store.get(journalKey),accepted);
+ proof=null;
+ await assert.rejects(()=>client.getOperationJournal(journalKey));
+ assert.deepEqual(await store.get(journalKey),accepted);
+ assert.equal(await store.get(key()),"private source");
+ // A replacement/full source Grant in the same Binding does not inherit
+ // an Operation's terminal receipt or the right to mutate its evidence.
+ const full=harness(store);
+ const priorKey=journalKey.replace(":epoch:7:",":epoch:6:");
+ const aliasKey=journalKey.replace(":operation:",":compat:operation:workspaceA:");
+ await store.set(priorKey,accepted);await store.set(aliasKey,accepted);
+ for(const sealed of [journalKey,priorKey,aliasKey]){
+   await assert.rejects(()=>full.client.get(sealed),{code:"SCOPE_DENIED"});
+   await assert.rejects(()=>full.client.set(sealed,{status:"SUCCEEDED"}),{code:"SCOPE_DENIED"});
+   await assert.rejects(()=>full.client.delete(sealed),{code:"SCOPE_DENIED"});
+   assert.ok(!(await full.client.list()).includes(sealed));
+   assert.deepEqual(await store.get(sealed),accepted);
+ }
+ await assert.rejects(()=>full.client.getOperationJournal(journalKey),{code:"SCOPE_DENIED"});
+ assert.equal(await full.client.get(key()),"private source");
+});
+
+test("privileged Binding capacity check includes sealed operation records without returning their metadata",async()=>{
+ const store=new MemoryStore();await store.set("perch:installation-id",installation);
+ const prefix=key().slice(0,-":epoch:7:root:local".length);
+ const journalKey=prefix+":epoch:6:operation:"+crypto.randomUUID();
+ await store.set(journalKey,{result:"s".repeat(4096)});
+ const h=harness(store);
+ assert.ok(!(await h.client.list()).includes(journalKey));
+ await assert.rejects(()=>h.client.checkBindingRoom(prefix,7,0,0,4096),{code:"QUOTA_EXCEEDED"});
+ await h.client.checkBindingRoom(prefix,7,0,0,8192);
+ await assert.rejects(()=>h.client.checkBindingRoom(prefix,7,0,4096,8192),{code:"QUOTA_EXCEEDED"});
+ await assert.rejects(()=>h.client.checkBindingRoom(prefix,6,0,0,8192),{code:"STALE_EPOCH"});
+ await assert.rejects(()=>h.client.checkBindingRoom(prefix.replace(":wsA:",":wsB:"),7,0,0,8192),{code:"STALE_EPOCH"});
+ for(const value of [{additionalBytes:-1,additionalRecords:0,maxBytes:8192},
+   {additionalBytes:0,additionalRecords:4097,maxBytes:8192},
+   {additionalBytes:0,additionalRecords:0,maxBytes:64*1024*1024+1},
+   {additionalBytes:0,additionalRecords:0,maxBytes:8192,includeRecords:true}]){
+   const reply=await h.runtime.sendMessage({type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),
+     op:"check_binding_room",key:prefix+":epoch:7",value}) as {ok:boolean;code?:string};
+   assert.equal(reply.ok,false);assert.equal(reply.code,"INVALID_INPUT");
+ }
+ h.revoke();
+ await assert.rejects(()=>h.client.checkBindingRoom(prefix,7,0,0,8192));
+ assert.deepEqual(await store.get(journalKey),{result:"s".repeat(4096)});
+});
+
+test("restricted journal proof rejects installation changes during fresh authorization before effect or disclosure",async()=>{
+ for(const op of ["get","set"] as const){
+   const store=new MemoryStore();await store.set("perch:installation-id",installation);
+   const restricted={...scope,permissions:["COMPUTE"]};
+   const operationId=crypto.randomUUID(),grantId=crypto.randomUUID(),deadlineMs=Date.now()+60000;
+   const journalKey=key().replace(/root:local$/,"operation:"+operationId);
+   const proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal={
+     scope:restricted,operationId,grantId,phase:"DISPATCHED",mayProgress:true,tool:"execute_js",deadlineMs,terminalDigest:null};
+   const row={operationId,epoch:7,tool:"execute_js",deadlineMs,createdAt:Date.now(),digest:"a".repeat(64),
+     status:"RUNNING",segments:[],steps:[]};
+   if(op==="get")await store.set(journalKey,row);
+   let checks=0;
+   const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+   const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>listeners.push(f)},
+     sendMessage:async m=>{for(const f of listeners){const p=f(m,sender);if(p!==undefined)return p;}throw Error("No handler");}};
+   installExtensionStateBroker(runtime,store,async()=>true,async()=>restricted,async()=>null,
+     async(_sender,id)=>{
+       if(id!==operationId)return null;
+       if(++checks===2)await store.set("perch:installation-id","cccccccc-cccc-cccc-cccc-cccccccccccc");
+       return proof;
+     });
+   const client=new BackgroundStateClient(runtime);
+   await assert.rejects(()=>op==="get"?client.getOperationJournal(journalKey):client.setOperationJournal(journalKey,row),{code:"SCOPE_DENIED"});
+   assert.equal(checks,2);
+   assert.deepEqual(await store.get(journalKey),op==="get"?row:undefined);
+ }
+});
+
+test("WRITE_SOURCE-only private staging is bound to admitted arguments and cannot expose or publish source",async()=>{
+ const store=new MemoryStore();
+ await store.set("perch:installation-id",installation);
+ await store.set(key(),"private source");
+ const restricted={...scope,permissions:["WRITE_SOURCE"]};
+ let grantId=crypto.randomUUID();
+ const deadlineMs=Date.now()+60000;
+ let proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal|null=null;
+ const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+ const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>listeners.push(f)},
+   sendMessage:async m=>{for(const f of listeners){const p=f(m,sender);if(p!==undefined)return p;}throw Error("No handler");}};
+ installExtensionStateBroker(runtime,store,async()=>true,async()=>restricted,async()=>null,
+   async(_sender,id)=>proof?.operationId===id?proof:null);
+ const client=new BackgroundStateClient(runtime);
+ const admit=async(args:unknown)=>{
+   const operationId=crypto.randomUUID();
+   proof={scope:restricted,operationId,grantId,phase:"RUNNING",mayProgress:true,tool:"write",deadlineMs,terminalDigest:null,
+     staging:{argsDigest:await digest(canonicalOperationValue(args)),operationKey:"k2."+Date.now()+"."+crypto.randomUUID(),recoveryOnly:false}};
+   return key().replace(/root:local$/,"operation:"+operationId);
+ };
+ const start={mode:"start",path:"scratch/restricted.txt",totalBytes:3,sha256:await digest(new TextEncoder().encode("abc")),encoding:"utf8",ifAbsent:true};
+ const startKey=await admit(start);
+ await assert.rejects(()=>client.stageTransfer(startKey,{...start,path:"scratch/other.txt"}));
+ const begun=await client.stageTransfer(startKey,start) as {transferId:string;offset:number};
+ assert.equal(begun.offset,0);
+ assert.equal((await client.stageTransfer(startKey,start) as {transferId:string}).transferId,begun.transferId);
+ const chunk={mode:"chunk",transferId:begun.transferId,offset:0,data:"YWJj"};
+ const chunkKey=await admit(chunk);
+ assert.deepEqual(await client.stageTransfer(chunkKey,chunk),{offset:3});
+ assert.deepEqual(await client.stageTransfer(chunkKey,chunk),{offset:3});
+ await assert.rejects(()=>client.get(key()));
+ assert.ok(!(await client.list()).some(k=>k.includes(":transfer:")));
+ const commit={mode:"commit",transferId:begun.transferId};
+ const commitKey=await admit(commit);
+ await assert.rejects(()=>client.stageTransfer(commitKey,commit));
+ const abort={mode:"abort",transferId:begun.transferId};
+ const originalGrant=grantId;
+ grantId=crypto.randomUUID();
+ const foreignKey=await admit(abort);
+ await assert.rejects(()=>client.stageTransfer(foreignKey,abort));
+ grantId=originalGrant;
+ const abortKey=await admit(abort);
+ assert.deepEqual(await client.stageTransfer(abortKey,abort),{aborted:true});
+ assert.deepEqual(await client.stageTransfer(abortKey,abort),{aborted:true});
+ assert.equal(await store.get(key()),"private source");
+ proof=null;
+ await assert.rejects(()=>client.stageTransfer(abortKey,abort));
+ const secondKey=await admit(start),second=await client.stageTransfer(secondKey,start) as {transferId:string};
+ const nextChunk={...chunk,transferId:second.transferId};
+ const nextChunkKey=await admit(nextChunk);
+ const durableKey=key().replace(/root:local$/,"transfer:"+second.transferId+":chunk:0");
+ const originalSet=store.set.bind(store);
+ store.set=async<T>(k:string,v:T)=>{await originalSet(k,v);if(k===durableKey)proof=null;};
+ await assert.rejects(()=>client.stageTransfer(nextChunkKey,nextChunk),(error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&error.code==="STORAGE_EFFECT_UNKNOWN");
+ assert.equal(await store.get(durableKey),"YWJj");
+ assert.equal(await store.get(key()),"private source");
+});
+
+test("Restricted compute publication claims one session after asynchronous proof and rejects competing abort and publish",{timeout:10000},async()=>{
+ const {RestrictedPrivateCompute}=await import("../../apps/extension/src/private-compute.js");
+ const {BoundObjectStore}=await import("../../apps/extension/src/binding-storage.js");
+ const {encodeTarget}=await import("../../packages/contracts/src/target.js");
+ const store=new MemoryStore(),publisher=new RestrictedPrivateCompute(store);
+ const restricted={...scope,permissions:["COMPUTE","WRITE_SOURCE"],expiresAt:Date.now()+60000};
+ const operationId=crypto.randomUUID(),grantId=crypto.randomUUID(),deadlineMs=Date.now()+60000;
+ const args={js:"return 42;",access:{write:["scratch/restricted.txt"]}};
+ const target=encodeTarget(restricted),argsDigest=await digest(canonicalOperationValue(args));
+ const proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal={
+   scope:restricted,operationId,grantId,phase:"RUNNING",mayProgress:true,tool:"execute_js",deadlineMs,terminalDigest:null,
+   computePublication:{argsDigest,segment:{sequence:0,kind:"read-view",digest:await digest(JSON.stringify([target,args.access,[]]))}}};
+ const allow=async()=>{};
+ const {token}=await publisher.run(proof,{action:"prepare",args},allow) as {token:string};
+ const path="scratch/restricted.txt",sha256=await digest(new TextEncoder().encode("abc"));
+ const version="view:"+await digest(JSON.stringify([target,token,[]]));
+ const publishProof={...proof,computePublication:{argsDigest,segment:{sequence:1,kind:"source-publication" as const,
+   digest:await digest(JSON.stringify([version,null,token,[[path,sha256]]]))}}};
+ await publisher.run(publishProof,{action:"begin",token,files:[{path,length:3,sha256}]},allow);
+ await publisher.run(publishProof,{action:"chunk",token,index:0,offset:0,data:"YWJj"},allow);
+ const barrier=()=>{
+   let release!:()=>void;
+   const wait=new Promise<void>(resolve=>{release=resolve;});
+   return {wait,release};
+ };
+ const firstReady=barrier(),firstProceed=barrier(),claimed=barrier(),finish=barrier();
+ const duplicateReady=barrier(),abortReady=barrier(),beginReady=barrier(),chunkReady=barrier(),compete=barrier();
+ let firstChecks=0,rootWrites=0;
+ const cas=store.compareAndSet.bind(store);
+ store.compareAndSet=async<T>(k:string,expected:unknown,value:T)=>{
+   if(k===key())rootWrites++;
+   return cas(k,expected,value);
+ };
+ const first=publisher.run(publishProof,{action:"publish",token},async()=>{
+   if(++firstChecks===1){firstReady.release();await firstProceed.wait;}
+   else if(firstChecks===2){claimed.release();await finish.wait;}
+ });
+ await firstReady.wait;
+ const duplicate=assert.rejects(publisher.run(publishProof,{action:"publish",token},async()=>{
+   duplicateReady.release();await compete.wait;
+ }),{code:"STALE_REVISION"});
+ const abort=assert.rejects(publisher.run(publishProof,{action:"abort",token},async()=>{
+   abortReady.release();await compete.wait;
+ }),{code:"STALE_REVISION"});
+ const begin=assert.rejects(publisher.run(publishProof,{action:"begin",token,files:[{path,length:3,sha256}]},async()=>{
+   beginReady.release();await compete.wait;
+ }),{code:"STALE_REVISION"});
+ const chunk=assert.rejects(publisher.run(publishProof,{action:"chunk",token,index:0,offset:0,data:"YWJj"},async()=>{
+   chunkReady.release();await compete.wait;
+ }),{code:"STALE_REVISION"});
+ try{
+   await Promise.all([duplicateReady.wait,abortReady.wait,beginReady.wait,chunkReady.wait]);
+   firstProceed.release();
+   await claimed.wait;
+   compete.release();
+   await Promise.all([duplicate,abort,begin,chunk]);
+ }finally{firstProceed.release();compete.release();finish.release();}
+ const result=await first as {revision:string};
+ assert.equal(rootWrites,1);
+ const prefix=key().split(":epoch:")[0]!;
+ const view=await new BoundObjectStore(store,{bindingPrefix:prefix,epochPrefix:prefix+":epoch:"+restricted.epoch,
+   epoch:restricted.epoch,readOnly:true,assertCurrent:allow},64*1024*1024).localView();
+ assert.equal(new TextDecoder().decode(await view.read(path)),"abc");
+ assert.equal(view.revision.value,result.revision);
+ assert.equal((await store.list()).filter(k=>k.includes(":journal:")).length,1);
+ await assert.rejects(()=>publisher.run(publishProof,{action:"publish",token},allow),{code:"STALE_REVISION"});
+});
+
+test("Private staging checks the admitted deadline after fresh authorization before mutation and preserves post-effect uncertainty",async t=>{
+ const {executePrivateStaging}=await import("../../apps/extension/src/private-staging.js");
+ let now=Date.now();t.mock.method(Date,"now",()=>now);
+ for(const expiry of ["before-retention","after-retention"] as const){
+   const store=new MemoryStore(),deadlineMs=now+10000;
+   const restricted={...scope,permissions:["WRITE_SOURCE"],expiresAt:deadlineMs};
+   const operationId=crypto.randomUUID(),grantId=crypto.randomUUID();
+   const args={mode:"start",path:"scratch/deadline.txt",totalBytes:3,encoding:"utf8",ifAbsent:true,
+     sha256:await digest(new TextEncoder().encode("abc"))};
+   const proof:import("../../apps/extension/src/storage-scope.js").VerifiedOperationJournal={
+     scope:restricted,operationId,grantId,phase:"RUNNING",mayProgress:true,tool:"write",deadlineMs,terminalDigest:null,
+     staging:{argsDigest:await digest(canonicalOperationValue(args)),operationKey:"k2."+now+"."+crypto.randomUUID(),recoveryOnly:false}};
+   let checks=0,retentionCalls=0;
+   const evidenceKey=key().replace(/root:local$/,"retention-test");
+   await store.set(evidenceKey,"retained");
+   store.pruneBindingTransfers=async()=>{
+     retentionCalls++;
+     await store.delete(evidenceKey);
+     if(expiry==="after-retention")now=deadlineMs;
+     return 1;
+   };
+   await assert.rejects(()=>executePrivateStaging(store,proof,args,async()=>{
+     // Initial proof, runTransfer proof, then exact pre-retention proof.
+     if(++checks===3&&expiry==="before-retention")now=deadlineMs;
+   }),{code:expiry==="before-retention"?"TIMEOUT":"STORAGE_EFFECT_UNKNOWN"});
+   assert.equal(retentionCalls,expiry==="before-retention"?0:1);
+   assert.equal(await store.get(evidenceKey),expiry==="before-retention"?"retained":undefined);
+   assert.ok(!(await store.list()).some(k=>k.includes(":transfer:")));
+ }
 });

@@ -75,14 +75,18 @@ test("an assigned or bound v2 Workspace cannot be deleted, and an assigned Conne
 
 test("automatic uncertain legacy retirement revokes old access, retains sealed evidence and leaves v2 independent",
   {timeout:60000},async()=>{
-  const h=await createCapacityHarness(1,enabled);
+  const h=await createCapacityHarness(1,enabled,{entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
   try{
     const old=h.fixtures[0]!;
+    const stub=h.wns.get(h.wns.idFromName(old.workspaceId));
+    await h.internal(stub,'/__fixture_legacy_seed',{enabled:true});
     const operation=await h.admit(old,"write",
       {path:"main.pjs",content:"synthetic interrupted edit"},true,["WRITE_SOURCE"]);
     const operationId=String(operation.operationId);
     await h.browser(old,"poll",{waitMs:0});
     await h.browser(old,"reply",{operationId,phase:"RUNNING"});
+    await h.internal(stub,'/__fixture_legacy_seed',{enabled:false});
+    await assert.rejects(h.admit(old),/UPGRADE_REQUIRED/);
     const preview=await h.get(admin+"/legacy");
     assert.equal(preview.legacyWorkspaces,1);
     assert.equal(preview.blockedWorkspaces,1);

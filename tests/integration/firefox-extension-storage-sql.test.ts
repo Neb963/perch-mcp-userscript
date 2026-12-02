@@ -29,7 +29,7 @@ test("XPI cutover rejects active legacy lease and measured current Registry scop
   const newBinding=migrated.workspace as {bindingRevision:number};
   assert.ok(newBinding.bindingRevision>0);
   // Even with the upgraded Binding, the XPI cannot silently displace the
-  // active legacy userscript's lease. Operator stop/release is mandatory.
+  // active prior client's lease. Operator stop/release is mandatory.
   await assert.rejects(()=>h.executionRequest("/api/v1/tab/claim",{
     workspaceId:fixture.workspaceId,binding:fixture.binding,
     tabInstanceId:"extension-doc",adapterVersion:"2",clientKind:"firefox-xpi",
@@ -74,6 +74,9 @@ test("XPI cutover rejects active legacy lease and measured current Registry scop
   }
   const hostile=await proof("https://foreign.example");assert.equal(hostile.status,403);
   assert.equal((await hostile.json() as {code:string}).code,"SCOPE_ORIGIN_DENIED");
+  const relDenied=await proof("https://foreign.example",undefined,"release");assert.equal(relDenied.status,403);
+  const rel=await proof("moz-extension://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",undefined,"release");
+  assert.equal(rel.status,200,await rel.clone().text());
   console.log("PERCH_EXTENSION_SCOPE_SQL_COST "+
     JSON.stringify({denominator:"1 authenticated scope request vs 8 repeated",
       single,eight,source:"local Miniflare/SDK, no production call"}));

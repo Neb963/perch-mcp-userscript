@@ -1,4 +1,4 @@
-/** T2 synthetic DO soak. No external provider operations or billing credentials. */
+/** [Integration] synthetic DO soak. No external provider operations or billing credentials. */
 import { createCapacityHarness } from "./gateway-capacity-harness.js";
 const durationMs = Number(process.env.SOAK_DURATION_MS ?? 1800000),
   count = Number(process.env.SOAK_WORKSPACES ?? 20);
@@ -26,7 +26,7 @@ function report(final = false) {
   console.log(
     JSON.stringify({
       final,
-      tier: "T2",
+      tier: "Integration",
       workspaces: count,
       elapsedMs: Math.round(performance.now() - started),
       iterations,

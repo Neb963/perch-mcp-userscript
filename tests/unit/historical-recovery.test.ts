@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { BoundObjectStore, resolveBindingStorage } from '../../apps/userscript/src/binding-storage.js';
-import { BrowserController } from '../../apps/userscript/src/controller.js';
-import { bytesToBase64, digest, snapshotRevision, utf8 } from '../../apps/userscript/src/native-types.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import type { GatewayTransport } from '../../apps/userscript/src/transport.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
+import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { BoundObjectStore, resolveBindingStorage } from '../../apps/extension/src/binding-storage.js';
+import { BrowserController } from '../../apps/extension/src/controller.js';
+import { bytesToBase64, digest, snapshotRevision, utf8 } from '../../apps/extension/src/native-types.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import type { GatewayTransport } from '../../apps/extension/src/transport.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 
 const tuple = {workspaceId:'workspace-recovery', installationId:'install-recovery',
   assignmentGeneration:1, bindingGeneration:1, epoch:1, generatorId:'generator-recovery', draftId:''};
@@ -60,7 +60,7 @@ async function fixture() {
       if (path === '/api/v1/tab/release') return {};
       assert.equal(path, '/api/v1/tab/claim');
       return {contractVersion:2, ...tuple, epoch:2, expiresAt:Date.now()+120000,
-        tabInstanceId:body.tabInstanceId, leaseCredential:'fixture-secret-not-evidence', permissions:[]};
+        tabInstanceId:body.tabInstanceId, leaseCredential:'fixture-secret-not-evidence', permissions:['READ_SOURCE','WRITE_SOURCE']};
     },
   } as unknown as GatewayTransport);
   const scoped = await resolveBindingStorage(tuple, () => undefined);
@@ -127,6 +127,7 @@ test('F03 offline archive isolates the exact local Epoch and quarantines malform
   await f.store.set(f.scope.epochPrefix+':journal:remote',{id:'remote',state:'UNKNOWN',paths:[],baseRevision:'base',gatewayOperationId:'operation-remote'});
   await f.store.set(f.scope.epochPrefix+':stage:malformed',{bad:'malformed-staged-pointer'});
   await f.store.set('perch:pairing',{adminCredential:'fixture-admin-not-evidence'});
+  await f.store.set(f.scope.epochPrefix+':compat:backup-signing-key:'+tuple.installationId,'fixture-signer-not-evidence');
   const scopes = await f.controller.localRecoveryScopes();
   assert.equal(scopes.length,2);
   assert.ok(scopes.every(row => row.installationId === tuple.installationId));
@@ -142,7 +143,7 @@ test('F03 offline archive isolates the exact local Epoch and quarantines malform
   assert.match(archive,/different-id/);
   assert.match(archive,/malformed-staged-pointer/);
   assert.match(archive,/historical references could not be parsed/);
-  assert.doesNotMatch(archive,/foreign|other-assignment|fixture-admin-not-evidence/);
+  assert.doesNotMatch(archive,/foreign|other-assignment|fixture-admin-not-evidence|fixture-signer-not-evidence/);
   assert.deepEqual(f.paths,[]);
 });
 
@@ -153,7 +154,7 @@ test('F03 a stage-only lost acknowledgement is resolved offline without rewritin
   const stageId = 'abcd1234-1111-4111-8111-111111111111';
   const stageKey = epochPrefix + ':stage:' + stageId;
   const root = await f.store.get(rootKey);
-  await f.store.set(stageKey,{root}); // Retained pre-amendment stage, with a positively matching pointer.
+  await f.store.set(stageKey,{root}); // Retained pre-cutover stage, with a positively matching pointer.
   await assert.rejects(f.controller.attach(workspace), /Earlier Epoch has unresolved/);
   f.offline();
   const scope = (await f.controller.localRecoveryScopes())[0]!;
@@ -207,4 +208,56 @@ test('F03 changed prior local pointer requires renewed inspection and retains th
   const adopted = await VirtualFileSystem.openBound(f.adapter, f.store,{...tuple,epoch:3},{assertCurrent:() => undefined});
   assert.deepEqual(await (await adopted.localView()).read('scratch/reviewed.txt'),utf8.encode('reviewed private bytes'));
   assert.deepEqual(f.paths,['/api/v1/tab/claim','/api/v1/tab/release']);
+});
+
+
+test('historical archive enumerates operation-only Epochs and preserves valid cross-Epoch chunks despite corrupt siblings', async () => {
+  const f=await fixture();
+  f.offline();
+  const current=await resolveBindingStorage({...tuple,epoch:2},()=>undefined);
+  const operationOnly=await resolveBindingStorage({...tuple,epoch:3},()=>undefined);
+  const operationKey=operationOnly.epochPrefix+':operation:operation-unknown';
+  await f.store.set(operationKey,{operationId:'operation-unknown',status:'UNKNOWN',epoch:3});
+  const validRoot=await f.store.get<Record<string,unknown>>(f.scope.epochPrefix+':root:local');
+  assert.ok(validRoot);
+  // Version 3 explicitly refers to immutable original-Epoch chunks.
+  assert.equal(validRoot.version,3);
+  await f.store.set(current.epochPrefix+':root:local',validRoot);
+  await f.store.set(current.epochPrefix+':stage:bad',{root:'corrupt'});
+  const inventory=await f.controller.localRecoveryScopes();
+  const selected=inventory.find(row=>row.epoch===2)!;
+  const operationScope=inventory.find(row=>row.epoch===3)!;
+  assert.ok(selected&&operationScope);
+  const archive=JSON.parse(await f.controller.exportLocalRecovery(selected.id)) as {metadataWarning?:string;records:Array<{key:string}>};
+  assert.match(archive.metadataWarning??'',/historical references could not be parsed/);
+  const chunkKeys=(await f.store.list()).filter(key=>key.startsWith(f.scope.epochPrefix+':chunk:'));
+  assert.ok(chunkKeys.length>0);
+  for(const key of chunkKeys)assert.ok(archive.records.some(row=>row.key===key));
+  assert.ok(!archive.records.some(row=>row.key===operationKey));
+  const operationArchive=JSON.parse(await f.controller.exportLocalRecovery(operationScope.id)) as {records:Array<{key:string}>};
+  assert.deepEqual(operationArchive.records.map(row=>row.key),[operationKey]);
+  assert.deepEqual(f.paths,[]);
+});
+
+
+test('historical export rejects manifest replacement between reference inspection and archive serialization',async()=>{
+ const f=await fixture();f.offline();
+ const rootKey=f.scope.epochPrefix+':root:local';
+ const first=await f.store.get(rootKey);
+ const objects=new BoundObjectStore(f.store,f.scope,32*1024*1024);
+ await objects.put('local',utf8.encode(JSON.stringify({version:1,files:{'scratch/new.txt':bytesToBase64(utf8.encode('different bytes'))},lastHash:'',generation:2})));
+ const second=await f.store.get(rootKey);
+ await f.store.set(rootKey,first);
+ const selected=(await f.controller.localRecoveryScopes())[0]!;
+ const original=f.store.get.bind(f.store);
+ let swapped=false;
+ f.store.get=async<T>(key:string):Promise<T|undefined>=>{
+   const value=await original<T>(key);
+   if(key===rootKey&&!swapped){swapped=true;await f.store.set(rootKey,second);}
+   return value;
+ };
+ await assert.rejects(f.controller.exportLocalRecovery(selected.id),(error:unknown)=>!!error&&typeof error==='object'&&'code' in error&&error.code==='STALE_REVISION');
+ assert.equal(swapped,true);
+ assert.deepEqual(await original(rootKey),second);
+ assert.deepEqual(f.paths,[]);
 });

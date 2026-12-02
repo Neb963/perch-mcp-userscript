@@ -1,4 +1,4 @@
-import { BrowserError } from "../../userscript/src/native-types.js";
+import { BrowserError,digest } from "./native-types.js";
 import { MANAGER_CHANNEL } from "./activation-handler.js";
 import { PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
 import { RECOVERY_CHANNEL } from "./recovery-handler.js";
@@ -33,6 +33,27 @@ const pairingApprove=element<HTMLButtonElement>("pairing-approve");
 const recoveryInspect=element<HTMLButtonElement>("recovery-inspect");
 const recoveryDetails=element<HTMLElement>("recovery-details");
 const recoveryError=element<HTMLElement>("recovery-error");
+const recoveryScope=element<HTMLSelectElement>("recovery-scope");
+const recoveryExport=element<HTMLButtonElement>("recovery-export");
+const recoveryScopeInspect=element<HTMLButtonElement>("recovery-scope-inspect");
+const recoveryStageDetails=element<HTMLElement>("recovery-stage-details");
+const recoveryStage=element<HTMLSelectElement>("recovery-stage");
+const recoveryEvidence=element<HTMLTextAreaElement>("recovery-evidence");
+const recoveryAcknowledge=element<HTMLButtonElement>("recovery-acknowledge");
+type StageEvidence={id:string;state:string;pending:boolean;expectedDigest:string|null;observedDigest:string|null;inspection:string|null;
+  kind?:"stage"|"journal";paths?:Array<{path:string;expectedDigest:string|null;observedDigest:string|null}>;reason?:string|null};
+let stageInspection:{scopeId:string;activationRevision:number;stages:Map<string,StageEvidence>}|undefined;
+function resetStageInspection(){
+  stageInspection=undefined;recoveryStageDetails.textContent="";recoveryStage.replaceChildren();
+  recoveryStage.disabled=true;recoveryEvidence.value="";recoveryEvidence.disabled=true;recoveryAcknowledge.disabled=true;
+}
+function stageEligibility(){
+  const selected=stageInspection?.stages.get(recoveryStage.value);
+  recoveryAcknowledge.disabled=recoveryBusy||!selected?.inspection||
+    stageInspection?.scopeId!==recoveryScope.value||!recoveryEvidence.value.trim();
+}
+let recoveryScopeIds=new Set<string>();
+let recoveryBusy=false;
 const debugCopy=element<HTMLButtonElement>("debug-copy");
 const debugSave=element<HTMLButtonElement>("debug-save");
 const debugText=element<HTMLElement>("debug-output");
@@ -65,7 +86,7 @@ function render():void{
     "Pairing has not been inspected.";
   if(!current)state.textContent="Unavailable — runtime not verified";
   else state.textContent=current.enabled?"Active — open Perchance and inspect gateway pairing":
-    "Inactive (EX1) — activation requires owner consent";
+    "Inactive — activation requires owner consent";
   details.textContent=current?[
     "XPI source commit: "+sourceId,
     "Revision: "+current.revision,
@@ -153,19 +174,27 @@ window.addEventListener("focus",()=>{if(current?.enabled)void pairingAction("sta
 pairingRefresh.addEventListener("click",()=>{void pairingAction("status");});
 pairingApprove.addEventListener("click",()=>{void pairingAction("approve");});
 async function inspectRecovery():Promise<void>{
-  recoveryInspect.disabled=true;recoveryError.textContent="";
+  if(recoveryBusy)return;
+  recoveryBusy=true;recoveryInspect.disabled=true;recoveryExport.disabled=true;
+  recoveryScope.disabled=true;recoveryScopeInspect.disabled=true;resetStageInspection();recoveryScope.replaceChildren();recoveryScopeIds.clear();
+  recoveryError.textContent="";
   try{
     const requestId=crypto.randomUUID();
     const response=await browser.runtime.sendMessage({
       type:RECOVERY_CHANNEL,action:"list",requestId,
     }) as {ok?:boolean;requestId?:string;code?:string;
-      scopes?:Array<{id:string;workspaceId:string;epoch:number;
+      scopes?:Array<{id:string;workspaceId:string;epoch:number;assignmentGeneration:number;bindingGeneration:number;nativeIdentityDigest:string;
         journalCount:number;stageCount:number;checkpointCount:number}>}|undefined;
     if(!response||response.ok!==true||response.requestId!==requestId||
        !Array.isArray(response.scopes))
       throw new BrowserError(response?.code??"STORAGE_UNAVAILABLE",
         "Recovery scope index unavailable.");
-    const inspected=response.scopes.slice(0,128);
+    if(response.scopes.length>128||response.scopes.some(scope=>!scope||
+       !/^[a-f0-9]{64}$/.test(scope.id)||!Number.isSafeInteger(scope.epoch)||
+       !Number.isSafeInteger(scope.assignmentGeneration)||!Number.isSafeInteger(scope.bindingGeneration)||
+       !/^[a-f0-9]{64}$/.test(scope.nativeIdentityDigest)||typeof scope.workspaceId!=="string"))
+      throw new BrowserError("INVALID_RESPONSE","Historical scope metadata is invalid.");
+    const inspected=response.scopes;
     const sum=(key:"journalCount"|"stageCount"|"checkpointCount")=>
       inspected.reduce((total,scope)=>total+(Number.isSafeInteger(scope[key]) &&
         scope[key]>=0 && scope[key]<=1_000_000?scope[key]:0),0);
@@ -174,12 +203,20 @@ async function inspectRecovery():Promise<void>{
       checkpoints:sum("checkpointCount")};
     const lines=inspected.map(scope=>
       "Workspace: "+scope.workspaceId+
-      " | Epoch: "+scope.epoch+
+      " | Assignment: "+scope.assignmentGeneration+" | Binding: "+scope.bindingGeneration+
+      " | Epoch: "+scope.epoch+" | Native digest: "+scope.nativeIdentityDigest+
       " | Holds: "+scope.journalCount+
       " | Stages: "+scope.stageCount+
       " | Checkpoints: "+scope.checkpointCount+
       " | Scope digest: "+scope.id);
     recoveryDetails.textContent=lines.length?lines.join("\n"):"No retained historical scopes found.";
+    const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Select exact historical scope";
+    recoveryScope.append(placeholder);
+    for(const scope of inspected){
+      const option=document.createElement("option");option.value=scope.id;
+      option.textContent=scope.workspaceId+" / A"+scope.assignmentGeneration+" / B"+scope.bindingGeneration+" / E"+scope.epoch+" / "+scope.nativeIdentityDigest.slice(0,12);
+      recoveryScope.append(option);recoveryScopeIds.add(scope.id);
+    }
   }catch(error){
     recoverySummary=undefined;
     recoveryDetails.textContent="";
@@ -187,9 +224,101 @@ async function inspectRecovery():Promise<void>{
     lastFailure={stage:"recovery",code};
     recoveryError.textContent="Historical inspection unavailable ("+code+
       "); data was not modified.";
-  }finally{recoveryInspect.disabled=false;}
+  }finally{recoveryBusy=false;recoveryInspect.disabled=false;recoveryScope.disabled=recoveryScopeIds.size===0;recoveryExport.disabled=true;}
 }
-recoveryInspect.addEventListener("click",()=>{void inspectRecovery();});
+recoveryInspect.addEventListener("click",event=>{if(event.isTrusted)void inspectRecovery();});
+
+recoveryScope.addEventListener("change",()=>{
+  resetStageInspection();
+  recoveryExport.disabled=recoveryScopeInspect.disabled=recoveryBusy||!recoveryScopeIds.has(recoveryScope.value);
+});
+recoveryScopeInspect.addEventListener("click",event=>{
+  if(!event.isTrusted||recoveryBusy||!recoveryScopeIds.has(recoveryScope.value))return;
+  const scopeId=recoveryScope.value;resetStageInspection();recoveryBusy=true;
+  recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryScope.disabled=true;
+  void (async()=>{
+    try{
+      const requestId=crypto.randomUUID();
+      const reply=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,action:"inspect",scopeId,requestId}) as
+        {ok?:boolean;requestId?:string;code?:string;scope?:{id:string};stageEvidence?:StageEvidence[];journalEvidence?:StageEvidence[];activationRevision?:number;
+          journals?:Array<{id:string;state:string;kind:string|null}>}|undefined;
+      if(reply?.ok!==true||reply.requestId!==requestId||reply.scope?.id!==scopeId||
+         !Number.isSafeInteger(reply.activationRevision)||!Array.isArray(reply.stageEvidence)||reply.stageEvidence.length>128||
+         !Array.isArray(reply.journalEvidence)||reply.journalEvidence.length>128)
+        throw new BrowserError(reply?.code??"INVALID_RESPONSE","Exact historical inspection unavailable.");
+      const sha=/^[a-f0-9]{64}$/;
+      const stages=new Map<string,StageEvidence>();
+      for(const item of [...reply.stageEvidence.map(row=>({...row,kind:"stage" as const})),
+        ...reply.journalEvidence.map(row=>({...row,kind:"journal" as const}))]){
+        if(!item||typeof item.id!=="string"||typeof item.state!=="string"||typeof item.pending!=="boolean"||
+           [item.expectedDigest,item.observedDigest,item.inspection].some(v=>v!==null&&(typeof v!=="string"||!sha.test(v))))
+          throw new BrowserError("INVALID_RESPONSE","Invalid historical stage evidence.");
+        stages.set(item.kind+":"+item.id,item);
+      }
+      stageInspection={scopeId,activationRevision:reply.activationRevision!,stages};
+
+      const lines=[...stages.values()].map(row=>(row.kind==="journal"?"Journal ":"Stage ")+row.id+" | "+row.state+" | "+(row.pending?"pending":"acknowledged")+
+          "\nStored: "+(row.expectedDigest??"unavailable")+"\nObserved: "+(row.observedDigest??"unavailable")+
+          (row.reason?"\n"+row.reason:"")+(row.paths??[]).map(path=>"\n"+path.path+": stored "+(path.expectedDigest??"unavailable")+" / observed "+(path.observedDigest??"missing")).join(""));
+      recoveryStageDetails.textContent=lines.join("\n");
+      const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Select verified retained evidence";recoveryStage.append(placeholder);
+      for(const [key,row] of stages)if(row.inspection){
+        const option=document.createElement("option");option.value=key;option.textContent=row.kind+" "+row.id+" | "+row.state;recoveryStage.append(option);
+      }
+      recoveryStage.disabled=recoveryStage.options.length<=1;
+      recoveryEvidence.disabled=recoveryStage.disabled;
+      recoveryError.textContent=recoveryStage.disabled?"No eligible acknowledgement. Retain the evidence; native journals require exact idle readback or original Gateway recovery.":"Inspect the stored and observed digests before acknowledgement. Original effect remains unchanged.";
+    }catch(error){resetStageInspection();recoveryError.textContent="Historical scope inspection failed ("+(error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE")+").";}
+    finally{recoveryBusy=false;recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryScope.disabled=false;stageEligibility();}
+  })();
+});
+recoveryStage.addEventListener("change",stageEligibility);
+recoveryEvidence.addEventListener("input",stageEligibility);
+recoveryAcknowledge.addEventListener("click",event=>{
+  const inspected=stageInspection;
+  const stage=inspected?.stages.get(recoveryStage.value);
+  const evidence=recoveryEvidence.value.trim();
+  if(!event.isTrusted||recoveryBusy||!inspected||!stage?.inspection||!evidence||
+     inspected.scopeId!==recoveryScope.value)return;
+  recoveryBusy=true;recoveryAcknowledge.disabled=recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryScope.disabled=true;
+  void (async()=>{
+    try{
+      const requestId=crypto.randomUUID();
+      const reply=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,action:stage.kind==="journal"?"acknowledge-journal":"acknowledge-stage",requestId,
+        scopeId:inspected.scopeId,...(stage.kind==="journal"?{journalId:stage.id}:{stageId:stage.id}),
+        inspection:stage.inspection,activationRevision:inspected.activationRevision,evidence}) as
+        {ok?:boolean;requestId?:string;scopeId?:string;stageId?:string;journalId?:string;acknowledged?:boolean;code?:string}|undefined;
+      if(reply?.ok!==true||reply.requestId!==requestId||reply.scopeId!==inspected.scopeId||(stage.kind==="journal"?reply.journalId:reply.stageId)!==stage.id||reply.acknowledged!==true)
+        throw new BrowserError(reply?.code??"EFFECT_UNKNOWN","Acknowledgement not verified.");
+      recoveryError.textContent="Verified historical acknowledgement recorded. Original source, stage, root and effect remain unchanged.";
+    }catch(error){recoveryError.textContent="Acknowledgement not verified ("+(error instanceof BrowserError?error.code:"EFFECT_UNKNOWN")+"). Inspect the original evidence again; do not replay automatically.";}
+    finally{resetStageInspection();recoveryBusy=false;recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryScope.disabled=false;}
+  })();
+});
+recoveryExport.addEventListener("click",event=>{
+  if(!event.isTrusted||recoveryBusy||!recoveryScopeIds.has(recoveryScope.value))return;
+  const scopeId=recoveryScope.value;
+  recoveryBusy=true;recoveryInspect.disabled=true;recoveryScope.disabled=true;recoveryExport.disabled=true;recoveryScopeInspect.disabled=true;resetStageInspection();
+  recoveryError.textContent="";
+  void (async()=>{
+    try{
+      const requestId=crypto.randomUUID();
+      const response=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,action:"export",requestId,scopeId}) as
+        {ok?:boolean;requestId?:string;scopeId?:string;archive?:string;sha256?:string;code?:string}|undefined;
+      if(!response||response.ok!==true||response.requestId!==requestId||response.scopeId!==scopeId||
+         typeof response.archive!=="string"||typeof response.sha256!=="string"||
+         response.archive.length>64*1024*1024||await digest(response.archive)!==response.sha256)
+        throw new BrowserError(response?.code??"INVALID_RESPONSE","Historical export not verified.");
+      const url=URL.createObjectURL(new Blob([response.archive],{type:"application/json"}));
+      const link=document.createElement("a");link.href=url;link.download="perch-historical-"+scopeId.slice(0,16)+".json";
+      try{document.body.append(link);link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),60_000);}
+      recoveryError.textContent="Archive prepared for download. SHA-256: "+response.sha256;
+    }catch(error){
+      const code=error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE";
+      lastFailure={stage:"recovery",code};recoveryError.textContent="Historical export unavailable ("+code+"). Stored evidence was not modified.";
+    }finally{recoveryBusy=false;recoveryInspect.disabled=false;recoveryScope.disabled=false;recoveryExport.disabled=recoveryScopeInspect.disabled=!recoveryScopeIds.has(recoveryScope.value);}
+  })();
+});
 
 /** No network, IndexedDB access, page inspection or activation on debug export.
  * Only known scalars are passed to the allowlisting serializer.

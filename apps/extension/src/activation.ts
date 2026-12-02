@@ -1,4 +1,4 @@
-import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { BrowserError, type KeyValueStore } from "./native-types.js";
 
 /** Extension-owned operator gate. Only the privileged background/manager may
  * mutate this record. Never expose these keys through the content store RPC.
@@ -28,7 +28,7 @@ export interface ActivationAcknowledgment {
 }
 function invalid(message:string,code="ACTIVATION_DENIED"):never{
   throw new BrowserError(code,message,
-    "Do not enable the extension until the original userscript is stopped and held operations are reconciled.");
+    "Do not enable the extension until any prior writer is stopped and held operations are reconciled.");
 }
 function readRecord(raw:unknown):ActivationRecord|undefined {
   if(raw===undefined)return undefined;
@@ -87,6 +87,18 @@ export class ExtensionActivation {
   transition(intent:"activate"|"deactivate",expectedRevision:number,
     intentId:string,ack?:unknown):Promise<ActivationView> {
     const perform=this.queue.then(()=>this.commit(intent,expectedRevision,intentId,ack));
+    this.queue=perform.catch(()=>{});
+    return perform;
+  }
+  /** Serialize the narrowly scoped offline recovery acknowledgement with
+   * activation. A failed or stale inspection must not start a writer. */
+  runWhileInactive<T>(expectedRevision:number,action:()=>Promise<T>):Promise<T>{
+    const perform=this.queue.then(async()=>{
+      const view=await this.status();
+      if(view.enabled||view.revision!==expectedRevision||!view.hasInstallationId)
+        invalid("Stop the extension and inspect the current recovery evidence again.","TAB_BUSY");
+      return action();
+    });
     this.queue=perform.catch(()=>{});
     return perform;
   }

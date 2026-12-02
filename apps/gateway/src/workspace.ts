@@ -1,6 +1,8 @@
 import { withSqlUsage } from "./sql-meter.js";
+import { DeliveryWaiters } from "./delivery-wait.js";
 import { ImageTransferHandler, isImageTransferTool } from "./image-transfer.js";
-import { MusicHandler } from "./media/handler.js";
+import {hasBatchImageResults} from './image-result-shape.js';
+import { HistoricalMusicArchive } from "./media-catalog.js";
 import type { DurableObjectState, WebSocket as DurableSocket } from "@cloudflare/workers-types";
 import {
   ApiError,
@@ -26,13 +28,8 @@ import {writerKind,canSupersedeLiveBrowserLease,
 import { MaintenanceIndex } from "./maintenance-index.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
-import {
-  toolDefinitions,
-  validateToolCall,
-  toolResultSchema,
-  permissionsForTool,
-} from "../../../packages/contracts/src/index.js";
-import { operationKeySchema, segmentRequestSchema } from '../../../packages/contracts/src/operations-v2.js';
+import { toolResultSchema } from "../../../packages/contracts/src/index.js";
+import { captureProofSchema, operationKeySchema, segmentRequestSchema } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope, OperationKeys } from './operation-keys.js';
 import { encodeTarget } from '../../../packages/contracts/src/target.js';
 import type { AuthProps, WorkspaceRecord } from "./registry.js";
@@ -96,12 +93,18 @@ export class Workspace {
   private operations: OperationStore<Operation>;
   private journal: OperationStore<Operation>;
   private maintenance: MaintenanceIndex;
-  private music: MusicHandler<Operation>;
+  private music: HistoricalMusicArchive;
   private push: PushNotifications;
   private mediaPreparing=false;
   private images: ImageTransferHandler<Operation>;
   private terminalDrain?: Promise<void>;
   private keysV2?: OperationKeys;
+  private readonly deliveryWaiters=new DeliveryWaiters();
+  private putOperation(key:string,op:Operation):void {
+    this.operations.put(key,op);
+    if((op.terminalAt!==undefined||op.cancelRequested)&&this.deliveryWaiters.has(op.operationId))
+      this.db.afterCommit(()=>this.deliveryWaiters.notify(op.operationId));
+  }
   private operationKeys(): OperationKeys {
     // Installation of the new table never touches a v1 operation.
     return this.keysV2 ??= new OperationKeys(this.db);
@@ -161,38 +164,7 @@ export class Workspace {
           );
       },
     });
-    this.music = new MusicHandler<Operation>(this.db, this.env, {
-      getLease: () => this.db.get<Lease>("lease"),
-      getOperation:operationId=>this.operations.get("operation/"+operationId),
-      putOperation:op=>this.operations.put("operation/"+op.operationId,op),
-      binaryPayloadsEnabled:()=>this.env.BINARY_PAYLOADS_ENABLED==="true"&&this.operations.native,
-      onStoragePreparationPending:()=>this.requestMediaPreparation(),
-      authorize: async (op, action) => {
-        const result = await rpc<{ workspace: WorkspaceRecord }>(
-          registry(this.env),
-          action === "start" ? "/internal/dispatch" : "/internal/authorize",
-          {
-            props: op.props,
-            agentId: op.agentId,
-            permissions: ["MEDIA", "WRITE_SOURCE"],
-            mutating: action === "start",
-            workspaceId: op.workspaceId,
-            bindingRevision: op.bindingRevision,
-            epoch: op.epoch,
-            operationId: op.operationId,
-          },
-        );
-        if (
-          result.workspace.epoch !== op.epoch ||
-          result.workspace.bindingRevision !== op.bindingRevision
-        )
-          throw new ApiError(
-            "STALE_EPOCH",
-            "Music operation binding changed.",
-            409,
-          );
-      },
-    });
+    this.music = new HistoricalMusicArchive(this.db);
   }
   async fetch(request: Request): Promise<Response> {
     return withSqlUsage(this.env.SQL_TELEMETRY_ENABLED==="true","workspace",new URL(request.url).pathname,()=>this.fetchMetered(request),this.env.SQL_TELEMETRY_DETAIL_ENABLED==="true");
@@ -313,7 +285,7 @@ export class Workspace {
           if (current && current.phase === op.phase && current.terminalAt === op.terminalAt &&
               canonical(current.resolution) === canonical(op.resolution) && !current.terminalNotified) {
             current.terminalNotified = true;
-            this.operations.put("operation/" + current.operationId, current);
+            this.putOperation("operation/" + current.operationId, current);
             if (current.tool === operatorRestoreTool && !['UNKNOWN', 'PARTIAL'].includes(current.phase) &&
                 this.db.get(operatorRestoreKey) === current.operationId)
               this.db.delete(operatorRestoreKey);
@@ -374,7 +346,7 @@ export class Workspace {
       /^[A-Z][A-Z0-9_]{0,63}$/.test(terminalCode)
     ) {
       op.terminalErrorCode = terminalCode;
-      this.operations.put("operation/" + op.operationId, op);
+      this.putOperation("operation/" + op.operationId, op);
     }
     if (
       ![
@@ -408,7 +380,7 @@ export class Workspace {
       op.terminalErrorCode = op.phase === "UNKNOWN" ? "EFFECT_UNKNOWN" : "TIMEOUT";
       op.terminalResultDigest = operationReceiptDigest(op.result);
       delete op.args;
-      this.operations.put("operation/" + op.operationId, op);
+      this.putOperation("operation/" + op.operationId, op);
     } else if (
       op.terminalAt &&
       op.terminalAt + 600000 <= now &&
@@ -418,7 +390,7 @@ export class Workspace {
       if (op.target && op.phase === 'SUCCEEDED')
         op.terminalEffectState ??= this.successfulEffect(op);
       delete op.result;
-      this.operations.put("operation/" + op.operationId, op);
+      this.putOperation("operation/" + op.operationId, op);
     }
     if (op.terminalAt && op.terminalNotified &&
         (!["UNKNOWN","PARTIAL"].includes(op.phase) || op.resolution || isTerminalViewportEffect(op)) &&
@@ -488,7 +460,7 @@ export class Workspace {
         const sequence = this.db.get<number>('sequence', 0) + 1, now = Date.now();
         this.db.put('sequence', sequence);
         this.db.put(operatorRestoreKey, operationId);
-        this.operations.put(operationKey, {
+        this.putOperation(operationKey, {
           operationId, sequence, argsDigest:digest, workspaceId:lease.workspaceId, epoch:lease.epoch,
           bindingRevision:lease.bindingRevision, tabInstanceId:lease.tabInstanceId, deadlineMs: now + 120_000,
           tool:operatorRestoreTool, permissions:['WRITE_SOURCE'], requiredPermissions:['WRITE_SOURCE'], mutating:true,
@@ -511,7 +483,7 @@ export class Workspace {
           const op = this.operations.get(operationKey);
           if (!op || !matching(op)) return;
           op.phase = 'REJECTED'; op.terminalAt = Date.now(); op.terminalErrorCode = error.code;
-          this.operations.put(operationKey, op);
+          this.putOperation(operationKey, op);
         });
       throw error;
     });
@@ -531,7 +503,7 @@ export class Workspace {
     op.terminalAt = Date.now();
     delete op.args;
     delete op.dispatchAttempt;
-    this.operations.put('operation/' + op.operationId, op);
+    this.putOperation('operation/' + op.operationId, op);
   }
   private async authorizeScopedResult(op: Operation, b: Record<string, unknown>): Promise<number> {
     const props = b.props as AuthProps | undefined;
@@ -568,7 +540,8 @@ export class Workspace {
         effectState: op.phase === 'UNKNOWN' || inFlightEffect ? 'UNKNOWN' : op.phase === 'PARTIAL' ? 'PARTIAL' :
           op.phase === 'SUCCEEDED' ? this.successfulEffect(op) : 'NONE',
         ...(resultAvailability ? {resultAvailability} : {}),
-        ...(op.cancelRequested ? {cancelRequested: true} : {})} : {}),
+        ...(op.cancelRequested ? {cancelRequested: true} : {}),
+        ...(op.terminalAt===undefined ? {recommendedPollMs:1000} : {})} : {}),
       status: op.phase,
       workspaceId: op.workspaceId,
       tool: op.tool,
@@ -754,6 +727,11 @@ export class Workspace {
       if(this.operations.blocked)throw new ApiError("GATEWAY_DEGRADED", "Operation migration is blocked; inspect storage-migration status and repair the recorded fixture before resuming.",503);
       const w = b.workspace as WorkspaceRecord,
         l = this.db.get<Lease>("lease");
+      // Reject a pre-cutover Worker request that reached this Durable Object
+      // after v2 execution was enabled. Existing journal readers and terminal
+      // acknowledgements remain independent of new admission.
+      if (this.env.DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED === 'true' && w.contractVersion !== 2)
+        throw new ApiError('UPGRADE_REQUIRED', 'Legacy operation admission is retired.', 409);
       const tool = str(b.tool, "tool", 100), args = b.args as Record<string, unknown>;
       if (!args || typeof args !== "object" || Array.isArray(args))
         throw new ApiError("INVALID_INPUT", "Tool arguments required.");
@@ -881,7 +859,7 @@ export class Workspace {
         this.db.put("sequence", op.sequence);
         if (keys && scope && operationKey && requestDigest)
           keys.add(scope, operationKey, requestDigest, op.operationId, op.createdAt);
-        this.operations.put("operation/" + op.operationId, op);
+        this.putOperation("operation/" + op.operationId, op);
         return {committedLease: current} as const;
       });
       if ('existing' in admission) {
@@ -930,6 +908,27 @@ export class Workspace {
           throw new ApiError('NOT_FOUND', 'Operation not found in this scope.', 404);
         op = current;
       }
+      if(b.waitMs!==undefined&&(!scoped||path!=='/internal/status'||
+          !Number.isInteger(b.waitMs)||Number(b.waitMs)<0||Number(b.waitMs)>10000))
+        throw new ApiError('INVALID_INPUT','Invalid scoped delivery wait.');
+      const waitMs=Number(b.waitMs??0);
+      if(waitMs>0&&!op.terminalAt&&!op.cancelRequested&&op.deadlineMs>Date.now()&&
+          (!op.dispatchAttempt||op.dispatchAttempt.reconcileAt>Date.now())) {
+        const original=op;
+        const end=Math.min(Date.now()+waitMs,op.deadlineMs,op.dispatchAttempt?.reconcileAt??Infinity);
+        await this.deliveryWaiters.wait(operationId,end-Date.now(),request.signal,()=>{
+          const current=this.operations.get('operation/'+operationId);
+          return !current||!!current.terminalAt||!!current.cancelRequested;
+        });
+        // No authority cached across the wait, including a capacity fallback
+        // or disconnect. Recheck the original Grant before any projection.
+        authorizedBindingRevision=await this.authorizeScopedResult(original,b);
+        const current=this.operations.get('operation/'+operationId);
+        if(!current||current.props.grantId!==original.props.grantId||current.target!==original.target||
+            current.bindingRevision!==original.bindingRevision)
+          throw new ApiError('NOT_FOUND','Operation not found in this scope.',404);
+        op=current;
+      }
       const authorizedOperation = op;
       // Ordinary status has no history maintenance dependency. Only this
       // operation's exact deadline/result TTL may change its canonical state.
@@ -940,7 +939,7 @@ export class Workspace {
           this.db.transaction(() => this.cancelUndispatched(authorizedOperation, 'Queued operation cancelled before dispatch.'));
         } else if (!op.terminalAt && scoped) {
           op.cancelRequested = true;
-          this.operations.put('operation/' + operationId, op);
+          this.putOperation('operation/' + operationId, op);
         } else if (!op.terminalAt)
           throw new ApiError(
             "EFFECT_UNKNOWN",
@@ -965,9 +964,9 @@ export class Workspace {
       // retain their explicit bindingRevision.
       const imageBindingRevision = authorizedBindingRevision ??
         (typeof b.bindingRevision === 'number' ? b.bindingRevision : undefined);
-      const mightHydrateImage = path === '/internal/status' &&
+      const mightHydrateImage = (path === '/internal/status'||(scoped&&!!op.terminalAt)) &&
         typeof b.agentId === 'string' && imageBindingRevision !== undefined &&
-        isImageTransferTool(op.tool);
+        (isImageTransferTool(op.tool)||hasBatchImageResults(summary));
       if (mightHydrateImage) {
         try {
           data = await this.images.hydrate(summary, {workspaceId: op.workspaceId, operationId,
@@ -1133,7 +1132,7 @@ export class Workspace {
         );
       if (!op.resolution) {
         op.resolution = b.resolution;
-        this.operations.put("operation/" + op.operationId, op);
+        this.putOperation("operation/" + op.operationId, op);
         if (op.tool === operatorRestoreTool && this.db.get(operatorRestoreKey) === op.operationId)
           this.db.delete(operatorRestoreKey);
         const current = this.db.get<Lease>("lease");
@@ -1164,6 +1163,92 @@ export class Workspace {
       if(l.contractVersion!==2 || l.clientKind!=="firefox-xpi")
         throw new ApiError("UPGRADE_REQUIRED",
           "Only the exact single-XPI v2 writer may request scoped storage authority.",409);
+      if(b.operationJournal!==undefined){
+        // Fixed control-plane proof: no source bytes, receipt contents,
+        // dispatch, renewal, or caller-selected permission ceiling.
+        if(Object.keys(b).some(k=>!['workspaceId','epoch','tabInstanceId','operationJournal'].includes(k))||
+          typeof b.operationJournal!=='string'||!/^[a-f0-9-]{36}$/.test(b.operationJournal))
+          throw new ApiError('INVALID_INPUT','Exact operation journal identity required.');
+        const operationId=id(b.operationJournal);
+        const eligible=(o:Operation|undefined):o is Operation=>!!o&&
+          o.target===encodeTarget({workspaceId:l.workspaceId,assignmentGeneration:l.assignmentGeneration!,bindingGeneration:l.bindingGeneration!})&&
+          o.workspaceId===l.workspaceId&&o.epoch===l.epoch&&o.tabInstanceId===l.tabInstanceId&&
+          o.bindingRevision===l.bindingRevision&&o.props.contractVersion===2&&
+          (['DISPATCHED','RUNNING'].includes(o.phase)&&o.deadlineMs+600_000>Date.now()||
+           ['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL'].includes(o.phase)&&o.terminalAt!==undefined&&
+           o.terminalAt+600_000>Date.now()&&!!o.terminalResultDigest);
+        const op=this.operations.get('operation/'+operationId);
+        if(!eligible(op))throw new ApiError('SCOPE_DENIED','No exact authorized operation journal.',403);
+        // Recording a late local terminal observation is not permission to
+        // progress execution. Preserve evidence after cancellation/deadline
+        // while the original Grant, exact lease and scope remain valid.
+        const mayProgress=(o:Operation)=>['DISPATCHED','RUNNING'].includes(o.phase)&&
+          !o.cancelRequested&&o.deadlineMs>Date.now();
+        const phase=op.phase,terminalDigest=op.terminalResultDigest??null,progress=mayProgress(op);
+        const proof=await rpc<{operationId:string;grantId:string;storageScope:unknown;permissions:string[];
+          computeSegment?:unknown;writeAuthority?:boolean;writeSegment?:unknown}>(registry(this.env),
+          '/internal/v2/operation-journal-proof',{props:op.props,agentId:op.agentId,target:op.target,
+            operationId,phase,epoch:l.epoch,bindingRevision:l.bindingRevision,credentialEpoch:l.credentialEpoch,
+            permissions:op.requiredPermissions,mutating:op.mutating,tool:op.tool});
+        const active=this.db.get<Lease>('lease'),current=this.operations.get('operation/'+operationId);
+        if(!active||active.secretHash!==l.secretHash||active.epoch!==l.epoch||
+          active.tabInstanceId!==l.tabInstanceId||active.expiresAt<=Date.now()||
+          !eligible(current)||current.phase!==phase||(current.terminalResultDigest??null)!==terminalDigest||mayProgress(current)!==progress||
+          proof.operationId!==operationId||proof.grantId!==op.props.grantId)
+          throw new ApiError('REVOKED','Operation journal authority changed.',403);
+        const expiresAt=Math.min(active.expiresAt,Date.now()+5000,
+          current.terminalAt===undefined?current.deadlineMs+(progress?0:600_000):current.terminalAt+600_000);
+        const {computeSegment,writeAuthority,writeSegment,...journalProof}=proof;
+        const segment=segmentRequestSchema.safeParse(computeSegment);
+        const computePublication=progress&&phase==='RUNNING'&&['execute_js','batch'].includes(op.tool)&&op.mutating&&
+          !op.transferRecoveryOnly&&current.argsDigest===op.argsDigest&&
+          ['COMPUTE','WRITE_SOURCE'].every(p=>op.requiredPermissions.includes(p)&&proof.permissions.includes(p))&&
+          !proof.permissions.includes('READ_SOURCE')&&segment.success&&
+          (segment.data.kind==='read-view'||segment.data.kind==='source-publication')
+          ?{argsDigest:op.argsDigest,segment:segment.data}:undefined;
+        const parsedWriteSeg=segmentRequestSchema.safeParse(writeSegment);
+        const writePublication=progress&&phase==='RUNNING'&&['page_eval','fetch_url','fetch_generator','batch'].includes(op.tool)&&op.mutating&&
+          !op.transferRecoveryOnly&&current.argsDigest===op.argsDigest&&writeAuthority===true&&
+          op.requiredPermissions.includes('WRITE_SOURCE')&&proof.permissions.includes('WRITE_SOURCE')&&
+          !proof.permissions.includes('READ_SOURCE')&&
+          (writeSegment===undefined||(parsedWriteSeg.success&&
+            ['preview-effect','public-get','public-post','source-publication'].includes(parsedWriteSeg.data.kind)))
+          ?{argsDigest:op.argsDigest,segment:parsedWriteSeg.success?parsedWriteSeg.data:null}:undefined;
+        return json({...journalProof,phase,tool:op.tool,deadlineMs:op.deadlineMs,terminalDigest,mayProgress:progress,expiresAt,
+          ...(computePublication?{computePublication}:{}),
+          ...(writePublication?{writePublication}:{}),
+          ...(op.tool==='write'&&op.operationKey?{staging:{argsDigest:op.argsDigest,operationKey:op.operationKey,
+            recoveryOnly:op.transferRecoveryOnly===true}}:{})});
+      }
+      if(b.capture!==undefined){
+        // Fixed non-renewing capture proof variant. It cannot acquire pixels,
+        // consume a segment, renew a lease or expose source/operation results.
+        if(Object.keys(b).some(k=>!['workspaceId','epoch','tabInstanceId','capture'].includes(k)))
+          throw new ApiError('INVALID_INPUT','Exact capture proof required.');
+        const parsed=captureProofSchema.safeParse(b.capture);
+        if(!parsed.success)throw new ApiError('INVALID_INPUT','Invalid capture proof.');
+        const {scope}=parsed.data;
+        const op=this.operations.get('operation/'+id(scope.operationId));
+        const running=(o:Operation|undefined)=>!!o&&o.phase==='RUNNING'&&!o.cancelRequested&&!o.transferRecoveryOnly&&
+          o.workspaceId===l.workspaceId&&o.epoch===l.epoch&&o.tabInstanceId===l.tabInstanceId&&
+          o.target===scope.target&&o.agentId===scope.connectorId&&o.props.grantId===scope.grantId&&
+          o.bindingRevision===scope.bindingRevision&&o.policyRevision===scope.policyRevision&&
+          o.permissionRevision===scope.permissionRevision&&o.deadlineMs>=scope.deadlineMs&&scope.deadlineMs>Date.now()&&
+          (o.tool==='capture_page_image'||o.tool==='batch')&&
+          ['PREVIEW_CONTROL','CAPTURE_PREVIEW'].every(p=>o.requiredPermissions.includes(p));
+        if(!running(op)||scope.workspaceId!==l.workspaceId||scope.epoch!==l.epoch||
+          scope.tabInstanceId!==l.tabInstanceId||scope.assignmentGeneration!==l.assignmentGeneration||
+          scope.bindingGeneration!==l.bindingGeneration||scope.bindingRevision!==l.bindingRevision)
+          throw new ApiError('SCOPE_DENIED','Capture has no current running operation.',403);
+        const proof=await rpc<{operationId:string;digest:string;expiresAt:number}>(registry(this.env),
+          '/internal/v2/capture-proof',{props:op!.props,agentId:op!.agentId,target:op!.target,capture:parsed.data});
+        const active=this.db.get<Lease>('lease');
+        if(!active||active.secretHash!==l.secretHash||active.epoch!==l.epoch||active.tabInstanceId!==l.tabInstanceId||
+          active.expiresAt<=Date.now()||!running(this.operations.get('operation/'+scope.operationId))||
+          proof.operationId!==scope.operationId||proof.expiresAt<=Date.now()||proof.expiresAt>scope.deadlineMs)
+          throw new ApiError('REVOKED','Capture operation changed during authorization.',403);
+        return json(proof);
+      }
       const valid=await rpc<{
         permissions:string[];
         storageScope?:{
@@ -1207,8 +1292,6 @@ export class Workspace {
       return this.operatorRestore(b, l);
     if (path === "/api/v1/tab/image")
       return json(await this.images.handle(b, l));
-    if (path === "/api/v1/tab/music" || path === "/api/v1/tab/music-result")
-      return json(await this.music.handle(path, b, l));
     if (path === "/api/v1/tab/release") {
       this.db.put("retired/" + l.epoch + "/" + l.tabInstanceId, l);
       this.db.delete("lease");
@@ -1229,7 +1312,7 @@ export class Workspace {
           epoch: l.epoch,
           bindingRevision: l.bindingRevision,
           credentialEpoch: l.credentialEpoch,
-          ...(l.contractVersion === 2 ? { adapterVersion: '2', dirty: b.dirty } : {}),
+          ...(l.contractVersion === 2 ? { adapterVersion: '2', dirty: b.dirty, capabilities:b.capabilities } : {}),
         },
       );}catch(error){
         const active=this.db.get<Lease>("lease");
@@ -1303,7 +1386,7 @@ export class Workspace {
         if(!fresh||fresh.phase!=="ADMITTED"||fresh.dispatchAttempt)
           throw new ApiError("CONFLICT","Operation dispatch is already in progress.",409);
         fresh.dispatchAttempt=attempt;
-        this.operations.put("operation/"+fresh.operationId,fresh);
+        this.putOperation("operation/"+fresh.operationId,fresh);
       });
       let dispatchPermissions=op.permissions;
       try {
@@ -1347,7 +1430,7 @@ export class Workspace {
           }};
           current.terminalResultDigest=operationReceiptDigest(current.result);
           delete current.args;
-          this.operations.put("operation/" + current.operationId, current);
+          this.putOperation("operation/" + current.operationId, current);
         });
         return json({ operations: [], expiresAt: l.expiresAt });
       }
@@ -1375,7 +1458,7 @@ export class Workspace {
         fresh.phase = "DISPATCHED";
         fresh.permissions=dispatchPermissions;
         delete fresh.dispatchAttempt;
-        this.operations.put("operation/" + fresh.operationId, fresh);
+        this.putOperation("operation/" + fresh.operationId, fresh);
         return fresh;
       });
       if (!dispatched || dispatched.phase !== "DISPATCHED")
@@ -1428,93 +1511,6 @@ export class Workspace {
         throw new ApiError('CANCELLED', 'Operation authority changed before segment delivery.', 409);
       return json(granted);
     }
-    if (path === "/api/v1/tab/permit") {
-      const op = this.operations.get("operation/" + id(b.operationId));
-      if (
-        !op ||
-        op.phase !== "RUNNING" ||
-        op.epoch !== l.epoch ||
-        op.tabInstanceId !== l.tabInstanceId
-      )
-        throw new ApiError(
-          "STALE_EPOCH",
-          "Child operation requires a running parent in this lease.",
-          409,
-        );
-      if (op.target)
-        throw new ApiError('SCOPE_DENIED', 'V2 operations cannot use the legacy child-tool broker.', 403);
-      const allowed = [
-        op.tool,
-        "put_files",
-        "glob",
-        "grep",
-        "edit",
-        "patch",
-        "read",
-        "write",
-        "read_b64_file",
-        "save_b64_file",
-        "list_files",
-        "rename_file",
-        "delete_file",
-        "page_eval",
-        "page_refresh",
-        "fetch_url",
-        "generate_image",
-        "upload_file",
-        "set_viewport_size",
-      ];
-      const tool = String(b.tool);
-      if (!allowed.includes(tool))
-        throw new ApiError(
-          "SCOPE_DENIED",
-          "Child tool is not allowlisted.",
-          403,
-        );
-      const args = validateToolCall(tool, b.args);
-      const definition = toolDefinitions.find((d) => d.name === tool)!;
-      const needed: string[] = permissionsForTool(tool, args);
-      if (!needed.every((p) => op.permissions.includes(p)))
-        throw new ApiError(
-          "SCOPE_DENIED",
-          "Child tool exceeds parent Grant.",
-          403,
-        );
-      const fresh = await rpc<{
-        workspace: WorkspaceRecord;
-        grant: { permissions: string[] };
-      }>(registry(this.env), "/internal/authorize", {
-        props: op.props,
-        agentId: op.agentId,
-        permissions: needed,
-        mutating: definition.mutating,
-        tool,
-      });
-      if (
-        fresh.workspace.epoch !== op.epoch ||
-        fresh.workspace.bindingRevision !== op.bindingRevision
-      )
-        throw new ApiError(
-          "STALE_EPOCH",
-          "Binding changed during parent execution.",
-          409,
-        );
-      const current = this.operations.get("operation/" + op.operationId);
-      const currentLease = this.db.get<Lease>("lease");
-      if (!current || current.phase !== "RUNNING" || current.deadlineMs <= Date.now() ||
-          current.epoch !== op.epoch || current.bindingRevision !== op.bindingRevision ||
-          current.tabInstanceId !== op.tabInstanceId || !currentLease || currentLease.expiresAt <= Date.now() ||
-          currentLease.epoch !== l.epoch || currentLease.bindingRevision !== l.bindingRevision ||
-          currentLease.tabInstanceId !== l.tabInstanceId || currentLease.secretHash !== l.secretHash)
-        throw new ApiError("STALE_EPOCH", "Parent or lease changed during child authorization.", 409);
-      return json({
-        permissions: current.permissions.filter(
-          (p) =>
-            fresh.workspace.permissions.includes(p) &&
-            fresh.grant.permissions.includes(p),
-        ),
-      });
-    }
     if (path === "/api/v1/tab/reply") {
       const operationId = id(b.operationId),
         phase = String(b.phase);
@@ -1542,6 +1538,7 @@ export class Workspace {
           );
       }
       let refusedLateRunningAck=false, refusedExpiredTerminalReply=false;
+      let exactTerminalAccepted=false;
       this.db.transaction(() => {
         const op = this.operations.get("operation/" + operationId);
         if (!op || op.epoch !== l.epoch || op.tabInstanceId !== l.tabInstanceId)
@@ -1568,15 +1565,17 @@ export class Workspace {
         if (op.terminalAt) {
           if (op.phase === "UNKNOWN" && phase !== "RUNNING") {
             op.lateObservation = b.result;
-            this.operations.put("operation/" + operationId, op);
+            this.putOperation("operation/" + operationId, op);
             return;
           }
           if (
             op.phase === phase &&
             (canonical(op.result) === canonical(b.result) ||
               (op.terminalResultDigest ?? this.operations.receiptDigest("operation/"+operationId)) === operationReceiptDigest(b.result))
-          )
+          ) {
+            exactTerminalAccepted=true;
             return;
+          }
           throw new ApiError(
             "CONFLICT",
             "Terminal operation cannot be rewritten.",
@@ -1612,8 +1611,9 @@ export class Workspace {
               : undefined;
           op.terminalAt = Date.now();
           delete op.args;
+          exactTerminalAccepted=true;
         }
-        this.operations.put("operation/" + operationId, op);
+        this.putOperation("operation/" + operationId, op);
       });
       if(refusedLateRunningAck)
         throw new ApiError("CONFLICT","Operation expired or finished before RUNNING acknowledgement.",409,
@@ -1621,7 +1621,12 @@ export class Workspace {
       if(refusedExpiredTerminalReply)
         throw new ApiError("NOT_FOUND","Retained operation expired.",404,
           "The original retained receipt exceeded its retention window.");
-      return json({ ok: true });
+      // A late observation of an UNKNOWN operation is not acceptance of
+      // the submitted terminal phase. Only an exact canonical commit (or
+      // identical repeat) permits browser-side ordinary retention cleanup.
+      return json({ ok: true, ...(directV2Reply && phase!=="RUNNING" ? {
+        terminalAccepted:exactTerminalAccepted,operationId,phase,
+      } : {}) });
     }
     throw new ApiError("NOT_FOUND", "Route not found.", 404);
   }

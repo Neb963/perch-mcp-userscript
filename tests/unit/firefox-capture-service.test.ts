@@ -14,7 +14,7 @@ const sender:ExtensionSender={
   tab:{id:7,url:"https://perchance.org/capture-probe"},
 };
 const region:PreviewPixelRegion={x:1,y:2,width:1,height:1,
-  viewportWidth:1024,viewportHeight:768};
+  viewportWidth:1024,viewportHeight:768,scrollX:0,scrollY:0,dpr:1,displayScale:1,logicalWidth:1,logicalHeight:1};
 function request():CaptureRequest{
   const scope:CaptureScope={
     target:"w2.ws1.1.1",workspaceId:"ws1",connectorId:"connector",
@@ -74,6 +74,10 @@ test("capture discards result when Grant or preview revision changes post-image"
     assert.equal(calls,2);
   }
 });
+test("capture accepts exact empty native Draft ID without replacing identity",()=>{
+ const r=request();r.scope.draftId="";assert.equal(parseCaptureRequest(r).scope.draftId,"");
+ assert.throws(()=>parseCaptureRequest({...r,scope:{...r.scope,sourceRevision:"other"}}),/invalid/);
+});
 test("capture rejects wrong scope and expired request before any browser effect",()=>{
   const bad={...request(),scope:{...request().scope,workspaceId:"other"}};
   assert.throws(()=>parseCaptureRequest(bad),/invalid/);
@@ -98,4 +102,22 @@ test("a hung Firefox capture retains tab fence across timeout",async()=>{
   assert.equal(captureCalls,1);
   resolveCapture(PNG);
   await Promise.resolve();
+});
+
+test("capture API failure releases the tab fence for a new authorized request",async()=>{
+  for(const mode of ["throw","reject"]){
+    let calls=0;
+    const service=new FirefoxCaptureService(sender.id!,{
+      captureTab:()=>{
+        if(++calls===1){
+          if(mode==="throw")throw new Error("synchronous Firefox API failure");
+          return Promise.reject(new Error("asynchronous Firefox API failure"));
+        }
+        return Promise.resolve(PNG);
+      },
+    },{revalidate:async req=>proof(req)},decode);
+    await assert.rejects(()=>service.captureCurrentPreview(request(),sender),{code:"CAPTURE_FAILED"});
+    assert.equal((await service.captureCurrentPreview(request(),sender)).content[0].data,PNG.split(",")[1]);
+    assert.equal(calls,2);
+  }
 });

@@ -1,4 +1,4 @@
-import { BrowserError, base64ToBytes, bytesToBase64, digest } from "../../userscript/src/native-types.js";
+import { BrowserError, base64ToBytes, bytesToBase64, digest } from "./native-types.js";
 
 /** Only actual Firefox captureTab pixels are accepted. No DOM rendering,
  * arbitrary data URLs, image paths, editor screenshots or gallery storage.
@@ -104,9 +104,9 @@ export async function verifyCapturedPng(dataUrl: unknown,
   const max=expected.maxDimension??1024;
   if(width>max||height>max||expected.width>max||expected.height>max)
     invalid("PNG preview dimensions exceed requested output size.","LIMIT_EXCEEDED");
-  // Firefox rasterizes fractional CSS coordinates to integer pixels. Only
-  // rounding by <=1 pixel is accepted; no silent scaling or wrong rectangle.
-  if(Math.abs(width-expected.width)>1.01||Math.abs(height-expected.height)>1.01)
+  // The authorized crop is already rounded inward to integer CSS pixels.
+  // No dimension drift or silent scaling is accepted.
+  if(width!==expected.width||height!==expected.height)
     invalid("PNG dimensions do not match the authorized CSS rectangle.");
   let pixels:{width:number;height:number};
   try { pixels=await decode(bytes); }

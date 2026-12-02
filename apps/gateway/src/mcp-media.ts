@@ -1,4 +1,5 @@
 import { ApiError } from "./common.js";
+import {batchImageResults,replaceBatchImageResults} from './image-result-shape.js';
 export interface McpImageBlock {
   type: "image";
   mimeType: string;
@@ -7,7 +8,6 @@ export interface McpImageBlock {
 const MEDIA_TOOLS = new Set([
   "read_image",
   "capture_page_image",
-  "generate_image",
 ]);
 const MIME_TYPES = new Set([
   "image/png",
@@ -39,6 +39,23 @@ export function projectMcpImages(summary: unknown): {
   data: unknown;
   images: McpImageBlock[];
 } {
+  const batch=batchImageResults(summary);
+  if(batch&&batch.captures.length){
+    const images:McpImageBlock[]=[];
+    const results:Record<string,unknown>[]=[];
+    let total=0;
+    for(const item of batch.captures){
+      const projected=projectMcpImages({tool:'capture_page_image',status:'SUCCEEDED',
+        operationId:batch.summary.operationId,data:{status:'SUCCEEDED',operationId:batch.summary.operationId,data:item.result}});
+      if(projected.images.length!==1)throw new ApiError('INVALID_IMAGE','Batch capture image was unavailable.');
+      const image=projected.images[0]!;
+      total+=atob(image.data).length;
+      if(total>MAX_IMAGE_BYTES||images.length>=4)throw new ApiError('LIMIT_EXCEEDED','Batch image aggregate exceeds its budget.');
+      images.push(image);
+      results.push({...item.result,content:[{type:'image',mimeType:image.mimeType,bytes:atob(image.data).length,contentIndex:images.length}]});
+    }
+    return {data:replaceBatchImageResults(batch,results),images};
+  }
   if (
     !object(summary) ||
     summary.status !== "SUCCEEDED" ||

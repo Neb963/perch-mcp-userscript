@@ -1,12 +1,14 @@
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
-import { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
-import { SourceTools, parsePatch } from '../../apps/userscript/src/source-tools.js';
-import { ChunkStore, MemoryStore } from '../../apps/userscript/src/storage.js';
-import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, copyArrayBuffer, decodeText, equalBytes, isUint8Array, utf8, type NativeSnapshot } from '../../apps/userscript/src/native-types.js';
-function fixture(){let pjs='animal\n  otter\n';let html='<h1>Fixture</h1>\n';let draft='';const files=new Map<string,Uint8Array>([['empty.bin',new Uint8Array()],['bytes.bin',new Uint8Array([0,255,1,128,10])]]);const page={userOwnsThisGenerator:true,userCanSaveThisGenerator:()=>true,app:{data:{generator:{id:123,name:'fixture',publicId:'public-fixture'}},userOwnsThisGenerator:true,saveGenerator:async()=>({status:'saved'})},modelTextEditor:{state:{readOnly:false},getValue:()=>pjs,setValue:(v:string)=>{pjs=v;},isClean:()=>false},outputTemplateEditor:{state:{readOnly:false},getValue:()=>html,setValue:(v:string)=>{html=v;},isClean:()=>false},srcState:{ready:async()=>{},idle:async()=>{},getDraftId:()=>draft,list:()=>Object.fromEntries([...files.entries()].map(([path,bytes])=>[path,{size:bytes.length}])),readFile:(path:string)=>files.get(path)!,writeFile:(path:string,bytes:Uint8Array)=>{files.set(path,bytes.slice());},deleteFile:(path:string)=>{files.delete(path);},isDirty:()=>true,hasPending:()=>false},aiAgentActivityState:()=>({active:false,unknown:false,reason:'',queueHeldOnly:false}),__aiGeneratorGuard:{blocked:()=>false},__editorReady:true,__draftChoiceSettled:true,currentInterfaceMode:'edit',perchanceSaveState:'unsaved'};const adapter=new NativeAdapter(page);const store=new MemoryStore();const vfs=new VirtualFileSystem(adapter,store,'fixture');return{page,files,adapter,vfs,store,tools:new SourceTools(vfs,adapter),manualPjs:(v:string)=>{pjs=v;},switchDraft:(v:string)=>{draft=v;}};}
+import { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
+import { FilesystemV2, type FilesystemCallScope } from '../../apps/extension/src/filesystem-v2.js';
+import { developmentInfo, saveDevelopment } from '../../apps/extension/src/development-save.js';
+import type { DevelopmentContext } from '../../apps/extension/src/development-v2.js';
+import { ChunkStore, MemoryStore } from '../../apps/extension/src/storage.js';
+import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, copyArrayBuffer, decodeText, digest, equalBytes, isUint8Array, utf8, type NativeSnapshot } from '../../apps/extension/src/native-types.js';
+function fixture(opts:{externalWritesVerified?:boolean}={}){let pjs='animal\n  otter\n';let html='<h1>Fixture</h1>\n';let draft='';const files=new Map<string,Uint8Array>([['empty.bin',new Uint8Array()],['bytes.bin',new Uint8Array([0,255,1,128,10])]]);const page={userOwnsThisGenerator:true,userCanSaveThisGenerator:()=>true,app:{data:{generator:{id:123,name:'fixture',publicId:'public-fixture'}},userOwnsThisGenerator:true,saveGenerator:async()=>({status:'saved'})},modelTextEditor:{state:{readOnly:false},getValue:()=>pjs,setValue:(v:string)=>{pjs=v;},isClean:()=>false},outputTemplateEditor:{state:{readOnly:false},getValue:()=>html,setValue:(v:string)=>{html=v;},isClean:()=>false},srcState:{ready:async()=>{},idle:async()=>{},getDraftId:()=>draft,list:()=>Object.fromEntries([...files.entries()].map(([path,bytes])=>[path,{size:bytes.length}])),readFile:(path:string)=>files.get(path)!,writeFile:(path:string,bytes:Uint8Array)=>{files.set(path,bytes.slice());},deleteFile:(path:string)=>{files.delete(path);},isDirty:()=>true,hasPending:()=>false},aiAgentActivityState:()=>({active:false,unknown:false,reason:'',queueHeldOnly:false}),__aiGeneratorGuard:{blocked:()=>false},__editorReady:true,__draftChoiceSettled:true,currentInterfaceMode:'edit',perchanceSaveState:'unsaved'};const adapter=new NativeAdapter(page,opts);const store=new MemoryStore();const vfs=new VirtualFileSystem(adapter,store,'fixture');const filesystem=new FilesystemV2(vfs);const scope:FilesystemCallScope={target:'w2.fixture.1.1',grantId:'grant',operationId:crypto.randomUUID(),assertCurrent:async()=>{},authorizePublication:async()=>{}};const boundFs=async()=>{const boundVfs=await VirtualFileSystem.openBound(adapter,store,{workspaceId:'fixture',installationId:'inst',assignmentGeneration:1,bindingGeneration:1,epoch:1,generatorId:'123',draftId:''},{assertCurrent:()=>undefined});return{boundVfs,fs:new FilesystemV2(boundVfs)};};const devContext=(tool:'generator_info'|'save_generator',args:Record<string,unknown>={},permissions=('READ_SOURCE,WRITE_SOURCE,SAVE'.split(',') as ('READ_SOURCE'|'WRITE_SOURCE'|'SAVE')[])):DevelopmentContext=>({envelope:{version:2,operationId:crypto.randomUUID(),operationKey:'k2.1795000000000.11111111-1111-4111-8111-111111111111',workspaceId:'fixture',connectorId:'conn',target:'w2.fixture.1.1',grantId:'grant',assignmentGeneration:1,bindingGeneration:1,epoch:1,bindingRevision:1,policyRevision:1,permissionRevision:1,tabInstanceId:'tab',deadlineMs:Date.now()+60000,tool,args,permissions,traceId:'trace'},vfs,signal:new AbortController().signal,assertCurrent:async()=>{},permit:async()=>{},recordStep:async()=>{},additional:async()=>{}});return{page,files,adapter,vfs,store,filesystem,scope,boundFs,devContext,manualPjs:(v:string)=>{pjs=v;},switchDraft:(v:string)=>{draft=v;}};}
 const rejectsCode=(code:string)=>(error:unknown)=>error instanceof BrowserError&&error.code===code;
 test('read-only probe projects identifiers without native store credentials',async()=>{const f=fixture();(f.page.app as unknown as {store:unknown}).store={sessionToken:'SENSITIVE'};const report=await f.adapter.probe();assert.equal(report.ready,true);assert.equal(report.identity?.generatorId,'123');assert.equal(report.identity?.draftId,'');assert.ok(!JSON.stringify(report).includes('SENSITIVE'));});
 test('identity mismatch and unresolved draft picker block mutation',async()=>{const f=fixture();f.adapter.bind((await f.adapter.snapshot()).identity);f.switchDraft('other');await assert.rejects(f.vfs.snapshot(),rejectsCode('BINDING_MISMATCH'));f.switchDraft('');f.page.__draftChoiceSettled=false;await assert.rejects(f.vfs.writeBatch([{path:'main.pjs',bytes:utf8.encode('new')}]),rejectsCode('TAB_BUSY'));});
@@ -18,36 +20,25 @@ test('multi-file readback mismatch preserves manual edits and enumerates committ
 test('checkpoint restores complete source without Save and preserves new current snapshot',async()=>{const f=fixture();const cp=await f.vfs.checkpoint('baseline',true);await f.vfs.writeBatch([{path:'main.pjs',bytes:utf8.encode('changed')},{path:'scratch/new.txt',bytes:utf8.encode('new')}],(await f.vfs.snapshot()).revision);const result=await f.vfs.restore(cp.id,(await f.vfs.snapshot()).revision);assert.equal(result.status,'SUCCEEDED');assert.equal(decodeText(await f.vfs.read('main.pjs')),'animal\n  otter\n');await assert.rejects(f.vfs.read('scratch/new.txt'),rejectsCode('FILE_NOT_FOUND'));assert.ok((await f.vfs.checkpointList()).length>=3);});
 test('checkpoints reject another Draft identity',async()=>{const f=fixture();const cp=await f.vfs.checkpoint();f.switchDraft('other');await assert.rejects(f.vfs.restore(cp.id,(await f.vfs.snapshot()).revision),rejectsCode('BINDING_MISMATCH'));});
 test('chunk pointer remains old on interruption and verifies missing/corrupt chunks',async()=>{const store=new MemoryStore();const blobs=new ChunkStore(store,'test',500000);await blobs.put('x',new Uint8Array([1,2]));const originalSet=store.set.bind(store);store.set=async(key,value)=>{if(key==='test:manifest:x')throw new Error('quota');await originalSet(key,value);};await assert.rejects(blobs.put('x',new Uint8Array([3,4])),rejectsCode('QUOTA_EXCEEDED'));assert.deepEqual([...(await blobs.get('x'))!],[1,2]);store.set=originalSet;const chunk=(await store.list()).find(k=>k.startsWith('test:blob:x:')&&k.endsWith(':0'));assert.ok(chunk);await store.delete(chunk!);await assert.rejects(blobs.get('x'),rejectsCode('STORAGE_CORRUPT'));});
-test('exact edit preserves replacement dollar syntax and rejects ambiguous anchors',async()=>{const f=fixture();await f.tools.call('write',{path:'scratch/t.txt',content:'same same'});await assert.rejects(f.tools.call('edit',{path:'scratch/t.txt',oldString:'same',newString:'other'}),rejectsCode('NATIVE_CONFLICT'));await f.tools.call('edit',{path:'scratch/t.txt',oldString:'same',newString:'$&x',replaceAll:true});assert.equal(decodeText(await f.vfs.read('scratch/t.txt')),'$&x $&x');});
-test('patch preflight rejects later invalid file before any earlier effect',async()=>{const f=fixture();const before=await f.vfs.snapshot();await assert.rejects(f.tools.call('patch',{patchText:'*** Begin Patch\n*** Update File: main.pjs\n@@\n-output = missing\n+new\n*** Add File: scratch/new.txt\n+new\n*** End Patch',expectedRevision:before.revision}),rejectsCode('NATIVE_CONFLICT'));assert.equal((await f.vfs.snapshot()).revision,before.revision);assert.ok(!(await f.vfs.list()).includes('scratch/new.txt'));});
-test('patch valid Add/Update/Delete uses complete preflight and exact source',async()=>{const f=fixture();await f.tools.call('write',{path:'scratch/remove.txt',content:'remove'});const before=await f.vfs.snapshot();const patch='*** Begin Patch\n*** Update File: main.pjs\n@@\n animal\n-  otter\n+  raven\n*** Add File: scratch/new.txt\n+new\n*** Delete File: scratch/remove.txt\n*** End Patch';const planned=parsePatch(patch,before);assert.equal(planned.length,3);const result=await f.tools.call('patch',{patchText:patch,expectedRevision:before.revision}) as {status:string};assert.equal(result.status,'SUCCEEDED');assert.equal(decodeText(await f.vfs.read('main.pjs')),'animal\n  raven\n');assert.equal(decodeText(await f.vfs.read('scratch/new.txt')),'new\n');});
-test('grep uses bounded RE2 engine, UTF-8 lines, excludes binary and exposes no private paths',async()=>{const f=fixture();await f.tools.call('write',{path:'scratch/text.txt',content:'a'.repeat(100000)+'!\nraven\n'});const result=await f.tools.call('grep',{pattern:'(a+)+$',path:'scratch'}) as {matches:unknown[]};assert.equal(result.matches.length,0);await assert.rejects(f.tools.call('grep',{pattern:'(?=x)',path:'scratch'}),rejectsCode('INVALID_INPUT'));const matches=await f.tools.call('grep',{pattern:'raven',path:'scratch'}) as {matches:{line:number}[]};assert.equal(matches.matches[0]?.line,2);});
-test('glob stable pagination, numbered reads, exact binary offsets and inclusive copy lines',async()=>{const f=fixture();await f.tools.call('write',{path:'scratch/text.txt',content:'a\r\nb\r\nc\n'});const glob=await f.tools.call('glob',{pattern:'**/*.bin',limit:1}) as {paths:string[];cursor:string};assert.equal(glob.paths.length,1);assert.ok(glob.cursor);const read=await f.tools.call('read',{path:'scratch/text.txt',offset:2,limit:1}) as {content:string};assert.equal(read.content,'2: b\r');await f.tools.call('copy_lines',{sourcePath:'scratch/text.txt',sourceStartLine:1,sourceEndLine:2,targetPath:'scratch/copied.txt'});assert.equal(decodeText(await f.vfs.read('scratch/copied.txt')),'a\r\nb\r\n');const binary=await f.tools.call('read_b64_file',{path:'src/bytes.bin',offset:1,limit:2}) as {data:string};assert.equal(binary.data,'/wE=');await assert.rejects(f.tools.call('read',{path:'src/bytes.bin'}),rejectsCode('BINARY_FILE'));});
-test('definition parser reports actual JS/TS and embedded HTML ranges; parse errors explicit',async()=>{const f=fixture();await f.tools.call('write',{path:'scratch/functions.ts',content:'export interface Item { id: string }\nexport function render(item: Item) { return item.id; }'});const parsed=await f.tools.call('list_code_definition_names',{path:'scratch/functions.ts'}) as {definitions:{name:string;startLine:number}[]};assert.ok(parsed.definitions.some(d=>d.name==='render'&&d.startLine===2));await f.tools.call('write',{path:'index.html',content:'<h1>x</h1>\n<script>\nfunction sample() {}\n</script>'});const html=await f.tools.call('list_code_definition_names',{path:'index.html'}) as {definitions:{name:string;startLine:number}[]};assert.ok(html.definitions.some(d=>d.name==='sample'&&d.startLine===3));await f.tools.call('write',{path:'scratch/bad.js',content:'function ('});await assert.rejects(f.tools.call('list_code_definition_names',{path:'scratch/bad.js'}),rejectsCode('PARSE_ERROR'));});
 test('public Generator ID is projected from validated native editor metadata, mismatches remain unknown',async()=>{
  const f=fixture();
  const source=f.page as unknown as Record<string,unknown>;
  source.generatorPublicId='a'.repeat(32);
- const info=await f.tools.call('generator_info') as {
-   publicId:{known:boolean;value:string|null;provenance:string};
-   savedBaseRevision:{known:boolean;value:null;reason:string};
- };
+ const info=await f.adapter.generatorMetadata();
  assert.deepEqual(info.publicId,{known:true,value:'a'.repeat(32),provenance:'native-editor-public-id'});
- assert.equal(info.savedBaseRevision.known,false);
  const g=f.page.app.data.generator as typeof f.page.app.data.generator & {publicId?:string};
  g.publicId='b'.repeat(32);
- const conflict=await f.tools.call('generator_info') as {publicId:{known:boolean;value:string|null}};
+ const conflict=await f.adapter.generatorMetadata();
  assert.deepEqual(conflict.publicId,{known:false,value:null,provenance:'unknown-or-conflicting-native-id'});
 });
 test('native external Save stays gated despite ordinary source permission',async()=>{const f=fixture();const snapshot=await f.adapter.snapshot();await assert.rejects(f.adapter.save(snapshot.revision,{operationId:'op',permission:true,previousSavedSnapshot:snapshot,readSavedSnapshot:async()=>snapshot}),rejectsCode('UNSUPPORTED_INTERFACE'));});
 test('native Save verified fixture handles saved, stale and missing receipt without bypass API',async()=>{const f=fixture();const adapter=new NativeAdapter(f.page,{externalWritesVerified:true});const previous=await adapter.snapshot();f.manualPjs('intended');const intended=await adapter.snapshot();let saved=previous;f.page.app.saveGenerator=async()=>{saved=intended;return{status:'saved'};};const context={operationId:'op',permission:true,previousSavedSnapshot:previous,readSavedSnapshot:async()=>saved};const result=await adapter.save(intended.revision,context);assert.equal(result.status,'SUCCEEDED');saved=previous;f.page.app.saveGenerator=async()=>({status:'stale'});await assert.rejects(adapter.save(intended.revision,context),rejectsCode('NATIVE_CONFLICT'));f.page.app.saveGenerator=async()=>({status:'created'});assert.equal((await adapter.save(intended.revision,context)).status,'UNKNOWN');});
-test('schema-default directory read and root snapshot expose usable panel source',async()=>{const f=fixture();const dir=await f.tools.call('read',{path:'src',limit:2000}) as {paths:string[]};assert.equal(dir.paths.length,2);const snapshot=await f.tools.call('workspace_snapshot',{}) as {panels:Record<string,{text?:string}>};assert.equal(snapshot.panels['main.pjs']?.text,'animal\n  otter\n');await f.tools.call('write',{path:'index.html',content:'<script>function rootFunction() {}</script>'});const definitions=await f.tools.call('list_code_definition_names',{path:''}) as {definitions:{name:string}[]};assert.ok(definitions.definitions.some(d=>d.name==='rootFunction'));});
 test('native write guard is fail-closed for missing or active real Helper/cross-tab state',async()=>{const f=fixture();const page=f.page as unknown as Record<string,unknown>;delete page.aiAgentActivityState;let report=await f.adapter.probe();assert.equal(report.ready,true);assert.equal(report.sourceWrite,false);assert.match(report.sourceWriteBlocked.join(' '),/interface unavailable/);await assert.rejects(f.adapter.applyFiles([{path:'main.pjs',bytes:utf8.encode('agent')}],(await f.adapter.snapshot()).revision),rejectsCode('UNSUPPORTED_INTERFACE'));page.aiAgentActivityState=()=>({active:true,unknown:false,reason:'active',queueHeldOnly:false});report=await f.adapter.probe();assert.equal(report.sourceWrite,false);await assert.rejects(f.adapter.applyFiles([{path:'main.pjs',bytes:utf8.encode('agent')}],(await f.adapter.snapshot()).revision),rejectsCode('TAB_BUSY'));assert.equal(decodeText((await f.adapter.snapshot()).files['main.pjs']!),'animal\n  otter\n');page.aiAgentActivityState=()=>({active:false,unknown:false,reason:'',queueHeldOnly:false});page.__aiGeneratorGuard={blocked:()=>true};assert.equal((await f.adapter.probe()).sourceWrite,false);});
 test('real native readiness/readOnly/collaboration/handoff flags fence every native mutation',async()=>{for(const [key,value]of [['__editorReady',undefined],['__draftChoiceSettled',undefined],['editorCollabInitialSyncIsPending',true],['__collabRoomFailed',true],['yjsProvider',{}],['__generatorIdentityTransition',true],['__draftHandoffClosed',true]] as const){const f=fixture();(f.page as unknown as Record<string,unknown>)[key]=value;assert.equal((await f.adapter.probe()).sourceWrite,false,String(key));assert.throws(()=>f.adapter.assertMutationReady(),e=>e instanceof BrowserError,String(key));}const f=fixture();f.page.modelTextEditor.state.readOnly=true;assert.equal((await f.adapter.probe()).sourceWrite,false);await assert.rejects(f.adapter.undoRedo('pjs','undo'),rejectsCode('TAB_BUSY'));});
 test('read-only native status probe never wakes Helper sessions or invokes mutation blocker',async()=>{const f=fixture();let calls=0;const page=f.page as unknown as Record<string,unknown>;page.__generatorAiMutationBlock=()=>{calls++;throw new Error('would wake Helper boot check');};page.__aiAgentWakeBootCheck=()=>{calls++;};assert.equal((await f.adapter.probe()).sourceWrite,true);f.adapter.assertMutationReady();assert.equal(calls,0);page.aiAgentActivityState=()=>({active:false,unknown:true,reason:'boot-checking'});assert.equal((await f.adapter.probe()).sourceWrite,false);assert.equal(calls,0);});
 test('Operator reconciliation preserves original unknown outcome and records inspected revision',async()=>{const f=fixture();f.page.srcState.writeFile=(path,bytes)=>{f.files.set(path,bytes);f.manualPjs('human edit concurrent with lost receipt');throw new Error('lost');};const result=await f.vfs.writeBatch([{path:'src/new.txt',bytes:utf8.encode('possible')}]);assert.equal(result.status,'UNKNOWN','diverged full-source proof cannot assert original success');const unresolved=await f.vfs.unresolved();assert.equal(unresolved.length,1);const inspected=(await f.vfs.snapshot()).revision;await assert.rejects(f.vfs.acknowledgeReconciliation(unresolved[0]!.id,'wrong'),rejectsCode('STALE_REVISION'));await f.vfs.acknowledgeReconciliation(unresolved[0]!.id,inspected);assert.equal((await f.vfs.unresolved()).length,0);const row=await f.store.get<{state:string;resolvedByOperator:boolean;inspectedRevision:string}>(`${f.vfs.prefix}:journal:${unresolved[0]!.id}`);assert.equal(row?.state,'UNKNOWN');assert.equal(row?.resolvedByOperator,true);assert.equal(row?.inspectedRevision,inspected);});
 test('read-only source observations cannot rewrite or erase immutable imported cache payload',async()=>{const f=fixture();await f.vfs.importSnapshot('public',{'main.pjs':utf8.encode('v1')});let payloadWrites=0;const set=f.store.set.bind(f.store);f.store.set=async(key,value)=>{if(key===`${f.vfs.prefix}:manifest:local`)payloadWrites++;await set(key,value);};await Promise.all(Array.from({length:10},()=>f.vfs.snapshot()));assert.equal(payloadWrites,0);await f.vfs.importSnapshot('public',{'main.pjs':utf8.encode('v2'),'src/empty':new Uint8Array()});const snapshots=await Promise.all(Array.from({length:10},()=>f.vfs.snapshot()));assert.ok(snapshots.every(snapshot=>decodeText(snapshot.files['imports/public/main.pjs']!)==='v2'));assert.equal(payloadWrites,1);assert.equal((await f.vfs.read('imports/public/src/empty')).length,0);});
-test('source read/edit/write round trip preserves initial UTF-8 BOM and unrelated bytes',async()=>{const f=fixture();const content='\uFEFFoutput = old\n';const bytes=utf8.encode(content);assert.equal(decodeText(bytes),content);await f.tools.call('write',{path:'main.pjs',content});assert.deepEqual([...await f.vfs.read('main.pjs')],[...bytes]);await f.tools.call('edit',{path:'main.pjs',oldString:'old',newString:'new'});const expected=utf8.encode('\uFEFFoutput = new\n');assert.deepEqual([...await f.vfs.read('main.pjs')],[...expected]);await f.tools.call('write',{path:'scratch/bom.txt',content});await f.tools.call('edit',{path:'scratch/bom.txt',oldString:'old',newString:'new'});assert.deepEqual([...await f.vfs.read('scratch/bom.txt')],[...expected]);});
+test('source read/write round trip preserves initial UTF-8 BOM and unrelated bytes',async()=>{const f=fixture();const content='\uFEFFoutput = old\n';const bytes=utf8.encode(content);assert.equal(decodeText(bytes),content);const snap=await f.vfs.snapshot();await f.vfs.writeBatch([{path:'main.pjs',bytes},{path:'scratch/bom.txt',bytes}],snap.revision);assert.deepEqual([...await f.vfs.read('main.pjs')],[...bytes]);assert.deepEqual([...await f.vfs.read('scratch/bom.txt')],[...bytes]);const expected=utf8.encode('\uFEFFoutput = new\n');await f.vfs.writeBatch([{path:'main.pjs',bytes:expected},{path:'scratch/bom.txt',bytes:expected}],(await f.vfs.snapshot()).revision);assert.deepEqual([...await f.vfs.read('main.pjs')],[...expected]);assert.deepEqual([...await f.vfs.read('scratch/bom.txt')],[...expected]);});
 test('orphan cleanup preserves chunks belonging to a concurrent staged checkpoint',async()=>{const store=new MemoryStore();const chunks=new ChunkStore(store,'concurrent');const set=store.set.bind(store);let unblock:()=>void=()=>{};let staged:()=>void=()=>{};const stagedPromise=new Promise<void>(resolve=>{staged=resolve;});const wait=new Promise<void>(resolve=>{unblock=resolve;});store.set=async(key,value)=>{await set(key,value);if(key.startsWith('concurrent:blob:checkpoint:')&&key.endsWith(':0')){staged();await wait;}};const saving=chunks.put('checkpoint',new Uint8Array([1,2,3]));await stagedPromise;assert.equal(await chunks.collectOrphans(),0);unblock();await saving;assert.deepEqual([...(await chunks.get('checkpoint'))!],[1,2,3]);});
 test('native busy/readiness change after a committed file remains PARTIAL, never known-no-effect',async()=>{const f=fixture();const original=f.page.outputTemplateEditor.setValue;f.page.outputTemplateEditor.setValue=(value)=>{original(value);f.page.aiAgentActivityState=()=>({active:true,unknown:false,reason:'active',queueHeldOnly:false});};const result=await f.vfs.writeBatch([{path:'index.html',bytes:utf8.encode('committed before Helper activity')},{path:'src/later.txt',bytes:utf8.encode('must not run')}]);assert.equal(result.status,'PARTIAL');assert.deepEqual(result.committed,['index.html']);assert.ok(!f.files.has('later.txt'));const unresolved=await f.vfs.unresolved();assert.equal(unresolved[0]?.state,'PARTIAL');});
 test('manifest publication that commits then loses acknowledgement returns verified committed bytes',async()=>{const store=new MemoryStore();const chunks=new ChunkStore(store,'lost-ack');await chunks.put('x',new Uint8Array([1]));const set=store.set.bind(store);store.set=async(key,value)=>{await set(key,value);if(key==='lost-ack:manifest:x')throw new Error('ack lost after commit');};await chunks.put('x',new Uint8Array([2,3]));assert.deepEqual([...(await chunks.get('x'))!],[2,3]);assert.equal((await store.list()).filter(key=>key.startsWith('lost-ack:pending:')).length,0);});
@@ -56,32 +47,33 @@ test('failed publication never rolls back or overwrites a concurrently replaced 
 test('import publication lost acknowledgement is verified once; unavailable readback holds writes',async()=>{const f=fixture();await f.vfs.importSnapshot('public',{'main.pjs':utf8.encode('old')});const set=f.store.set.bind(f.store);f.store.set=async(key,value)=>{await set(key,value);if(key===`${f.vfs.prefix}:manifest:local`)throw new Error('commit then lost ack');};await f.vfs.importSnapshot('public',{'main.pjs':utf8.encode('new')},(await f.vfs.snapshot()).revision);assert.equal(decodeText(await f.vfs.read('imports/public/main.pjs')),'new');assert.equal((await f.vfs.unresolved()).length,0);const get=f.store.get.bind(f.store);let failed=false;f.store.set=async(key,value)=>{await set(key,value);if(key===`${f.vfs.prefix}:manifest:local`){failed=true;throw new Error('lost ack');}};f.store.get=async<T>(key:string)=>{if(failed&&key===`${f.vfs.prefix}:manifest:local`)throw new Error('unavailable pointer');return get<T>(key);};await assert.rejects(f.vfs.importSnapshot('public',{'main.pjs':utf8.encode('possible')},(await f.vfs.snapshot()).revision),rejectsCode('EFFECT_UNKNOWN'));f.store.get=get;f.store.set=set;const held=await f.vfs.unresolved();assert.equal(held.length,1);assert.equal(held[0]?.kind,'IMPORT');assert.equal(held[0]?.state,'UNKNOWN');const next=await f.vfs.writeBatch([{path:'scratch/later',bytes:utf8.encode('independent')}]);assert.equal(next.status,'SUCCEEDED','import uncertainty never blocks unrelated scratch work');assert.equal(decodeText(await f.vfs.read('imports/public/main.pjs')),'possible');});
 test('invalid pointer after failed publication is UNKNOWN and prevents destructive cleanup',async()=>{const store=new MemoryStore();const chunks=new ChunkStore(store,'invalid-publication');await chunks.put('x',new Uint8Array([1]));const set=store.set.bind(store);store.set=async(key,value)=>{if(key==='invalid-publication:manifest:x'){await set(key,null);throw new Error('corrupt pointer');}await set(key,value);};await assert.rejects(chunks.put('x',new Uint8Array([2])),rejectsCode('EFFECT_UNKNOWN'));await assert.rejects(chunks.get('x'),rejectsCode('STORAGE_CORRUPT'));await assert.rejects(chunks.collectOrphans(),rejectsCode('STORAGE_CORRUPT'));assert.equal((await store.list()).filter(key=>key.startsWith('invalid-publication:blob:')).length,2);});
 
-test('list_files returns stable paths plus byte-accurate text/binary/empty entries without changing source',async()=>{
+test('list_files returns stable paths plus byte-accurate sizes without changing source',async()=>{
  const f=fixture();
- const before=await f.vfs.snapshot();
- const result=await f.tools.call('list_files',{limit:3}) as {
-  paths:string[];entries:{path:string;bytes:number;type:string}[];cursor?:string;revision:string;
- };
- assert.deepEqual(result.entries.map(x=>x.path),result.paths);
- assert.equal(result.revision,before.revision);
- assert.deepEqual(result.entries.find(x=>x.path==='index.html'),{
-  path:'index.html',bytes:new TextEncoder().encode('<h1>Fixture</h1>\n').length,type:'text'
+ const {boundVfs,fs}=await f.boundFs();
+ const before=await boundVfs.snapshot();
+ const entries:{path:string;bytes:number|null;sha256:string|null}[]=[];
+ let cursor:string|null=null;
+ do{
+  const page=await fs.list({recursive:true,limit:2,...(cursor?{cursor}:{})},f.scope) as {
+   files:{path:string;bytes:number|null;sha256:string|null}[];nextCursor:string|null;sourceRevision:{verified:boolean};
+  };
+  assert.equal(page.sourceRevision.verified,false);
+  entries.push(...page.files);
+  cursor=page.nextCursor;
+ }while(cursor);
+ assert.deepEqual(entries.find(x=>x.path==='index.html'),{
+  path:'index.html',bytes:null,sha256:null
  });
- assert.deepEqual(result.entries.find(x=>x.path==='main.pjs'),{
-  path:'main.pjs',bytes:new TextEncoder().encode('animal\n  otter\n').length,type:'text'
+ assert.deepEqual(entries.find(x=>x.path==='main.pjs'),{
+  path:'main.pjs',bytes:null,sha256:null
  });
- const next=await f.tools.call('list_files',{cursor:result.cursor,limit:10}) as
-  {paths:string[];entries:{path:string;bytes:number;type:string}[];revision:string};
- const entries=[...result.entries,...next.entries];
- assert.equal(entries.find(x=>x.path==='src/empty.bin')?.type,'empty');
  assert.equal(entries.find(x=>x.path==='src/empty.bin')?.bytes,0);
- assert.equal(entries.find(x=>x.path==='src/bytes.bin')?.type,'binary');
  assert.equal(entries.find(x=>x.path==='src/bytes.bin')?.bytes,5);
- assert.equal((await f.vfs.snapshot()).revision,before.revision);
+ assert.equal((await boundVfs.snapshot()).revision,before.revision);
 });
-test('generator_info distinguishes known ownership from unknown Save and listing status',async()=>{
+test('generator_info distinguishes known ownership and edit access',async()=>{
  const f=fixture();
- const first=await f.tools.call('generator_info') as Record<string,unknown>;
+ const first=await f.adapter.generatorMetadata();
  assert.deepEqual(first.ownership,{known:true,owned:true});
  assert.deepEqual(first.editAccess,{known:true,allowed:true});
  assert.deepEqual(first.listing,{known:false,value:null});
@@ -89,12 +81,12 @@ test('generator_info distinguishes known ownership from unknown Save and listing
  const generator=f.page.app.data.generator as typeof f.page.app.data.generator & {listing?:string};
  owner.userCanSaveThisGenerator=()=>true;
  generator.listing='unlisted';
- const second=await f.tools.call('generator_info') as Record<string,unknown>;
+ const second=await f.adapter.generatorMetadata();
  assert.deepEqual(second.editAccess,{known:true,allowed:true});
  assert.deepEqual(second.listing,{known:true,value:'unlisted'});
  owner.userCanSaveThisGenerator=()=>{throw new Error('private token LEAK-ME')};
  generator.listing='unrecognized';
- const third=await f.tools.call('generator_info') as Record<string,unknown>;
+ const third=await f.adapter.generatorMetadata();
  assert.deepEqual(third.editAccess,{known:false,allowed:null});
  assert.deepEqual(third.listing,{known:false,value:null});
  assert.doesNotMatch(JSON.stringify(third),/LEAK-ME/);
@@ -103,10 +95,7 @@ test('generator_info distinguishes known ownership from unknown Save and listing
 test('checkpoint receipt is readback-verified and includes source identity, binary bytes and pin status',async()=>{
  const f=fixture();
  const before=await f.vfs.snapshot();
- const receipt=await f.tools.call('checkpoint_create',{label:'binary fixture',pinned:true}) as {
-  id:string;revision:string;sha256:string;bytes:number;sourceBytes:number;
-  fileCount:number;identity:{generatorId:string};pinned:boolean;
- };
+ const receipt=await f.vfs.checkpoint('binary fixture',true);
  assert.equal(receipt.revision,before.revision);
  assert.equal(receipt.sha256.length,64);
  assert.equal(receipt.pinned,true);
@@ -114,32 +103,37 @@ test('checkpoint receipt is readback-verified and includes source identity, bina
  assert.equal(receipt.fileCount,Object.keys(before.files).length);
  assert.equal(receipt.sourceBytes,Object.values(before.files).reduce((n,b)=>n+b.length,0));
  assert.ok(receipt.bytes>receipt.sourceBytes,'checkpoint includes base64/manifest metadata');
- const listed=await f.tools.call('checkpoint_list',{}) as {
-  checkpoints:{id:string;sha256?:string;pinned:boolean}[];
- };
- assert.ok(listed.checkpoints.some(row=>row.id===receipt.id &&
+ const listed=await f.vfs.checkpointList();
+ assert.ok(listed.some(row=>row.id===receipt.id &&
   row.sha256===receipt.sha256&&row.pinned===true));
 });
 test('successful text/base64 write receipts include byte-accurate SHA-256; failed writes do not fabricate receipts',async()=>{
  const f=fixture();
+ const {boundVfs,fs}=await f.boundFs();
  const contents='Żółw 🐢\r\n';
- const written=await f.tools.call('write',{path:'scratch/utf8.txt',content:contents}) as {
-  status:string;path:string;bytes:number;sha256:string;revision:string;
+ const written=await fs.publishWrites({files:[{path:'scratch/utf8.txt',encoding:'utf8',content:contents,ifAbsent:true}]},f.scope) as {
+  status:string;committed:string[];localRevision:{value:string};
  };
  assert.equal(written.status,'SUCCEEDED');
- assert.equal(written.path,'scratch/utf8.txt');
- assert.equal(written.bytes,utf8.encode(contents).length);
- assert.equal(written.sha256,await import('../../apps/userscript/src/native-types.js').then(m=>m.digest(utf8.encode(contents))));
- const empty=await f.tools.call('save_b64_file',{path:'scratch/empty.bin',data:''}) as {
-  status:string;bytes:number;sha256:string;
+ assert.deepEqual(written.committed,['scratch/utf8.txt']);
+ const readBack=await fs.read({files:[{path:'scratch/utf8.txt'}]},f.scope);
+ const utfEntry=readBack.files[0] as {totalBytes:number;sha256:string};
+ assert.equal(utfEntry.totalBytes,utf8.encode(contents).length);
+ assert.equal(utfEntry.sha256,await digest(utf8.encode(contents)));
+ const empty=await fs.publishWrites({files:[{path:'scratch/empty.bin',encoding:'base64',content:'',ifAbsent:true}]},f.scope) as {
+  status:string;committed:string[];
  };
- assert.equal(empty.bytes,0);
- assert.equal(empty.sha256,await import('../../apps/userscript/src/native-types.js').then(m=>m.digest(new Uint8Array())));
- const before=await f.vfs.snapshot();
- await assert.rejects(f.tools.call('write',{
-  path:'scratch/fail.txt',content:'new',expectedRevision:'stale'
- }),rejectsCode('STALE_REVISION'));
- assert.equal((await f.vfs.snapshot()).revision,before.revision);
+ assert.deepEqual(empty.committed,['scratch/empty.bin']);
+ const emptyRead=await fs.read({files:[{path:'scratch/empty.bin'}]},f.scope);
+ const emptyEntry=emptyRead.files[0] as {totalBytes:number;sha256:string};
+ assert.equal(emptyEntry.totalBytes,0);
+ assert.equal(emptyEntry.sha256,await digest(new Uint8Array()));
+ const before=await boundVfs.snapshot();
+ await assert.rejects(fs.publishWrites({
+  files:[{path:'scratch/fail.txt',encoding:'utf8',content:'new',ifAbsent:true}],
+  expectedLocalRevision:'stale',
+ },f.scope),rejectsCode('STALE_REVISION'));
+ assert.equal((await boundVfs.snapshot()).revision,before.revision);
 });
 
 test('restore fails before effects on mismatched durable checkpoint digest, preserves current draft',async()=>{
@@ -243,25 +237,21 @@ test('Save retries only independent readback and dispatches exactly once',async(
  assert.equal(dispatches,1);assert.equal(reads,3);
 });
 test('durable native Save dispatch survives loss and blocks automatic replay',async()=>{
- const f=fixture();const adapter=new NativeAdapter(f.page,{externalWritesVerified:true});
- const tools=new SourceTools(f.vfs,adapter);const base=await adapter.snapshot();
- f.manualPjs('changed before save');const snapshot=await f.vfs.snapshot();
+ const f=fixture({externalWritesVerified:true});const base=await f.adapter.snapshot();
+ f.manualPjs('changed before save');const snapshot=await f.adapter.snapshot();
  let calls=0;f.page.app.saveGenerator=async()=>{calls++;return {status:'stale'}};
- const operationId='save-dispatched';
- const options={save:{operationId,permission:true,previousSavedSnapshot:base,
-   readSavedSnapshot:async()=>base}};
- await assert.rejects(tools.call('save_generator',{intendedRevision:snapshot.revision},options),
-  (error:unknown)=>error instanceof BrowserError&&error.code==='NATIVE_CONFLICT'&&
-   (error as BrowserError&{effectState:string}).effectState==='UNKNOWN');
+ const ctx=f.devContext('save_generator',{});
+ await assert.rejects(saveDevelopment({intendedSourceRevision:snapshot.revision,expectedSavedRevision:base.revision},ctx,async()=>base),
+  (error:unknown)=>error instanceof BrowserError&&error.code==='EFFECT_UNKNOWN');
  assert.equal(calls,1);
- const key=f.vfs.prefix+':journal:'+operationId;
+ const key=f.vfs.prefix+':journal:'+ctx.envelope.operationId;
  assert.equal((await f.store.get<{state:string}>(key))?.state,'UNKNOWN');
- await assert.rejects(tools.call('save_generator',{intendedRevision:snapshot.revision},options),
-  rejectsCode('EFFECT_UNKNOWN'));
  await f.store.set(f.vfs.prefix+':journal:simulated-crash',{
   id:'simulated-crash',state:'DISPATCHED',paths:['main.pjs'],
   baseRevision:snapshot.revision,createdAt:Date.now()});
  assert.ok((await f.vfs.unresolved()).some(j=>j.id==='simulated-crash'));
+ await assert.rejects(saveDevelopment({intendedSourceRevision:snapshot.revision,expectedSavedRevision:base.revision},f.devContext('save_generator',{}),async()=>base),
+  rejectsCode('EFFECT_UNKNOWN'));
  await assert.rejects(f.vfs.writeBatch([{path:'main.pjs',bytes:utf8.encode('unsafe replay')}]),
   rejectsCode('NATIVE_CONFLICT'));
  const independent=await f.vfs.writeBatch([{path:'scratch/independent.txt',bytes:utf8.encode('safe')}]);
@@ -269,24 +259,21 @@ test('durable native Save dispatch survives loss and blocks automatic replay',as
  assert.equal(calls,1);
 });
 test('verified native Save and concurrent manual edits preserve two revisions',async()=>{
- const f=fixture();const adapter=new NativeAdapter(f.page,{externalWritesVerified:true});
- const tools=new SourceTools(f.vfs,adapter);const before=await adapter.snapshot();
- f.manualPjs('intended provider Save');const intended=await adapter.snapshot();
- const ws=await f.vfs.snapshot();let saved=before;let sawDispatch=false;
+ const f=fixture({externalWritesVerified:true});const before=await f.adapter.snapshot();
+ f.manualPjs('intended provider Save');const intended=await f.adapter.snapshot();
+ let saved=before;let sawDispatch=false;
+ const ctx=f.devContext('save_generator',{});
  f.page.app.saveGenerator=async()=>{
-  const row=await f.store.get<{state:string}>(f.vfs.prefix+':journal:save-concurrent');
+  const row=await f.store.get<{state:string}>(f.vfs.prefix+':journal:'+ctx.envelope.operationId);
   sawDispatch=row?.state==='DISPATCHED';
   saved=intended;f.manualPjs('later manual edit');return{status:'saved'};
  };
- const value=await tools.call('save_generator',{intendedRevision:ws.revision},
-  {save:{operationId:'save-concurrent',permission:true,previousSavedSnapshot:before,
-   readSavedSnapshot:async()=>saved}}) as Record<string,unknown>;
+ const value=await saveDevelopment({intendedSourceRevision:intended.revision,expectedSavedRevision:before.revision},ctx,async()=>saved) as {
+  status:string;revision:string;savedRevision:{value:string;verified:boolean};sourceRevision:{value:string;verified:boolean};
+ };
  assert.equal(sawDispatch,true);assert.equal(value.status,'SUCCEEDED');
- assert.equal(value.savedRevision,intended.revision);
- assert.equal(value.draftChangedSinceSave,true);
- assert.equal(value.workspaceRevisionKnown,true);
- assert.notEqual(value.revision,ws.revision);
- assert.notEqual(value.revision,value.savedRevision);
+ assert.equal(value.savedRevision.value,intended.revision);
+ assert.notEqual((await f.adapter.snapshot()).revision,value.savedRevision.value);
 });
 
 test('HAR native owner and Save-access predicates are page globals; no fork on nonowner',async()=>{

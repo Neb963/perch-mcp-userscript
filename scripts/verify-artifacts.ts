@@ -1,101 +1,95 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
+import { readFile, writeFile, mkdtemp, rm, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { unzipSync } from "fflate";
 import { Miniflare } from "miniflare";
-import { developmentToolDefinitions } from "../packages/contracts/src/development-v2.js";
-const bytes = await readFile("dist/perch-mcp-candidate.zip"),
-  files = unzipSync(bytes);
-const checksums = new TextDecoder().decode(files["SHA256SUMS.txt"]);
-let checked = 0;
-const manifestPaths = new Set<string>();
-for (const line of checksums.trim().split("\n")) {
-  const match = /^([a-f0-9]{64})  (.+)$/.exec(line);
+const sha256 = (bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
+const decode = (bytes:Uint8Array)=>new TextDecoder().decode(bytes);
+const packageNames = ["perch-agent-knowledge.zip","perch-mcp-cloudflare.zip","perch-mcp-firefox.xpi"];
+assert.deepEqual((await readdir("dist")).sort(),["RELEASE.json","SHA256SUMS.txt","perch-agent-knowledge",...packageNames].sort());
+const release=JSON.parse(await readFile("dist/RELEASE.json","utf8"));
+assert.equal(release.sourceCommit,execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim());
+assert.equal(release.sourceTree,execFileSync("git",["rev-parse","HEAD^{tree}"],{encoding:"utf8"}).trim());
+assert.equal(release.version,JSON.parse(await readFile("package.json","utf8")).version);
+assert.equal(release.version,release.workerVersion);
+assert.equal(release.contractVersion,2);
+assert.equal(release.specSha256,sha256(await readFile("SPEC.md")));
+assert.equal(release.wireFixtureSha256,sha256(await readFile("tests/fixtures/mcp-wire-v2.json")));
+if(process.env.PERCH_REQUIRE_CLEAN_ARTIFACT==="1")assert.equal(release.sourceDirty,false);
+assert.deepEqual(release.firefoxExtension,{id:"perch-mcp@neb963.local",operatorAccepted:false});
+assert.deepEqual(release.artifacts.map((a:{path:string})=>a.path).sort(),packageNames);
+for(const a of release.artifacts){const bytes=await readFile("dist/"+a.path);assert.equal(a.bytes,bytes.length);assert.equal(a.sha256,sha256(bytes));}
+async function collect(path:string,prefix=""):Promise<string[]>{
+  const files:string[]=[];
+  for(const e of await readdir(path,{withFileTypes:true})){
+    const name=prefix+e.name;
+    if(e.isDirectory())files.push(...await collect(path+"/"+e.name,name+"/"));
+    else{assert.ok(e.isFile());files.push(name);}
+  }return files;
+}
+const checked=new Set<string>();
+for(const line of (await readFile("dist/SHA256SUMS.txt","utf8")).trim().split("\n")){
+  const match=/^([a-f0-9]{64})  ([A-Za-z0-9_.\/-]+)$/.exec(line);
   assert.ok(match);
-  assert.ok(!manifestPaths.has(match[2]!));
-  manifestPaths.add(match[2]!);
-  const contents = files[match[2]!];
-  assert.ok(contents, `Archive manifest path missing:${match[2]}`);
-  assert.equal(createHash("sha256").update(contents).digest("hex"), match[1]);
-  checked++;
+  const name=match[2]!;
+  assert.ok(!checked.has(name)&&!name.startsWith("/")&&!name.split("/").includes(".."));
+  checked.add(name);
+  assert.equal(sha256(await readFile("dist/"+name)),match[1]);
 }
-assert.deepEqual([...manifestPaths].sort(), Object.keys(files).filter(p => p !== "SHA256SUMS.txt").sort());
-for (const line of (await readFile("dist/DOWNLOAD-SHA256SUMS.txt","utf8")).trim().split("\n")) {
-  const match=/^([a-f0-9]{64})  ([A-Za-z0-9_.-]+)$/.exec(line);
-  assert.ok(match,"Invalid external download checksum entry");
-  assert.equal(createHash("sha256").update(await readFile("dist/"+match[2])).digest("hex"),match[1]);
+assert.deepEqual([...checked].sort(),(await collect("dist")).filter(x=>x!=="SHA256SUMS.txt").sort());
+function archivePaths(files:Record<string,Uint8Array>,required:string[],licenses=false){
+  for(const name of Object.keys(files)){
+    assert.ok(!name.startsWith("/")&&!name.split("/").includes("..")&&!name.includes("\\"));
+    assert.ok(required.includes(name)||(licenses&&/^licenses\/[A-Za-z0-9_.-]+\/(?:licen[cs]e|copying|notice)(?:\.[^/]+)?$/i.test(name)),"Unexpected archive entry: "+name);
+  }
+  for(const name of required)assert.ok(files[name],"Missing archive entry: "+name);
 }
-const cloud = unzipSync(files["perch-mcp-cloudflare.zip"]!);
-for (const [path, contents] of Object.entries(cloud)) assert.deepEqual(contents, files["cloudflare/" + path]);
-const release = JSON.parse(new TextDecoder().decode(files["RELEASE.json"]));
-const firefoxXpi = files["perch-mcp-firefox.xpi"];
-assert.ok(firefoxXpi, "Missing Firefox EX1 package");
-assert.deepEqual(firefoxXpi, new Uint8Array(await readFile("dist/perch-mcp-firefox.xpi")));
-const extensionFiles = unzipSync(firefoxXpi);
-assert.deepEqual(Object.keys(extensionFiles).sort(),
-  ["background.js", "compute-worker.js", "content.js", "manager.html", "manager.js", "manifest.json"]);
-for (const [path, contents] of Object.entries(extensionFiles))
-  assert.deepEqual(contents, files["firefox/" + path]);
-const extensionManifest = JSON.parse(new TextDecoder().decode(extensionFiles["manifest.json"]!));
-assert.equal(extensionManifest.manifest_version, 2);
-assert.equal(extensionManifest.version, release.version);
-assert.equal(extensionManifest.browser_specific_settings.gecko.id, "perch-mcp@neb963.local");
-assert.deepEqual(extensionManifest.background,
-  { scripts: ["background.js"], persistent: false });
+const extensionFiles=unzipSync(await readFile("dist/perch-mcp-firefox.xpi"));
+archivePaths(extensionFiles,["background.js","compute-worker.js","content.js","manager.html","manager.js","manifest.json","THIRD_PARTY_NOTICES.md"],true);
+const extensionManifest=JSON.parse(decode(extensionFiles["manifest.json"]!));
+assert.equal(extensionManifest.manifest_version,2);
+assert.equal(extensionManifest.version,release.version);
+assert.equal(extensionManifest.browser_specific_settings.gecko.id,"perch-mcp@neb963.local");
+assert.deepEqual(extensionManifest.background,{scripts:["background.js"],persistent:false});
 assert.ok(extensionManifest.permissions.includes("<all_urls>"));
-assert.deepEqual(extensionManifest.content_scripts[0].matches, ["https://perchance.org/*"]);
-assert.equal(extensionManifest.content_scripts[0].all_frames, false);
-assert.equal(extensionManifest.options_ui.page, "manager.html");
-assert.deepEqual(release.firefoxExtension, {
-  id: "perch-mcp@neb963.local",
-  status: "XPI_OWNER_GATED_OFFLINE_CANDIDATE",
-  operatorAccepted: false,
-});
-assert.match(new TextDecoder().decode(extensionFiles["manager.html"]!), /<h2 id="activation-heading">Activate the extension<\/h2>/i);
-assert.match(new TextDecoder().decode(extensionFiles["background.js"]!), /installPrivilegedExtensionServices/);
-assert.ok(new TextDecoder().decode(extensionFiles["content.js"]!).includes(release.sourceCommit));
-assert.ok(new TextDecoder().decode(extensionFiles["manager.js"]!).includes(release.sourceCommit));
+assert.deepEqual(extensionManifest.content_scripts[0].matches,["https://perchance.org/*"]);
+assert.equal(extensionManifest.content_scripts[0].all_frames,false);
+assert.equal(extensionManifest.options_ui.page,"manager.html");
+assert.match(decode(extensionFiles["manager.html"]!),/<h2 id="activation-heading">Activate the extension<\/h2>/i);
+assert.match(decode(extensionFiles["background.js"]!),/installPrivilegedExtensionServices/);
+assert.ok(decode(extensionFiles["content.js"]!).includes(release.sourceCommit));
+assert.ok(decode(extensionFiles["manager.js"]!).includes(release.sourceCommit));
 assert.ok(extensionManifest.web_accessible_resources.includes("compute-worker.js"));
-assert.match(extensionManifest.content_security_policy, /wasm-unsafe-eval/);
-assert.doesNotMatch(extensionManifest.content_security_policy, /blob:|unsafe-eval(?!')/);
-assert.equal(new TextDecoder().decode(extensionFiles["content.js"]!).includes("GM_getValue"),true);
-assert.match(new TextDecoder().decode(extensionFiles["content.js"]!), /PERCH_EXTENSION_BOOTSTRAP_V1/);
-if (process.env.PERCH_REQUIRE_CLEAN_ARTIFACT === "1") assert.equal(release.sourceDirty, false);
-assert.deepEqual(files["perch-mcp.user.js"], files["perch-mcp.user.txt"]);
-const knowledge = unzipSync(files["perch-agent-knowledge.zip"]!);
-const knowledgeManifest = JSON.parse(new TextDecoder().decode(knowledge["manifest.json"]));
+assert.match(extensionManifest.content_security_policy,/wasm-unsafe-eval/);
+assert.doesNotMatch(extensionManifest.content_security_policy,/blob:|unsafe-eval(?!')/);
+assert.match(decode(extensionFiles["content.js"]!),/PERCH_EXTENSION_BOOTSTRAP_V1/);
+const cloud=unzipSync(await readFile("dist/perch-mcp-cloudflare.zip"));
+archivePaths(cloud,["worker.mjs","wrangler.json","package.json","README.md",".dev.vars.example","THIRD_PARTY_NOTICES.md"],true);
+const knowledge=unzipSync(await readFile("dist/perch-agent-knowledge.zip"));
+const knowledgeManifest=JSON.parse(decode(knowledge["manifest.json"]!));
 assert.equal(knowledgeManifest.contractVersion,2);
 assert.equal(knowledgeManifest.sourceTree,release.sourceTree);
 assert.equal(knowledgeManifest.packageVersion,release.version);
+const expectedKnowledge=["START-HERE.md","AGENT-INSTRUCTIONS.md","TOOL-REFERENCE.md","tool-schemas.json","manifest.json","references/public-source-review.md","references/engineering.md","workflows/generator-development.md",...(await readdir("knowledge/skills")).map(name=>"skills/"+name+"/SKILL.md")];
+archivePaths(knowledge,expectedKnowledge);
+assert.equal(expectedKnowledge.filter(x=>x.startsWith("skills/")).length,11);
 assert.equal(knowledgeManifest.entries.length,Object.keys(knowledge).length-1);
-for (const item of knowledgeManifest.entries) {
-  const bytes = knowledge[item.path]!;
+const knowledgeEntries=new Set<string>();
+for(const item of knowledgeManifest.entries){
+  assert.ok(item.path!=="manifest.json"&&!knowledgeEntries.has(item.path));
+  knowledgeEntries.add(item.path);
+  const bytes=knowledge[item.path]!;
   assert.ok(bytes);
   assert.equal(bytes.length,item.bytes);
-  assert.equal(createHash("sha256").update(bytes).digest("hex"),item.sha256);
-  assert.deepEqual(bytes,files["perch-agent-knowledge/"+item.path]);
+  assert.equal(sha256(bytes),item.sha256);
+  assert.deepEqual(bytes,new Uint8Array(await readFile("dist/perch-agent-knowledge/"+item.path)));
 }
-assert.deepEqual(JSON.parse(new TextDecoder().decode(knowledge["tool-schemas.json"])).tools,
-  JSON.parse(JSON.stringify(developmentToolDefinitions)));
-assert.ok(
-  new TextDecoder()
-    .decode(files["perch-mcp.user.js"])
-    .startsWith("// ==UserScript=="),
-);
-assert.ok(files["cloudflare/worker.mjs"]);
-assert.ok(files["docs/RELEASE_VERIFICATION.md"]);
-assert.ok(files["OPERATOR-ACCEPTANCE.md"]);
-assert.ok(files["perch-mcp-source.zip"]);
-assert.match(release.sourceCommit, /^[0-9a-f]{40}$/);
-assert.equal(release.version, release.workerVersion);
-assert.deepEqual(cloud["OPERATOR-ACCEPTANCE.md"], files["OPERATOR-ACCEPTANCE.md"]);
-assert.ok(
-  !Object.keys(files).some(
-    (p) => p.includes("node_modules/") || p.endsWith("/.dev.vars"),
-  ),
-);
+assert.deepEqual([...knowledgeEntries].sort(),expectedKnowledge.filter(x=>x!=="manifest.json").sort());
+assert.deepEqual(await readFile("dist/perch-agent-knowledge/manifest.json"),Buffer.from(knowledge["manifest.json"]!));
+assert.deepEqual(JSON.parse(decode(knowledge["tool-schemas.json"]!)).tools,JSON.parse(await readFile("tests/fixtures/mcp-wire-v2.json","utf8")).tools);
 const config = JSON.parse(
   new TextDecoder().decode(cloud["wrangler.json"]),
 );
@@ -149,14 +143,12 @@ try {
   await mf.dispose();
   await rm(extracted, { recursive: true, force: true });
 }
-console.log(
-  JSON.stringify({
-    verifiedFiles: checked,
-    txtMirrorIdentical: true,
-    nestedCloudArchiveIdentical: true,
-    sourceTree: release.sourceTree,
-    sourceDirty: release.sourceDirty,
-    bundledWorkerHealth: "PASS",
-    candidateSha256: createHash("sha256").update(bytes).digest("hex"),
-  }),
-);
+
+// Execute the actual static Worker bytes extracted from this verified XPI.
+// This is a dedicated Node Worker integration probe, not packaged Firefox
+// execution or proof of its CSP, compositor, or provider compatibility.
+execFileSync(process.execPath,["--import","tsx","--test","tests/integration/execution-worker.test.ts"],{
+  stdio:"inherit",env:{...process.env,PERCH_PACKAGED_XPI:"dist/perch-mcp-firefox.xpi"},timeout:120_000,
+});
+console.log(JSON.stringify({verifiedFiles:checked.size,sourceCommit:release.sourceCommit,sourceTree:release.sourceTree,
+  bundledWorkerHealth:"PASS",packagedComputeWorkerIntegration:"PASS",packagedFirefox:"NOT_VERIFIED",artifacts:release.artifacts}));

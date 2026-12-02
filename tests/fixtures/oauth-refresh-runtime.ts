@@ -2,7 +2,24 @@
 import measuredWorker from './optimization-runtime.js';
 import type {ExecutionContext} from '@cloudflare/workers-types';
 import type {Env} from '../../apps/gateway/src/common.js';
-export {Registry,Workspace} from './optimization-runtime.js';
+import {Registry as MeasuredRegistry} from './optimization-runtime.js';
+export {Workspace} from './optimization-runtime.js';
+/** Fixture-only clock for the authoritative Registry. No SDK record is
+ * rewritten and no production clock injection path exists. */
+const realNow=Date.now.bind(Date);
+export class Registry extends MeasuredRegistry {
+  async fetch(request:Request):Promise<Response>{
+    if(new URL(request.url).pathname==='/__fixture_clock'){
+      const body=await request.json() as {now?:unknown};
+      if(body.now===null)Date.now=realNow;
+      else if(typeof body.now==='number'&&Number.isSafeInteger(body.now)) {
+        const now=body.now;Date.now=()=>now;
+      }else return Response.json({code:'INVALID_INPUT'},{status:400});
+      return Response.json({ok:true});
+    }
+    return super.fetch(request);
+  }
+}
 const pending=new Set<Promise<unknown>>();
 export default {
   async fetch(request:Request,env:Env,ctx:ExecutionContext):Promise<Response> {

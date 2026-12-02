@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boundEpochChunkKeys, BoundObjectStore, exportWorkspaceEvidence, hasQuarantinedWorkspaceData, inspectBoundStage,
-  readBoundCheckpoint, resolveBindingStorage } from '../../apps/userscript/src/binding-storage.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import { bytesToBase64, digest } from '../../apps/userscript/src/native-types.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
-import type { NativeAdapter } from '../../apps/userscript/src/adapter.js';
+import { boundEpochChunkKeys, BoundObjectStore, hasQuarantinedWorkspaceData, inspectBoundStage,
+  readBoundCheckpoint, resolveBindingStorage } from '../../apps/extension/src/binding-storage.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { acknowledgeHistoricalStage, unresolvedHistoricalStages, exportHistoricalRecovery, listHistoricalRecoveryScopes } from '../../apps/extension/src/historical-recovery.js';
+import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
+import { VirtualFileSystem, adoptBoundLocal, publishBoundPrivateFiles } from '../../apps/extension/src/vfs.js';
+import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
 
 const tuple = { workspaceId: 'workspace-1', installationId: 'inst-1', assignmentGeneration: 1,
   bindingGeneration: 2, epoch: 3, generatorId: 'id-1', draftId: '' };
@@ -156,10 +157,21 @@ test('F06 keeps exact old v2 roots readable and rejects forged v3 future-Epoch r
 
 test('F06 lost publication receipt preserves exact typed stage and prior inherited bytes', async () => {
   let loseAck = false;
+  let loseReadback = false;
   class LostAckStore extends MemoryStore {
     override async set<T>(key: string, value: T): Promise<void> {
-      if (loseAck && key.endsWith(':epoch:4:root:local')) throw new Error('synthetic store outage before root write');
+      if (loseAck && key.endsWith(':epoch:4:root:local')) {
+        loseReadback = true;
+        throw new Error('synthetic store outage before root write');
+      }
       await super.set(key, value);
+    }
+    override async get<T>(key: string): Promise<T|undefined> {
+      if (loseReadback && key.endsWith(':epoch:4:root:local')) {
+        loseReadback = false;
+        throw new Error('synthetic readback outage');
+      }
+      return super.get<T>(key);
     }
   }
   const store = new LostAckStore();
@@ -250,17 +262,310 @@ test('GC deletes at most 32 orphan chunks and retains unknown publication eviden
   assert.equal(await objects.collectOrphans(), 3);
 });
 
-test('operator Workspace export includes retained scopes and excludes foreign records and pairing',async()=>{
+test('historical stage acknowledgement requires both retained manifests and rechecks their bytes', async () => {
+  const store = new MemoryStore();
+  await store.set('perch:installation-id', tuple.installationId);
+  const scope = await resolveBindingStorage(tuple, () => undefined);
+  const objects = new BoundObjectStore(store, scope, 4 * 1024 * 1024);
+  const rootKey = scope.epochPrefix + ':root:local';
+  const stageId = '12345678-1111-4111-8111-111111111111';
+  const stageKey = scope.epochPrefix + ':stage:' + stageId;
+  const ackKey = scope.epochPrefix + ':stage-ack:' + stageId;
+  const prior = Uint8Array.of(1, 2, 3);
+  const intended = Uint8Array.of(4, 5, 6);
+  await objects.put('local', payload({'scratch/prior':bytesToBase64(prior)}));
+  const previous = await store.get(rootKey);
+  await objects.put('local', payload({'scratch/intended':bytesToBase64(intended)}));
+  const root = await store.get(rootKey);
+  await store.set(stageKey, {objectName:'local', root, previous});
+  const priorChunk = scope.epochPrefix + ':chunk:' + await digest(prior) + ':3';
+  const intendedChunk = scope.epochPrefix + ':chunk:' + await digest(intended) + ':3';
+
+  // An observed valid current pointer cannot establish a missing previous file.
+  await store.delete(priorChunk);
+  await assert.rejects(inspectBoundStage(store, scope.epochPrefix, stageId), /chunk/);
+  assert.equal(await store.get(ackKey), undefined);
+  await store.set(priorChunk, bytesToBase64(prior));
+  const inspected = await inspectBoundStage(store, scope.epochPrefix, stageId);
+  assert.equal(inspected.observedState, 'STAGED_ROOT');
+  await acknowledgeHistoricalStage(store, scope.epochPrefix, inspected, 'Verified both retained manifests.');
+  assert.deepEqual(await unresolvedHistoricalStages(store, scope.epochPrefix, [stageKey]), []);
+
+  // A later corrupt staged chunk invalidates acknowledgement without deleting evidence.
+  await store.set(intendedChunk, bytesToBase64(prior));
+  assert.deepEqual(await unresolvedHistoricalStages(store, scope.epochPrefix, [stageKey]), [stageKey]);
+  assert.ok(await store.get(ackKey));
+  assert.ok(await store.get(stageKey));
+  await assert.rejects(VirtualFileSystem.openBound({} as NativeAdapter, store, {...tuple, epoch:4},
+    {assertCurrent:() => undefined}), /Earlier Epoch has unresolved/);
+});
+
+test('invalid historical manifest paths remain exportable as quarantined raw evidence', async () => {
+  const store = new MemoryStore();
+  await store.set('perch:installation-id', tuple.installationId);
+  const scope = await resolveBindingStorage(tuple, () => undefined);
+  const key = scope.epochPrefix + ':root:local';
+  const malformed = {version:3, sourceHash:'0'.repeat(64), sourceBytes:0, fields:{},
+    files:{'../outside':{sha256:'0'.repeat(64), bytes:0, chunks:[]}}};
+  await store.set(key, malformed);
+  const selected = (await listHistoricalRecoveryScopes(store))[0]!;
+  const archive = JSON.parse(await exportHistoricalRecovery(store, selected.id));
+  assert.match(archive.metadataWarning, /could not be parsed/);
+  assert.deepEqual(archive.records.find((r:{key:string}) => r.key === key).row, malformed);
+  assert.deepEqual(await store.get(key), malformed);
+});
+
+test('failed Binding publication with exact unchanged pointer and verified bytes is a known quota rejection', async () => {
+  class QuotaStore extends MemoryStore {
+    rejectRoot = false;
+    pointerAttempts = 0;
+    phase: unknown;
+    override async set<T>(key: string,value: T): Promise<void> {
+      if (key.includes(':stage:')) this.phase=(value as {phase?:unknown}).phase;
+      if (this.rejectRoot && key.endsWith(':root:local')) {
+        this.pointerAttempts++;
+        assert.equal(this.phase,'PUBLISHING','marker precedes attempted pointer write');
+        throw new BrowserError('QUOTA_EXCEEDED','synthetic strict transaction quota rejection');
+      }
+      await super.set(key,value);
+    }
+  }
+  const store = new QuotaStore();
+  const scope = await resolveBindingStorage(tuple, () => undefined);
+  const old = new BoundObjectStore(store,scope,4*1024*1024);
+  const original = payload({'scratch/prior':'AQID'});
+  const intended = payload({'scratch/next':'BAUG'});
+  await old.put('local',original);
+  const initial = await store.get(scope.epochPrefix+':root:local');
+  store.rejectRoot=true;
+  await assert.rejects(old.put('local',intended),(error:unknown) =>
+    error instanceof BrowserError && error.code==='QUOTA_EXCEEDED');
+  assert.equal(store.pointerAttempts,1);
+  assert.deepEqual(await store.get(scope.epochPrefix+':root:local'),initial);
+  assert.deepEqual(await old.get('local'),original);
+  assert.ok((await store.list()).every(k=>!k.includes(':stage:')));
+
+  const successorScope=await resolveBindingStorage({...tuple,epoch:4},()=>undefined);
+  const successor=new BoundObjectStore(store,successorScope,4*1024*1024);
+  await successor.adoptLocal(old);
+  await assert.rejects(successor.put('local',intended),(error:unknown) =>
+    error instanceof BrowserError && error.code==='QUOTA_EXCEEDED');
+  assert.equal(store.pointerAttempts,2);
+  assert.equal(await store.get(successorScope.epochPrefix+':root:local'),undefined);
+  assert.deepEqual(await successor.get('local'),original);
+  assert.deepEqual(await old.get('local'),original);
+  assert.ok((await store.list()).every(k=>!k.includes(':stage:')));
+});
+
+test('Binding publication fences pointer changes during permit acquisition and successful byte readback', async () => {
+  class RacingStore extends MemoryStore {
+    rootKey = '';
+    replacement: unknown;
+    raceAfterRoot = false;
+    readingPublished = false;
+    attempts = 0;
+    override async set<T>(key: string, value: T): Promise<void> {
+      await super.set(key,value);
+      if (key === this.rootKey) {
+        this.attempts++;
+        if (this.raceAfterRoot) this.readingPublished = true;
+      }
+    }
+    override async get<T>(key: string): Promise<T|undefined> {
+      const result = await super.get<T>(key);
+      if (this.readingPublished && key.includes(':chunk:')) {
+        this.readingPublished = false;
+        await super.set(this.rootKey,this.replacement);
+      }
+      return result;
+    }
+  }
+  const store = new RacingStore();
+  const scope = await resolveBindingStorage(tuple,() => undefined);
+  const objects = new BoundObjectStore(store,scope,4*1024*1024);
+  store.rootKey = scope.epochPrefix + ':root:local';
+  const prior = payload({'scratch/prior':'AQID'});
+  const competing = payload({'scratch/competing':'BAUG'});
+  const intended = payload({'scratch/intended':'BwgJ'});
+  await objects.put('local',competing);
+  store.replacement = await store.get(store.rootKey);
+  await objects.put('local',prior);
+  const priorRoot = await store.get(store.rootKey);
+  const baseline = store.attempts;
+  await assert.rejects(objects.put('local',intended,async () => {
+    await store.set(store.rootKey,store.replacement);
+  }), (error:unknown) => error instanceof BrowserError && error.code === 'STALE_REVISION');
+  assert.equal(store.attempts,baseline+1,'Only the competing writer changed the pointer');
+  assert.deepEqual(await objects.get('local'),competing);
+  assert.ok((await store.list()).every(key=>!key.includes(':stage:')));
+
+  await store.set(store.rootKey,priorRoot);
+  store.raceAfterRoot = true;
+  await assert.rejects(objects.put('local',intended), (error:unknown) =>
+    error instanceof BrowserError && error.code === 'EFFECT_UNKNOWN');
+  assert.deepEqual(await objects.get('local'),competing);
+  const retained = (await store.list()).filter(key=>key.includes(':stage:'));
+  assert.equal(retained.length,1);
+  assert.equal((await store.get<{phase:string}>(retained[0]!))?.phase,'PUBLISHING');
+  assert.equal(await objects.collectOrphans(),0,'Both staged and prior bytes remain protected');
+});
+
+test('unchanged publication, historical adoption and stage inspection reject pointer changes during byte readback', async () => {
+  class ReadRaceStore extends MemoryStore {
+    rootKey = '';
+    replacement: unknown;
+    armed = false;
+    override async get<T>(key: string): Promise<T|undefined> {
+      const value = await super.get<T>(key);
+      if (this.armed && key.includes(':chunk:')) {
+        this.armed = false;
+        await super.set(this.rootKey, this.replacement);
+      }
+      return value;
+    }
+  }
+  const store = new ReadRaceStore();
+  const scope = await resolveBindingStorage(tuple, () => undefined);
+  const objects = new BoundObjectStore(store, scope, 4 * 1024 * 1024);
+  store.rootKey = scope.epochPrefix + ':root:local';
+  const prior = payload({'scratch/prior':'AQID'});
+  const competing = payload({'scratch/competing':'BAUG'});
+  await objects.put('local', competing);
+  store.replacement = await store.get(store.rootKey);
+  await objects.put('local', prior);
+  const oldRoot = await store.get(store.rootKey);
+  const stale = (error: unknown) => error instanceof BrowserError && error.code === 'STALE_REVISION';
+
+  store.armed = true;
+  await assert.rejects(objects.put('local', prior), stale);
+  assert.deepEqual(await objects.get('local'), competing);
+  await store.set(store.rootKey, oldRoot);
+  const successorScope = await resolveBindingStorage({...tuple, epoch:4}, () => undefined);
+  const successor = new BoundObjectStore(store, successorScope, 4 * 1024 * 1024);
+  store.armed = true;
+  await assert.rejects(successor.adoptLocal(objects), stale);
+  assert.equal(await successor.get('local'), undefined);
+
+  // A stage read must not return evidence about a pointer replaced during
+  // the final observed-root readback, even when both byte sets are valid.
+  await store.set(store.rootKey, oldRoot);
+  const stageId = '12345678-1111-4111-8111-111111111111';
+  const stageKey = scope.epochPrefix + ':stage:' + stageId;
+  await store.set(stageKey, {objectName:'local',root:oldRoot});
+  let reads = 0;
+  const originalGet = store.get.bind(store);
+  store.get = async <T>(key:string): Promise<T|undefined> => {
+    if (key.includes(':chunk:') && ++reads === 2) store.armed = true;
+    return originalGet<T>(key);
+  };
+  await assert.rejects(inspectBoundStage(store,scope.epochPrefix,stageId), stale);
+  assert.deepEqual(await store.get(stageKey), {objectName:'local',root:oldRoot});
+  assert.equal(await store.get(scope.epochPrefix + ':stage-ack:' + stageId), undefined);
+});
+
+
+test('restricted current read-only Binding inherits verified earlier bytes without publication or mutation',async()=>{
   const store=new MemoryStore();
+  const original=await resolveBindingStorage(tuple,()=>undefined);
+  const prior=new BoundObjectStore(store,original,256*1024);
+  await prior.put('local',payload({'scratch/fixture.bin':bytesToBase64(fixtureBytes)}));
+  const before=await store.list();
+  const snapshot=await Promise.all(before.map(async key=>[key,await store.get(key)]));
+  const current=await VirtualFileSystem.openBound({} as NativeAdapter,store,{...tuple,epoch:4},
+    {assertCurrent:()=>undefined,readOnly:true,attachReadOnly:true});
+  assert.deepEqual(await (await current.localView()).read('scratch/fixture.bin'),fixtureBytes);
+  assert.equal(current.scope?.readOnly,true);
+  await assert.rejects(current.writeLocalBatch([{path:'scratch/change.txt',bytes:fixtureBytes}],(await current.localView()).revision.value),/read-only/);
+  assert.deepEqual(await store.list(),before);
+  assert.deepEqual(await Promise.all(before.map(async key=>[key,await store.get(key)])),snapshot);
+  const historical=await VirtualFileSystem.openBound({} as NativeAdapter,store,{...tuple,epoch:4},
+    {assertCurrent:()=>undefined,readOnly:true});
+  assert.deepEqual((await historical.localView()).files,[]);
+});
+
+
+test('Private publication fences the original revision across intent persistence and complete manifest readback', async () => {
+  class IntentRaceStore extends MemoryStore {
+    rootKey = '';
+    replacement: unknown;
+    race: 'intent'|'readback'|undefined;
+    published = false;
+    rootReads = 0;
+    override async set<T>(key:string,value:T):Promise<void> {
+      await super.set(key,value);
+      if (this.race==='intent' && key.includes(':journal:')) {
+        this.race=undefined;
+        await super.set(this.rootKey,this.replacement);
+      } else if (this.race==='readback' && key===this.rootKey) {
+        this.published=true;
+      }
+    }
+    override async get<T>(key:string):Promise<T|undefined> {
+      // The object store verifies the exact new pointer twice. Only then
+      // replace it, before the VFS projects the complete local revision.
+      if(this.race==='readback' && this.published && key===this.rootKey && ++this.rootReads===3) {
+        this.race=undefined;
+        await super.set(this.rootKey,this.replacement);
+      }
+      return super.get<T>(key);
+    }
+  }
+  const store=new IntentRaceStore();
   const scope=await resolveBindingStorage(tuple,()=>undefined);
-  await store.set('perch:pairing',{adminCredential:'private-credential'});
-  await store.set('perch:workspace:workspace-1:journal:old',{id:'held-legacy'});
-  await store.set('perch:workspace:workspace-10:journal:foreign',{id:'foreign'});
-  await store.set(scope.epochPrefix+':journal:held',{id:'held-current'});
-  const output=await exportWorkspaceEvidence(store,tuple.workspaceId);
-  const records=JSON.parse(output).records as unknown[];
-  assert.equal(records.length,2);
-  assert.match(output,/held-legacy/);
-  assert.match(output,/held-current/);
-  assert.doesNotMatch(output,/foreign|private-credential/);
+  const objects=new BoundObjectStore(store,scope,4*1024*1024);
+  store.rootKey=scope.epochPrefix+':root:local';
+  const local=(generation:number,files:Record<string,string>)=>
+    encoder.encode(JSON.stringify({version:1,files,lastHash:'',generation}));
+  // Include the intended file in the competing manifest: checking only the
+  // written file would falsely project its unrelated revision as success.
+  const competing=local(3,{'scratch/other':'BAUG','scratch/intended':'BwgJ'});
+  await objects.put('local',competing);
+  store.replacement=await store.get(store.rootKey);
+  const initial=local(1,{'scratch/prior':'AQID'});
+  await objects.put('local',initial);
+  const initialRoot=await store.get(store.rootKey);
+  const before=(await objects.localView()).revision.value;
+  const writes=[{path:'scratch/intended',bytes:Uint8Array.of(7,8,9)}];
+  store.race='intent';
+  await assert.rejects(publishBoundPrivateFiles(objects,writes,before,'fixture-intent','SOURCE'),{code:'STALE_REVISION'});
+  assert.deepEqual(await objects.get('local'),competing);
+  const journals=async()=>Promise.all((await store.list()).filter(key=>key.includes(':journal:'))
+    .map(key=>store.get<{state:string;gatewayOperationId:string}>(key)));
+  assert.equal((await journals()).find(row=>row?.gatewayOperationId==='fixture-intent')?.state,'REJECTED');
+  await store.set(store.rootKey,initialRoot);
+  store.race='readback';
+  await assert.rejects(publishBoundPrivateFiles(objects,writes,before,'fixture-readback','SOURCE'),{code:'EFFECT_UNKNOWN'});
+  assert.deepEqual(await objects.get('local'),competing);
+  assert.equal((await journals()).find(row=>row?.gatewayOperationId==='fixture-readback')?.state,'UNKNOWN');
+});
+
+
+test('Adapter-free Binding adoption preserves exact scope and rejects stale authority before returning', async () => {
+  class RevokingStore extends MemoryStore {
+    revokeOnList=false;
+    revoked=false;
+    override async list(): Promise<string[]> {
+      const keys=await super.list();
+      if(this.revokeOnList)this.revoked=true;
+      return keys;
+    }
+  }
+  const store=new RevokingStore();
+  const older=await resolveBindingStorage(tuple,()=>undefined);
+  await new BoundObjectStore(store,older,4*1024*1024).put('local',payload({'scratch/old':'AQID'}));
+  const scope=await resolveBindingStorage({...tuple,epoch:4},()=>{
+    if(store.revoked)throw new BrowserError('SCOPE_DENIED','revoked');
+  });
+  const current=new BoundObjectStore(store,scope,4*1024*1024);
+  const before=await store.list();
+  await adoptBoundLocal(current);
+  assert.deepEqual(await (await current.localView()).read('scratch/old'),Uint8Array.of(1,2,3));
+  assert.deepEqual(await store.list(),before,'Adoption must not publish or duplicate retained bytes');
+  const foreign=await resolveBindingStorage({...tuple,assignmentGeneration:2,epoch:4},scope.assertCurrent);
+  const empty=new BoundObjectStore(store,foreign,4*1024*1024);
+  await adoptBoundLocal(empty);
+  assert.equal(await empty.get('local'),undefined);
+  store.revokeOnList=true;
+  await assert.rejects(adoptBoundLocal(new BoundObjectStore(store,foreign,4*1024*1024)),
+    (error:unknown)=>error instanceof BrowserError&&error.code==='SCOPE_DENIED');
 });

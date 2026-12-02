@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { nativeBytes, NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { BrowserController } from '../../apps/userscript/src/controller.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import { BrowserError } from '../../apps/userscript/src/native-types.js';
-import { SourceTools } from '../../apps/userscript/src/source-tools.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
-import type { GatewayTransport } from '../../apps/userscript/src/transport.js';
+import { nativeBytes, NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { BrowserController } from '../../apps/extension/src/controller.js';
+import { developmentInfo } from '../../apps/extension/src/development-save.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { BrowserError, utf8 } from '../../apps/extension/src/native-types.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
+import type { GatewayTransport } from '../../apps/extension/src/transport.js';
 
 test('page-realm ArrayBuffer preserves binary and empty bytes, rejecting stale declared lengths', async () => {
   const context = vm.createContext({});
@@ -43,6 +43,7 @@ test('an inaccessible old journal cannot block the browser lease; independent to
   const adapter={
     probe:async()=>({ready:true,identity,dirty:false,sourceRead:true,sourceWrite:true,sourceWriteBlocked:[],nativeSave:false}),
     identity:async()=>identity,
+    assertIdentity:async()=>identity,
     snapshot:async()=>{throw new BrowserError('UNSUPPORTED_INTERFACE','Cross-realm byte buffer unavailable.');},
     bind:()=>undefined,
     ownership:async()=>true,
@@ -70,13 +71,14 @@ test('an inaccessible old journal cannot block the browser lease; independent to
     assert.equal(c.diagnostics().connection,'connected');
     assert.equal(c.diagnostics().leasePresent,true);
     assert.equal(c.diagnostics().localPendingHolds,1);
-    const source=new SourceTools(new VirtualFileSystem(adapter,store,'w'),adapter);
-    const result=await source.call('workspace_status') as Record<string,unknown>;
-    assert.equal(result.snapshotVerified,false);
-    assert.equal(result.sourceReadbackError,'UNSUPPORTED_INTERFACE');
-    assert.equal(result.revision,null);
-    assert.equal((result.unresolved as unknown[]).length,1);
-    await assert.rejects(source.call('write',{path:'main.pjs',content:'do not change'}),
+    const vfs=new VirtualFileSystem(adapter,store,'w');
+    const operationKey='k2.1795000000000.11111111-1111-4111-8111-111111111111';
+    await assert.rejects(developmentInfo({verifySource:true},{
+      envelope:{version:2,operationId:crypto.randomUUID(),operationKey,workspaceId:'w',connectorId:'conn',target:'w2.w.1.1',grantId:'grant',assignmentGeneration:1,bindingGeneration:1,epoch:1,bindingRevision:1,policyRevision:1,permissionRevision:1,tabInstanceId:'tab',deadlineMs:Date.now()+60000,tool:'generator_info',args:{verifySource:true},permissions:['READ_SOURCE'],traceId:'trace'},
+      vfs,signal:new AbortController().signal,assertCurrent:async()=>{},permit:async()=>{},recordStep:async()=>{},additional:async()=>{},
+    }),(e:unknown)=>e instanceof BrowserError && e.code==='UNSUPPORTED_INTERFACE');
+    assert.equal((await vfs.unresolved()).length,1);
+    await assert.rejects(vfs.writeBatch([{path:'main.pjs',bytes:utf8.encode('do not change')}]),
       (e:unknown)=>e instanceof BrowserError && e.code==='UNSUPPORTED_INTERFACE');
   } finally {
     await c.pause();releasePoll();
@@ -90,17 +92,24 @@ test('failure to read local journals cannot block a lease but source status does
     get:<T>(key:string)=>store.get<T>(key),
     set:<T>(key:string,value:T)=>store.set(key,value),
     delete:(key:string)=>store.delete(key),
-    list:async()=>{throw new Error('GM_listValues failed');},
+    list:async()=>{throw new Error('Local store enumeration failed');},
   };
   const identity={generatorId:'g',slug:'g',draftId:'d'};
   const adapter={probe:async()=>({ready:true,identity,dirty:false,sourceRead:true,sourceWrite:true,sourceWriteBlocked:[]}),
-    identity:async()=>identity,bind:()=>undefined,
+    identity:async()=>identity,assertIdentity:async()=>identity,bind:()=>undefined,ownership:async()=>true,canSave:async()=>true,
     snapshot:async()=>({identity,files:{'main.pjs':new Uint8Array([1]),'index.html':new Uint8Array([2])},revision:'abc',dirty:false,saveState:'unsaved'})} as unknown as NativeAdapter;
-  const source=new SourceTools(new VirtualFileSystem(adapter,unreliable,'w'),adapter);
-  const status=await source.call('workspace_status') as Record<string,unknown>;
-  assert.equal(status.localJournalError,'LOCAL_STORE_UNAVAILABLE');
-  assert.equal(status.snapshotVerified,true);
-  assert.deepEqual(status.unresolved,[]);
+  const vfs=new VirtualFileSystem(adapter,unreliable,'w');
+  await assert.rejects(vfs.unresolved(),/Local store enumeration failed/);
+  const bound=await VirtualFileSystem.openBound(adapter,store,{workspaceId:'w',installationId:'browser',assignmentGeneration:1,bindingGeneration:1,epoch:1,generatorId:'g',draftId:'d'},{assertCurrent:()=>undefined});
+  assert.ok((await bound.snapshot()).revision);
+  let released=false;
+  const transport={installationId:async()=>'browser',configuration:()=>({paired:true}),request:async()=>({items:[],revision:1}),tab:async(p:string,b:Record<string,unknown>)=>p==='/api/v1/tab/claim'?{workspaceId:'w',tabInstanceId:b.tabInstanceId,epoch:1,leaseCredential:'lease',permissions:['READ_SOURCE'],expiresAt:Date.now()+180000,bindingRevision:1}:p==='/api/v1/tab/release'?(released=true,{}):{operations:[]}} as unknown as GatewayTransport;
+  const controller=new BrowserController(adapter,unreliable,transport);
+  await controller.attach({id:'w',binding:{...identity,browserInstallationId:'browser'}});
+  assert.equal(controller.diagnostics().connection,'connected');
+  assert.equal(controller.diagnostics().localRecoveryWarning,'Error');
+  await controller.pause();
+  assert.equal(released,true);
 });
 
 test('complete two-pass native snapshot succeeds with an opaque page-owned /src buffer',async()=>{

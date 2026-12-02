@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { mountManager, type ManagerClient } from "../../apps/userscript/src/manager.js";
+import { mountManager, type ManagerClient } from "../../apps/extension/src/editor-manager.js";
 
 async function waitFor(predicate: () => boolean, ms = 8500): Promise<void> {
   const deadline = Date.now() + ms;
@@ -20,18 +20,19 @@ test("pending ChatGPT OAuth request auto-appears even when Grant history fails, 
   const request: ManagerClient["request"] = async (method, path, body) => {
     if (method === "GET") {
       if (path.endsWith("/state"))
-        return { version: "0.1.2", schemaVersion: 1, paired: true, revision: 2, policyRevision: 1 };
+        return { version: "0.1.2", schemaVersion: 1, paired: true, revision: 2, policyRevision: 1,assignmentContractVersion:2,rollout:{developmentContractV2Enabled:true,developmentContractV2ExecutionEnabled:true} };
       if (path.endsWith("/workspaces"))
         return { items: [{ id: "workspace1", label: "aleph-alpha", agentId: "agent1", revision: 2 }], revision: 2 };
-      if (path.endsWith("/agents"))
-        return { items: [{ id: "agent1", label: "perchance-mcp-chatgpt-1", workspaceId: "workspace1", revision: 1 }], revision: 2 };
+      if (path.endsWith("/legacy")) return {legacyWorkspaces:0,legacyConnectors:0};
+      if (path.endsWith("/connectors"))
+        return { items: [{ id: "agent1", label: "perchance-mcp-chatgpt-1", contractVersion:2,endpoint:"https://perch.example.workers.dev/mcp/agent1", revision: 1 }], revision: 2 };
       if (path.endsWith("/approvals")) { polls++; return { items: [...approvals], revision: 3 }; }
       if (path.endsWith("/grants")) { grants++; throw new Error("synthetic Grants outage"); }
       throw new Error("Unexpected GET " + path);
     }
     if (method === "POST" && path.includes("/approvals/") && path.endsWith("/decision")) {
       const input = body as Record<string, unknown>;
-      assert.equal(input.digest, "sha256-test-digest");
+      assert.equal(input.digest, "a".repeat(64));
       assert.equal(input.decision, "approve");
       assert.equal(input.expectedRevision, 1);
       decisions++;
@@ -56,7 +57,7 @@ test("pending ChatGPT OAuth request auto-appears even when Grant history fails, 
     download: () => {},
   };
   const manager = mountManager({ document: dom.window.document, version: "0.1.2", client, synthetic: true });
-  const root = dom.window.document.querySelector("[data-perch-mcp-manager]")!.shadowRoot!;
+  const root = dom.window.document.querySelector("[data-perch-mcp-operator]")!.shadowRoot!;
   try {
     await manager.open("Agents");
     await waitFor(() => root.textContent?.includes("Grant history is temporarily unavailable") ?? false);
@@ -67,7 +68,7 @@ test("pending ChatGPT OAuth request auto-appears even when Grant history fails, 
       agentId: "agent1", workspaceId: "workspace1", clientId: "https://chatgpt.com/oauth/client.json",
       redirectUri: "https://chatgpt.com/connector_platform_oauth_redirect",
       scope: ["mcp"], expiresAt: Date.now() + 120000,
-      digest: "sha256-test-digest",
+      digest: "a".repeat(64),audience:"https://perch.example.workers.dev/mcp/agent1",permissionSnapshot:["READ_SOURCE"],
     }];
     await waitFor(() => root.textContent?.includes("E491DC77") ?? false);
     assert.ok(polls > before, "polling updates without manual Refresh");

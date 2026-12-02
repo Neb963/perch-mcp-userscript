@@ -4,20 +4,18 @@ import { LegacyMaintenanceIndex } from './maintenance-v0112.js';
 import { MaintenanceIndex } from '../../apps/gateway/src/maintenance-index.js';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { ImageTransferHandler, type ImageLease, type ImageOperation } from '../../apps/gateway/src/image-transfer.js';
-import { MusicHandler, type MusicLease, type MusicOperation } from '../../apps/gateway/src/media/handler.js';
+import { HistoricalMusicArchive, mediaCatalog } from '../../apps/gateway/src/media-catalog.js';
+import { BINARY_CHUNK_BYTES, BinaryPayloads } from '../../apps/gateway/src/binary-payloads.js';
 export class MediaFixture {
     private db: SqlRecords;
     private now = 1000;
     private binary = false;
-    private providerCalls = 0;
-    private preparationSignals = 0;
     private maintenance?: MaintenanceIndex;
-    private generatedBytes = 8 * 1024 * 1024;
     private authorized = true;
-    private lease: ImageLease & MusicLease = { workspaceId: 'media-w', epoch: 1, bindingRevision: 1, tabInstanceId: 'media-tab', expiresAt: 360000000, permissions: ['READ_SOURCE', 'MEDIA', 'WRITE_SOURCE'] };
+    private lease: ImageLease = { workspaceId: 'media-w', epoch: 1, bindingRevision: 1, tabInstanceId: 'media-tab', expiresAt: 360000000 };
     private failAt = 0;
     private images!: ImageTransferHandler;
-    private music!: MusicHandler;
+    private music!: HistoricalMusicArchive;
     constructor(state: DurableObjectState) {
         this.db = new SqlRecords(state.storage);
         const query = this.db.query.bind(this.db);
@@ -32,8 +30,7 @@ export class MediaFixture {
         this.maintenance = undefined;
         this.images = new ImageTransferHandler(this.db, { getLease: () => this.lease, getOperation: id => this.db.get('operation/' + id), authorize: async () => { if (!this.authorized)
                 throw new Error('REVOKED'); }, now: () => this.now, binaryPayloadsEnabled: () => this.binary });
-        this.music = new MusicHandler(this.db, { BINARY_PAYLOADS_ENABLED: this.binary ? 'true' : 'false', PAID_MEDIA_ENABLED: 'true', ELEVENLABS_API_KEY: 'synthetic-never-used' }, { getLease: () => this.lease, now: () => this.now, onStoragePreparationPending: () => { this.preparationSignals++; }, authorize: async () => { if (!this.authorized)
-                throw new Error('REVOKED'); }, generate: async () => { this.providerCalls++; const bytes = new Uint8Array(this.generatedBytes); bytes.fill(37); bytes[0] = 255; return { bytes, provider: 'elevenlabs', model: 'music_v2_5', contentType: 'audio/mpeg', requestedSeconds: 30, actualSeconds: 30, warnings: [], validation: { framing: true, playback: 'UNVERIFIED', lyrics: 'UNVERIFIED' } }; } });
+        this.music = new HistoricalMusicArchive(this.db, () => this.now);
     }
     async fetch(request: Request): Promise<Response> {
         try {
@@ -68,7 +65,6 @@ export class MediaFixture {
                 this.reset();
                 const base = { ...this.lease, deadlineMs: this.now + 36000000, agentId: 'media-agent', phase: 'RUNNING', props: { grantId: 'media-grant' } };
                 this.db.put('operation/image-op', { ...base, operationId: 'image-op', tool: 'read_image' });
-                this.db.put('operation/music-op', { ...base, operationId: 'music-op', tool: 'generate_music', args: { style: 'synthetic', isInstrumental: true, userRequestedSeconds: 30, outputPath: 'scratch/music.mp3' } });
                 return Response.json({ ok: true });
             }
             if (path === '/restart') {
@@ -123,13 +119,64 @@ export class MediaFixture {
                 this.db.put('operation/image-op', op);
                 return Response.json(await this.images.read(body.reference, 'image/png', { operationId: 'image-op', workspaceId: this.lease.workspaceId, bindingRevision: 1, agentId: 'media-agent' }));
             }
-            if (path === '/music')
-                return Response.json(await this.music.handle('/api/v1/tab/music', { workspaceId: this.lease.workspaceId, epoch: this.lease.epoch, tabInstanceId: this.lease.tabInstanceId, operationId: 'music-op', ...body }, this.lease));
-            if (path === '/music-result')
-                return Response.json(await this.music.handle('/api/v1/tab/music-result', { workspaceId: this.lease.workspaceId, epoch: this.lease.epoch, tabInstanceId: this.lease.tabInstanceId, operationId: 'music-op', ...body }, this.lease));
+            if (path === '/seed-historical-music') {
+                const totalBytes = Number(body.bytes ?? 8 * 1024 * 1024);
+                const opId = String(body.operationId ?? 'music-op');
+                const phase = String(body.phase ?? 'READY');
+                const expiresAt = Number(body.expiresAt ?? 601000);
+                const useBinary = body.binary === true;
+                const payloads = useBinary ? new BinaryPayloads(this.db) : undefined;
+                const chunk = new Uint8Array(BINARY_CHUNK_BYTES);
+                chunk.fill(37);
+                chunk[0] = 255;
+                this.db.transaction(() => {
+                    for (let offset = 0; offset < totalBytes; offset += BINARY_CHUNK_BYTES) {
+                        const partLen = Math.min(BINARY_CHUNK_BYTES, totalBytes - offset);
+                        const slice = chunk.subarray(0, partLen);
+                        const chunkKey = `music/chunk/${opId}/${String(offset).padStart(10, '0')}`;
+                        if (payloads) payloads.put(chunkKey, slice, expiresAt);
+                        else {
+                            let raw = '';
+                            for (let i = 0; i < slice.length; i += 8192) raw += String.fromCharCode(...slice.subarray(i, i + 8192));
+                            this.db.put(chunkKey, btoa(raw));
+                        }
+                    }
+                    const journalKey = 'music/journal/' + opId;
+                    this.db.put(journalKey, {
+                        operationId: opId,
+                        workspaceId: this.lease.workspaceId,
+                        epoch: this.lease.epoch,
+                        bindingRevision: this.lease.bindingRevision,
+                        tabInstanceId: this.lease.tabInstanceId,
+                        requestDigest: 'historical',
+                        phase,
+                        createdAt: 1000,
+                        expiresAt,
+                        bytes: totalBytes,
+                        sha256: 'a'.repeat(64),
+                        ...(useBinary ? { payloadFormat: 'BLOB_V1' } : {}),
+                    });
+                    if (body.catalogSync !== false) mediaCatalog(this.db).changed(journalKey);
+                });
+                return Response.json({ ok: true, operationId: opId, bytes: totalBytes });
+            }
+            if (path === '/read-music-chunk') {
+                const opId = String(body.operationId ?? 'music-op');
+                const offset = Number(body.offset ?? 0);
+                const journal = this.db.get<{ payloadFormat?: string }>('music/journal/' + opId);
+                if (!journal) return Response.json({ error: 'missing' }, { status: 404 });
+                const chunkKey = `music/chunk/${opId}/${String(offset).padStart(10, '0')}`;
+                if (journal.payloadFormat === 'BLOB_V1') {
+                    const raw = new BinaryPayloads(this.db).get(chunkKey);
+                    let bin = '';
+                    for (let i = 0; i < raw.length; i += 8192) bin += String.fromCharCode(...raw.subarray(i, i + 8192));
+                    return Response.json({ base64: btoa(bin) });
+                }
+                return Response.json({ base64: this.db.get<string>(chunkKey) });
+            }
             if (path === '/stats') {
                 const has = this.db.query("SELECT name FROM sqlite_master WHERE name='media_payloads_v1'").length;
-                return Response.json({ providerCalls: this.providerCalls, preparationSignals: this.preparationSignals, binary: has ? this.db.query("SELECT count(*) count,coalesce(sum(length(payload)),0) bytes,min(typeof(payload)) type FROM media_payloads_v1")[0] : { count: 0, bytes: 0 }, legacyPayloadRows: this.db.query("SELECT count(*) count FROM records WHERE key LIKE 'image/chunk/%' OR key LIKE 'music/chunk/%'")[0], catalog: this.db.query("SELECT name FROM sqlite_master WHERE name='media_catalog_schema_v1'").length ? this.db.query('SELECT * FROM media_counters_v1 ORDER BY kind') : [], music: this.db.get('music/journal/music-op'), image: this.db.get('image/manifest/image-op/0'), usage: this.db.snapshotUsage() });
+                return Response.json({ binary: has ? this.db.query("SELECT count(*) count,coalesce(sum(length(payload)),0) bytes,min(typeof(payload)) type FROM media_payloads_v1")[0] : { count: 0, bytes: 0 }, legacyPayloadRows: this.db.query("SELECT count(*) count FROM records WHERE key LIKE 'image/chunk/%' OR key LIKE 'music/chunk/%'")[0], catalog: this.db.query("SELECT name FROM sqlite_master WHERE name='media_catalog_schema_v1'").length ? this.db.query('SELECT * FROM media_counters_v1 ORDER BY kind') : [], music: this.db.get('music/journal/music-op'), image: this.db.get('image/manifest/image-op/0'), usage: this.db.snapshotUsage() });
             }
             return new Response('missing', { status: 404 });
         }

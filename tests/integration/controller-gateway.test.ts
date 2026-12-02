@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
-import { GatewayTransport } from "../../apps/userscript/src/transport.js";
-import { BrowserController } from "../../apps/userscript/src/controller.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
-import { NativeAdapter } from "../../apps/userscript/src/adapter.js";
+import { GatewayTransport } from "../../apps/extension/src/transport.js";
+import { BrowserController } from "../../apps/extension/src/controller.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
+import { NativeAdapter } from "../../apps/extension/src/adapter.js";
 test(
-  "actual controller transports durable read and draft write through local SQLite gateway",
+  "controller refuses retired non-v2 gateway dispatch without modifying native source",
   { timeout: 30000 },
   async () => {
     const result = await build({
@@ -101,119 +101,24 @@ test(
         expectedRevision: w.revision,
         binding,
       })) as Record<string, unknown>;
-      const a = (await transport.request("POST", "/api/v1/admin/agents", {
+      const lease = (await transport.tab("/api/v1/tab/claim", {
         workspaceId: w.id,
-        label: "Controller Agent",
-      })) as Record<string, unknown>;
-      const ns = await mf.getDurableObjectNamespace("REGISTRY"),
-        registry = ns.get(ns.idFromName("installation"));
-      const wsns = await mf.getDurableObjectNamespace("WORKSPACES"),
-        workspace = wsns.get(wsns.idFromName(String(w.id)));
-      async function internal(
-        stub: { fetch: typeof registry.fetch },
-        path: string,
-        body: unknown,
-      ) {
-        const r = await stub.fetch("https://internal" + path, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        const value = (await r.json()) as Record<string, unknown>;
-        assert.equal(r.status, 200, JSON.stringify(value));
-        return value;
-      }
-      // Trusted authorization-server fixture; actual PKCE/token exchange is tested separately in gateway.test.ts.
-      const pending = await internal(registry, "/internal/oauth/pending", {
-        request: {
-          clientId: "synthetic-client",
-          redirectUri: "https://client.test/callback",
-          scope: ["mcp"],
-          resource: a.endpoint,
-          responseType: "code",
-          state: "fixture",
-          codeChallenge: "fixture",
-          codeChallengeMethod: "S256",
-        },
-      });
-      const list = (await transport.request(
-        "GET",
-        "/api/v1/admin/approvals",
-      )) as { items: Record<string, unknown>[] };
-      const approval = list.items.find((x) => x.id === pending.id)!;
-      await transport.request(
-        "POST",
-        `/api/v1/admin/approvals/${pending.id}/decision`,
-        {
-          expectedRevision: approval.revision,
-          digest: approval.digest,
-          decision: "approve",
-        },
+        binding,
+        tabInstanceId: controller.tabInstanceId,
+        adapterVersion: "1",
+      })) as { epoch: number; bindingRevision: number; tabInstanceId: string; leaseCredential: string; expiresAt: number; permissions: string[] };
+      const leaseObj = { ...lease, workspaceId: String(w.id) };
+      const internal = controller as unknown as { lease: unknown; stopped: boolean; execute(raw: unknown, lease: unknown): Promise<void> };
+      internal.lease = leaseObj;
+      internal.stopped = false;
+      await assert.rejects(
+        internal.execute(
+          { version: 1, operationId: "op", workspaceId: w.id, epoch: lease.epoch, bindingRevision: bound.bindingRevision },
+          leaseObj,
+        ),
+        (error: unknown) => !!error && typeof error === "object" && "code" in error && error.code === "UPGRADE_REQUIRED",
       );
-      const grant = await internal(registry, "/internal/oauth/consume", {
-        id: pending.id,
-        handle: pending.handle,
-      });
-      await controller.attach(bound);
-      async function call(
-        tool: string,
-        args: Record<string, unknown>,
-        permissions: string[],
-        mutating: boolean,
-      ) {
-        const authorized = await internal(registry, "/internal/authorize", {
-          props: grant.props,
-          agentId: a.id,
-          permissions,
-          mutating,
-        });
-        const op = await internal(workspace, "/internal/admit", {
-          workspace: authorized.workspace,
-          props: grant.props,
-          agentId: a.id,
-          tool,
-          args,
-          permissions: [
-            "READ_SOURCE",
-            "WRITE_SOURCE",
-            "READ_RESOURCES",
-            "PREVIEW_CONTROL",
-          ],
-          requiredPermissions: permissions,
-          mutating,
-        });
-        let terminal: Record<string, unknown> = {};
-        for (let i = 0; i < 500; i++) {
-          terminal = await internal(workspace, "/internal/status", {
-            workspaceId: w.id,
-            operationId: op.operationId,
-          });
-          if (
-            ["SUCCEEDED", "REJECTED", "PARTIAL", "UNKNOWN"].includes(
-              String(terminal.status),
-            )
-          )
-            return terminal;
-          await new Promise((r) => setTimeout(r, 10));
-        }
-        throw new Error("Controller operation timed out.");
-      }
-      const read = await call(
-        "read",
-        { path: "main.pjs" },
-        ["READ_SOURCE"],
-        false,
-      );
-      assert.equal(read.status, "SUCCEEDED");
-      assert.match(JSON.stringify(read), /output = original/);
-      const write = await call(
-        "write",
-        { path: "main.pjs", content: "output = changed" },
-        ["WRITE_SOURCE"],
-        true,
-      );
-      assert.equal(write.status, "SUCCEEDED", JSON.stringify(write));
-      assert.equal(pjs, "output = changed");
+      assert.equal(pjs, "output = original");
     } finally {
       await controller.pause();
       await mf.dispose();
@@ -234,8 +139,8 @@ test('bundled v2 controller obtains one permit and publishes through the real lo
     h.mf.dispatchFetch(String(url),init as never)) as unknown as typeof fetch);
   await transport.initialize();
   const { default: vm }=await import('node:vm');
-  const bundled=await build({stdin:{contents:`export {BrowserController} from './apps/userscript/src/controller.ts';
-    export {NativeAdapter} from './apps/userscript/src/adapter.ts';`,resolveDir:process.cwd()},
+  const bundled=await build({stdin:{contents:`export {BrowserController} from './apps/extension/src/controller.ts';
+    export {NativeAdapter} from './apps/extension/src/adapter.ts';`,resolveDir:process.cwd()},
     bundle:true,write:false,format:'iife',globalName:'V2Fixture',platform:'browser',target:'firefox128'});
   const realm=vm.createContext({TextEncoder,TextDecoder,crypto,console,fetch:()=>{throw new Error('NO_NETWORK');},
     setTimeout,clearTimeout,setInterval,clearInterval,AbortController,AbortSignal,structuredClone,atob,btoa,URL,
@@ -275,11 +180,36 @@ test('bundled v2 controller obtains one permit and publishes through the real lo
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     assert.equal(last.phase,'SUCCEEDED',JSON.stringify({last,controller:controller.diagnostics()}));
+    assert.equal(last.effectState,'KNOWN');
+    const writeRow=await store.get<{result?:{effectState?:string}}>((await store.list()).find(key=>key.endsWith(':operation:'+admitted.operationId))!);
+    assert.equal(writeRow?.result?.effectState,'VERIFIED');
+    const readKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+    const read=await syntheticMcp(h,f,token,'read',{target,operationKey:readKey,waitMs:10000,files:[{path:'main.pjs'}]});
+    const readResult=read.phase==='SUCCEEDED'?read:await syntheticMcp(h,f,token,'operation_status',{target,operationKey:readKey,waitMs:10000});
+    assert.equal(readResult.phase,'SUCCEEDED',JSON.stringify(readResult));
+    assert.equal(readResult.effectState,'NONE');
+    const readRow=await store.get<{result?:{effectState?:string}}>((await store.list()).find(key=>key.endsWith(':operation:'+readResult.operationId))!);
+    assert.equal(readRow?.result?.effectState,'NONE','Pure read must not persist a verified mutation');
     const replay=await syntheticMcp(h,f,token,'write',args);
     assert.equal(replay.operationId,admitted.operationId);
     const keys=await store.list();
     assert.ok(keys.some(key=>key.includes(':binding-v2:')&&key.endsWith(':root:local')));
     assert.ok(!keys.some(key=>key.startsWith('perch:workspace:'+w.id+':')));
+    // Simulate the privileged retention broker losing acknowledgement after
+    // a storage mutation may have committed. Do not classify it as NONE.
+    store.pruneBindingTransfers=async()=>{throw Object.assign(new Error('Synthetic storage acknowledgement loss'),{code:'STORAGE_EFFECT_UNKNOWN'});};
+    const uncertainKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+    const uncertainArgs={target,operationKey:uncertainKey,waitMs:10000,mode:'start',path:'scratch/uncertain',totalBytes:0,encoding:'utf8',ifAbsent:true,sha256:'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'};
+    const initial=await syntheticMcp(h,f,token,'write',uncertainArgs);
+    const uncertain=initial.phase==='UNKNOWN'?initial:await syntheticMcp(h,f,token,'operation_status',{target,operationKey:uncertainKey,waitMs:10000});
+    assert.equal(uncertain.phase,'UNKNOWN',JSON.stringify(uncertain));
+    assert.equal(uncertain.effectState,'UNKNOWN');
+    const uncertainRow=await store.get<{result?:{status?:string;effectState?:string;error?:{code?:string;retryable?:boolean}}}>((await store.list()).find(key=>key.endsWith(':operation:'+uncertain.operationId))!);
+    assert.equal(uncertainRow?.result?.status,'UNKNOWN');
+    assert.equal(uncertainRow?.result?.effectState,'POSSIBLE');
+    assert.equal(uncertainRow?.result?.error?.code,'EFFECT_UNKNOWN');
+    assert.equal(uncertainRow?.result?.error?.retryable,false);
+    assert.equal((await syntheticMcp(h,f,token,'write',uncertainArgs)).operationId,uncertain.operationId);
   } finally {
     await controller.pause();
     await h.close();

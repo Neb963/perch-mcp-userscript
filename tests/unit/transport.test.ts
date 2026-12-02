@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {
   GatewayTransport,
   gatewayOrigin,
-} from "../../apps/userscript/src/transport.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
+} from "../../apps/extension/src/transport.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
 test("gateway origins reject token URLs, redirects and local addresses", () => {
   for (const url of [
     "http://x.workers.dev",

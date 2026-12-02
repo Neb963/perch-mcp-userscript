@@ -44,7 +44,7 @@ export function trackSql(sql:string,usage:SqlUsage,params:readonly unknown[]=[])
 }
 function safeRoute(path:string):string {
   if(path==="alarm")return path;
-  const exact=new Set(["health","config","authorize","dispatch","terminal","admit","status","cancel","resolve","recovery","claim","epoch","lease-check","diagnostic-event","registration-budget","poll","heartbeat","reply","release","permit","image","music","music-result","sql-usage","ticket","socket","migration","resource-tool"]);
+  const exact=new Set(["health","config","authorize","dispatch","terminal","admit","status","cancel","resolve","recovery","claim","epoch","lease-check","diagnostic-event","registration-budget","poll","heartbeat","reply","release","image","sql-usage","ticket","socket","migration"]);
   const internal=/^\/internal\/([a-z-]+)$/.exec(path);
   if(internal&&exact.has(internal[1]!))return "internal/"+internal[1];
   if(/^\/internal\/oauth\/(pending|consume|redirect-commit|abort-completion)$/.test(path))return path.slice(1);

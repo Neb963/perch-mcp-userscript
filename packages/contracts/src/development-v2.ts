@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { base64Length, filesystemV2Schemas, filesystemInlineWriteSchema, filesystemV2Permissions, preflightBatchMutation, type FilesystemToolV2 } from './filesystem-v2.js';
+import { base64Length, filesystemV2Schemas, filesystemInlineWriteSchema, filesystemV2Permissions, preflightBatchMutation, preflightTransferStart, type FilesystemToolV2 } from './filesystem-v2.js';
 import { cancelOperationV2Schema, deliveryFields, operationKeySchema, operationStatusV2Schema, targetV2Schema } from './operations-v2.js';
 import { assertNoFilePathConflicts, assertNoPathCollisions, canonicalPath } from './paths.js';
 import { LIMITS } from './envelopes.js';
@@ -18,7 +18,6 @@ const computeModule = z.strictObject({
 const file = z.string().min(1).max(512).refine((path) => {
   try { canonicalPath(path); return true; } catch { return false; }
 });
-const scratch = file.refine(path => path.startsWith('scratch/'));
 const effectDestination = file.refine(path => path.startsWith('scratch/') || path.startsWith('src/'));
 const script = z.string().min(1).max(131_072);
 const ms = z.number().int().min(1).max(3_600_000).optional();
@@ -33,10 +32,10 @@ const boundedPath = z.string().min(1).max(512).refine((value) => {
 });
 
 const getRequest = z.strictObject({method: z.literal('GET').optional(), url: z.string().min(1).max(2048),
-  path: scratch, ifAbsent: z.literal(true).optional(), ifSha256: hash.optional()})
+  path: effectDestination, ifAbsent: z.literal(true).optional(), ifSha256: hash.optional()})
   .refine(r => (r.ifAbsent !== undefined) !== (r.ifSha256 !== undefined));
 const postRequest = z.strictObject({method: z.literal('POST'), url: z.string().min(1).max(2048),
-  path: scratch, body: z.string().max(262_144), ifAbsent: z.literal(true).optional(), ifSha256: hash.optional()})
+  path: effectDestination, body: z.string().max(262_144), ifAbsent: z.literal(true).optional(), ifSha256: hash.optional()})
   .refine(r => (r.ifAbsent !== undefined) !== (r.ifSha256 !== undefined));
 export const browserToolSchemas = {
   ...filesystemV2Schemas,
@@ -192,7 +191,7 @@ function receiptPaths(step: BatchArgumentsV2['actions'][number]): string[] {
 
 /** Reserve space for path outcomes and digest-pinned read continuations. */
 export function batchEvidenceReserve(batch: BatchArgumentsV2): number {
-  return batch.actions.reduce((size, step) => size + receiptPaths(step).reduce(
+  return batch.actions.reduce((size, step) => size + (step.tool==='capture_page_image'?2048:0) + receiptPaths(step).reduce(
     (bytes, path) => bytes + utf8.encode(JSON.stringify(path)).byteLength + (step.tool === 'read' ? 400 : 96), 0),
   batchLedgerBaseBytes);
 }
@@ -310,6 +309,7 @@ export function parseDevelopmentCall(name: string, raw: unknown) {
     if (tool === 'write') {
       const args = parsed.data as z.infer<typeof filesystemV2Schemas.write>;
       if ('files' in args) preflightBatchMutation({tool:'write',args});
+      else if (args.mode === 'start') preflightTransferStart(args);
       else if (args.mode === 'chunk') base64Length(args.data);
     } else if (tool === 'delete') {
       preflightBatchMutation({tool:'delete',args:parsed.data as z.infer<typeof filesystemV2Schemas.delete>});
@@ -345,9 +345,9 @@ const descriptions: Record<DevelopmentTool, string> = {
   delete:'Delete exact src or scratch files.', rename:'Move files without overwriting an existing destination.',
   list_files:'List selected metadata without reading content.', page_eval:'Run JavaScript in the scoped preview.',
   page_refresh:'Refresh the preview of the intended native source.', preview_diagnostics:'Read bounded diagnostics for one preview epoch.',
-  set_viewport_size:'Resize or reset preview layout.', capture_page_image:'Capture actual verified preview pixels. This userscript build has no supported exact preview-surface interface and returns UNSUPPORTED_INTERFACE.',
+  set_viewport_size:'Resize or reset preview layout.', capture_page_image:'Capture actual verified preview pixels only. Requires PREVIEW_CONTROL and CAPTURE_PREVIEW; consult scoped capability status and current browser qualification.',
   execute_js:'Run isolated QuickJS with declared file access and staged writes.',
-  fetch_url:'Retrieve bounded public HTTPS responses into governed scratch paths.',
+  fetch_url:'Retrieve bounded public HTTPS responses into governed scratch or src paths with explicit file preconditions.',
   fetch_generator:'Import verified public generator revisions.', generator_info:'Inspect identity and optionally read independently persisted source.',
   save_generator:'Save the exact native revision under an independently verified saved base.',
   operation_status:'Inspect an operation under its original Grant and Target.',

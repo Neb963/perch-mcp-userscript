@@ -1,5 +1,6 @@
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 export interface CapacityFixture {
   workspaceId: string;
@@ -12,7 +13,7 @@ export interface CapacityFixture {
 export async function createCapacityHarness(
   count: number,
   budgetOverrides: Record<string, string> = {},
-  fixtureOptions: { entryPoint?: string } = {},
+  fixtureOptions: { entryPoint?: string; persistDirectory?: string; installationId?:string; directHttp?:boolean } = {},
 ) {
   const bundle = await build({
     entryPoints: [fixtureOptions.entryPoint ?? "apps/gateway/src/index.ts"],
@@ -24,14 +25,20 @@ export async function createCapacityHarness(
     external: ["cloudflare:*", "node:*"],
     conditions: ["workerd", "worker", "browser"],
   });
+  const installationId=fixtureOptions.installationId??"capacity-browser";
   const base = "https://capacity.test",
     bootstrap = "capacity-test-".padEnd(64, "x");
-  const mf = new Miniflare({ cf: false, outboundService: () => { throw new Error("OFFLINE_FIXTURE_NETWORK_DENIED"); },
+  const createRuntime = () => new Miniflare({ cf: false, outboundService: () => { throw new Error("OFFLINE_FIXTURE_NETWORK_DENIED"); },
     modules: true,
     script: bundle.outputFiles[0]!.text,
     compatibilityDate: "2026-07-30",
-    compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
+    compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
+    ...(fixtureOptions.directHttp ? {unsafeDirectSockets:[{host:'127.0.0.1',port:0,proxy:true}]} : {}),
     kvNamespaces: ["OAUTH_KV"],
+    ...(fixtureOptions.persistDirectory ? {
+      durableObjectsPersist: join(fixtureOptions.persistDirectory,"do"),
+      kvPersist: join(fixtureOptions.persistDirectory,"kv"),
+    } : {}),
     durableObjects: {
       REGISTRY: { className: "Registry", useSQLite: true },
       WORKSPACES: { className: "Workspace", useSQLite: true },
@@ -43,6 +50,7 @@ export async function createCapacityHarness(
       ...budgetOverrides,
     },
   });
+  let mf = createRuntime();
   try {
   await mf.ready;
   let admin = "",
@@ -72,12 +80,12 @@ export async function createCapacityHarness(
   }
   const pair = await request(
     "/api/v1/admin/pair",
-    { bootstrapSecret: bootstrap, browserInstallationId: "capacity-browser" },
+    { bootstrapSecret: bootstrap, browserInstallationId: installationId },
     "",
   );
   admin = String(pair.adminCredential);
   execution = String(pair.executionCredential);
-  const rns = await mf.getDurableObjectNamespace("REGISTRY"),
+  let rns = await mf.getDurableObjectNamespace("REGISTRY"),
     wns = await mf.getDurableObjectNamespace("WORKSPACES"),
     registry = rns.get(rns.idFromName("installation"));
   async function internal(
@@ -106,7 +114,7 @@ export async function createCapacityHarness(
       generatorId: "capacity-generator-" + i,
       slug: "capacity-" + i,
       draftId: "",
-      browserInstallationId: "capacity-browser",
+      browserInstallationId: installationId,
     };
     const bound = await request("/api/v1/admin/workspaces/" + w.id + "/bind", {
       expectedRevision: w.revision,
@@ -262,7 +270,16 @@ export async function createCapacityHarness(
     return request(path, body, admin, "PATCH");
   }
   return {
-    mf,
+    get mf() { return mf; },
+    async restart() {
+      if (!fixtureOptions.persistDirectory) throw new Error("Restart requires explicit isolated persistence.");
+      await mf.dispose();
+      mf = createRuntime();
+      await mf.ready;
+      rns = await mf.getDurableObjectNamespace("REGISTRY");
+      wns = await mf.getDurableObjectNamespace("WORKSPACES");
+      registry = rns.get(rns.idFromName("installation"));
+    },
     update,
     fixtures,
     browser,
@@ -271,13 +288,13 @@ export async function createCapacityHarness(
     cycle,
     request,
     executionRequest: (path: string, body: unknown) => request(path, body, execution),
-    syntheticPairing: () => ({schemaVersion:1,origin:base,browserInstallationId:'capacity-browser',
+    syntheticPairing: () => ({schemaVersion:1,origin:base,browserInstallationId:installationId,
       adminCredential:admin,executionCredential:execution}),
     get,
     reclaim,
     internal,
-    registry,
-    wns,
+    get registry() { return registry; },
+    get wns() { return wns; },
     close: () => mf.dispose(),
   };
   } catch (error) {

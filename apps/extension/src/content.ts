@@ -1,23 +1,27 @@
 import { startPerchMcpExtension, pausePerchMcpExtension,
   openPerchMcpExtensionManager,
-  type BrowserPlatform } from "../../userscript/src/main.js";
-import { BrowserError } from "../../userscript/src/native-types.js";
+  type BrowserPlatform } from "./main.js";
+import { BrowserError } from "./native-types.js";
+import { NativeAdapter } from "./adapter.js";
+import { inspectNativeRecovery,nativeRecoveryPaths } from "./native-recovery-proof.js";
+import { resolveNativePageRealm } from "./page-context.js";
 import { BackgroundStateClient,type ExtensionRuntime,
   type ExtensionSender } from "./state-broker.js";
 import { BOOT_CHANNEL } from "./activation-handler.js";
 import { INSTALLATION_KEY } from "./activation.js";
 import { APP_VERSION } from "../../../packages/contracts/src/index.js";
 import { createFirefoxPreviewCapturePort } from "./capture-client.js";
-import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, OPEN_MANAGER_MESSAGE, PAIRING_SETUP_CHANNEL } from "./protocol.js";
+import { createExtensionComputeWorker, type ExtensionWorkerPort } from "./compute-worker-port.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, OPEN_MANAGER_MESSAGE, PAIRING_SETUP_CHANNEL,NATIVE_RECOVERY_PROOF_MESSAGE } from "./protocol.js";
 
 interface Runtime extends ExtensionRuntime {
   getURL(path:string):string;
   sendMessage(message:unknown):Promise<unknown>;
+  connect(connectInfo:{name:string}):ExtensionWorkerPort;
 }
 declare const browser:{runtime:Runtime};
 declare const cloneInto:
   | ((value:unknown,target:unknown)=>unknown) | undefined;
-interface FirefoxContentWindow extends Window { wrappedJSObject?:unknown }
 const validIdentity=/^[a-f0-9-]{36}$/;
 let started=false;
 let activationStarted=false;
@@ -36,6 +40,19 @@ browser.runtime.onMessage.addListener((message,sender)=>{
       return undefined;
     return Promise.resolve({ok:true,requestId:value.requestId,
       origin:location.origin});
+  }
+  if(value.type===NATIVE_RECOVERY_PROOF_MESSAGE){
+    if(Object.keys(value).sort().join(",")!=="identityDigest,paths,requestId,type"||
+       typeof value.requestId!=="string"||!validIdentity.test(value.requestId)||
+       typeof value.identityDigest!=="string"||!(/^[a-f0-9]{64}$/).test(value.identityDigest)||
+       !nativeRecoveryPaths(value.paths)||window.top!==window||location.origin!=="https://perchance.org")
+      return undefined;
+    const requestId=value.requestId;
+    const page=resolveNativePageRealm(window);
+    if(!page)return Promise.resolve({ok:false,requestId,code:"UNSUPPORTED_INTERFACE"});
+    return inspectNativeRecovery(new NativeAdapter(page),value.identityDigest,value.paths)
+      .then(proof=>({ok:true,requestId,proof}))
+      .catch(error=>({ok:false,requestId,code:error instanceof BrowserError?error.code:"SOURCE_READBACK_UNAVAILABLE"}));
   }
   if(value.type===OPEN_MANAGER_MESSAGE) {
     if(Object.keys(value).length!==2 || typeof value.requestId!=="string" ||
@@ -64,7 +81,7 @@ async function bootstrap():Promise<void>{
   if(!raw||typeof raw!=="object"||Array.isArray(raw))return;
   const state=raw as Record<string,unknown>;
   if(state.ok!==true||state.requestId!==requestId||state.active!==true)return;
-  const page=(window as FirefoxContentWindow).wrappedJSObject;
+  const page=resolveNativePageRealm(window);
   if(!page||typeof cloneInto!=="function")
     throw new BrowserError("UNSUPPORTED_INTERFACE",
       "Firefox isolated page-realm adapter is unavailable; extension remains inactive.");
@@ -73,7 +90,7 @@ async function bootstrap():Promise<void>{
   if(typeof identity!=="string"||!validIdentity.test(identity))
     throw new BrowserError("ACTIVATION_IDENTITY_MISMATCH",
       "Operator-approved Firefox identity is absent; no new identity was generated.");
-  // This extension has no access to old Violentmonkey GM storage. Pairing is
+  // This extension has no access to retired standalone local storage. Pairing is
   // always explicit and cannot silently inherit an old installation ID.
   const clone=cloneInto;
   async function pairingSetup(action:"status"|"open"):Promise<Record<string,unknown>>{
@@ -99,7 +116,7 @@ async function bootstrap():Promise<void>{
     copy:async text=>navigator.clipboard.writeText(text),
     registerMenu:()=>{/* Manager has its own native launcher and browser action. */},
     capture:createFirefoxPreviewCapturePort(browser.runtime),
-    createComputeWorker:()=>new Worker(browser.runtime.getURL("compute-worker.js")),
+    createComputeWorker:()=>createExtensionComputeWorker(name=>browser.runtime.connect({name})),
   };
   activationStarted=true;
   started=true;

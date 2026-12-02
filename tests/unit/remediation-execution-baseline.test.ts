@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { BrowserController } from '../../apps/userscript/src/controller.js';
-import { executeDevelopment, type DevelopmentContext } from '../../apps/userscript/src/development-v2.js';
-import { FilesystemV2, type FilesystemCallScope } from '../../apps/userscript/src/filesystem-v2.js';
-import { BrowserError, digest } from '../../apps/userscript/src/native-types.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import type { GatewayTransport } from '../../apps/userscript/src/transport.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
+import { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { BrowserController } from '../../apps/extension/src/controller.js';
+import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
+import { FilesystemV2, type FilesystemCallScope } from '../../apps/extension/src/filesystem-v2.js';
+import { BrowserError, digest } from '../../apps/extension/src/native-types.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import type { GatewayTransport } from '../../apps/extension/src/transport.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import { parseDevelopmentCall } from '../../packages/contracts/src/development-v2.js';
 import { issueSyntheticToken, type Harness } from '../fixtures/optimization-client.js';
 import { createCapacityHarness, type CapacityFixture } from '../integration/gateway-capacity-harness.js';
@@ -186,8 +186,7 @@ test('F04 the running browser controller ignores a mismatched cancellation and a
   }} as unknown as GatewayTransport;
   let acceptStart!: (signal: AbortSignal) => void;
   const started = new Promise<AbortSignal>(resolve => { acceptStart = resolve; });
-  const controller = new BrowserController(f.adapter, f.store, transport, {supports: () => false,
-    call: async () => { throw new Error('Unexpected legacy call'); },
+  const controller = new BrowserController(f.adapter, f.store, transport, {
     callDevelopment: async ({signal, assertCurrent}) => {
       acceptStart(signal);
       await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), {once: true}));
@@ -271,6 +270,8 @@ async function gatewayFixture() {
 }
 
 async function callMcp(h: Harness, f: CapacityFixture, token: string, name: string, args: Record<string, unknown>) {
+  // These sequential fixtures drive the browser only after receiving admission.
+  if (name !== 'workspace_status' && name !== 'cancel_operation') args = {waitMs: 0, ...args};
   const response = await h.mf.dispatchFetch('https://capacity.test/mcp/' + f.agentId, {
     method: 'POST', headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25'},

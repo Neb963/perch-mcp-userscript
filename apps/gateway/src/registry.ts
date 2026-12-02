@@ -1,5 +1,4 @@
-import {isDiscoveryProfile,type DiscoveryProfile} from "./tool-catalog-compat.js";
-import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantCleanupDue, grantIsActive, persistentAccessTokenTTL } from './oauth-lifetime.js';
+import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantCleanupDue, grantIsActive, persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
 import { appendOAuthDiagnostic, readOAuthDiagnostics } from "./oauth-diagnostics.js";
@@ -35,13 +34,13 @@ import { SqlRecords } from "./sql.js";
 import { RegistryIndex } from "./registry-index.js";
 import { incident, incidentSummary, persistIncident, registryFailureReason, registryQuotaDimension, registryFailureSignal } from "./incident.js";
 import { requiresGeneratorReservation } from "../../../packages/contracts/src/effect-policy.js";
-import { resourceAdmin, resourceTool } from "./resources.js";
+import { resourceAdmin } from "./resources.js";
 import {
   assignmentCount, changeAssignmentIndex, discoverAssignments, initializeAssignments, permissionCeiling,
-  projectAssignment, requireAssignment, resolveTarget,
+  projectAssignment, projectWorkspaceCapabilities, currentAssignmentObservation, requireAssignment, resolveTarget,
 } from './assignments.js';
-import { segmentRequestSchema, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
-import { nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
+import { capturePermitPayload, captureProofSchema, segmentRequestSchema, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { capabilityObservationSchema, type CapabilityObservation, nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
 
 import {
   bindingOwnerKey, bindingProofKey, matchBindingTransition, parseTransitionInput,
@@ -56,7 +55,7 @@ export interface WorkspaceRecord {
   permissionRevision?: number;
   transition?: WorkspaceTransition;
   transitionSerial?: number;
-  observation?: { epoch: number; dirty: boolean | null; observedAt: number };
+  observation?: { epoch: number; assignmentGeneration?: number; bindingGeneration?: number; dirty: boolean | null; observedAt: number; capabilities?:CapabilityObservation };
   id: string;
   label: string;
   revision: number;
@@ -70,7 +69,6 @@ export interface WorkspaceRecord {
 }
 export interface AgentRecord {
   contractVersion?: 2;
-  catalogProfile?:DiscoveryProfile;
   permissionCeiling?: string[];
   id: string;
   label: string;
@@ -83,6 +81,8 @@ export interface GrantRecord {
   /** Set before SDK token issuance after its one-time code checks pass.
    * Once observed, never offer the potentially consumed callback again. */
   authorizationCodeExchangeStarted?: boolean;
+  /** Authoritative deadline from the first sealed callback publication, not a token lifetime. */
+  authorizationCodeExpiresAt?: number;
   contractVersion?: 2;
   audience?: string;
   credentialEpoch?: number;
@@ -310,7 +310,7 @@ export class Registry {
       if(response.ok && ((path.startsWith("/api/v1/admin/")&&request.method!=="GET") ||
          ["/internal/oauth/pending","/internal/oauth/consume","/internal/oauth/redirect-commit","/internal/oauth/abort-completion","/internal/terminal"].includes(path) ||
          (this.env.CANONICAL_STORAGE_MODE!==undefined&&this.env.CANONICAL_STORAGE_MODE!=="legacy"&&
-           (!this.storageWakeScheduled||path.startsWith("/api/v1/admin/resources"))))) {
+           !this.storageWakeScheduled))) {
         // A committed request must not be reported failed merely because scheduling failed.
         try {await this.scheduleCleanup();this.storageWakeScheduled=true;} catch { /* Next authenticated mutation retries scheduling. */ }
       }
@@ -743,6 +743,10 @@ export class Registry {
           throw new ApiError("REVOKED", "OAuth grant was invalidated.", 403);
         a.completionRedirect = redirectTo;
         this.db.put("approval/" + a.id, a);
+        // The pinned SDK retains an unredeemed code for 600 seconds. Apply
+        // the shorter contract deadline at the authoritative exchange
+        // boundary; never edit the SDK's encrypted KV records.
+        this.db.put("grant/"+g.id,{...g,authorizationCodeExpiresAt:Date.now()+AUTHORIZATION_CODE_TTL_MS});
         return { ok: true };
       }));
     }
@@ -772,34 +776,29 @@ export class Registry {
         return { ok: true };
       }));
     }
-    if (path === "/internal/resource-tool") {
-      const b = await parseBody(request);
-      if ((b.props as AuthProps | undefined)?.contractVersion === 2)
-        throw new ApiError('NOT_FOUND', 'Resource tools are unavailable under the development contract.', 404);
-      const authorized = this.authorize(b);
-      return json(
-        await resourceTool(
-          this.db,
-          String(b.tool),
-          b.args as Record<string, unknown>,
-          {
-            workspaceId: authorized.workspace.id,
-            agentId: authorized.agent.id,
-          },
-        ),
-      );
-    }
     // Token renewal authenticates consent, not current execution eligibility.
     if (path === "/internal/oauth/token-authorize") {
       const b = await parseBody(request);
       return json(this.db.transaction(() => {
-        const auth=(b.props as AuthProps | undefined)?.contractVersion === 2
+        const props=b.props as AuthProps|undefined;
+        // Only this internal route receives the pinned SDK's decrypted
+        // props after its PKCE, client, redirect and audience validation.
+        const original=b.authorizationCodeExchange===true&&props
+          ?this.db.get<GrantRecord|undefined>("grant/"+id(props.grantId)):undefined;
+        if(b.authorizationCodeExchange===true&&original){
+          if(original.authorizationCodeExchangeStarted===true)
+            throw new ApiError('OAUTH_CODE_REPLAYED','Authorization code exchange already started.',403);
+          if(!Number.isSafeInteger(original.authorizationCodeExpiresAt)||
+              original.authorizationCodeExpiresAt!<=Date.now())
+            throw new ApiError('OAUTH_CODE_EXPIRED','Authorization code expired or has no current issuance proof.',403);
+        }
+        const auth=props?.contractVersion === 2
           ?this.authenticateConnector(b,true):this.authorize(b);
         if(b.authorizationCodeExchange===true){
-          const grant=auth.grant;
-          if(grant.authorizationCodeExchangeStarted!==true){
-            this.db.put("grant/"+grant.id,{...grant,authorizationCodeExchangeStarted:true});
-          }
+          if(!original||original.id!==auth.grant.id)
+            throw new ApiError('REVOKED','Authorization code Grant is unavailable.',403);
+          // Never persist a projected/intersected permission snapshot here.
+          this.db.put("grant/"+original.id,{...original,authorizationCodeExchangeStarted:true});
         }
         return { ok: true };
       }));
@@ -827,7 +826,7 @@ export class Registry {
         if (args.verifySource)
           throw new ApiError("UPGRADE_REQUIRED", "Verified browser source is unavailable during contract preparation.", 409);
         const readable = grant.permissions.includes('READ_SOURCE') && w.permissions.includes('READ_SOURCE');
-        const observed = w.observation?.epoch===w.epoch ? w.observation : undefined;
+        const observed = currentAssignmentObservation(w);
         const reason = readable ? 'NOT_VERIFIED_IN_REGISTRY' : 'SCOPE_DENIED';
         const revision = {value:null,verified:false,reason};
         const projection=projectAssignment(w,grant.permissions);
@@ -924,10 +923,20 @@ export class Registry {
         if (b.adapterVersion !== '2') throw new ApiError('UPGRADE_REQUIRED', 'Adapter protocol version 2 required.', 409);
         if (b.dirty === null || typeof b.dirty === 'boolean') {
           const now = Date.now();
-          if (!w.observation || w.observation.epoch !== w.epoch ||
-              w.observation.dirty !== b.dirty || w.observation.observedAt + 60_000 <= now) {
-            w.observation = { epoch: w.epoch, dirty: b.dirty, observedAt: now };
+          const parsed=capabilityObservationSchema.safeParse(b.capabilities);
+          if(b.capabilities!==undefined&&!parsed.success)
+            throw new ApiError('INVALID_INPUT','Invalid fixed capability observation.');
+          const capabilities=parsed.success?parsed.data:undefined;
+          if (!currentAssignmentObservation(assignment) || !w.observation ||
+              w.observation.dirty !== b.dirty ||
+              canonical(w.observation.capabilities??null)!==canonical(capabilities??null) ||
+              w.observation.observedAt + 60_000 <= now) {
+            w.observation = { epoch: w.epoch, assignmentGeneration:assignment.assignmentGeneration,
+              bindingGeneration:assignment.bindingGeneration, dirty: b.dirty, observedAt: now,
+              ...(capabilities?{capabilities}:{}) };
             this.db.put('workspace/' + w.id, w);
+            if (capabilities?.capture && w.contractVersion === 2 && !w.paused && !w.transition && w.connectorId)
+              this.db.put('rollout/pixel-capture', { workspaceId: w.id });
           }
         }
       }
@@ -1005,6 +1014,67 @@ export class Registry {
           return { workspace: w, credentialEpoch: c.credentialEpoch };
         }),
       );
+    }
+    if(path==='/internal/v2/operation-journal-proof'){
+      const b=await parseBody(request,8192),operationId=id(b.operationId);
+      return json(this.db.transaction(()=>{
+        const {workspace:w,grant,agent}=this.authorize(b);
+        const core=this.core();
+        const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string;
+          segments?:SegmentRequest[];transferRecoveryOnly?:true}>('permit/'+operationId);
+        const active=['DISPATCHED','RUNNING'].includes(String(b.phase));
+        const terminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL'].includes(String(b.phase));
+        if(!w.binding||w.contractVersion!==2||core.credentialEpoch!==b.credentialEpoch||
+          w.epoch!==b.epoch||w.bindingRevision!==b.bindingRevision||!parent||
+          parent.workspaceId!==w.id||parent.epoch!==w.epoch||
+          !(parent.state==='consumed'&&parent.target===b.target&&parent.grantId===grant.id||
+            terminal&&parent.state==='terminal')||!(active||terminal))
+          throw new ApiError('SCOPE_DENIED','Exact operation journal authority unavailable.',403);
+        const permissions=grant.permissions.filter(p=>w.permissions.includes(p));
+        const segment=parent.segments?.at(-1);
+        const required=Array.isArray(b.permissions)?b.permissions:[];
+        // This is evidence of an already-consumed segment, not a new permit.
+        // Do not extend journal-only authority into a source-read capability.
+        const computeSegment=['execute_js','batch'].includes(String(b.tool))&&b.phase==='RUNNING'&&
+          parent.state==='consumed'&&!parent.transferRecoveryOnly&&
+          ['COMPUTE','WRITE_SOURCE'].every(p=>required.includes(p)&&permissions.includes(p))&&
+          !permissions.includes('READ_SOURCE')&&
+          (segment?.kind==='read-view'||segment?.kind==='source-publication')?segment:undefined;
+        const writeAuthority=['page_eval','fetch_url','fetch_generator','batch'].includes(String(b.tool))&&b.phase==='RUNNING'&&
+          parent.state==='consumed'&&!parent.transferRecoveryOnly&&
+          required.includes('WRITE_SOURCE')&&permissions.includes('WRITE_SOURCE')&&
+          !permissions.includes('READ_SOURCE');
+        const writeSegment=writeAuthority&&segment&&
+          ['preview-effect','public-get','public-post','source-publication'].includes(segment.kind)?segment:undefined;
+        return {operationId,grantId:grant.id,permissions,...(computeSegment?{computeSegment}:{}),
+          ...(writeAuthority?{writeAuthority:true}:{}),...(writeSegment?{writeSegment}:{}),
+          storageScope:{workspaceId:w.id,connectorId:agent.id,assignmentGeneration:w.assignmentGeneration,
+            bindingGeneration:w.bindingGeneration,bindingRevision:w.bindingRevision,epoch:w.epoch,
+            installationId:w.binding.browserInstallationId,generatorId:w.binding.generatorId,draftId:w.binding.draftId}};
+      }));
+    }
+    if(path==='/internal/v2/capture-proof'){
+      const b=await parseBody(request,8192),parsed=captureProofSchema.safeParse(b.capture);
+      if(!parsed.success)throw new ApiError('INVALID_INPUT','Exact capture scope required.');
+      const {scope,maxDimension}=parsed.data;
+      const proofDigest=await digest(capturePermitPayload(scope,maxDimension));
+      return json(this.db.transaction(()=>{
+        const {workspace:w,grant,agent,policyRevision}=this.authorize({...b,
+          permissions:['PREVIEW_CONTROL','CAPTURE_PREVIEW'],mutating:false,tool:'capture_page_image'});
+        const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string;
+          segments?:SegmentRequest[];transferRecoveryOnly?:true}|undefined>('permit/'+id(scope.operationId));
+        const segment=parent?.segments?.at(-1);
+        if(scope.deadlineMs<=Date.now()||scope.target!==b.target||scope.workspaceId!==w.id||
+          scope.connectorId!==agent.id||scope.grantId!==grant.id||scope.assignmentGeneration!==w.assignmentGeneration||
+          scope.bindingGeneration!==w.bindingGeneration||scope.bindingRevision!==w.bindingRevision||
+          scope.epoch!==w.epoch||scope.policyRevision!==policyRevision||scope.permissionRevision!==(w.permissionRevision??1)||
+          !w.binding||scope.generatorId!==w.binding.generatorId||scope.draftId!==w.binding.draftId||
+          !parent||parent.state!=='consumed'||parent.transferRecoveryOnly||parent.workspaceId!==w.id||
+          parent.epoch!==w.epoch||parent.target!==scope.target||parent.grantId!==grant.id||
+          segment?.kind!=='capture'||segment.digest!==proofDigest)
+          throw new ApiError('SCOPE_DENIED','Capture has no exact current consumed segment.',403);
+        return {operationId:scope.operationId,digest:proofDigest,expiresAt:Math.min(scope.deadlineMs,Date.now()+5000)};
+      }));
     }
     if (path === '/internal/v2/segment') {
       const b = await parseBody(request, 8192);
@@ -1193,15 +1263,12 @@ export class Registry {
     const hash = await digest(bearer(request));
     this.auth(hash);
     if (path.startsWith("/api/v1/admin/resources")) {
-      // v2 retires active Resource authoring and prevents lazy seed on fresh
-      // installations. Historical bytes remain accessible through explicit
-      // read-only export; no automatic migration, mutation or deletion.
-      if (this.core().assignmentContractVersion === 2) {
-        if (path !== "/api/v1/admin/resources/export" || request.method !== "GET")
-          throw new ApiError("UPGRADE_REQUIRED", "The legacy Resource interface is retired for v2.", 410);
-        if (this.db.get("library") === undefined && !resourceLibraryIsNative(this.db))
-          throw new ApiError("NOT_FOUND", "No historical Resource archive is stored.", 404);
-      }
+      // Active Resource authoring is retired. Retain only explicit read-only
+      // export when a pre-existing historical archive is stored.
+      if (path !== "/api/v1/admin/resources/export" || request.method !== "GET")
+        throw new ApiError("UPGRADE_REQUIRED", "The legacy Resource interface is retired.", 410);
+      if (this.db.get("library") === undefined && !resourceLibraryIsNative(this.db))
+        throw new ApiError("NOT_FOUND", "No historical Resource archive is stored.", 404);
       return resourceAdmin(request, this.db, () => {
         this.auth(hash);
       });
@@ -1697,6 +1764,38 @@ export class Registry {
     if (!matches || connector.suspended || core.paused || core.policyRevision !== approval.policyRevision)
       throw new ApiError('REVOKED', 'Connector approval no longer matches current authorization.', 403);
   }
+  private observedPixelCapture(now = Date.now()): 'UNQUALIFIED' | 'READY' | 'NOT_SUPPORTED' | 'TEMPORARY_FAILURE' {
+    const ref = this.db.get<{ workspaceId?: string } | undefined>('rollout/pixel-capture');
+    if (!ref?.workspaceId) return 'UNQUALIFIED';
+    const w = this.db.get<WorkspaceRecord | undefined>('workspace/' + ref.workspaceId);
+    if (!w || w.contractVersion !== 2 || !w.connectorId || !w.binding || w.paused || w.transition) return 'UNQUALIFIED';
+    const obs = currentAssignmentObservation(w);
+    if (!obs || obs.observedAt > now || obs.observedAt + 60_000 <= now) return 'UNQUALIFIED';
+    return obs.capabilities?.capture ?? 'UNQUALIFIED';
+  }
+  private projectAdminWorkspace(
+    w: WorkspaceRecord,
+    connectors = new Map<string, AgentRecord | undefined>(),
+  ): Record<string, unknown> {
+    if (w.contractVersion !== 2) return w as unknown as Record<string, unknown>;
+    let connector: AgentRecord | undefined;
+    if (w.connectorId) {
+      if (connectors.has(w.connectorId)) connector = connectors.get(w.connectorId);
+      else {
+        connector = this.db.get<AgentRecord | undefined>('agent/' + w.connectorId);
+        connectors.set(w.connectorId, connector);
+      }
+    }
+    const projection = projectWorkspaceCapabilities(w, connector ? permissionCeiling(connector.permissionCeiling) : []);
+    return {
+      ...w,
+      capabilities: projection.capabilities,
+      developmentProfile: projection.developmentProfile,
+      effectivePermissions: projection.effective,
+      readinessReason: projection.readinessReason,
+      freshness: projection.fresh,
+    };
+  }
   private async readAdmin(path: string, url: URL): Promise<Response> {
     // OAuth, Workspace and credential management must not materialize, clone,
     // hash or validate the entire Resource library on every admin GET. The
@@ -1725,7 +1824,7 @@ export class Registry {
           pushNotificationsEnabled: this.env.PUSH_NOTIFICATIONS_ENABLED === 'true',
           binaryPayloadsEnabled: this.env.BINARY_PAYLOADS_ENABLED === 'true',
           admissionBudgetEnabled: this.env.ADMISSION_BUDGET_ENABLED === 'true',
-          actualPixelCapture: 'UNSUPPORTED_INTERFACE',
+          actualPixelCapture: this.observedPixelCapture(),
           accountQuotaKnown: false,
           oauthGrantPersistence: c.assignmentContractVersion===2?'UNTIL_REVOKED':'LEGACY_FINITE',
           oauthAccessTokenTtlSeconds: c.assignmentContractVersion===2 || this.env.DEVELOPMENT_CONTRACT_V2_ENABLED==='true' ?
@@ -1803,7 +1902,7 @@ export class Registry {
     if (entity)
       return json(
         entity[1] === "workspaces"
-          ? this.getWorkspace(entity[2]!)
+          ? this.projectAdminWorkspace(this.getWorkspace(entity[2]!))
           : this.getAgent(entity[2]!),
       );
     const lists: Record<string, string> = {
@@ -1817,11 +1916,14 @@ export class Registry {
       const offset = Number(url.searchParams.get("cursor") ?? 0);
       if (!Number.isSafeInteger(offset) || offset < 0)
         throw new ApiError("INVALID_INPUT", "Invalid cursor.");
+      const connectors = new Map<string, AgentRecord | undefined>();
       const items = this.catalog.page(list.slice(0,-1) as "workspace"|"agent"|"grant"|"approval",offset,Date.now())
         .map((k) => this.db.get<Record<string, unknown>>(k))
         .map((v) => {
           const { handleHash: _, request: __, completionRedirect: ___, ...safe } = v;
-          return safe;
+          return list === "workspace/"
+            ? this.projectAdminWorkspace(safe as unknown as WorkspaceRecord, connectors)
+            : safe;
         });
       return json({
         items,
@@ -1986,14 +2088,10 @@ export class Registry {
     const connectorEdit = /^\/api\/v1\/admin\/connectors\/([A-Za-z0-9_-]+)$/.exec(path);
     if (connectorEdit) {
       this.requireDevelopmentContract(c);
-      fields(b, ['expectedRevision', 'label', 'suspended', 'permissionCeiling','catalogProfile']);
+      fields(b, ['expectedRevision', 'label', 'suspended', 'permissionCeiling']);
       const connector = this.getAgent(connectorEdit[1]!);
       if (connector.contractVersion !== 2) throw new ApiError('UPGRADE_REQUIRED', 'Connector still uses v1.', 409);
       revision(b.expectedRevision, connector.revision);
-      if(b.catalogProfile!==undefined){
-        if(!isDiscoveryProfile(b.catalogProfile))throw new ApiError('INVALID_INPUT','Invalid diagnostic catalog profile.');
-        connector.catalogProfile=b.catalogProfile;
-      }
       if (b.label !== undefined) connector.label = str(b.label, 'label');
       if (b.permissionCeiling !== undefined) connector.permissionCeiling = permissionCeiling(b.permissionCeiling);
       if (b.suspended !== undefined) {

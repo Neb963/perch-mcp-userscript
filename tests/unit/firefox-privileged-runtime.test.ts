@@ -1,11 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { installPrivilegedExtensionServices,verifyActiveEditorDocument,
   type PrivilegedBrowser } from "../../apps/extension/src/background-runtime.js";
 import { MANAGER_CHANNEL } from "../../apps/extension/src/activation-handler.js";
 import {BackgroundStateClient,type ExtensionSender} from "../../apps/extension/src/state-broker.js";
-import {PAIRING_SETUP_CHANNEL,PAIRING_APPROVAL_CHANNEL,SCOPE_CHANNEL} from "../../apps/extension/src/protocol.js";
+import {PAIRING_SETUP_CHANNEL,PAIRING_APPROVAL_CHANNEL,SCOPE_CHANNEL,COMPUTE_WORKER_CHANNEL,LEASE_LIFECYCLE_CHANNEL} from "../../apps/extension/src/protocol.js";
+import { createExtensionComputeWorker, type BridgedComputeWorker, type ExtensionWorkerPort } from "../../apps/extension/src/compute-worker-port.js";
+import {capturePermitPayload} from "../../packages/contracts/src/operations-v2.js";
+import {digest} from "../../apps/extension/src/native-types.js";
 
 const png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
 const manager:ExtensionSender={
@@ -24,11 +27,14 @@ const ack={legacyUserscriptStopped:true,existingEffectsReconciled:true,
   freshPairingAccepted:true} as const;
 function harness(){
   const listeners:Array<(raw:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  const connectListeners:Array<(port:ExtensionWorkerPort)=>void>=[];
+  const spawnedWorkers:Array<{terminated:boolean;posted:unknown[];worker:BridgedComputeWorker}>=[];
   let activeUrl=editor.url!;
   let currentProof:{
     scope:Record<string,unknown>;region:Record<string,unknown>;
   }|undefined;
-  let captureCalls=0,pingCalls=0,pauses=0,setupOpens=0;
+  let captureCalls=0,pingCalls=0,pauses=0,setupOpens=0,captureProofs=0;
+  let revokeCaptureAfter=Infinity;
   const api:PrivilegedBrowser={
     runtime:{
       id:manager.id!,
@@ -36,6 +42,7 @@ function harness(){
       sendMessage:async()=>undefined,
       openOptionsPage:async()=>{setupOpens++;},
       onMessage:{addListener:f=>{listeners.push(f);}},
+      onConnect:{addListener:f=>{connectListeners.push(f);}},
     },
     tabs:{
       get:async tabId=>({id:tabId,url:activeUrl}),
@@ -70,8 +77,35 @@ function harness(){
     },
   };
   const store=new MemoryStore();
+  let releaseCalls=0;
   const activation=installPrivilegedExtensionServices(api,store,
-    async()=>({width:1,height:1}));
+    async()=>({width:1,height:1}),async(url,init)=>{
+      assert.ok(url==="https://gateway.example/api/v1/tab/storage-scope"||url==="https://gateway.example/api/v1/tab/release",url);
+      assert.equal(init.credentials,"omit");assert.equal(init.redirect,"error");
+      const body=JSON.parse(String(init.body));
+      assert.equal(body.workspaceId,"ws1");assert.equal(body.epoch,1);assert.equal(body.tabInstanceId,"tab");
+      assert.equal((init.headers as Record<string,string>).Authorization,"Bearer "+"q".repeat(64));
+      if(url.endsWith("/api/v1/tab/release")){releaseCalls++;return Response.json({released:true});}
+      if(body.capture){
+        captureProofs++;
+        if(captureProofs>revokeCaptureAfter)return new Response("{}",{status:403});
+        const {scope,maxDimension}=body.capture;
+        return Response.json({operationId:scope.operationId,digest:await digest(capturePermitPayload(scope,maxDimension)),
+          expiresAt:Math.min(scope.deadlineMs,Date.now()+5000)});
+      }
+      return Response.json({expiresAt:Date.now()+60000,permissions:["PREVIEW_CONTROL","CAPTURE_PREVIEW"],
+        storageScope:{workspaceId:"ws1",connectorId:"connector",assignmentGeneration:1,bindingGeneration:1,
+          bindingRevision:1,epoch:1,installationId:await store.get("perch:installation-id"),generatorId:"gen",draftId:""}});
+    },()=>{
+      const posted:unknown[]=[];
+      const record={terminated:false,posted,worker:{
+        onmessage:null,onerror:null,
+        postMessage:(msg:unknown)=>{posted.push(msg);},
+        terminate:()=>{record.terminated=true;},
+      }};
+      spawnedWorkers.push(record);
+      return record.worker;
+    });
   const send=async(raw:unknown,sender:ExtensionSender=editor)=>{
     for(const listener of listeners){
       const result=listener(raw,sender);
@@ -79,10 +113,33 @@ function harness(){
     }
     throw new Error("No privileged handler accepted the test message");
   };
-  return {api,activation,store,send,
+  const connect=(name:string,sender:ExtensionSender=editor)=>{
+    const clientMsg:Array<(m:unknown)=>void>=[],clientDisc:Array<()=>void>=[];
+    const hostMsg:Array<(m:unknown)=>void>=[],hostDisc:Array<()=>void>=[];
+    let disconnected=false;
+    const clientPort:ExtensionWorkerPort={
+      name,
+      postMessage:(m)=>queueMicrotask(()=>{if(!disconnected)hostMsg.forEach(fn=>fn(m));}),
+      disconnect:()=>{if(disconnected)return;disconnected=true;queueMicrotask(()=>hostDisc.forEach(fn=>fn()));},
+      onMessage:{addListener:(fn)=>{clientMsg.push(fn);}},
+      onDisconnect:{addListener:(fn)=>{clientDisc.push(fn);}},
+    };
+    const hostPort:ExtensionWorkerPort={
+      name,sender,
+      postMessage:(m)=>queueMicrotask(()=>{if(!disconnected)clientMsg.forEach(fn=>fn(m));}),
+      disconnect:()=>{if(disconnected)return;disconnected=true;queueMicrotask(()=>clientDisc.forEach(fn=>fn()));},
+      onMessage:{addListener:(fn)=>{hostMsg.push(fn);}},
+      onDisconnect:{addListener:(fn)=>{hostDisc.push(fn);}},
+    };
+    for(const listener of connectListeners)listener(hostPort);
+    return {clientPort,isDisconnected:()=>disconnected};
+  };
+  return {api,activation,store,send,connect,spawnedWorkers:()=>spawnedWorkers,
     setUrl:(url:string)=>{activeUrl=url;},
     setProof:(value:typeof currentProof)=>{currentProof=value;},
     setupOpens:()=>setupOpens,
+    revokeCaptureAfter:(n:number)=>{revokeCaptureAfter=n;},captureProofs:()=>captureProofs,
+    releaseCalls:()=>releaseCalls,
     metrics:()=>({captureCalls,pingCalls,pauses})};
 }
 test("privileged broker denies before owner activation, reserved key writes and wrong navigation",async()=>{
@@ -118,28 +175,42 @@ test("rect-only screenshot requires owner gate and exact document proofs",async(
     target:"w2.ws1.1.1",workspaceId:"ws1",connectorId:"connector",
     grantId:"grant",assignmentGeneration:1,bindingGeneration:1,
     bindingRevision:1,permissionRevision:1,policyRevision:1,epoch:1,
-    tabInstanceId:"tab",operationId:"op",generatorId:"gen",draftId:"draft",
+    tabInstanceId:"tab",operationId:"op",generatorId:"gen",draftId:"",
     sourceRevision:"rev",previewRevision:"rev",previewEpoch:1,
     deadlineMs:Date.now()+20000,
   };
   const region={x:1,y:2,width:1,height:1,
-    viewportWidth:1024,viewportHeight:768};
+    viewportWidth:1024,viewportHeight:768,scrollX:0,scrollY:0,dpr:1,displayScale:1,logicalWidth:1,logicalHeight:1};
   h.setProof({scope,region});
   const input={type:"PERCH_PREVIEW_CAPTURE_V1",
     requestId:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
     scope,region,maxDimension:1024};
+  assert.equal((await h.send(input)).ok,false,"document proof alone must not authorize pixels");
+  assert.equal(h.metrics().captureCalls,0);
+  const install=await h.store.get<string>("perch:installation-id");
+  const instance=crypto.randomUUID(),origin="https://gateway.example";
+  await h.store.set("perch:pairing",{schemaVersion:1,origin,browserInstallationId:install,
+    pairingInstanceId:instance,adminCredential:"a".repeat(64),executionCredential:"e".repeat(64)});
+  assert.equal((await h.send({type:PAIRING_APPROVAL_CHANNEL,action:"approve",requestId:id,expectedOrigin:origin,expectedInstanceId:instance},manager)).ok,true);
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:id,lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}})).ok,true);
   const result=await h.send(input);
   assert.equal(result.ok,true);
   assert.equal(result.content.length,1);
+  assert.equal(h.captureProofs(),2);
+  h.revokeCaptureAfter(3);
+  const revoked=await h.send({...input,requestId:crypto.randomUUID()});
+  assert.equal(revoked.ok,false,"Grant revoked after acquisition must discard bytes");
+  assert.equal(revoked.content,undefined);
+  assert.equal(h.captureProofs(),4);
   assert.equal(result.content[0].type,"image");
   assert.ok(h.metrics().pingCalls>=4);
-  assert.equal(h.metrics().captureCalls,1);
+  assert.equal(h.metrics().captureCalls,2);
   const paused=await h.send({type:MANAGER_CHANNEL,
     requestId:crypto.randomUUID(),action:"deactivate",expectedRevision:1},manager);
   assert.equal(paused.ok,true);
   assert.equal(paused.pauseConfirmed,true);
   assert.equal((await h.send(input)).ok,false);
-  assert.equal(h.metrics().captureCalls,1);
+  assert.equal(h.metrics().captureCalls,2);
   assert.equal(h.metrics().pauses,1);
 });
 test("manager cannot be activated from content and pause reports acknowledgment",async()=>{
@@ -170,7 +241,7 @@ test("actual privileged runtime separates local readiness/navigation from truste
   const pin={type:PAIRING_APPROVAL_CHANNEL,action:"approve",requestId:id,expectedOrigin:origin,expectedInstanceId:instance};
   assert.equal((await h.send(pin,editor)).code,"SENDER_DENIED");
   const stateClient=new BackgroundStateClient({...h.api.runtime,sendMessage:m=>h.send(m)});
-  const {digest}=await import("../../apps/userscript/src/native-types.js");
+  const {digest}=await import("../../apps/extension/src/native-types.js");
   const hash=await digest(JSON.stringify([origin,install]));
   const receipt="perch:manager-transition:"+hash+":"+crypto.randomUUID();
   await assert.rejects(()=>stateClient.set(receipt,{intent:true}),/Approve the current gateway/);
@@ -199,4 +270,118 @@ test("actual privileged runtime separates local readiness/navigation from truste
   assert.equal((await h.send(request("status"))).approved,false);
   await assert.rejects(()=>stateClient.get(receipt),/Approve the current gateway/);
   assert.ok(await h.store.get(receipt),"retained evidence survives rotation");
+});
+
+test("compute worker port authenticates sender, forwards messages, and terminates on disconnect",async()=>{
+  const h=harness();
+  // Unactivated extension denies Worker creation and disconnects immediately.
+  const denied=h.connect(COMPUTE_WORKER_CHANNEL,editor);
+  const wDenied=createExtensionComputeWorker(()=>denied.clientPort);
+  let errorCount=0;
+  wDenied.onerror=()=>{errorCount++;};
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(h.spawnedWorkers().length,0);
+  assert.equal(denied.isDisconnected(),true);
+  assert.equal(errorCount,1);
+
+  // Manager or subframes are likewise denied even after activation.
+  await h.activation.transition("activate",0,id,ack);
+  const wrongSender=h.connect(COMPUTE_WORKER_CHANNEL,manager);
+  createExtensionComputeWorker(()=>wrongSender.clientPort);
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(h.spawnedWorkers().length,0);
+  assert.equal(wrongSender.isDisconnected(),true);
+
+  // Verified active top-frame editor receives a bridged extension Worker that terminates on disconnect.
+  const okConn=h.connect(COMPUTE_WORKER_CHANNEL,editor);
+  const worker=createExtensionComputeWorker(()=>okConn.clientPort);
+  const received:unknown[]=[];
+  worker.onmessage=(e)=>{received.push(e.data);};
+  worker.postMessage({type:"start",js:"return 1;"});
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(h.spawnedWorkers().length,1);
+  assert.deepEqual(h.spawnedWorkers()[0]!.posted,[{type:"start",js:"return 1;"}]);
+  h.spawnedWorkers()[0]!.worker.onmessage?.({data:{type:"result",result:{result:1}}} as MessageEvent);
+  await new Promise(r=>setTimeout(r,20));
+  assert.deepEqual(received,[{type:"result",result:{result:1}}]);
+  worker.terminate();
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(h.spawnedWorkers()[0]!.terminated,true);
+});
+
+test("SCOPE_CHANNEL unbind validates release flag and releases only the bound active lease",async()=>{
+  const h=harness();
+  await h.activation.transition("activate",0,id,ack);
+  const install=await h.store.get<string>("perch:installation-id");
+  const instance=crypto.randomUUID(),origin="https://gateway.example";
+  await h.store.set("perch:pairing",{schemaVersion:1,origin,browserInstallationId:install,
+    pairingInstanceId:instance,adminCredential:"a".repeat(64),executionCredential:"e".repeat(64)});
+  assert.equal((await h.send({type:PAIRING_APPROVAL_CHANNEL,action:"approve",requestId:id,expectedOrigin:origin,expectedInstanceId:instance},manager)).ok,true);
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:id,lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}})).ok,true);
+  // Invalid release argument is rejected before modifying lease session.
+  const bad=await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:"yes"});
+  assert.equal(bad.ok,false);assert.equal(bad.code,"INVALID_INPUT");
+  const extraOnBind=await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:crypto.randomUUID(),lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)},release:true});
+  assert.equal(extraOnBind.ok,false);
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:true})).ok,true);
+  // Session is already removed; repeat unbind sends zero duplicate release requests.
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:true})).ok,true);
+});
+
+test("LEASE_LIFECYCLE_CHANNEL releases active gateway lease on unexpected port disconnect but stays silent after suppressed disconnect",async()=>{
+  const h=harness();
+  await h.activation.transition("activate",0,id,ack);
+  const install=await h.store.get<string>("perch:installation-id");
+  const instance=crypto.randomUUID(),origin="https://gateway.example";
+  await h.store.set("perch:pairing",{schemaVersion:1,origin,browserInstallationId:install,
+    pairingInstanceId:instance,adminCredential:"a".repeat(64),executionCredential:"e".repeat(64)});
+  assert.equal((await h.send({type:PAIRING_APPROVAL_CHANNEL,action:"approve",requestId:id,expectedOrigin:origin,expectedInstanceId:instance},manager)).ok,true);
+  // Unauthorized sender on lifecycle port is rejected and disconnected immediately.
+  const wrong=h.connect(LEASE_LIFECYCLE_CHANNEL,{...editor,frameId:2});
+  await new Promise(r=>setTimeout(r,10));
+  assert.equal(wrong.isDisconnected(),true);
+
+  const client=new BackgroundStateClient({
+    ...h.api.runtime,
+    sendMessage:(msg)=>h.send(msg,editor),
+    connect:(info)=>h.connect(info.name,editor).clientPort,
+  });
+  await client.bindLease({workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)});
+  await client.unbindLease(false);
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(h.releaseCalls(),0);
+
+  // Unexpected content unload drops the lifecycle port without sendMessage -> background releases gateway lease.
+  const portConn=h.connect(LEASE_LIFECYCLE_CHANNEL,editor);
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:crypto.randomUUID(),lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}})).ok,true);
+  await new Promise(r=>setTimeout(r,15));
+  portConn.clientPort.disconnect();
+  await new Promise(r=>setTimeout(r,30));
+  assert.equal(h.releaseCalls(),1);
+
+  // Unload disconnect fires synchronously even if runtime.sendMessage fails during teardown.
+  let failUnbind=false;
+  const unloadingClient=new BackgroundStateClient({
+    ...h.api.runtime,
+    sendMessage:(msg)=>failUnbind?Promise.reject(new Error("Actor 'Conduits' destroyed")):h.send(msg,editor),
+    connect:(info)=>h.connect(info.name,editor).clientPort,
+  });
+  await unloadingClient.bindLease({workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)});
+  failUnbind=true;
+  await assert.rejects(()=>unloadingClient.unbindLease(true),/Conduits/);
+  await new Promise(r=>setTimeout(r,30));
+  assert.equal(h.releaseCalls(),2);
+
+  // Gateway lease release still fires after the 10s initial storage-proof window has elapsed.
+  const realNow=Date.now;
+  const base=realNow();
+  Date.now=()=>base;
+  try{
+    const portConn2=h.connect(LEASE_LIFECYCLE_CHANNEL,editor);
+    assert.equal((await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:crypto.randomUUID(),lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}})).ok,true);
+    Date.now=()=>base+20_000;
+    portConn2.clientPort.disconnect();
+    await new Promise(r=>setTimeout(r,30));
+    assert.equal(h.releaseCalls(),3);
+  }finally{Date.now=realNow;}
 });

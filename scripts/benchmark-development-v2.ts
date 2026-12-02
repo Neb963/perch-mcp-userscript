@@ -28,7 +28,7 @@ try {
     workspaceId:fixture.workspaceId,binding:fixture.binding,adapterVersion:'2',tabInstanceId:'benchmark-v2-doc',
   });
   const token=await issueSyntheticToken(h,fixture);
-  const samples: unknown[] = [];
+  const samples: {name:string;tag:number;elapsedMs:number;usage:ReturnType<typeof metricDelta>}[] = [];
   async function measure(name:string,tag:number,operation:()=>Promise<unknown>) {
     const start=await fixtureSnapshot(h,fixture),clock=performance.now();
     await operation();
@@ -48,6 +48,7 @@ try {
     }
     const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
     const admitted=await step('mcp-admission',()=>syntheticMcp(h,fixture,token,tool,{target,operationKey,...args}));
+    assert.equal(admitted.phase,'ADMITTED');
     const operationId=String(admitted.operationId);
     const polled=await step('browser-poll',()=>h.browser(fixture,'poll',{waitMs:0}));
     assert.equal((polled.operations as Record<string,unknown>[])[0]?.operationId,operationId);
@@ -66,6 +67,7 @@ try {
     await measure('full-read-lifecycle',history,()=>cycle('read',read));
     history++;
   }
+  await measure('one-ten-file-read',history,()=>cycle('read',{files:Array.from({length:10},(_,i)=>({path:'scratch/read-'+i}))}));
   const files=Array.from({length:10},(_,i)=>({path:'scratch/file-'+i,encoding:'utf8',content:'fixture',ifAbsent:true}));
   await measure('ten-separate-writes',history+10,async()=>{
     for(const file of files)await cycle('write',{files:[file]},'source-publication');
@@ -112,14 +114,45 @@ try {
       });
     }
   }
+  // Both DOs count. No amortized cleanup claim is made for an individual sample.
+  const sql=(sample:(typeof samples)[number],key:'sqlReads'|'sqlWrites')=>{
+    const a=sample.usage.registry?.[key],b=sample.usage.workspace?.[key];
+    assert.ok(Number.isSafeInteger(a)&&Number.isSafeInteger(b),'Missing SQL counters');
+    return a!+b!;
+  };
+  const named=(name:string)=>{
+    const sample=samples.find(s=>s.name===name);
+    assert.ok(sample,'Missing sample '+name);
+    return sample;
+  };
+  const lifecycleTargets=samples.filter(s=>s.name==='full-read-lifecycle').map(s=>{
+    const reads=sql(s,'sqlReads'),writes=sql(s,'sqlWrites');
+    return {history:s.tag,reads,writes,targetReads:120,targetWrites:40,
+      status:reads>120||writes>40?'UNMET':'WITHIN_BEFORE_SEPARATE_CLEANUP'};
+  });
+  const savings=(separate:string,grouped:string,targetPercent:number)=>{
+    const before=named(separate),after=named(grouped);
+    const reads=100*(1-sql(after,'sqlReads')/sql(before,'sqlReads'));
+    const writes=100*(1-sql(after,'sqlWrites')/sql(before,'sqlWrites'));
+    return {separate,grouped,targetPercent,readSavingsPercent:reads,writeSavingsPercent:writes,
+      status:Math.min(reads,writes)>=targetPercent?'MET':'UNMET'};
+  };
+  const batchTargets=[savings('ten-separate-writes','one-ten-file-write',80),
+    savings('ten-mixed-individual-actions','one-ten-action-mixed-batch',50)];
+  for(const sample of samples.filter(s=>s.name==='full-read-lifecycle'||s.name==='one-ten-file-read'||
+      s.name==='ten-separate-writes'||s.name==='one-ten-file-write'||s.name==='ten-mixed-individual-actions'||s.name==='one-ten-action-mixed-batch')){
+    assert.equal(sample.usage.worker?.kvPut,0,sample.name+' OAuth KV put');
+    assert.equal(sample.usage.worker?.kvDelete,0,sample.name+' OAuth KV delete');
+  }
   const report={mode:native?'native':'legacy',
     sourceCommit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
+    sourceTree:execFileSync('git',['rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim(),
     sourceDirty:execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim().length>0,
     runtime:'Miniflare 4.20260730.0 and actual pinned local SDK',
     scope:'Local SDK OAuth/MCP, Registry, Workspace SQL, exact selected synthetic dispatch and receipts. The browser is simulated by the harness. All runtime outbound network is denied.',
-    samples};
+    lifecycleTargets,batchTargets,samples};
   await writeFile(process.argv[2]??'/tmp/perch-development-v2.json',JSON.stringify(report,null,2)+'\n');
-  console.log(JSON.stringify({mode:report.mode,samples:samples.length}));
+  console.log(JSON.stringify({mode:report.mode,samples:samples.length,lifecycleTargets,batchTargets}));
 } finally {
   await h.close();
 }

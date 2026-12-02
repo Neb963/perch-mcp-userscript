@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSourceArchive, inspectSourceArchive } from '../../apps/userscript/src/operator-backup.js';
-import { OperatorPrivateFiles } from '../../apps/userscript/src/operator-private-files.js';
-import { bytesToBase64, digest, snapshotRevision } from '../../apps/userscript/src/native-types.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
+import { createSourceArchive, inspectSourceArchive } from '../../apps/extension/src/operator-backup.js';
+import { OperatorPrivateFiles } from '../../apps/extension/src/operator-private-files.js';
+import { bytesToBase64, digest, snapshotRevision } from '../../apps/extension/src/native-types.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
 
 const identity = {generatorId:'synthetic-generator', slug:'fixture', draftId:''};
 const scope = {installationId:'installation', workspaceId:'workspace', assignmentGeneration:1,

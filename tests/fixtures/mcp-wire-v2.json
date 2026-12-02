@@ -1,0 +1,2596 @@
+{
+  "sourceCommit": "3d9be3cc93f1919037ea514640cd59968f2b9043",
+  "testCommit": "9147735d64a9031d4aed499fe1bfe87bcb6f989b",
+  "runId": 46292171005,
+  "correction": "PR #45 homogeneous singleton POST array; all other independently observed SDK descriptors unchanged",
+  "tools": [
+    {
+      "name": "read",
+      "description": "Read exact selected files with bounded continuations.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "files": {
+            "minItems": 1,
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "encoding": {
+                  "type": "string",
+                  "enum": [
+                    "utf8",
+                    "base64"
+                  ]
+                },
+                "range": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unit": {
+                          "type": "string",
+                          "const": "bytes"
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 16777216
+                        },
+                        "length": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 196608
+                        }
+                      },
+                      "required": [
+                        "unit",
+                        "offset",
+                        "length"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unit": {
+                          "type": "string",
+                          "const": "lines"
+                        },
+                        "start": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 16777216
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 2000
+                        }
+                      },
+                      "required": [
+                        "unit",
+                        "start",
+                        "count"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "ifSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "expectedSourceRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedLocalRevision": {
+            "type": "string",
+            "pattern": "^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "required": [
+          "target",
+          "files"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "title": "Read",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "write",
+      "description": "Apply guarded source or scratch writes, or stage a binary transfer. Inline mode: supply files (and omit mode or use inline). Binary modes: start requires path, totalBytes, sha256 and encoding; chunk requires transferId, offset and data; commit/abort require transferId. Never mix fields from different modes. The exact mode-specific contract is enforced at runtime.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "inline"
+              },
+              {
+                "type": "string",
+                "const": "start"
+              },
+              {
+                "type": "string",
+                "const": "chunk"
+              },
+              {
+                "type": "string",
+                "const": "commit"
+              },
+              {
+                "type": "string",
+                "const": "abort"
+              }
+            ]
+          },
+          "files": {
+            "minItems": 1,
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "encoding": {
+                  "type": "string",
+                  "enum": [
+                    "utf8",
+                    "base64"
+                  ]
+                },
+                "content": {
+                  "type": "string",
+                  "maxLength": 524288
+                },
+                "ifSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "ifAbsent": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "path",
+                "encoding",
+                "content"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "expectedSourceRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedLocalRevision": {
+            "type": "string",
+            "pattern": "^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "totalBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16777216
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ]
+          },
+          "ifSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "ifAbsent": {
+            "type": "boolean",
+            "const": true
+          },
+          "transferId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16777216
+          },
+          "data": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 262144
+          }
+        },
+        "required": [
+          "target",
+          "operationKey"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "title": "Write",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "delete",
+      "description": "Delete exact src or scratch files.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "paths": {
+            "minItems": 1,
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "ifSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "expectedSourceRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedLocalRevision": {
+            "type": "string",
+            "pattern": "^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "required": [
+          "target",
+          "paths",
+          "operationKey"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "title": "Delete",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "rename",
+      "description": "Move files without overwriting an existing destination.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "moves": {
+            "minItems": 1,
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "to": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "ifSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "destination": {
+                  "type": "string",
+                  "const": "absent"
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "destination"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "expectedSourceRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedLocalRevision": {
+            "type": "string",
+            "pattern": "^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "required": [
+          "target",
+          "moves",
+          "operationKey"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "title": "Rename",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "list_files",
+      "description": "List selected metadata without reading content.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "directories": {
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          "recursive": {
+            "type": "boolean"
+          },
+          "prefix": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "extensions": {
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,24}$"
+            }
+          },
+          "filter": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_./*?-]{1,128}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 800
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "target"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "title": "List files",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "page_eval",
+      "description": "Run JavaScript in the scoped preview.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "js": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 131072
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120000
+          },
+          "requireFresh": {
+            "type": "boolean"
+          },
+          "resultPath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "target",
+          "operationKey"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      },
+      "title": "Page eval",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "page_refresh",
+      "description": "Refresh the preview of the intended native source.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "preambleJs": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 131072
+          },
+          "intendedSourceRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120000
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "target",
+          "operationKey"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      },
+      "title": "Page refresh",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "preview_diagnostics",
+      "description": "Read bounded diagnostics for one preview epoch.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "object",
+            "properties": {
+              "previewEpoch": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "lastSequence": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "previewEpoch",
+              "lastSequence"
+            ],
+            "additionalProperties": false
+          },
+          "previewEpoch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "target"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "title": "Preview diagnostics",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "set_viewport_size",
+      "description": "Resize or reset preview layout. Supply either reset=true or both width and height, never both alternatives. The exact contract is enforced at runtime.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reset": {
+            "type": "boolean",
+            "const": true
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120000
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 4096
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 150,
+            "maximum": 4096
+          }
+        },
+        "required": [
+          "target",
+          "operationKey"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "title": "Set viewport size",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "capture_page_image",
+      "description": "Capture actual verified preview pixels only. Requires PREVIEW_CONTROL and CAPTURE_PREVIEW; consult scoped capability status and current browser qualification.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "jpeg",
+              "webp"
+            ]
+          },
+          "quality": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 1
+          },
+          "maxWidth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048
+          },
+          "maxHeight": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048
+          },
+          "expectedPreviewRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "target"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "title": "Capture page image",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "execute_js",
+      "description": "Run isolated QuickJS with declared file access and staged writes.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "js": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 131072
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600000
+          },
+          "access": {
+            "type": "object",
+            "properties": {
+              "read": {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              },
+              "write": {
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              },
+              "maxReads": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 256
+              },
+              "maxWrites": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 64
+              },
+              "maxBytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16777216
+              }
+            },
+            "additionalProperties": false
+          },
+          "modules": {
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "specifier": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "pattern": "^(?:@[a-z0-9][a-z0-9._-]*\\/)?[a-z0-9][a-z0-9._-]*@(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "specifier",
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "required": [
+          "target",
+          "js",
+          "access"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "title": "Execute js",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "fetch_url",
+      "description": "Retrieve bounded public HTTPS responses into governed scratch or src paths with explicit file preconditions.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "requests": {
+            "anyOf": [
+              {
+                "minItems": 1,
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "method": {
+                      "type": "string",
+                      "const": "GET"
+                    },
+                    "url": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "ifAbsent": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "ifSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "path"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "minItems": 1,
+                "maxItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "method": {
+                      "type": "string",
+                      "const": "POST"
+                    },
+                    "url": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "body": {
+                      "type": "string",
+                      "maxLength": 262144
+                    },
+                    "ifAbsent": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "ifSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "required": [
+                    "method",
+                    "url",
+                    "path",
+                    "body"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            ]
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600000
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "required": [
+          "target",
+          "requests",
+          "operationKey"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      },
+      "title": "Fetch url",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "fetch_generator",
+      "description": "Import verified public generator revisions.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "generators": {
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "slug": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+                },
+                "paths": {
+                  "minItems": 1,
+                  "maxItems": 64,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                }
+              },
+              "required": [
+                "slug"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600000
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "required": [
+          "target",
+          "generators",
+          "operationKey"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      },
+      "title": "Fetch generator",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "generator_info",
+      "description": "Inspect identity and optionally read independently persisted source.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "verifySaved": {
+            "type": "boolean"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "target"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "title": "Generator info",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "save_generator",
+      "description": "Save the exact native revision under an independently verified saved base.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "intendedSourceRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedSavedRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600000
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "required": [
+          "target",
+          "intendedSourceRevision",
+          "expectedSavedRevision",
+          "operationKey"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      },
+      "title": "Save generator",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "batch",
+      "description": "Run one bounded ordered action plan on one Target.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "actions": {
+            "minItems": 1,
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "read"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "files": {
+                          "minItems": 1,
+                          "maxItems": 64,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              },
+                              "encoding": {
+                                "type": "string",
+                                "enum": [
+                                  "utf8",
+                                  "base64"
+                                ]
+                              },
+                              "range": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "unit": {
+                                        "type": "string",
+                                        "const": "bytes"
+                                      },
+                                      "offset": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 16777216
+                                      },
+                                      "length": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 196608
+                                      }
+                                    },
+                                    "required": [
+                                      "unit",
+                                      "offset",
+                                      "length"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "unit": {
+                                        "type": "string",
+                                        "const": "lines"
+                                      },
+                                      "start": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 16777216
+                                      },
+                                      "count": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 2000
+                                      }
+                                    },
+                                    "required": [
+                                      "unit",
+                                      "start",
+                                      "count"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              },
+                              "ifSha256": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              }
+                            },
+                            "required": [
+                              "path"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "expectedSourceRevision": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "expectedLocalRevision": {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$"
+                        }
+                      },
+                      "required": [
+                        "files"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "write"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "const": "inline"
+                        },
+                        "files": {
+                          "minItems": 1,
+                          "maxItems": 64,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              },
+                              "encoding": {
+                                "type": "string",
+                                "enum": [
+                                  "utf8",
+                                  "base64"
+                                ]
+                              },
+                              "content": {
+                                "type": "string",
+                                "maxLength": 524288
+                              },
+                              "ifSha256": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              },
+                              "ifAbsent": {
+                                "type": "boolean",
+                                "const": true
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "encoding",
+                              "content"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "expectedSourceRevision": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "expectedLocalRevision": {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$"
+                        },
+                        "base": {
+                          "type": "string",
+                          "const": "previous"
+                        }
+                      },
+                      "required": [
+                        "files"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "delete"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "paths": {
+                          "minItems": 1,
+                          "maxItems": 64,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              },
+                              "ifSha256": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              }
+                            },
+                            "required": [
+                              "path"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "expectedSourceRevision": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "expectedLocalRevision": {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$"
+                        },
+                        "base": {
+                          "type": "string",
+                          "const": "previous"
+                        }
+                      },
+                      "required": [
+                        "paths"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "rename"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "moves": {
+                          "minItems": 1,
+                          "maxItems": 64,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "from": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              },
+                              "to": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              },
+                              "ifSha256": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              },
+                              "destination": {
+                                "type": "string",
+                                "const": "absent"
+                              }
+                            },
+                            "required": [
+                              "from",
+                              "to",
+                              "destination"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "expectedSourceRevision": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "expectedLocalRevision": {
+                          "type": "string",
+                          "pattern": "^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$"
+                        },
+                        "base": {
+                          "type": "string",
+                          "const": "previous"
+                        }
+                      },
+                      "required": [
+                        "moves"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "list_files"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "directories": {
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 512
+                          }
+                        },
+                        "recursive": {
+                          "type": "boolean"
+                        },
+                        "prefix": {
+                          "type": "string",
+                          "maxLength": 512
+                        },
+                        "extensions": {
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{1,24}$"
+                          }
+                        },
+                        "filter": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_./*?-]{1,128}$"
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "cursor": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 800
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "page_eval"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "js": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 131072
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "timeoutMs": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 120000
+                        },
+                        "requireFresh": {
+                          "type": "boolean"
+                        },
+                        "resultPath": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "page_refresh"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "preambleJs": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 131072
+                        },
+                        "intendedSourceRevision": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "timeoutMs": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 120000
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "preview_diagnostics"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "cursor": {
+                          "type": "object",
+                          "properties": {
+                            "previewEpoch": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            "lastSequence": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "previewEpoch",
+                            "lastSequence"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "previewEpoch": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "set_viewport_size"
+                    },
+                    "args": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reset": {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            "timeoutMs": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 120000
+                            }
+                          },
+                          "required": [
+                            "reset"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "width": {
+                              "type": "integer",
+                              "minimum": 200,
+                              "maximum": 4096
+                            },
+                            "height": {
+                              "type": "integer",
+                              "minimum": 150,
+                              "maximum": 4096
+                            },
+                            "timeoutMs": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 120000
+                            }
+                          },
+                          "required": [
+                            "width",
+                            "height"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "capture_page_image"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "format": {
+                          "type": "string",
+                          "enum": [
+                            "png",
+                            "jpeg",
+                            "webp"
+                          ]
+                        },
+                        "quality": {
+                          "type": "number",
+                          "minimum": 0.1,
+                          "maximum": 1
+                        },
+                        "maxWidth": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 2048
+                        },
+                        "maxHeight": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 2048
+                        },
+                        "expectedPreviewRevision": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "execute_js"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "js": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 131072
+                        },
+                        "timeoutMs": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 3600000
+                        },
+                        "access": {
+                          "type": "object",
+                          "properties": {
+                            "read": {
+                              "maxItems": 64,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              }
+                            },
+                            "write": {
+                              "maxItems": 64,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              }
+                            },
+                            "maxReads": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 256
+                            },
+                            "maxWrites": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 64
+                            },
+                            "maxBytes": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 16777216
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "modules": {
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "specifier": {
+                                "type": "string",
+                                "maxLength": 200,
+                                "pattern": "^(?:@[a-z0-9][a-z0-9._-]*\\/)?[a-z0-9][a-z0-9._-]*@(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+                              },
+                              "path": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              },
+                              "sha256": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              }
+                            },
+                            "required": [
+                              "specifier",
+                              "path",
+                              "sha256"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "js",
+                        "access"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "fetch_url"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "requests": {
+                          "minItems": 1,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "method": {
+                                "type": "string",
+                                "const": "GET"
+                              },
+                              "url": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2048
+                              },
+                              "path": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              },
+                              "ifAbsent": {
+                                "type": "boolean",
+                                "const": true
+                              },
+                              "ifSha256": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{64}$"
+                              }
+                            },
+                            "required": [
+                              "url",
+                              "path"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "timeoutMs": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 3600000
+                        }
+                      },
+                      "required": [
+                        "requests"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "fetch_generator"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "generators": {
+                          "minItems": 1,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "slug": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{0,119}$"
+                              },
+                              "paths": {
+                                "minItems": 1,
+                                "maxItems": 64,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512
+                                }
+                              }
+                            },
+                            "required": [
+                              "slug"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "timeoutMs": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 3600000
+                        }
+                      },
+                      "required": [
+                        "generators"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "const": "generator_info"
+                    },
+                    "args": {
+                      "type": "object",
+                      "properties": {
+                        "verifySaved": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "args"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600000
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "required": [
+          "target",
+          "actions"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      },
+      "title": "Batch",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "workspace_status",
+      "description": "Discover assigned Workspaces or inspect one canonical Target.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "detail": {
+            "type": "boolean"
+          },
+          "verifySource": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "title": "Workspace status",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "operation_status",
+      "description": "Inspect an operation under its original Grant and Target.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "title": "Operation status",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "cancel_operation",
+      "description": "Stop future steps of an admitted operation when possible.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$"
+          },
+          "operationKey": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "title": "Cancel operation",
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": [
+            "mcp"
+          ]
+        }
+      ],
+      "_meta": {
+        "securitySchemes": [
+          {
+            "type": "oauth2",
+            "scopes": [
+              "mcp"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

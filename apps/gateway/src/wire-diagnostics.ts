@@ -37,7 +37,7 @@ export function oauthSdkReason(internal:unknown):string|undefined{
   const key=v.category+":"+v.reason;
   return Object.hasOwn(sdkReasons,key)?sdkReasons[key]:undefined;
 }
-export const WIRE_CODES = [...Object.values(sdkReasons),
+export const WIRE_CODES = [...Object.values(sdkReasons),"OAUTH_CODE_EXPIRED",
   "TOKEN_ERROR_INVALID_GRANT","TOKEN_ERROR_INVALID_CLIENT","TOKEN_ERROR_INVALID_REQUEST",
   "TOKEN_ERROR_INVALID_SCOPE","TOKEN_ERROR_INVALID_TARGET","TOKEN_ERROR_UNSUPPORTED_GRANT",
   "TOKEN_ERROR_UNAUTHORIZED_CLIENT","TOKEN_ERROR_TEMPORARY","TOKEN_ERROR_OTHER",

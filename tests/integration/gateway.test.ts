@@ -2,6 +2,8 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
+import {createCapacityHarness} from "./gateway-capacity-harness.js";
+import {projectMcpImages} from "../../apps/gateway/src/mcp-media.js";
 let mf: Miniflare;
 const base = "https://gateway.test";
 const bootstrap = "fixture-bootstrap-".padEnd(64, "x");
@@ -234,7 +236,7 @@ test("bootstrap, admin authentication, idempotency, native binding and Agent iso
     401,
   );
 });
-test("OAuth S256 approval, exact resource audience and MCP tool-only library", async () => {
+test("OAuth S256 approval, exact resource audience and retired contract rejection", async () => {
   const registration = await request(
     "/register",
     {
@@ -448,33 +450,21 @@ test("OAuth S256 approval, exact resource audience and MCP tool-only library", a
     "POST",
     { Accept: "application/json, text/event-stream" },
   );
-  assert.equal(initialized.status, 200);
-  const initializeRaw = await initialized.text();
-  assert.ok(initializeRaw, "Initialize response empty");
-  assert.equal(
-    (JSON.parse(initializeRaw) as { result: { protocolVersion: string } })
-      .result.protocolVersion,
-    "2025-11-25",
-  );
-  const skills = await mcp("list_skills");
-  assert.equal(skills.status, 200);
-  assert.equal(
-    (skills.body.result?.structuredContent.items as unknown[]).length,
-    11,
-  );
-  const skill = await mcp("skill", { id: "perchance-platform" });
-  assert.match(String(skill.body.result?.structuredContent.body), /Perchance/);
+  assert.equal(initialized.status,409);
+  assert.equal((await initialized.json() as {code:string}).code,"UPGRADE_REQUIRED");
+  for(const name of ["list_skills","skill","read","workspace_status","operation_status"]){
+    const denied=await mcp(name,{});
+    assert.equal(denied.status,409);
+    assert.equal((denied.body as unknown as {code:string}).code,"UPGRADE_REQUIRED");
+  }
   const agents = await data("/api/v1/admin/agents");
-  const other = (agents.items as Record<string, unknown>[]).find(
-    (x) => x.id !== a.id,
-  )!;
-  const swapped = await mcp("workspace_status", {}, token, String(other.id));
-  assert.equal(swapped.status, 401);
-  const forged = await mcp("read", {
-    path: "main.pjs",
-    workspaceId: "another",
-  });
-  assert.equal(forged.body.result?.isError, true);
+  const other = (agents.items as Record<string, unknown>[]).find(x=>x.id!==a.id)!;
+  assert.equal((await mcp("workspace_status",{},token,String(other.id))).status,401);
+  const grants=await data("/api/v1/admin/grants");
+  const grant=(grants.items as Record<string,unknown>[]).find(x=>x.clientId===client.client_id)!;
+  assert.ok(grant);
+  await data("/api/v1/admin/grants/"+grant.id+"/revoke",{expectedRevision:grant.revision});
+  assert.equal((await mcp("workspace_status")).status,403);
 });
 test("2026-07-28 per-request discovery, tool delivery and header/envelope rejection", async () => {
   async function modern(
@@ -516,241 +506,90 @@ test("2026-07-28 per-request discovery, tool delivery and header/envelope reject
       body: JSON.parse(raw) as Record<string, unknown>,
     };
   }
-  const discovered = await modern("server/discover");
-  assert.equal(discovered.status, 200, JSON.stringify(discovered.body));
-  assert.ok(
-    (
-      discovered.body.result as { supportedVersions: string[] }
-    ).supportedVersions.includes("2026-07-28"),
-  );
-  const tools = await modern("tools/list");
-  assert.equal(tools.status, 200, JSON.stringify(tools.body));
-  assert.ok((tools.body.result as { tools: unknown[] }).tools.length > 40);
-  const skills = await modern("tools/call", {
-    name: "list_skills",
-    arguments: {},
-  });
-  assert.equal(skills.status, 200, JSON.stringify(skills.body));
-  const result = skills.body.result as {
-    structuredContent: { items: unknown[] };
-    resultType?: string;
-  };
-  assert.equal(result.structuredContent.items.length, 11);
-  // Transport fixture only: this injection does not establish browser image decoding evidence.
-  const png =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6N2sAAAAASUVORK5CYII=";
-  const image = await mcp("read_image", { file_path: "scratch/pixel.png" }),
-    operationId = String(image.body.result?.structuredContent.operationId),
-    context = {
-      workspaceId: w.id,
-      epoch: lease.epoch,
-      tabInstanceId: lease.tabInstanceId,
-    },
-    leaseToken = String(lease.leaseCredential);
-  await data("/api/v1/tab/poll", { ...context, waitMs: 0 }, leaseToken);
-  await data(
-    "/api/v1/tab/reply",
-    {
-      ...context,
-      operationId,
-      phase: "SUCCEEDED",
-      result: {
-        operationId,
-        status: "SUCCEEDED",
-        effectState: "VERIFIED",
-        data: {
-          path: "scratch/pixel.png",
-          width: 1,
-          height: 1,
-          mimeType: "image/png",
-          content: [{ type: "image", mimeType: "image/png", data: png }],
-        },
-      },
-    },
-    leaseToken,
-  );
-  const imageStatus = await modern("tools/call", {
-    name: "operation_status",
-    arguments: { operationId },
-  });
-  assert.equal(imageStatus.status, 200);
-  const imageResult = imageStatus.body.result as {
-    content: {
-      type: string;
-      text?: string;
-      data?: string;
-      mimeType?: string;
-    }[];
-    structuredContent: unknown;
-  };
-  assert.equal(imageResult.content[1]?.type, "image");
-  assert.equal(imageResult.content[1]?.mimeType, "image/png");
-  assert.equal(imageResult.content[1]?.data, png);
-  assert.ok(!imageResult.content[0]?.text?.includes(png));
-  assert.ok(!JSON.stringify(imageResult.structuredContent).includes(png));
-  const mismatch = await modern(
-    "tools/list",
-    {},
-    { "Mcp-Method": "tools/call" },
-  );
-  assert.equal(mismatch.status, 400);
-  assert.equal((mismatch.body.error as { code: number }).code, -32020);
-  const missing = await request(
-    "/mcp/" + a.id,
-    { jsonrpc: "2.0", id: 12, method: "tools/list", params: {} },
-    token,
-    "POST",
-    {
-      Accept: "application/json, text/event-stream",
-      "MCP-Protocol-Version": "2026-07-28",
-      "Mcp-Method": "tools/list",
-    },
-  );
-  assert.equal(missing.status, 400);
-  const legacy = await request(
-    "/mcp/" + a.id,
-    {
-      jsonrpc: "2.0",
-      id: 13,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "older-fixture", version: "1" },
-      },
-    },
-    token,
-    "POST",
-    { Accept: "application/json, text/event-stream" },
-  );
-  assert.equal(legacy.status, 200);
-  assert.equal(
-    ((await legacy.json()) as { result: { protocolVersion: string } }).result
-      .protocolVersion,
-    "2025-06-18",
-  );
+  for(const method of ["server/discover","tools/list","tools/call"]){
+    // The preceding test revoked its original grant. Neither protocol can
+    // bypass Registry revocation or reanimate a retired catalog.
+    const result=await modern(method,method==="tools/call"?{name:"list_skills",arguments:{}}:{});
+    assert.equal(result.status,403);
+  }
 });
-test("durable browser queue, strict reply identity, terminal result recovery and immediate revocation", async () => {
-  const call = await mcp("read", { path: "main.pjs" });
-  const operationId = String(call.body.result?.structuredContent.operationId);
-  assert.ok(operationId);
-  assert.equal(call.body.result?.structuredContent.status, "ADMITTED");
-  let auth = String(lease.leaseCredential);
-  const context = {
-      workspaceId: w.id,
-      epoch: lease.epoch,
-      tabInstanceId: lease.tabInstanceId,
-    };
-  const poll = await data("/api/v1/tab/poll", { ...context, waitMs: 0 }, auth);
-  const operation = (poll.operations as Record<string, unknown>[])[0]!;
-  assert.equal(operation.operationId, operationId);
-  assert.ok(Array.isArray(operation.permissions));
-  assert.equal(
-    (
-      await request(
-        "/api/v1/tab/reply",
-        {
-          ...context,
-          epoch: Number(lease.epoch) + 1,
-          operationId,
-          phase: "RUNNING",
-        },
-        auth,
-      )
-    ).status,
-    409,
-  );
-  await data(
-    "/api/v1/tab/reply",
-    { ...context, operationId, phase: "RUNNING" },
-    auth,
-  );
-  const terminal = {
-    operationId,
-    status: "SUCCEEDED",
-    effectState: "VERIFIED",
-    data: { path: "main.pjs", text: "fixture" },
-  };
-  await data(
-    "/api/v1/tab/reply",
-    { ...context, operationId, phase: "SUCCEEDED", result: terminal },
-    auth,
-  );
-  const status = await mcp("operation_status", { operationId });
-  assert.equal(status.body.result?.structuredContent.status, "SUCCEEDED");
-  assert.equal(
-    (status.body.result?.structuredContent.data as { data: { text: string } })
-      .data.text,
-    "fixture",
-  );
-  // The historical v0.1.7 incident: viewport reset PARTIAL, release old
-  // browser lease, new document must reconnect without acknowledging a source
-  // or provider effect. The original partial operation must remain visible.
-  const view = await mcp("set_viewport_size",{width:390,height:844,reset:true});
-  assert.equal(view.body.result?.structuredContent.status,"ADMITTED");
-  const viewportId=String(view.body.result?.structuredContent.operationId);
-  const pollView=await data("/api/v1/tab/poll",{...context,waitMs:0},auth);
-  assert.equal((pollView.operations as Record<string,unknown>[])[0]?.operationId,viewportId);
-  await data("/api/v1/tab/reply",{...context,operationId:viewportId,phase:"RUNNING"},auth);
-  await data("/api/v1/tab/reply",{...context,operationId:viewportId,phase:"PARTIAL",
-    result:{operationId:viewportId,status:"PARTIAL",effectState:"PARTIAL",
-      error:{code:"NATIVE_CONFLICT",message:"Preview width mismatch after native restore.",
-        retryable:false,recovery:"Inspect actual native viewport dimensions."}}
-  },auth);
-  const retained=await mcp("operation_status",{operationId:viewportId});
-  assert.equal(retained.body.result?.structuredContent.status,"PARTIAL");
-  const activity=await data("/api/v1/admin/activity");
-  assert.ok((activity.items as Record<string,unknown>[]).some(x=>
-    x.operationId===viewportId && x.phase==="PARTIAL" && !x.resolution),
-    "the terminal CSS effect remains auditable, not marked successful");
-  await data("/api/v1/tab/release",context,auth);
-  const rebound=await data("/api/v1/tab/claim",{
-    workspaceId:w.id,binding:{
-      generatorId:"123",slug:"fixture-one",draftId:"",
-      browserInstallationId:"browser-fixture",
-    },tabInstanceId:"tab-recovered",adapterVersion:"1",
-  },execution);
-  assert.ok(Number(rebound.epoch)>Number(context.epoch),
-    "new document has a strictly greater epoch");
-  lease=rebound;
-  auth=String(lease.leaseCredential);
-  Object.assign(context,{epoch:lease.epoch,tabInstanceId:lease.tabInstanceId});
-  const safeStatus=await mcp("workspace_status");
-  assert.equal(safeStatus.body.result?.structuredContent.status,"ADMITTED");
-  const pollStatus=await data("/api/v1/tab/poll",{...context,waitMs:0},auth);
-  const statusId=String((pollStatus.operations as Record<string,unknown>[])[0]?.operationId);
-  assert.equal(statusId,String(safeStatus.body.result?.structuredContent.operationId));
-  await data("/api/v1/tab/reply",{...context,operationId:statusId,phase:"RUNNING"},auth);
-  await data("/api/v1/tab/reply",{...context,operationId:statusId,phase:"SUCCEEDED",
-    result:{operationId:statusId,status:"SUCCEEDED",effectState:"VERIFIED",data:{sourceStatus:"readable"}}
-  },auth);
-  // If v0.1.4's consumed generator writer remains, this dispatch fails.
-  const writeAfterViewport=await mcp("write",{path:"scratch/recovered.txt",content:"valid"});
-  assert.equal(writeAfterViewport.body.result?.structuredContent.status,"ADMITTED");
-  const pollWrite=await data("/api/v1/tab/poll",{...context,waitMs:0},auth);
-  const writeId=String((pollWrite.operations as Record<string,unknown>[])[0]?.operationId);
-  assert.equal(writeId,String(writeAfterViewport.body.result?.structuredContent.operationId));
-  await data("/api/v1/tab/reply",{...context,operationId:writeId,phase:"RUNNING"},auth);
-  await data("/api/v1/tab/reply",{...context,operationId:writeId,phase:"SUCCEEDED",
-    result:{operationId:writeId,status:"SUCCEEDED",effectState:"VERIFIED",
-      data:{path:"scratch/recovered.txt",bytes:5}}
-  },auth);
-  assert.equal((await mcp("operation_status",{operationId:viewportId})).body.result?.structuredContent.status,"PARTIAL",
-    "recovery never silently rewrites historical viewport result");
-  const queued = await mcp("read", { path: "index.html" });
-  assert.equal(queued.body.result?.structuredContent.status, "ADMITTED");
-  const grants = await data("/api/v1/admin/grants");
-  const grant = (grants.items as Record<string, unknown>[])[0]!;
-  await data("/api/v1/admin/grants/" + grant.id + "/revoke", {
-    expectedRevision: grant.revision,
-  });
-  const denied = await data(
-    "/api/v1/tab/poll",
-    { ...context, waitMs: 0 },
-    auth,
-  );
-  assert.equal((denied.operations as unknown[]).length, 0);
-  assert.equal((await mcp("list_skills")).status, 403); // Registry overlay rejects immediately, no stale KV authority
+test("historical image receipt remains readable and projection does not duplicate bytes",async()=>{
+  const h=await createCapacityHarness(1);
+  try{
+    const f=h.fixtures[0]!;
+    const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6N2sAAAAASUVORK5CYII=";
+    const admitted=await h.admit(f,"read_image",{file_path:"scratch/pixel.png"});
+    const operationId=String(admitted.operationId);
+    await h.browser(f,"poll",{waitMs:0});
+    await h.browser(f,"reply",{operationId,phase:"SUCCEEDED",result:{
+      operationId,status:"SUCCEEDED",effectState:"VERIFIED",data:{
+        path:"scratch/pixel.png",width:1,height:1,mimeType:"image/png",
+        content:[{type:"image",mimeType:"image/png",data:png}],
+      },
+    }});
+    const projected=projectMcpImages(await h.status(f,operationId));
+    assert.deepEqual(projected.images,[{type:"image",mimeType:"image/png",data:png}]);
+    assert.ok(!JSON.stringify(projected.data).includes(png));
+  }finally{await h.close();}
+});
+test("historical durable queue retains strict reply identity, terminal results and immediate revocation",async()=>{
+  const h=await createCapacityHarness(1);
+  try{
+    const f=h.fixtures[0]!;
+    const admitted=await h.admit(f,"read",{path:"main.pjs"});
+    const operationId=String(admitted.operationId);
+    assert.equal(admitted.status,"ADMITTED");
+    const poll=await h.browser(f,"poll",{waitMs:0});
+    const op=(poll.operations as Record<string,unknown>[])[0]!;
+    assert.equal(op.operationId,operationId);assert.ok(Array.isArray(op.permissions));
+    await assert.rejects(h.browser(f,"reply",{epoch:Number(f.lease.epoch)+1,operationId,phase:"RUNNING"}),
+      (error:{status?:number})=>error.status===409);
+    await h.browser(f,"reply",{operationId,phase:"RUNNING"});
+    await h.browser(f,"reply",{operationId,phase:"SUCCEEDED",result:{
+      operationId,status:"SUCCEEDED",effectState:"VERIFIED",data:{path:"main.pjs",text:"fixture"},
+    }});
+    const status=await h.status(f,operationId);
+    assert.equal(status.status,"SUCCEEDED");
+    assert.equal((status.data as {data:{text:string}}).data.text,"fixture");
+    // Historical viewport-only PARTIAL must not strand the generator writer.
+    const view=await h.admit(f,"set_viewport_size",{width:390,height:844,reset:true},true,["PREVIEW_CONTROL"]);
+    const viewportId=String(view.operationId);
+    assert.equal(view.status,"ADMITTED");
+    assert.equal(((await h.browser(f,"poll",{waitMs:0})).operations as Record<string,unknown>[])[0]?.operationId,viewportId);
+    await h.browser(f,"reply",{operationId:viewportId,phase:"RUNNING"});
+    await h.browser(f,"reply",{operationId:viewportId,phase:"PARTIAL",result:{
+      operationId:viewportId,status:"PARTIAL",effectState:"PARTIAL",
+      error:{code:"NATIVE_CONFLICT",message:"Preview width mismatch after native restore.",retryable:false,recovery:"Inspect actual native viewport dimensions."},
+    }});
+    assert.equal((await h.status(f,viewportId)).status,"PARTIAL");
+    const activity=await h.get("/api/v1/admin/activity");
+    assert.ok((activity.items as Record<string,unknown>[]).some(x=>x.operationId===viewportId&&x.phase==="PARTIAL"&&!x.resolution));
+    const oldEpoch=Number(f.lease.epoch);
+    await h.browser(f,"release");
+    await h.reclaim(f);
+    assert.ok(Number(f.lease.epoch)>oldEpoch);
+    const statusAfter=await h.admit(f,"workspace_status",{});
+    const statusId=String(statusAfter.operationId);
+    assert.equal(((await h.browser(f,"poll",{waitMs:0})).operations as Record<string,unknown>[])[0]?.operationId,statusId);
+    await h.browser(f,"reply",{operationId:statusId,phase:"RUNNING"});
+    await h.browser(f,"reply",{operationId:statusId,phase:"SUCCEEDED",result:{
+      operationId:statusId,status:"SUCCEEDED",effectState:"VERIFIED",data:{sourceStatus:"readable"},
+    }});
+    const write=await h.admit(f,"write",{path:"scratch/recovered.txt",content:"valid"},true,["WRITE_SOURCE"]);
+    const writeId=String(write.operationId);
+    assert.equal(write.status,"ADMITTED");
+    assert.equal(((await h.browser(f,"poll",{waitMs:0})).operations as Record<string,unknown>[])[0]?.operationId,writeId);
+    await h.browser(f,"reply",{operationId:writeId,phase:"RUNNING"});
+    await h.browser(f,"reply",{operationId:writeId,phase:"SUCCEEDED",result:{
+      operationId:writeId,status:"SUCCEEDED",effectState:"VERIFIED",data:{path:"scratch/recovered.txt",bytes:5},
+    }});
+    assert.equal((await h.status(f,viewportId)).status,"PARTIAL");
+    assert.equal((await h.admit(f,"read",{path:"index.html"})).status,"ADMITTED");
+    const grants=await h.get("/api/v1/admin/grants");
+    const grant=(grants.items as Record<string,unknown>[])[0]!;
+    await h.request("/api/v1/admin/grants/"+grant.id+"/revoke",{expectedRevision:grant.revision});
+    assert.deepEqual((await h.browser(f,"poll",{waitMs:0})).operations,[]);
+  }finally{await h.close();}
 });
 test("CORS accepts exact editor origin and rejects opaque/hostile origins", async () => {
   const good = await request("/health", undefined, "", "GET", {

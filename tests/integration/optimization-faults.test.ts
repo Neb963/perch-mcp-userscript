@@ -1,11 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createCapacityHarness} from './gateway-capacity-harness.js';
-import {issueSyntheticToken,syntheticMcp,activateSyntheticNative} from '../fixtures/optimization-client.js';
+import {issueSyntheticToken,syntheticMcp,activateSyntheticNative,upgradeSyntheticDevelopment,developmentFixtureFlags} from '../fixtures/optimization-client.js';
 const entryPoint='tests/fixtures/optimization-fault-runtime.ts';
-async function faultHarness(count=1) {
+async function faultHarness(count=1,development=false) {
   const native=process.env.OPTIMIZATION_FAULT_NATIVE==='true';
-  const h=await createCapacityHarness(count,native?{CANONICAL_STORAGE_MODE:'native',BINARY_PAYLOADS_ENABLED:'true'}:{}, {entryPoint});
+  const h=await createCapacityHarness(count,{...(native?{CANONICAL_STORAGE_MODE:'native',BINARY_PAYLOADS_ENABLED:'true'}:{}),...(development?developmentFixtureFlags:{})}, {entryPoint});
   try {if(native)for(const f of h.fixtures)await activateSyntheticNative(h,f);return h;}
   catch(error){await h.close();throw error;}
 }
@@ -17,11 +17,11 @@ async function control(stub:Stub,body:Record<string,unknown>) {
 function terminal(operationId:string) {return {operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{fixture:true}};}
 
 test('SQL quota fault during terminal persistence preserves recoverable RUNNING and exact retry after restart',{timeout:30000},async()=>{
-  const h=await faultHarness();
+  const h=await faultHarness(1,true);
   try {
     const f=h.fixtures[0]!,stub=h.wns.get(h.wns.idFromName(f.workspaceId));
-    const token=await issueSyntheticToken(h,f);
-    const admitted=await syntheticMcp(h,f,token,'read',{path:'main.pjs'}),operationId=String(admitted.operationId);
+    const target=await upgradeSyntheticDevelopment(h,f),token=await issueSyntheticToken(h,f);
+    const admitted=await syntheticMcp(h,f,token,'read',{target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),files:[{path:'main.pjs'}]}),operationId=String(admitted.operationId);
     await h.browser(f,'poll',{waitMs:0});await h.browser(f,'reply',{operationId,phase:'RUNNING'});
     await control(stub as unknown as Stub,{sqlPattern:'^(?:INSERT|UPDATE|DELETE)',sqlFailures:1});
     await assert.rejects(()=>h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:terminal(operationId)}));
@@ -34,7 +34,7 @@ test('SQL quota fault during terminal persistence preserves recoverable RUNNING 
     assert.equal(afterRestart.coldStarts,beforeRestart.coldStarts+1);
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:terminal(operationId)});
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:terminal(operationId)});
-    assert.equal((await syntheticMcp(h,f,token,'operation_status',{operationId})).status,'SUCCEEDED');
+    assert.equal((await syntheticMcp(h,f,token,'operation_status',{target,operationId})).phase,'SUCCEEDED');
     const activity=await h.get('/api/v1/admin/activity');
     assert.equal((activity.items as {operationId:string}[]).filter(row=>row.operationId===operationId).length,1);
     const faults=await (await stub.fetch('https://internal/__fixture_faults')).json() as {sqlFaults:number;starts:number};

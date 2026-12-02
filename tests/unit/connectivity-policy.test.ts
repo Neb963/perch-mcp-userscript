@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { GatewayTransport, TransportError } from "../../apps/userscript/src/transport.js";
-import { isRetryableGatewayFailure } from "../../apps/userscript/src/connection-failures.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
-import { BrowserController } from "../../apps/userscript/src/controller.js";
-import type { NativeAdapter } from "../../apps/userscript/src/adapter.js";
+import { GatewayTransport, TransportError } from "../../apps/extension/src/transport.js";
+import { isRetryableGatewayFailure } from "../../apps/extension/src/connection-failures.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
+import { BrowserController } from "../../apps/extension/src/controller.js";
+import type { NativeAdapter } from "../../apps/extension/src/adapter.js";
 
 const terminal = (reason = "REGISTRY_STORAGE_CORRUPT") => ({
   ok: false, dependency: "registry", code: "GATEWAY_DEGRADED", retryable: false, reason,

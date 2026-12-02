@@ -1,0 +1,105 @@
+import {BrowserError,digest} from './native-types.js';
+import {segmentRequestSchema} from '../../../packages/contracts/src/operations-v2.js';
+import type {VerifiedOperationJournal} from './storage-scope.js';
+
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+export function journalOperationId(key:string):string|null{
+  const id=key.slice(key.lastIndexOf(':')+1);
+  return key.startsWith('perch:binding-v2:')&&key.endsWith(':operation:'+id)&&uuid.test(id)?id:null;
+}
+export function journalKey(p:VerifiedOperationJournal):string{
+  const s=p.scope;
+  return ['perch:binding-v2',s.installationId,s.workspaceId,s.assignmentGeneration,s.bindingGeneration,
+    s.nativeIdentityDigest,'epoch',s.epoch,'operation',p.operationId].join(':');
+}
+type RecordValue=Record<string,unknown>;
+const object=(x:unknown):x is RecordValue=>!!x&&typeof x==='object'&&!Array.isArray(x);
+const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+const ordinary=['SUCCEEDED','REJECTED','CANCELLED'];
+const active=(p:VerifiedOperationJournal)=>p.phase==='DISPATCHED'||p.phase==='RUNNING';
+const stepPending=['RUNNING','STAGED'];
+const stepTerminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL','DISCARDED','SKIPPED'];
+const stepFields=['index','stepId','id','tool','status','effectState','code','paths','revision'];
+const validStep=(s:unknown,i:number,p:VerifiedOperationJournal):boolean=>
+  object(s)&&Object.keys(s).every(k=>stepFields.includes(k))&&s.index===i&&s.stepId===p.operationId+':'+i&&
+  typeof s.tool==='string'&&s.tool.length>0&&s.tool.length<=100&&
+  (s.id===undefined||typeof s.id==='string')&&
+  [...stepPending,...stepTerminal].includes(String(s.status))&&
+  ['NONE','KNOWN','UNKNOWN','PARTIAL'].includes(String(s.effectState))&&
+  (!stepPending.includes(String(s.status))||s.effectState==='NONE');
+const fields=['operationId','digest','epoch','tool','status','createdAt','deadlineMs','segments','steps','result','resultExpiresAt','gatewayAcceptedAt'];
+function valid(value:unknown,p:VerifiedOperationJournal,allowCompacted=false):value is RecordValue{
+  if(!object(value)||Object.keys(value).some(k=>!fields.includes(k))||
+    value.operationId!==p.operationId||value.epoch!==p.scope.epoch||value.tool!==p.tool||
+    value.deadlineMs!==p.deadlineMs||typeof value.digest!=='string'||!/^[a-f0-9]{64}$/.test(value.digest)||
+    typeof value.createdAt!=='number'||!Number.isSafeInteger(value.createdAt)||value.createdAt<0||value.createdAt>p.deadlineMs||
+    !Array.isArray(value.segments)||value.segments.length>128||
+    !value.segments.every((s,i)=>segmentRequestSchema.safeParse(s).success&&s.sequence===i)||
+    !Array.isArray(value.steps)||value.steps.length>32||
+    (p.tool!=='batch'&&value.steps.length!==0)||
+    !Array.from(value.steps).every((s,i)=>validStep(s,i,p)))return false;
+  if(value.status==='RUNNING')return value.result===undefined&&value.resultExpiresAt===undefined&&value.gatewayAcceptedAt===undefined;
+  // Retention removes ordinary acknowledged result bytes, not the terminal
+  // metadata. Only read this compacted record under matching authoritative
+  // terminal proof; never admit a caller-supplied compacted journal write.
+  if(allowCompacted&&ordinary.includes(String(value.status))&&value.status===p.phase&&
+    !p.mayProgress&&typeof p.terminalDigest==='string'&&/^[a-f0-9]{64}$/.test(p.terminalDigest)&&
+    value.result===undefined&&value.resultExpiresAt===undefined&&
+    typeof value.gatewayAcceptedAt==='number'&&Number.isSafeInteger(value.gatewayAcceptedAt)&&
+    value.gatewayAcceptedAt>=value.createdAt&&value.gatewayAcceptedAt<=Date.now())return true;
+  return [...ordinary,'UNKNOWN','PARTIAL'].includes(String(value.status))&&
+    object(value.result)&&value.result.operationId===p.operationId&&value.result.status===value.status&&
+    typeof value.resultExpiresAt==='number'&&Number.isSafeInteger(value.resultExpiresAt)&&value.resultExpiresAt>=value.createdAt&&
+    (value.gatewayAcceptedAt===undefined||ordinary.includes(String(value.status))&&
+      typeof value.gatewayAcceptedAt==='number'&&Number.isSafeInteger(value.gatewayAcceptedAt)&&value.gatewayAcceptedAt>=value.createdAt&&value.gatewayAcceptedAt<=Date.now());
+}
+/** Receipt digest uses the same canonical JSON ordering as the Gateway.
+ * This is comparison of a local result to the canonical terminal receipt,
+ * not a signature or an alternative source of operation authority. */
+export function canonicalOperationValue(value:unknown):string{
+  if(Array.isArray(value))return '['+value.map(canonicalOperationValue).join(',')+']';
+  if(object(value))return '{'+Object.entries(value).sort(([a],[b])=>a.localeCompare(b))
+    .map(([k,v])=>JSON.stringify(k)+':'+canonicalOperationValue(v)).join(',')+'}';
+  return JSON.stringify(value)??'null';
+}
+const receiptDigest=(value:unknown)=>digest(canonicalOperationValue(JSON.parse(JSON.stringify(value))));
+export function validateJournalRead(value:unknown,p:VerifiedOperationJournal):void{
+  if(value!==undefined&&!valid(value,p,true))throw new BrowserError('STORAGE_CORRUPT','Exact local operation journal is malformed.');
+}
+export async function validateJournalWrite(previous:unknown,next:unknown,p:VerifiedOperationJournal):Promise<void>{
+  const denied=()=>new BrowserError('SCOPE_DENIED','Invalid exact operation journal transition.');
+  if(!valid(next,p))throw denied();
+  if(previous===undefined){
+    if(p.phase!=='DISPATCHED'||!p.mayProgress||next.status!=='RUNNING'||(next.segments as unknown[]).length||
+      (next.steps as unknown[]).length)throw denied();
+    return;
+  }
+  if(!valid(previous,p))throw new BrowserError('STORAGE_CORRUPT','Exact local operation journal is malformed.');
+  if(!['operationId','digest','epoch','tool','createdAt','deadlineMs'].every(k=>same(previous[k],next[k])))throw denied();
+  if(!active(p)&&previous.status!=='RUNNING'){
+    if(!ordinary.includes(p.phase)||previous.status!==p.phase||next.status!==p.phase||previous.gatewayAcceptedAt!==undefined||
+      next.gatewayAcceptedAt===undefined||await receiptDigest(previous.result)!==p.terminalDigest)throw denied();
+    const {gatewayAcceptedAt:_,...rest}=next;
+    if(!same(previous,rest))throw denied();
+    return;
+  }
+  if(previous.status!=='RUNNING'||next.gatewayAcceptedAt!==undefined||same(previous,next)||
+    p.phase==='DISPATCHED'||(!active(p)&&next.status==='RUNNING'))throw denied();
+  if(!active(p)&&p.phase!=='UNKNOWN'&&
+    (next.status!==p.phase||await receiptDigest(next.result)!==p.terminalDigest))throw denied();
+  const oldSegments=previous.segments as unknown[],newSegments=next.segments as unknown[];
+  if(oldSegments.length>newSegments.length||!oldSegments.every((v,i)=>same(v,newSegments[i]))||
+    !p.mayProgress&&oldSegments.length!==newSegments.length)throw denied();
+  const oldSteps=previous.steps as RecordValue[],newSteps=next.steps as RecordValue[];
+  if(oldSteps.length>newSteps.length||!oldSteps.every((v,i)=>{
+    const n=newSteps[i];
+    return same(v,n)||!!n&&stepPending.includes(String(v.status))&&
+      stepTerminal.includes(String(n.status))&&v.stepId===n.stepId&&v.tool===n.tool&&v.id===n.id;
+  }))throw denied();
+  // Cancelled/expired execution may finish recording already-started step
+  // outcomes and skipped successors, but cannot create new executable intent.
+  if(!p.mayProgress&&newSteps.slice(oldSteps.length).some(s=>
+    !['SKIPPED','DISCARDED','CANCELLED','REJECTED'].includes(String(s.status))||s.effectState!=='NONE'))throw denied();
+  if(!p.mayProgress&&next.status==='RUNNING'&&
+    (p.tool!=='batch'||same(oldSteps,newSteps)))throw denied();
+}

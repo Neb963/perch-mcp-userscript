@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { uploadImageResult } from '../../apps/userscript/src/image-transfer.js';
+import { captureFixtures } from '../fixtures/capture-images.js';
+import { uploadCaptureImageResult } from '../../apps/extension/src/image-transfer.js';
 import { activateSyntheticNative, issueSyntheticToken, type Harness } from '../fixtures/optimization-client.js';
 import { createCapacityHarness, type CapacityFixture } from './gateway-capacity-harness.js';
 
@@ -55,6 +56,7 @@ async function scopedFixture(capture = false, native = false) {
 }
 
 async function call(h: Harness, f: CapacityFixture, token: string, name: string, args: Record<string, unknown>) {
+  if(name!=='workspace_status'&&name!=='cancel_operation')args={waitMs:0,...args};
   const response = await h.mf.dispatchFetch('https://capacity.test/mcp/' + f.agentId, {
     method: 'POST',
     headers: {
@@ -209,8 +211,9 @@ test('F05 A09-revoked-during-projection revocation before the final result ACL w
       const polled = await h.browser(f, 'poll', {waitMs: 0});
       assert.equal((polled.operations as Record<string, unknown>[])[0]?.operationId, id);
       await h.browser(f, 'reply', {operationId: id, phase: 'RUNNING'});
-      const pixels = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=';
-      const data = await uploadImageResult({
+      const pixels = captureFixtures['image/png'];
+      const data = await uploadCaptureImageResult({
+        width:2,height:3,
         content: [{type: 'image', mimeType: 'image/png', data: pixels}],
       }, {
         operation: {operationId: id, workspaceId: f.workspaceId, epoch: Number(f.lease.epoch),
@@ -282,3 +285,157 @@ test('F05 F08 A16-net-zero-expiry retains the exact no-effect receipt across res
       });
     }
   });
+
+// The public Worker rejects legacy Grants before tool dispatch. The DO must
+// independently fence an in-flight request from a pre-cutover Worker too.
+test("enabled v2 execution rejects new legacy admission at the Workspace boundary",async()=>{
+  const h=await createCapacityHarness(1,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true'});
+  try{
+    const old=h.fixtures[0]!;
+    await assert.rejects(h.admit(old),error=>
+      error instanceof Error&&/UPGRADE_REQUIRED/.test(error.message));
+    const poll=await h.browser(old,"poll",{waitMs:0});
+    assert.deepEqual(poll.operations,[]);
+  }finally{await h.mf.dispose();}
+});
+
+test('OP-004 SDK delivery waits observe one durable operation and preserve immediate timeout handles',
+  {timeout: 30_000}, async () => {
+    const fixture = await scopedFixture();
+    const {h, f, call} = fixture;
+    try {
+      const key = operationKey();
+      const pending = call('write', {operationKey: key, ...writeArgs, waitMs: undefined});
+      // Omit waitMs on the wire to exercise the contract default. The fixture,
+      // not the product, polls the key to coordinate the synthetic browser.
+      let settled = false;
+      void pending.then(() => { settled = true; }, () => { settled = true; });
+      let id: string | undefined;
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline && !settled) {
+        const status = await call('operation_status', {operationKey: key});
+        if (status.structuredContent.phase === 'ADMITTED') {
+          id = String(status.structuredContent.operationId);
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.ok(id, 'default delivery must allow durable admission before returning');
+      assert.equal(settled, false, 'default delivery must not return an active handle immediately');
+      const statusWait = call('operation_status', {operationId: id, waitMs: 10_000});
+      await finish(fixture, id, {marker: 'wait-complete'});
+      const [delivered, observed] = await Promise.all([pending, statusWait]);
+      for (const outcome of [delivered, observed]) {
+        assert.equal(outcome.structuredContent.operationId, id);
+        assert.equal(outcome.structuredContent.phase, 'SUCCEEDED');
+        assert.ok(JSON.stringify(outcome.structuredContent).includes('wait-complete'));
+      }
+      const replay = await call('write', {operationKey: key, ...writeArgs});
+      assert.equal(replay.structuredContent.operationId, id);
+      assert.equal(replay.structuredContent.phase, 'SUCCEEDED');
+      assert.deepEqual((await h.browser(f, 'poll', {waitMs: 0})).operations, []);
+
+      const nextKey = operationKey();
+      const timed = await call('write', {operationKey: nextKey,
+        files: [{...writeArgs.files[0], path: 'scratch/next'}], waitMs: 100});
+      assert.equal(timed.structuredContent.phase, 'ADMITTED');
+      const nextId = String(timed.structuredContent.operationId);
+      assert.notEqual(nextId, id);
+      const status = await call('operation_status', {operationId: nextId, waitMs: 0});
+      assert.equal(status.structuredContent.phase, 'ADMITTED');
+      const waiting = call('operation_status', {operationId: nextId, waitMs: 10_000});
+      const cancelled = await call('cancel_operation', {operationId: nextId});
+      assert.equal(cancelled.structuredContent.phase, 'CANCELLED');
+      const woke = await waiting;
+      assert.equal(woke.structuredContent.operationId, nextId);
+      assert.equal(woke.structuredContent.phase, 'CANCELLED');
+      assert.equal(woke.structuredContent.effectState, 'NONE');
+      assert.deepEqual((await h.browser(f, 'poll', {waitMs: 0})).operations, []);
+    } finally { await h.close(); }
+  });
+
+test('CAP-004 actual SDK projects two committed batch capture slots without duplicate bytes',
+  {timeout:30_000},async()=>{
+    const fixture=await scopedFixture(true);
+    const {h,f,call}=fixture;
+    try{
+      const key=operationKey();
+      const admitted=await call('batch',{operationKey:key,actions:[
+        {tool:'capture_page_image',args:{format:'jpeg'}},
+        {tool:'capture_page_image',args:{format:'webp'}}]});
+      assert.equal(admitted.structuredContent.phase,'ADMITTED',JSON.stringify(admitted));
+      const id=String(admitted.structuredContent.operationId);
+      const poll=await h.browser(f,'poll',{waitMs:0});
+      assert.equal((poll.operations as Record<string,unknown>[])[0]?.operationId,id);
+      await h.browser(f,'reply',{operationId:id,phase:'RUNNING'});
+      const options={operation:{operationId:id,workspaceId:f.workspaceId,
+        epoch:Number(f.lease.epoch),bindingRevision:Number(f.lease.bindingRevision),
+        tabInstanceId:String(f.lease.tabInstanceId)},send:(body:Record<string,unknown>)=>h.browser(f,'image',body)};
+      const capture=(mime:keyof typeof captureFixtures)=>({width:2,height:3,mimeType:mime,
+        content:[{type:'image',mimeType:mime,data:captureFixtures[mime]}]});
+      await assert.rejects(uploadCaptureImageResult(capture('image/png'),options,0),/INVALID_IMAGE/);
+      await assert.rejects(uploadCaptureImageResult(capture('image/webp'),options,2),/SCOPE_DENIED/);
+      const first=await uploadCaptureImageResult(capture('image/jpeg'),options,0);
+      const second=await uploadCaptureImageResult(capture('image/webp'),options,1);
+      const steps=[first,second].map((result,index)=>({index,stepId:id+':'+index,
+        tool:'capture_page_image',status:'SUCCEEDED',effectState:'NONE',result}));
+      await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',result:{
+        operationId:id,status:'SUCCEEDED',effectState:'NONE',data:{status:'SUCCEEDED',effectState:'NONE',steps}}});
+      const expected=[capture('image/jpeg').content[0]!,capture('image/webp').content[0]!];
+      for(const receipt of [await call('operation_status',{operationId:id}),
+        await call('batch',{operationKey:key,actions:[
+          {tool:'capture_page_image',args:{format:'jpeg'}},
+          {tool:'capture_page_image',args:{format:'webp'}}]})]){
+        assert.equal(receipt.structuredContent.operationId,id);
+        assert.equal(receipt.structuredContent.phase,'SUCCEEDED');
+        assert.deepEqual(receipt.content.slice(1),expected);
+        for(const image of expected)assert.equal(JSON.stringify(receipt.structuredContent).includes(image.data),false);
+      }
+      assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+    }finally{await h.close();}
+  });
+
+test('CAP-004 valid inline PNG cannot bypass committed capture manifest through SDK status or cancel',
+  {timeout:30_000},async()=>{
+    const fixture=await scopedFixture(true);
+    const {h,call}=fixture;
+    try{
+      const admitted=await call('capture_page_image',{operationKey:operationKey()});
+      const id=String(admitted.structuredContent.operationId);
+      const pixels=captureFixtures['image/png'];
+      await finish(fixture,id,{width:2,height:3,content:[{type:'image',mimeType:'image/png',data:pixels}]});
+      for(const tool of ['operation_status','cancel_operation']){
+        const receipt=await call(tool,{operationId:id});
+        assert.equal(receipt.structuredContent.phase,'SUCCEEDED');
+        assert.equal(receipt.structuredContent.resultAvailability,'UNAVAILABLE');
+        assert.deepEqual(receipt.content.map(block=>block.type),['text']);
+        assert.equal(JSON.stringify(receipt).includes(pixels),false);
+      }
+    }finally{await h.close();}
+  });
+
+
+test('gateway terminal acknowledgement distinguishes exact committed receipts from late observations', {timeout:30000}, async()=>{
+ const fixture=await scopedFixture();
+ try {
+   const {h,f}=fixture;
+   const args={...writeArgs,operationKey:operationKey()};
+   const admitted=await fixture.call('write',args);
+   const id=String(admitted.structuredContent.operationId);
+   assert.ok(id&&id!=='undefined');
+   await h.browser(f,'poll',{waitMs:0});
+   await h.browser(f,'reply',{operationId:id,phase:'RUNNING'});
+   const result={operationId:id,status:'SUCCEEDED',effectState:'VERIFIED',data:{verified:true}};
+   const ack=await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',result});
+   assert.deepEqual(ack,{ok:true,terminalAccepted:true,operationId:id,phase:'SUCCEEDED'});
+   assert.deepEqual(await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',result}),ack);
+   const second=await fixture.call('write',{...writeArgs,operationKey:operationKey()});
+   const id2=String(second.structuredContent.operationId);
+   await h.browser(f,'poll',{waitMs:0});
+   await h.browser(f,'reply',{operationId:id2,phase:'RUNNING'});
+   await h.browser(f,'reply',{operationId:id2,phase:'UNKNOWN',result:{operationId:id2,status:'UNKNOWN',effectState:'POSSIBLE',error:{code:'EFFECT_UNKNOWN',message:'Uncertain fixture',retryable:false,recovery:'Inspect.'}}});
+   const late=await h.browser(f,'reply',{operationId:id2,phase:'SUCCEEDED',result:{...result,operationId:id2}});
+   assert.deepEqual(late,{ok:true,terminalAccepted:false,operationId:id2,phase:'SUCCEEDED'});
+   assert.equal((await fixture.call('operation_status',{operationId:id2})).structuredContent.phase,'UNKNOWN');
+ }finally{await fixture.h.close();}
+});

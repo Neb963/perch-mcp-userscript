@@ -1,7 +1,8 @@
-import { BrowserError, base64ToBytes, digest } from "../../userscript/src/native-types.js";
+import { BrowserError, base64ToBytes, digest } from "./native-types.js";
 import { decodePngInFirefox, verifyCapturedPng,
   type PngPixelDecoder } from "./capture-png.js";
-import type { PreviewCapturePort } from "../../userscript/src/development-preview.js";
+import { encodeVerifiedCapture } from './capture-encoding.js';
+import type { PreviewCapturePort } from "./development-preview.js";
 import { measurePreviewPixelRegion,
   samePreviewPixelRegion } from "./capture-geometry.js";
 import type { ExtensionSender } from "./state-broker.js";
@@ -61,7 +62,7 @@ export function createFirefoxPreviewCapturePort(
     const {envelope,identity,frame,document,sourceRevision,previewRevision,
       previewEpoch,maxDimension,maxWidth,maxHeight,signal}=input;
     if(signal.aborted)denied("Screenshot cancelled.","CANCELLED");
-    if(!envelope.permissions.includes("CAPTURE_PREVIEW"))
+    if(!envelope.permissions.includes("CAPTURE_PREVIEW")||!envelope.permissions.includes("PREVIEW_CONTROL"))
       denied("Current operation does not contain screenshot permission.","REVOKED");
     if(sourceRevision!==previewRevision)
       denied("Current PreviewRevision is stale.","STALE_REVISION");
@@ -82,6 +83,7 @@ export function createFirefoxPreviewCapturePort(
       sourceRevision,previewRevision,previewEpoch,
       deadlineMs:Math.min(envelope.deadlineMs,Date.now()+30000),
     };
+    const requestedAt=Date.now();
     const request=parseCaptureRequest({
       type:"PERCH_PREVIEW_CAPTURE_V1",requestId:crypto.randomUUID(),
       scope,region,maxDimension,
@@ -99,7 +101,13 @@ export function createFirefoxPreviewCapturePort(
     // Never trust malformed or stale extension messaging as pixels.
     if(!raw||typeof raw!=="object"||Array.isArray(raw))
       denied("Screenshot response was invalid.","INVALID_IMAGE");
-    const result=raw as Partial<CaptureServiceResult>;
+    const result=raw as Partial<CaptureServiceResult> & {code?:unknown};
+    // The background is an extension-owned endpoint. Propagate only its fixed,
+    // classified failures; never arbitrary text or data from a failed response.
+    if(result.ok!==true&&result.requestId===request.requestId&&typeof result.code==="string"&&
+      ["CAPTURE_DENIED","CAPTURE_FAILED","CAPTURE_BUSY","REVOKED","SCOPE_DENIED","STALE_REVISION","STALE_EPOCH",
+       "TIMEOUT","CANCELLED","INVALID_INPUT","INVALID_IMAGE","LIMIT_EXCEEDED","UNSUPPORTED_INTERFACE"].includes(result.code))
+      denied("Privileged capture rejected the current operation.",result.code);
     if(result.ok!==true||result.requestId!==request.requestId||
       !Array.isArray(result.content)||result.content.length!==1||
       result.content[0]?.type!=="image"||
@@ -110,7 +118,8 @@ export function createFirefoxPreviewCapturePort(
       result.byteLength!>1024*1024||
       !Number.isSafeInteger(result.width)||!Number.isSafeInteger(result.height)||
       result.width!<1||result.height!<1||
-      result.width!>maxDimension||result.height!>maxDimension)
+      result.width!>maxDimension||result.height!>maxDimension||
+      !Number.isSafeInteger(result.capturedAt)||result.capturedAt!<requestedAt||result.capturedAt!>Date.now())
       denied("Screenshot response did not verify the bound operation.","INVALID_IMAGE");
     const encoded=result.content[0].data;
     if(encoded.length===0 || encoded.length>Math.ceil(1024*1024/3)*4 ||
@@ -133,15 +142,15 @@ export function createFirefoxPreviewCapturePort(
        verified.width!==result.width ||
        verified.height!==result.height)
       denied("Screenshot metadata differs from decoded preview pixels.","INVALID_IMAGE");
+    const encodedImage=await encodeVerifiedCapture(verified,input.format,input.quality);
     // The background already checks before/after capture; this last content
     // fence closes the race between its response and result publication.
     await input.verifyCurrent();
     if(signal.aborted)denied("Screenshot was cancelled.","CANCELLED");
+    if(Date.now()>=scope.deadlineMs)denied("Screenshot authorization expired before publication.","TIMEOUT");
     const finalRegion=measurePreviewPixelRegion(frame,document,maxDimension);
     if(!samePreviewPixelRegion(finalRegion,region))
       denied("Preview geometry changed after screenshot response.","STALE_REVISION");
-    return {content:verified.content,
-      sha256:verified.sha256,byteLength:verified.length,
-      width:verified.width,height:verified.height};
+    return {...encodedImage,capturedAt:result.capturedAt!,region};
   } };
 }

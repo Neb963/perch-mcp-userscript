@@ -1,7 +1,12 @@
-import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
-import { classifyScopedKey, filterScopedKeys, type VerifiedStorageScope } from "./storage-scope.js";
-import { SCOPE_CHANNEL } from "./protocol.js";
+import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope, type VerifiedOperationJournal } from "./storage-scope.js";
+import { journalKey,journalOperationId,validateJournalRead,validateJournalWrite } from "./operation-journal-access.js";
+import { SCOPE_CHANNEL, LEASE_LIFECYCLE_CHANNEL } from "./protocol.js";
+import { executePrivateStaging } from "./private-staging.js";
+import { RestrictedPrivateCompute } from "./private-compute.js";
+import { RestrictedPrivateWrite } from "./private-write.js";
+import { BoundObjectStore } from "./binding-storage.js";
 import { StorageProofError, type ClaimedLease } from "./storage-lease-authority.js";
 import {physicalLocalKey,logicalLocalKey,
  type VerifiedAliasRoot} from "./storage-compat-keys.js";
@@ -31,7 +36,7 @@ const OPERATOR_STOP=/^perch:operator-stop:([a-f0-9]{64}):([A-Za-z0-9_-]{1,128})$
 /** A privileged active-document proof alone cannot grant access to state
  * explicitly stamped with a DIFFERENT extension installation identity.
  * This is a narrower fence, not a substitute for Connector/Workspace/Grant
- * ACLs still required by EX3.
+ * ACLs required for strict extension storage isolation.
  */
 export function ownedInstallationKey(key:string,installationId:string|undefined):boolean {
   if(key.startsWith(BINDING_DATA_PREFIX))
@@ -42,6 +47,10 @@ export function ownedInstallationKey(key:string,installationId:string|undefined)
 }
 const MAX_MESSAGE_BYTES = 384 * 1024;
 const MAX_RESULT_BYTES = 384 * 1024;
+const MAX_LIST_PAGE_BYTES = 256 * 1024;
+const MAX_LIST_KEYS = 4096;
+const MAX_LIST_PAGES = 64;
+const LIST_CURSOR = /^([a-f0-9]{64})\.([1-9][0-9]{0,3})$/;
 const REQUEST_ID = /^[a-f0-9-]{36}$/;
 export interface ExtensionSender {
   id?: string;
@@ -52,7 +61,7 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "get" | "set" | "delete" | "list";
+export type StorageOperation = "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
   requestId: string;
@@ -60,10 +69,16 @@ export interface StateRequest {
   key?: string;
   value?: unknown;
   scopeRequired?: true;
+  cursor?: string;
 }
 export type StateResponse =
-  | { ok: true; requestId: string; found?: boolean; value?: unknown; keys?: string[] }
+  | { ok: true; requestId: string; found?: boolean; value?: unknown; keys?: string[]; nextCursor?: string | null; removed?: number }
   | { ok: false; requestId: string; code: string };
+export interface LeaseLifecyclePort {
+  postMessage(message: unknown): void;
+  disconnect(): void;
+  onDisconnect: { addListener(listener: () => void): void };
+}
 export interface ExtensionRuntime {
   id: string;
   onMessage: {
@@ -71,6 +86,7 @@ export interface ExtensionRuntime {
       Promise<unknown> | undefined): void;
   };
   sendMessage(message: unknown): Promise<unknown>;
+  connect?(connectInfo: { name: string }): LeaseLifecyclePort;
 }
 function validPageUrl(value: string | undefined): boolean {
   if (typeof value !== "string" || value.length > 2048) return false;
@@ -97,6 +113,23 @@ export function authorizeStorageSender(sender: ExtensionSender, extensionId: str
     new URL(sender.url!).hash === new URL(sender.tab!.url!).hash &&
     (sender.origin === undefined || sender.origin === "https://perchance.org");
 }
+interface PinRequest {ownerEpoch:number;id:string;pinned:boolean}
+function validPinRequest(value:unknown):value is PinRequest{
+  if(!value||typeof value!=="object"||Array.isArray(value))return false;
+  const row=value as Record<string,unknown>;
+  return Object.keys(row).sort().join(",")==="id,ownerEpoch,pinned"&&
+    typeof row.ownerEpoch==="number"&&Number.isSafeInteger(row.ownerEpoch)&&row.ownerEpoch>0&&
+    typeof row.id==="string"&&/^[a-f0-9-]{36}$/.test(row.id)&&typeof row.pinned==="boolean";
+}
+interface RoomRequest {additionalBytes:number;additionalRecords:number;maxBytes:number}
+function validRoomRequest(value:unknown):value is RoomRequest{
+  if(!value||typeof value!=="object"||Array.isArray(value))return false;
+  const row=value as Record<string,unknown>;
+  return Object.keys(row).sort().join(",")==="additionalBytes,additionalRecords,maxBytes"&&
+    typeof row.additionalBytes==="number"&&Number.isSafeInteger(row.additionalBytes)&&row.additionalBytes>=0&&row.additionalBytes<=64*1024*1024&&
+    typeof row.additionalRecords==="number"&&Number.isSafeInteger(row.additionalRecords)&&row.additionalRecords>=0&&row.additionalRecords<=4096&&
+    typeof row.maxBytes==="number"&&Number.isSafeInteger(row.maxBytes)&&row.maxBytes>0&&row.maxBytes<=64*1024*1024;
+}
 function hasOwn(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value,key);
 }
@@ -107,20 +140,24 @@ export function parseStateRequest(value: unknown): StateRequest {
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
       !REQUEST_ID.test(row.requestId) ||
-      !["get","set","delete","list"].includes(String(row.op)))
+      !["check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
-  const allowed=op==="set" ? ["type","requestId","op","key","value"] :
-    op==="list" ? ["type","requestId","op","scopeRequired"] :
+  const allowed=op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
+    op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
+      op==="prune_checkpoints"||op==="collect_orphans"||op==="prune_operations"||op==="prune_transfers" ? ["type","requestId","op","key"] :
       ["type","requestId","op","key"];
   if (Object.keys(row).some(key=>!allowed.includes(key))) throw invalid();
   if (op==="list") {
     if (hasOwn(row,"key") || hasOwn(row,"value") ||
-       (hasOwn(row,"scopeRequired")&&row.scopeRequired!==true))throw invalid();
+       (hasOwn(row,"scopeRequired")&&row.scopeRequired!==true)||
+       (hasOwn(row,"cursor")&&(typeof row.cursor!=="string"||!LIST_CURSOR.test(row.cursor))))throw invalid();
   } else {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
-    if (op==="set" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+    if (op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+    if(op==="pin_checkpoint"&&!validPinRequest(row.value))throw invalid();
+    if(op==="check_binding_room"&&!validRoomRequest(row.value))throw invalid();
   }
   let json: string | undefined;
   try { json=JSON.stringify(row); } catch { throw invalid(); }
@@ -142,22 +179,27 @@ export type CurrentStorageScope = (sender: ExtensionSender) =>
   Promise<VerifiedStorageScope | null>;
 /** Background-derived approved pairing prefix; null means no authority. */
 export type OperatorReceiptPrefix = () => Promise<string|null>;
+export type CurrentOperationJournal = (sender:ExtensionSender,operationId:string)=>Promise<VerifiedOperationJournal|null>;
 /** Compare only immutable authority and current rights, never untrusted keys.
  * A browser document switch or loss of either lease invalidates the response.
  */
-function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope|null):boolean {
+function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope|null,requirePreviousFresh=true):boolean {
   if(!a||!b)return a===b;
-  const fields=(["installationId","workspaceId","connectorId",
+  const fields=(["installationId","pairingInstanceId","workspaceId","connectorId",
     "assignmentGeneration","bindingGeneration","bindingRevision","epoch",
     "nativeIdentityDigest","tabId","documentId"] as const);
   return fields.every(key=>a[key]===b[key]) &&
-    a.expiresAt>Date.now()&&b.expiresAt>Date.now() &&
+    (!requirePreviousFresh||a.expiresAt>Date.now())&&b.expiresAt>Date.now() &&
     [...a.permissions].sort().join(",")===[...b.permissions].sort().join(",");
 }
 export function installExtensionStateBroker(runtime: ExtensionRuntime,
     store: KeyValueStore, authorize: StateAuthorization,
     currentScope: CurrentStorageScope,
-    operatorReceiptPrefix: OperatorReceiptPrefix=async()=>null): void {
+    operatorReceiptPrefix: OperatorReceiptPrefix=async()=>null,
+    operationJournal:CurrentOperationJournal=async()=>null): void {
+  const stagingWriters=new Set<string>();
+  const privateCompute=new RestrictedPrivateCompute(store);
+  const privateWrite=new RestrictedPrivateWrite(store);
   runtime.onMessage.addListener((message,sender) => {
     if (!message || typeof message!=="object" || Array.isArray(message) ||
         (message as {type?:unknown}).type!==REQUEST_TYPE) return undefined;
@@ -175,14 +217,78 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // claimed inside a page-origin or content message. Missing/corrupt
         // identity must not expose historical foreign-installation data.
         const key=req.key??"";
+        if(req.op==="compute_private"||req.op==="stage_write"||req.op==="write_private"||req.op==="journal_get"||req.op==="journal_set"){
+          const id=journalOperationId(key);
+          if(!id)return {ok:false,requestId,code:"SCOPE_DENIED"};
+          const proof=await operationJournal(sender,id);
+          if(!proof){
+            // Only a missing established lease may request the client's one
+            // explicit background-restart bind. A denied original Grant cannot.
+            return {ok:false,requestId,code:await currentScope(sender)?"SCOPE_DENIED":"SCOPE_UNBOUND"};
+          }
+          const sameProof=(next:VerifiedOperationJournal|null)=>!!next&&
+            // The original compute proof is only the immutable identity baseline.
+            // Each potentially long publication boundary independently fetches a
+            // fresh, unexpired proof; it never spends the earlier proof again.
+            sameStorageAuthority(proof.scope,next.scope,req.op!=="compute_private"&&req.op!=="write_private")&&proof.operationId===next.operationId&&
+            proof.grantId===next.grantId&&proof.phase===next.phase&&proof.mayProgress===next.mayProgress&&proof.tool===next.tool&&
+            proof.deadlineMs===next.deadlineMs&&proof.terminalDigest===next.terminalDigest&&
+            JSON.stringify(proof.staging)===JSON.stringify(next.staging)&&
+            (req.op!=="compute_private"||JSON.stringify(proof.computePublication)===JSON.stringify(next.computePublication))&&
+            (req.op!=="write_private"||JSON.stringify(proof.writePublication)===JSON.stringify(next.writePublication));
+          const verify=async(mutated:boolean)=>{
+            try{
+              if(!(await authorize(sender,req))||!sameProof(await operationJournal(sender,id))||
+                await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||!(await authorize(sender,req)))throw Error("authority");
+            }catch{
+              throw new BrowserError(mutated?"STORAGE_EFFECT_UNKNOWN":"SCOPE_DENIED","Exact operation journal authority changed.");
+            }
+          };
+          if(proof.operationId!==id||journalKey(proof)!==key||proof.scope.expiresAt<=Date.now()||
+            await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||!(await authorize(sender,req)))
+            return {ok:false,requestId,code:"SCOPE_DENIED"};
+          if(req.op==="stage_write"||req.op==="compute_private"||req.op==="write_private"){
+            const binding=key.slice(0,key.lastIndexOf(':epoch:'));
+            if(stagingWriters.has(binding))throw new BrowserError("NATIVE_CONFLICT","Another staging request is still settling.");
+            stagingWriters.add(binding);
+            try {
+              const value=req.op==="compute_private"?await privateCompute.run(proof,req.value,verify):
+                req.op==="write_private"?await privateWrite.run(proof,req.value,verify):
+                await executePrivateStaging(store,proof,req.value,verify);
+              return {ok:true,requestId,value};
+            } finally {stagingWriters.delete(binding);}
+          }
+          const previous=await store.get<unknown>(key);
+          validateJournalRead(previous,proof);
+          if(req.op==="journal_get"){
+            if(previous!==undefined&&utf8.encode(JSON.stringify(previous)).length>MAX_RESULT_BYTES)
+              throw new BrowserError("LIMIT_EXCEEDED","Operation journal exceeds transport cap.");
+            await verify(false);
+            return {ok:true,requestId,found:previous!==undefined,...(previous!==undefined?{value:previous}:{})};
+          }
+          await validateJournalWrite(previous,req.value,proof);
+          await verify(false);
+          if(!store.compareAndSet)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic operation journal update unavailable.");
+          if(previous===undefined){
+            // Exact original operation authorizes internal bounded retention,
+            // not disclosure/enumeration of predecessor records to content.
+            const prefix=key.slice(0,key.lastIndexOf(':epoch:'));
+            if(!store.pruneBindingOperations)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic operation maintenance unavailable.");
+            await store.pruneBindingOperations(prefix,proof.scope.epoch);
+            await verify(false);
+          }
+          if(!await store.compareAndSet(key,previous,req.value))
+            throw new BrowserError("STALE_REVISION","Exact operation journal changed before commit.");
+          await verify(true);
+          return {ok:true,requestId};
+        }
         const receiptRequest=OPERATOR_RECEIPT.test(key);
         const stopRequest=OPERATOR_STOP.exec(key);
         const controlRequest=receiptRequest||!!stopRequest;
-        const globalRequest=req.op!=="list"&&classifyScopedKey(key,req.op,null)==="global";
+        const globalRequest=req.op!=="check_binding_room"&&req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&req.op!=="collect_orphans"&&req.op!=="prune_operations"&&req.op!=="prune_transfers"&&classifyScopedKey(key,req.op,null)==="global";
         // A stale lease must not prevent pairing recovery or exact
         // installation-owned operator metadata access. No bound data are
         // admitted through this path.
-        const verified=controlRequest||globalRequest?null:await currentScope(sender);
         const operatorPrefix=controlRequest||req.op==="list"?await operatorReceiptPrefix():null;
         const operatorReceipt=(key:string)=>!!operatorPrefix &&
           OPERATOR_RECEIPT.test(key) && key.startsWith(operatorPrefix);
@@ -192,14 +298,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           return {ok:false,requestId:req.requestId,code:"PAIRING_APPROVAL_REQUIRED"};
         if(stopRequest&&(!operatorStop||(req.op==="set"&&req.value!==true)))
           return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
-        if(req.op==="list"&&req.scopeRequired===true&&!verified)
-          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
-        if(req.op!=="list"&&!verified &&
-          (req.key?.startsWith("perch:binding-v2:")||
-           req.key?.startsWith("perch:workspace:")||
-           req.key?.startsWith("perch:operation:")))
-          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
-        const needsInstallationFence=!!verified||req.op==="list" ||
+        const needsInstallationFence=(!controlRequest&&!globalRequest)||req.op==="list" ||
           req.key?.startsWith(BINDING_DATA_PREFIX) ||
           req.key?.startsWith(BACKUP_SIGNING_PREFIX);
         const rawInstallation=needsInstallationFence
@@ -209,6 +308,17 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           throw new BrowserError("STORAGE_CORRUPT",
             "Extension-owned installation identity is invalid.");
         const installationId=rawInstallation as string|undefined;
+        const verified=controlRequest||globalRequest?null:await currentScope(sender);
+        // The active document may have navigated during the independent network proof.
+        if(!(await authorize(sender,req)))
+          return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
+        if(req.op==="list"&&req.scopeRequired===true&&!verified)
+          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
+        if(req.op!=="list"&&!verified &&
+          (req.key?.startsWith("perch:binding-v2:")||
+           req.key?.startsWith("perch:workspace:")||
+           req.key?.startsWith("perch:operation:")))
+          return {ok:false,requestId:req.requestId,code:"SCOPE_UNBOUND"};
         // The capability above is refreshed from authenticated Registry
         // authority; caller-provided key strings never establish scope.
         if(verified && verified.installationId!==installationId)
@@ -216,14 +326,12 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const postflight=async(mutated:boolean):Promise<void>=>{
           try {
             if(!(await authorize(sender,req))||
-               (!controlRequest&&!globalRequest&&!sameStorageAuthority(verified,await currentScope(sender))) ||
-               ((controlRequest||req.op==="list")&&operatorPrefix!==await operatorReceiptPrefix()))
+               ((controlRequest||req.op==="list")&&operatorPrefix!==await operatorReceiptPrefix())||
+               (!controlRequest&&!globalRequest&&!sameStorageAuthority(verified,await currentScope(sender)))||
+               (verified&&(await store.get<unknown>(PRIVATE_INSTALLATION_ID))!==verified.installationId)||
+               !(await authorize(sender,req)))
               throw new BrowserError("SCOPE_DENIED",
                 "Extension storage authority changed during the operation.");
-            if(verified &&
-              (await store.get<unknown>(PRIVATE_INSTALLATION_ID))!==verified.installationId)
-              throw new BrowserError("SCOPE_DENIED",
-                "Extension installation identity changed.");
           }catch{
             // A started IDB write may have committed: never claim success,
             // replay, roll back, or erase its unknown-effect evidence.
@@ -239,10 +347,97 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           // This list is control-plane metadata scoped to the approved
           // pairing, not a wildcard over other Workspaces or old identities.
           allowed.push(...keys.filter(operatorReceipt));
-          if (new TextEncoder().encode(JSON.stringify(allowed)).byteLength>MAX_RESULT_BYTES)
-            throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded transfer cap.");
+          // A legal 4,096-key Binding can exceed one message. Paginate
+          // metadata only, with no stored server-side cursor or cached authority.
+          const inventory=[...new Set(allowed)].sort();
+          if(inventory.length>MAX_LIST_KEYS)
+            throw new BrowserError("STORAGE_CORRUPT","Extension key inventory exceeded its record bound.");
+          const cursor=req.cursor?LIST_CURSOR.exec(req.cursor):null;
+          const offset=cursor?Number(cursor[2]):0;
+          if(offset>0&&offset>=inventory.length)
+            throw new BrowserError("STALE_REVISION","Extension key inventory changed during listing.");
+          const page:string[]=[];
+          let bytes=2; // JSON array delimiters; envelope has independent headroom.
+          for(let i=offset;i<inventory.length;i++){
+            const entryBytes=utf8.encode(JSON.stringify(inventory[i])).length+1;
+            if(bytes+entryBytes>MAX_LIST_PAGE_BYTES)break;
+            bytes+=entryBytes;
+            page.push(inventory[i]!);
+          }
+          if(!page.length&&offset<inventory.length)
+            throw new BrowserError("LIMIT_EXCEEDED","Extension key exceeds the listing page bound.");
+          const end=offset+page.length;
+          let nextCursor:string|null=null;
+          if(cursor||end<inventory.length){
+            const scope=verified?[
+              verified.installationId,verified.pairingInstanceId,verified.workspaceId,verified.connectorId,
+              verified.assignmentGeneration,verified.bindingGeneration,verified.bindingRevision,verified.epoch,
+              verified.nativeIdentityDigest,verified.tabId,verified.documentId,[...verified.permissions].sort(),
+            ]:null;
+            const fingerprint=await digest(JSON.stringify([scope,operatorPrefix,inventory]));
+            if(cursor&&cursor[1]!==fingerprint)
+              throw new BrowserError("STALE_REVISION","Extension key inventory changed during listing.");
+            if(end<inventory.length)nextCursor=fingerprint+"."+end;
+          }
           await postflight(false);
-          return {ok:true,requestId:req.requestId,keys:allowed};
+          return {ok:true,requestId:req.requestId,keys:page,nextCursor};
+        }
+        if(req.op==="check_binding_room"||req.op==="prune_checkpoints"||req.op==="pin_checkpoint"||req.op==="collect_orphans"||req.op==="prune_operations"||req.op==="prune_transfers"){
+          if(!verified||!verified.permissions.includes("READ_SOURCE")||(req.op!=="prune_operations"&&!verified.permissions.includes("WRITE_SOURCE")))
+            return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
+          const prefix=["perch","binding-v2",verified.installationId,verified.workspaceId,
+            verified.assignmentGeneration,verified.bindingGeneration,verified.nativeIdentityDigest].join(":");
+          // The request supplies only a stale-caller fence, never authority.
+          // A queued request from the predecessor may not operate on a new Binding.
+          if(key!==prefix+":epoch:"+verified.epoch)
+            throw new BrowserError("STALE_EPOCH","Checkpoint maintenance caller scope changed.");
+          await postflight(false);
+          if(req.op==="check_binding_room"){
+            if(!validRoomRequest(req.value))throw new BrowserError("INVALID_INPUT","Invalid Binding storage reservation size.");
+            const {additionalBytes,additionalRecords,maxBytes}=req.value;
+            const objects=new BoundObjectStore(store,{bindingPrefix:prefix,epochPrefix:key,epoch:verified.epoch,
+              readOnly:true,assertCurrent:()=>postflight(false)},maxBytes);
+            await objects.assertStorageRoom(additionalBytes,additionalRecords);
+            await postflight(false);
+            return {ok:true,requestId};
+          }
+          if(req.op==="pin_checkpoint"){
+            if(!store.setBindingCheckpointPin||!validPinRequest(req.value))
+              throw new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint pin unavailable.");
+            const {ownerEpoch,id,pinned}=req.value;
+            if(ownerEpoch>verified.epoch)throw new BrowserError("STALE_EPOCH","Checkpoint belongs to a newer Epoch.");
+            await store.setBindingCheckpointPin(prefix,verified.epoch,ownerEpoch,id,pinned);
+            await postflight(true);
+            return {ok:true,requestId:req.requestId};
+          }
+          const removed=req.op==="prune_transfers"
+            ? await (store.pruneBindingTransfers?.(prefix,verified.epoch) ??
+              Promise.reject(new BrowserError("STORAGE_UNSUPPORTED","Atomic transfer retention unavailable.")))
+            : req.op==="prune_operations"
+            ? await (store.pruneBindingOperations?.(prefix,verified.epoch) ??
+              Promise.reject(new BrowserError("STORAGE_UNSUPPORTED","Atomic operation retention unavailable.")))
+            : req.op==="collect_orphans"
+            ? await (store.collectBindingOrphans?.(prefix,verified.epoch) ??
+              Promise.reject(new BrowserError("STORAGE_UNSUPPORTED","Atomic orphan collection unavailable.")))
+            : await (store.pruneBindingCheckpoints?.(prefix,verified.epoch) ??
+              Promise.reject(new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint retention unavailable.")));
+          await postflight(removed>0);
+          return {ok:true,requestId:req.requestId,removed};
+        }
+        const predecessor=req.op==="set"?historicalFenceEpoch(key,req.value,verified):undefined;
+        if(predecessor!==undefined&&verified&&ownedInstallationKey(key,installationId)){
+          // Revalidate after asynchronous storage/authority reads and insert
+          // atomically; competing newer Epochs must never rewrite a fence.
+          if(!store.setIfAbsent)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic historical fence unavailable.");
+          await postflight(false);
+          const inserted=await store.setIfAbsent(key,req.value);
+          const observed=await store.get<{version?:unknown;supersedingEpoch?:unknown}>(key);
+          if(!observed||observed.version!==1||typeof observed.supersedingEpoch!=="number"||
+             !Number.isSafeInteger(observed.supersedingEpoch)||observed.supersedingEpoch<=predecessor||
+             observed.supersedingEpoch>verified.epoch)
+            throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Historical fence readback was not verified.");
+          await postflight(inserted);
+          return {ok:true,requestId:req.requestId};
         }
         if (!ownedInstallationKey(key,installationId) ||
             (!operatorStop&&!operatorReceipt(key) && classifyScopedKey(key,req.op,verified)==="deny"))
@@ -261,9 +456,17 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           return {ok:true,requestId:req.requestId,found:value!==undefined,
             ...(value!==undefined ? {value} : {})};
         }
+        // The initial proof and installation read can straddle a pairing,
+        // document or Grant change. Revalidate immediately before a bound
+        // mutation, not only after a possibly committed storage effect.
+        if(verified||controlRequest)await postflight(false);
         if (req.op==="set") await store.set(key,req.value);
         else if (req.op==="delete") {
-          if(operatorStop)await store.delete("perch:autoconnect-stop:"+stopRequest![2]);
+          if(operatorStop){
+            await store.delete("perch:autoconnect-stop:"+stopRequest![2]);
+            // The first delete may have committed even if authority is now lost.
+            await postflight(true);
+          }
           await store.delete(key);
         }
         await postflight(true);
@@ -283,6 +486,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
 export class BackgroundStateClient implements KeyValueStore {
   private lastLease?:ClaimedLease;
   private alias?:VerifiedAliasRoot;
+  private leasePort?:LeaseLifecyclePort;
   private readonly failures:Array<{at:number;operation:string;category:string;code:string;status?:number;elapsedMs?:number;traceId?:string}>=[];
   diagnostics(){return {failures:this.failures.map(row=>({...row}))};}
   constructor(private readonly runtime: ExtensionRuntime) {}
@@ -298,7 +502,17 @@ export class BackgroundStateClient implements KeyValueStore {
       throw error;
     }
   }
+  private closeLeasePort(suppressGatewayRelease:boolean):void{
+    const port=this.leasePort;
+    this.leasePort=undefined;
+    if(!port)return;
+    if(suppressGatewayRelease){
+      try{port.postMessage({type:"release-port-without-gateway"});}catch{ /* Ignore. */ }
+    }
+    try{port.disconnect();}catch{ /* Ignore. */ }
+  }
   private async bindLeaseInternal(lease:ClaimedLease):Promise<void>{
+    this.closeLeasePort(true);
     this.lastLease=undefined;
     this.alias=undefined;
     const requestId=crypto.randomUUID();
@@ -329,19 +543,40 @@ export class BackgroundStateClient implements KeyValueStore {
     physicalLocalKey("perch:lifecycle:proof",alias); // Validate fixed schema.
     this.alias=alias;
     this.lastLease=claim;
+    if(typeof this.runtime.connect==="function"){
+      const port=this.runtime.connect({name:LEASE_LIFECYCLE_CHANNEL});
+      port.onDisconnect.addListener(()=>{if(this.leasePort===port)this.leasePort=undefined;});
+      this.leasePort=port;
+    }
   }
-  async unbindLease():Promise<void>{
+  async unbindLease(releaseGateway=false):Promise<void>{
+    const port=this.leasePort;
+    this.leasePort=undefined;
     this.lastLease=undefined;
     this.alias=undefined;
-    const requestId=crypto.randomUUID();
-    const raw=(await this.runtime.sendMessage({
-      type:SCOPE_CHANNEL,action:"unbind",requestId,
-    })) as {ok?:unknown;requestId?:unknown}|undefined;
-    if(!raw||raw.ok!==true||raw.requestId!==requestId)
-      throw new BrowserError("SCOPE_UNAVAILABLE","Background lease release unconfirmed.");
+    if(port){
+      if(!releaseGateway){
+        try{port.postMessage({type:"release-port-without-gateway"});}catch{ /* Ignore. */ }
+      }else{
+        // Disconnect synchronously during unload before Conduits teardown or bfcache
+        // suspends Promise continuations; background onDisconnect releases the lease.
+        try{port.disconnect();}catch{ /* Ignore. */ }
+      }
+    }
+    try{
+      const requestId=crypto.randomUUID();
+      const raw=(await this.runtime.sendMessage({
+        type:SCOPE_CHANNEL,action:"unbind",requestId,
+        ...(releaseGateway?{release:true}:{}),
+      })) as {ok?:unknown;requestId?:unknown}|undefined;
+      if(!raw||raw.ok!==true||raw.requestId!==requestId)
+        throw new BrowserError("SCOPE_UNAVAILABLE","Background lease release unconfirmed.");
+    }finally{
+      try{port?.disconnect();}catch{ /* Ignore. */ }
+    }
   }
-  private async ask(op:StorageOperation,key?:string,value?:unknown):Promise<StateResponse>{
-    try{return await this.askRaw(op,key,value);}
+  private async ask(op:StorageOperation,key?:string,value?:unknown,cursor?:string):Promise<StateResponse>{
+    try{return await this.askRaw(op,key,value,cursor);}
     catch(error){
       const raw=error instanceof BrowserError?error.code:"STORAGE_EFFECT_UNKNOWN";
       const code=/^[A-Z][A-Z0-9_]{1,47}$/.test(raw)?raw:"STORAGE_EFFECT_UNKNOWN";
@@ -355,15 +590,18 @@ export class BackgroundStateClient implements KeyValueStore {
         (code==="PAIRING_APPROVAL_REQUIRED"?"Approve the current gateway in Firefox Setup.":code==="SCOPE_UNBOUND"?"Bind the exact current Workspace before accessing local browser state.":"Operation denied or unconfirmed; inspect the diagnostic report."));
     }
   }
-  private async askRaw(op: StorageOperation,key?:string,value?:unknown): Promise<StateResponse> {
+  private async askRaw(op: StorageOperation,key?:string,value?:unknown,cursor?:string): Promise<StateResponse> {
     const requestId=crypto.randomUUID();
     const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
     const request={type:REQUEST_TYPE,requestId,op,
-      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="set"?{value}:{}),
-      ...(op==="list"&&this.lastLease?{scopeRequired:true}:{})} as StateRequest;
+      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
+      ...(op==="list"&&this.lastLease?{scopeRequired:true}:{}),
+      ...(op==="list"&&cursor!==undefined?{cursor}:{})} as StateRequest;
     parseStateRequest(request);
     let raw=await this.runtime.sendMessage(request);
     if(raw&&typeof raw==="object"&&!Array.isArray(raw) &&
+       (raw as Partial<StateResponse>).requestId===requestId&&
+       (raw as Partial<StateResponse>).ok===false&&
        (raw as {code?:unknown}).code==="SCOPE_UNBOUND"&&this.lastLease) {
       // Exactly one fresh gateway validation after background restart.
       // Never retry an unacknowledged write or a revoked permit.
@@ -400,24 +638,97 @@ export class BackgroundStateClient implements KeyValueStore {
     return (response.found ? response.value : undefined) as T | undefined;
   }
   async set<T>(key:string,value:T):Promise<void> {await this.ask("set",key,value);}
-  async delete(key:string):Promise<void> {await this.ask("delete",key);}
-  async list():Promise<string[]> {
-    const response=await this.ask("list");
-    if (!response.ok || !Array.isArray(response.keys) ||
-        response.keys.some(k=>typeof k!=="string" || !k.startsWith("perch:")))
-      throw new BrowserError("STORAGE_CORRUPT","Invalid extension storage key response.");
-    const logical=response.keys.map(key=>logicalLocalKey(key,this.alias))
-      .filter((key):key is string=>typeof key==="string");
-    return [...new Set(logical)].sort();
+  async privateCompute(key:string,args:unknown):Promise<unknown>{
+    const response=await this.ask("compute_private",key,args);
+    if(!response.ok||!hasOwn(response,"value"))throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Restricted compute result missing.");
+    return response.value;
   }
-}
-
-/** Intended privileged entrypoint after exact sender/IDB verification.
- * EX1 XPI does not yet invoke this: retain an inactive release shell.
- */
-export function prepareBackgroundStateBroker(
-  runtime: ExtensionRuntime, factory: IDBFactory, authorize: StateAuthorization,
-  currentScope: CurrentStorageScope,
-): void {
-  installExtensionStateBroker(runtime,new FirefoxIndexedDbStore(factory),authorize,currentScope);
+  async stageTransfer(key:string,args:unknown):Promise<unknown>{
+    const response=await this.ask("stage_write",key,args);
+    if(!response.ok||!hasOwn(response,"value"))throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Private staging result missing.");
+    return response.value;
+  }
+  async writePrivate(key:string,args:unknown):Promise<unknown>{
+    const response=await this.ask("write_private",key,args);
+    if(!response.ok||!hasOwn(response,"value"))throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Private write result missing.");
+    return response.value;
+  }
+  async getOperationJournal<T>(key:string):Promise<T|undefined>{
+    const response=await this.ask("journal_get",key);
+    if(!response.ok||typeof response.found!=="boolean"||(response.found&&!hasOwn(response,"value")))
+      throw new BrowserError("STORAGE_CORRUPT","Invalid operation journal read response.");
+    return response.found?response.value as T:undefined;
+  }
+  async setOperationJournal<T>(key:string,value:T):Promise<void>{await this.ask("journal_set",key,value);}
+  async delete(key:string):Promise<void> {await this.ask("delete",key);}
+  async setBindingCheckpointPin(bindingPrefix:string,epoch:number,ownerEpoch:number,id:string,pinned:boolean):Promise<void>{
+    if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
+      throw new BrowserError("BINDING_MISMATCH","Checkpoint pin requires the exact current Binding.");
+    await this.ask("pin_checkpoint",bindingPrefix+":epoch:"+epoch,{ownerEpoch,id,pinned});
+  }
+  async checkBindingRoom(bindingPrefix:string,epoch:number,additionalBytes:number,additionalRecords:number,maxBytes:number):Promise<void>{
+    await this.ask("check_binding_room",bindingPrefix+":epoch:"+epoch,
+      {additionalBytes,additionalRecords,maxBytes});
+  }
+  async pruneBindingOperations(bindingPrefix:string,epoch:number):Promise<number>{
+    if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
+      throw new BrowserError("SCOPE_DENIED","Operation maintenance requires the current exact Binding.");
+    const result=await this.ask("prune_operations",bindingPrefix+":epoch:"+epoch);
+    if(!result.ok||typeof result.removed!=="number"||!Number.isSafeInteger(result.removed)||result.removed<0||result.removed>32)
+      throw new BrowserError("STORAGE_CORRUPT","Invalid operation maintenance acknowledgement.");
+    return result.removed;
+  }
+  async pruneBindingTransfers(bindingPrefix:string,epoch:number):Promise<number>{
+    if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
+      throw new BrowserError("BINDING_MISMATCH","Transfer maintenance requires the exact current Binding.");
+    const result=await this.ask("prune_transfers",bindingPrefix+":epoch:"+epoch);
+    if(!result.ok||typeof result.removed!=="number"||!Number.isSafeInteger(result.removed)||result.removed<0||result.removed>32)
+      throw new BrowserError("STORAGE_CORRUPT","Invalid transfer maintenance acknowledgement.");
+    return result.removed;
+  }
+  async collectBindingOrphans(bindingPrefix:string,epoch:number):Promise<number>{
+    if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
+      throw new BrowserError("BINDING_MISMATCH","Orphan collection requires the exact current Binding.");
+    const result=await this.ask("collect_orphans",bindingPrefix+":epoch:"+epoch);
+    if(!result.ok||typeof result.removed!=="number"||!Number.isInteger(result.removed)||result.removed<0||result.removed>32)
+      throw new BrowserError("STORAGE_CORRUPT","Invalid orphan collection response.");
+    return result.removed;
+  }
+  async pruneBindingCheckpoints(bindingPrefix:string,epoch:number):Promise<number>{
+    if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)
+      throw new BrowserError("BINDING_MISMATCH","Checkpoint maintenance requires the exact current Binding.");
+    const result=await this.ask("prune_checkpoints",bindingPrefix+":epoch:"+epoch);
+    if(!result.ok||typeof result.removed!=="number"||!Number.isInteger(result.removed)||result.removed<0||result.removed>8)
+      throw new BrowserError("STORAGE_CORRUPT","Invalid checkpoint retention response.");
+    return result.removed;
+  }
+  async list():Promise<string[]> {
+    const alias=this.alias;
+    const physical:string[]=[];
+    let cursor:string|undefined;
+    for(let page=0;page<MAX_LIST_PAGES;page++){
+      const response=await this.ask("list",undefined,undefined,cursor);
+      if(alias?.epochPrefix!==this.alias?.epochPrefix||alias?.epoch!==this.alias?.epoch)
+        throw new BrowserError("STALE_EPOCH","Binding changed during extension key listing.");
+      if(!response.ok||!Array.isArray(response.keys)||
+         response.keys.some(k=>typeof k!=="string"||!k.startsWith("perch:")||k.length>512))
+        throw new BrowserError("STORAGE_CORRUPT","Invalid extension storage key response.");
+      for(const key of response.keys){
+        if(physical.length>=MAX_LIST_KEYS||(physical.length>0&&physical[physical.length-1]!>=key))
+          throw new BrowserError("STORAGE_CORRUPT","Extension key listing is unordered or exceeds its bound.");
+        physical.push(key);
+      }
+      if(response.nextCursor===null||response.nextCursor===undefined){
+        const logical=physical.map(key=>logicalLocalKey(key,alias))
+          .filter((key):key is string=>typeof key==="string");
+        return [...new Set(logical)].sort();
+      }
+      const next=typeof response.nextCursor==="string"?LIST_CURSOR.exec(response.nextCursor):null;
+      if(!next||!response.keys.length||Number(next[2])!==physical.length||
+         (cursor&&cursor.split(".")[0]!==next[1]))
+        throw new BrowserError("STORAGE_CORRUPT","Invalid extension key listing continuation.");
+      cursor=response.nextCursor;
+    }
+    throw new BrowserError("LIMIT_EXCEEDED","Extension key listing exceeded its page bound.");
+  }
 }

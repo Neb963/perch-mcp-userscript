@@ -46,7 +46,9 @@ test('F10 v2 workspace_status is scope-safe and distinguishes heartbeat from sou
   assert.equal(detailed.dirty,null);
   assert.equal(detailed.freshness,'UNKNOWN');
   assert.equal((detailed.capabilities as Record<string,Record<string,unknown>>).sourceWrite?.permitted,false);
-  assert.equal((detailed.capabilities as Record<string,Record<string,unknown>>).capture?.availability,'UNSUPPORTED_INTERFACE');
+  assert.equal((detailed.capabilities as Record<string,Record<string,unknown>>).capture?.availability,'DENIED');
+  assert.equal((detailed.capabilities as Record<string,Record<string,unknown>>).compute?.availability,'DENIED');
+  assert.deepEqual(detailed.developmentProfile,{permitted:false,missingPermissions:['WRITE_SOURCE','PREVIEW_CONTROL','COMPUTE','CAPTURE_PREVIEW'],ready:false,reason:'MISSING_PERMISSION'});
   assert.deepEqual((detailed.diagnostics as Record<string,unknown>).blockers,['NO_OBSERVATION']);
   assert.equal((detailed.negotiatedLimits as Record<string,unknown>).maxBatchActions,32);
   await assert.rejects(status({target,verifySource:true}),/UPGRADE_REQUIRED/);
@@ -70,7 +72,7 @@ test('F23 gateway management state safely reports v2 rollout gates and preserves
   assert.equal(rollout.developmentContractV2ExecutionEnabled,false);
   assert.equal(rollout.binaryPayloadsEnabled,true);
   assert.equal(rollout.canonicalStorageMode,'legacy');
-  assert.equal(rollout.actualPixelCapture,'UNSUPPORTED_INTERFACE');
+  assert.equal(rollout.actualPixelCapture,'UNQUALIFIED');
   assert.equal(rollout.accountQuotaKnown,false);
   assert.equal(rollout.oauthGrantPersistence,'UNTIL_REVOKED');
   assert.equal(rollout.oauthAccessTokenTtlSeconds,24*86400);
@@ -80,4 +82,89 @@ test('F23 gateway management state safely reports v2 rollout gates and preserves
     'Only explicitly allowlisted non-secret token lifetime metadata may appear in rollout status.');
   assert.equal(connector.contractVersion,2);
  }finally{await h.close();}
+});
+
+test('C16 gateway admin rollout and workspaces use the single scoped capability projection cleanly', async () => {
+  const h = await createCapacityHarness(0, {
+    DEVELOPMENT_CONTRACT_V2_ENABLED: 'true',
+    DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED: 'true',
+  });
+  try {
+    const devPermissions = ['READ_SOURCE', 'WRITE_SOURCE', 'PREVIEW_CONTROL', 'COMPUTE', 'CAPTURE_PREVIEW'];
+    const initial = await h.get(admin + '/state');
+    const connector = await h.request(admin + '/connectors', {
+      expectedRevision: initial.revision,
+      label: 'Capability projection Connector',
+      permissionCeiling: ['READ_SOURCE', 'WRITE_SOURCE', 'PREVIEW_CONTROL', 'COMPUTE'],
+    });
+    const workspace = await h.request(admin + '/workspaces', {
+      label: 'Capability Workspace',
+      contractVersion: 2,
+      connectorId: connector.id,
+      expectedConnectorRevision: connector.revision,
+      permissions: devPermissions,
+    });
+    const binding = {
+      generatorId: 'cap-proj',
+      slug: 'cap-proj',
+      draftId: '',
+      browserInstallationId: 'capacity-browser',
+    };
+    const proof = await h.executionRequest('/api/v1/tab/rebind-proof', {
+      workspaceId: workspace.id,
+      expectedRevision: workspace.revision,
+      binding,
+      tabInstanceId: 'cap-doc',
+      adapterVersion: '2',
+    });
+    const bound = await h.request(admin + '/workspaces/' + workspace.id + '/rebind', {
+      expectedRevision: workspace.revision,
+      expectedConnectorRevision: connector.revision,
+      binding,
+      bindingProof: proof.proof,
+    });
+    const lease = await h.executionRequest('/api/v1/tab/claim', {
+      workspaceId: workspace.id,
+      binding,
+      tabInstanceId: 'cap-doc',
+      adapterVersion: '2',
+    });
+    assert.equal(((await h.get(admin + '/state')).rollout as Record<string, unknown>).actualPixelCapture, 'UNQUALIFIED');
+
+    await h.request('/api/v1/tab/heartbeat', {
+      workspaceId: workspace.id,
+      epoch: lease.epoch,
+      tabInstanceId: lease.tabInstanceId,
+      dirty: false,
+      capabilities: {
+        sourceRead: 'READY',
+        sourceWrite: 'READY',
+        preview: 'READY',
+        capture: 'READY',
+        compute: 'READY',
+        save: 'NOT_SUPPORTED',
+      },
+    }, String(lease.leaseCredential));
+
+    const stateAfter = await h.get(admin + '/state');
+    assert.equal((stateAfter.rollout as Record<string, unknown>).actualPixelCapture, 'READY');
+    const adminWs = await h.get(admin + '/workspaces/' + workspace.id);
+    assert.deepEqual([...(adminWs.effectivePermissions as string[])].sort(), ['COMPUTE', 'PREVIEW_CONTROL', 'READ_SOURCE', 'WRITE_SOURCE']);
+    assert.equal((adminWs.developmentProfile as Record<string, unknown>).permitted, false);
+    assert.deepEqual((adminWs.developmentProfile as Record<string, unknown>).missingPermissions, ['CAPTURE_PREVIEW']);
+    assert.equal(((adminWs.capabilities as Record<string, Record<string, unknown>>).capture)?.availability, 'DENIED');
+    assert.equal(((adminWs.capabilities as Record<string, Record<string, unknown>>).compute)?.availability, 'READY');
+
+    const listed = ((await h.get(admin + '/workspaces')).items as Record<string, unknown>[])[0]!;
+    assert.deepEqual(listed.capabilities, adminWs.capabilities);
+    assert.deepEqual(listed.developmentProfile, adminWs.developmentProfile);
+
+    await h.update(admin + '/workspaces/' + workspace.id, {
+      expectedRevision: bound.revision,
+      paused: true,
+    });
+    assert.equal(((await h.get(admin + '/state')).rollout as Record<string, unknown>).actualPixelCapture, 'UNQUALIFIED');
+  } finally {
+    await h.close();
+  }
 });

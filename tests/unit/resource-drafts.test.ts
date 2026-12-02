@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DocumentDraftStore } from "../../apps/userscript/src/resource-drafts.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
+import { DocumentDraftStore } from "../../apps/extension/src/resource-drafts.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
 test("simultaneous documents preserve independent unpublished drafts and delete only their own", async () => {
   const store = new MemoryStore(),
     a = new DocumentDraftStore(store, "doc-a"),

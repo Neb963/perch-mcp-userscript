@@ -6,6 +6,7 @@ export const MAX_ACCESS_TOKEN_TTL_SECONDS = 10 * 365 * 86400;
  * scheduling margin. This bounds the default, not revocable consent. */
 export const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 24 * 86400;
 export const MAX_SINGLE_TIMER_MS = 2_147_483_647;
+export const AUTHORIZATION_CODE_TTL_MS = 60_000;
 export function persistentAccessTokenTTL(raw: string | undefined): number {
   // The pinned SDK accepted ten-year tokens, but Chromium clamps timers beyond
   // 2^31-1 milliseconds to near-zero. A client that schedules its refresh by
@@ -20,14 +21,18 @@ export function persistentAccessTokenTTL(raw: string | undefined): number {
   return ttl;
 }
 
-type GrantLifetime = { contractVersion?: number; state: string; expiresAt: number | null; revokedAt?: number };
+type GrantLifetime = { contractVersion?: number; state: string; expiresAt: number | null; revokedAt?: number; authorizationCodeExpiresAt?:number; authorizationCodeExchangeStarted?:boolean };
 export function grantIsActive(grant: GrantLifetime | null | undefined, now = Date.now()): boolean {
   if (!grant || grant.state !== 'active') return false;
+  if(grant.authorizationCodeExpiresAt!==undefined&&!grant.authorizationCodeExchangeStarted&&
+    (!Number.isSafeInteger(grant.authorizationCodeExpiresAt)||grant.authorizationCodeExpiresAt<=now))return false;
   return grant.contractVersion === 2 && grant.expiresAt === null ||
     typeof grant.expiresAt === 'number' && Number.isSafeInteger(grant.expiresAt) && grant.expiresAt > now;
 }
 export function grantCleanupDue(grant: GrantLifetime, now: number): boolean {
   if (grant.state === 'revoked' && Number.isSafeInteger(grant.revokedAt))
     return grant.revokedAt! + 7 * 86400000 < now;
-  return typeof grant.expiresAt === 'number' && Number.isSafeInteger(grant.expiresAt) && grant.expiresAt < now;
+  return (grant.authorizationCodeExpiresAt!==undefined&&!grant.authorizationCodeExchangeStarted&&
+    Number.isSafeInteger(grant.authorizationCodeExpiresAt)&&grant.authorizationCodeExpiresAt<=now)||
+    typeof grant.expiresAt === 'number' && Number.isSafeInteger(grant.expiresAt) && grant.expiresAt < now;
 }

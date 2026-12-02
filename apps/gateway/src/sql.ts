@@ -5,6 +5,12 @@ export const WORKSPACE_JOURNAL_IDLE_KEY = "workspace-journal-idle/v1";
 /** SQLite-backed chunked records; every mutation runs within transactionSync. */
 export class SqlRecords {
   private depth = 0;
+  private committedCallbacks: (()=>void)[] = [];
+  /** In-memory hints only; rolled-back transactions never wake observers. */
+  afterCommit(callback:()=>void):void {
+    if(this.depth)this.committedCallbacks.push(callback);
+    else callback();
+  }
   get inTransaction():boolean {return this.depth>0;}
   private usage: SqlUsage = { reads: 0, writes: 0, statements: 0, unmetered: 0 };
   constructor(private storage: DurableObjectStorage) {
@@ -84,9 +90,19 @@ export class SqlRecords {
   }
   transaction<T>(fn: () => T): T {
     if (this.depth) return fn();
-    return this.storage.transactionSync(() => {
-      this.depth++;
-      try { return fn(); } finally { this.depth--; }
-    });
+    try {
+      const result=this.storage.transactionSync(() => {
+        this.depth++;
+        try { return fn(); } finally { this.depth--; }
+      });
+      const callbacks=this.committedCallbacks.splice(0);
+      for(const callback of callbacks) {
+        try { callback(); } catch { /* advisory notification cannot undo a commit */ }
+      }
+      return result;
+    } catch(error) {
+      this.committedCallbacks.length=0;
+      throw error;
+    }
   }
 }

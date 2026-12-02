@@ -4,9 +4,12 @@ import { build } from "esbuild";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
 
-test("bundled Violentmonkey content script reads real Firefox page identity without unisolating credentials", async () => {
+test("bundled Firefox wrapper and native adapter probe exact page identity without privileged storage", async () => {
   const bundled = await build({
-    entryPoints: ["apps/userscript/src/main.ts"],
+    stdin:{contents:`import {NativeAdapter} from "./apps/extension/src/adapter.js";
+import {resolveNativePageRealm} from "./apps/extension/src/page-context.js";
+globalThis.probePromise = new NativeAdapter(resolveNativePageRealm(globalThis.isolatedWindow)).probe();`,
+      resolveDir:process.cwd(),loader:"ts"},
     bundle: true,
     write: false,
     platform: "browser",
@@ -17,23 +20,6 @@ test("bundled Violentmonkey content script reads real Firefox page identity with
   const dom = new JSDOM("<!doctype html><body></body>", {
     url: "https://perchance.org/aleph-alpha#edit",
   });
-  let capturedShadow: ShadowRoot | undefined;
-  // jsdom cannot construct a real trusted MouseEvent. Capture the native
-  // manager listener and invoke it as the browser would after trusted input.
-  // Do not weaken the production event.isTrusted security gate.
-  const buttonListeners = new WeakMap<HTMLButtonElement, EventListenerOrEventListenerObject>();
-  const originalAddListener = dom.window.EventTarget.prototype.addEventListener;
-  dom.window.EventTarget.prototype.addEventListener = function (type, callback, options) {
-    if (type === "click" && this instanceof dom.window.HTMLButtonElement && callback)
-      buttonListeners.set(this, callback);
-    return originalAddListener.call(this, type, callback, options);
-  };
-  const nativeAttach = dom.window.Element.prototype.attachShadow;
-  dom.window.Element.prototype.attachShadow = function (options: ShadowRootInit) {
-    const shadow = nativeAttach.call(this, options);
-    capturedShadow = shadow;
-    return shadow;
-  };
   const page = {
     app: { data: { generator: { id: 142, name: "aleph-alpha" } } },
     srcState: {
@@ -50,52 +36,17 @@ test("bundled Violentmonkey content script reads real Firefox page identity with
     aiAgentActivityState: () => ({ active: false, unknown: false, reason: "" }),
     __aiGeneratorGuard: { blocked: () => false },
   };
-  // Content-context unsafeWindow cannot see page globals directly.
-  const unsafeWindow = { wrappedJSObject: page };
-  const values = new Map<string, unknown>();
-  let menu: (() => void) | undefined;
-  const context = vm.createContext({
-    window: dom.window,
-    document: dom.window.document,
-    location: dom.window.location,
-    unsafeWindow,
-    GM_info: { injectInto: "content", version: "synthetic", scriptHandler: "Violentmonkey" },
-    GM_getValue: (key: string) => values.get(key),
-    GM_setValue: (key: string, value: unknown) => values.set(key, value),
-    GM_deleteValue: (key: string) => values.delete(key),
-    GM_listValues: () => [...values.keys()],
-    GM_registerMenuCommand: (_label: string, callback: () => void) => { menu = callback; },
-    GM_setClipboard: () => {},
-    crypto, fetch: async () => { throw new Error("No remote fetch in read-only probe test"); },
-    TextEncoder, TextDecoder, Blob, URL, AbortSignal, AbortController, console,
-    setTimeout, clearTimeout, setInterval, clearInterval, structuredClone, atob, btoa,
-  });
+  const isolatedWindow={wrappedJSObject:page,storage:()=>assert.fail("No privileged access")};
+  const context=vm.createContext({window:dom.window,document:dom.window.document,
+    location:dom.window.location,isolatedWindow,crypto,TextEncoder,TextDecoder,
+    Blob,URL,AbortSignal,AbortController,console,setTimeout,clearTimeout,structuredClone,atob,btoa});
   try {
-    vm.runInContext(bundled.outputFiles[0]!.text, context);
-    dom.window.document.dispatchEvent(new dom.window.Event("DOMContentLoaded"));
-    for (let i = 0; i < 40 && !menu; i++)
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    assert.ok(menu, "menu is registered in isolated VM realm");
-    menu();
-    for (let i = 0; i < 40 && !capturedShadow?.textContent?.includes("Read-only editor probe"); i++)
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    assert.ok(capturedShadow, "manager uses isolated shadow root");
-    const buttons = [...capturedShadow!.querySelectorAll("button")];
-    const probe = buttons.find((element) => element.textContent?.includes("Read-only editor probe"));
-    assert.ok(probe, "manager exposes a read-only capability probe");
-    const trustedListener = buttonListeners.get(probe);
-    assert.equal(typeof trustedListener, "function");
-    (trustedListener as EventListener).call(probe, { isTrusted: true } as MouseEvent);
-    for (let i = 0; i < 40 && !capturedShadow!.textContent?.includes('"generatorId": "142"'); i++)
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    const output = capturedShadow!.textContent || "";
-    assert.match(output, /generatorId/);
-    assert.match(output, /142/);
-    assert.match(output, /aleph-alpha/);
-    assert.equal(values.has("perch:pairing"), false, "read-only inspection does not persist pairing credentials");
-    assert.ok([...values.keys()].every((key) => !/credential|secret|token/i.test(key)), "no secret storage is created by the probe");
-    assert.equal((unsafeWindow as Record<string, unknown>).GM_getValue, undefined, "GM APIs are not exported to page");
-  } finally {
-    dom.window.close();
-  }
+    vm.runInContext(bundled.outputFiles[0]!.text,context);
+    const probe=await context.probePromise;
+    assert.equal(probe.ready,true);
+    assert.equal(probe.identity.generatorId,"142");
+    assert.equal(probe.identity.slug,"aleph-alpha");
+    assert.equal(probe.identity.draftId,"");
+    assert.equal("storage" in page,false);
+  }finally{dom.window.close();}
 });

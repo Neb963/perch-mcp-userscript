@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { BrowserError } from "../../apps/userscript/src/native-types.js";
-import { DevelopmentPreview } from "../../apps/userscript/src/development-preview.js";
-import type { DevelopmentContext } from "../../apps/userscript/src/development-v2.js";
-import type { FilesystemCallScope } from "../../apps/userscript/src/filesystem-v2.js";
+import { BrowserError } from "../../apps/extension/src/native-types.js";
+import { DevelopmentPreview } from "../../apps/extension/src/development-preview.js";
+import type { DevelopmentContext } from "../../apps/extension/src/development-v2.js";
+import type { FilesystemCallScope } from "../../apps/extension/src/filesystem-v2.js";
 
 /** The real DevelopmentPreview.run capture branch is used. The native
  * adapter, Firefox pixel port and Registry permits remain synthetic; these
@@ -26,7 +26,8 @@ function harness(permit: (count:number)=>Promise<void> = async()=>{}) {
       captureCount++;
       await input.verifyCurrent();
       return {content:[{type:"image",mimeType:"image/png",data:"AA=="}],
-        sha256:"f".repeat(64),byteLength:1,width:100,height:100};
+        sha256:"f".repeat(64),byteLength:1,width:100,height:100,capturedAt:Date.now(),
+        region:{x:0,y:0,width:100,height:100,logicalWidth:100,logicalHeight:100,dpr:1,displayScale:1}};
     }},
     epoch:7,sequence:0,dropped:0,retainedBytes:0,diagnostics:[],
     previousDiagnostics:new Map(),
@@ -69,6 +70,9 @@ test("capture requires two separate Registry segment permits around Firefox pixe
     assert.equal(result.sourceRevision,"r1");
     assert.equal(result.previewRevision,"r1");
     assert.equal(Array.isArray(result.content),true);
+    assert.equal(result.target,"w2.ws1.1.1");
+    assert.deepEqual(result.logicalViewport,{width:100,height:100});
+    assert.equal(result.previewFreshness,"FRESH");
   }finally{testCase.close();}
 });
 

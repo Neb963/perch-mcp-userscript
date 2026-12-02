@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { executeCompute, createComputeWorkerClient, runComputeWorker, ExecutionError, type ComputeFileBroker, type ComputeWrite } from '../../apps/userscript/src/compute.js';
-import { PreviewAdapter, createNativePreviewBridge } from '../../apps/userscript/src/preview.js';
-import { fetchPublic, validatePublicFetchUrl } from '../../apps/userscript/src/public-fetch.js';
+import { executeCompute, createComputeWorkerClient, runComputeWorker, ExecutionError, type ComputeFileBroker, type ComputeWrite } from '../../apps/extension/src/compute.js';
+import { PreviewAdapter, createNativePreviewBridge } from '../../apps/extension/src/preview.js';
+import { fetchPublic, validatePublicFetchUrl } from '../../apps/extension/src/public-fetch.js';
 
 function fixture() {
   const files = new Map<string, Uint8Array>([['main.pjs', new TextEncoder().encode('hello')], ['scratch/binary', new Uint8Array([0, 255, 128])]]);
@@ -136,7 +136,7 @@ test('preview revision/freshness, preamble, viewport/reset and frame generation 
 
 test('guest cannot swallow unknown child effect and commit later writes',async()=>{
   const f=fixture();
-  await assert.rejects(executeCompute({js:'try {await tools.upload_file({path:"scratch/a"})} catch {} await fs.writeTextFile("scratch/after","unsafe"); return "success";',files:f.broker,tools:{call:async()=>({status:'UNKNOWN'})}}),(e:ExecutionError)=>e.effectState==='UNKNOWN');
+  await assert.rejects(executeCompute({js:'try {await tools.page_eval({js:"return 1"})} catch {} await fs.writeTextFile("scratch/after","unsafe"); return "success";',files:f.broker,tools:{call:async()=>({status:'UNKNOWN'})}}),(e:ExecutionError)=>e.effectState==='UNKNOWN');
   assert.equal(f.files.has('scratch/after'),false);
 });
 
@@ -223,4 +223,144 @@ test('viewport verification cannot certify a replaced native frame even with mat
   assert.equal(frames[0]?.getAttribute('style'),null);
   assert.equal(frames[1]?.getAttribute('style'),null);
   dom.window.close();
+});
+
+test('COMPUTE-004 guest cannot catch a read/write/console/broker limit and publish',async()=>{
+  for(const js of [
+    'await fs.writeTextFile("scratch/staged","x");try{await fs.readTextFile("main.pjs")}catch{}return 1;',
+    'await fs.writeTextFile("scratch/staged","x");try{await fs.writeTextFile("scratch/staged","y")}catch{}return 1;',
+    'await fs.writeTextFile("scratch/staged","x");try{console.log("x".repeat(65537))}catch{}return 1;',
+    'await fs.writeTextFile("scratch/staged","x");for(let i=0;i<1001;i++)fs.list().catch(()=>{});return 1;',
+  ]){
+    const f=fixture();
+    await assert.rejects(executeCompute({js,files:f.broker,
+      fileAccess:{read:['main.pjs'],write:['scratch/staged'],maxReads:0,maxWrites:1}}),
+      (error:ExecutionError)=>error.code==='LIMIT_EXCEEDED'&&error.effectState==='NONE');
+    assert.equal(f.files.has('scratch/staged'),false);
+  }
+});
+
+test('COMPUTE-001 failed Worker startup message terminates immediately and reports unavailable',async()=>{
+  const f=fixture();let terminated=0;
+  const client=createComputeWorkerClient('fixed',()=>({onmessage:null,onerror:null,
+    postMessage(){throw new Error('synthetic startup failure');},terminate(){terminated++;}}));
+  await assert.rejects(client.execute({js:'return 1;',files:f.broker}),{code:'UNSUPPORTED_INTERFACE'});
+  assert.equal(terminated,1);
+});
+
+
+test('COMPUTE-001 cancellation before queued broker dispatch prevents invocation and reports no effect',async()=>{
+  const f=fixture(),abort=new AbortController();
+  let invoked=0,terminated=0;
+  f.broker.writeBatch=async()=>{invoked++;return {revision:'unexpected'};};
+  const client=createComputeWorkerClient('fixed',()=>{
+    const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+      postMessage(message:unknown){
+        if((message as {type:string}).type==='start'){
+          worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+          abort.abort();
+        }
+      },terminate(){terminated++;}};
+    return worker;
+  });
+  await assert.rejects(client.execute({js:'return 1;',files:f.broker,signal:abort.signal}),
+    {code:'CANCELLED',effectState:'NONE'});
+  await new Promise<void>(resolve=>queueMicrotask(resolve));
+  assert.equal(invoked,0);
+  assert.equal(terminated,1);
+});
+
+test('COMPUTE-001 failed broker reply terminates once without retry or unhandled rejection',async()=>{
+  for(const failBroker of [false,true]){
+    const f=fixture();let replies=0,terminated=0,invoked=0;
+    f.broker.revision=async()=>{invoked++;if(failBroker)throw new Error('synthetic broker error');return '1';};
+    const client=createComputeWorkerClient('fixed',()=>{
+      const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+        postMessage(message:unknown){
+          if((message as {type:string}).type==='start')
+            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
+          else {replies++;throw new Error('synthetic reply failure');}
+        },terminate(){terminated++;}};
+      return worker;
+    });
+    await assert.rejects(client.execute({js:'return 1;',files:f.broker,timeoutMs:1000}),
+      {code:'UNSUPPORTED_INTERFACE',effectState:'NONE'});
+    assert.equal(invoked,1);assert.equal(replies,1);assert.equal(terminated,1);
+  }
+});
+
+test('COMPUTE-001 deadline before queued broker dispatch prevents invocation and reports no effect',async()=>{
+  const f=fixture();let invoked=0,terminated=0;
+  f.broker.writeBatch=async()=>{invoked++;return {revision:'unexpected'};};
+  const now=Date.now;let clock=now();
+  try{
+    Date.now=()=>clock;
+    const client=createComputeWorkerClient('fixed',()=>{
+      const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+        postMessage(message:unknown){
+          if((message as {type:string}).type==='start'){
+            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+            clock+=1000;
+          }
+        },terminate(){terminated++;}};
+      return worker;
+    });
+    await assert.rejects(client.execute({js:'return 1;',files:f.broker,timeoutMs:1000}),
+      {code:'TIMEOUT',effectState:'NONE'});
+    assert.equal(invoked,0);assert.equal(terminated,1);
+  }finally{Date.now=now;}
+});
+
+test('COMPUTE-001 terminal success cannot bypass deadline or unsettled broker work',async()=>{
+  for(const mode of ['deadline','queued','active','reply'] as const){
+    const f=fixture();let invoked=0,terminated=0,replies=0;
+    const now=Date.now;let clock=now();
+    let release!: (value:{revision:string})=>void;
+    f.broker.writeBatch=async()=>{invoked++;
+      if(mode==='reply'){clock+=1000;return {revision:'2'};}
+      return new Promise<{revision:string}>(resolve=>{release=resolve;});
+    };
+    try{
+      Date.now=()=>clock;
+      const client=createComputeWorkerClient('fixed',()=>{
+        const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+          postMessage(message:unknown){
+            if((message as {type:string}).type!=='start'){replies++;return;}
+            const success=()=>worker.onmessage?.({data:{type:'result',result:{result:1,consoleOutput:[],filesWritten:[],effects:[]}}} as MessageEvent);
+            if(mode==='deadline'){clock+=1000;success();return;}
+            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+            if(mode==='queued')success();
+            if(mode==='active')queueMicrotask(success);
+          },terminate(){terminated++;}};
+        return worker;
+      });
+      await assert.rejects(client.execute({js:'return 1;',files:f.broker,timeoutMs:1000}),
+        {code:mode==='deadline'||mode==='reply'?'TIMEOUT':'INVALID_INPUT',
+          effectState:mode==='active'?'UNKNOWN':mode==='reply'?'PARTIAL':'NONE'});
+      assert.equal(invoked,mode==='active'||mode==='reply'?1:0);
+      assert.equal(terminated,1);assert.equal(replies,0);
+    }finally{release?.({revision:'2'});Date.now=now;}
+  }
+});
+
+test('COMPUTE-001 scoped guest denies child tools locally and cannot list undeclared host paths',async()=>{
+  const f=fixture(),fileAccess={read:['main.pjs'],write:[],maxReads:8,maxWrites:0};
+  const source='return {files:await fs.list(),ambient:[typeof window,typeof document,typeof fetch,typeof XMLHttpRequest,typeof WebSocket,typeof process,typeof require,typeof browser,typeof __perchBroker]};';
+  const client=createComputeWorkerClient('fixed source',()=>{
+    const endpoint={onmessage:null as ((event:MessageEvent)=>void)|null,postMessage:(message:unknown)=>queueMicrotask(()=>worker.onmessage?.({data:message} as MessageEvent))};
+    const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,postMessage:(message:unknown)=>queueMicrotask(()=>endpoint.onmessage?.({data:message} as MessageEvent)),terminate:()=>undefined};
+    runComputeWorker(endpoint);return worker;
+  });
+  const expected={files:['main.pjs'],ambient:Array(9).fill('undefined')};
+  for(const execute of [executeCompute,client.execute]){
+    assert.deepEqual((await execute({js:source,files:f.broker,fileAccess})).result,expected);
+    for(const name of ['page_eval','save','execute_js','arbitrary_host_rpc']){
+      await assert.rejects(execute({js:'return await tools['+JSON.stringify(name)+']({});',files:f.broker,fileAccess}),
+        (error:ExecutionError)=>error.code==='SCOPE_DENIED'&&error.effectState==='NONE');
+    }
+    await assert.rejects(execute({js:'return await import("unapproved@1.0.0")',files:f.broker,fileAccess}),/approved pinned/);
+    await assert.rejects(execute({js:'return 1;',files:f.broker,fileAccess,tools:{call:async()=>assert.fail('Child tool invoked')}}),{code:'SCOPE_DENIED'});
+    await assert.rejects(execute({js:'return await fs.readTextFile("scratch/binary");',files:f.broker,fileAccess}),{code:'SCOPE_DENIED'});
+  }
+  assert.deepEqual([...f.files.keys()],['main.pjs','scratch/binary']);
 });

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { FilesystemV2, type FilesystemCallScope } from '../../apps/userscript/src/filesystem-v2.js';
-import { BrowserError, bytesToBase64, digest } from '../../apps/userscript/src/native-types.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
+import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
+import { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { FilesystemV2, type FilesystemCallScope } from '../../apps/extension/src/filesystem-v2.js';
+import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 
 async function fixture(n = 4, store = new MemoryStore()) {
   let pjs = 'output\n  line\n';
@@ -107,6 +108,29 @@ test('binary transfer retry is scoped, exact and cannot commit twice', async () 
   assert.deepEqual(await f.filesystem.run('write', commit, f.scope), await f.filesystem.run('write', commit, f.scope));
   assert.deepEqual(await (await f.vfs.localView()).read('scratch/asset'), bytes);
   assert.equal(f.permits(), 1);
+});
+
+test('zero-length transfer chunks reject without corrupting a valid empty or completed prefix', async () => {
+  const f=await fixture(0);
+  for(const bytes of [new Uint8Array(),Uint8Array.of(7)]){
+    const scope={...f.scope,operationId:crypto.randomUUID()};
+    const path='scratch/'+(bytes.length?'one':'empty');
+    const start=await f.filesystem.run('write',{mode:'start',path,totalBytes:bytes.length,
+      sha256:await digest(bytes),encoding:'base64',ifAbsent:true},scope) as {transferId:string};
+    if(bytes.length)await f.filesystem.run('write',{mode:'chunk',transferId:start.transferId,
+      offset:0,data:bytesToBase64(bytes)},scope);
+    const keys=await f.store.list();
+    const metadata=keys.find(key=>key.endsWith(':transfer:'+start.transferId+':meta'))!;
+    assert.ok(metadata);
+    const before=await f.store.get(metadata);
+    await assert.rejects(f.filesystem.run('write',{mode:'chunk',transferId:start.transferId,
+      offset:bytes.length,data:''},scope),expectCode('INVALID_INPUT'));
+    assert.deepEqual(await f.store.get(metadata),before);
+    assert.deepEqual(await f.store.list(),keys);
+    await f.filesystem.run('write',{mode:'commit',transferId:start.transferId},scope);
+    assert.deepEqual(await (await f.vfs.localView()).read(path),bytes);
+  }
+  assert.equal(f.permits(),2);
 });
 
 class TransferFaultStore extends MemoryStore {
@@ -313,4 +337,135 @@ test('F02 chunk retry adopts exact durable bytes after lost metadata and rejects
   await f.filesystem.run('write', {mode: 'commit', transferId: start.transferId}, operation(f.scope, 'commit'));
   assert.deepEqual(await (await f.vfs.localView()).read('scratch/file'), bytes);
   assert.equal(f.permits(), 1);
+});
+
+
+test('FETCH-002 native and scratch retrieval preflight and one guarded publication', async()=>{
+  const f=await fixture(1);
+  await f.store.set('perch:fetch-approved-hosts',['example.com']);
+  const calls:string[]=[],permits:string[]=[];
+  const context:DevelopmentContext={
+    envelope:{version:2,operationId:'fetch-native',operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),
+      target:'w2.fixture.1.1',workspaceId:'fixture',bindingRevision:1,tabInstanceId:'tab',assignmentGeneration:1,bindingGeneration:1,epoch:1,
+      grantId:'grant',connectorId:'connector',policyRevision:1,permissionRevision:1,deadlineMs:Date.now()+30000,
+      tool:'fetch_url',args:{requests:[]},permissions:['FETCH_PUBLIC','WRITE_SOURCE'],traceId:'trace'},
+    vfs:f.vfs,signal:new AbortController().signal,assertCurrent:async()=>undefined,
+    permit:async kind=>{permits.push(kind);},recordStep:async()=>undefined,
+    additional:async()=>{throw Error('unexpected');},
+  };
+  const request=(path:string)=>({url:'https://example.com/data',path,ifAbsent:true});
+  let change=false;
+  const fetcher:typeof fetch=async input=>{
+    calls.push(String(input));if(change)f.edit('manual change');
+    return new Response(Uint8Array.of(0,255,1),{headers:{'content-type':'application/octet-stream'}});
+  };
+  for(const destinations of [['src/f0.bin'],['src/f0.bin/nested'],['src/new','src/new/nested'],['src/F0.bin']]){
+    context.envelope.args={requests:destinations.map(request)};
+    await assert.rejects(executeDevelopment(context,undefined,fetcher),(e:unknown)=>e instanceof BrowserError&&['STALE_REVISION','PATH_DENIED'].includes(e.code));
+  }
+  assert.deepEqual(calls,[]);assert.deepEqual(permits,[]);
+  context.envelope.args={requests:[request('src/fetched.bin'),request('scratch/fetched.bin')]};
+  change=true;
+  await assert.rejects(executeDevelopment(context,undefined,fetcher),{code:'STALE_REVISION'});
+  assert.equal(f.files.has('fetched.bin'),false);assert.equal((await f.vfs.localView()).files.length,0);
+  assert.deepEqual(permits,['public-get']);
+  change=false;context.envelope.operationId='fetch-native-2';
+  const result=await executeDevelopment(context,undefined,fetcher) as {status:string;receipts:{path:string;sha256:string}[]};
+  assert.equal(result.status,'SUCCEEDED');assert.equal(result.receipts.length,2);
+  assert.deepEqual(f.files.get('fetched.bin'),Uint8Array.of(0,255,1));
+  assert.deepEqual(await (await f.vfs.localView()).read('scratch/fetched.bin'),Uint8Array.of(0,255,1));
+  assert.deepEqual(permits,['public-get','public-get','source-publication']);
+});
+
+
+test("F02 mismatched committed transfer receipt stays held without replay or cleanup",async()=>{
+  const f=await fixture(0);
+  const start=await f.filesystem.run('write',await emptyStart('scratch/file'),operation(f.scope,'start')) as {transferId:string};
+  const commit={mode:'commit',transferId:start.transferId};
+  const first=operation(f.scope,'commit');
+  const receipt=await f.filesystem.run('write',commit,first) as Record<string,unknown>;
+  assert.equal(receipt.status,'SUCCEEDED');
+  const key=`${f.vfs.prefix}:transfer:${start.transferId}:meta`;
+  const original=(await f.store.get<Record<string,unknown>>(key))!;
+  for(const altered of [
+    {...receipt,transferId:crypto.randomUUID()},
+    {...receipt,commitOperationId:'another-operation'},
+    {...receipt,commitOperationKey:operation(f.scope,'another').operationKey},
+    {...receipt,committed:['scratch/foreign']}
+  ]){
+    const corrupt={...original,result:altered};
+    await f.store.set(key,corrupt);
+    const replay=await f.filesystem.run('write',commit,operation(f.scope,'retry')) as Record<string,unknown>;
+    assert.equal(replay.status,'UNKNOWN');
+    assert.equal(replay.transferState,'HOLD');
+    assert.equal(replay.commitOperationId,first.operationId);
+    assert.equal(replay.commitOperationKey,first.operationKey);
+    assert.equal(replay.committed,undefined);
+    assert.deepEqual(await f.store.get(key),corrupt);
+  }
+  assert.equal(f.permits(),1);
+  assert.deepEqual(await (await f.vfs.localView()).read('scratch/file'),new Uint8Array());
+});
+
+test('active transfer rejects corrupt acknowledged chunk metadata without modifying staged bytes or publishing',async()=>{
+  const f=await fixture(0);
+  const bytes=Uint8Array.of(1);
+  const start=await f.filesystem.run('write',{mode:'start',path:'scratch/exact',totalBytes:1,
+    sha256:await digest(bytes),encoding:'base64',ifAbsent:true},operation(f.scope,'start')) as {transferId:string};
+  const chunk={mode:'chunk',transferId:start.transferId,offset:0,data:bytesToBase64(bytes)};
+  await f.filesystem.run('write',chunk,operation(f.scope,'chunk'));
+  const stem=f.vfs.prefix+':transfer:'+start.transferId,key=stem+':meta';
+  const original=(await f.store.get<Record<string,unknown>>(key))!;
+  const refs=original.chunks as unknown[];
+  for(const corrupt of [{...original,cursor:0},{...original,chunks:[]},{...original,chunks:[...refs,...refs]}]){
+    await f.store.set(key,corrupt);
+    await assert.rejects(f.filesystem.run('write',chunk,operation(f.scope,'retry')),expectCode('STORAGE_CORRUPT'));
+    assert.deepEqual(await f.store.get(key),corrupt);
+    assert.equal(await f.store.get(stem+':chunk:0'),chunk.data);
+    assert.equal(f.permits(),0);
+    assert.equal((await f.vfs.localView()).files.length,0);
+  }
+  await f.store.set(key,original);
+  const result=await f.filesystem.run('write',{mode:'commit',transferId:start.transferId},operation(f.scope,'commit')) as Record<string,unknown>;
+  assert.equal(result.status,'SUCCEEDED');
+  assert.deepEqual(await (await f.vfs.localView()).read('scratch/exact'),bytes);
+});
+
+test('contradictory terminal transfer is retained despite expired settlement marker and later start',async()=>{
+  const f=await fixture(0);
+  const start=await f.filesystem.run('write',await emptyStart('scratch/first'),operation(f.scope,'start')) as {transferId:string};
+  await f.filesystem.run('write',{mode:'commit',transferId:start.transferId},operation(f.scope,'commit'));
+  const key=f.vfs.prefix+':transfer:'+start.transferId+':meta';
+  const original=(await f.store.get<Record<string,unknown>>(key))!;
+  const corrupt={...original,expiresAt:0,retainUntil:0,retentionSettled:true,
+    result:{...(original.result as Record<string,unknown>),transferId:crypto.randomUUID()}};
+  await f.store.set(key,corrupt);
+  const later=await f.filesystem.run('write',await emptyStart('scratch/second'),operation(f.scope,'new-start')) as {transferId:string};
+  assert.ok(later.transferId);
+  assert.deepEqual(await f.store.get(key),corrupt);
+  const held=await f.filesystem.run('write',{mode:'abort',transferId:start.transferId},operation(f.scope,'abort')) as Record<string,unknown>;
+  assert.equal(held.status,'UNKNOWN');assert.equal(held.transferState,'HOLD');
+  assert.deepEqual(await f.store.get(key),corrupt);
+  assert.equal(f.permits(),1);
+});
+
+test('FS-005 invalid transfer start never reserves bytes or changes retained records', async () => {
+  const f=await fixture(), sha256=await digest(new Uint8Array());
+  const start={mode:'start',path:'scratch/example',totalBytes:0,sha256,encoding:'utf8'};
+  const beforeKeys=await f.store.list();
+  const before=await Promise.all(beforeKeys.map(async key=>[key,await f.store.get(key)]));
+  for (const invalid of [
+    {}, {expectedSourceRevision:sha256}, {ifAbsent:true,ifSha256:sha256},
+    {path:'main.pjs',ifAbsent:true}, {path:'index.html',ifAbsent:true},
+    {path:'src/example',expectedLocalRevision:'1:'+sha256}
+  ]) await assert.rejects(f.filesystem.run('write',{...start,...invalid},f.scope),expectCode('INVALID_INPUT'));
+  assert.deepEqual(await f.store.list(),beforeKeys);
+  assert.deepEqual(await Promise.all(beforeKeys.map(async key=>[key,await f.store.get(key)])),before);
+  assert.equal(f.permits(),0);
+  assert.equal(f.reads(),0);
+  assert.equal(f.page.modelTextEditor.getValue(),'output\n  line\n');
+  const begun=await f.filesystem.run('write',{...start,ifAbsent:true},f.scope) as {transferId:string;offset:number};
+  assert.match(begun.transferId,/^[a-f0-9-]{36}$/);
+  assert.equal(begun.offset,0);
+  assert.equal(f.permits(),0);
 });

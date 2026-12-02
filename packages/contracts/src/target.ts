@@ -7,6 +7,18 @@ export const v2Permissions = [
 ] as const;
 export type V2Permission = typeof v2Permissions[number];
 export const v2DefaultPermissions = v2Permissions.slice(0, 3);
+/** Explicit operator choice; never apply to existing consent or implicit defaults. */
+export const developmentProfilePermissions = ['READ_SOURCE','WRITE_SOURCE','PREVIEW_CONTROL','COMPUTE','CAPTURE_PREVIEW'] as const satisfies readonly V2Permission[];
+
+/** Fixed, non-authoritative heartbeat evidence. No source, tokens, paths or
+ * user-controlled diagnostic messages cross this interface. READY describes
+ * an observed capability, never an operation permit or fresh source digest. */
+const observedAvailability=z.enum(['READY','NOT_SUPPORTED','UNQUALIFIED','TEMPORARY_FAILURE']);
+export const capabilityObservationSchema=z.strictObject({
+  sourceRead:observedAvailability,sourceWrite:observedAvailability,preview:observedAvailability,
+  capture:observedAvailability,compute:observedAvailability,save:observedAvailability,
+});
+export type CapabilityObservation=z.infer<typeof capabilityObservationSchema>;
 
 const opaqueId = /^[A-Za-z0-9_-]{1,128}$/;
 const targetPattern = /^w2\.([A-Za-z0-9_-]{1,128})\.(0|[1-9][0-9]{0,15})\.(0|[1-9][0-9]{0,15})$/;

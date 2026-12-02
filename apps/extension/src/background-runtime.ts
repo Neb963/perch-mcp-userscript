@@ -1,5 +1,6 @@
-import { BrowserError, type KeyValueStore } from "../../userscript/src/native-types.js";
+import { BrowserError, type KeyValueStore } from "./native-types.js";
 import { ExtensionActivation, ACTIVATION_KEY, INSTALLATION_KEY } from "./activation.js";
+import { handleComputeWorkerConnection, type ExtensionWorkerPort, type BridgedComputeWorker } from "./compute-worker-port.js";
 import { installExtensionActivationHandler, type OperatorRuntime } from "./activation-handler.js";
 import { installExtensionStateBroker, authorizeStorageSender,
   type ExtensionRuntime, type ExtensionSender, type StateRequest } from "./state-broker.js";
@@ -7,13 +8,18 @@ import { FirefoxCaptureService, type CaptureRequest, type CaptureServiceResult,
   type CaptureBrowserAPI } from "./capture-service.js";
 import { CAPTURE_PROOF_MESSAGE } from "./capture-client.js";
 import { decodePngInFirefox } from "./capture-png.js";
-import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL } from "./protocol.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL, NATIVE_RECOVERY_PROOF_MESSAGE, LEASE_LIFECYCLE_CHANNEL } from "./protocol.js";
 import { FirefoxStorageLeaseAuthority, StorageProofError, SCOPE_CHANNEL,
   PAIRING_APPROVAL_CHANNEL, type LeaseFetcher } from "./storage-lease-authority.js";
 import { installExtensionRecoveryReader } from "./recovery-handler.js";
+import { validNativeRecoveryObservation,type NativeRecoveryReader,type NativeRecoveryObservation } from "./native-recovery-proof.js";
 
 export interface PrivilegedBrowser {
-  runtime: ExtensionRuntime & OperatorRuntime & {openOptionsPage?():Promise<void>};
+  runtime: ExtensionRuntime & OperatorRuntime & {
+    openOptionsPage?():Promise<void>;
+    getURL?(path:string):string;
+    onConnect?:{addListener(listener:(port:ExtensionWorkerPort)=>void):void};
+  };
   tabs: {
     get(tabId:number):Promise<{id?:number;url?:string}>;
     sendMessage(tabId:number,message:unknown,
@@ -61,6 +67,36 @@ export async function verifyActiveEditorDocument(
     return sameCurrentNavigation(sender,await api.tabs.get(tab.id!));
   }catch{return false;}
 }
+/** Probe only top-frame isolated extension listeners. No page-world reply,
+ * source bytes, tab URL or native credential enters historical storage. */
+export function nativeRecoveryReader(api:PrivilegedBrowser):NativeRecoveryReader{
+  return async(identityDigest,paths)=>{
+    const candidates=await api.tabs.query({url:["https://perchance.org/*"]});
+    if(candidates.length>50)throw new BrowserError("LIMIT_EXCEEDED","Too many editor tabs for exact offline recovery.");
+    const results=await Promise.all(candidates.map(async candidate=>{
+      const tabId=candidate.id;
+      if(!Number.isSafeInteger(tabId)||tabId!<0)return null;
+      let timer:ReturnType<typeof setTimeout>|undefined;
+      try{
+        const before=await api.tabs.get(tabId!);
+        if(!before.url||new URL(before.url).origin!=="https://perchance.org")return null;
+        const requestId=crypto.randomUUID();
+        const raw=await Promise.race([api.tabs.sendMessage(tabId!,{type:NATIVE_RECOVERY_PROOF_MESSAGE,
+          requestId,identityDigest,paths},{frameId:0}),
+          new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error("timeout")),15_000);})]);
+        const after=await api.tabs.get(tabId!);
+        if(before.id!==tabId||after.id!==tabId||before.url!==after.url||!raw||typeof raw!=="object"||Array.isArray(raw))return null;
+        const reply=raw as Record<string,unknown>;
+        if(reply.ok!==true||reply.requestId!==requestId||!validNativeRecoveryObservation(reply.proof,paths))return null;
+        return reply.proof;
+      }catch{return null;}finally{if(timer)clearTimeout(timer);}
+    }));
+    const verified=results.filter((proof):proof is NativeRecoveryObservation=>proof!==null);
+    if(verified.length!==1)throw new BrowserError(verified.length>1?"TAB_BUSY":"SOURCE_READBACK_UNAVAILABLE",
+      "Open one idle native editor matching the exact historical Generator and Draft.");
+    return verified[0]!;
+  };
+}
 const CAPTURE="PERCH_PREVIEW_CAPTURE_V1";
 /** Install only within the privileged extension event page. Never export the
  * IDB handle, tabs API or a generic method/args dispatcher to page code.
@@ -68,10 +104,49 @@ const CAPTURE="PERCH_PREVIEW_CAPTURE_V1";
 export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   store:KeyValueStore,
   decoder:typeof decodePngInFirefox=decodePngInFirefox,
-  leaseFetcher?:LeaseFetcher):ExtensionActivation{
+  leaseFetcher?:LeaseFetcher,
+  createComputeWorker?:()=>BridgedComputeWorker):ExtensionActivation{
   const activation=new ExtensionActivation(store);
   const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
-  installExtensionRecoveryReader(api.runtime,store);
+  api.runtime.onConnect?.addListener((port)=>{
+    if(port.name===LEASE_LIFECYCLE_CHANNEL){
+      const sender=port.sender;
+      if(!sender||!authorizeStorageSender(sender,api.runtime.id)){
+        try{port.disconnect();}catch{ /* Ignore. */ }
+        return;
+      }
+      let disconnected=false;
+      let suppressed=false;
+      port.onMessage.addListener((raw)=>{
+        if(raw&&typeof raw==="object"&&!Array.isArray(raw)&&
+           (raw as {type?:unknown}).type==="release-port-without-gateway"){
+          suppressed=true;
+          try{port.disconnect();}catch{ /* Ignore. */ }
+        }
+      });
+      port.onDisconnect.addListener(()=>{
+        disconnected=true;
+        if(!suppressed)void leaseAuthority.unbind(sender,true).catch(()=>{ /* Ignore. */ });
+      });
+      void verifyActiveEditorDocument(api,sender,activation).then((ok)=>{
+        if(!ok&&!disconnected){
+          suppressed=true;
+          try{port.disconnect();}catch{ /* Ignore. */ }
+        }
+      }).catch(()=>{ /* Ignore. */ });
+      return;
+    }
+    handleComputeWorkerConnection(
+      port,
+      (sender)=>sender?verifyActiveEditorDocument(api,sender,activation):Promise.resolve(false),
+      createComputeWorker??(()=>{
+        if(typeof Worker!=="function"||typeof api.runtime.getURL!=="function")
+          throw new Error("Extension compute Worker unavailable.");
+        return new Worker(api.runtime.getURL("compute-worker.js")) as unknown as BridgedComputeWorker;
+      }),
+    );
+  });
+  installExtensionRecoveryReader(api.runtime,store,activation,nativeRecoveryReader(api));
   installExtensionActivationHandler(api.runtime,activation,async()=>{
     leaseAuthority.clearAll();
     let pages:Array<{id?:number;url?:string}>;
@@ -102,7 +177,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
     async()=>{
       try{return await leaseAuthority.operatorReceiptPrefix();}
       catch{return null;} // Missing/rotated approval never grants receipt access.
-    });
+    },(sender,operationId)=>leaseAuthority.operationJournalCurrent(sender,operationId));
   // Fixed, internal-only session binding. Browser-supplied tab/document
   // identity is checked independently; the gateway derives the scope.
   api.runtime.onMessage.addListener((raw,sender)=>{
@@ -115,14 +190,15 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
         if(!/^[a-f0-9-]{36}$/.test(requestId) ||
            !["bind","unbind"].includes(String(row.action))||
            Object.keys(row).some(key=>
-             !["type","requestId","action","lease"].includes(key))||
+             !["type","requestId","action","lease","release"].includes(key))||
            !await verifyActiveEditorDocument(api,sender,activation))
           return {ok:false,requestId,code:"SENDER_DENIED"};
         if(row.action==="unbind"){
-          if("lease" in row)return {ok:false,requestId,code:"INVALID_INPUT"};
-          leaseAuthority.unbind(sender);
+          if("lease" in row || ("release" in row && row.release!==true))return {ok:false,requestId,code:"INVALID_INPUT"};
+          await leaseAuthority.unbind(sender,row.release===true);
           return {ok:true,requestId};
         }
+        if("release" in row)return {ok:false,requestId,code:"INVALID_INPUT"};
         const scope=await leaseAuthority.bind(sender,row.lease);
         const epochPrefix=["perch","binding-v2",scope.installationId,
           scope.workspaceId,scope.assignmentGeneration,scope.bindingGeneration,
@@ -209,7 +285,8 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       const proof=raw as Record<string,unknown>;
       if(proof.ok!==true||proof.requestId!==request.requestId||
          !proof.scope||!proof.region)return null;
-      if(!await verifyActiveEditorDocument(api,sender,activation))return null;
+      const expiresAt=await leaseAuthority.captureCurrent(sender,{scope:request.scope,maxDimension:request.maxDimension??1024});
+      if(expiresAt===null||!await verifyActiveEditorDocument(api,sender,activation)||expiresAt<=Date.now())return null;
       return {
         scope:proof.scope as CaptureRequest["scope"],
         region:proof.region as CaptureRequest["region"],

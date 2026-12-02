@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { mountManager, type ManagerClient } from "../../apps/userscript/src/manager.js";
+import { mountManager, type ManagerClient } from "../../apps/extension/src/editor-manager.js";
 
 async function waitFor(condition: () => boolean): Promise<void> {
   const deadline = Date.now() + 8000;
@@ -21,23 +21,26 @@ function ui(uncertainPost = false, initiallyRevoked = false) {
   const grantId = "grant-fixture";
   const client: ManagerClient = {
     configuration: () => ({
-      origin: "https://gateway.example.workers.dev", paired: true,
+      origin: "https://gateway.example.workers.dev", paired: true, browserInstallationId: "installation-fixture",
     }),
     request: async (method, path, body) => {
       if (method === "GET") {
-        if (path.endsWith("/state")) return { schemaVersion: 1, paused: false, revision: 5 };
+        if (path.endsWith("/state")) return { schemaVersion: 1, paused: false, revision: 5, assignmentContractVersion: 2,
+          rollout: {developmentContractV2Enabled: true, developmentContractV2ExecutionEnabled: true} };
         if (path.endsWith("/workspaces")) return {
-          items: [{ id: "workspace-fixture", label: "aleph-alpha", revision: 1 }], revision: 1,
+          items: [{ id: "workspace-fixture", label: "aleph-alpha", revision: 1, contractVersion: 2, connectorId: "agent-fixture" }], revision: 1,
         };
-        if (path.endsWith("/agents")) return {
-          items: [{ id: "agent-fixture", workspaceId: "workspace-fixture", label: "ChatGPT", revision: 1 }], revision: 1,
+        if (path.endsWith("/legacy")) return { legacyWorkspaces: 0, legacyConnectors: 0 };
+        if (path.endsWith("/connectors")) return {
+          items: [{ id: "agent-fixture", label: "ChatGPT", revision: 1, contractVersion: 2, endpoint: "https://gateway.example.workers.dev/mcp/agent-fixture" }], revision: 1,
         };
         if (path.endsWith("/approvals")) return { items: [], revision: 1 };
         if (path.endsWith("/grants")) return {
           items: [{
-            id: grantId, agentId: "agent-fixture", workspaceId: "workspace-fixture",
+            id: grantId, agentId: "agent-fixture", contractVersion: 2,
+            audience: "https://gateway.example.workers.dev/mcp/agent-fixture", permissions: ["READ_SOURCE"],
             clientId: "https://chatgpt.com/oauth/client.json", state, revision,
-            expiresAt: Date.now() + 3600000,
+            expiresAt: null,
           }], revision,
         };
         throw new Error("Unexpected GET: " + path);
@@ -62,7 +65,7 @@ function ui(uncertainPost = false, initiallyRevoked = false) {
   const manager = mountManager({
     document: dom.window.document, version: "0.1.5", client, synthetic: true,
   });
-  const root = dom.window.document.querySelector("[data-perch-mcp-manager]")!.shadowRoot!;
+  const root = dom.window.document.querySelector("[data-perch-mcp-operator]")!.shadowRoot!;
   const click = (label: string) => {
     const target = [...root.querySelectorAll("button")].find((b) => b.textContent === label);
     assert.ok(target, "Missing button: " + label);
@@ -80,10 +83,11 @@ for (const uncertainPost of [false, true]) {
       try {
         await h.manager.open("Agents");
         await waitFor(() => h.root.textContent?.includes("Revoke Grant") ?? false);
+        assert.match(h.root.textContent ?? "", /Until explicitly revoked/);
         h.click("Revoke Grant");
         assert.equal(h.postCount(), 0, "first click never mutates");
-        await waitFor(() => h.root.textContent?.includes("Confirm revoke") ?? false);
-        h.click("Confirm revoke");
+        await waitFor(() => h.root.textContent?.includes("Confirm change") ?? false);
+        h.click("Confirm change");
         await waitFor(() => h.currentState() === "revoked");
         await waitFor(() => h.root.textContent?.includes("Revoked — no further authorization") ?? false);
         assert.equal(h.postCount(), 1, "one POST only; uncertain results are reconciled by GET");

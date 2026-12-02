@@ -5,7 +5,7 @@ import { deflateSync } from "node:zlib";
 import { JSDOM } from "jsdom";
 import { createFirefoxPreviewCapturePort } from "../../apps/extension/src/capture-client.js";
 import type { BrowserEnvelopeV2 } from "../../packages/contracts/src/operations-v2.js";
-import type { NativeIdentity } from "../../apps/userscript/src/native-types.js";
+import type { NativeIdentity } from "../../apps/extension/src/native-types.js";
 
 /** Synthetic, CRC-valid and deflated RGBA PNG; no browser compositor is mocked
  * as a successful real Firefox proof by this fixture. */
@@ -34,12 +34,13 @@ function syntheticPng(width:number,height:number):Uint8Array {
   ]);
 }
 function fixture(){
-  const dom=new JSDOM("<!doctype html><html><body><iframe id='outputIframeEl' style='background-color:white;transform:none'></iframe></body></html>",{
+  const dom=new JSDOM("<!doctype html><html><body><iframe id='outputIframeEl' style='background-color:white;transform:none;border:0px;padding:0px'></iframe></body></html>",{
     pretendToBeVisual:true,url:"https://perchance.org/sample-generator",
   });
   const doc=dom.window.document,frame=doc.querySelector("iframe")!;
   for(let parent=frame.parentElement;parent;parent=parent.parentElement)
     parent.setAttribute("style","transform:none");
+  Object.defineProperties(frame,{clientWidth:{configurable:true,value:640},clientHeight:{configurable:true,value:480}});
   Object.defineProperty(frame,"getBoundingClientRect",{
     configurable:true,value:()=>new dom.window.DOMRect(11,23,640,480),
   });
@@ -78,10 +79,10 @@ test("extension capture port binds exact current Grant, revision and iframe rect
     assert.equal(request.scope.previewRevision,"r");
     assert.equal(request.scope.previewEpoch,2);
     assert.deepEqual(request.region,{x:11,y:23,width:640,height:480,
-      viewportWidth:1024,viewportHeight:768});
+      viewportWidth:1024,viewportHeight:768,scrollX:0,scrollY:0,dpr:1,displayScale:1,logicalWidth:640,logicalHeight:480});
     return {ok:true,requestId:request.requestId,
       content:[{type:"image",mimeType:"image/png",data}],
-      sha256,byteLength:raw.length,width:640,height:480};
+      sha256,byteLength:raw.length,width:640,height:480,capturedAt:Date.now()};
   }},async()=>({width:640,height:480}));
   const result=await port.capture({
     envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
@@ -91,6 +92,9 @@ test("extension capture port binds exact current Grant, revision and iframe rect
   });
   assert.equal(calls,1);
   assert.equal(result.content[0].data,data);
+  assert.equal(result.region.logicalWidth,640);
+  assert.equal(result.region.displayScale,1);
+  assert.ok(result.capturedAt<=Date.now());
   v.dom.window.close();
 });
 test("extension capture client rejects mismatched digest and requested resizing",async()=>{
@@ -105,7 +109,7 @@ test("extension capture client rejects mismatched digest and requested resizing"
     const request=input as Record<string,any>;
     return {ok:true,requestId:request.requestId,
       content:[{type:"image",mimeType:"image/png",data:"eA=="}],
-      sha256:"0".repeat(64),byteLength:1,width:640,height:480};
+      sha256:"0".repeat(64),byteLength:1,width:640,height:480,capturedAt:Date.now()};
   }});
   const input={
     envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
@@ -169,7 +173,7 @@ test("capture boundary rejects correctly hashed non-PNG bytes and mismatched dim
       const request=raw as {requestId:string};
       return {ok:true,requestId:request.requestId,
         content:[{type:"image",mimeType:"image/png",data:invalidData}],
-        sha256:invalidSha,byteLength:invalid.length,width:640,height:480};
+        sha256:invalidSha,byteLength:invalid.length,width:640,height:480,capturedAt:Date.now()};
     },
   },async()=>({width:640,height:480}));
   const input={
@@ -190,7 +194,7 @@ test("capture boundary rejects correctly hashed non-PNG bytes and mismatched dim
       const request=raw as {requestId:string};
       return {ok:true,requestId:request.requestId,
         content:[{type:"image",mimeType:"image/png",data}],
-        sha256,byteLength:png.length,width:639,height:480};
+        sha256,byteLength:png.length,width:639,height:480,capturedAt:Date.now()};
     },
   },async()=>({width:640,height:480}));
   await assert.rejects(()=>mismatched.capture(input),/metadata differs/);
@@ -219,7 +223,7 @@ test("capture response is discarded when native revision or frame changes after 
       }
       return {ok:true,requestId:request.requestId,
         content:[{type:"image",mimeType:"image/png",data}],
-        sha256,byteLength:png.length,width:640,height:480};
+        sha256,byteLength:png.length,width:640,height:480,capturedAt:Date.now()};
     },
   },async()=>({width:640,height:480}));
   const input={
@@ -236,4 +240,32 @@ test("capture response is discarded when native revision or frame changes after 
   await assert.rejects(()=>port.capture({...input,verifyCurrent:async()=>{}}),
     /geometry changed/);
   v.dom.window.close();
+});
+
+test("capture expires at its exact publication deadline after decoding",async t=>{
+  const v=fixture();
+  try{
+    let clock=Date.now();
+    t.mock.method(Date,"now",()=>clock);
+    const png=syntheticPng(640,480),data=Buffer.from(png).toString("base64");
+    const sha256=createHash("sha256").update(png).digest("hex");
+    let deadline=0;
+    const port=createFirefoxPreviewCapturePort({
+      id:"perch-mcp@neb963.local",getURL:()=>"moz-extension://test/",
+      onMessage:{addListener:()=>{}},sendMessage:async raw=>{
+        const req=raw as {requestId:string;scope:{deadlineMs:number}};
+        deadline=req.scope.deadlineMs;
+        return {ok:true,requestId:req.requestId,content:[{type:"image",mimeType:"image/png",data}],
+          sha256,byteLength:png.length,width:640,height:480,capturedAt:Date.now()};
+      },
+    },async()=>({width:640,height:480}));
+    const input={envelope:v.envelope,identity:v.identity,frame:v.frame,document:v.doc,
+      sourceRevision:"r",previewRevision:"r",previewEpoch:2,maxDimension:1024 as const,
+      signal:new AbortController().signal};
+    const result=await port.capture({...input,verifyCurrent:async()=>{clock=deadline-1;}});
+    assert.equal(result.content[0].data,data);
+    // Start another operation with fresh authority; expire during the final proof.
+    v.envelope.deadlineMs=clock+20_000;
+    await assert.rejects(()=>port.capture({...input,verifyCurrent:async()=>{clock=deadline;}}),{code:"TIMEOUT"});
+  }finally{v.dom.window.close();}
 });

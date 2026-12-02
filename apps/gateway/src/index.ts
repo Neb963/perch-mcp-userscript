@@ -1,6 +1,6 @@
 import { persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { inspectDevelopmentCall } from './mcp-scope.js';
-import { discoveryInputSchema,branchGuidance,selectDiscoveryTools,isDiscoveryProfile,type DiscoveryProfile } from './tool-catalog-compat.js';
+import { discoveryInputSchema,branchGuidance } from './tool-catalog-compat.js';
 import { inspectWireBody,wireNeedsBody,oauthSdkReason } from './wire-diagnostics.js';
 import { developmentToolDefinitions, hasEffectV2, parseDevelopmentCall, requiredPermissionsV2,
   type developmentToolArgs } from '../../../packages/contracts/src/development-v2.js';
@@ -26,15 +26,8 @@ import {
   type Tool,
 } from "@modelcontextprotocol/server";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
+import { ToolError } from "../../../packages/contracts/src/errors.js";
 import {
-  toolDefinitions,
-  validateToolCall,
-  ToolError,
-  permissionsForTool,
-} from "../../../packages/contracts/src/index.js";
-import {
-  HAR_NATIVE_ACTIONS,
-  permitsHarNativeAction,
   ApiError,
   bearer,
   MAX_BODY,
@@ -89,10 +82,11 @@ export function allowedOrigin(
   ) return true;
   const pathname = new URL(request.url).pathname;
   // A privileged Firefox background request can carry an opaque or
-  // installation-specific Origin. This endpoint is non-renewing and
-  // independently authenticates the exact XPI lease; Origin is not proof.
+  // installation-specific Origin. These endpoints are non-renewing and
+  // independently authenticate the exact XPI lease; Origin is not proof.
   // Do not extend this exception to admin, claim, heartbeat or native effects.
-  if (pathname === "/api/v1/tab/storage-scope" && request.method === "POST" &&
+  if ((pathname === "/api/v1/tab/storage-scope" || pathname === "/api/v1/tab/release") &&
+      request.method === "POST" &&
       (o === "null" || /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o))) {
     return /^Bearer [^\s]+$/i.test(request.headers.get("authorization") ?? "");
   }
@@ -248,9 +242,11 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
           authorizationCodeExchange:options.grantType==='authorization_code',
         });
       } catch (error) {
+        if(error instanceof ApiError&&['OAUTH_CODE_EXPIRED','OAUTH_CODE_REPLAYED'].includes(error.code))
+          audit.oauthReason=error.code;
         throw new OAuthError(
           error instanceof ApiError &&
-            ["REVOKED", "AUTH_REQUIRED", "NOT_FOUND"].includes(error.code)
+            ["REVOKED", "AUTH_REQUIRED", "NOT_FOUND","OAUTH_CODE_EXPIRED","OAUTH_CODE_REPLAYED"].includes(error.code)
             ? "invalid_grant"
             : "temporarily_unavailable",
           {
@@ -260,37 +256,16 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
         );
       }
     },
-    onError: (info) => { audit.oauthReason=oauthSdkReason(info.internal); return undefined; },
+    onError: (info) => { audit.oauthReason=oauthSdkReason(info.internal)??audit.oauthReason; return undefined; },
   });
-}
-function capabilityAvailable(name: string, env: Env): boolean {
-  if (Object.prototype.hasOwnProperty.call(HAR_NATIVE_ACTIONS,name))
-    return env.PROVIDER_WRITES_ENABLED === "true" ||
-      permitsHarNativeAction(env,name,[HAR_NATIVE_ACTIONS[name]]);
-  if (name === "generate_music")
-    return (
-      env.PAID_MEDIA_ENABLED === "true" &&
-      !!env.ELEVENLABS_API_KEY &&
-      env.PROVIDER_WRITES_ENABLED === "true"
-    );
-  return ![
-    "generate_music",
-    "download_server_plugin_state",
-    "upload_server_plugin_state",
-    "capture_page_image",
-    "create_generator",
-    "duplicate_generator",
-    "delete_generator",
-    "upload_file",
-    "generate_image",
-  ].includes(name);
 }
 async function mcp(
   request: Request,
   env: Env,
   props: AuthProps,
   agentId: string,
-  audit:{route:AuditRoute|null;catalogProfile?:DiscoveryProfile},
+  audit:{route:AuditRoute|null},
+  ingressSignal: AbortSignal,
 ): Promise<Response> {
   if (props.contractVersion === 2) {
     // A well-formed, validated tools/call will perform the fresh authoritative
@@ -300,188 +275,20 @@ async function mcp(
     // under the original generic Grant check before reaching the MCP handler.
     const inspection=await inspectDevelopmentCall(request);
     if(inspection.method!==null)audit.route=classifyMcpMethod(inspection.method);
-    let catalogProfile:DiscoveryProfile="full";
     if (env.DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED !== 'true' || !inspection.scoped) {
-      const authority=await rpc<{agent:AgentRecord}>(registry(env), '/internal/authorize', {
+      await rpc<{agent:AgentRecord}>(registry(env), '/internal/authorize', {
         props, agentId, resource: new URL('/mcp/' + agentId, request.url).href,
       });
-      if(isDiscoveryProfile(authority.agent?.catalogProfile))catalogProfile=authority.agent.catalogProfile;
     }
-    audit.catalogProfile=catalogProfile;
     if (env.DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED !== 'true')
       throw new ApiError('UPGRADE_REQUIRED', 'The v2 tool catalog is disabled during rollout.', 409);
-    return mcpDevelopment(request,env,props,agentId,catalogProfile);
+    return mcpDevelopment(request,env,props,agentId,ingressSignal);
   }
-  const authorized = await rpc<{
-    workspace: WorkspaceRecord;
-    agent: AgentRecord;
-    grant: { permissions: string[] };
-  }>(registry(env), "/internal/authorize", { props, agentId, permissions: [] });
-  const factory = () => {
-    const server = new Server(
-      { name: "perch-mcp", version: VERSION },
-      {
-        capabilities: { tools: {} },
-        supportedProtocolVersions: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
-        instructions:
-          "Call workspace_status then get_instructions and list_skills. Browser tools return durable operation handles; poll operation_status until terminal. Unknown effects must be reconciled, never replayed. Tools marked unavailable remain release blockers.",
-        jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
-      },
-    );
-    server.setRequestHandler("tools/list", () => ({
-      tools: toolDefinitions.map(
-        (t) =>
-          ({
-            name: t.name,
-            description:
-              t.description +
-              (capabilityAvailable(t.name, env)
-                ? t.browser
-                  ? " Requires a connected matching Workspace and native feature detection; inspect workspace_status. Gateway enablement is not external acceptance evidence."
-                  : ""
-                : " UNAVAILABLE in this candidate: authorized provider interface remains unverified. Do not call expecting success."),
-            inputSchema: t.inputSchema,
-            annotations: t.annotations,
-            _meta: t.browser
-              ? {
-                  gatewayEnabled: capabilityAvailable(t.name, env),
-                  availability: capabilityAvailable(t.name, env)
-                    ? "workspace-probe-required"
-                    : "unavailable",
-                }
-              : { available: true },
-          }) as unknown as Tool,
-      ),
-    }));
-    server.setRequestHandler("tools/call", async (req) => {
-      let data: unknown;
-      let isError = false;
-      let imageContent: McpImageBlock[] = [];
-      try {
-        const args = validateToolCall(
-            req.params.name,
-            req.params.arguments ?? {},
-          ),
-          definition = toolDefinitions.find((t) => t.name === req.params.name)!;
-        const needed = permissionsForTool(req.params.name, args);
-        // This immutable snapshot belongs to this MCP request only. Registry
-        // already checked grant/assignment/revocation; dispatch/child permits
-        // still obtain fresh Registry authority after asynchronous boundaries.
-        const auth = authorized;
-        if (!needed.every((permission) =>
-          auth.grant.permissions.includes(permission) &&
-          auth.workspace.permissions.includes(permission)))
-          throw new ApiError("SCOPE_DENIED", "Required permission was not granted.", 403);
-        if (definition.mutating && needed.some((p) =>
-          ["SAVE", "CREATE", "RENAME", "DUPLICATE", "LISTING", "DELETE",
-            "UPLOAD_PUBLIC", "MEDIA", "PRODUCTION_RESTORE"].includes(p)) &&
-          env.PROVIDER_WRITES_ENABLED !== "true" &&
-          !permitsHarNativeAction(env, req.params.name, needed))
-          throw new ApiError("UNSUPPORTED_INTERFACE",
-            "External provider effects remain disabled until live adapter acceptance.",409);
-        if (
-          req.params.name === "operation_status" ||
-          req.params.name === "cancel_operation"
-        )
-          data = await rpc(
-            workspace(env, auth.workspace.id),
-            req.params.name === "operation_status"
-              ? "/internal/status"
-              : "/internal/cancel",
-            {
-              workspaceId: auth.workspace.id,
-              operationId: args.operationId,
-              bindingRevision: auth.workspace.bindingRevision,
-              agentId,
-            },
-          );
-        else if (!definition.browser)
-          data = await rpc(registry(env), "/internal/resource-tool", {
-            props,
-            agentId,
-            permissions: needed,
-            tool: req.params.name,
-            args,
-          });
-        else if (!capabilityAvailable(req.params.name, env))
-          throw new ApiError(
-            "UNSUPPORTED_INTERFACE",
-            "Capability is unavailable pending an authorized verified native/provider implementation.",
-            409,
-            "See the release evidence report; do not substitute a non-equivalent result.",
-          );
-        else
-          data = await rpc(
-            workspace(env, auth.workspace.id),
-            "/internal/admit",
-            {
-              workspace: auth.workspace,
-              props,
-              agentId,
-              tool: req.params.name,
-              args,
-              permissions: auth.grant.permissions.filter((p) =>
-                auth.workspace.permissions.includes(p),
-              ),
-              requiredPermissions: needed,
-              mutating: definition.mutating,
-            },
-          );
-        if (req.params.name === "operation_status") {
-          const projected = projectMcpImages(data);
-          data = projected.data;
-          imageContent = projected.images;
-        }
-      } catch (error) {
-        imageContent = [];
-        isError = true;
-        data = {
-          status: "REJECTED",
-          effectState: "NONE",
-          error: {
-            code:
-              error instanceof ApiError || error instanceof ToolError
-                ? error.code
-                : "INTERNAL_ERROR",
-            message:
-              error instanceof ApiError || error instanceof ToolError
-                ? error.message
-                : "Tool request failed.",
-            retryable: false,
-            recovery:
-              error instanceof ApiError || error instanceof ToolError ? error.recovery :
-                "Inspect workspace_status and operation_status; do not replay an unknown effect.",
-          },
-        };
-      }
-      if (new TextEncoder().encode(JSON.stringify(data)).byteLength > 262144) {
-        isError = true;
-        imageContent = [];
-        data = {
-          status: "REJECTED",
-          effectState: "NONE",
-          error: {
-            code: "LIMIT_EXCEEDED",
-            message:
-              "Result exceeds inline MCP budget; use paged reads or local artifact download.",
-            retryable: false,
-            recovery:
-              "Use read_documentation offset/limit or the manager artifact download.",
-          },
-        };
-      }
-      return {
-        content: [
-          { type: "text" as const, text: JSON.stringify(data) },
-          ...imageContent,
-        ],
-        structuredContent: data as Record<string, unknown>,
-        isError,
-      };
-    });
-    return server;
-  };
-  return transportMcp(request,factory);
+  // Old Grants are not current development authority. Check the original
+  // Registry scope first so a revoked Grant remains revoked; never fall back
+  // to the historical public catalog, resource library or execution route.
+  await rpc(registry(env), "/internal/authorize", { props, agentId, permissions: [] });
+  throw new ApiError("UPGRADE_REQUIRED", "This Connector uses the retired contract. Upgrade the Connector and authorize it again.", 409);
 }
 async function transportMcp(request: Request, factory: () => Server): Promise<Response> {
   // A fresh Server per request is stateless. No standalone stream can
@@ -508,14 +315,15 @@ async function transportMcp(request: Request, factory: () => Server): Promise<Re
   });
   return modern.fetch(request);
 }
-function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: string,catalogProfile:DiscoveryProfile='full'): Promise<Response> {
+function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: string,
+  ingressSignal: AbortSignal): Promise<Response> {
   const make = () => {
     const server = new Server({name:'perch-mcp',version:VERSION},{
       capabilities:{tools:{}}, supportedProtocolVersions:['2026-07-28','2025-11-25','2025-06-18','2025-03-26'],
       instructions:'Discover assigned Workspaces with workspace_status. Use the explicitly intended canonical Target. Retain operationKey across transport retry. Reconcile uncertain effects before requesting new work.',
       jsonSchemaValidator:new CfWorkerJsonSchemaValidator(),
     });
-    server.setRequestHandler('tools/list',()=>({tools:selectDiscoveryTools(developmentToolDefinitions,catalogProfile).map(tool=>({
+    server.setRequestHandler('tools/list',()=>({tools:developmentToolDefinitions.map(tool=>({
       ...tool,inputSchema:discoveryInputSchema(tool.inputSchema),
       title:tool.name.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase()),
       description:tool.description+(branchGuidance[tool.name]??''),
@@ -555,7 +363,8 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
             data = await rpc(stub, call.name === 'operation_status' ? '/internal/status' : '/internal/cancel', {
               ...inputScope,workspaceId:requested.workspaceId,
               operationId:call.args.operationId,operationKey:call.args.operationKey,
-            });
+              ...(call.name==='operation_status'?{waitMs:call.args.waitMs??5000}:{}),
+            },{},call.name==='operation_status'?ingressSignal:undefined);
           } else {
             const needed = verifiedStatus ? ['READ_SOURCE'] : requiredPermissionsV2(name,call.args);
             const auth = await rpc<{ workspace: WorkspaceRecord; grant: {permissions:string[]}; policyRevision:number }>(
@@ -568,6 +377,14 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
               operationKey,mutating:!verifiedStatus&&hasEffectV2(name,call.args),
               requiredPermissions:needed,permissions:auth.grant.permissions.filter(permission=>auth.workspace.permissions.includes(permission)),
             });
+            operationId=typeof data.operationId==='string'?data.operationId:undefined;
+            const waitMs=call.delivery?.waitMs??5000;
+            // A terminal replay uses the same scoped status projection as
+            // ordinary completion (including committed image hydration).
+            const active=['ADMITTED','DISPATCHED','RUNNING'].includes(String(data.phase));
+            if(operationId&&data.resultAvailability!=='EXPIRED'&&(!active||waitMs>0))
+              data=await rpc(stub,'/internal/status',{...inputScope,workspaceId:requested.workspaceId,
+                operationId,waitMs:active?waitMs:0},{},ingressSignal);
           }
           const availability = data.resultAvailability;
           if (availability === 'TOO_LARGE' || availability === 'EXPIRED' || availability === 'UNAVAILABLE') {
@@ -598,7 +415,7 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
           (error.status === 429 && ['QUOTA_EXCEEDED', 'QUEUE_FULL'].includes(error.code)) ||
           (error.status === 503 && error.code === 'TAB_OFFLINE')
         );
-        const uncertain = resultOp || (submitted && !rejectedAdmission);
+        const uncertain = resultOp || operationId !== undefined || (submitted && !rejectedAdmission);
         data = {contractVersion:2,target:target ?? null,operationId:operationId ?? null,
           operationKey:operationKey ?? null,serverTimeMs:Date.now(),traceId:crypto.randomUUID(),
           phase:uncertain ? 'UNKNOWN' : 'REJECTED',effectState:uncertain ? 'UNKNOWN' : 'NONE',result:null,
@@ -619,7 +436,7 @@ async function route(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
-  audit:{route:AuditRoute|null;oauthReason?:string;catalogProfile?:DiscoveryProfile},
+  audit:{route:AuditRoute|null;oauthReason?:string},
 ): Promise<Response> {
   const u = new URL(request.url),
     path = u.pathname;
@@ -645,7 +462,7 @@ async function route(
   }
   if (path === "/setup")
     return html(
-      "<h1>Perch MCP gateway</h1><p>Install the userscript in Firefox with Violentmonkey. Open its Settings, enter this gateway origin and the dashboard bootstrap secret. The URL grants no access.</p><p>This candidate requires the live acceptance checklist before a full release.</p>",
+      "<h1>Perch MCP gateway</h1><p>Install the qualified Perch MCP Firefox extension (XPI). Open its options page and follow the pairing instructions for this gateway origin. The URL grants no access.</p><p>This candidate requires the live acceptance checklist before a full release.</p>",
     );
   const migrationMatch=/^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]+)\/storage-migration$/.exec(path);
   if(migrationMatch) {
@@ -1038,7 +855,9 @@ async function route(
         return result;
       },
       handler: {
-        fetch: (req, _env, context) => mcp(req, env, context.props, agentId,audit),
+        // Preserve the original ingress signal independently of OAuth request wrapping.
+        // It observes result delivery only; admission/cancel never use this signal.
+        fetch: (req, _env, context) => mcp(req, env, context.props, agentId,audit,request.signal),
       },
     });
     return host.fetch(request, env, ctx as never);
@@ -1095,15 +914,12 @@ function auditOAuth(
   mcpRoute?:AuditRoute|null,
   response?:Response,
   sdkReason?:string,
-  catalogProfile?:DiscoveryProfile,
 ): void {
   try {
   const routeName = mcpRoute??auditRoute(new URL(request.url).pathname);
   if (!routeName || !["GET", "POST"].includes(request.method)) return;
   // Admission runs before clone/parse, preserving the existing cost ceiling.
-  const catalogSample=routeName==='mcp_tools_list'&&status===200&&catalogProfile
-    ?catalogProfile==='minimal'?'MCP_TOOLS_1':catalogProfile==='without-batch'?'MCP_TOOLS_18':'MCP_TOOLS_19':undefined;
-  if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,sdkReason??catalogSample??code))return;
+  if(!oauthAuditAdmission.allow(routeName,request.method,originClass(request),status,sdkReason??code))return;
   const origin=originClass(request);
   let copy:Response|undefined;
   if(response&&!sdkReason&&wireNeedsBody(routeName,status)){
@@ -1127,7 +943,7 @@ export default {
   ): Promise<Response> {
     const issuer: string | null = env.ISSUER_URL ?? null;
     let auditEligible=false;
-    const mcpAudit:{route:AuditRoute|null;oauthReason?:string;catalogProfile?:DiscoveryProfile}={route:null};
+    const mcpAudit:{route:AuditRoute|null;oauthReason?:string}={route:null};
     try {
       if(request.method!=='OPTIONS') {validateIngress(request,env);auditEligible=true;}
       mcpAudit.route=auditMcpRoute(request);
@@ -1155,7 +971,7 @@ export default {
             ? "TOKEN_EXCHANGE_SUCCEEDED"
             : response.status === 302 ? "REDIRECT_ISSUED" :
               response.status >= 400 ? "HTTP_ERROR" : "PENDING_OR_INFO"),
-        crypto.randomUUID(),mcpAudit.route,response,mcpAudit.oauthReason,mcpAudit.catalogProfile,
+        crypto.randomUUID(),mcpAudit.route,response,mcpAudit.oauthReason,
       );
       return cors(response, request, env, issuer);
     } catch (error) {
@@ -1167,7 +983,7 @@ export default {
       if(auditEligible)auditOAuth(
         request, env, ctx, response.status,
         error instanceof ApiError ? error.code : "INTERNAL_ERROR",
-        traceId,mcpAudit.route,response,mcpAudit.oauthReason,mcpAudit.catalogProfile,
+        traceId,mcpAudit.route,response,mcpAudit.oauthReason,
       );
       return cors(response, request, env, issuer);
     }

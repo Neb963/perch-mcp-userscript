@@ -1,110 +1,75 @@
-/** Optional real-renderer QA. Never visits a provider or uses an account. */
-import { build } from 'esbuild';
+/** Optional synthetic real-renderer QA. No provider, account or network access. */
+import {build} from 'esbuild';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-const moduleName = process.env.PLAYWRIGHT_MODULE ?? 'playwright-core';
-const { chromium, firefox } = await import(moduleName);
-const engine = process.env.BROWSER_ENGINE === 'firefox' ? firefox : chromium;
-const binary = process.env.BROWSER_EXECUTABLE;
-if (!binary) throw new Error('Set BROWSER_EXECUTABLE to an installed Chromium/Firefox executable. This harness does not download or install browsers.');
-const dir = await mkdtemp(join(tmpdir(), 'perch-manager-layout-'));
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const {chromium,firefox}=await import(process.env.PLAYWRIGHT_MODULE??'playwright-core');
+const engine=process.env.BROWSER_ENGINE==='firefox'?firefox:chromium;
+const executablePath=process.env.BROWSER_EXECUTABLE;
+if(!executablePath)throw new Error('Set BROWSER_EXECUTABLE to an installed Chromium/Firefox executable. No browser download.');
+const dir=await mkdtemp(join(tmpdir(),'perch-console-layout-'));
 let browser;
-try {
-  await build({ entryPoints: ['tests/e2e/manager-fixture.ts'], bundle: true, outfile: join(dir, 'fixture.js'), format: 'iife', logLevel: 'silent' });
-  await writeFile(join(dir, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;font:14px sans-serif}main{padding:24px;height:100%;box-sizing:border-box;background:#eff2f6}textarea{width:80%;height:70%}</style></head><body><main><h1>Synthetic native editor</h1><textarea aria-label="Native fixture source">Untouched native draft</textarea></main><script src="fixture.js"></script></body></html>');
-  browser = await engine.launch({ headless: true, executablePath: binary, ...(process.env.BROWSER_ENGINE === 'firefox' ? {} : { args: ['--no-sandbox', '--disable-dev-shm-usage'] }) });
-  const report = [];
-  const screenshot = async (page, name) => { if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.SCREENSHOT_DIR, `${name}.png`), fullPage: false }); };
-  const geometry = page => page.evaluate(() => {
-    const s = document.querySelector('[data-perch-mcp-manager]').shadowRoot;
-    const d = s.querySelector('dialog'), b = s.querySelector('.body');
-    return { dialog: { scroll: d.scrollHeight, client: d.clientHeight, width: d.clientWidth }, body: { scroll: b.scrollHeight, client: b.clientHeight, width: b.clientWidth, scrollWidth: b.scrollWidth }, viewport: { width: innerWidth, height: innerHeight } };
-  });
-  const checkGeometry = (metrics, label) => {
-    assert.equal(metrics.dialog.scroll, metrics.dialog.client, `${label}: dialog double scroll ${JSON.stringify(metrics)}`);
-    assert.ok(metrics.body.scrollWidth <= metrics.body.width + 1, `${label}: horizontal overflow`);
-  };
-  const checkTextarea = async (page, name) => {
-    const value = await page.getByRole('textbox', { name, exact: true }).evaluate(a => ({ scroll: a.scrollHeight, client: a.clientHeight, width: a.clientWidth, scrollWidth: a.scrollWidth, height: a.offsetHeight, styleHeight: a.style.height, computedHeight: getComputedStyle(a).height, boxSizing: getComputedStyle(a).boxSizing }));
-    assert.ok(value.scroll <= value.client + 1, `${name}: nested vertical scrolling ${JSON.stringify(value)}`);
-    assert.ok(value.scrollWidth <= value.width + 1, `${name}: nested horizontal scrolling ${JSON.stringify(value)}`);
-    return value;
-  };
-  for (const viewport of [{ width: 1024, height: 768 }, { width: 1920, height: 1080 }]) {
-    const page = await browser.newPage({ viewport });
-    await page.goto(pathToFileURL(join(dir, 'index.html')).href);
-    await page.getByRole('dialog').waitFor();
-    for (const tab of ['Workspaces', 'Agents', 'Library', 'Activity', 'Settings']) {
-      await page.getByRole('tab', { name: tab, exact: true }).click();
-      await page.getByRole('status').filter({ hasText: 'Updated.' }).waitFor();
-      const metrics = await geometry(page);
-      const verification = {};
-      checkGeometry(metrics, tab);
-      await screenshot(page, `manager-${tab.toLowerCase()}-${viewport.width}`);
-      if (tab === 'Library') {
-        await page.getByRole('button', { name: 'Resource 1', exact: true }).click();
-        const area = page.getByRole('textbox', { name: 'Resource text', exact: true });
-        await area.waitFor();
-        await page.waitForFunction(() => document.querySelector('[data-perch-mcp-manager]').shadowRoot.activeElement?.getAttribute('aria-label') === 'Resource text');
-        verification.initialText = await checkTextarea(page, 'Resource text');
-        const editorGeometry = await geometry(page);
-        checkGeometry(editorGeometry, 'Library editor');
-        await screenshot(page, `manager-library-editor-${viewport.width}`);
-        // Input growth, long-line wrapping and viewport resizing must not create another scroll area.
-        await area.fill('Unbroken line: ' + 'a'.repeat(800) + '\n' + Array.from({ length: 60 }, (_, i) => `Edited line ${i}`).join('\n'));
-        verification.editedText = await checkTextarea(page, 'Resource text');
-        const alternate = viewport.width === 1024 ? { width: 1920, height: 1080 } : { width: 1024, height: 768 };
-        await page.setViewportSize(alternate);
-        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        verification.resizedText = await checkTextarea(page, 'Resource text');
-        checkGeometry(await geometry(page), 'Resized Resource editor');
-        await page.setViewportSize(viewport);
+try{
+  await build({entryPoints:['tests/e2e/manager-fixture.ts'],bundle:true,outfile:join(dir,'fixture.js'),format:'iife',logLevel:'silent'});
+  await writeFile(join(dir,'index.html'),'<!doctype html><html><body><textarea id="native-source" aria-label="Native fixture source">Untouched native draft</textarea><script src="fixture.js"></script></body></html>');
+  browser=await engine.launch({headless:true,executablePath,...(engine===chromium?{args:['--no-sandbox','--disable-dev-shm-usage']}:{})});
+  const report=[];
+  for(const viewport of [{width:1440,height:900},{width:1024,height:768},{width:390,height:844}]){
+    const page=await browser.newPage({viewport});
+    await page.route('**/*',route=>route.request().url().startsWith('file:')?route.continue():route.abort());
+    for(const rows of [30,50]){
+      await page.goto(pathToFileURL(join(dir,'index.html')).href+'?rows='+rows);
+      await page.getByRole('dialog').waitFor();
+      await page.getByText('Up to date.',{exact:true}).waitFor();
+      for(const tab of ['Home','Workspaces','Connectors','Activity','Recovery','Settings']){
+        await page.getByRole('tab',{name:tab,exact:true}).click();
+        await page.getByRole('tab',{name:tab,exact:true}).getAttribute('aria-selected').then(v=>assert.equal(v,'true'));
+        if(tab==='Workspaces'){
+          const table=page.getByRole('table',{name:'Workspaces',exact:true});await table.waitFor();
+          assert.equal(await table.locator('tbody tr:not(.compact-expanded)').count(),rows);
+          const calls=await page.evaluate(()=>window.perchFixtureRequests.length);
+          await page.getByRole('textbox',{name:'Filter Workspaces'}).fill('Workspace 01');
+          assert.equal(await table.locator('tbody tr:not(.compact-expanded)').count(),1);
+          await page.getByRole('textbox',{name:'Filter Workspaces'}).fill('');
+          assert.equal(await page.evaluate(()=>window.perchFixtureRequests.length),calls);
+        }
+        if(tab==='Connectors')await page.getByRole('button',{name:'Approve exact request'}).waitFor();
+        if(tab==='Activity')await page.getByText('Operation operation-0',{exact:true}).waitFor();
+        if(tab==='Settings'){
+          await page.getByRole('button',{name:'Load approved fetch hosts'}).click();
+          await page.getByRole('textbox',{name:'Exact approved public hostnames'}).fill(Array.from({length:64},(_,i)=>'assets-'+i+'.trusted.net').join('\n'));
+        }
+        const metrics=await page.evaluate(()=>{
+          const root=document.querySelector('[data-perch-mcp-operator]').shadowRoot,d=root.querySelector('dialog'),b=root.querySelector('.content'),br=b.getBoundingClientRect();
+          const rs=[...root.querySelectorAll('table[aria-label="Workspaces"] tbody tr:not(.compact-expanded)')].map(x=>x.getBoundingClientRect());
+          return {dialogScroll:d.scrollHeight,dialogClient:d.clientHeight,contentWidth:b.clientWidth,contentScrollWidth:b.scrollWidth,rows:rs.length,maxRowHeight:Math.max(0,...rs.map(r=>r.height)),visibleRows:rs.filter(r=>r.top>=br.top&&r.bottom<=br.bottom).length};
+        });
+        assert.ok(metrics.dialogScroll<=metrics.dialogClient+1,JSON.stringify(metrics));
+        assert.ok(metrics.contentScrollWidth<=metrics.contentWidth+1,JSON.stringify(metrics));
+        if(tab==='Workspaces'){
+          assert.equal(metrics.rows,rows);
+          assert.ok(metrics.visibleRows>=(viewport.width===1440?8:viewport.width===1024?6:1),JSON.stringify(metrics));
+          if(viewport.width===1440)assert.ok(metrics.maxRowHeight<=64,JSON.stringify(metrics));
+        }
+        if(process.env.SCREENSHOT_DIR)await page.screenshot({path:join(process.env.SCREENSHOT_DIR,`console-${tab.toLowerCase()}-${viewport.width}-${rows}.png`)});
+        report.push({viewport,rows,tab,metrics});
       }
-      if (tab === 'Settings') {
-        for (const name of ['Recover installation credentials', 'Approved public fetch hosts', 'Execution limits and recovery']) await page.locator('summary').filter({ hasText: name }).click();
-        const hosts = page.getByRole('textbox', { name: 'Exact approved public hostnames', exact: true });
-        await hosts.waitFor();
-        verification.initialHosts = await checkTextarea(page, 'Exact approved public hostnames');
-        await screenshot(page, `manager-settings-expanded-${viewport.width}`);
-        await hosts.fill(Array.from({ length: 64 }, (_, i) => `assets-${i}.trusted.net`).join('\n'));
-        verification.expandedHosts = await checkTextarea(page, 'Exact approved public hostnames');
-        checkGeometry(await geometry(page), 'Expanded Settings');
-        await screenshot(page, `manager-settings-hosts-${viewport.width}`);
-      }
-      report.push({ viewport, tab, metrics, verification });
+      const settings=page.getByRole('tab',{name:'Settings'});await settings.focus();await settings.press('Home');
+      assert.equal(await page.getByRole('tab',{name:'Home',exact:true}).getAttribute('aria-selected'),'true');
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await page.getByRole('tab',{name:'Workspaces',exact:true}).getAttribute('aria-selected'),'true');
+      await page.keyboard.press('End');
+      assert.equal(await settings.getAttribute('aria-selected'),'true');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.getByRole('dialog').count(),0);
+      const native=page.getByRole('textbox',{name:'Native fixture source'});assert.equal(await native.inputValue(),'Untouched native draft');await native.fill('Native editing works');
+      await page.getByRole('button',{name:/Perch MCP/}).click();await page.getByRole('dialog').waitFor();await page.getByRole('button',{name:'Close',exact:true}).click();
+      assert.equal(await page.evaluate(()=>document.querySelector('[data-perch-mcp-operator]').shadowRoot.activeElement?.className),'launcher');
+      assert.ok(await page.evaluate(()=>window.perchFixtureRequests.every(x=>x.startsWith('GET '))));
     }
-    await page.evaluate(() => document.getElementById('native-source')?.focus());
-    assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'native-source', 'Native modal focus remains inside the open manager');
-    // Native keyboard traversal: section shortcuts, focus trap, Escape and editor recovery.
-    const settingsTab = page.getByRole('tab', { name: 'Settings', exact: true });
-    await settingsTab.focus();
-    await settingsTab.press('Home');
-    await page.getByRole('tab', { name: 'Workspaces', exact: true }).getAttribute('aria-selected').then(value => assert.equal(value, 'true'));
-    await page.keyboard.press('ArrowRight');
-    await page.getByRole('tab', { name: 'Agents', exact: true }).getAttribute('aria-selected').then(value => assert.equal(value, 'true'));
-    await page.keyboard.press('End');
-    await page.getByRole('tab', { name: 'Settings', exact: true }).getAttribute('aria-selected').then(value => assert.equal(value, 'true'));
-    await page.getByRole('status').filter({ hasText: 'Updated.' }).waitFor();
-    await page.getByRole('button', { name: 'Close', exact: true }).focus();
-    await page.keyboard.press('Shift+Tab');
-    assert.equal(await page.evaluate(() => document.querySelector('[data-perch-mcp-manager]').shadowRoot.activeElement?.textContent), 'Stop this document immediately');
-    await page.keyboard.press('Tab');
-    assert.equal(await page.evaluate(() => document.querySelector('[data-perch-mcp-manager]').shadowRoot.activeElement?.textContent), 'Close');
-    await page.keyboard.press('Escape');
-    assert.equal(await page.getByRole('dialog').count(), 0);
-    await page.getByRole('textbox', { name: 'Native fixture source' }).fill('Native editor remains operable');
-    assert.equal(await page.getByRole('textbox', { name: 'Native fixture source' }).inputValue(), 'Native editor remains operable');
-    await page.getByRole('button', { name: 'Open Perch MCP manager', exact: true }).click();
-    await page.getByRole('dialog').waitFor();
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
-    assert.equal(await page.evaluate(() => document.querySelector('[data-perch-mcp-manager]').shadowRoot.activeElement?.getAttribute('aria-label')), 'Open Perch MCP manager');
     await page.close();
   }
-  console.log(JSON.stringify({ tier: 'T2 synthetic rendered layout and keyboard; no provider evidence', browserVersion: browser.version(), report }, null, 2));
-} finally {
-  await browser?.close();
-  await rm(dir, { recursive: true, force: true });
-}
+  console.log(JSON.stringify({tier:'Synthetic renderer; not real Firefox/Perchance qualification',browserVersion:browser.version(),report},null,2));
+}finally{await browser?.close();await rm(dir,{recursive:true,force:true});}

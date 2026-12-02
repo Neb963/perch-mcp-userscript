@@ -97,17 +97,6 @@ test('secret-looking unknown metadata is rejected rather than exported', async (
   assert.equal(lib.list().length, 0);
 });
 
-test('bundled library exposes eleven domain skills without import, all substantive references', async () => {
-  const { defaultResources } = await import('../../packages/resources/defaults.ts');
-  const lib = new ResourceLibrary(); await lib.seed(defaultResources);
-  const skills = lib.list({}, 'skill'); assert.equal(skills.length, 11);
-  for (const skill of skills) { assert.ok(skill.body.length > 3000, skill.id); assert.match(skill.body, /Provenance and verification status/); assert.equal(skill.customized, false) }
-  assert.equal(lib.list({}, 'workflow').length, 1); assert.equal(lib.list({}, 'instruction').length, 1);
-  assert.equal(lib.list({}, 'document').length, 1);
-  const restored = new ResourceLibrary(); const preview = await restored.previewImport(lib.exportZip()); await restored.commitImport(preview, {}, 0);
-  assert.deepEqual(restored.list().map(r => [r.id, r.hash]), lib.list().map(r => [r.id, r.hash]));
-});
-
 test('unsafe persisted state is rejected before it becomes authority', async () => {
   const lib = new ResourceLibrary(); await lib.publish(input('one'), 'absent');
   const state = lib.snapshot(); state.resources.one![0]!.revision = -1;

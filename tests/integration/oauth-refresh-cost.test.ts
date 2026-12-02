@@ -1,13 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createCapacityHarness} from './gateway-capacity-harness.js';
-import {fixtureSnapshot,metricDelta,syntheticMcp} from '../fixtures/optimization-client.js';
+import {fixtureSnapshot,metricDelta,syntheticMcp,upgradeSyntheticDevelopment,developmentFixtureFlags} from '../fixtures/optimization-client.js';
 import {authorizeSyntheticOfflineAccess,refreshSyntheticSession,settleSyntheticOAuthTasks} from '../fixtures/oauth-refresh-client.js';
 
 test('actual SDK offline refresh rotates scoped tokens with bounded KV writes and stops after revocation',{timeout:30000},async()=>{
-  const h=await createCapacityHarness(1,{}, {entryPoint:'tests/fixtures/oauth-refresh-runtime.ts'});
+  const h=await createCapacityHarness(1,{...developmentFixtureFlags,OAUTH_ACCESS_TOKEN_TTL_SECONDS:'900'}, {entryPoint:'tests/fixtures/oauth-refresh-runtime.ts'});
   try {
     const f=h.fixtures[0]!;
+    await upgradeSyntheticDevelopment(h,f);
     let session=await authorizeSyntheticOfflineAccess(h,f);await settleSyntheticOAuthTasks(h);
     assert.equal(session.expiresIn,900);
     for(let repeat=0;repeat<2;repeat++) {
@@ -18,7 +19,7 @@ test('actual SDK offline refresh rotates scoped tokens with bounded KV writes an
       assert.equal(usage.worker!.kvPut,2);
       assert.equal(usage.worker!.kvDelete,0);assert.equal(usage.worker!.kvList,0);
       assert.ok(usage.registry!.sqlReads!<=25);
-      await syntheticMcp(h,f,session.accessToken,'list_skills',{});await settleSyntheticOAuthTasks(h);
+      await syntheticMcp(h,f,session.accessToken,'workspace_status',{});await settleSyntheticOAuthTasks(h);
     }
     const grants=await h.get('/api/v1/admin/grants');
     const grant=(grants.items as Record<string,unknown>[]).find(row=>row.clientId===session.clientId);

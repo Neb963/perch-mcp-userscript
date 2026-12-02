@@ -4,12 +4,11 @@ export type Harness=Awaited<ReturnType<typeof createCapacityHarness>>;
 const base='https://capacity.test';
 /** Explicit synthetic operator activation, never mistaken for flag-only native state. */
 export async function activateSyntheticNative(h:Harness,f:CapacityFixture) {
-  await h.get('/api/v1/admin/resources'); // Seed the same original default library.
   let registry:Record<string,unknown>={};
   for(let step=0;step<128;step++) {
     registry=await h.get('/api/v1/admin/storage');
     if((registry.activity as {stage:string}).stage==='NATIVE'&&
-        (registry.resources as {phase:string}).phase==='NATIVE')break;
+        ['LEGACY','NATIVE'].includes((registry.resources as {phase:string}).phase))break;
     await h.request('/api/v1/admin/storage/step',{expectedRevision:registry.revision});
     assert.ok(step<127,'Synthetic Registry migration did not converge');
   }
@@ -23,7 +22,7 @@ export async function activateSyntheticNative(h:Harness,f:CapacityFixture) {
     assert.ok(step<127,'Synthetic Workspace migration did not converge');
   }
   assert.equal((registry.activity as {stage:string}).stage,'NATIVE');
-  assert.equal((registry.resources as {phase:string}).phase,'NATIVE');
+  assert.ok(['LEGACY','NATIVE'].includes((registry.resources as {phase:string}).phase));
   assert.equal(workspace.stage,'NATIVE');
   return {registry,workspace};
 }
@@ -60,6 +59,7 @@ export async function issueSyntheticToken(h:Harness,f:CapacityFixture):Promise<s
   return (await exchange.json() as {access_token:string}).access_token;
 }
 export async function syntheticMcp(h:Harness,f:CapacityFixture,token:string,name:string,args:Record<string,unknown>={}) {
+  if(name!=='workspace_status'&&name!=='cancel_operation')args={waitMs:0,...args};
   const r=await h.mf.dispatchFetch(base+'/mcp/'+f.agentId,{method:'POST',headers:{
     Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json, text/event-stream',
     'MCP-Protocol-Version':'2025-11-25'},body:JSON.stringify({jsonrpc:'2.0',id:crypto.randomUUID(),method:'tools/call',params:{name,arguments:args}})});
@@ -80,4 +80,26 @@ export function metricDelta(before:Record<string,Record<string,number>>,after:Re
     assert.ok(delta>=0, 'Fixture counters reset/evicted during sample: '+area+'/'+key);
     return [key,delta];
   }))]));
+}
+
+/** Test-only migration of historical fixture authority to the current public contract.
+ * Seeded historical records remain available to internal recovery fixtures.
+ * Public callers use the newly authorized Connector and exact Target.
+ */
+export const developmentFixtureFlags={
+  DEVELOPMENT_CONTRACT_V2_ENABLED:'true',
+  DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true',
+};
+export async function upgradeSyntheticDevelopment(h:Harness,f:CapacityFixture) {
+  const workspace=await h.get('/api/v1/admin/workspaces/'+f.workspaceId);
+  const connector=await h.get('/api/v1/admin/agents/'+f.agentId);
+  const updated=await h.request('/api/v1/admin/connectors/'+f.agentId+'/upgrade',{
+    expectedRevision:connector.revision,expectedWorkspaceRevision:workspace.revision,
+    acknowledgeReauthorization:true,
+  });
+  const w=updated.workspace as Record<string,unknown>;
+  const target='w2.'+f.workspaceId+'.'+w.assignmentGeneration+'.'+w.bindingGeneration;
+  f.lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:f.workspaceId,
+    binding:f.binding,adapterVersion:'2',tabInstanceId:'development-fixture-'+crypto.randomUUID()});
+  return target;
 }

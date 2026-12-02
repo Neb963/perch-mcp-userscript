@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
+import { bytesToBase64,digest,utf8 } from "../../apps/extension/src/native-types.js";
+import { BoundObjectStore,resolveBindingStorage } from "../../apps/extension/src/binding-storage.js";
+import { ExtensionActivation } from "../../apps/extension/src/activation.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { installExtensionRecoveryReader,RECOVERY_CHANNEL } from "../../apps/extension/src/recovery-handler.js";
 import type { ExtensionSender } from "../../apps/extension/src/state-broker.js";
 import type { OperatorRuntime } from "../../apps/extension/src/activation-handler.js";
@@ -13,14 +16,15 @@ const sender:ExtensionSender={
   id:"perch-mcp@neb963.local",frameId:0,
   url:"moz-extension://special/manager.html",origin:"moz-extension://special",
 };
-function fixture(){
+function fixture(readNative?:import("../../apps/extension/src/native-recovery-proof.js").NativeRecoveryReader){
   const store=new MemoryStore();
   const listeners:Array<(message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined>=[];
   const runtime:OperatorRuntime={
     id:sender.id!,getURL:path=>"moz-extension://special/"+path,
     onMessage:{addListener:handler=>{listeners.push(handler);}},
   };
-  installExtensionRecoveryReader(runtime,store);
+  const activation=new ExtensionActivation(store);
+  installExtensionRecoveryReader(runtime,store,activation,readNative);
   const send=async(message:unknown,by:ExtensionSender=sender)=>{
     for(const listener of listeners){
       const result=listener(message,by);
@@ -28,7 +32,7 @@ function fixture(){
     }
     throw new Error("NO_HANDLER");
   };
-  return {store,send};
+  return {store,send,activation};
 }
 const requestId="cccccccc-cccc-cccc-cccc-cccccccccccc";
 test("operator manager can list and inspect historical Holds without exposing raw source",async()=>{
@@ -74,4 +78,125 @@ test("page, foreign extension or wrong manager frame cannot enumerate historical
     {...input,action:"inspect",scopeId:"unknown"},
   ])assert.equal((await h.send(bad)).ok,false);
   assert.ok(await h.store.get(scopePrefix+":journal:"+journalId));
+});
+
+test("offline operator export selects exact historical scope, fingerprints records and excludes signing keys",async()=>{
+  const h=fixture();await h.store.set("perch:installation-id",installation);
+  const prefix=scopePrefix.replace(":epoch:7",":epoch:1");
+  const key=prefix+":journal:"+journalId;
+  const original={id:journalId,state:"UNKNOWN",paths:["main.pjs"],baseRevision:"base"};
+  await h.store.set(key,original);
+  const operationKey=prefix+":operation:"+crypto.randomUUID();
+  const operation={operationId:operationKey.slice(operationKey.lastIndexOf(":")+1),epoch:1,status:"UNKNOWN",result:{effectState:"POSSIBLE"}};
+  await h.store.set(operationKey,operation);
+  await h.store.set(prefix+":compat:backup-signing-key:"+installation,"SECRET_SIGNER");
+  await h.store.set("perch:pairing",{executionCredential:"SECRET_PAIRING"});
+  await h.store.set(scopePrefix+":journal:"+journalId,{...original,state:"PARTIAL"});
+  const ambiguous="perch:workspace:workspaceA:journal:"+journalId;
+  const foreign=prefix.replace(installation,"foreign-installation")+":journal:"+journalId;
+  const oldAssignment=prefix.replace(":workspaceA:3:5:",":workspaceA:2:5:")+":journal:"+journalId;
+  await h.store.set(ambiguous,{id:journalId,secret:"AMBIGUOUS_ORIGINAL"});
+  await h.store.set(foreign,{id:journalId,secret:"FOREIGN_INSTALLATION"});
+  await h.store.set(oldAssignment,{...original,state:"PARTIAL"});
+  const listed=await h.send({type:RECOVERY_CHANNEL,action:"list",requestId});
+  const selected=listed.scopes.find((scope:{epoch:number;assignmentGeneration:number})=>scope.epoch===1&&scope.assignmentGeneration===3);
+  const input={type:RECOVERY_CHANNEL,action:"export",requestId,scopeId:selected.id};
+  const exported=await h.send(input);
+  assert.equal(exported.ok,true);assert.equal(exported.scopeId,selected.id);
+  assert.equal(exported.sha256,await digest(exported.archive));
+  const body=JSON.parse(exported.archive);
+  assert.deepEqual(body.records,[{key,row:original,sha256:await digest(JSON.stringify(original))},
+    {key:operationKey,row:operation,sha256:await digest(JSON.stringify(operation))}]);
+  assert.doesNotMatch(exported.archive,/SECRET_SIGNER|SECRET_PAIRING|PARTIAL|AMBIGUOUS_ORIGINAL|FOREIGN_INSTALLATION/);
+  assert.equal(listed.scopes.length,3);
+  assert.deepEqual(await h.store.get(ambiguous),{id:journalId,secret:"AMBIGUOUS_ORIGINAL"});
+  assert.deepEqual(await h.store.get(foreign),{id:journalId,secret:"FOREIGN_INSTALLATION"});
+  assert.deepEqual(await h.store.get(oldAssignment),{...original,state:"PARTIAL"});
+  assert.equal((await h.send(input,{...sender,url:"https://perchance.org/gen"})).code,"SENDER_DENIED");
+  assert.equal((await h.send({...input,scopeId:"a".repeat(64)})).code,"FILE_NOT_FOUND");
+  assert.equal((await h.send({...input,key})).code,"INVALID_INPUT");
+  assert.equal(await h.store.get(prefix+":compat:backup-signing-key:"+installation),"SECRET_SIGNER");
+});
+
+
+test("offline stage acknowledgement requires exact fenced scope, stopped activation and inspected digest",async()=>{
+  const h=fixture();await h.store.set("perch:installation-id",installation);
+  const identity={workspaceId:"workspaceA",installationId:installation,assignmentGeneration:3,bindingGeneration:5,epoch:7,generatorId:"native",draftId:""};
+  const scope=await resolveBindingStorage(identity,()=>undefined);
+  const objects=new BoundObjectStore(h.store,scope,32*1024*1024);
+  await objects.put("local",utf8.encode(JSON.stringify({version:1,generation:1,lastHash:"",files:{"scratch/a":bytesToBase64(utf8.encode("first"))}})));
+  const rootKey=scope.epochPrefix+":root:local",stageKey=scope.epochPrefix+":stage:"+journalId;
+  const root=await h.store.get(rootKey);await h.store.set(stageKey,{objectName:"local",root});
+  const scopeId=await digest(scope.epochPrefix);
+  const inspect=()=>h.send({type:RECOVERY_CHANNEL,action:"inspect",requestId,scopeId});
+  assert.equal((await inspect()).stageEvidence[0].inspection,null);
+  await h.store.set(scope.epochPrefix+":superseded",{version:1,supersedingEpoch:8});
+  const first=await inspect();assert.match(first.stageEvidence[0].inspection,/^[a-f0-9]{64}$/);
+  const command={type:RECOVERY_CHANNEL,action:"acknowledge-stage",requestId,scopeId,stageId:journalId,
+    inspection:first.stageEvidence[0].inspection,activationRevision:first.activationRevision,evidence:"Compared exact stored and observed digests."};
+  assert.equal((await h.send(command,{...sender,url:"https://perchance.org/fixture"})).code,"SENDER_DENIED");
+  await h.activation.transition("activate",0,crypto.randomUUID(),{legacyUserscriptStopped:true,existingEffectsReconciled:true,freshPairingAccepted:true});
+  assert.equal((await h.send(command)).code,"TAB_BUSY");
+  assert.equal((await inspect()).stageEvidence[0].inspection,null);
+  await h.activation.transition("deactivate",1,crypto.randomUUID());
+  const stopped=await inspect();
+  assert.equal((await h.send(command)).code,"TAB_BUSY");
+  const current={...command,inspection:stopped.stageEvidence[0].inspection,activationRevision:stopped.activationRevision};
+  assert.equal((await h.send({...current,inspection:"0".repeat(64)})).code,"STALE_REVISION");
+  assert.equal((await h.send(current)).acknowledged,true);
+  assert.equal((await h.send(current)).acknowledged,true,"same exact observation is idempotent");
+  assert.deepEqual(await h.store.get(rootKey),root);
+  assert.deepEqual(await h.store.get(stageKey),{objectName:"local",root});
+  assert.equal((await inspect()).stageEvidence[0].pending,false);
+});
+
+
+test("offline native journal acknowledgement requires exact readback and preserves original outcome",async()=>{
+  let revision="1".repeat(64),calls=0;
+  const h=fixture(async(identity,paths)=>{
+    calls++;assert.equal(identity,"b".repeat(64));assert.deepEqual(paths,["main.pjs"]);
+    return {sourceRevision:revision,paths:{"main.pjs":revision}};
+  });
+  await h.store.set("perch:installation-id",installation);
+  const key=scopePrefix+":journal:"+journalId;
+  const original={id:journalId,state:"UNKNOWN",kind:"SOURCE",paths:["main.pjs"],baseRevision:"base",plannedPaths:{"main.pjs":"2".repeat(64)}};
+  await h.store.set(key,original);
+  await h.store.set(scopePrefix+":superseded",{version:1,supersedingEpoch:8});
+  const scopeId=await digest(scopePrefix),inspect=()=>h.send({type:RECOVERY_CHANNEL,action:"inspect",requestId,scopeId});
+  const inspected=await inspect();
+  assert.equal(inspected.journalEvidence[0].observedDigest,revision);
+  assert.match(inspected.journalEvidence[0].inspection,/^[a-f0-9]{64}$/);
+  assert.deepEqual(inspected.journalEvidence[0].paths,[{path:"main.pjs",expectedDigest:"2".repeat(64),observedDigest:revision}]);
+  const command={type:RECOVERY_CHANNEL,action:"acknowledge-journal",requestId,scopeId,journalId,inspection:inspected.journalEvidence[0].inspection,
+    activationRevision:inspected.activationRevision,evidence:"Reviewed exact native bytes and historical digest."};
+  revision="3".repeat(64);
+  assert.equal((await h.send(command)).code,"STALE_REVISION");assert.deepEqual(await h.store.get(key),original);
+  const next=await inspect();
+  assert.equal((await h.send({...command,inspection:next.journalEvidence[0].inspection})).acknowledged,true);
+  const settled=await h.store.get<Record<string,unknown>>(key);
+  assert.equal(settled?.state,"UNKNOWN");assert.equal(settled?.resolvedByOperator,true);assert.equal(settled?.inspectedNativeRevision,revision);
+  assert.equal(calls,4);
+  await h.store.set(key,{...original,gatewayOperationId:"gateway-operation"});
+  assert.equal((await inspect()).journalEvidence[0].inspection,null);
+  assert.equal((await h.send(command)).code,"SCOPE_DENIED");
+});
+
+
+test("native journal acknowledgement rejects vanished original evidence",async()=>{
+  let remove=false;
+  const key=scopePrefix+":journal:"+journalId;
+  const h=fixture(async()=>{
+    if(remove)await h.store.delete(key);
+    return {sourceRevision:"1".repeat(64),paths:{"main.pjs":"2".repeat(64)}};
+  });
+  await h.store.set("perch:installation-id",installation);
+  await h.store.set(key,{id:journalId,state:"UNKNOWN",kind:"SOURCE",paths:["main.pjs"],baseRevision:"base"});
+  await h.store.set(scopePrefix+":superseded",{version:1,supersedingEpoch:8});
+  const scopeId=await digest(scopePrefix);
+  const result=await h.send({type:RECOVERY_CHANNEL,action:"inspect",requestId,scopeId});
+  remove=true;
+  const ack=await h.send({type:RECOVERY_CHANNEL,action:"acknowledge-journal",requestId,scopeId,journalId,
+    inspection:result.journalEvidence[0].inspection,activationRevision:result.activationRevision,evidence:"Exact readback."});
+  assert.equal(ack.code,"STALE_REVISION");
+  assert.equal(await h.store.get(key),undefined);
 });

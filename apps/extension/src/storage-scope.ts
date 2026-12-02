@@ -1,4 +1,5 @@
-import { BrowserError } from "../../userscript/src/native-types.js";
+import { BrowserError } from "./native-types.js";
+import type { SegmentRequest } from "../../../packages/contracts/src/operations-v2.js";
 
 /** A verified capability originates in the privileged extension background
  * after independent gateway lease/Registry checks. Never construct it from
@@ -6,6 +7,8 @@ import { BrowserError } from "../../userscript/src/native-types.js";
  */
 export interface VerifiedStorageScope {
   installationId: string;
+  /** Background-only pairing fence; never projected as a storage key. */
+  pairingInstanceId: string;
   workspaceId: string;
   connectorId: string;
   assignmentGeneration: number;
@@ -18,13 +21,29 @@ export interface VerifiedStorageScope {
   tabId: number;
   documentId: string;
 }
+/** Original Operation authority, never a general source-storage permission. */
+export interface VerifiedOperationJournal {
+  scope: VerifiedStorageScope;
+  operationId: string;
+  grantId: string;
+  phase: 'DISPATCHED'|'RUNNING'|'SUCCEEDED'|'REJECTED'|'CANCELLED'|'UNKNOWN'|'PARTIAL';
+  mayProgress: boolean;
+  tool: string;
+  deadlineMs: number;
+  terminalDigest: string|null;
+  staging?: {argsDigest:string;operationKey:string;recoveryOnly:boolean};
+  /** Evidence of the latest consumed segment for restricted direct compute.
+   * This does not itself authorize a storage effect or disclose source. */
+  computePublication?: {argsDigest:string;segment:SegmentRequest};
+  /** Evidence of admitted write-only tool authority without source reads. */
+  writePublication?: {argsDigest:string;segment:SegmentRequest|null};
+}
 export type ScopedDecision = "current" | "historical-read" | "global" | "deny";
 export type ScopeOperation = "get" | "set" | "delete" | "list";
 const id=/^[A-Za-z0-9_-]{1,128}$/;
 const digest=/^[a-f0-9]{64}$/;
 const generation=/^(?:0|[1-9][0-9]{0,15})$/;
 const bound=/^perch:binding-v2:([A-Za-z0-9_-]{1,128}):([A-Za-z0-9_-]{1,128}):(0|[1-9][0-9]{0,15}):(0|[1-9][0-9]{0,15}):([a-f0-9]{64}):epoch:([1-9][0-9]{0,15}):(.+)$/;
-const workspaceLegacy=/^perch:(?:workspace|operation):([A-Za-z0-9_-]{1,128}):/;
 const stopKey=/^perch:autoconnect-stop:([A-Za-z0-9_-]{1,128})$/;
 const globalKeys=new Set([
   "perch:installation-id","perch:pairing","perch:suggested-origin",
@@ -76,6 +95,13 @@ export function classifyScopedKey(
        !Number.isSafeInteger(epoch)||epoch<1||!suffix||
        suffix.length>512)return "deny";
     if(epoch>scope.epoch)return "deny";
+    // An Operation receipt can contain results authorized by a different
+    // Grant in this same Binding. A source permission is not original
+    // Operation authority. Keep retired aliases sealed as recovery evidence.
+    if(suffix.startsWith("operation:")||suffix.startsWith("compat:operation:"))return "deny";
+    // Epoch supersession is immutable background control metadata. A normal
+    // storage write/delete may never forge, replace or erase the fence.
+    if(suffix==="superseded"&&op!=="get"&&op!=="list")return "deny";
     if(suffix.startsWith("compat:")){
       const stable=epoch===1&&(suffix.startsWith("compat:lifecycle:")||
         suffix==="compat:backup-signing-key:"+scope.installationId);
@@ -92,15 +118,27 @@ export function classifyScopedKey(
     return "current";
   }
   if(key.startsWith("perch:binding-v2:"))return "deny";
-  const legacy=workspaceLegacy.exec(key);
-  if(legacy)return legacy[1]===scope.workspaceId && op==="get"?
-    "historical-read":"deny";
+  // A Workspace-only legacy key cannot prove its original Connector,
+  // assignment, Binding or Epoch. Keep the bytes for explicit operator
+  // recovery; never authorize them from the current Workspace ID alone.
   if(key.startsWith("perch:workspace:")||key.startsWith("perch:operation:"))
     return "deny";
   if(inaccessiblePrefixes.some(prefix=>key.startsWith(prefix)))return "deny";
   // No wildcard allowance for future keys; the broker must be updated
   // with a new separately reviewed format and negative fixtures.
   return "deny";
+}
+
+/** A newer independently authenticated lease may insert, but never update,
+ * the exact predecessor's supersession fence. Values/keys cannot supply
+ * authority and no other historical mutation is admitted by this exception. */
+export function historicalFenceEpoch(key:string,value:unknown,scope:VerifiedStorageScope|null):number|undefined{
+  if(!scope||classifyScopedKey(key,"get",scope)!=="historical-read")return undefined;
+  const match=bound.exec(key);
+  if(!match||match[7]!=="superseded"||!value||typeof value!=="object"||Array.isArray(value))return undefined;
+  const row=value as Record<string,unknown>;
+  if(Object.keys(row).sort().join(",")!=="supersedingEpoch,version"||row.version!==1||row.supersedingEpoch!==scope.epoch)return undefined;
+  return Number(match[6]);
 }
 
 /** Returns only key names belonging to the verified current scope. Listing
@@ -110,6 +148,8 @@ export function classifyScopedKey(
 export function filterScopedKeys(keys:readonly string[],scope:VerifiedStorageScope|null,
   now=Date.now()):string[] {
   return keys.filter(key=> {
+    // Signing keys are private metadata, including their scoped aliases.
+    if(key.includes(":compat:backup-signing-key:"))return false;
     const classification=classifyScopedKey(key,"get",scope,now);
     return classification==="current"||classification==="historical-read"||
       classification==="global"&&key!=="perch:installation-id"&&key!=="perch:pairing";

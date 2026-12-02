@@ -1,4 +1,4 @@
-import { BrowserError } from "../../userscript/src/native-types.js";
+import { BrowserError } from "./native-types.js";
 
 /** Temporary compatibility bridge while the shared v0.3 controller still
  * addresses old unscoped local namespaces. Physical IDB keys are placed

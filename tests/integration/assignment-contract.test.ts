@@ -356,3 +356,73 @@ test('v1 Connector upgrade preserves the endpoint and native Binding while requi
     await issueSyntheticToken(h,old);
   } finally {await h.close();}
 });
+
+test('Development observation is scoped and cannot widen previously granted consent', async () => {
+  const h=await createCapacityHarness(0,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',
+    DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true'});
+  try {
+    const development=['READ_SOURCE','WRITE_SOURCE','PREVIEW_CONTROL','COMPUTE','CAPTURE_PREVIEW'];
+    const initial=await h.request(admin+'/connectors',{expectedRevision:(await h.get(admin+'/state')).revision,
+      label:'Development profile'});
+    const agentId=String(initial.id);
+    const issue=async(endpoint:unknown)=>{
+      const p=await h.internal(h.registry,'/internal/oauth/pending',{request:{
+        resource:endpoint,clientId:'development-fixture',redirectUri:'https://client.test/callback',scope:['mcp']}});
+      const pending=(await h.get(admin+'/approvals')).items as Record<string,unknown>[];
+      const approval=pending.find(row=>row.id===p.id)!;
+      await h.request(admin+'/approvals/'+p.id+'/decision',{expectedRevision:approval.revision,digest:approval.digest,decision:'approve'});
+      return (await h.internal(h.registry,'/internal/oauth/consume',{id:p.id,handle:p.handle})).props;
+    };
+    const limited=await issue(initial.endpoint);
+    const connector=await h.update(admin+'/connectors/'+agentId,{expectedRevision:initial.revision,permissionCeiling:development});
+    const full=await issue(connector.endpoint);
+    const w=await h.request(admin+'/workspaces',{label:'Development',contractVersion:2,connectorId:agentId,
+      expectedConnectorRevision:connector.revision,permissions:development});
+    const workspaceId=String(w.id), wPath=admin+'/workspaces/'+workspaceId;
+    const binding={generatorId:'capability-fixture',slug:'capability-fixture',draftId:'',browserInstallationId:'capacity-browser'};
+    const proof=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId,expectedRevision:w.revision,binding,
+      tabInstanceId:'first-document',adapterVersion:'2'});
+    const bound=await h.request(wPath+'/rebind',{expectedRevision:w.revision,expectedConnectorRevision:connector.revision,
+      binding,bindingProof:proof.proof});
+    const lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId,binding,tabInstanceId:'first-document',adapterVersion:'2'});
+    const heartbeat=(capabilities?:Record<string,unknown>)=>h.request('/api/v1/tab/heartbeat',{
+      workspaceId,epoch:lease.epoch,tabInstanceId:lease.tabInstanceId,dirty:false,
+      ...(capabilities?{capabilities}:{})},String(lease.leaseCredential));
+    const discover=async(props:unknown)=>{
+      const result=await h.internal(h.registry,'/internal/v2/discover',{agentId,props,args:{}});
+      return (result.workspaces as Array<{permissions:string[];developmentProfile:{permitted:boolean;ready:boolean};
+        capabilities:Record<string,{availability:string}>}>)[0]!;
+    };
+    const observed={sourceRead:'READY',sourceWrite:'READY',preview:'READY',capture:'READY',compute:'READY',save:'READY'};
+    await heartbeat();
+    assert.equal((await discover(full)).capabilities.compute?.availability,'UNQUALIFIED');
+    await heartbeat(observed);
+    const complete=await discover(full);
+    assert.equal(complete.developmentProfile.ready,true);
+    assert.equal(complete.capabilities.save?.availability,'DENIED');
+    assert.deepEqual([...complete.permissions].sort(),[...development].sort());
+    const previous=await discover(limited);
+    assert.equal(previous.developmentProfile.ready,false);
+    assert.equal(previous.developmentProfile.permitted,false);
+    assert.equal(previous.capabilities.compute?.availability,'DENIED');
+    assert.equal(previous.capabilities.capture?.availability,'DENIED');
+    await assert.rejects(heartbeat({...observed,unexpected:'READY'}),/INVALID_INPUT/);
+    assert.equal((await discover(full)).developmentProfile.ready,true);
+    await heartbeat({...observed,capture:'NOT_SUPPORTED',compute:'TEMPORARY_FAILURE'});
+    const degraded=await discover(full);
+    assert.equal(degraded.developmentProfile.ready,false);
+    assert.equal(degraded.capabilities.capture?.availability,'NOT_SUPPORTED');
+    assert.equal(degraded.capabilities.compute?.availability,'TEMPORARY_FAILURE');
+    await heartbeat();
+    assert.equal((await discover(full)).capabilities.compute?.availability,'UNQUALIFIED');
+    await heartbeat(observed);
+    const destination={...binding,generatorId:'capability-replacement',slug:'capability-replacement'};
+    const nextProof=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId,expectedRevision:bound.revision,
+      binding:destination,tabInstanceId:'next-document',adapterVersion:'2'});
+    await h.request(wPath+'/rebind',{expectedRevision:bound.revision,expectedConnectorRevision:connector.revision,
+      binding:destination,bindingProof:nextProof.proof});
+    assert.equal((await discover(full)).developmentProfile.ready,false);
+    await assert.rejects(heartbeat(observed),/STALE_EPOCH|REVOKED/);
+    assert.equal((await discover(full)).developmentProfile.ready,false);
+  } finally {await h.close();}
+});

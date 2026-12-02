@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildDiagnosticReport, type ManagerClient } from "../../apps/userscript/src/manager.js";
+import { buildDiagnosticReport, type ManagerClient } from "../../apps/extension/src/editor-manager.js";
 
 function fixture(request: ManagerClient["request"]): ManagerClient {
   return {

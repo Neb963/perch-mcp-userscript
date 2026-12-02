@@ -1,104 +1,192 @@
-name: Verify Perch MCP userscript
+name: Verify Perch MCP
 
 on:
   pull_request:
-    paths:
-      - "apps/userscript/**"
-      - "apps/extension/**"
-      - "apps/gateway/**"
-      - "packages/**"
-      - "tests/**"
-      - "scripts/**"
-      - "package*.json"
-      - ".github/workflows/verify-userscript.yml"
   workflow_dispatch:
+    inputs:
+      qualification:
+        description: Run qualification diagnostics even after an independent check fails
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: perch-mcp-userscript-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 75
     env:
       CLOUDFLARE_CF_FETCH_ENABLED: "false"
       WRANGLER_SEND_METRICS: "false"
       PERCH_REQUIRE_CLEAN_ARTIFACT: "1"
+      PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
       - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Determine verification scope
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          scope=full
+          previous=unavailable
+          if [[ "$EVENT" == pull_request && "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE^{commit}" && git merge-base --is-ancestor "$BEFORE" HEAD; then
+            if candidate=$(git diff --name-only --no-renames -z "$BEFORE" HEAD | node scripts/verification-scope.mjs) && [[ "$candidate" == docs || "$candidate" == knowledge || "$candidate" == artifact ]]; then
+              if previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify-userscript.yml/runs?head_sha=$BEFORE&status=completed" --jq '.workflow_runs[0].conclusion // empty') && [[ -n "$previous" ]]; then
+                scope="$candidate"
+              fi
+            fi
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Verification scope: $scope"
+            echo "Exact checkout: $(git rev-parse HEAD)"
+            echo "Previous checkpoint: ${BEFORE:-none}; prior run conclusion: ${previous:-unavailable}"
+            echo "Targeted checks are not release qualification and do not resolve previous source failures."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Validate engineering documents
+        run: node scripts/check-handoff.mjs
+      - name: Check targeted diff
+        if: steps.scope.outputs.scope != 'full'
+        run: git diff --check "$BEFORE" HEAD
+        env:
+          BEFORE: ${{ github.event.before }}
+      - name: Verify scope selection
+        run: node --experimental-strip-types --test tests/unit/verification-scope.test.ts
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.scope != 'docs'
         with:
           node-version: "22"
           cache: npm
       - name: Install locked dependencies
+        id: dependencies
+        if: steps.scope.outputs.scope != 'docs'
         run: npm ci --no-fund
       - name: Static typecheck
+        if: steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'artifact'
         run: npm run typecheck
       - name: Unit and integration tests
-        run: timeout --signal=TERM --kill-after=10s 240s npm test
+        if: steps.scope.outputs.scope == 'full'
+        run: timeout --signal=TERM --kill-after=10s 2400s node --import tsx --test --test-concurrency=2 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./scripts/test-evidence.mjs --test-reporter-destination="$RUNNER_TEMP/test-evidence.json" tests/unit/*.test.ts tests/integration/*.test.ts
+      - name: Knowledge and specification consistency
+        if: steps.scope.outputs.scope == 'knowledge'
+        run: node --import tsx --test tests/unit/conformance.test.ts
       - name: Offline v2 capacity measurement (no provider/deployment)
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' && (success() || inputs.qualification == true) }}
         env:
-          BENCHMARK_HISTORIES: "0"
+          BENCHMARK_HISTORIES: "0,150,999,1000"
           BENCHMARK_NATIVE: "true"
           BENCHMARK_MULTI_CONNECTOR: "true"
           BENCHMARK_TRACE: "true"
           BENCHMARK_SQL_PROFILE: "true"
         run: |
-          timeout --signal=TERM --kill-after=10s 180s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/remediation-native.json"
-          BENCHMARK_SQL_PROFILE=false BENCHMARK_NATIVE=false timeout --signal=TERM --kill-after=10s 180s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/remediation-legacy.json"
+          timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/capacity-native.json"
+          BENCHMARK_SQL_PROFILE=false BENCHMARK_NATIVE=false timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/capacity-legacy.json"
+          BENCHMARK_NATIVE=false timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-internal.ts "$RUNNER_TEMP/capacity-internal-legacy.json"
+          BENCHMARK_NATIVE=true timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-internal.ts "$RUNNER_TEMP/capacity-internal-native.json"
       - name: Publish offline cost measurements
+        if: steps.scope.outputs.scope == 'full'
         uses: actions/upload-artifact@v4
         with:
-          name: perch-mcp-remediation-cost-evidence
+          name: perch-mcp-cost-evidence
           path: |
-            ${{ runner.temp }}/remediation-native.json
-            ${{ runner.temp }}/remediation-legacy.json
+            ${{ runner.temp }}/capacity-native.json
+            ${{ runner.temp }}/capacity-legacy.json
+            ${{ runner.temp }}/capacity-internal-legacy.json
+            ${{ runner.temp }}/capacity-internal-native.json
           if-no-files-found: error
           retention-days: 30
-      - name: Enumerate atomic requirements (strict release gate remains separate)
-        env:
-          # GITHUB_SHA is often the synthetic PR merge commit even when checkout
-          # explicitly selects the source head. Validate against that head.
-          PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          node scripts/audit-requirements.mjs --out "$RUNNER_TEMP/requirement-coverage.json"
-      - name: Publish atomic requirement inventory
-        uses: actions/upload-artifact@v4
-        with:
-          name: perch-mcp-requirement-inventory
-          path: ${{ runner.temp }}/requirement-coverage.json
-          if-no-files-found: error
-          retention-days: 30
-      - name: Build userscript, inactive Firefox EX1 shell and Worker package
+      - name: Build Firefox XPI, Worker and agent knowledge
+        id: build
+        if: ${{ !cancelled() && steps.scope.outputs.scope != 'docs' && steps.scope.outputs.scope != '' && steps.dependencies.outcome == 'success' }}
         run: npm run build
-      - name: Verify release package hashes
+      - name: Verify release package hashes and isolated packaged Workers
+        id: artifacts
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run verify:artifacts
       - name: Cloudflare Worker dry-run (no deployment)
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' && (success() || inputs.qualification == true) }}
         run: npx wrangler deploy --dry-run --config apps/gateway/wrangler.jsonc
-      - name: Publish source snapshot
-        run: git archive --format=zip --output=dist/perch-mcp-source.zip HEAD
-      - name: Publish tested installer
+      - name: Provision pinned Firefox Developer Edition
+        if: steps.scope.outputs.scope == 'full' && steps.artifacts.outcome == 'success'
+        id: firefox
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=153.0b13
+          root="https://archive.mozilla.org/pub/devedition/releases/$version"
+          archive="linux-x86_64/en-US/firefox-$version.tar.xz"
+          install="$RUNNER_TEMP/perch-firefox"
+          mkdir -p "$install/$(dirname "$archive")" "$install/bin"
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 "$root/SHA512SUMS" -o "$install/SHA512SUMS"
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 "$root/$archive" -o "$install/$archive"
+          (
+            cd "$install"
+            awk -v path="$archive" '$2 == path { print }' SHA512SUMS > firefox.sha512
+            test "$(wc -l < firefox.sha512)" -eq 1
+            sha512sum --check firefox.sha512
+            tar -xJf "$archive"
+          )
+          printf '#!/bin/sh\nexec "%s/firefox/firefox" "$@"\n' "$install" > "$install/bin/firefox-devedition"
+          chmod +x "$install/bin/firefox-devedition"
+          "$install/bin/firefox-devedition" --version | tee "$RUNNER_TEMP/firefox-runtime.txt"
+          printf 'Archive release: %s\n' "$version" >> "$RUNNER_TEMP/firefox-runtime.txt"
+          cat "$install/firefox.sha512" >> "$RUNNER_TEMP/firefox-runtime.txt"
+          echo "$install/bin" >> "$GITHUB_PATH"
+      - name: Packaged Firefox browser conformance (local fixtures only)
+        if: steps.scope.outputs.scope == 'full' && steps.firefox.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum dist/perch-mcp-firefox.xpi | tee "$RUNNER_TEMP/browser-xpi.sha256"
+          timeout --signal=TERM --kill-after=10s 480s node --import tsx --test --test-concurrency=1 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./scripts/test-evidence.mjs --test-reporter-destination="$RUNNER_TEMP/browser-evidence.json" tests/browser/*.test.ts
+          sha256sum --check "$RUNNER_TEMP/browser-xpi.sha256"
+      - name: Require strict offline and packaged Firefox conformance
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/test-evidence.json"
+          test -s "$RUNNER_TEMP/browser-evidence.json"
+          node scripts/audit-conformance.mjs --strict --require-browser --evidence "$RUNNER_TEMP/test-evidence.json" --browser-evidence "$RUNNER_TEMP/browser-evidence.json" --out "$RUNNER_TEMP/conformance.json"
+      - name: Publish conformance evidence
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' }}
         uses: actions/upload-artifact@v4
         with:
-          name: perch-mcp-userscript-tested
+          name: perch-mcp-conformance
           path: |
-            dist/perch-mcp-candidate.zip
+            ${{ runner.temp }}/test-evidence.json
+            ${{ runner.temp }}/browser-evidence.json
+            ${{ runner.temp }}/conformance.json
+            ${{ runner.temp }}/firefox-runtime.txt
+            ${{ runner.temp }}/browser-xpi.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish tested release packages
+        if: steps.scope.outputs.scope == 'full'
+        uses: actions/upload-artifact@v4
+        with:
+          name: perch-mcp-tested
+          path: |
             dist/RELEASE.json
-            dist/OPERATOR-ACCEPTANCE.md
-            dist/perch-mcp.user.txt
-            dist/perch-mcp-source.zip
             dist/perch-agent-knowledge.zip
             dist/perch-agent-knowledge/
-            dist/perch-mcp.user.js
             dist/perch-mcp-firefox.xpi
             dist/perch-mcp-cloudflare.zip
             dist/SHA256SUMS.txt
-            dist/DOWNLOAD-SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30

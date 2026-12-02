@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BrowserController } from "../../apps/userscript/src/controller.js";
-import type { NativeAdapter } from "../../apps/userscript/src/adapter.js";
-import type { GatewayTransport } from "../../apps/userscript/src/transport.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
-import { NotificationChannel, type NotificationSocket } from "../../apps/userscript/src/notifications.js";
+import { BrowserController } from "../../apps/extension/src/controller.js";
+import type { NativeAdapter } from "../../apps/extension/src/adapter.js";
+import type { GatewayTransport } from "../../apps/extension/src/transport.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
+import { NotificationChannel, type NotificationSocket } from "../../apps/extension/src/notifications.js";
 
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 async function until(predicate: () => boolean) {

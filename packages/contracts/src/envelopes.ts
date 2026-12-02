@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { errorCodes, ToolError } from './errors.js';
-import { permissions, validateToolCall } from './tools.js';
+import { errorCodes } from './errors.js';
+import { permissions } from './legacy-tools.js';
 
 export const PROTOCOL_VERSION = 1;
 export const APP_VERSION = '0.3.0';
@@ -98,20 +98,3 @@ export const replyEnvelopeSchema = z.object({
 export type ReplyEnvelope = z.infer<typeof replyEnvelopeSchema>;
 export const ReplyEnvelopeSchema = replyEnvelopeSchema;
 export const OperationReplySchema = replyEnvelopeSchema;
-
-export function validateEnvelope(value: unknown, now = Date.now()): Envelope {
-  const parsed = requestEnvelopeSchema.safeParse(value);
-  if (!parsed.success) throw new ToolError('INVALID_INPUT', 'Invalid operation envelope.');
-  if (parsed.data.deadlineMs <= now) throw new ToolError('TIMEOUT', 'Operation deadline expired before execution.');
-  if (parsed.data.deadlineMs - now > LIMITS.maximumDeadlineMs) throw new ToolError('LIMIT_EXCEEDED', 'Operation deadline exceeds one hour.');
-  parsed.data.args = validateToolCall(parsed.data.tool, parsed.data.args);
-  return parsed.data;
-}
-
-/** Object serialization is bounded before parsing untrusted wire content. */
-export function parseEnvelopeJson(json: string, now = Date.now()): Envelope {
-  if (new TextEncoder().encode(json).byteLength > LIMITS.transportBytes) throw new ToolError('LIMIT_EXCEEDED', 'Operation exceeds transport byte budget.');
-  let value: unknown;
-  try { value = JSON.parse(json); } catch { throw new ToolError('INVALID_INPUT', 'Malformed operation JSON.'); }
-  return validateEnvelope(value, now);
-}

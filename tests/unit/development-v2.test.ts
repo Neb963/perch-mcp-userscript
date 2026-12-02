@@ -4,12 +4,12 @@ import { z } from 'zod/v4';
 import { discoveryInputSchema } from '../../apps/gateway/src/tool-catalog-compat.js';
 import { browserToolSchemas, developmentToolDefinitions, parseDevelopmentCall, requiredPermissionsV2 } from '../../packages/contracts/src/development-v2.js';
 import { ToolError } from '../../packages/contracts/src/errors.js';
-import { executeDevelopment, type DevelopmentContext } from '../../apps/userscript/src/development-v2.js';
-import { executeCompute } from '../../apps/userscript/src/compute.js';
-import { BrowserError, digest } from '../../apps/userscript/src/native-types.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
-import type { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
+import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
+import { executeCompute, ExecutionError } from '../../apps/extension/src/compute.js';
+import { BrowserError, digest } from '../../apps/extension/src/native-types.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
+import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
 
 async function fixture(tool: string, args: Record<string,unknown>) {
   const store = new MemoryStore();
@@ -374,7 +374,8 @@ test('F09 directory-scoped compute lists metadata and hydrates only requested na
   };
   const result=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
   assert.deepEqual(result.result,{listed:100,count:100});
-  assert.deepEqual(reads,[['src/file-0.txt']]);
+  assert.deepEqual(reads,[['src/file-0.txt'],['src/file-0.txt']],
+    'Only the selected asset is read, then reverified once before result publication.');
   assert.deepEqual(f.permits,['read-view']);
 });
 
@@ -423,7 +424,7 @@ test('Invalid batch tail has zero effects. Valid batch reports partial on a fail
 
 test('actual-pixel capture reports an unavailable interface and opens no surface',async()=>{
   const {JSDOM}=await import('jsdom');
-  const {DevelopmentPreview}=await import('../../apps/userscript/src/development-preview.js');
+  const {DevelopmentPreview}=await import('../../apps/extension/src/development-preview.js');
   const dom = new JSDOM('<iframe id="outputIframeEl"></iframe>');
   try {
     const f=await fixture('capture_page_image',{});
@@ -431,7 +432,7 @@ test('actual-pixel capture reports an unavailable interface and opens no surface
     await assert.rejects(preview.run('capture_page_image',{},f.context,{
       target:f.context.envelope.target,grantId:'grant',operationId:'operation',assertCurrent:()=>undefined,
       authorizePublication:async()=>{throw new Error('Unexpected publication');},
-    }),/No verified userscript interface/);
+    }),{code:'UNSUPPORTED_INTERFACE',message:/No document-bound Firefox pixel capture port/});
     assert.deepEqual(f.permits,[]);
     preview.dispose();
   } finally { dom.window.close(); }
@@ -439,7 +440,7 @@ test('actual-pixel capture reports an unavailable interface and opens no surface
 
 test('preview proof is cleared on document load and failed refresh',async()=>{
   const {JSDOM}=await import('jsdom');
-  const {PreviewAdapter}=await import('../../apps/userscript/src/preview.js');
+  const {PreviewAdapter}=await import('../../apps/extension/src/preview.js');
   const dom=new JSDOM('<iframe id="outputIframeEl"></iframe>');
   try {
     const frame=dom.window.document.querySelector('iframe')!;
@@ -467,7 +468,7 @@ test('preview proof is cleared on document load and failed refresh',async()=>{
 });
 
 test('Save uses the native revision and independent saved base, leaving a hold after uncertainty',async()=>{
-  const {saveDevelopment}=await import('../../apps/userscript/src/development-save.js');
+  const {saveDevelopment}=await import('../../apps/extension/src/development-save.js');
   const f=await fixture('save_generator',{});
   f.context.envelope.permissions.push('SAVE');
   const identity={generatorId:'generator',slug:'fixture',draftId:''};
@@ -628,7 +629,9 @@ test('fetch_url tuple and homogeneous singleton preserve the canonical JSON cont
     ['GET body', {requests:[getWith({body:'x'})]}, false],
     ['POST missing body', {requests:[noBody]}, false],
     ['POST nonstring body', {requests:[postWith({body:0})]}, false],
-    ['src destination', {requests:[getWith({path:'src/out'})]}, false],
+    ['governed src destination', {requests:[getWith({path:'src/out'})]}, true],
+    ['native panel destination', {requests:[getWith({path:'main.pjs'})]}, false],
+    ['import destination', {requests:[getWith({path:'imports/public/out'})]}, false],
     ['traversal', {requests:[postWith({path:'scratch/../out'})]}, false],
     ['missing precondition', {requests:[noPrecondition]}, false],
     ['conflicting precondition', {requests:[getWith({ifSha256:'a'.repeat(64)})]}, false],
@@ -786,4 +789,182 @@ test('fetch_url generated and projected discovery schema uses homogeneous arrays
     assert.equal(array.items.required.includes('body'),index===1);
   }
   assert.deepEqual(JSON.parse(JSON.stringify(projected)).required,['target','requests','operationKey']);
+});
+
+test('COMPUTE-003 guest staging does not publish on worker failure, malformed receipt or late callback',async()=>{
+  const args={js:'return 1;',access:{write:['scratch/output']}};
+  for(const mode of ['failure','malformed','late'] as const){
+    const f=await fixture('execute_js',args);
+    let late:(()=>Promise<unknown>)|undefined;
+    await assert.rejects(executeDevelopment(f.context,{execute:async options=>{
+      const revision=await options.files.revision();
+      const stage=()=>options.files.writeBatch([{path:'scratch/output',bytes:new Uint8Array([88])}],revision);
+      late=stage;
+      if(mode!=='late'){
+        await stage();
+        assert.deepEqual((await f.vfs.localView()).files.map(file=>file.path),['scratch/input']);
+        assert.deepEqual(f.permits,['read-view']);
+      }
+      if(mode==='malformed')return {result:1,consoleOutput:[],filesWritten:[],effects:[]};
+      throw new ExecutionError('TIMEOUT','synthetic Worker failure','UNKNOWN');
+    }}),(error:unknown)=>error instanceof ExecutionError&&error.effectState==='NONE');
+    assert.ok(late);
+    await assert.rejects(late(),{code:'SCOPE_DENIED'});
+    assert.deepEqual((await f.vfs.localView()).files.map(file=>file.path),['scratch/input']);
+    assert.deepEqual(f.permits,['read-view']);
+  }
+});
+
+test('COMPUTE-003 successful guest publishes exactly once after Worker result and reports actual revision',async()=>{
+  const f=await fixture('execute_js',{js:'await fs.writeTextFile("scratch/output","X");return 7;',
+    access:{write:['scratch/output']}});
+  const result=await executeDevelopment(f.context,{execute:async options=>{
+    const answer=await executeCompute(options);
+    assert.deepEqual((await f.vfs.localView()).files.map(file=>file.path),['scratch/input']);
+    assert.deepEqual(f.permits,['read-view']);
+    return answer;
+  }}) as {result:unknown;filesWritten:string[];effects:{revision:string}[]};
+  const view=await f.vfs.localView();
+  assert.equal(result.result,7);
+  assert.deepEqual(result.filesWritten,['scratch/output']);
+  assert.deepEqual(await view.read('scratch/output'),new Uint8Array([88]));
+  assert.deepEqual(f.permits,['read-view','source-publication']);
+  assert.equal(result.effects[0]?.revision,view.revision.value);
+});
+
+
+test('C20 diagnostics fence revocation and epoch, retain explicit collector loss and reject future cursor',async()=>{
+  const {JSDOM}=await import('jsdom');
+  const {DevelopmentPreview}=await import('../../apps/extension/src/development-preview.js');
+  const dom=new JSDOM('<iframe id="outputIframeEl"></iframe>');
+  const p=new DevelopmentPreview({},dom.window.document,async()=> 'a'.repeat(64));
+  try {
+    const f=await fixture('preview_diagnostics',{});
+    const scope={target:f.context.envelope.target,grantId:'grant',operationId:'operation',
+      assertCurrent:()=>undefined,authorizePublication:async()=>{throw Error('Unexpected publication');}};
+    let revoked=false;
+    f.context.assertCurrent=async()=>{if(revoked)throw new Error('revoked');};
+    p.preview.call=async()=>{revoked=true;return {consoleOutput:['must not persist']};};
+    await assert.rejects(p.run('preview_diagnostics',{},f.context,scope),/revoked/);
+    revoked=false;
+    p.preview.call=async()=>({consoleOutput:['Bearer secret','access_token=secret','https://example.org/?secret=1'],
+      diagnosticsDropped:7,diagnosticsAvailability:{syntax:'unavailable'},sourceRevision:'a'.repeat(64),pageFreshnessUnknown:true});
+    const result=await p.run('preview_diagnostics',{},f.context,scope) as {entries:{sequence:number;content:string}[];dropped:number;nextCursor:{previewEpoch:number;lastSequence:number}};
+    assert.equal(result.entries.length,3);
+    assert.equal(result.dropped,7);
+    assert.ok(result.entries.every(e=>!e.content.includes('secret')));
+    p.preview.call=async()=>({perchanceErrors:[{message:'runtime',nested:{password:'private fixture value'},line:7}],
+      diagnosticsDropped:7,diagnosticsAvailability:{syntax:'unavailable'}});
+    const nested=await p.run('preview_diagnostics',{cursor:result.nextCursor},f.context,scope) as {entries:{content:string}[]};
+    assert.equal(nested.entries.length,1);
+    assert.deepEqual(JSON.parse(nested.entries[0]!.content),{message:'runtime',nested:{password:'[redacted]'},line:7});
+    await assert.rejects(p.run('preview_diagnostics',{cursor:{...result.nextCursor,lastSequence:999}},f.context,scope),{code:'INVALID_INPUT'});
+    p.preview.call=async()=>{dom.window.document.querySelector('iframe')!.dispatchEvent(new dom.window.Event('load'));return {consoleOutput:['stale']};};
+    await assert.rejects(p.run('preview_diagnostics',{},f.context,scope),{code:'STALE_EPOCH'});
+  } finally {p.dispose();dom.window.close();}
+});
+
+test('FS-005 transfer start admission rejects invalid destination preconditions', () => {
+  const target='w2.workspace.1.1', operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+  const sha256='a'.repeat(64), expectedLocalRevision='1:'+sha256;
+  const start={target,operationKey,mode:'start',path:'scratch/example',totalBytes:0,sha256,encoding:'utf8'};
+  for (const invalid of [
+    {}, {expectedSourceRevision:sha256}, {ifAbsent:true,ifSha256:sha256},
+    {path:'main.pjs',ifAbsent:true}, {path:'index.html',ifAbsent:true},
+    {path:'src/example',expectedLocalRevision}
+  ]) assert.throws(()=>parseDevelopmentCall('write',{...start,...invalid}),
+    (error:unknown)=>error instanceof ToolError&&error.code==='INVALID_INPUT');
+  for (const valid of [
+    {ifAbsent:true},{ifSha256:sha256},{expectedLocalRevision},
+    {path:'main.pjs',expectedSourceRevision:sha256},{path:'src/example',ifAbsent:true}
+  ]) assert.equal(parseDevelopmentCall('write',{...start,...valid}).name,'write');
+});
+
+test('batch stops on structured child failure and preserves prior committed effects', async () => {
+  const first = {tool:'write',args:{files:[{path:'scratch/first',encoding:'utf8',content:'first',ifAbsent:true}]}};
+  const child = {tool:'page_refresh',args:{}};
+  const tail = {tool:'write',args:{files:[{path:'scratch/tail',encoding:'utf8',content:'tail',ifAbsent:true}]}};
+  for (const [receipt, expectedStatus, expectedEffect] of [
+    [{status:'REJECTED'}, 'REJECTED', 'NONE'],
+    [{status:'CANCELLED',effectState:'NONE'}, 'CANCELLED', 'NONE'],
+    [{status:'UNKNOWN'}, 'UNKNOWN', 'UNKNOWN'],
+    [{status:'PARTIAL'}, 'PARTIAL', 'PARTIAL'],
+    [{status:'REJECTED',effectState:'POSSIBLE'}, 'UNKNOWN', 'UNKNOWN'],
+    [{status:'CANCELLED',effectState:'VERIFIED'}, 'PARTIAL', 'PARTIAL'],
+  ] as const) {
+    for (const prior of [false,true]) {
+      const f = await fixture('batch',{actions:prior ? [first,child,tail] : [child,tail]});
+      f.context.envelope.permissions.push('PREVIEW_CONTROL');
+      const ledger: Parameters<DevelopmentContext['recordStep']>[0][] = [];
+      f.context.recordStep = async step => { ledger.push(structuredClone(step)); };
+      let calls = 0;
+      f.context.additional = async name => {
+        assert.equal(name,'page_refresh');
+        calls++;
+        return receipt;
+      };
+      const result = await executeDevelopment(f.context) as {
+        status:string; effectState:string; skipped:number;
+        steps:Array<{status:string;effectState:string;result?:unknown}>;
+      };
+      assert.equal(calls,1);
+      assert.equal(result.status,prior?'PARTIAL':expectedStatus);
+      assert.equal(result.effectState,prior?'PARTIAL':expectedEffect);
+      assert.equal(result.skipped,1);
+      assert.equal(result.steps[prior?1:0]?.status,expectedStatus);
+      assert.equal(result.steps[prior?1:0]?.effectState,expectedEffect);
+      assert.deepEqual(result.steps[prior?1:0]?.result,receipt);
+      assert.equal(result.steps.at(-1)?.status,'SKIPPED');
+      assert.equal(ledger.at(-1)?.status,'SKIPPED');
+      const view = await f.vfs.localView();
+      assert.equal(view.files.some(file=>file.path==='scratch/tail'),false);
+      assert.equal(view.files.some(file=>file.path==='scratch/first'),prior);
+      assert.deepEqual(f.permits,prior?['source-publication']:[]);
+    }
+  }
+});
+
+test('PREVIEW-005 set_viewport_size defaults to 5s bound and failed batch exposes viewportRecovery without claiming reset', async () => {
+  const {JSDOM}=await import('jsdom');
+  const {DevelopmentPreview}=await import('../../apps/extension/src/development-preview.js');
+  const dom=new JSDOM('<iframe id="outputIframeEl"></iframe>');
+  const preview=new DevelopmentPreview({},dom.window.document,async()=> 'a'.repeat(64));
+  try {
+    const f=await fixture('set_viewport_size',{width:390,height:844});
+    f.context.vfs.adapter.snapshot=async()=>({revision:'a'.repeat(64),files:{},dirty:false,saveState:'clean',identity:{generatorId:'generator',slug:'generator',draftId:''}});
+    const scope={target:f.context.envelope.target,grantId:'grant',operationId:'operation',
+      assertCurrent:()=>undefined,authorizePublication:async()=>{throw Error('Unexpected publication');}};
+    let observedTimeout=0;
+    preview.preview.call=async(_name,args)=>{
+      observedTimeout=Number(args.timeoutMs);
+      return {width:390,height:844,devicePixelRatio:2,scale:1,emulationActive:true,autoResetAfterIdleMs:45_000};
+    };
+    await preview.run('set_viewport_size',{width:390,height:844},f.context,scope);
+    assert.ok(observedTimeout>0&&observedTimeout<=5_000,`expected default viewport timeout <= 5000ms, got ${observedTimeout}`);
+  } finally { preview.dispose(); dom.window.close(); }
+
+  const batch=await fixture('batch',{actions:[
+    {tool:'set_viewport_size',args:{width:390,height:844}},
+    {tool:'page_refresh',args:{}},
+    {tool:'set_viewport_size',args:{reset:true}},
+  ]});
+  batch.context.envelope.permissions.push('PREVIEW_CONTROL');
+  batch.context.recordStep=async()=>{};
+  batch.context.additional=async(name)=>{
+    if(name==='set_viewport_size') return {width:390,height:844,devicePixelRatio:2,scale:0.75,emulationActive:true,autoResetAfterIdleMs:45_000};
+    return {status:'REJECTED',code:'NATIVE_CONFLICT'};
+  };
+  const result=await executeDevelopment(batch.context) as {
+    status:string; skipped:number; steps:{status:string;result?:unknown}[];
+    viewportRecovery?:{width:number;height:number;scale:number;emulationActive:boolean;resetExecuted:boolean;recoveryTool:string};
+  };
+  assert.equal(result.status,'PARTIAL');
+  assert.equal(result.skipped,1);
+  assert.equal(result.steps[0]?.status,'SUCCEEDED');
+  assert.equal(result.steps[1]?.status,'REJECTED');
+  assert.equal(result.steps[2]?.status,'SKIPPED');
+  assert.deepEqual(result.viewportRecovery,{
+    width:390,height:844,devicePixelRatio:2,scale:0.75,emulationActive:true,
+    autoResetAfterIdleMs:45_000,resetExecuted:false,recoveryTool:'set_viewport_size',recoveryArgs:{reset:true},
+  });
 });

@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {BrowserController} from "../../apps/userscript/src/controller.js";
-import {BrowserError,snapshotRevision} from "../../apps/userscript/src/native-types.js";
-import {MemoryStore} from "../../apps/userscript/src/storage.js";
-import type {NativeAdapter} from "../../apps/userscript/src/adapter.js";
-import type {GatewayTransport} from "../../apps/userscript/src/transport.js";
+import {BrowserController} from "../../apps/extension/src/controller.js";
+import {BrowserError,snapshotRevision} from "../../apps/extension/src/native-types.js";
+import {MemoryStore} from "../../apps/extension/src/storage.js";
+import type {NativeAdapter} from "../../apps/extension/src/adapter.js";
+import type {GatewayTransport} from "../../apps/extension/src/transport.js";
 
 const identity={generatorId:"legacy-generator",slug:"old-generator",draftId:"draft-1"};
 const files={"main.pjs":new TextEncoder().encode("legacy main"),
@@ -15,7 +15,7 @@ function fixture(options:{contractVersion?:number;identityMismatch?:boolean;chan
   class IsolatedStore extends MemoryStore {
     override async get<T>(key:string):Promise<T|undefined>{
       if(key.startsWith("perch:"))throw new BrowserError("SCOPE_UNBOUND",
-        "Legacy Violentmonkey local storage is unavailable in the Firefox extension.");
+        "Legacy standalone local storage is unavailable in the Firefox extension.");
       return super.get<T>(key);
     }
   }

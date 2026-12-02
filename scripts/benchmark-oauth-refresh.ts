@@ -3,14 +3,15 @@ import {writeFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {createCapacityHarness} from '../tests/integration/gateway-capacity-harness.js';
-import {activateSyntheticNative,fixtureSnapshot,metricDelta,syntheticMcp} from '../tests/fixtures/optimization-client.js';
+import {activateSyntheticNative,fixtureSnapshot,metricDelta,syntheticMcp,upgradeSyntheticDevelopment,developmentFixtureFlags} from '../tests/fixtures/optimization-client.js';
 import {authorizeSyntheticOfflineAccess,refreshSyntheticSession,settleSyntheticOAuthTasks} from '../tests/fixtures/oauth-refresh-client.js';
 const native=process.env.OAUTH_BENCHMARK_NATIVE==='true';
-const h=await createCapacityHarness(1,native?{CANONICAL_STORAGE_MODE:'native',BINARY_PAYLOADS_ENABLED:'true'}:{},
+const h=await createCapacityHarness(1,{...developmentFixtureFlags,...(native?{CANONICAL_STORAGE_MODE:'native',BINARY_PAYLOADS_ENABLED:'true'}:{}),OAUTH_ACCESS_TOKEN_TTL_SECONDS:'900'},
   {entryPoint:'tests/fixtures/oauth-refresh-runtime.ts'});
 try {
   const f=h.fixtures[0]!;
   if(native)await activateSyntheticNative(h,f);
+  await upgradeSyntheticDevelopment(h,f);
   const before=await fixtureSnapshot(h,f),started=performance.now();
   let current=await authorizeSyntheticOfflineAccess(h,f);
   await settleSyntheticOAuthTasks(h);
@@ -42,7 +43,7 @@ try {
       status:200,code:'TOKEN_EXCHANGE_SUCCEEDED',traceId:crypto.randomUUID()});
   const auditAtCapacity=await acceptedAudit();
   // The refreshed token still authorizes the original exact Agent/Workspace.
-  await syntheticMcp(h,f,current.accessToken,'list_skills',{});await settleSyntheticOAuthTasks(h);
+  await syntheticMcp(h,f,current.accessToken,'workspace_status',{});await settleSyntheticOAuthTasks(h);
   const report={schemaVersion:1,source:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
     sourceDirty:execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim().length>0,
     mode:native?'native':'legacy',runtime:'Miniflare4.20260730.0/workerd1.20260730.1',

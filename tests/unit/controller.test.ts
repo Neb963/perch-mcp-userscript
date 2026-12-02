@@ -3,23 +3,24 @@ import test from "node:test";
 import {
   BrowserController,
   type AdditionalTools,
-  type RuntimeContext,
-} from "../../apps/userscript/src/controller.js";
-import { NativeAdapter } from "../../apps/userscript/src/adapter.js";
-import { GatewayTransport } from "../../apps/userscript/src/transport.js";
-import { MemoryStore } from "../../apps/userscript/src/storage.js";
-import type {
-  KeyValueStore,
-  NativeIdentity,
-} from "../../apps/userscript/src/native-types.js";
-import type { SourceTools } from "../../apps/userscript/src/source-tools.js";
-import { toolResultSchema } from "../../packages/contracts/src/index.js";
-import type {
-  Envelope,
-  Permission,
-} from "../../packages/contracts/src/index.js";
+} from "../../apps/extension/src/controller.js";
+import { RuntimeTools } from "../../apps/extension/src/runtime-tools.js";
+import { NativeAdapter } from "../../apps/extension/src/adapter.js";
+import { GatewayTransport } from "../../apps/extension/src/transport.js";
+import { MemoryStore } from "../../apps/extension/src/storage.js";
+import {
+  BrowserError,
+  type KeyValueStore,
+  type NativeIdentity,
+} from "../../apps/extension/src/native-types.js";
+import { VirtualFileSystem } from "../../apps/extension/src/vfs.js";
+import type { Permission } from "../../packages/contracts/src/index.js";
 
 type Lease = {
+  contractVersion: 2;
+  connectorId: string;
+  assignmentGeneration: number;
+  bindingGeneration: number;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -32,7 +33,7 @@ type Internals = {
   lease: Lease;
   identity: NativeIdentity;
   stopped: boolean;
-  source: SourceTools;
+  vfs: VirtualFileSystem;
   execute(raw: unknown, lease: Lease): Promise<void>;
 };
 function deferred<T>() {
@@ -45,9 +46,9 @@ function deferred<T>() {
 function harness(
   options: {
     store?: KeyValueStore;
-    tool?: AdditionalTools["call"];
+    callDevelopment?: AdditionalTools["callDevelopment"];
     failAck?: boolean;
-    permissions?: Permission[];
+    permissions?: string[];
   } = {},
 ) {
   const store = options.store ?? new MemoryStore();
@@ -58,33 +59,50 @@ function harness(
   };
   const adapter = {
     identity: async () => identity,
+    assertIdentity: async () => identity,
     probe: async () => ({ ready: true, identity, dirty: true }),
     bind: () => {},
   } as unknown as NativeAdapter;
   const replies: Record<string, unknown>[] = [];
+  const tabCalls: { path: string; body: Record<string, unknown> }[] = [];
+  let uploadedLen = 0;
   const transport = {
     configuration: () => ({
       paired: true,
       origin: "https://fixture.workers.dev",
     }),
     installationId: async () => "installation",
-    tab: async (_path: string, body: Record<string, unknown>) => {
+    tab: async (path: string, body: Record<string, unknown>) => {
       if (options.failAck && body.phase === "RUNNING")
         throw new Error("ACK transport lost");
+      tabCalls.push({ path, body });
+      if (path === "/api/v1/tab/image") {
+        if (body.action === "start") uploadedLen = 0;
+        if (body.action === "chunk") uploadedLen += Buffer.from(String(body.data), "base64").length;
+        return {
+          operationId: body.operationId,
+          index: body.index,
+          nextOffset: uploadedLen,
+          committed: body.action === "commit",
+        };
+      }
       replies.push(body);
-      return { ok: true };
+      return { ok: true, terminalAccepted: true, operationId: body.operationId, phase: body.phase };
     },
   } as unknown as GatewayTransport;
   let effects = 0;
   const tools: AdditionalTools = {
-    supports: (name) => ["execute_js", "page_eval"].includes(name),
-    call: async (name, args, context) => {
+    callDevelopment: async (context) => {
       effects++;
-      return options.tool ? options.tool(name, args, context) : { value: 1 };
+      return options.callDevelopment ? options.callDevelopment(context) : { value: 1 };
     },
   };
   const controller = new BrowserController(adapter, store, transport, tools);
   const lease: Lease = {
+    contractVersion: 2,
+    connectorId: "connector",
+    assignmentGeneration: 1,
+    bindingGeneration: 1,
     workspaceId: "workspace",
     epoch: 2,
     bindingRevision: 1,
@@ -98,15 +116,42 @@ function harness(
       "READ_SOURCE",
     ],
   };
+  const bindingHash = "a".repeat(64);
+  const bindingPrefix = `perch:binding-v2:installation:workspace:1:1:${bindingHash}`;
+  const epochPrefix = `${bindingPrefix}:epoch:2`;
+  const vfs = {
+    prefix: epochPrefix,
+    workspaceId: lease.workspaceId,
+    adapter,
+    scope: {
+      epochPrefix,
+      bindingPrefix,
+      epoch: lease.epoch,
+      readOnly: false,
+      assertCurrent: async () => {
+        const current = await adapter.identity();
+        if (current.generatorId !== "native-id" || current.draftId !== "")
+          throw new BrowserError("BINDING_MISMATCH", "Identity changed.");
+      },
+    },
+  } as unknown as VirtualFileSystem;
   const internal = controller as unknown as Internals;
   Object.assign(internal, {
     lease,
     identity,
     stopped: false,
-    source: { supports: () => false } as unknown as SourceTools,
+    vfs,
   });
-  const envelope = (changes: Partial<Envelope> = {}): Envelope => ({
-    version: 1,
+  const envelope = (changes: Record<string, unknown> = {}) => ({
+    version: 2 as const,
+    target: "w2.workspace.1.1",
+    operationKey: "k2.1700000000000.550e8400-e29b-41d4-a716-446655440000",
+    connectorId: "connector",
+    grantId: "grant",
+    assignmentGeneration: 1,
+    bindingGeneration: 1,
+    policyRevision: 1,
+    permissionRevision: 1,
     operationId: "operation",
     workspaceId: lease.workspaceId,
     epoch: lease.epoch,
@@ -114,7 +159,7 @@ function harness(
     tabInstanceId: controller.tabInstanceId,
     deadlineMs: Date.now() + 30000,
     tool: "execute_js",
-    args: { js: "return 1" },
+    args: { js: "return 1", timeoutMs: 5000, access: {} },
     permissions: ["COMPUTE"],
     traceId: "trace",
     ...changes,
@@ -125,6 +170,7 @@ function harness(
     lease,
     store,
     replies,
+    tabCalls,
     envelope,
     effects: () => effects,
     changeIdentity: (value: NativeIdentity) => {
@@ -132,6 +178,19 @@ function harness(
     },
   };
 }
+
+test("controller rejects retired non-v2 lease execution before storage or native effects", async () => {
+  const h = harness();
+  const v1Lease = { ...h.lease, contractVersion: undefined } as unknown as Lease;
+  h.internal.lease = v1Lease;
+  await assert.rejects(
+    h.internal.execute({ version: 1, operationId: "op-v1", tool: "read", args: { path: "main.pjs" } }, v1Lease),
+    (error: unknown) => error instanceof BrowserError && error.code === "UPGRADE_REQUIRED",
+  );
+  assert.equal(h.effects(), 0);
+  assert.equal(h.replies.length, 0);
+  assert.deepEqual(await h.store.list(), []);
+});
 
 test("controller persists intent before ACK/effect and replays only a retained result", async () => {
   const h = harness();
@@ -141,7 +200,7 @@ test("controller persists intent before ACK/effect and replays only a retained r
   assert.equal(h.replies[0]?.phase, "RUNNING");
   assert.equal(h.replies[1]?.phase, "SUCCEEDED");
   const operation = await h.store.get<Record<string, unknown>>(
-    "perch:operation:workspace:operation",
+    `perch:binding-v2:installation:workspace:1:1:${"a".repeat(64)}:epoch:2:operation:operation`,
   );
   assert.equal(operation?.status, "SUCCEEDED");
   await h.internal.execute(envelope, h.lease);
@@ -154,7 +213,7 @@ test("controller rejects changed arguments under an existing Operation ID", asyn
   const envelope = h.envelope();
   await h.internal.execute(envelope, h.lease);
   await assert.rejects(
-    h.internal.execute({ ...envelope, args: { js: "return 2" } }, h.lease),
+    h.internal.execute({ ...envelope, args: { js: "return 2", timeoutMs: 5000, access: {} } }, h.lease),
   );
   assert.equal(h.effects(), 1);
 });
@@ -239,29 +298,21 @@ test("controller rejects wrong binding, Epoch and document before ACK or native 
   assert.equal(h.replies.length, 0);
 });
 
-test("controller bounds child tool permissions by the Grant ceiling despite a broader lease", async () => {
-  const h = harness({
-    tool: async (name, _args, context) => {
-      if (name === "execute_js")
-        return context.call("page_eval", { js: "return document.title" });
-      assert.fail("Preview execution exceeded the parent Grant.");
-    },
-  });
-  await h.internal.execute(h.envelope({ permissions: ["COMPUTE"] }), h.lease);
-  assert.equal(h.effects(), 1); // parent only; child denied before adapter dispatch
-  const result = h.replies.at(-1)?.result as {
-    status: string;
-    error: { code: string };
-  };
-  assert.equal(result.status, "REJECTED");
-  assert.equal(result.error.code, "SCOPE_DENIED");
+test("controller denies envelope permissions exceeding the current lease before execution", async () => {
+  const h = harness({ permissions: ["COMPUTE"] });
+  await assert.rejects(
+    h.internal.execute(h.envelope({ permissions: ["COMPUTE", "PREVIEW_EXECUTE"] }), h.lease),
+    (error: unknown) => error instanceof BrowserError && error.code === "STALE_EPOCH",
+  );
+  assert.equal(h.effects(), 0);
+  assert.equal(h.replies.length, 0);
 });
 
 test("controller denies concurrent execution and Workspace switch while an effect runs", async () => {
   const started = deferred<void>(),
     finish = deferred<void>();
   const h = harness({
-    tool: async () => {
+    callDevelopment: async () => {
       started.resolve();
       await finish.promise;
       return { value: 1 };
@@ -293,16 +344,16 @@ test("controller denies concurrent execution and Workspace switch while an effec
   assert.equal(h.effects(), 1);
 });
 
-test("controller pause aborts subsequent child calls without asserting retroactive cancellation", async () => {
+test("controller pause aborts active scoped signal without asserting false cancellation after completion", async () => {
   const started = deferred<void>(),
     resume = deferred<void>();
-  let context!: RuntimeContext;
+  let signal!: AbortSignal;
   const h = harness({
-    tool: async (_name, _args, captured) => {
-      context = captured;
+    callDevelopment: async (context) => {
+      signal = context.signal;
       started.resolve();
       await resume.promise;
-      await assert.rejects(captured.call("page_eval", { js: "return 1" }));
+      assert.equal(context.signal.aborted, true);
       return { value: 1 };
     },
   });
@@ -312,18 +363,17 @@ test("controller pause aborts subsequent child calls without asserting retroacti
   );
   await started.promise;
   await h.controller.pause();
-  assert.equal(context.signal.aborted, true);
+  assert.equal(signal.aborted, true);
   resume.resolve();
   await running;
   assert.equal(h.effects(), 1);
   assert.notEqual(h.replies.at(-1)?.phase, "CANCELLED");
 });
 
-test("controller preserves a trusted explicit no-effect timeout without an UNKNOWN hold", async () => {
+test("controller preserves explicit no-effect timeout without falsely assuming unknown mutation", async () => {
   const h = harness({
-    tool: async () => {
-      throw Object.assign(new Error("Isolated loop terminated"), {
-        code: "TIMEOUT",
+    callDevelopment: async () => {
+      throw Object.assign(new BrowserError("TIMEOUT", "Isolated loop terminated"), {
         effectState: "NONE",
       });
     },
@@ -335,15 +385,13 @@ test("controller preserves a trusted explicit no-effect timeout without an UNKNO
   };
   assert.equal(result.status, "REJECTED");
   assert.equal(result.effectState, "NONE");
-  assert.equal(h.internal.stopped, false);
 });
 
-test("controller preserves partial and unknown effect states even for otherwise safe error codes", async () => {
-  for (const state of ["PARTIAL", "UNKNOWN"]) {
+test("controller preserves partial and unknown effect states cleanly", async () => {
+  for (const state of ["PARTIAL", "UNKNOWN"] as const) {
     const h = harness({
-      tool: async () => {
-        throw Object.assign(new Error("Interrupted broker effect"), {
-          code: "LIMIT_EXCEEDED",
+      callDevelopment: async () => {
+        throw Object.assign(new BrowserError("LIMIT_EXCEEDED", "Interrupted broker effect"), {
           effectState: state,
         });
       },
@@ -358,26 +406,69 @@ test("controller preserves partial and unknown effect states even for otherwise 
       result.effectState,
       state === "UNKNOWN" ? "POSSIBLE" : "PARTIAL",
     );
-    assert.equal(h.internal.stopped, true);
   }
 });
 
-test("native partial outcomes normalize missing retryable field before strict gateway reply", async () => {
+test("RuntimeTools starts UNQUALIFIED and keeps SCOPE_DENIED distinct from capability failure", async () => {
+  const fakeDoc = { querySelector: () => ({}) } as unknown as Document;
+  const runtime = new RuntimeTools({}, new MemoryStore(), fakeDoc, "self.onmessage=()=>{};", {
+    capture: async () => { throw new Error("not invoked"); },
+  });
+  try {
+    const vfs = { prefix: "perch:binding-v2:inst:ws:1:1:" + "a".repeat(64) + ":epoch:1", adapter: { snapshot: async () => ({ revision: "sha256:" + "a".repeat(64) }) } } as unknown as VirtualFileSystem;
+    const before = runtime.developmentCapabilities(vfs);
+    assert.equal(before.compute, "UNQUALIFIED");
+    assert.equal(before.capture, "UNQUALIFIED");
+    await assert.rejects(
+      () => runtime.callDevelopment({
+        envelope: {
+          version: 2, target: "w2.ws.1.1", operationKey: "k2.1.550e8400-e29b-41d4-a716-446655440000",
+          connectorId: "c", grantId: "g", assignmentGeneration: 1, bindingGeneration: 1,
+          policyRevision: 1, permissionRevision: 1, operationId: "op1", workspaceId: "ws",
+          epoch: 1, bindingRevision: 1, tabInstanceId: "tab", deadlineMs: Date.now() + 10000,
+          tool: "execute_js", args: { js: "return 1;", timeoutMs: 1000, access: { read: ["main.pjs"] } },
+          permissions: ["COMPUTE"], traceId: "t1",
+        },
+        vfs, signal: AbortSignal.timeout(10000), assertCurrent: async () => {},
+        transferCapture: async (x) => x, permit: async () => {}, recordStep: async () => {}, additional: async () => undefined,
+      }),
+      (error: unknown) => !!error && typeof error === "object" && "code" in error && (error as { code: string }).code === "SCOPE_DENIED",
+    );
+    const afterDenied = runtime.developmentCapabilities(vfs);
+    assert.equal(afterDenied.compute, "UNQUALIFIED", "SCOPE_DENIED must not mark compute as TEMPORARY_FAILURE");
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test("controller capture_page_image uploads strictly scoped 5-field BrowserImageScope", async () => {
+  const pngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=", "base64");
   const h = harness({
-    tool: async () => ({
-      status: "PARTIAL",
-      error: {
-        code: "PARTIAL_EFFECT",
-        message: "Known subset committed",
-        recovery: "Inspect checkpoint",
-      },
+    permissions: ["PREVIEW_CONTROL", "CAPTURE_PREVIEW"],
+    callDevelopment: async () => ({
+      content: [{ type: "image", mimeType: "image/png", data: pngBytes.toString("base64") }],
+      width: 1,
+      height: 1,
     }),
   });
-  await h.internal.execute(h.envelope(), h.lease);
-  const result = h.replies.at(-1)!.result;
-  assert.equal(toolResultSchema.parse(result).status, "PARTIAL");
-  assert.equal(
-    (result as { error: { retryable: boolean } }).error.retryable,
-    false,
+  await h.internal.execute(
+    h.envelope({
+      tool: "capture_page_image",
+      args: { format: "png" },
+      permissions: ["PREVIEW_CONTROL", "CAPTURE_PREVIEW"],
+    }),
+    h.lease,
   );
+  const imageCalls = h.tabCalls.filter((c) => c.path === "/api/v1/tab/image");
+  assert.equal(imageCalls.length, 3);
+  assert.deepEqual(Object.keys(imageCalls[0]!.body).sort(), [
+    "action", "bindingRevision", "byteLength", "epoch", "height", "index",
+    "mimeType", "operationId", "sha256", "tabInstanceId", "width", "workspaceId",
+  ]);
+  for (const forbidden of ["connectorId", "grantId", "operationKey", "target", "tool", "args", "permissions"]) {
+    assert.equal(forbidden in imageCalls[0]!.body, false, `Unexpected envelope field ${forbidden}`);
+  }
+  const terminal = h.replies.at(-1)?.result as { status: string; data: { content: unknown[] } };
+  assert.equal(terminal.status, "SUCCEEDED");
+  assert.equal((terminal.data.content[0] as { imageTransfer?: unknown }).imageTransfer !== undefined, true);
 });

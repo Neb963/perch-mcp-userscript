@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readPublicGenerator } from "../../apps/userscript/src/public-generator.js";
+import { readPublicGenerator } from "../../apps/extension/src/public-generator.js";
 const generator = {
   id: 42,
   name: "fixture",

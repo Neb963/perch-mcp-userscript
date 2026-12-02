@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requireExactPreviewForCapture } from "../../apps/userscript/src/development-preview.js";
+import { requireExactPreviewForCapture } from "../../apps/extension/src/development-preview.js";
 
 const good={
   sourceRevision:"source-hash",previewRevision:"source-hash",

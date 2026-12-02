@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NativeAdapter } from '../../apps/userscript/src/adapter.js';
-import { executeCompute, ExecutionError } from '../../apps/userscript/src/compute.js';
-import { executeDevelopment, type DevelopmentContext } from '../../apps/userscript/src/development-v2.js';
-import { digest, utf8 } from '../../apps/userscript/src/native-types.js';
-import { MemoryStore } from '../../apps/userscript/src/storage.js';
-import { VirtualFileSystem } from '../../apps/userscript/src/vfs.js';
+import { NativeAdapter } from '../../apps/extension/src/adapter.js';
+import { executeCompute, ExecutionError } from '../../apps/extension/src/compute.js';
+import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
+import { digest, utf8 } from '../../apps/extension/src/native-types.js';
+import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import { parseDevelopmentCall } from '../../packages/contracts/src/development-v2.js';
 
 async function fixture(args: Record<string, unknown>) {
@@ -59,7 +59,8 @@ test('F09 exact scoped pinned module loads through immutable view without granti
       return {value:m.value,denied};`, access:{},modules:[module]});
   const response = await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
   assert.deepEqual(response.result,{value:42,denied:true});
-  assert.deepEqual(f.readAssets,['lib/module.js','lib/module.js']);
+  assert.deepEqual(f.readAssets,['lib/module.js','lib/module.js','lib/module.js','lib/module.js'],
+    'Only the selected module is read twice for the initial view and twice for final revision proof.');
   const {args, target, operationKey} = f.context.envelope;
   for (const invalid of [[{...module,specifier:'math@1'}],[{...module,specifier:'math@1.02.3'}],
     [module,{...module,specifier:'other@1.2.3'}],[module,{...module,path:'src/lib/second.js'}]]) {
@@ -123,4 +124,160 @@ test('F09 console and result share one serialized output budget before staged wr
     (e:unknown)=>e instanceof ExecutionError&&e.code==='LIMIT_EXCEEDED'&&e.effectState==='NONE');
   assert.deepEqual((await f.context.vfs.localView()).files,[]);
   assert.deepEqual(f.permits,['read-view']);
+});
+
+
+test('F09 selected module edit before read-only compute result rejects the stale receipt', async () => {
+  const module={specifier:'math@1.2.3',path:'src/lib/module.js',sha256:await digest('export const value=42')};
+  const f=await fixture({js:'return (await import("math@1.2.3")).value;',access:{},modules:[module]});
+  await assert.rejects(executeDevelopment(f.context,{execute:async opts=>{
+    const receipt=await executeCompute(opts);
+    f.native.set('lib/module.js',utf8.encode('export const value=43'));
+    return receipt;
+  }}),(error:unknown)=>error instanceof ExecutionError && error.code==='STALE_REVISION');
+  assert.deepEqual(f.permits,['read-view']);
+  assert.deepEqual(f.readAssets,['lib/module.js','lib/module.js','lib/module.js','lib/module.js']);
+});
+
+test('F09 pure compute and native-only reads never access private manifest metadata', async () => {
+  const f=await fixture({js:'return {value: 6*7, files: await fs.list()};',access:{}});
+  f.context.envelope.permissions=['COMPUTE'];
+  f.context.vfs.localView=async()=>assert.fail('Private manifest read without source access');
+  f.context.vfs.snapshot=async()=>assert.fail('Native snapshot without source access');
+  f.context.vfs.adapter.listSourceMetadata=async()=>assert.fail('Native enumeration without source access');
+  const pure=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
+  assert.deepEqual(pure.result,{value:42,files:[]});
+  assert.deepEqual(f.permits,[]);
+  assert.deepEqual(f.readAssets,[]);
+  f.context.envelope.permissions=['COMPUTE','READ_SOURCE'];
+  f.context.envelope.args={js:'return await fs.readTextFile("main.pjs");',access:{read:['main.pjs']}};
+  const read=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
+  assert.equal(read.result,'native source');
+  assert.deepEqual(f.permits,['read-view']);
+});
+
+test('COMPUTE-002 local and native declared read views share one preflight file and byte budget',async()=>{
+  const f=await fixture({js:'return 42;',access:{read:['main.pjs','scratch/'],maxReads:2}});
+  const local=await f.context.vfs.localView();
+  await f.context.vfs.writeLocalBatch([
+    {path:'scratch/a',bytes:utf8.encode('abc')},
+    {path:'scratch/b',bytes:utf8.encode('def')},
+  ],local.revision.value,'fixture-local',async()=>undefined);
+  const noGuest={execute:async()=>assert.fail('Guest started after exceeding declared view budget')};
+  await assert.rejects(executeDevelopment(f.context,noGuest),/selected file limit/);
+  assert.deepEqual(f.readAssets,[]);
+  f.context.envelope.args={js:'return 42;',access:{read:['main.pjs','scratch/'],maxReads:3,maxBytes:18}};
+  await assert.rejects(executeDevelopment(f.context,noGuest),/Selected source exceeded its byte limit/);
+  f.context.envelope.args={js:'return 42;',access:{read:['main.pjs','scratch/'],maxReads:3,maxBytes:19}};
+  const result=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
+  assert.equal(result.result,42);
+  assert.equal((await f.context.vfs.localView()).files.length,2);
+  assert.equal(f.permits.every(kind=>kind==='read-view'),true);
+});
+
+test('COMPUTE-002 native write-only declaration does not consume the guest read allowance',async()=>{
+  const f=await fixture({js:'await fs.writeTextFile("main.pjs","replacement");return 42;',
+    access:{write:['main.pjs'],maxReads:0}});
+  const result=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown;filesWritten:string[]};
+  assert.equal(result.result,42);
+  assert.deepEqual(result.filesWritten,['main.pjs']);
+  assert.equal(new TextDecoder().decode((await f.context.vfs.adapter.readSelectedSource(['main.pjs'])).get('main.pjs')!),'replacement');
+  assert.deepEqual(f.permits,['read-view','source-publication']);
+
+  // The write-only panel is larger than the explicit guest byte limit.
+  // A separate allowed one-byte read and one-byte staged write must fit.
+  const mixed=await fixture({
+    js:'const value=await fs.readTextFile("scratch/one"); await fs.writeTextFile("main.pjs",value); return value;',
+    access:{read:['scratch/one'],write:['main.pjs'],maxReads:1,maxBytes:1},
+  });
+  const local=await mixed.context.vfs.localView();
+  await mixed.context.vfs.writeLocalBatch([{path:'scratch/one',bytes:utf8.encode('x')}],local.revision.value,'setup');
+  const observed=await executeDevelopment(mixed.context,{execute:executeCompute}) as {result:unknown;filesWritten:string[]};
+  assert.equal(observed.result,'x');
+  assert.deepEqual(observed.filesWritten,['main.pjs']);
+  assert.equal(new TextDecoder().decode((await mixed.context.vfs.adapter.readSelectedSource(['main.pjs'])).get('main.pjs')!),'x');
+  assert.deepEqual(mixed.permits,['read-view','source-publication']);
+
+  const restricted=await fixture({js:'await fs.writeTextFile("main.pjs","z");return 42;',
+    access:{write:['main.pjs'],maxReads:0,maxBytes:1}});
+  restricted.context.envelope.permissions=['COMPUTE','WRITE_SOURCE'];
+  const writeOnly=await executeDevelopment(restricted.context,{execute:executeCompute}) as {result:unknown;filesWritten:string[]};
+  assert.equal(writeOnly.result,42);
+  assert.deepEqual(writeOnly.filesWritten,['main.pjs']);
+  assert.deepEqual(restricted.permits,['read-view','source-publication']);
+});
+
+test('COMPUTE-002 module integrity and aggregate budgets fail without guest publication',async()=>{
+  const good=utf8.encode('export const value=42');
+  const malformed=new Uint8Array([0xff,0xfe]);
+  const oversized=utf8.encode(' '.repeat(262145));
+  const pin=async(path:string,bytes:Uint8Array,specifier='math@1.2.3')=>({path,sha256:await digest(bytes),specifier});
+  const path='src/lib/module.js';
+  const scenarios=[
+    {bytes:undefined,pin:await pin(path,good),code:'FILE_NOT_FOUND'},
+    {bytes:good,pin:{...await pin(path,good),sha256:'0'.repeat(64)},code:'STALE_REVISION'},
+    {bytes:malformed,pin:await pin(path,malformed),code:'INVALID_INPUT'},
+    {bytes:oversized,pin:await pin(path,oversized),code:'LIMIT_EXCEEDED'},
+  ];
+  for(const scenario of scenarios){
+    const f=await fixture({js:'return 1;',access:{},modules:[scenario.pin]});
+    if(scenario.bytes)f.native.set('lib/module.js',scenario.bytes);else f.native.delete('lib/module.js');
+    await assert.rejects(executeDevelopment(f.context,{execute:async()=>assert.fail('Invalid pin started a guest')}),{code:scenario.code});
+    assert.deepEqual(f.permits,['read-view']);
+    assert.deepEqual((await f.context.vfs.localView()).files,[]);
+  }
+  const bytes=utf8.encode(' '.repeat(180*1024)),paths=['src/lib/a.js','src/lib/b.js','src/lib/c.js'];
+  const pins=await Promise.all(paths.map((path,i)=>pin(path,bytes,'pkg'+i+'@1.0.0')));
+  const aggregate=await fixture({js:'return 1;',access:{},modules:pins});
+  for(const path of paths)aggregate.native.set(path.slice(4),bytes);
+  await assert.rejects(executeDevelopment(aggregate.context,{execute:async()=>assert.fail('Oversized aggregate started a guest')}),{code:'LIMIT_EXCEEDED'});
+  assert.deepEqual(aggregate.permits,['read-view']);
+  const transitive=utf8.encode('import "unapproved@1.0.0"; export const value=42;');
+  const f=await fixture({js:'await fs.writeTextFile("scratch/staged","x");return await import("math@1.2.3");',
+    access:{write:['scratch/staged']},modules:[await pin(path,transitive)]});
+  f.native.set('lib/module.js',transitive);
+  await assert.rejects(executeDevelopment(f.context,{execute:executeCompute}),/approved pinned/);
+  assert.deepEqual(f.permits,['read-view']);
+  assert.deepEqual((await f.context.vfs.localView()).files,[]);
+});
+
+test('COMPUTE-003 scoped staged additions and deletions remain private until successful publication',async()=>{
+  const f=await fixture({js:`
+    await fs.writeTextFile("scratch/new","value");
+    await fs.deleteFile("scratch/old");
+    return {text:await fs.readTextFile("scratch/new"),paths:await fs.list()};
+  `,access:{read:['scratch/'],write:['scratch/']}});
+  const initial=await f.context.vfs.localView();
+  await f.context.vfs.writeLocalBatch([{path:'scratch/old',bytes:utf8.encode('old')}],initial.revision.value,'setup',async()=>undefined);
+  const result=await executeDevelopment(f.context,{execute:async options=>{
+    const outcome=await executeCompute(options);
+    assert.deepEqual((await f.context.vfs.localView()).files.map(x=>x.path),['scratch/old']);
+    assert.deepEqual(f.permits,['read-view']);
+    return outcome;
+  }}) as {result:unknown;filesWritten:string[];effects:unknown[]};
+  assert.deepEqual(result.result,{text:'value',paths:['scratch/new']});
+  assert.deepEqual(result.filesWritten,['scratch/new','scratch/old']);
+  assert.deepEqual((await f.context.vfs.localView()).files.map(x=>x.path),['scratch/new']);
+  assert.deepEqual(f.permits,['read-view','source-publication']);
+  assert.equal(result.effects.length,1);
+});
+
+test('COMPUTE-003 guest failure, cancellation and revocation discard uncommitted staging',async()=>{
+  for(const reason of ['throw','timeout','cancel','revoke'] as const){
+    const f=await fixture({js:reason==='throw'?'await fs.writeTextFile("scratch/new","value");throw new Error("intentional");':
+      'await fs.writeTextFile("scratch/new","value");return 42;',access:{write:['scratch/new']}});
+    const controller=new AbortController();
+    f.context.signal=controller.signal;
+    let revoked=false;
+    f.context.assertCurrent=async()=>{if(revoked)throw new ExecutionError('REVOKED','fixture revocation');};
+    await assert.rejects(executeDevelopment(f.context,{execute:async options=>{
+      const result=await executeCompute(options);
+      if(reason==='timeout')throw new ExecutionError('TIMEOUT','fixture timeout');
+      if(reason==='cancel')controller.abort();
+      if(reason==='revoke')revoked=true;
+      return result;
+    }}),(error:unknown)=>error instanceof ExecutionError&&error.effectState==='NONE');
+    assert.deepEqual((await f.context.vfs.localView()).files,[]);
+    assert.deepEqual(f.permits,['read-view']);
+  }
 });
