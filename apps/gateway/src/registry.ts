@@ -41,7 +41,7 @@ import {
   projectAssignment, projectWorkspaceCapabilities, currentAssignmentObservation, requireAssignment, resolveTarget,
 } from './assignments.js';
 import { capturePermitPayload, captureProofSchema, segmentRequestSchema, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
-import { dispatchIdentityPayload, dispatchIntentSchema } from '../../../packages/contracts/src/effect-plan.js';
+import { carriesAdmittedIntent, dispatchIdentityPayload, dispatchIntentSchema, type DispatchIntent } from '../../../packages/contracts/src/effect-plan.js';
 import { versionedReceiptDigest } from './operation-store.js';
 import { capabilityObservationSchema, type CapabilityObservation, nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
 
@@ -146,6 +146,7 @@ interface Approval {
   };
 }
 type Core = RegistryCore;
+type SegmentBoundary = Pick<Extract<DispatchIntent,{version:3}>,'deadlineMs'|'policyRevision'|'permissionRevision'|'boundary'>;
 export interface AuthProps {
   contractVersion?: 2;
   audience?: string;
@@ -1195,12 +1196,12 @@ export class Registry {
         throw new ApiError('INVALID_INPUT', 'Exact v2 segment required.');
       const segment = parsed.data;
       return json(this.db.transaction(() => {
-        const {workspace: w, grant} = this.authorize({...b,resultAccess:false});
+        const {workspace: w, grant,policyRevision} = this.authorize({...b,resultAccess:false});
         const operationId = id(b.operationId);
         const key = 'permit/' + operationId;
         const parent = this.db.get<{workspaceId: string; epoch: number; state: string; target?: string;
           grantId?: string; segments?: SegmentRequest[]; transferRecoveryOnly?: true;
-          dispatchPlanVersion?:2; allowedKinds?:SegmentRequest['kind'][]} | undefined>(key);
+          dispatchPlanVersion?:2|3; allowedKinds?:SegmentRequest['kind'][]; intentBoundary?:SegmentBoundary} | undefined>(key);
         if (!parent || parent.state !== 'consumed' || parent.workspaceId !== w.id || parent.grantId !== grant.id ||
             parent.target !== b.target || parent.epoch !== w.epoch || b.epoch !== w.epoch ||
             b.bindingRevision !== w.bindingRevision)
@@ -1212,6 +1213,21 @@ export class Registry {
         const previous = parent.segments ?? [];
         if (segment.sequence !== previous.length || previous.length >= 128)
           throw new ApiError('CONFLICT', 'Segment permit is already consumed or out of sequence.', 409);
+        if(parent.dispatchPlanVersion===3){
+          if(!parent.intentBoundary)
+            throw new ApiError('GATEWAY_DEGRADED','The retained segment boundary is unavailable.',503);
+          const {boundary,deadlineMs,permissionRevision,policyRevision:originalPolicy}=parent.intentBoundary;
+          if(deadlineMs<=Date.now()||(w.permissionRevision??1)!==permissionRevision||policyRevision!==originalPolicy)
+            throw new ApiError('STALE_EPOCH','The admitted segment authority expired or changed.',409);
+          const used=previous.filter(entry=>entry.kind===segment.kind).length;
+          if(used>=(boundary.limits[segment.kind]??0))
+            throw new ApiError('SCOPE_DENIED','The segment exceeds the admitted effect plan.',403);
+          if(carriesAdmittedIntent(segment.kind)){
+            const expected=boundary.intents[previous.filter(entry=>carriesAdmittedIntent(entry.kind)).length];
+            if(expected?.kind!==segment.kind||expected.digest!==segment.digest)
+              throw new ApiError('SCOPE_DENIED','The segment intent is outside the admitted action order.',403);
+          }
+        }
         this.db.put(key, {...parent, segments: [...previous, segment]});
         return {operationId, sequence: segment.sequence, digest: segment.digest, expiresAt: Date.now() + 5000};
       }));
@@ -1228,12 +1244,15 @@ export class Registry {
           const operationId = id(b.operationId);
           let dispatchIdentity:string|undefined;
           let allowedKinds:SegmentRequest['kind'][]|undefined;
+          let intentBoundary:SegmentBoundary|undefined;
           if(b.dispatchIntent!==undefined){
             const parsed=dispatchIntentSchema.safeParse(b.dispatchIntent);
             if(!parsed.success||result.grant.contractVersion!==2||typeof b.target!=='string')
               throw new ApiError('INVALID_INPUT','Exact versioned dispatch attempt required.');
             const intent=parsed.data,now=Date.now();
             if(intent.version===2)allowedKinds=intent.allowedKinds;
+            if(intent.version===3)intentBoundary={boundary:intent.boundary,deadlineMs:intent.deadlineMs,
+              permissionRevision:intent.permissionRevision,policyRevision:intent.policyRevision};
             if(intent.deadlineMs<=now||intent.reconcileAt<=now)
               throw new ApiError('TIMEOUT','The original dispatch attempt expired.',409);
             if(b.workspaceId!==w.id||intent.policyRevision!==result.policyRevision||intent.permissionRevision!==(w.permissionRevision??1)||
@@ -1279,6 +1298,7 @@ export class Registry {
             ...(result.grant.contractVersion === 2 ? {target: b.target, grantId: result.grant.id} : {}),
             ...(dispatchIdentity ? {dispatchIdentity} : {}),
             ...(allowedKinds ? {dispatchPlanVersion:2,allowedKinds} : {}),
+            ...(intentBoundary ? {dispatchPlanVersion:3,intentBoundary} : {}),
             ...(transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
           });
           if (!transferRecoveryOnly && requiresGeneratorReservation(String(b.tool ?? ''), b.mutating === true) && w.binding) {

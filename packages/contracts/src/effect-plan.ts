@@ -1,6 +1,6 @@
 import { z } from 'zod/v4';
 import { browserToolSchemas, developmentToolArgs, requiredPermissionsV2, type BrowserToolV2 } from './development-v2.js';
-import { segmentKindSchema, type SegmentRequest } from './operations-v2.js';
+import { readViewPermitPayload, segmentKindSchema, type SegmentRequest } from './operations-v2.js';
 import { ToolError } from './errors.js';
 import { v2Permissions } from './target.js';
 import { versionedOperationDigest } from './canonical-operation.js';
@@ -12,6 +12,7 @@ type PlannedSegment = {
   paths?: string[];
   transferId?: string;
   endpointDigests?: string[];
+  intentDigest?: string;
 };
 type PlannedAction = {
   index: number;
@@ -22,7 +23,7 @@ type PlannedAction = {
   publicationGroup?: number;
 };
 export type EffectPlan = {
-  version: 1;
+  version: 1 | 2;
   target: string;
   epoch: number;
   permissions: DispatchIntent['permissions'];
@@ -37,12 +38,37 @@ const dispatchIntentBase=z.strictObject({
   planDigest:z.string().regex(versionedOperationDigest),
   permissions:admittedPermissions,
 });
+const intentKindSchema=z.enum(['read-view','public-get','public-post','save']);
+export const carriesAdmittedIntent=(kind:SegmentRequest['kind']):kind is z.infer<typeof intentKindSchema>=>
+  intentKindSchema.safeParse(kind).success;
+const planBoundarySchema=z.strictObject({
+  limits:z.partialRecord(segmentKindSchema,z.number().int().min(1).max(128)),
+  intents:z.array(z.strictObject({actionIndex:z.number().int().min(0).max(31),
+    kind:intentKindSchema,digest:z.string().regex(/^[a-f0-9]{64}$/)})).max(32),
+});
 export const dispatchIntentSchema=z.discriminatedUnion('version',[
   dispatchIntentBase.extend({version:z.literal(1)}),
   dispatchIntentBase.extend({version:z.literal(2),
     allowedKinds:z.array(segmentKindSchema).max(segmentKindSchema.options.length).refine(kinds=>new Set(kinds).size===kinds.length)}),
+  dispatchIntentBase.extend({version:z.literal(3),boundary:planBoundarySchema}),
 ]);
 export type DispatchIntent=z.infer<typeof dispatchIntentSchema>;
+
+export type EffectPlanBoundary=z.infer<typeof planBoundarySchema>;
+export function effectPlanBoundary(plan:EffectPlan):EffectPlanBoundary {
+  const limits:EffectPlanBoundary['limits']={},intents:EffectPlanBoundary['intents']=[];
+  for(const action of plan.actions){
+    if(action.publicationGroup!==undefined&&action.publicationGroup!==action.index)continue;
+    for(const segment of action.segments){
+      limits[segment.kind]=(limits[segment.kind]??0)+segment.invocations;
+      if(carriesAdmittedIntent(segment.kind)){
+        if(!segment.intentDigest)throw new ToolError('INVALID_INPUT','The retained plan lacks an admitted intent digest.');
+        intents.push({actionIndex:action.index,kind:segment.kind,digest:segment.intentDigest});
+      }
+    }
+  }
+  return planBoundarySchema.parse({limits,intents});
+}
 
 export function dispatchIdentityPayload(scope:{operationId:string;target:string;workspaceId:string;
   connectorId:string;grantId:string;bindingRevision:number;epoch:number},intent:DispatchIntent):unknown {
@@ -56,7 +82,10 @@ const groupedMutation = (tool:PlanTool) => tool==='write'||tool==='rename'||tool
 
 /** Record the maximum effect scope of canonical admitted arguments. A live
  * permit must still prove the exact action and staged or captured bytes. */
-function planSegments(tool:PlanTool, args:Record<string,unknown>, fingerprint:(value:unknown)=>string):PlannedSegment[] {
+function planSegments(tool:PlanTool, args:Record<string,unknown>, scope:{target:string;stepIndex?:number},
+  fingerprint:(value:unknown)=>string, wireDigest?: (value:string)=>string):PlannedSegment[] {
+  const withIntent=(kind:z.infer<typeof intentKindSchema>,payload:string):PlannedSegment=>({ ...segment(kind),
+    ...(wireDigest?{intentDigest:wireDigest(payload)}:{}) });
   switch(tool){
     case 'read': case 'list_files': case 'generator_info': case 'preview_diagnostics': case 'workspace_status_verified':
       return [];
@@ -72,8 +101,9 @@ function planSegments(tool:PlanTool, args:Record<string,unknown>, fingerprint:(v
       const request=browserToolSchemas.execute_js.parse(args);
       const reads=[...new Set([...(request.access.read??[]),...(request.modules??[]).map(module=>module.path)])];
       const writes=request.access.write??[];
+      const readView=readViewPermitPayload(scope.target,request.access,request.modules??[],scope.stepIndex);
       return [
-        ...(reads.length||writes.length?[{...segment('read-view'),paths:[...new Set([...reads,...writes])]}]:[]),
+        ...(reads.length||writes.length?[{...withIntent('read-view',readView),paths:[...new Set([...reads,...writes])]}]:[]),
         ...(writes.length?[publish([...writes])]:[]),
       ];
     }
@@ -83,25 +113,29 @@ function planSegments(tool:PlanTool, args:Record<string,unknown>, fingerprint:(v
       return [segment('preview-effect'),...(request.resultPath?[publish([request.resultPath])]:[])];
     }
     case 'page_refresh': case 'set_viewport_size': return [segment('preview-effect')];
-    case 'save_generator': return [segment('save')];
+    case 'save_generator': {
+      const {intendedSourceRevision,expectedSavedRevision}=browserToolSchemas.save_generator.parse(args);
+      return [withIntent('save',JSON.stringify([scope.target,intendedSourceRevision,expectedSavedRevision]))];
+    }
     case 'fetch_url': {
       const {requests}=browserToolSchemas.fetch_url.parse(args);
       return [
-        {...segment(requests[0]?.method==='POST'?'public-post':'public-get'),
+        {...withIntent(requests[0]?.method==='POST'?'public-post':'public-get',JSON.stringify(requests)),
           endpointDigests:requests.map(request=>fingerprint(request.url))},
         publish(requests.map(request=>request.path)),
       ];
     }
     case 'fetch_generator': {
       const {generators}=browserToolSchemas.fetch_generator.parse(args);
-      return [segment('public-get'),publish(generators.flatMap(({slug,paths})=>paths
+      return [withIntent('public-get',JSON.stringify(generators)),publish(generators.flatMap(({slug,paths})=>paths
         ? paths.map(path=>'imports/'+slug+'/'+path) : ['imports/'+slug+'/']))];
     }
   }
 }
 
 export function deriveEffectPlan(input:{tool:string; args:Record<string,unknown>; target:string; epoch:number;
-  permissions:readonly string[]; recoveryOnly?:true},fingerprint:(value:unknown)=>string):EffectPlan {
+  permissions:readonly string[]; recoveryOnly?:true},fingerprint:(value:unknown)=>string,
+  wireDigest?: (value:string)=>string):EffectPlan {
   if(input.tool!=='workspace_status_verified'&&!Object.hasOwn(developmentToolArgs,input.tool))
     throw new ToolError('INVALID_INPUT','Unknown tool for effect planning.');
   const tool=input.tool as PlanTool|'batch';
@@ -110,7 +144,7 @@ export function deriveEffectPlan(input:{tool:string; args:Record<string,unknown>
   const permissions=admittedPermissions.parse([...new Set(input.permissions)].sort());
   const ceiling=new Set<string>(permissions);
   let publicationGroup:number|undefined;
-  return {version:1,target:input.target,epoch:input.epoch,permissions,
+  return {version:wireDigest?2:1,target:input.target,epoch:input.epoch,permissions,
     actions:actions.map(({tool,args},index)=>{
       const permissions=tool==='workspace_status_verified'?['READ_SOURCE']:requiredPermissionsV2(tool,args);
       if(!permissions.every(permission=>ceiling.has(permission)))
@@ -120,7 +154,8 @@ export function deriveEffectPlan(input:{tool:string; args:Record<string,unknown>
       publicationGroup=batch&&groupedMutation(tool)?publicationGroup??index:undefined;
       const executableArgs=batch&&groupedMutation(tool)?Object.fromEntries(Object.entries(args).filter(([key])=>key!=='base')):args;
       return {index,tool,argsDigest:fingerprint(args),permissions:permissions.slice().sort(),
-        segments:input.recoveryOnly?[]:planSegments(tool,executableArgs,fingerprint),
+        segments:input.recoveryOnly?[]:planSegments(tool,executableArgs,
+          {target:input.target,stepIndex:batch?index:undefined},fingerprint,wireDigest),
         ...(publicationGroup===undefined?{}:{publicationGroup}),
       };
     }),

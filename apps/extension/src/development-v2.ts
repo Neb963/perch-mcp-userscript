@@ -2,7 +2,7 @@ import { browserToolSchemas, developmentToolArgs, type BatchArgumentsV2, type Br
   type BrowserToolV2, batchEvidenceReserve, batchResultBudget, hasEffectV2, parseDevelopmentCall, preflightDevelopmentBatch, requiredPermissionsV2 } from '../../../packages/contracts/src/development-v2.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { assertNoFilePathConflicts, pathMatchesRules } from '../../../packages/contracts/src/paths.js';
-import type { BrowserEnvelopeV2, SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { readViewPermitPayload, type BrowserEnvelopeV2, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
 import { filesystemV2Schemas, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
 import { NativeEffectNotInvoked } from './adapter.js';
 import { ExecutionError, type ComputeWorkerClient, type ComputeWrite, type ComputeResult } from './compute.js';
@@ -183,13 +183,10 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   const maxBytes = args.access.maxBytes ?? 16 * 1024 * 1024;
   const maxReads = args.access.maxReads ?? 256;
   const maxWrites = args.access.maxWrites ?? 64;
-  const readView:unknown[]=[context.envelope.target,args.access,pins];
-  if(context.envelope.tool==='batch'){
-    if(stepIndex===undefined)throw new BrowserError('SCOPE_DENIED','Exact batch step required.');
-    readView.push(stepIndex);
-  }
+  if(context.envelope.tool==='batch'&&stepIndex===undefined)
+    throw new BrowserError('SCOPE_DENIED','Exact batch step required.');
   if (viewRules.length)
-    await context.permit('read-view', await digest(JSON.stringify(readView)));
+    await context.permit('read-view', await digest(readViewPermitPayload(context.envelope.target,args.access,pins,stepIndex)));
   await context.assertCurrent();
   // Pure computation and native read-only access do not authorize a private manifest read.
   // Publication needs the local revision, including for native writes.

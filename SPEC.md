@@ -91,6 +91,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 **AUTH-003 — Admission and effects.** [Integration, Browser]
 - **AUTH-003.01** [Integration] Foreign/missing Target -> TARGET_NOT_FOUND (0 meta), owned stale gen -> STALE_TARGET, unbound -> deny, else PAUSED/TAB_OFFLINE; check scope/digest/policy/queue/budget/reserve/transition pre-admit, issue 1-use segment permit & recheck env/lease/doc/gens/deadline/caps/revs pre-effect (I2,I3,I4). Cases: `SCOPE-004:binding-fence`, `AUTH-003:revocation`, `SCOPE-007:original-operation-journal-proof`, `COMPUTE-002:restricted-sdk-controller-journal`.
 - **AUTH-003.02** [Browser] Deny stale/revoked/mismatched authority pre-effect keeping Holds on partial/unknown outcomes. Cases: `SYS-002:controller-editor`, `SCOPE-006:browser-lease-lifecycle`.
+- **AUTH-003.03** [Integration] Bind deterministic segment intents to admitted action order and exact read-view, retrieval, import or Save arguments. Bound consumption by the admitted effect count and deny an invalid request before sequence or permit history changes. Cases: `AUTH-003:admitted-segment-intent`.
 
 **AUTH-004 — Results and recovery.** [Integration]
 - **AUTH-004.01** [Integration] Authorize operation_status/cancel_operation by original Connector/Grant/Workspace/gens & underlying op perm (no extra WRITE_SOURCE), even paused/offline; recheck pre-disclosure; revocation/reassignment blocks model access keeping operator receipts (I1,I6). Cases: `AUTH-004:original-scope`, `OP-002:projection-revocation`.

@@ -61,6 +61,11 @@ export const segmentRequestSchema = z.strictObject({
 });
 export type SegmentRequest = z.infer<typeof segmentRequestSchema>;
 
+/** Preserve the original wire encoding shared by admission and both browser authorities. */
+export function readViewPermitPayload(target:string,access:unknown,modules:readonly unknown[],stepIndex?:number):string {
+  return JSON.stringify([target,access,modules,...(stepIndex===undefined?[]:[stepIndex])]);
+}
+
 /** Fixed internal acquisition proof; not a public MCP tool. Empty Draft IDs are valid. */
 export const captureScopeSchema = z.strictObject({
   target:targetV2Schema, workspaceId:opaqueId, connectorId:opaqueId, grantId:opaqueId,

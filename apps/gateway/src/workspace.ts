@@ -1,4 +1,5 @@
 import { withSqlUsage } from "./sql-meter.js";
+import { createHash } from 'node:crypto';
 import { DeliveryWaiters } from "./delivery-wait.js";
 import { ImageTransferHandler, isImageTransferTool } from "./image-transfer.js";
 import {hasBatchImageResults} from './image-result-shape.js';
@@ -24,7 +25,7 @@ import {
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
-import { deriveEffectPlan, dispatchIdentityPayload, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
+import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
@@ -955,13 +956,12 @@ export class Workspace {
             op.transferRecoveryOnly = true;
           else throw new ApiError('EFFECT_UNKNOWN', 'Workspace holds an unresolved effect.', 409);
         }
-        // Prepare versioned metadata alongside the original request. A
-        // mixed-version Worker can still complete its previously admitted
-        // records, and the existing permit policy does not consume this plan.
-        if(target&&b.effectPlanVersion===1){
+        // Retain the original version for in-flight admissions.
+        if(target&&(b.effectPlanVersion===1||b.effectPlanVersion===2)){
           try {
             op.effectPlan=deriveEffectPlan({tool,args,target,epoch:op.epoch,permissions,
-              recoveryOnly:op.transferRecoveryOnly},versionedReceiptDigest);
+              recoveryOnly:op.transferRecoveryOnly},versionedReceiptDigest,
+              b.effectPlanVersion===2?payload=>createHash('sha256').update(payload).digest('hex'):undefined);
             op.effectPlanDigest=versionedReceiptDigest(op.effectPlan);
           } catch {
             throw new ApiError('INVALID_INPUT','Canonical effect planning failed before admission.');
@@ -1530,14 +1530,16 @@ export class Workspace {
       const attempt:NonNullable<Operation['dispatchAttempt']>={id:crypto.randomUUID(),reconcileAt:Date.now()+5000};
       let dispatchIdentity:string|undefined;
       if(op.effectPlan||op.effectPlanDigest){
-        if(!op.target||!op.effectPlan||op.effectPlan.version!==1||op.effectPlan.target!==op.target||
+        if(!op.target||!op.effectPlan||![1,2].includes(op.effectPlan.version)||op.effectPlan.target!==op.target||
            op.effectPlan.epoch!==op.epoch||versionedReceiptDigest(op.effectPlan)!==op.effectPlanDigest||
            op.policyRevision===undefined||op.permissionRevision===undefined)
           throw new ApiError('GATEWAY_DEGRADED','The retained effect plan could not be verified.',503);
-        attempt.intent={version:2,attemptId:attempt.id,reconcileAt:attempt.reconcileAt,deadlineMs:op.deadlineMs,
+        const dispatch={attemptId:attempt.id,reconcileAt:attempt.reconcileAt,deadlineMs:op.deadlineMs,
           planDigest:op.effectPlanDigest,permissions:[...op.effectPlan.permissions],
-          allowedKinds:[...new Set(op.effectPlan.actions.flatMap(action=>action.segments.map(segment=>segment.kind)))].sort(),
           policyRevision:op.policyRevision,permissionRevision:op.permissionRevision};
+        attempt.intent=op.effectPlan.version===2?{...dispatch,version:3,boundary:effectPlanBoundary(op.effectPlan)}:
+          {...dispatch,version:2,
+            allowedKinds:[...new Set(op.effectPlan.actions.flatMap(action=>action.segments.map(segment=>segment.kind)))].sort()};
         dispatchIdentity=versionedReceiptDigest(dispatchIdentityPayload({operationId:op.operationId,target:op.target,
           workspaceId:op.workspaceId,connectorId:op.agentId,grantId:op.props.grantId,bindingRevision:op.bindingRevision,
           epoch:op.epoch},attempt.intent));

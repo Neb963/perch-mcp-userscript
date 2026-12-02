@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
-import {deriveEffectPlan} from '../../packages/contracts/src/effect-plan.js';
+import {deriveEffectPlan,effectPlanBoundary} from '../../packages/contracts/src/effect-plan.js';
 
 const target='w2.working.3.8';
 const fingerprint=(value:unknown)=>'v2:'+createHash('sha256').update(canonicalOperationJson(value)).digest('hex');
@@ -38,4 +38,23 @@ test('REM-R07 no ordinary effects are planned for pure compute or recovery-only 
   assert.deepEqual(ordinary.actions[0]?.segments,[{kind:'source-publication',invocations:1,transferId:transfer.args.transferId}]);
   assert.deepEqual(deriveEffectPlan({...transfer,recoveryOnly:true},fingerprint).actions[0]?.segments,[]);
   assert.throws(()=>deriveEffectPlan({...transfer,permissions:['READ_SOURCE']},fingerprint),{code:'SCOPE_DENIED'});
+});
+
+test('REM-R07 permits hash literal network and Save arguments without storing their bodies in the boundary',()=>{
+  const wireDigest=(value:string)=>createHash('sha256').update(value).digest('hex');
+  const requests=[{method:'POST',url:'https://synthetic.example',path:'scratch/post.txt',body:'synthetic body',ifAbsent:true}];
+  const generators=[{slug:'synthetic',paths:['main.pjs']}];
+  const intendedSourceRevision='a'.repeat(64),expectedSavedRevision='b'.repeat(64);
+  const cases=[
+    {tool:'fetch_url',args:{requests},permissions:['FETCH_PUBLIC','FETCH_POST','WRITE_SOURCE'],kind:'public-post',payload:requests},
+    {tool:'fetch_generator',args:{generators},permissions:['FETCH_PUBLIC','WRITE_SOURCE'],kind:'public-get',payload:generators},
+    {tool:'save_generator',args:{intendedSourceRevision,expectedSavedRevision},permissions:['READ_SOURCE','SAVE'],
+      kind:'save',payload:[target,intendedSourceRevision,expectedSavedRevision]},
+  ];
+  for(const {tool,args,permissions,kind,payload} of cases){
+    const plan=deriveEffectPlan({tool,args,target,epoch:6,permissions},fingerprint,wireDigest);
+    const boundary=effectPlanBoundary(plan);
+    assert.deepEqual(boundary.intents,[{actionIndex:0,kind,digest:wireDigest(JSON.stringify(payload))}]);
+    assert.equal(JSON.stringify(boundary).includes('synthetic'),false);
+  }
 });

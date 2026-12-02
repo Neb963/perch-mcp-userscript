@@ -1,6 +1,7 @@
 import {z} from 'zod/v4';
 import {captureElapsedBudget} from '../../../packages/contracts/src/canonical-operation.js';
 import {browserToolSchemas,developmentToolArgs} from '../../../packages/contracts/src/development-v2.js';
+import {readViewPermitPayload} from '../../../packages/contracts/src/operations-v2.js';
 import {assertNoFilePathConflicts,pathMatchesRules} from '../../../packages/contracts/src/paths.js';
 import {encodeTarget,nextGeneration} from '../../../packages/contracts/src/target.js';
 import {BoundObjectStore} from './binding-storage.js';
@@ -528,7 +529,7 @@ export class RestrictedPrivateCompute{
         args.data.access.read?.length||args.data.modules?.length||
         !args.data.access.write?.length||args.data.access.write.some(rule=>rule.startsWith('imports/'))||
         p.segment.kind!=='read-view'||
-        await digest(JSON.stringify([encodeTarget(proof.scope),args.data.access,args.data.modules??[],...(stepIndex===undefined?[]:[stepIndex])]))!==p.segment.digest)
+        await digest(readViewPermitPayload(encodeTarget(proof.scope),args.data.access,args.data.modules??[],stepIndex))!==p.segment.digest)
         throw denied();
       const writeRules=[...args.data.access.write];
       const nativeRules=writeRules.filter(nativePath);

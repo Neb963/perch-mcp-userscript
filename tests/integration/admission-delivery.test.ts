@@ -81,7 +81,7 @@ test('REM-R07 retains a versioned plan with durable admission and an exact deliv
     const stored=()=>h.internal(stub,'/__fixture_operation_plan',{operationId});
     const snapshot=await stored();
     const plan=snapshot.effectPlan as {version:number;target:string;epoch:number;actions:unknown[]};
-    assert.equal(plan.version,1);
+    assert.equal(plan.version,2);
     assert.equal(plan.target,target);
     assert.equal(plan.epoch,admitted.epoch);
     const canonical='{"files":[{"content":"synthetic","encoding":"utf8","ifAbsent":true,"path":"scratch/planned.txt"}]}';
@@ -97,6 +97,7 @@ test('REM-R07 retains a versioned plan with durable admission and an exact deliv
     const intent=dispatch.dispatchIntent as Record<string,unknown>;
     assert.equal(dispatch.operationId,operationId);
     assert.equal(intent.planDigest,snapshot.effectPlanDigest);
+    assert.equal(intent.version,3);
     assert.equal(typeof intent.attemptId,'string');
     const exact=()=>h.internal(h.registry,'/internal/dispatch',dispatch);
     const firstIdentity=(await exact()).dispatchIdentity;
@@ -118,5 +119,37 @@ test('REM-R07 retains a versioned plan with durable admission and an exact deliv
     await h.browser(f,'poll',{waitMs:0});
     await h.browser(f,'reply',{operationId:read.operationId,phase:'RUNNING'});
     await assert.rejects(h.browser(f,'segment',{operationId:read.operationId,segment:{...segment,kind:'source-publication'}}),/SCOPE_DENIED/);
+  }finally{await h.close();}
+});
+
+test('REM-R07 ordered admitted read-view intents and invocation counts fence segment consumption',async()=>{
+  const h=await createCapacityHarness(1,developmentFixtureFlags);
+  try{
+    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f);
+    const connectors='/api/v1/admin/connectors',workspace='/api/v1/admin/workspaces/'+f.workspaceId;
+    const connector=((await h.get(connectors)).items as Record<string,unknown>[]).find(row=>row.id===f.agentId);
+    assert.ok(connector);
+    const permissions=['READ_SOURCE','COMPUTE'];
+    await h.update(connectors+'/'+f.agentId,{expectedRevision:connector.revision,permissionCeiling:permissions});
+    await h.update(workspace,{expectedRevision:(await h.get(workspace)).revision,permissions});
+    const token=await issueSyntheticToken(h,f);
+    const accesses=[{read:['main.pjs']},{read:['index.html']}];
+    const admitted=await syntheticMcp(h,f,token,'batch',{target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),
+      actions:accesses.map(access=>({tool:'execute_js',args:{js:'return 1;',access}}))});
+    assert.equal(admitted.phase,'ADMITTED');
+    const operationId=admitted.operationId;
+    await h.browser(f,'poll',{waitMs:0});
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const send=(sequence:number,digest:string,kind='read-view')=>h.browser(f,'segment',{operationId,segment:{sequence,kind,digest}});
+    const digests=accesses.map((access,index)=>createHash('sha256').update(JSON.stringify([target,access,[],index])).digest('hex'));
+    await assert.rejects(send(0,digests[1]!),/SCOPE_DENIED/);
+    await assert.rejects(send(0,'a'.repeat(64)),/SCOPE_DENIED/);
+    await assert.rejects(send(0,digests[0]!,'source-publication'),/SCOPE_DENIED/);
+    assert.equal((await send(0,digests[0]!)).sequence,0);
+    await assert.rejects(send(0,digests[0]!),/CONFLICT/);
+    await assert.rejects(send(1,digests[0]!),/SCOPE_DENIED/);
+    assert.equal((await send(1,digests[1]!)).sequence,1);
+    await assert.rejects(send(2,digests[1]!),/SCOPE_DENIED/);
+    await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
   }finally{await h.close();}
 });

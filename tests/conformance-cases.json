@@ -143,6 +143,16 @@
       "description": "Verify explicit Development permissions and separate effect opt-ins; no silent widening of existing Grants."
     },
     {
+      "id": "AUTH-003:admitted-segment-intent",
+      "clauses": [
+        "AUTH-003"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 ordered admitted read-view intents and invocation counts fence segment consumption",
+      "description": "Verify exact admitted read-view digest, action order and non-advancement after denial"
+    },
+    {
       "id": "AUTH-003:revocation",
       "clauses": [
         "AUTH-003",
