@@ -90,6 +90,7 @@ interface Operation {
   lateObservation?: unknown;
   terminalCanonicalDigest?: string;
   terminalCanonicalizationFailed?: true;
+  resultUnavailableReason?: 'RETENTION_CAPACITY'|'ADAPTER_LIMIT'|'EXPIRED';
   terminalResultDigest?: string;
   dispatchAttempt?: {id:string;reconcileAt:number};
   budgetReservation?: BudgetVector;
@@ -185,15 +186,17 @@ export class Workspace {
   }
   private async fetchMetered(request: Request): Promise<Response> {
     let response: Response;
-    const maintenance = { settled: false };
+    const path = new URL(request.url).pathname;
+    const maintenance: {settled:boolean;operationEffect?:true} = { settled: false };
     try {
       response = await this.route(request, maintenance);
     } catch (error) {
       response = errorResponse(error);
+      if((path==='/internal/admit'||path==='/internal/cancel')&&!maintenance.operationEffect&&error instanceof ApiError)
+        response.headers.set('X-Perch-Operation-Outcome','PRE_EFFECT_REJECTED');
     }
     // Invalid public requests must not amplify maintenance work. An alarm or
     // next authorized request drains any pending canonical terminal state.
-    const path = new URL(request.url).pathname;
     if(path==='/internal/operation-diagnostics')return response;
     if (response.ok && this.operations.migrating && path !== "/internal/sql-usage" && path !== "/internal/migration") {
       try { this.operations.prepareStep(); await this.scheduleAlarm(); }
@@ -419,6 +422,7 @@ export class Workspace {
       op.terminalResultDigest ??= operationReceiptDigest(op.result);
       if (op.target && op.phase === 'SUCCEEDED')
         op.terminalEffectState ??= this.successfulEffect(op);
+      op.resultUnavailableReason??='EXPIRED';
       delete op.result;
       this.putOperation("operation/" + op.operationId, op);
     }
@@ -572,16 +576,19 @@ export class Workspace {
     const result = op.result as {data?: {resultAvailability?: unknown}} | undefined;
     const inFlightEffect = op.mutating && op.terminalAt === undefined &&
       (op.phase === 'DISPATCHED' || op.phase === 'RUNNING' || op.dispatchAttempt !== undefined);
-    const resultAvailability = expiredResult ? 'EXPIRED'
-      : op.terminalAt !== undefined && (result === undefined || result?.data?.resultAvailability === 'TOO_LARGE')
-        ? 'TOO_LARGE' : undefined;
-    return {
+    const resultUnavailableReason=op.resultUnavailableReason??
+      (op.terminalAt!==undefined&&result===undefined?'HISTORICAL_UNKNOWN':
+       result?.data?.resultAvailability==='TOO_LARGE'?'ADAPTER_LIMIT':expiredResult?'EXPIRED':undefined);
+    const resultAvailability=resultUnavailableReason==='EXPIRED'?'EXPIRED':
+      resultUnavailableReason==='RETENTION_CAPACITY'||resultUnavailableReason==='ADAPTER_LIMIT'?'TOO_LARGE':
+      resultUnavailableReason?'UNAVAILABLE':undefined;
+    const receipt = {
       operationId: op.operationId,
       ...(op.target ? {contractVersion: 2, target: op.target, operationKey: op.operationKey,
         traceId: op.traceId, serverTimeMs: now, phase: op.phase,
         effectState: op.phase === 'UNKNOWN' || inFlightEffect ? 'UNKNOWN' : op.phase === 'PARTIAL' ? 'PARTIAL' :
           op.phase === 'SUCCEEDED' ? this.successfulEffect(op) : 'NONE',
-        ...(resultAvailability ? {resultAvailability} : {}),
+        ...(resultAvailability ? {resultAvailability,resultUnavailableReason} : {}),
         ...(op.cancelRequested ? {cancelRequested: true} : {}),
         ...(op.terminalAt===undefined ? {recommendedPollMs:1000} : {})} : {}),
       status: op.phase,
@@ -593,7 +600,8 @@ export class Workspace {
       bindingRevision: op.bindingRevision,
       ...(op.resolution ? { resolution: op.resolution } : {}),
       ...(op.lateObservation ? { lateObservation: op.lateObservation } : {}),
-      ...(op.result === undefined || expiredResult
+      ...(op.target&&resultAvailability?{result:null}:
+        op.result === undefined || expiredResult
         ? op.terminalAt
           ? {
               error: {
@@ -605,6 +613,7 @@ export class Workspace {
           : {}
         : { data: op.result }),
     };
+    return op.target&&resultAvailability?omitDevelopmentResult(receipt,resultAvailability):receipt;
   }
   /** Read-only shortcut; never reconcile, authorize or dispatch from a derived snapshot.
    * Dirty records, active work, outbox, expired deadlines, missing alarm or
@@ -708,7 +717,7 @@ export class Workspace {
       throw error;
     }
   }
-  private async route(request: Request, maintenance: {settled:boolean}): Promise<Response> {
+  private async route(request: Request, maintenance: {settled:boolean;operationEffect?:true}): Promise<Response> {
     const path = new URL(request.url).pathname;
     if(path==="/api/v1/tab/socket"){maintenance.settled=true;return this.push.upgrade(request);}
     const b=await parseBody(request);
@@ -768,8 +777,10 @@ export class Workspace {
     }
     if (path === "/internal/admit") {
       if(this.operations.blocked)throw new ApiError("GATEWAY_DEGRADED", "Operation migration is blocked; inspect storage-migration status and repair the recorded fixture before resuming.",503);
-      const w = b.workspace as WorkspaceRecord,
-        l = this.db.get<Lease>("lease");
+      let w = b.workspace as WorkspaceRecord;
+      const l = this.db.get<Lease>("lease");
+      let permissions=b.permissions as string[];
+      let policyRevision=Number(b.policyRevision);
       // Reject a pre-cutover Worker request that reached this Durable Object
       // after v2 execution was enabled. Existing journal readers and terminal
       // acknowledgements remain independent of new admission.
@@ -817,9 +828,17 @@ export class Workspace {
             props, agentId: b.agentId, target, permissions: b.requiredPermissions, resultAccess: true,
           })) return json(existing);
         }
-        await rpc(registry(this.env), '/internal/authorize', {
+        const currentAuthority=await rpc<{workspace:WorkspaceRecord;grant:{permissions:string[]};policyRevision:number}>(registry(this.env), '/internal/authorize', {
           props, agentId: b.agentId, target, permissions: b.requiredPermissions, mutating:b.mutating, tool,
         });
+        const current=currentAuthority.workspace;
+        if(!current?.binding||current.id!==w.id||current.assignmentGeneration!==w.assignmentGeneration||
+           current.bindingGeneration!==w.bindingGeneration||current.bindingRevision!==w.bindingRevision||
+           current.epoch!==w.epoch||!Array.isArray(currentAuthority.grant?.permissions)||!Number.isSafeInteger(currentAuthority.policyRevision))
+          throw new ApiError('STALE_TARGET','The current execution authority differs from the routed Binding.',409);
+        w=current;
+        permissions=currentAuthority.grant.permissions.filter(permission=>current.permissions.includes(permission));
+        policyRevision=currentAuthority.policyRevision;
         if (l?.contractVersion !== 2 || l.assignmentGeneration !== w.assignmentGeneration ||
             l.bindingGeneration !== w.bindingGeneration)
           throw new ApiError('TAB_OFFLINE', 'A matching adapter lease is unavailable.', 503);
@@ -831,7 +850,7 @@ export class Workspace {
       if(operationKey)canonicalRequestDigest();
       const op: Operation = {
         operationId: crypto.randomUUID(),
-        ...(target ? { target, operationKey, policyRevision: Number(b.policyRevision),
+        ...(target ? { target, operationKey, policyRevision,
           permissionRevision: w.permissionRevision ?? 1 } : {}),
         sequence: 0,
         argsDigest: await digest(canonical(args)),
@@ -843,7 +862,7 @@ export class Workspace {
         deadlineMs: Date.now() + operationTimeoutMs(tool, args),
         tool,
         args,
-        permissions: b.permissions as string[],
+        permissions,
         requiredPermissions: b.requiredPermissions as string[],
         mutating: b.mutating === true,
         props,
@@ -913,7 +932,7 @@ export class Workspace {
         if (keys && scope && operationKey && requestDigest)
           keys.add(scope, operationKey, requestDigest, op.operationId, op.createdAt);
         this.putOperation("operation/" + op.operationId, op);
-        this.db.afterCommit(()=>this.traceOperation(op,'ADMITTED'));
+        this.db.afterCommit(()=>{maintenance.operationEffect=true;this.traceOperation(op,'ADMITTED');});
         return {committedLease: current} as const;
       });
       if ('existing' in admission) {
@@ -938,7 +957,10 @@ export class Workspace {
       } else {
         operationId = id(b.operationId);
       }
-      let op = this.operations.get("operation/" + operationId);
+      const props=b.props as AuthProps|undefined;
+      let op = typeof b.agentId==='string'&&typeof b.workspaceId==='string'&&typeof b.target==='string'&&props?.contractVersion===2
+        ? this.operations.getScoped('operation/'+operationId,b.workspaceId,b.agentId,b.target,props.grantId)
+        : this.operations.get("operation/" + operationId);
       if (
         !op ||
         op.workspaceId !== b.workspaceId ||
@@ -991,9 +1013,11 @@ export class Workspace {
       if (path === "/internal/cancel") {
         if (op.phase === "ADMITTED" && (!scoped || !op.dispatchAttempt)) {
           this.db.transaction(() => this.cancelUndispatched(authorizedOperation, 'Queued operation cancelled before dispatch.'));
+          maintenance.operationEffect=true;
         } else if (!op.terminalAt && scoped) {
           op.cancelRequested = true;
           this.putOperation('operation/' + operationId, op);
+          maintenance.operationEffect=true;
         } else if (!op.terminalAt)
           throw new ApiError(
             "EFFECT_UNKNOWN",
@@ -1681,6 +1705,9 @@ export class Workspace {
           op.result = protectedResult ||
             (retained && retained.resultBytes + retained.lateBytes + resultBytes <= RETAINED_RESULT_BYTES)
             ? b.result : undefined;
+          if(op.result===undefined)op.resultUnavailableReason='RETENTION_CAPACITY';
+          else if((b.result as {data?:{resultAvailability?:unknown}})?.data?.resultAvailability==='TOO_LARGE')
+            op.resultUnavailableReason='ADAPTER_LIMIT';
           op.terminalAt = Date.now();
           delete op.args;
           exactTerminalAccepted=true;

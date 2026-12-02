@@ -167,6 +167,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 
 **OP-002 — Durable outcome and projection.** [Integration]
 - **OP-002.01** [Integration] Project phase (ADMITTED, DISPATCHED, RUNNING, SUCCEEDED, REJECTED, CANCELLED, PARTIAL, UNKNOWN) + effectState (NONE, KNOWN, PARTIAL, UNKNOWN) from browser status/effectState (`POSSIBLE->UNKNOWN`, `VERIFIED->KNOWN`) keeping status alias & data immutable post-terminal; pre-admit -> `operationId:null`, lost ACK -> nonretryable UNKNOWN, 512/256/192 KiB caps -> TOO_LARGE/EXPIRED/UNAVAILABLE & late reports stay non-overwriting evidence cleared only by Hold receipt (I4,I6,I7,I8). Cases: `OP-002:controller-effect-receipt`, `OP-002:receipt-expiry`, `OP-002:projection-revocation`, `OP-002:late-evidence-reconcile`.
+- **OP-002.02** [Integration] Distinguish committed admission, definite pre-effect rejection and uncertain admission or cancellation delivery. Keep status lookup errors separate from execution outcomes. Preserve terminal phase and effect alongside a recorded result-unavailability reason. Cases: `OP-002:admission-delivery-outcome`.
 
 **OP-003 — Execution lifecycle.** [Integration, Browser]
 - **OP-003.01** [Integration] Cap 8 queued / 1 active op/Workspace, deadlines (30s def, 1h max), 1-use dispatch permit, restart R/O outbox resume, alarm expiry (UNKNOWN, <=60s backoff), dup-ACK Activity idempotency & retention (7d/1000 summary, 10m/`8 MiB` results, Holds unevictable) (I6,I7). Cases: `OP-003:restart-outbox`, `OP-003:browser-terminal-ack`.

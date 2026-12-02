@@ -67,6 +67,7 @@ export class ApiError extends Error {
     public status = 400,
     public recovery = "Review the request and retry only after correcting it.",
     public connectivityRetryAfterSeconds?: number,
+    public operationRejectedBeforeEffect = false,
   ) {
     super(message);
   }
@@ -123,10 +124,16 @@ export function omitDevelopmentResult(
 ): Record<string, unknown> {
   const {data: _data, result: _result, resolution: _resolution,
     lateObservation: _observation, ...metadata} = receipt;
+  const priorError=receipt.error as {code?:unknown}|undefined;
+  const executionError=receipt.executionError??(_data as {error?:unknown}|undefined)?.error??
+    (typeof priorError?.code==='string'&&!priorError.code.startsWith('RESULT_')?priorError:undefined);
   return {
     ...metadata,
     result: null,
     resultAvailability: availability,
+    resultUnavailableReason: receipt.resultUnavailableReason ??
+      (availability==='TOO_LARGE'?'DELIVERY_LIMIT':availability==='EXPIRED'?'EXPIRED':'DELIVERY_UNAVAILABLE'),
+    ...(executionError?{executionError}:{}),
     error: {
       code: "RESULT_" + availability,
       message: "The requested result bytes cannot be delivered.",
@@ -360,6 +367,7 @@ export async function rpc<T = Record<string, unknown>>(
       r.status,
       "Review the request and retry only after correcting it.",
       data.code==="GATEWAY_DEGRADED" && data.connectivityRetryAfterSeconds===300 ? 300 : undefined,
+      (path==='/internal/admit'||path==='/internal/cancel')&&r.headers.get('X-Perch-Operation-Outcome')==='PRE_EFFECT_REJECTED',
     );
   return data as T;
 }

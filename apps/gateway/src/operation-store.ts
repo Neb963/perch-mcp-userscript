@@ -257,6 +257,22 @@ export class OperationStore<T extends StoredOperation> {
     return row?decode<T>(row):undefined;
   }
   get(key:string):T|undefined {return this.native?this.readNative(key):this.initialized?this.readLegacy(key):this.db.get<T>(key);}
+  /** Do not materialize foreign arguments or result bodies for an ID lookup. */
+  getScoped(key:string,workspaceId:string,agentId:string,target:string,grantId:string):T|undefined {
+    if(this.native){
+      const row=this.db.query<NativeRow>(`SELECT o.*,a.value AS argsValue,r.value AS resultValue FROM ${TABLE} o
+        LEFT JOIN operation_args_v2 a USING(key) LEFT JOIN operation_result_v2 r USING(key)
+        WHERE o.key=? AND o.workspace=? AND o.agent=? AND json_extract(o.context,'$.target')=?
+        AND json_extract(o.context,'$.props.grantId')=?`,key,workspaceId,agentId,target,grantId)[0];
+      return row?decode<T>(row):undefined;
+    }
+    if(!this.legacyByteLength(key))return undefined;
+    const visible=this.db.query<{visible:number}>(`SELECT 1 AS visible
+      FROM (SELECT group_concat(value,'') AS record FROM (SELECT value FROM records WHERE key=? ORDER BY part))
+      WHERE json_extract(record,'$.workspaceId')=? AND json_extract(record,'$.agentId')=?
+      AND json_extract(record,'$.target')=? AND json_extract(record,'$.props.grantId')=?`,key,workspaceId,agentId,target,grantId);
+    return visible.length?this.get(key):undefined;
+  }
   receiptDigest(key:string):string|undefined {return this.native?this.db.query<{receiptDigest:string|null}>(`SELECT receiptDigest FROM ${TABLE} WHERE key=?`,key)[0]?.receiptDigest??undefined:undefined;}
   put(key:string,value:T):void {
     this.db.transaction(()=>{

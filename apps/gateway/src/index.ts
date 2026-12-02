@@ -339,8 +339,12 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
       let operationId: string | undefined;
       let submitted = false;
       let resultOp = false;
+      let cancelSent = false;
+      let admitted: Record<string,unknown> | undefined;
+      let name = incoming.params.name;
       try {
         const call = parseDevelopmentCall(incoming.params.name,incoming.params.arguments ?? {});
+        name=call.name;
         target = call.delivery?.target ?? (typeof call.args.target === 'string' ? call.args.target : undefined);
         resultOp = call.name === 'operation_status' || call.name === 'cancel_operation';
         operationKey = call.delivery?.operationKey ??
@@ -360,6 +364,7 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
             // Connector/Grant/Target against Registry before any cancellation
             // or release of results. An earlier generic Registry call here
             // duplicated reads and did not authorize that original scope.
+            cancelSent=call.name==='cancel_operation';
             data = await rpc(stub, call.name === 'operation_status' ? '/internal/status' : '/internal/cancel', {
               ...inputScope,workspaceId:requested.workspaceId,
               operationId:call.args.operationId,operationKey:call.args.operationKey,
@@ -378,6 +383,7 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
               requiredPermissions:needed,permissions:auth.grant.permissions.filter(permission=>auth.workspace.permissions.includes(permission)),
             });
             operationId=typeof data.operationId==='string'?data.operationId:undefined;
+            admitted=data;
             const waitMs=call.delivery?.waitMs??5000;
             // A terminal replay uses the same scoped status projection as
             // ordinary completion (including committed image hydration).
@@ -405,20 +411,21 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
             }
           }
         }
+        if(admitted)data={...data,admissionOutcome:'ADMITTED'};
+        isError=(!resultOp&&['REJECTED','PARTIAL','UNKNOWN','CANCELLED'].includes(String(data.phase)))||
+          typeof data.resultAvailability==='string';
       } catch(error) {
         isError = true;
         const known = error instanceof ApiError || error instanceof ToolError;
-        // These Workspace rejections occur before admission of the requested intent.
-        // Quota and transport errors without such a receipt remain ambiguous.
-        const rejectedAdmission = error instanceof ApiError && (
-          (error.status === 409 && ['OPERATION_KEY_EXPIRED', 'IDEMPOTENCY_CONFLICT', 'STALE_EPOCH', 'TRANSITION_BLOCKED'].includes(error.code)) ||
-          (error.status === 429 && ['QUOTA_EXCEEDED', 'QUEUE_FULL'].includes(error.code)) ||
-          (error.status === 503 && error.code === 'TAB_OFFLINE')
-        );
-        const uncertain = resultOp || operationId !== undefined || (submitted && !rejectedAdmission);
-        data = {contractVersion:2,target:target ?? null,operationId:operationId ?? null,
+        const rejectedBeforeEffect=error instanceof ApiError&&error.operationRejectedBeforeEffect;
+        const deniedProjection=error instanceof ApiError&&[401,403,404].includes(error.status);
+        const uncertain = (submitted||cancelSent) && !rejectedBeforeEffect && !admitted;
+        if(admitted&&!deniedProjection){
+          data={...omitDevelopmentResult(admitted,'UNAVAILABLE'),admissionOutcome:'ADMITTED'};
+        }else data = {contractVersion:2,target:target ?? null,operationId:null,
           operationKey:operationKey ?? null,serverTimeMs:Date.now(),traceId:crypto.randomUUID(),
           phase:uncertain ? 'UNKNOWN' : 'REJECTED',effectState:uncertain ? 'UNKNOWN' : 'NONE',result:null,
+          ...(!resultOp&&name!=='workspace_status'?{admissionOutcome:admitted?'ADMITTED':uncertain?'UNKNOWN':'REJECTED'}:{}),
           ...(uncertain ? {resultAvailability:'UNAVAILABLE'} : {}),
           error:{code:known ? error.code : 'INTERNAL_ERROR',
             message:known ? error.message : 'Request failed before a receipt was available.',

@@ -1666,6 +1666,16 @@
       "description": "Integration conformance verification for OP-001:receipt-retry"
     },
     {
+      "id": "OP-002:admission-delivery-outcome",
+      "clauses": [
+        "OP-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R11 adjudicates definite rejections and lost admissions without confusing execution with result delivery",
+      "description": "Drop the acknowledgement after a real Workspace commit and verify the existing key, terminal phase and omission reason."
+    },
+    {
       "id": "OP-002:controller-effect-receipt",
       "clauses": [
         "OP-002"
