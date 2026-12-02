@@ -8,6 +8,7 @@ import { executePrivateStaging } from "./private-staging.js";
 import { RestrictedPrivateCompute } from "./private-compute.js";
 import { RestrictedPrivateWrite } from "./private-write.js";
 import { BoundObjectStore } from "./binding-storage.js";
+import {StorageQuotaError,type BindingPhysicalCapacity} from './binding-physical-usage.js';
 import { StorageProofError, type ClaimedLease } from "./storage-lease-authority.js";
 import {physicalLocalKey,logicalLocalKey,
  type VerifiedAliasRoot} from "./storage-compat-keys.js";
@@ -74,7 +75,7 @@ export interface StateRequest {
 }
 export type StateResponse =
   | { ok: true; requestId: string; found?: boolean; value?: unknown; keys?: string[]; nextCursor?: string | null; removed?: number }
-  | { ok: false; requestId: string; code: string };
+  | { ok: false; requestId: string; code: string; quotaScope?:StorageQuotaError['scope'] };
 export interface LeaseLifecyclePort {
   postMessage(message: unknown): void;
   disconnect(): void;
@@ -430,11 +431,15 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           if(req.op==="check_binding_room"){
             if(!validRoomRequest(req.value))throw new BrowserError("INVALID_INPUT","Invalid Binding storage reservation size.");
             const {additionalBytes,additionalRecords,maxBytes}=req.value;
-            const objects=new BoundObjectStore(store,{bindingPrefix:prefix,epochPrefix:key,epoch:verified.epoch,
-              readOnly:true,assertCurrent:()=>postflight(false)},maxBytes);
-            await objects.assertStorageRoom(additionalBytes,additionalRecords);
+            if(store.checkBindingRoom)await store.checkBindingRoom(prefix,verified.epoch,additionalBytes,additionalRecords,maxBytes);
+            else {
+              const objects=new BoundObjectStore(store,{bindingPrefix:prefix,epochPrefix:key,epoch:verified.epoch,
+                readOnly:true,assertCurrent:()=>postflight(false)},maxBytes);
+              await objects.assertStorageRoom(additionalBytes,additionalRecords);
+            }
+            const capacity=await store.bindingPhysicalCapacity?.(prefix);
             await postflight(false);
-            return {ok:true,requestId};
+            return {ok:true,requestId,...(capacity?{value:capacity}:{})};
           }
           if(req.op==="pin_checkpoint"){
             if(!store.setBindingCheckpointPin||!validPinRequest(req.value))
@@ -514,7 +519,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
       } catch(error) {
         const code=error instanceof BrowserError ? error.code : "STORAGE_EFFECT_UNKNOWN";
         // Never log or echo a key, source bytes, credential or stack trace.
-        return {ok:false,requestId,code};
+        return {ok:false,requestId,code,...(error instanceof StorageQuotaError?{quotaScope:error.scope}:{})};
       }
     })();
   });
@@ -626,6 +631,7 @@ export class BackgroundStateClient implements KeyValueStore {
         key==="perch:pairing"?"PAIRING":key==="perch:installation-id"?"INSTALLATION_ID":"OTHER";
       this.failures.push({at:Date.now(),operation:op,category,code});
       if(this.failures.length>32)this.failures.shift();
+      if(error instanceof StorageQuotaError)throw error;
       throw new BrowserError(code,"Firefox storage "+op+" failed ("+category+"): "+
         (code==="PAIRING_APPROVAL_REQUIRED"?"Approve the current gateway in Firefox Setup.":code==="SCOPE_UNBOUND"?"Bind the exact current Workspace before accessing local browser state.":"Operation denied or unconfirmed; inspect the diagnostic report."));
     }
@@ -661,6 +667,10 @@ export class BackgroundStateClient implements KeyValueStore {
       throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Extension storage response was stale or invalid.");
     if (!response.ok) {
       const code = "code" in response ? response.code : undefined;
+      if(code==='STORAGE_QUOTA'&&('quotaScope' in response)&&
+          (response.quotaScope==='INSTALLATION'||response.quotaScope==='BINDING'))
+        throw new StorageQuotaError(response.quotaScope,response.quotaScope==='INSTALLATION'
+          ?'The Firefox installation has insufficient physical capacity.':'The exact Binding has reached its physical storage limit.');
       throw new BrowserError(
         typeof code==="string" && /^[A-Z][A-Z0-9_]{1,47}$/.test(code)
           ? code : "STORAGE_EFFECT_UNKNOWN",
@@ -716,6 +726,18 @@ export class BackgroundStateClient implements KeyValueStore {
   async checkBindingRoom(bindingPrefix:string,epoch:number,additionalBytes:number,additionalRecords:number,maxBytes:number):Promise<void>{
     await this.ask("check_binding_room",bindingPrefix+":epoch:"+epoch,
       {additionalBytes,additionalRecords,maxBytes});
+  }
+  async bindingPhysicalCapacity(bindingPrefix:string):Promise<BindingPhysicalCapacity>{
+    if(!this.alias||this.alias.epochPrefix!==bindingPrefix+':epoch:'+this.alias.epoch)
+      throw new BrowserError('BINDING_MISMATCH','Capacity requires the exact current Binding.');
+    const result=await this.ask('check_binding_room',this.alias.epochPrefix,{additionalBytes:0,additionalRecords:0,maxBytes:64*1024*1024});
+    if(!result.ok||!result.value||typeof result.value!=='object')
+      throw new BrowserError('STORAGE_UNAVAILABLE','Binding capacity is unavailable.');
+    const capacity=result.value as BindingPhysicalCapacity;
+    for(const entry of [capacity.binding,capacity.installationRemaining,capacity.bindingMaximum])
+      if(!entry||!Number.isSafeInteger(entry.bytes)||entry.bytes<0||!Number.isSafeInteger(entry.count)||entry.count<0)
+        throw new BrowserError('STORAGE_CORRUPT','Binding capacity response is invalid.');
+    return capacity;
   }
   async pruneBindingOperations(bindingPrefix:string,epoch:number):Promise<number>{
     if(!this.alias||this.alias.epoch!==epoch||this.alias.epochPrefix!==bindingPrefix+":epoch:"+epoch)

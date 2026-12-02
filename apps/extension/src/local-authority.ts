@@ -14,6 +14,7 @@ export function withTransactionFence(store:KeyValueStore,
   return {
     get:store.get.bind(store),
     list:store.list.bind(store),
+    ...(store.checkBindingRoom?{checkBindingRoom:store.checkBindingRoom.bind(store)}:{}),
     async set(key,value){
       const pinned=capture();
       pinned.check();

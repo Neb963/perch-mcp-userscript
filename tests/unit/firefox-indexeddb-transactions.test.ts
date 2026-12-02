@@ -173,6 +173,53 @@ test('REM-R32 root and finalized stage co-commit while a conflicting stage is re
  assert.deepEqual(await fresh.get(stageKeys[1]!),second);
  assert.deepEqual(await fresh.get(rootKey),first.root);
 });
+
+test('REM-R33 resumes bounded partition accounting and preserves independent completion and Stop capacity',async()=>{
+ const h=transactionalFactory();
+ const a='perch:binding-v2:fixture:alpha:1:1:'+'a'.repeat(64);
+ const b='perch:binding-v2:fixture:beta:1:1:'+'b'.repeat(64);
+ const oldKey=a+':epoch:1:chunk:fixture';
+ const oldValue='44Gt5pmC8J+Zgg==';
+ const oldBytes=Buffer.byteLength(oldKey)+Buffer.byteLength(JSON.stringify(oldValue));
+ h.entries.set(oldKey,{key:oldKey,value:oldValue,bytes:oldBytes});
+ h.meta.set('usage',{key:'usage',bytes:oldBytes,count:1});
+ const adapter=new FirefoxIndexedDbStore(h.factory);
+ h.fail();
+ await assert.rejects(adapter.bindingPhysicalCapacity(a),{code:'STORAGE_UNAVAILABLE'});
+ assert.deepEqual(await adapter.get(oldKey),oldValue);
+ assert.deepEqual(h.meta.get('usage'),{key:'usage',bytes:oldBytes,count:1});
+
+ const restarted=new FirefoxIndexedDbStore(h.factory);
+ const historic=await restarted.bindingPhysicalCapacity(a);
+ assert.deepEqual(historic.binding,{bytes:oldBytes,count:1});
+ assert.equal(historic.bindingMaximum.bytes,64*1024*1024);
+ assert.ok(historic.installationRemaining.bytes<historic.bindingMaximum.bytes);
+ const nextKey=a+':epoch:2:chunk:fixture';
+ await restarted.set(nextKey,'quoted\\bytes');
+ assert.deepEqual((await restarted.bindingPhysicalCapacity(a)).binding,
+   {bytes:oldBytes+encodedEntryBytes(nextKey,'quoted\\bytes'),count:2});
+
+ const intent=b+':epoch:3:operation:receipt-fixture';
+ h.fail();
+ await assert.rejects(restarted.set(intent,{status:'RUNNING'}),{code:'STORAGE_EFFECT_UNKNOWN'});
+ assert.equal(await restarted.get(intent),undefined);
+ await restarted.set(intent,{status:'RUNNING'});
+ const separate=await restarted.bindingPhysicalCapacity(b);
+ assert.deepEqual(separate.binding,{bytes:encodedEntryBytes(intent,{status:'RUNNING'}),count:1});
+ assert.ok(separate.installationRemaining.bytes<historic.installationRemaining.bytes-300_000);
+ // Simulate a filled installation ledger for this admission decision. The
+ // packaged Firefox fixture separately exercises actual retained entry bytes.
+ const filled=h.meta.get('usage') as {bytes:number;reservedBytes:number};
+ h.meta.set('usage',{...filled,bytes:48*1024*1024-256*1024-filled.reservedBytes});
+ await assert.rejects(restarted.set(a+':epoch:2:chunk:over','new payload'),{code:'STORAGE_QUOTA'});
+ await assert.rejects(restarted.set(a+':epoch:2:operation:late-admission',{status:'RUNNING'}),{code:'STORAGE_QUOTA'});
+ const terminal={status:'SUCCEEDED',result:{text:'verified terminal'}};
+ await restarted.set(intent,terminal);
+ await restarted.set('perch:extension:activation',{enabled:false});
+ await restarted.set(intent,{...terminal,gatewayAcceptedAt:Date.now()});
+ assert.equal((await restarted.get<{status:string}>(intent))?.status,'SUCCEEDED');
+ assert.equal(await restarted.get(oldKey),oldValue);
+});
 test("strict IDB transaction updates payload and quota ledger atomically; deletes restore budget",async()=>{
  const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
  await store.set("perch:journal",{state:"INTENT"});

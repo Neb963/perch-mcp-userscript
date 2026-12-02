@@ -1265,7 +1265,16 @@ export class BrowserController {
     const intent: LocalOperation & {segments: SegmentRequest[]; steps: Record<string,unknown>[]} = {
       operationId, digest:seal, epoch:envelope.epoch, tool:envelope.tool,status:'RUNNING',createdAt:Date.now(),deadlineMs:envelope.deadlineMs,segments:[],steps:[],
     };
-    await writeJournal(intent);
+    try { await writeJournal(intent); }
+    catch(error) {
+      if(!(error instanceof BrowserError)||error.code!=='STORAGE_QUOTA')throw error;
+      await reply('REJECTED',{
+        operationId,status:'REJECTED',effectState:'NONE',
+        error:{code:'STORAGE_QUOTA',message:'Local storage could not reserve completion capacity for this operation.',
+          retryable:false,recovery:'Inspect Firefox storage for the current Binding before admitting more work.'},
+      });
+      return;
+    }
     await reply('RUNNING');
     let result: Record<string,unknown>;
     const transferCapture=(data:unknown,index=0)=>uploadCaptureImageResult(data,{

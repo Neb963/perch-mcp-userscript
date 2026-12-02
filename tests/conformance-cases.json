@@ -2751,6 +2751,26 @@
       "description": "Exercise strict Firefox IndexedDB with a genuine queued transaction, conflicting publications and restart."
     },
     {
+      "id": "STORE-003:physical-partition-reserve",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "REM-R33 resumes bounded partition accounting and preserves independent completion and Stop capacity",
+      "description": "Verify independent physical allocation, durable completion and control capacity."
+    },
+    {
+      "id": "STORE-003:firefox-physical-reserve",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-transaction-fence.test.ts",
+      "name": "REM-R33 packaged Firefox records physical usage and completes another Binding at ordinary capacity",
+      "description": "Verify independent physical allocation, durable completion and control capacity."
+    },
+    {
       "id": "STORE-003:adapter-free-adoption",
       "clauses": [
         "STORE-003"

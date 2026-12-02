@@ -548,7 +548,8 @@ export class BoundObjectStore {
         if (!samePointer(await this.store.get(key),previousPhysical))
           throw new BrowserError('EFFECT_UNKNOWN','Binding pointer changed during failed publication readback.');
         rootAttempted=false;
-        throw new BindingPublicationRejected(failure instanceof BrowserError && failure.code==='QUOTA_EXCEEDED');
+        throw new BindingPublicationRejected(failure instanceof BrowserError &&
+          ['QUOTA_EXCEEDED','STORAGE_QUOTA'].includes(failure.code));
       }
       throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication could not be verified. Preserve its staged evidence.');
     } catch (error) {

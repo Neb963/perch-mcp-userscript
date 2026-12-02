@@ -4,6 +4,7 @@ import {checkpointRetentionKeys,planCheckpointRetirement,checkpointPinKeys,check
 import {bindingOrphanMetadataKeys,bindingRootPublication,planBindingOrphanCollection} from "./binding-storage.js";
 import {transferRetentionKeys,planTransferRetention} from "./transfer-retention.js";
 import {operationRetentionKeys,planOperationRetention,type OperationRetentionPlan} from "./operation-retention.js";
+import {applyPhysicalChanges, bindingPartition, installationPhysicalLimit, prepareBindingUsage, readBindingUsage, StorageQuotaError, updateBindingUsage, type InstallationUsage, type PhysicalChange} from './binding-physical-usage.js';
 
 /** Transaction-backed extension-origin persistent state.
  * IMPORTANT: instantiate only in the privileged extension background page,
@@ -12,16 +13,16 @@ import {operationRetentionKeys,planOperationRetention,type OperationRetentionPla
  */
 const DB_NAME = "perch-mcp-extension-v1";
 const DB_VERSION = 1;
-const MAX_KEYS = 4096;
+const MAX_KEYS = installationPhysicalLimit.count;
 const MAX_VALUE_BYTES = 16 * 1024 * 1024;
 /** Conservative logical payload budget; 16 MiB reserve below physical 64 MiB.
  * Browser physical size must still be measured and qualified in owner testing.
  */
-const MAX_LOGICAL_BYTES = 48 * 1024 * 1024;
+const MAX_LOGICAL_BYTES = installationPhysicalLimit.bytes;
 
 export interface Usage { bytes: number; count: number }
 interface Entry { key: string; value: unknown; bytes: number }
-interface UsageRow extends Usage { key: "usage" }
+type UsageRow = InstallationUsage;
 
 function quotaError(message: string): BrowserError {
   return new BrowserError("QUOTA_EXCEEDED", message,
@@ -62,7 +63,11 @@ function parseUsage(value: unknown): UsageRow {
   if (row.key !== "usage" || !Number.isSafeInteger(row.bytes) ||
       !Number.isSafeInteger(row.count))
     throw new BrowserError("STORAGE_CORRUPT", "Invalid extension quota ledger.");
-  return { key:"usage", ...nextUsage({bytes:row.bytes as number,count:row.count as number},null,null) };
+  if(row.bindingAccounting!==undefined&&(row.bindingAccounting!==1||
+     !Number.isSafeInteger(row.reservedBytes)||Number(row.reservedBytes)<0))
+    throw new BrowserError("STORAGE_CORRUPT","Unknown Binding accounting version.");
+  return {key:'usage',...nextUsage({bytes:Number(row.bytes),count:Number(row.count)},null,null),
+    ...(row.bindingAccounting===1?{bindingAccounting:1,reservedBytes:Number(row.reservedBytes)}:{})};
 }
 function parseEntry(key: string, value: unknown): Entry | null {
   if (value === undefined) return null;
@@ -118,7 +123,7 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
       const entries = request.result.createObjectStore("entries", {keyPath:"key"});
       void entries; // no secondary indexes: lookups and getAllKeys remain bounded.
       const meta = request.result.createObjectStore("meta", {keyPath:"key"});
-      meta.put({key:"usage",bytes:0,count:0} satisfies UsageRow);
+      meta.put({key:"usage",bytes:0,count:0,bindingAccounting:1,reservedBytes:0} satisfies UsageRow);
     };
     request.onblocked=()=>reject(new BrowserError("STORAGE_UNAVAILABLE",
       "An incompatible extension storage connection blocks opening."));
@@ -138,6 +143,7 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
 
 export class FirefoxIndexedDbStore implements KeyValueStore {
   private connection?: Promise<IDBDatabase>;
+  private accounted?: {db:IDBDatabase; ready:Promise<void>};
   constructor(private readonly factory: IDBFactory) {}
   private async db(): Promise<IDBDatabase> {
     if (!this.connection) {
@@ -147,7 +153,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
       const opening=openDatabase(this.factory);
       const connection:Promise<IDBDatabase>=opening.then(db=>{
         const invalidate=()=>{
-          if(this.connection===connection)this.connection=undefined;
+          if(this.connection===connection){this.connection=undefined;this.accounted=undefined;}
         };
         db.onversionchange=()=>{ db.close();invalidate(); };
         db.onclose=invalidate;
@@ -159,6 +165,27 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
       this.connection=connection;
     }
     return this.connection;
+  }
+  private async scopedDb(key:string):Promise<IDBDatabase>{
+    const db=await this.db();
+    if(!bindingPartition(key))return db;
+    if(this.accounted?.db!==db){
+      const pending={db,ready:prepareBindingUsage(()=>strictWrite(db),parseEntry,parseUsage)};
+      this.accounted=pending;
+      void pending.ready.catch(()=>{if(this.accounted===pending)this.accounted=undefined;});
+    }
+    await this.accounted.ready;
+    return db;
+  }
+  async bindingPhysicalCapacity(prefix:string){
+    return readBindingUsage(await this.scopedDb(prefix+':epoch:1:capacity'),prefix,parseUsage);
+  }
+  async checkBindingRoom(prefix:string,_epoch:number,bytes:number,count:number,maxBytes:number):Promise<void>{
+    const {binding,bindingMaximum,installationRemaining}=await this.bindingPhysicalCapacity(prefix);
+    if(binding.bytes+bytes>Math.min(maxBytes,bindingMaximum.bytes)||binding.count+count>bindingMaximum.count)
+      throw new StorageQuotaError('BINDING','The exact Binding has reached its physical storage limit.');
+    if(bytes>installationRemaining.bytes||count>installationRemaining.count)
+      throw new StorageQuotaError('INSTALLATION','The installation has insufficient unallocated physical storage.');
   }
   async get<T>(key: string): Promise<T | undefined> {
     encodedEntryBytes(key,null); // validate key without allocating arbitrary data
@@ -195,7 +222,8 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
     await this.mutate(key,null,false,undefined,fence);
   }
   private async mutate(key: string, next: Entry | null, insertOnly=false, expected?:{value:unknown},fence?:TransactionFence): Promise<boolean> {
-    const db=await this.db();
+    fence?.check();
+    const db=await this.scopedDb(key);
     return new Promise((resolve,reject)=>{
       const tx=strictWrite(db,fence);
       const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
@@ -213,11 +241,14 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
           if (!usage) throw new BrowserError("STORAGE_CORRUPT","No quota ledger.");
           if(expected&&JSON.stringify(previous?.value)!==JSON.stringify(expected.value))return;
           if(insertOnly&&previous!==null)return; // No write or quota mutation on conflict.
-          const updated=nextUsage(usage,previous?.bytes??null,next?.bytes??null);
-          changed=true;
-          if (next) entries.put(next);
-          else entries.delete(key);
-          checkBeforeCommit(meta.put({key:"usage",...updated} satisfies UsageRow),fence,abort);
+          const changes=[{key,before:previous,after:next}];
+          const updated=applyPhysicalChanges(usage,changes);
+          updateBindingUsage(meta,changes,()=>{
+            changed=true;
+            if (next) entries.put(next);
+            else entries.delete(key);
+            checkBeforeCommit(meta.put(updated),fence,abort);
+          },abort,fence);
         } catch(error) { failure=error; tx.abort(); }
       };
       const oldReq=entries.get(key);
@@ -243,7 +274,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
     const raw=await this.get(stageKey);
     if(raw===undefined||await digest(JSON.stringify(raw))!==stageDigest)return false;
     const {expected,updates}=bindingRootPublication(prefix,epoch,name,stageId,raw);
-    const db=await this.db();
+    const db=await this.scopedDb(stageKey);
     return new Promise((resolve,reject)=>{
       const tx=strictWrite(db,fence);
       const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
@@ -256,16 +287,18 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
         if([...expected].some(([key,value])=>JSON.stringify(observed.get(key)?.value)!==JSON.stringify(value)))return;
         if(!usage)throw new BrowserError("STORAGE_CORRUPT","Publication quota ledger unavailable.");
         const replacements:Entry[]=[];
-        let next:Usage=usage;
         for(const [key,value] of updates){
           const bytes=encodedEntryBytes(key,value);
-          next=nextUsage(next,observed.get(key)?.bytes??null,bytes);
           replacements.push({key,value,bytes});
         }
         fence?.check();
-        for(const entry of replacements)entries.put(entry);
-        checkBeforeCommit(meta.put({key:"usage",...next} satisfies UsageRow),fence,abort);
-        changed=true;
+        const changes=replacements.map(entry=>({key:entry.key,before:observed.get(entry.key)??null,after:entry}));
+        const updated=applyPhysicalChanges(usage,changes);
+        updateBindingUsage(meta,changes,()=>{
+          for(const entry of replacements)entries.put(entry);
+          checkBeforeCommit(meta.put(updated),fence,abort);
+          changed=true;
+        },abort,fence);
       };
       for(const key of expected.keys()){
         const request=entries.get(key);
@@ -283,7 +316,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
   async setBindingCheckpointPin(bindingPrefix:string,epoch:number,ownerEpoch:number,id:string,pinned:boolean,fence?:TransactionFence):Promise<void>{
     const [key,rootKey]=checkpointPinKeys(bindingPrefix,epoch,ownerEpoch,id);
     if(typeof pinned!=="boolean")throw new BrowserError("INVALID_INPUT","Explicit checkpoint pin state required.");
-    const db=await this.db();
+    const db=await this.scopedDb(key);
     return new Promise((resolve,reject)=>{
       const tx=strictWrite(db,fence);
       const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
@@ -299,9 +332,13 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
           const value=checkpointPinValue(previous.value,root.value,ownerEpoch,id,pinned);
           if((previous.value as {pinned:boolean}).pinned===pinned)return;
           const bytes=encodedEntryBytes(key,value);
-          const updated=nextUsage(usage,previous.bytes,bytes);
-          entries.put({key,value,bytes} satisfies Entry);
-          checkBeforeCommit(meta.put({key:"usage",...updated} satisfies UsageRow),fence,abort);
+          const entry={key,value,bytes};
+          const changes=[{key,before:previous,after:entry}];
+          const updated=applyPhysicalChanges(usage,changes);
+          updateBindingUsage(meta,changes,()=>{
+            entries.put(entry);
+            checkBeforeCommit(meta.put(updated),fence,abort);
+          },abort,fence);
         }catch(error){abort(error);}
       };
       const oldReq=entries.get(key);
@@ -346,7 +383,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
     selectMetadata:(keys:readonly string[])=>string[],
     plan:(keys:readonly string[],records:ReadonlyMap<string,unknown>)=>OperationRetentionPlan,
     maxDeletes:number,recordsPerUnit:number,fence?:TransactionFence):Promise<number>{
-    const db=await this.db();
+    const db=await this.scopedDb(bindingPrefix+':epoch:1:maintenance');
     return new Promise((resolve,reject)=>{
       const tx=strictWrite(db,fence);
       const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
@@ -385,25 +422,25 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
                 throw new BrowserError("STORAGE_CORRUPT","Invalid exact Binding maintenance plan.");
               const apply=()=>{
                 try{
-                  let next:Usage=usage!;
-                  for(const key of deletes){
-                    const record=records.get(key);
-                    if(!record)throw new BrowserError("STORAGE_CORRUPT","Binding maintenance record is missing.");
-                    next=nextUsage(next,record.bytes,null);
-                  }
                   const replacements:Entry[]=[];
                   for(const [key,value] of updates){
                     const record=records.get(key);
                     if(!record)throw new BrowserError("STORAGE_CORRUPT","Binding maintenance record is missing.");
                     const bytes=encodedEntryBytes(key,value);
-                    next=nextUsage(next,record.bytes,bytes);
                     replacements.push({key,value,bytes});
                   }
                   fence?.check();
-                  for(const key of deletes)entries.delete(key);
-                  for(const entry of replacements)entries.put(entry);
-                  checkBeforeCommit(meta.put({key:"usage",...next} satisfies UsageRow),fence,abort);
-                  removed=changed.length/recordsPerUnit;
+                  const changes:PhysicalChange[]=[
+                    ...deletes.map(key=>({key,before:records.get(key)!,after:null})),
+                    ...replacements.map(entry=>({key:entry.key,before:records.get(entry.key)!,after:entry})),
+                  ];
+                  const updated=applyPhysicalChanges(usage!,changes);
+                  updateBindingUsage(meta,changes,()=>{
+                    for(const key of deletes)entries.delete(key);
+                    for(const entry of replacements)entries.put(entry);
+                    checkBeforeCommit(meta.put(updated),fence,abort);
+                    removed=changed.length/recordsPerUnit;
+                  },abort,fence);
                 }catch(error){abort(error);}
               };
               // For GC, read only the bounded orphan candidates after marking.

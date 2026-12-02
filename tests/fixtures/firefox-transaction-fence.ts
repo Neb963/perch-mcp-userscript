@@ -61,3 +61,40 @@ export async function run(databaseName: string, inspect?: string[]) {
     store.publishBindingRoot(prefix, 1, 'local', id, digests[index]!)));
   return { retained, outcome, ids, commits, durability: blocker.durability };
 }
+
+export async function runCapacity(databaseName:string) {
+  const factory = {open:(_name:string,version:number)=>indexedDB.open(databaseName,version)} as IDBFactory;
+  const store = new FirefoxIndexedDbStore(factory);
+  const scopeA='perch:binding-v2:fixture:alpha:1:1:'+'a'.repeat(64);
+  const scopeB='perch:binding-v2:fixture:beta:1:1:'+'b'.repeat(64);
+  const operation=scopeB+':epoch:1:operation:fixture';
+  await store.set(operation,{status:'RUNNING'});
+  const start=await navigator.storage.estimate();
+  let room=(await store.bindingPhysicalCapacity(scopeA)).installationRemaining.bytes;
+  for(let i=0;room>0;i++){
+    const key=scopeA+':epoch:'+String(i%2+1)+':fixture:'+i;
+    const encodedLength=Math.min(room,15*1024*1024)-new TextEncoder().encode(key).length-2;
+    if(encodedLength<0)throw Error('Fixture reached a non-writable byte remainder');
+    // Independent ASCII sizing includes the physical JSON quotes and key.
+    // Vary the chosen base64 digits to exercise representative storage use.
+    const chunk=new Uint8Array(48*1024);
+    let encoded='';
+    while(encoded.length<encodedLength){
+      crypto.getRandomValues(chunk);
+      encoded+=btoa(String.fromCharCode(...chunk));
+    }
+    await store.set(key,encoded.slice(0,encodedLength));
+    room=(await store.bindingPhysicalCapacity(scopeA)).installationRemaining.bytes;
+  }
+  const full=await store.bindingPhysicalCapacity(scopeA);
+  const physical=await navigator.storage.estimate();
+  const admission=await store.set(scopeA+':epoch:2:fixture:denied','new')
+    .then(()=> 'COMMITTED',error=>error.code);
+  const terminal={status:'SUCCEEDED',result:{fixture:'protected result'}};
+  await store.set(operation,terminal);
+  await store.set('perch:extension:activation',{enabled:false});
+  await store.set(operation,{...terminal,gatewayAcceptedAt:Date.now()});
+  return {full,admission,bindingB:(await store.bindingPhysicalCapacity(scopeB)).binding,
+    usageBefore:start.usage??null,usageAfter:physical.usage??null,
+    completed:await store.get(operation),stop:await store.get('perch:extension:activation')};
+}

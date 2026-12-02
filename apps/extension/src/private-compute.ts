@@ -139,6 +139,13 @@ export function createRestrictedBindingStore(
         return committed;
       },
     }:{}),
+    ...(baseStore.checkBindingRoom?{
+      checkBindingRoom:async(prefix:string,targetEpoch:number,bytes:number,records:number,max:number)=>{
+        if(prefix!==bindingPrefix||targetEpoch!==epoch)throw denied();
+        await guard();
+        await baseStore.checkBindingRoom!(prefix,targetEpoch,bytes,records,max);
+      },
+    }:{}),
     ...(casState.allowNativeRecords&&baseStore.pruneBindingCheckpoints?{
       pruneBindingCheckpoints:async(prefix:string,targetEpoch:number)=>{
         if(prefix!==bindingPrefix||targetEpoch!==epoch)throw denied();

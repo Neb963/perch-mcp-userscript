@@ -32,3 +32,32 @@ test('REM-R32 Firefox aborts a queued revoked transaction and retains the exact 
       await harness.close();
     }
   });
+
+test('REM-R33 packaged Firefox records physical usage and completes another Binding at ordinary capacity',
+  { timeout: 120_000 }, async () => {
+    const bundle=await build({
+      entryPoints:['tests/fixtures/firefox-transaction-fence.ts'],
+      bundle:true,write:false,format:'iife',globalName:'perchFenceFixture',target:'firefox153',
+    });
+    const harness=await createBrowserFixture();
+    try {
+      await harness.openManager();
+      const result=await harness.evalPage<{
+        full:{installationRemaining:{bytes:number};binding:{bytes:number};bindingMaximum:{bytes:number}};
+        admission:string; bindingB:{bytes:number;count:number};
+        usageBefore:number|null;usageAfter:number|null;
+        completed:{status:string;gatewayAcceptedAt:number};stop:{enabled:boolean};
+      }>(bundle.outputFiles[0]!.text+'\nreturn perchFenceFixture.runCapacity("perch-physical-quota-fixture");');
+      assert.equal(result.full.installationRemaining.bytes,0);
+      assert.equal(result.full.bindingMaximum.bytes,64*1024*1024);
+      assert.ok(result.full.binding.bytes>40*1024*1024 && result.full.binding.bytes<48*1024*1024);
+      assert.equal(result.admission,'STORAGE_QUOTA');
+      assert.equal(result.completed.status,'SUCCEEDED');
+      assert.ok(result.completed.gatewayAcceptedAt>0);
+      assert.deepEqual(result.stop,{enabled:false});
+      assert.equal(result.bindingB.count,1);
+      assert.ok(result.usageAfter!==null && result.usageBefore!==null && result.usageAfter>result.usageBefore);
+    } finally {
+      await harness.close();
+    }
+  });
