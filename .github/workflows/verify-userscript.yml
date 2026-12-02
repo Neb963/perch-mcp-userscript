@@ -20,7 +20,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 75
     env:
       CLOUDFLARE_CF_FETCH_ENABLED: "false"
       WRANGLER_SEND_METRICS: "false"
@@ -81,7 +81,7 @@ jobs:
         run: npm run typecheck
       - name: Unit and integration tests
         if: steps.scope.outputs.scope == 'full'
-        run: timeout --signal=TERM --kill-after=10s 420s node --import tsx --test --test-concurrency=2 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./scripts/test-evidence.mjs --test-reporter-destination="$RUNNER_TEMP/test-evidence.json" tests/unit/*.test.ts tests/integration/*.test.ts
+        run: timeout --signal=TERM --kill-after=10s 2400s node --import tsx --test --test-concurrency=2 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./scripts/test-evidence.mjs --test-reporter-destination="$RUNNER_TEMP/test-evidence.json" tests/unit/*.test.ts tests/integration/*.test.ts
       - name: Knowledge and specification consistency
         if: steps.scope.outputs.scope == 'knowledge'
         run: node --import tsx --test tests/unit/conformance.test.ts
@@ -96,6 +96,8 @@ jobs:
         run: |
           timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/capacity-native.json"
           BENCHMARK_SQL_PROFILE=false BENCHMARK_NATIVE=false timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/capacity-legacy.json"
+          BENCHMARK_NATIVE=false timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-internal.ts "$RUNNER_TEMP/capacity-internal-legacy.json"
+          BENCHMARK_NATIVE=true timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-internal.ts "$RUNNER_TEMP/capacity-internal-native.json"
       - name: Publish offline cost measurements
         if: steps.scope.outputs.scope == 'full'
         uses: actions/upload-artifact@v4
@@ -104,6 +106,8 @@ jobs:
           path: |
             ${{ runner.temp }}/capacity-native.json
             ${{ runner.temp }}/capacity-legacy.json
+            ${{ runner.temp }}/capacity-internal-legacy.json
+            ${{ runner.temp }}/capacity-internal-native.json
           if-no-files-found: error
           retention-days: 30
       - name: Build Firefox XPI, Worker and agent knowledge

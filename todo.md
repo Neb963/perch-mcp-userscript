@@ -8,6 +8,7 @@ C00–C23 implementation complete as recorded in prior checkpoints; C24 exact-he
 
 - [x] Identify redeployment requirement: changed gateway runtime, shared contract and compatibility flag.
 - [x] Add packaged Firefox to full CI, strict exact-source conformance before release publication, full history benchmarks and Cloudflare production Version ID correlation; verify these changes in CI.
+- [x] Correct PERF-003 authority and replace the short cursor-test surrogate with a required 20-session, 30-minute v2 soak; record actual SQL targets and zero-operation OAuth KV-write assertions. Exact-head CI must verify these changes.
 - [ ] Observe all mandatory exact-head CI results, including Browser evidence and artifact hashes. Correct failures without weakening SPEC.
 - [ ] Verify final PR HEAD/tree and main baseline, preserve compatible rollback, merge qualified PR, verify Cloudflare GitHub build and live readiness correlation.
 - [ ] Deliver matching qualified XPI, manifest, checksums and operator procedure. C25 owner acceptance remains pending.
@@ -16,6 +17,7 @@ C00–C23 implementation complete as recorded in prior checkpoints; C24 exact-he
 
 - [CI 46863371228](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46863371228), preceding code head `0787704`: 967 pass, 0 fail/skip; specificationComplete and offlineComplete true; Browser not verified by CI. Prior local Browser pass was reported at `477c6a3` but exact-current runner evidence is not accessible.
 - [CI 46864895520](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46864895520), `bfc2c65`: documentation-only; no candidate artifact. Superseded XPI is not final.
+- Prior native full lifecycle at history 0 measured 218R/47W before separate cleanup; 120R/40W target UNMET. Legacy equivalent v2 measured 251R/77W. Restore the original optimization-target classification (baseline `b3b7877`, `docs/v0.3/PERCH-MCP-V0.3-IMPLEMENTATION-SPEC.md` §8.1 and `docs/optimization/PERCH-MCP-OPTIMIZATION-PLAN.md` §2.1); hard isolation, latency and correctness gates are unchanged. Prior short SQL cursor test did not prove the mandatory soak.
 - Local environment cannot resolve GitHub or execute Firefox; use full PR CI. Connector cannot manually dispatch workflow. Do not merge on incomplete, failed or missing mandatory evidence.
 
 ## Resume

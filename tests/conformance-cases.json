@@ -550,7 +550,7 @@
       "tier": "Unit",
       "file": "tests/unit/image-transfer.test.ts",
       "name": "v2 batch capture commits exact codec dimensions and projects only successful admitted capture slots",
-      "description": "Default PNG and 1024px longest edge; maxWidth/maxHeight 1\u20132048, longest edge \u22642048px; decoded aggregate \u22641 MiB and \u22644 image blocks per Operation including batch."
+      "description": "Default PNG and 1024px longest edge; maxWidth/maxHeight 1–2048, longest edge ≤2048px; decoded aggregate ≤1 MiB and ≤4 image blocks per Operation including batch."
     },
     {
       "id": "CAP-003:invalid-image",
@@ -621,7 +621,7 @@
       "tier": "Unit",
       "file": "tests/unit/image-transfer.test.ts",
       "name": "staged bytes cannot be read, exact duplicate chunk and manifest retry are idempotent",
-      "description": "Require canonical base64; raw chunk \u2264196,608 bytes (262,144 base64 chars), exact next full chunk or final short chunk, \u22646 chunks per 1 MiB image. Identical metadata/range retry resumes; changed/gap/overlap rejects."
+      "description": "Require canonical base64; raw chunk ≤196,608 bytes (262,144 base64 chars), exact next full chunk or final short chunk, ≤6 chunks per 1 MiB image. Identical metadata/range retry resumes; changed/gap/overlap rejects."
     },
     {
       "id": "CAP-004:commit-integrity",
@@ -671,7 +671,7 @@
       "tier": "Unit",
       "file": "tests/unit/image-transfer.test.ts",
       "name": "8 MiB reservation budget, four-block operation budget and TTL recovery are deterministic",
-      "description": "Reserve exact length/digest/MIME; \u226464 manifests and \u22648 MiB reserved per Workspace including incomplete transfers, TTL 600,000ms from first start with no retry extension. Expiry at now\u2265expiresAt; bounded cleanup and independent Workspace budgets."
+      "description": "Reserve exact length/digest/MIME; ≤64 manifests and ≤8 MiB reserved per Workspace including incomplete transfers, TTL 600,000ms from first start with no retry extension. Expiry at now≥expiresAt; bounded cleanup and independent Workspace budgets."
     },
     {
       "id": "CAP-004:revocation",
@@ -691,7 +691,7 @@
       "tier": "Integration",
       "file": "tests/integration/remediation-receipt.test.ts",
       "name": "CAP-004 valid inline PNG cannot bypass committed capture manifest through SDK status or cancel",
-      "description": "Use fixed authenticated BLOB start/chunk/commit for exact Workspace/Operation ID/Epoch/Binding/Tab Instance/image index 0\u20133, RUNNING and unexpired deadline; freshly check original Grant/permission per action and local fence after authorization."
+      "description": "Use fixed authenticated BLOB start/chunk/commit for exact Workspace/Operation ID/Epoch/Binding/Tab Instance/image index 0–3, RUNNING and unexpired deadline; freshly check original Grant/permission per action and local fence after authorization."
     },
     {
       "id": "CAP-004:wire-chunks",
@@ -1941,9 +1941,9 @@
         "PERF-003"
       ],
       "tier": "Integration",
-      "file": "tests/integration/gateway-capacity.test.ts",
-      "name": "SQL cursor budgets do not scale with terminal history while idle or active",
-      "description": "Integration conformance verification for PERF-003:soak-isolation"
+      "file": "tests/integration/gateway-soak.test.ts",
+      "name": "20 isolated v2 OAuth/MCP sessions sustain a 30-minute read soak and bounded queue rejection",
+      "description": "Actual 20-session local v2 OAuth/MCP read lifecycle over 30 minutes; bounded ninth admission rejection, independent Workspace latency and exact result isolation."
     },
     {
       "id": "PERF-003:workload-matrix",
