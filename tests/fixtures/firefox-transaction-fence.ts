@@ -122,5 +122,5 @@ export async function runLegacyLedger(databaseName:string) {
   });
   const outcome=await store.set(future,'must not be staged').then(()=> 'COMMITTED',error=>error.code);
   const after=await store.bindingPhysicalCapacity(prefix);
-  return {bytes,before:before.binding,after:after.binding,outcome,retained:await store.get(entry),blocked:await store.get(future)};
+  return {bytes,before:before.binding,after:after.binding,outcome,retained:await store.get(entry),blocked:(await store.get(future))??null};
 }

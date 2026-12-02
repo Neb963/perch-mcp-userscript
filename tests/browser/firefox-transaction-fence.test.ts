@@ -58,13 +58,13 @@ test('REM-R33 packaged Firefox records physical usage and completes another Bind
       assert.equal(result.bindingB.count,1);
       assert.ok(result.usageAfter!==null && result.usageBefore!==null && result.usageAfter>result.usageBefore);
       const legacy=await harness.evalPage<{bytes:number;before:{bytes:number;count:number};
-        after:{bytes:number;count:number};outcome:string;retained:string;blocked?:unknown}>(
+        after:{bytes:number;count:number};outcome:string;retained:string;blocked:unknown}>(
         bundle.outputFiles[0]!.text+'\nreturn perchFenceFixture.runLegacyLedger("perch-legacy-quota-fixture");');
       assert.equal(legacy.outcome,'STORAGE_UNAVAILABLE');
       assert.ok(legacy.before.bytes<legacy.bytes);
       assert.deepEqual(legacy.after,{bytes:legacy.bytes,count:1});
       assert.equal(legacy.retained,'same entry retained after downgrade');
-      assert.equal(legacy.blocked,undefined);
+      assert.equal(legacy.blocked,null);
     } finally {
       await harness.close();
     }
