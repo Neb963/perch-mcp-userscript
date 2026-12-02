@@ -79,6 +79,22 @@ test('restricted compute rejects revoked publication before mutation',async()=>{
   }finally{await broker.run(publication,{action:'abort',token},allow).catch(()=>undefined);}
 });
 
+test('REM-R22 restricted computation keeps its elapsed deadline across authorization and a wall-clock rollback',async t=>{
+  let wall=1795000000000,elapsed=100;
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>elapsed);
+  const {store,broker,objects,prepare}=await fixture();
+  const {publication,begin,chunk,publish}=await prepare();
+  await broker.run(publication,begin,allow);
+  await broker.run(publication,chunk,allow);
+  await assert.rejects(broker.run(publication,publish,async()=>{
+    wall-=1000;
+    elapsed+=60001;
+  }),{code:'TIMEOUT'});
+  assert.equal((await objects.localView()).files.length,0);
+  assert.equal((await store.list()).some(key=>key.endsWith(':root:local')),false);
+});
+
 test('restricted compute does not overwrite a changed local root',async()=>{
   const {broker,objects,prepare}=await fixture();
   const {publication,begin,chunk,publish,token}=await prepare();

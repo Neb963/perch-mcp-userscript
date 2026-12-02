@@ -1,6 +1,7 @@
 import {z} from 'zod/v4';
 import {browserToolSchemas,developmentToolArgs,type BrowserToolArgs} from '../../../packages/contracts/src/development-v2.js';
 import {assertNoFilePathConflicts} from '../../../packages/contracts/src/paths.js';
+import {captureElapsedBudget} from '../../../packages/contracts/src/canonical-operation.js';
 import {BoundObjectStore} from './binding-storage.js';
 import {
   applyRestrictedChunk,createRestrictedBindingStore,isRestrictedNativePath,parseRestrictedNativeMeta,
@@ -39,7 +40,7 @@ const request=z.discriminatedUnion('action',[
 ]);
 type WriteTool=z.infer<typeof toolName>;
 interface WriteSession{
-  kind:WriteTool;token:string;authority:string;operationId:string;deadlineMs:number;
+  kind:WriteTool;token:string;authority:string;operationId:string;remaining:()=>number;
   baseRevision:string;allowsNative:boolean;rules:string[];stepIndex?:number;stepId?:string;
   preflightSequence?:number;requests?:BrowserToolArgs<'fetch_url'>['requests'];slugs?:string[];
   stage?:RestrictedStage;timer:ReturnType<typeof setTimeout>;publishing:boolean;
@@ -75,7 +76,7 @@ export class RestrictedPrivateWrite{
     this.reserved+=bytes;
   }
   private prune(){
-    for(const [key,s] of this.sessions)if(!s.publishing&&s.deadlineMs<=Date.now())this.drop(key,s);
+    for(const [key,s] of this.sessions)if(!s.publishing&&!s.remaining())this.drop(key,s);
   }
   async run(proof:VerifiedOperationJournal,raw:unknown,verify:(mutated:boolean)=>Promise<void>,baseStore:KeyValueStore=this.store):Promise<unknown>{
     const parsed=request.safeParse(raw);
@@ -87,17 +88,22 @@ export class RestrictedPrivateWrite{
       throw denied();
     const bindingPrefix=scopeKey(proof),epoch=proof.scope.epoch,epochPrefix=bindingPrefix+':epoch:'+epoch;
     const key=bindingPrefix,auth=authority(proof);
+    const previous=this.sessions.get(key);
+    const remaining=previous?.authority===auth?previous.remaining:captureElapsedBudget(proof.deadlineMs);
+    const assertDeadline=(mutated=false)=>{
+      if(!remaining())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Restricted write deadline expired.');
+    };
     this.prune();
     const current=this.sessions.get(key);
     const kind=req.action==='preflight'?req.tool:current?.kind;
     const stepIndex=req.action==='preflight'?req.stepIndex:current?.stepIndex;
     const stepId=current?.stepId;
     const fence=async(mutated=false)=>{
-      if(proof.deadlineMs<=Date.now())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Restricted write deadline expired.');
+      assertDeadline(mutated);
       await verify(mutated);
       if(kind)await verifyRunningBatchStep(baseStore,proof,kind,stepIndex,stepId,
         req.action==='preflight'?undefined:p.segment,mutated);
-      if(proof.deadlineMs<=Date.now())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Restricted write deadline expired during authorization.');
+      assertDeadline(mutated);
       if(req.action!=='preflight'&&this.sessions.get(key)!==current)
         throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'STALE_REVISION','Restricted write preparation was reclaimed during authorization.');
     };
@@ -178,10 +184,10 @@ export class RestrictedPrivateWrite{
       await fence();
       if(this.sessions.has(key))throw stale();
       const session:WriteSession={
-        kind:req.tool,token,authority:auth,operationId:proof.operationId,deadlineMs:proof.deadlineMs,
+        kind:req.tool,token,authority:auth,operationId:proof.operationId,remaining,
         baseRevision:view.revision.value,allowsNative,rules,stepIndex,stepId:stepIdValue,
         preflightSequence,requests,slugs,publishing:false,
-        timer:setTimeout(()=>{if(!session.publishing)this.drop(key,session);},Math.max(0,proof.deadlineMs-Date.now())),
+        timer:setTimeout(()=>{if(!session.publishing)this.drop(key,session);},remaining()),
       };
       (session.timer as unknown as {unref?:()=>void}).unref?.();
       this.sessions.set(key,session);
@@ -247,7 +253,7 @@ export class RestrictedPrivateWrite{
     }
     if(current.allowsNative&&current.kind==='fetch_url'){
       const nativeOutcome=await runNativeRestrictedLifecycle({
-        req,proof,baseStore,bindingPrefix,epochPrefix,epoch,baseRevision:current.baseRevision,stage,fence,assertIdle,
+        req,proof,baseStore,bindingPrefix,epochPrefix,epoch,baseRevision:current.baseRevision,stage,fence,assertDeadline,assertIdle,
         markPublishing:()=>{current.publishing=true;},
         dropSession:()=>{this.drop(key,current);},
         releaseNativeBefore:()=>{if(stage.nativeBefore){this.reserved-=stage.nativeBefore.reserved;stage.nativeBefore=undefined;}},
@@ -270,7 +276,7 @@ export class RestrictedPrivateWrite{
     const guard=()=>fence(casState.attempted);
     try{
       casState.missingCompareAndSet();
-      const store=createRestrictedBindingStore(baseStore,bindingPrefix,epochPrefix,epoch,guard,proof.deadlineMs,casState);
+      const store=createRestrictedBindingStore(baseStore,bindingPrefix,epochPrefix,epoch,guard,()=>assertDeadline(casState.attempted),casState);
       const objects=new BoundObjectStore(store,{bindingPrefix,epochPrefix,epoch,readOnly:false,assertCurrent:guard},64*MiB);
       await adoptBoundLocal(objects);
       if((await objects.localView()).revision.value!==current.baseRevision||

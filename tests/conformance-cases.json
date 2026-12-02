@@ -2807,6 +2807,16 @@
       "description": "Advance elapsed time during a wall-clock rollback and verify earlier observed shrinkage remains binding."
     },
     {
+      "id": "STORE-002:restricted-publication-deadline",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/private-compute.test.ts",
+      "name": "REM-R22 restricted computation keeps its elapsed deadline across authorization and a wall-clock rollback",
+      "description": "Stop before publication when elapsed time expires inside a fresh authorization check despite a backward wall-clock step."
+    },
+    {
       "id": "STORE-002:exact-byte-accounting",
       "clauses": [
         "STORE-002"
