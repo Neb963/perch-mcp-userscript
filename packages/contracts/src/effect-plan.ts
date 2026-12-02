@@ -1,6 +1,6 @@
 import { z } from 'zod/v4';
 import { browserToolSchemas, developmentToolArgs, requiredPermissionsV2, type BrowserToolV2 } from './development-v2.js';
-import type { SegmentRequest } from './operations-v2.js';
+import { segmentKindSchema, type SegmentRequest } from './operations-v2.js';
 import { ToolError } from './errors.js';
 import { v2Permissions } from './target.js';
 import { versionedOperationDigest } from './canonical-operation.js';
@@ -30,14 +30,19 @@ export type EffectPlan = {
 };
 
 const timestamp=z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
-export const dispatchIntentSchema=z.strictObject({
-  version:z.literal(1),attemptId:z.string().uuid(),reconcileAt:timestamp,deadlineMs:timestamp,
+const admittedPermissions=z.array(z.enum(v2Permissions)).max(v2Permissions.length);
+const dispatchIntentBase=z.strictObject({
+  attemptId:z.string().uuid(),reconcileAt:timestamp,deadlineMs:timestamp,
   permissionRevision:timestamp,policyRevision:timestamp,
   planDigest:z.string().regex(versionedOperationDigest),
-  permissions:z.array(z.enum(v2Permissions)).max(v2Permissions.length),
+  permissions:admittedPermissions,
 });
+export const dispatchIntentSchema=z.discriminatedUnion('version',[
+  dispatchIntentBase.extend({version:z.literal(1)}),
+  dispatchIntentBase.extend({version:z.literal(2),
+    allowedKinds:z.array(segmentKindSchema).max(segmentKindSchema.options.length).refine(kinds=>new Set(kinds).size===kinds.length)}),
+]);
 export type DispatchIntent=z.infer<typeof dispatchIntentSchema>;
-const admittedPermissions=dispatchIntentSchema.shape.permissions;
 
 export function dispatchIdentityPayload(scope:{operationId:string;target:string;workspaceId:string;
   connectorId:string;grantId:string;bindingRevision:number;epoch:number},intent:DispatchIntent):unknown {

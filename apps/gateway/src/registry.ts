@@ -1098,17 +1098,20 @@ export class Registry {
         throw new ApiError('INVALID_INPUT', 'Exact v2 segment required.');
       const segment = parsed.data;
       return json(this.db.transaction(() => {
-        const {workspace: w, grant} = this.authorize(b);
+        const {workspace: w, grant} = this.authorize({...b,resultAccess:false});
         const operationId = id(b.operationId);
         const key = 'permit/' + operationId;
         const parent = this.db.get<{workspaceId: string; epoch: number; state: string; target?: string;
-          grantId?: string; segments?: SegmentRequest[]; transferRecoveryOnly?: true} | undefined>(key);
+          grantId?: string; segments?: SegmentRequest[]; transferRecoveryOnly?: true;
+          dispatchPlanVersion?:2; allowedKinds?:SegmentRequest['kind'][]} | undefined>(key);
         if (!parent || parent.state !== 'consumed' || parent.workspaceId !== w.id || parent.grantId !== grant.id ||
             parent.target !== b.target || parent.epoch !== w.epoch || b.epoch !== w.epoch ||
             b.bindingRevision !== w.bindingRevision)
           throw new ApiError('STALE_EPOCH', 'Segment has no current consumed parent authority.', 409);
         if (parent.transferRecoveryOnly)
           throw new ApiError('SCOPE_DENIED', 'Transfer recovery has no effect-capable segment authority.', 403);
+        if(parent.dispatchPlanVersion===2&&!parent.allowedKinds?.includes(segment.kind))
+          throw new ApiError('SCOPE_DENIED','The segment kind is outside the admitted effect plan.',403);
         const previous = parent.segments ?? [];
         if (segment.sequence !== previous.length || previous.length >= 128)
           throw new ApiError('CONFLICT', 'Segment permit is already consumed or out of sequence.', 409);
@@ -1127,11 +1130,13 @@ export class Registry {
             throw new ApiError("STALE_EPOCH", "Workspace epoch changed.", 409);
           const operationId = id(b.operationId);
           let dispatchIdentity:string|undefined;
+          let allowedKinds:SegmentRequest['kind'][]|undefined;
           if(b.dispatchIntent!==undefined){
             const parsed=dispatchIntentSchema.safeParse(b.dispatchIntent);
             if(!parsed.success||result.grant.contractVersion!==2||typeof b.target!=='string')
               throw new ApiError('INVALID_INPUT','Exact versioned dispatch attempt required.');
             const intent=parsed.data,now=Date.now();
+            if(intent.version===2)allowedKinds=intent.allowedKinds;
             if(intent.deadlineMs<=now||intent.reconcileAt<=now)
               throw new ApiError('TIMEOUT','The original dispatch attempt expired.',409);
             if(b.workspaceId!==w.id||intent.policyRevision!==result.policyRevision||intent.permissionRevision!==(w.permissionRevision??1)||
@@ -1176,6 +1181,7 @@ export class Registry {
             state: "consumed",
             ...(result.grant.contractVersion === 2 ? {target: b.target, grantId: result.grant.id} : {}),
             ...(dispatchIdentity ? {dispatchIdentity} : {}),
+            ...(allowedKinds ? {dispatchPlanVersion:2,allowedKinds} : {}),
             ...(transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
           });
           if (!transferRecoveryOnly && requiresGeneratorReservation(String(b.tool ?? ''), b.mutating === true) && w.binding) {

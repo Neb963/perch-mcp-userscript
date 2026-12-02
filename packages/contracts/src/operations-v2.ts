@@ -53,9 +53,10 @@ export const browserEnvelopeV2 = z.strictObject({
   traceId: opaqueId,
 });
 export type BrowserEnvelopeV2 = z.infer<typeof browserEnvelopeV2>;
+export const segmentKindSchema=z.enum(['read-view','source-publication','preview-effect','public-get','public-post','save','capture']);
 export const segmentRequestSchema = z.strictObject({
   sequence: z.number().int().min(0).max(127),
-  kind: z.enum(['read-view', 'source-publication', 'preview-effect', 'public-get', 'public-post', 'save', 'capture']),
+  kind: segmentKindSchema,
   digest: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type SegmentRequest = z.infer<typeof segmentRequestSchema>;

@@ -106,7 +106,17 @@ test('REM-R07 retains a versioned plan with durable admission and an exact deliv
     assert.equal((await exact()).dispatchIdentity,firstIdentity);
     assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
     await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const segment={sequence:0,digest:'a'.repeat(64)};
+    await assert.rejects(h.browser(f,'segment',{operationId,segment:{...segment,kind:'public-post'}}),/SCOPE_DENIED/);
+    const permit=await h.browser(f,'segment',{operationId,segment:{...segment,kind:'source-publication'}});
+    assert.equal(permit.sequence,0);
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'VERIFIED'}});
     assert.deepEqual(await stored(),snapshot);
+
+    const read=await syntheticMcp(h,f,token,'read',{target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),files:[{path:file.path}]});
+    assert.equal(read.phase,'ADMITTED');
+    await h.browser(f,'poll',{waitMs:0});
+    await h.browser(f,'reply',{operationId:read.operationId,phase:'RUNNING'});
+    await assert.rejects(h.browser(f,'segment',{operationId:read.operationId,segment:{...segment,kind:'source-publication'}}),/SCOPE_DENIED/);
   }finally{await h.close();}
 });

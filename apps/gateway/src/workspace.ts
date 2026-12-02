@@ -1534,8 +1534,9 @@ export class Workspace {
            op.effectPlan.epoch!==op.epoch||versionedReceiptDigest(op.effectPlan)!==op.effectPlanDigest||
            op.policyRevision===undefined||op.permissionRevision===undefined)
           throw new ApiError('GATEWAY_DEGRADED','The retained effect plan could not be verified.',503);
-        attempt.intent={version:1,attemptId:attempt.id,reconcileAt:attempt.reconcileAt,deadlineMs:op.deadlineMs,
+        attempt.intent={version:2,attemptId:attempt.id,reconcileAt:attempt.reconcileAt,deadlineMs:op.deadlineMs,
           planDigest:op.effectPlanDigest,permissions:[...op.effectPlan.permissions],
+          allowedKinds:[...new Set(op.effectPlan.actions.flatMap(action=>action.segments.map(segment=>segment.kind)))].sort(),
           policyRevision:op.policyRevision,permissionRevision:op.permissionRevision};
         dispatchIdentity=versionedReceiptDigest(dispatchIdentityPayload({operationId:op.operationId,target:op.target,
           workspaceId:op.workspaceId,connectorId:op.agentId,grantId:op.props.grantId,bindingRevision:op.bindingRevision,
