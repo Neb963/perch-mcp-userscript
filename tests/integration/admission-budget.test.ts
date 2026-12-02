@@ -2,13 +2,27 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createCapacityHarness} from './gateway-capacity-harness.js';
 import {activateSyntheticNative} from '../fixtures/optimization-client.js';
+import {authorizeSyntheticOfflineAccess} from '../fixtures/oauth-refresh-client.js';
 import {zeroBudget,type BudgetState} from '../../apps/gateway/src/admission-budget.js';
 const entryPoint='tests/fixtures/admission-budget-runtime.ts';
 type Harness=Awaited<ReturnType<typeof createCapacityHarness>>;
-async function harness(native:boolean) {
+async function harness(native:boolean, exchangedGrant=false) {
   const h=await createCapacityHarness(1,{ADMISSION_BUDGET_ENABLED:'true',ADMISSION_BUDGET_BASELINE_JSON:JSON.stringify(zeroBudget()),
     ...(native?{CANONICAL_STORAGE_MODE:'native',BINARY_PAYLOADS_ENABLED:'true'}:{})},{entryPoint});
-  try {if(native)await activateSyntheticNative(h,h.fixtures[0]!);return h;}
+  try {
+    const f=h.fixtures[0]!;
+    if(native)await activateSyntheticNative(h,f);
+    if(exchangedGrant){
+      // The clock jumps across midnight. Use a completed exchange whose
+      // consent remains live throughout this operation-budget measurement.
+      const {clientId}=await authorizeSyntheticOfflineAccess(h,f);
+      const grants=(await h.get('/api/v1/admin/grants')).items as Record<string,unknown>[];
+      const grant=grants.find(row=>row.clientId===clientId);
+      assert.ok(grant);
+      f.props={grantId:grant.id,agentId:grant.agentId,workspaceId:grant.workspaceId,bindingRevision:grant.bindingRevision};
+    }
+    return h;
+  }
   catch(error){await h.close();throw error;}
 }
 async function budget(h:Harness,body?:Record<string,unknown>):Promise<BudgetState|null> {
@@ -55,7 +69,7 @@ for(const native of [false,true]) {
     } finally {await h.close();}
   });
   test(`${mode}: UTC rollover carries an admitted operation reservation through restart`,{timeout:30000},async()=>{
-    const h=await harness(native);
+    const h=await harness(native,true);
     try {
       const f=h.fixtures[0]!;
       const beforeMidnight=(Math.floor(Date.now()/86_400_000)+1)*86_400_000-10_000,afterMidnight=beforeMidnight+10_000;
@@ -74,7 +88,7 @@ for(const native of [false,true]) {
     } finally {await h.close();}
   });
   test(`${mode}: rollover reserves already-notified retained results beyond active-operation carry`,{timeout:30000},async()=>{
-    const h=await harness(native);
+    const h=await harness(native,true);
     try {
       const f=h.fixtures[0]!,midnight=(Math.floor(Date.now()/86_400_000)+1)*86_400_000;
       await clock(h,midnight-20_000);await h.cycle(f);
