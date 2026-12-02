@@ -1,6 +1,7 @@
-import { BrowserError, utf8, type KeyValueStore } from "./native-types.js";
+import type { TransactionFence } from './local-authority.js';
+import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
 import {checkpointRetentionKeys,planCheckpointRetirement,checkpointPinKeys,checkpointPinValue} from "./checkpoint-retention.js";
-import {bindingOrphanMetadataKeys,planBindingOrphanCollection} from "./binding-storage.js";
+import {bindingOrphanMetadataKeys,bindingRootPublication,planBindingOrphanCollection} from "./binding-storage.js";
 import {transferRetentionKeys,planTransferRetention} from "./transfer-retention.js";
 import {operationRetentionKeys,planOperationRetention,type OperationRetentionPlan} from "./operation-retention.js";
 
@@ -78,6 +79,32 @@ function badTransaction(): BrowserError {
     "Extension storage acknowledgement was not received.",
     "Inspect the exact key and journal after reconnect; do not blindly retry a published effect.");
 }
+function checkBeforeCommit(request:IDBRequest|undefined, fence:TransactionFence|undefined,
+    abort:(error:unknown)=>void):void {
+  if (request && fence) request.onsuccess=()=>{
+    try{fence.check();}catch(error){abort(error);}
+  };
+}
+function abortForInvalidation(tx:IDBTransaction, fence:TransactionFence|undefined,
+    setFailure:(error:unknown)=>void):()=>void {
+  return fence?.watch(()=>{
+    try{
+      tx.abort();
+      setFailure(new BrowserError("SCOPE_DENIED","Local storage authority was invalidated."));
+    }catch { /* A transaction that already committed retains its effect. */ }
+  }) ?? (()=>undefined);
+}
+function strictWrite(db:IDBDatabase, fence?:TransactionFence):IDBTransaction {
+  fence?.check();
+  let tx:IDBTransaction;
+  try{tx=db.transaction(["entries","meta"],"readwrite",{durability:"strict"});}
+  catch{throw new BrowserError("STORAGE_UNAVAILABLE","Strict extension transaction unavailable.");}
+  if(tx.durability!=="strict"){
+    tx.abort();
+    throw new BrowserError("STORAGE_UNSUPPORTED","Strict extension journal durability was not accepted.");
+  }
+  return tx;
+}
 function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve,reject) => {
     let request: IDBOpenDBRequest;
@@ -149,50 +176,40 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
       tx.onerror=()=>reject(new BrowserError("STORAGE_UNAVAILABLE","Extension read transaction failed."));
     });
   }
-  async set<T>(key: string, value: T): Promise<void> {
+  async set<T>(key: string, value: T,fence?:TransactionFence): Promise<void> {
     const bytes=encodedEntryBytes(key,value);
-    await this.mutate(key,{key,value,bytes});
+    await this.mutate(key,{key,value,bytes},false,undefined,fence);
   }
-  async setIfAbsent<T>(key: string,value:T):Promise<boolean>{
-    return this.mutate(key,{key,value,bytes:encodedEntryBytes(key,value)},true);
+  async setIfAbsent<T>(key: string,value:T,fence?:TransactionFence):Promise<boolean>{
+    return this.mutate(key,{key,value,bytes:encodedEntryBytes(key,value)},true,undefined,fence);
   }
-  async compareAndSet<T>(key:string,expected:unknown,value:T):Promise<boolean>{
-    return this.mutate(key,{key,value,bytes:encodedEntryBytes(key,value)},false,{value:expected});
+  async compareAndSet<T>(key:string,expected:unknown,value:T,fence?:TransactionFence):Promise<boolean>{
+    return this.mutate(key,{key,value,bytes:encodedEntryBytes(key,value)},false,{value:expected},fence);
   }
-  async delete(key: string): Promise<void> {
+  async compareAndDelete(key:string,expected:unknown,fence?:TransactionFence):Promise<boolean>{
     encodedEntryBytes(key,null);
-    await this.mutate(key,null);
+    return this.mutate(key,null,false,{value:expected},fence);
   }
-  private async mutate(key: string, next: Entry | null, insertOnly=false, expected?:{value:unknown}): Promise<boolean> {
+  async delete(key: string,fence?:TransactionFence): Promise<void> {
+    encodedEntryBytes(key,null);
+    await this.mutate(key,null,false,undefined,fence);
+  }
+  private async mutate(key: string, next: Entry | null, insertOnly=false, expected?:{value:unknown},fence?:TransactionFence): Promise<boolean> {
     const db=await this.db();
     return new Promise((resolve,reject)=>{
-      let tx: IDBTransaction;
-      // All extension state mutations include durable operation intents, Hold
-      // receipts or identity. The default relaxed transaction may acknowledge
-      // before the OS persists bytes. Firefox 153+ supports this strict hint;
-      // an unsupported mode fails closed rather than weakening the journal.
-      try {
-        tx=db.transaction(["entries","meta"],"readwrite",{durability:"strict"});
-        // Some implementations may silently ignore an optional hint.
-        // Intents/Holds must not be acknowledged under relaxed durability.
-        if(tx.durability!=="strict") {
-          tx.abort();
-          throw new BrowserError("STORAGE_UNSUPPORTED",
-            "Strict extension journal durability was not accepted.");
-        }
-      } catch {
-        reject(new BrowserError("STORAGE_UNAVAILABLE","Strict extension transaction unavailable."));
-        return;
-      }
+      const tx=strictWrite(db,fence);
       const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
       let previous: Entry | null = null;
       let usage: UsageRow | undefined;
       let ready=0;
       let failure: unknown;
+      const unwatch=abortForInvalidation(tx,fence,error=>{failure=error;});
+      const abort=(error:unknown)=>{failure=error;tx.abort();};
       let changed=false;
       const stage=()=>{
         if (++ready!==2)return;
         try {
+          fence?.check();
           if (!usage) throw new BrowserError("STORAGE_CORRUPT","No quota ledger.");
           if(expected&&JSON.stringify(previous?.value)!==JSON.stringify(expected.value))return;
           if(insertOnly&&previous!==null)return; // No write or quota mutation on conflict.
@@ -200,7 +217,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
           changed=true;
           if (next) entries.put(next);
           else entries.delete(key);
-          meta.put({key:"usage",...updated} satisfies UsageRow);
+          checkBeforeCommit(meta.put({key:"usage",...updated} satisfies UsageRow),fence,abort);
         } catch(error) { failure=error; tx.abort(); }
       };
       const oldReq=entries.get(key);
@@ -213,29 +230,70 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
         try { usage=parseUsage(metaReq.result);stage(); }
         catch(error) { failure=error;tx.abort(); }
       };
-      tx.oncomplete=()=>resolve(changed);
-      tx.onabort=()=>reject(failure??badTransaction());
+      tx.oncomplete=()=>{unwatch();resolve(changed);};
+      tx.onabort=()=>{unwatch();reject(failure??badTransaction());};
+      tx.onerror=()=>reject(failure??badTransaction());
+    });
+  }
+  /** All checks, reference updates, stage receipt and quota deltas commit
+   * with the root. Proof acquisition and hashing happen before the transaction. */
+  async publishBindingRoot(prefix:string,epoch:number,name:string,stageId:string,stageDigest:string,
+      fence?:TransactionFence):Promise<boolean> {
+    const stageKey=`${prefix}:epoch:${epoch}:stage:${stageId}`;
+    const raw=await this.get(stageKey);
+    if(raw===undefined||await digest(JSON.stringify(raw))!==stageDigest)return false;
+    const {expected,updates}=bindingRootPublication(prefix,epoch,name,stageId,raw);
+    const db=await this.db();
+    return new Promise((resolve,reject)=>{
+      const tx=strictWrite(db,fence);
+      const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
+      const observed=new Map<string,Entry|null>();
+      let failure:unknown,usage:UsageRow|undefined,remaining=expected.size+1,changed=false;
+      const unwatch=abortForInvalidation(tx,fence,error=>{failure=error;});
+      const abort=(error:unknown)=>{failure=error;tx.abort();};
+      const ready=()=>{
+        if(--remaining!==0)return;
+        if([...expected].some(([key,value])=>JSON.stringify(observed.get(key)?.value)!==JSON.stringify(value)))return;
+        if(!usage)throw new BrowserError("STORAGE_CORRUPT","Publication quota ledger unavailable.");
+        const replacements:Entry[]=[];
+        let next:Usage=usage;
+        for(const [key,value] of updates){
+          const bytes=encodedEntryBytes(key,value);
+          next=nextUsage(next,observed.get(key)?.bytes??null,bytes);
+          replacements.push({key,value,bytes});
+        }
+        fence?.check();
+        for(const entry of replacements)entries.put(entry);
+        checkBeforeCommit(meta.put({key:"usage",...next} satisfies UsageRow),fence,abort);
+        changed=true;
+      };
+      for(const key of expected.keys()){
+        const request=entries.get(key);
+        request.onsuccess=()=>{try{observed.set(key,parseEntry(key,request.result));ready();}catch(error){abort(error);}};
+      }
+      const ledger=meta.get("usage");
+      ledger.onsuccess=()=>{try{usage=parseUsage(ledger.result);ready();}catch(error){abort(error);}};
+      tx.oncomplete=()=>{unwatch();resolve(changed);};
+      tx.onabort=()=>{unwatch();reject(failure??badTransaction());};
       tx.onerror=()=>reject(failure??badTransaction());
     });
   }
   /** Only an existing exact root/metadata pair can be pinned. Atomic with
    * checkpoint retirement and quota accounting; a missing row is not recreated. */
-  async setBindingCheckpointPin(bindingPrefix:string,epoch:number,ownerEpoch:number,id:string,pinned:boolean):Promise<void>{
+  async setBindingCheckpointPin(bindingPrefix:string,epoch:number,ownerEpoch:number,id:string,pinned:boolean,fence?:TransactionFence):Promise<void>{
     const [key,rootKey]=checkpointPinKeys(bindingPrefix,epoch,ownerEpoch,id);
     if(typeof pinned!=="boolean")throw new BrowserError("INVALID_INPUT","Explicit checkpoint pin state required.");
     const db=await this.db();
     return new Promise((resolve,reject)=>{
-      let tx:IDBTransaction;
-      try{
-        tx=db.transaction(["entries","meta"],"readwrite",{durability:"strict"});
-        if(tx.durability!=="strict"){tx.abort();throw new Error("Strict durability unavailable.");}
-      }catch{reject(new BrowserError("STORAGE_UNAVAILABLE","Strict checkpoint pin transaction unavailable."));return;}
+      const tx=strictWrite(db,fence);
       const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
       let failure:unknown,previous:Entry|null=null,root:Entry|null=null,usage:UsageRow|undefined,ready=0;
+      const unwatch=abortForInvalidation(tx,fence,error=>{failure=error;});
       const abort=(error:unknown)=>{failure=error;tx.abort();};
       const completeRead=()=>{
         if(++ready!==3)return;
         try{
+          fence?.check();
           if(!previous||!root)throw new BrowserError("FILE_NOT_FOUND","Exact retained checkpoint is unavailable.");
           if(!usage)throw new BrowserError("STORAGE_CORRUPT","Checkpoint quota ledger unavailable.");
           const value=checkpointPinValue(previous.value,root.value,ownerEpoch,id,pinned);
@@ -243,7 +301,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
           const bytes=encodedEntryBytes(key,value);
           const updated=nextUsage(usage,previous.bytes,bytes);
           entries.put({key,value,bytes} satisfies Entry);
-          meta.put({key:"usage",...updated} satisfies UsageRow);
+          checkBeforeCommit(meta.put({key:"usage",...updated} satisfies UsageRow),fence,abort);
         }catch(error){abort(error);}
       };
       const oldReq=entries.get(key);
@@ -252,51 +310,48 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
       rootReq.onsuccess=()=>{try{root=parseEntry(rootKey,rootReq.result);completeRead();}catch(error){abort(error);}};
       const ledger=meta.get("usage");
       ledger.onsuccess=()=>{try{usage=parseUsage(ledger.result);completeRead();}catch(error){abort(error);}};
-      tx.oncomplete=()=>resolve();
-      tx.onabort=()=>reject(failure??badTransaction());
+      tx.oncomplete=()=>{unwatch();resolve();};
+      tx.onabort=()=>{unwatch();reject(failure??badTransaction());};
       tx.onerror=()=>reject(failure??badTransaction());
     });
   }
   /** Background-only exact-Binding retention and orphan collection. Selection,
    * reachability, protected metadata and quota updates share one strict
    * transaction. Neither method admits a caller-supplied deletion list. */
-  async pruneBindingCheckpoints(bindingPrefix:string,epoch:number):Promise<number>{
+  async pruneBindingCheckpoints(bindingPrefix:string,epoch:number,fence?:TransactionFence):Promise<number>{
     checkpointRetentionKeys([],bindingPrefix,epoch);
     return this.maintainBindingRecords(bindingPrefix,
       keys=>checkpointRetentionKeys(keys,bindingPrefix,epoch),
-      (_keys,records)=>({deletes:planCheckpointRetirement(records,bindingPrefix,epoch),updates:new Map()}),16,2);
+      (_keys,records)=>({deletes:planCheckpointRetirement(records,bindingPrefix,epoch),updates:new Map()}),16,2,fence);
   }
-  async collectBindingOrphans(bindingPrefix:string,epoch:number):Promise<number>{
+  async collectBindingOrphans(bindingPrefix:string,epoch:number,fence?:TransactionFence):Promise<number>{
     bindingOrphanMetadataKeys([],bindingPrefix,epoch);
     return this.maintainBindingRecords(bindingPrefix,
       keys=>bindingOrphanMetadataKeys(keys,bindingPrefix,epoch),
-      (keys,records)=>({deletes:planBindingOrphanCollection(keys,records,bindingPrefix,epoch),updates:new Map()}),32,1);
+      (keys,records)=>({deletes:planBindingOrphanCollection(keys,records,bindingPrefix,epoch),updates:new Map()}),32,1,fence);
   }
-  async pruneBindingOperations(bindingPrefix:string,epoch:number):Promise<number>{
+  async pruneBindingOperations(bindingPrefix:string,epoch:number,fence?:TransactionFence):Promise<number>{
     operationRetentionKeys([],bindingPrefix,epoch);
     return this.maintainBindingRecords(bindingPrefix,
       keys=>operationRetentionKeys(keys,bindingPrefix,epoch),
-      (_keys,records)=>planOperationRetention(records,bindingPrefix,epoch,Date.now()),32,1);
+      (_keys,records)=>planOperationRetention(records,bindingPrefix,epoch,Date.now()),32,1,fence);
   }
-  async pruneBindingTransfers(bindingPrefix:string,epoch:number):Promise<number>{
+  async pruneBindingTransfers(bindingPrefix:string,epoch:number,fence?:TransactionFence):Promise<number>{
     transferRetentionKeys([],bindingPrefix,epoch);
     return this.maintainBindingRecords(bindingPrefix,
       keys=>transferRetentionKeys(keys,bindingPrefix,epoch),
-      (keys,records)=>planTransferRetention(keys,records,bindingPrefix,epoch,Date.now()),32,1);
+      (keys,records)=>planTransferRetention(keys,records,bindingPrefix,epoch,Date.now()),32,1,fence);
   }
   private async maintainBindingRecords(bindingPrefix:string,
     selectMetadata:(keys:readonly string[])=>string[],
     plan:(keys:readonly string[],records:ReadonlyMap<string,unknown>)=>OperationRetentionPlan,
-    maxDeletes:number,recordsPerUnit:number):Promise<number>{
+    maxDeletes:number,recordsPerUnit:number,fence?:TransactionFence):Promise<number>{
     const db=await this.db();
     return new Promise((resolve,reject)=>{
-      let tx:IDBTransaction;
-      try{
-        tx=db.transaction(["entries","meta"],"readwrite",{durability:"strict"});
-        if(tx.durability!=="strict"){tx.abort();throw new Error("Strict durability unavailable.");}
-      }catch{reject(new BrowserError("STORAGE_UNAVAILABLE","Strict Binding maintenance transaction unavailable."));return;}
+      const tx=strictWrite(db,fence);
       const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
       let failure:unknown,removed=0;
+      const unwatch=abortForInvalidation(tx,fence,error=>{failure=error;});
       const abort=(error:unknown)=>{failure=error;tx.abort();};
       const inventory=entries.getAllKeys(null,MAX_KEYS+1);
       inventory.onsuccess=()=>{
@@ -344,9 +399,10 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
                     next=nextUsage(next,record.bytes,bytes);
                     replacements.push({key,value,bytes});
                   }
+                  fence?.check();
                   for(const key of deletes)entries.delete(key);
                   for(const entry of replacements)entries.put(entry);
-                  meta.put({key:"usage",...next} satisfies UsageRow);
+                  checkBeforeCommit(meta.put({key:"usage",...next} satisfies UsageRow),fence,abort);
                   removed=changed.length/recordsPerUnit;
                 }catch(error){abort(error);}
               };
@@ -365,8 +421,8 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
           ledger.onsuccess=()=>{try{usage=parseUsage(ledger.result);completeRead();}catch(error){abort(error);}};
         }catch(error){abort(error);}
       };
-      tx.oncomplete=()=>resolve(removed);
-      tx.onabort=()=>reject(failure??badTransaction());
+      tx.oncomplete=()=>{unwatch();resolve(removed);};
+      tx.onabort=()=>{unwatch();reject(failure??badTransaction());};
       tx.onerror=()=>reject(failure??badTransaction());
     });
   }

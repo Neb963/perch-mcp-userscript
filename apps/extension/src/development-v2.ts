@@ -99,14 +99,20 @@ export async function publishViaRestrictedChannel(opts: {
   const nativeWrites = writes.filter(w => native(w.path));
   let nativeResult: Awaited<ReturnType<typeof context.vfs.adapter.applyFiles>>;
   let dispatched = false;
+  let dispatchConfirmed = false;
   try {
     nativeResult = await context.vfs.adapter.applyFiles(nativeWrites, beforeNative.revision, async () => {
       await assertCurrent();
       dispatched = true;
       const ack = await channel(key, { action: 'dispatch_native', token }) as { dispatched?: unknown } | null;
       if (ack?.dispatched !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted dispatch record was not acknowledged.');
+      dispatchConfirmed = true;
     }, assertCurrent);
   } catch (error) {
+    if (dispatched && !dispatchConfirmed) {
+      onStartPublication();
+      throw new ExecutionError('EFFECT_UNKNOWN', 'Native dispatch journal requires readback before reconciliation.', 'UNKNOWN');
+    }
     const noEffect = error instanceof NativeEffectNotInvoked || !dispatched;
     if (noEffect) {
       await channel(key, { action: 'fail_native', token, noNativeEffect: true }).catch(() => {

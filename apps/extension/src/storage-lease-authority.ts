@@ -1,3 +1,4 @@
+import { LocalAuthorityGeneration } from './local-authority.js';
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import { type ExtensionSender, authorizeStorageSender } from "./state-broker.js";
 import type { VerifiedStorageScope, VerifiedOperationJournal } from "./storage-scope.js";
@@ -116,6 +117,7 @@ interface ActiveSession {
   claim: ClaimedLease;
   pairing:PairingIdentity;
   established: VerifiedStorageScope;
+  generation: LocalAuthorityGeneration;
 }
 /** An already-established Connector must never be silently changed by the
  * same browser lease. A new explicit bind is required after reassignment.
@@ -133,10 +135,21 @@ function sameEstablishedScope(a:VerifiedStorageScope,b:VerifiedStorageScope):boo
 export class FirefoxStorageLeaseAuthority {
   private readonly sessions=new Map<string,ActiveSession>();
   private readonly bindIntents=new Map<string,number>();
+  private installationGeneration=new LocalAuthorityGeneration();
   private bindSequence=0;
   constructor(private readonly extensionId:string,
     private readonly store:KeyValueStore,
     private readonly fetcher:LeaseFetcher=(input,init)=>globalThis.fetch(input,init)) {}
+  mutationAuthority(sender:ExtensionSender) {
+    return {
+      installation: this.installationGeneration,
+      session: this.sessions.get(sessionKey(sender))?.generation,
+    };
+  }
+  private invalidate(key:string):void {
+    this.sessions.get(key)?.generation.invalidate();
+    this.sessions.delete(key);
+  }
   private async pairing():Promise<VerifiedPairing> {
     const [pairing,installation,approved]=await Promise.all([
       this.store.get<unknown>("perch:pairing"),
@@ -229,7 +242,7 @@ export class FirefoxStorageLeaseAuthority {
     const key=sessionKey(sender);
     const intent=++this.bindSequence;
     this.bindIntents.set(key,intent);
-    this.sessions.delete(key); // Invalidate the old writer before rebind.
+    this.invalidate(key);
     const pairing=await this.pairing();
     const scope=await this.verify(raw,sender,pairing);
     if(!samePairing(pairing,await this.pairing()))denied("STALE_EPOCH");
@@ -241,15 +254,16 @@ export class FirefoxStorageLeaseAuthority {
     for(const [otherKey,other] of this.sessions){
       if(otherKey===key)continue;
       if(!samePairing(other.pairing,pairing)){
-        this.sessions.delete(otherKey);this.bindIntents.delete(otherKey);
+        this.invalidate(otherKey);this.bindIntents.delete(otherKey);
       }else if(other.established.workspaceId===scope.workspaceId){
         // A proof's short publication validity is NOT the lease lifetime.
         // Only a freshly proved greater Epoch may replace an old document.
         if(scope.epoch<=other.established.epoch)denied(scope.epoch===other.established.epoch?"TAB_BUSY":"STALE_EPOCH");
-        this.sessions.delete(otherKey);this.bindIntents.delete(otherKey);
+        this.invalidate(otherKey);this.bindIntents.delete(otherKey);
       }
     }
-    this.sessions.set(key,{claim:{...raw},pairing:pairingIdentity(pairing),established:scope});
+    this.sessions.set(key,{claim:{...raw},pairing:pairingIdentity(pairing),established:scope,
+      generation:new LocalAuthorityGeneration()});
     return scope;
   }
   unbind(sender:ExtensionSender, releaseGatewayLease = false): Promise<void> {
@@ -257,7 +271,7 @@ export class FirefoxStorageLeaseAuthority {
     const key=sessionKey(sender);
     const saved=this.sessions.get(key);
     this.bindIntents.delete(key);
-    this.sessions.delete(key);
+    this.invalidate(key);
     // The 10s storage-scope proof cap is shorter than the gateway lease lifetime;
     // release whenever an active session is unbound on unload.
     if(!releaseGatewayLease||!saved)
@@ -283,6 +297,9 @@ export class FirefoxStorageLeaseAuthority {
     }).then(()=>undefined,()=>undefined);
   }
   clearAll():void {
+    this.installationGeneration.invalidate();
+    this.installationGeneration=new LocalAuthorityGeneration();
+    for(const session of this.sessions.values())session.generation.invalidate();
     this.bindIntents.clear();
     this.sessions.clear();
   }
@@ -308,7 +325,7 @@ export class FirefoxStorageLeaseAuthority {
       // remote result invalidates this session; never cache a failure.
       if(this.sessions.get(key)===saved){
         this.bindIntents.delete(key);
-        this.sessions.delete(key);
+        this.invalidate(key);
       }
       throw error;
     }

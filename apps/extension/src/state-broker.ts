@@ -1,5 +1,6 @@
 import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
+import { withTransactionFence, type LocalAuthorityGeneration } from "./local-authority.js";
 import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope, type VerifiedOperationJournal } from "./storage-scope.js";
 import { journalKey,journalOperationId,validateJournalRead,validateJournalWrite } from "./operation-journal-access.js";
 import { SCOPE_CHANNEL, LEASE_LIFECYCLE_CHANNEL } from "./protocol.js";
@@ -61,7 +62,7 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
+export type StorageOperation = "publish_root" | "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
   requestId: string;
@@ -130,6 +131,15 @@ function validRoomRequest(value:unknown):value is RoomRequest{
     typeof row.additionalRecords==="number"&&Number.isSafeInteger(row.additionalRecords)&&row.additionalRecords>=0&&row.additionalRecords<=4096&&
     typeof row.maxBytes==="number"&&Number.isSafeInteger(row.maxBytes)&&row.maxBytes>0&&row.maxBytes<=64*1024*1024;
 }
+interface RootPublicationRequest {name:string;stageId:string;digest:string}
+function validRootPublication(value:unknown):value is RootPublicationRequest{
+  if(!value||typeof value!=="object"||Array.isArray(value))return false;
+  const row=value as Record<string,unknown>;
+  return Object.keys(row).sort().join(",")==="digest,name,stageId"&&
+    typeof row.name==="string"&&row.name.length>0&&row.name.length<=96&&
+    typeof row.stageId==="string"&&/^[a-f0-9-]{36}$/.test(row.stageId)&&
+    typeof row.digest==="string"&&/^[a-f0-9]{64}$/.test(row.digest);
+}
 function hasOwn(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value,key);
 }
@@ -140,10 +150,10 @@ export function parseStateRequest(value: unknown): StateRequest {
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
       !REQUEST_ID.test(row.requestId) ||
-      !["check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
+      !["publish_root","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
-  const allowed=op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
+  const allowed=op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
     op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
       op==="prune_checkpoints"||op==="collect_orphans"||op==="prune_operations"||op==="prune_transfers" ? ["type","requestId","op","key"] :
       ["type","requestId","op","key"];
@@ -155,9 +165,10 @@ export function parseStateRequest(value: unknown): StateRequest {
   } else {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
-    if (op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+    if (op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
     if(op==="pin_checkpoint"&&!validPinRequest(row.value))throw invalid();
     if(op==="check_binding_room"&&!validRoomRequest(row.value))throw invalid();
+    if(op==="publish_root"&&!validRootPublication(row.value))throw invalid();
   }
   let json: string | undefined;
   try { json=JSON.stringify(row); } catch { throw invalid(); }
@@ -196,7 +207,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
     store: KeyValueStore, authorize: StateAuthorization,
     currentScope: CurrentStorageScope,
     operatorReceiptPrefix: OperatorReceiptPrefix=async()=>null,
-    operationJournal:CurrentOperationJournal=async()=>null): void {
+    operationJournal:CurrentOperationJournal=async()=>null,
+    mutationAuthority?:(sender:ExtensionSender)=>{installation:LocalAuthorityGeneration;session?:LocalAuthorityGeneration}): void {
   const stagingWriters=new Set<string>();
   const privateCompute=new RestrictedPrivateCompute(store);
   const privateWrite=new RestrictedPrivateWrite(store);
@@ -211,6 +223,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
     return (async (): Promise<StateResponse> => {
       try {
         const req=parseStateRequest(message);
+        const generation=mutationAuthority?.(sender);
         if (!(await authorize(sender,req)))
           return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
         // Read the authoritative extension-owned identity, never an identity
@@ -236,10 +249,17 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             JSON.stringify(proof.staging)===JSON.stringify(next.staging)&&
             (req.op!=="compute_private"||JSON.stringify(proof.computePublication)===JSON.stringify(next.computePublication))&&
             (req.op!=="write_private"||JSON.stringify(proof.writePublication)===JSON.stringify(next.writePublication));
+          const session=generation?.session;
+          let currentExpiry=proof.scope.expiresAt;
           const verify=async(mutated:boolean)=>{
             try{
-              if(!(await authorize(sender,req))||!sameProof(await operationJournal(sender,id))||
+              if(!(await authorize(sender,req)))throw Error("authority");
+              const next=await operationJournal(sender,id);
+              if(!next||!sameProof(next)||
                 await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||!(await authorize(sender,req)))throw Error("authority");
+              if(next.scope.expiresAt<=Date.now())throw Error("authority");
+              session?.fence(next.scope.expiresAt).check();
+              currentExpiry=next.scope.expiresAt;
             }catch{
               throw new BrowserError(mutated?"STORAGE_EFFECT_UNKNOWN":"SCOPE_DENIED","Exact operation journal authority changed.");
             }
@@ -247,14 +267,16 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           if(proof.operationId!==id||journalKey(proof)!==key||proof.scope.expiresAt<=Date.now()||
             await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||!(await authorize(sender,req)))
             return {ok:false,requestId,code:"SCOPE_DENIED"};
+          if(generation&&!generation.session)return {ok:false,requestId,code:"SCOPE_UNBOUND"};
+          const journalStore=withTransactionFence(store,session?()=>session.fence(currentExpiry):undefined);
           if(req.op==="stage_write"||req.op==="compute_private"||req.op==="write_private"){
             const binding=key.slice(0,key.lastIndexOf(':epoch:'));
             if(stagingWriters.has(binding))throw new BrowserError("NATIVE_CONFLICT","Another staging request is still settling.");
             stagingWriters.add(binding);
             try {
-              const value=req.op==="compute_private"?await privateCompute.run(proof,req.value,verify):
-                req.op==="write_private"?await privateWrite.run(proof,req.value,verify):
-                await executePrivateStaging(store,proof,req.value,verify);
+              const value=req.op==="compute_private"?await privateCompute.run(proof,req.value,verify,journalStore):
+                req.op==="write_private"?await privateWrite.run(proof,req.value,verify,journalStore):
+                await executePrivateStaging(journalStore,proof,req.value,verify);
               return {ok:true,requestId,value};
             } finally {stagingWriters.delete(binding);}
           }
@@ -268,16 +290,16 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           }
           await validateJournalWrite(previous,req.value,proof);
           await verify(false);
-          if(!store.compareAndSet)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic operation journal update unavailable.");
+          if(!journalStore.compareAndSet)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic operation journal update unavailable.");
           if(previous===undefined){
             // Exact original operation authorizes internal bounded retention,
             // not disclosure/enumeration of predecessor records to content.
             const prefix=key.slice(0,key.lastIndexOf(':epoch:'));
-            if(!store.pruneBindingOperations)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic operation maintenance unavailable.");
-            await store.pruneBindingOperations(prefix,proof.scope.epoch);
+            if(!journalStore.pruneBindingOperations)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic operation maintenance unavailable.");
+            await journalStore.pruneBindingOperations(prefix,proof.scope.epoch);
             await verify(false);
           }
-          if(!await store.compareAndSet(key,previous,req.value))
+          if(!await journalStore.compareAndSet(key,previous,req.value))
             throw new BrowserError("STALE_REVISION","Exact operation journal changed before commit.");
           await verify(true);
           return {ok:true,requestId};
@@ -285,7 +307,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const receiptRequest=OPERATOR_RECEIPT.test(key);
         const stopRequest=OPERATOR_STOP.exec(key);
         const controlRequest=receiptRequest||!!stopRequest;
-        const globalRequest=req.op!=="check_binding_room"&&req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&req.op!=="collect_orphans"&&req.op!=="prune_operations"&&req.op!=="prune_transfers"&&classifyScopedKey(key,req.op,null)==="global";
+        const globalRequest=req.op!=="publish_root"&&req.op!=="check_binding_room"&&req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&req.op!=="collect_orphans"&&req.op!=="prune_operations"&&req.op!=="prune_transfers"&&classifyScopedKey(key,req.op,null)==="global";
         // A stale lease must not prevent pairing recovery or exact
         // installation-owned operator metadata access. No bound data are
         // admitted through this path.
@@ -309,6 +331,9 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             "Extension-owned installation identity is invalid.");
         const installationId=rawInstallation as string|undefined;
         const verified=controlRequest||globalRequest?null:await currentScope(sender);
+        if(verified&&generation&&!generation.session)return {ok:false,requestId,code:"SCOPE_UNBOUND"};
+        const fence=verified?generation?.session?.fence(verified.expiresAt):generation?.installation.fence();
+        const scopedStore=withTransactionFence(store,fence);
         // The active document may have navigated during the independent network proof.
         if(!(await authorize(sender,req)))
           return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
@@ -332,6 +357,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
                !(await authorize(sender,req)))
               throw new BrowserError("SCOPE_DENIED",
                 "Extension storage authority changed during the operation.");
+            fence?.check();
           }catch{
             // A started IDB write may have committed: never claim success,
             // replay, roll back, or erase its unknown-effect evidence.
@@ -382,7 +408,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           await postflight(false);
           return {ok:true,requestId:req.requestId,keys:page,nextCursor};
         }
-        if(req.op==="check_binding_room"||req.op==="prune_checkpoints"||req.op==="pin_checkpoint"||req.op==="collect_orphans"||req.op==="prune_operations"||req.op==="prune_transfers"){
+        if(req.op==="publish_root"||req.op==="check_binding_room"||req.op==="prune_checkpoints"||req.op==="pin_checkpoint"||req.op==="collect_orphans"||req.op==="prune_operations"||req.op==="prune_transfers"){
           if(!verified||!verified.permissions.includes("READ_SOURCE")||(req.op!=="prune_operations"&&!verified.permissions.includes("WRITE_SOURCE")))
             return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
           const prefix=["perch","binding-v2",verified.installationId,verified.workspaceId,
@@ -392,6 +418,15 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           if(key!==prefix+":epoch:"+verified.epoch)
             throw new BrowserError("STALE_EPOCH","Checkpoint maintenance caller scope changed.");
           await postflight(false);
+          if(req.op==="publish_root"){
+            if(!scopedStore.publishBindingRoot||!validRootPublication(req.value))
+              throw new BrowserError("STORAGE_UNSUPPORTED","Atomic Binding root publication unavailable.");
+            const {name,stageId,digest}=req.value;
+            const committed=await scopedStore.publishBindingRoot(prefix,verified.epoch,name,stageId,digest);
+            if(!committed)throw new BrowserError("STALE_REVISION","Exact staged root changed before publication.");
+            await postflight(true);
+            return {ok:true,requestId};
+          }
           if(req.op==="check_binding_room"){
             if(!validRoomRequest(req.value))throw new BrowserError("INVALID_INPUT","Invalid Binding storage reservation size.");
             const {additionalBytes,additionalRecords,maxBytes}=req.value;
@@ -406,20 +441,20 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
               throw new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint pin unavailable.");
             const {ownerEpoch,id,pinned}=req.value;
             if(ownerEpoch>verified.epoch)throw new BrowserError("STALE_EPOCH","Checkpoint belongs to a newer Epoch.");
-            await store.setBindingCheckpointPin(prefix,verified.epoch,ownerEpoch,id,pinned);
+            await scopedStore.setBindingCheckpointPin!(prefix,verified.epoch,ownerEpoch,id,pinned);
             await postflight(true);
             return {ok:true,requestId:req.requestId};
           }
           const removed=req.op==="prune_transfers"
-            ? await (store.pruneBindingTransfers?.(prefix,verified.epoch) ??
+            ? await (scopedStore.pruneBindingTransfers?.(prefix,verified.epoch) ??
               Promise.reject(new BrowserError("STORAGE_UNSUPPORTED","Atomic transfer retention unavailable.")))
             : req.op==="prune_operations"
-            ? await (store.pruneBindingOperations?.(prefix,verified.epoch) ??
+            ? await (scopedStore.pruneBindingOperations?.(prefix,verified.epoch) ??
               Promise.reject(new BrowserError("STORAGE_UNSUPPORTED","Atomic operation retention unavailable.")))
             : req.op==="collect_orphans"
-            ? await (store.collectBindingOrphans?.(prefix,verified.epoch) ??
+            ? await (scopedStore.collectBindingOrphans?.(prefix,verified.epoch) ??
               Promise.reject(new BrowserError("STORAGE_UNSUPPORTED","Atomic orphan collection unavailable.")))
-            : await (store.pruneBindingCheckpoints?.(prefix,verified.epoch) ??
+            : await (scopedStore.pruneBindingCheckpoints?.(prefix,verified.epoch) ??
               Promise.reject(new BrowserError("STORAGE_UNSUPPORTED","Atomic checkpoint retention unavailable.")));
           await postflight(removed>0);
           return {ok:true,requestId:req.requestId,removed};
@@ -430,7 +465,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           // atomically; competing newer Epochs must never rewrite a fence.
           if(!store.setIfAbsent)throw new BrowserError("STORAGE_UNSUPPORTED","Atomic historical fence unavailable.");
           await postflight(false);
-          const inserted=await store.setIfAbsent(key,req.value);
+          const inserted=await scopedStore.setIfAbsent!(key,req.value);
           const observed=await store.get<{version?:unknown;supersedingEpoch?:unknown}>(key);
           if(!observed||observed.version!==1||typeof observed.supersedingEpoch!=="number"||
              !Number.isSafeInteger(observed.supersedingEpoch)||observed.supersedingEpoch<=predecessor||
@@ -456,18 +491,23 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           return {ok:true,requestId:req.requestId,found:value!==undefined,
             ...(value!==undefined ? {value} : {})};
         }
+        if(req.op==="set"&&store.publishBindingRoot&&verified){
+          const suffix=key.split(":epoch:"+verified.epoch+":")[1];
+          if(suffix?.startsWith("root:")||suffix==="adoptable")
+            throw new BrowserError("SCOPE_DENIED","Binding roots and retained references require atomic publication.");
+        }
         // The initial proof and installation read can straddle a pairing,
         // document or Grant change. Revalidate immediately before a bound
         // mutation, not only after a possibly committed storage effect.
         if(verified||controlRequest)await postflight(false);
-        if (req.op==="set") await store.set(key,req.value);
+        if (req.op==="set") await scopedStore.set(key,req.value);
         else if (req.op==="delete") {
           if(operatorStop){
-            await store.delete("perch:autoconnect-stop:"+stopRequest![2]);
+            await scopedStore.delete("perch:autoconnect-stop:"+stopRequest![2]);
             // The first delete may have committed even if authority is now lost.
             await postflight(true);
           }
-          await store.delete(key);
+          await scopedStore.delete(key);
         }
         await postflight(true);
         return {ok:true,requestId:req.requestId};
@@ -594,7 +634,7 @@ export class BackgroundStateClient implements KeyValueStore {
     const requestId=crypto.randomUUID();
     const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
     const request={type:REQUEST_TYPE,requestId,op,
-      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
+      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
       ...(op==="list"&&this.lastLease?{scopeRequired:true}:{}),
       ...(op==="list"&&cursor!==undefined?{cursor}:{})} as StateRequest;
     parseStateRequest(request);
@@ -638,6 +678,13 @@ export class BackgroundStateClient implements KeyValueStore {
     return (response.found ? response.value : undefined) as T | undefined;
   }
   async set<T>(key:string,value:T):Promise<void> {await this.ask("set",key,value);}
+  async publishBindingRoot(prefix:string,epoch:number,name:string,stageId:string,digest:string):Promise<boolean>{
+    const key=prefix+":epoch:"+epoch;
+    if(this.alias?.epochPrefix!==key)
+      throw new BrowserError("BINDING_MISMATCH","Root publication requires the exact current Binding.");
+    await this.ask("publish_root",key,{name,stageId,digest});
+    return true;
+  }
   async privateCompute(key:string,args:unknown):Promise<unknown>{
     const response=await this.ask("compute_private",key,args);
     if(!response.ok||!hasOwn(response,"value"))throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Restricted compute result missing.");

@@ -1,0 +1,63 @@
+import { FirefoxIndexedDbStore } from '../../apps/extension/src/indexeddb-store.js';
+import { LocalAuthorityGeneration } from '../../apps/extension/src/local-authority.js';
+import { digest } from '../../apps/extension/src/native-types.js';
+
+const key = 'perch:test-fence';
+const prefix = 'perch:binding-v2:fixture:workspace:1:1:' + 'a'.repeat(64);
+const rootKey = prefix + ':epoch:1:root:local';
+const stageKey = (id: string) => prefix + ':epoch:1:stage:' + id;
+
+export async function run(databaseName: string, inspect?: string[]) {
+  let database!: IDBDatabase;
+  const factory = {
+    open(_name: string, version: number) {
+      const request = indexedDB.open(databaseName, version);
+      request.addEventListener('success', () => { database = request.result; });
+      return request;
+    },
+  } as IDBFactory;
+  const store = new FirefoxIndexedDbStore(factory);
+  if (inspect) {
+    return {
+      value: await store.get(key), root: await store.get(rootKey),
+      phases: await Promise.all(inspect.map(async id => (await store.get<{phase:string}>(stageKey(id)))?.phase)),
+    };
+  }
+
+  await store.set(key, 'prior');
+  const blocker = database.transaction(['entries', 'meta'], 'readwrite', { durability: 'strict' });
+  const meta = blocker.objectStore('meta');
+  let released = false;
+  const keepAlive = () => { if (!released) meta.get('usage').onsuccess = keepAlive; };
+  keepAlive();
+
+  const generation = new LocalAuthorityGeneration();
+  const fence = generation.fence();
+  let registered!: () => void;
+  const queued = new Promise<void>(resolve => { registered = resolve; });
+  const blocked = store.set(key, 'revoked write', {
+    check: fence.check,
+    watch(abort) {
+      const unwatch = fence.watch(abort);
+      registered();
+      return unwatch;
+    },
+  }).then(() => 'COMMITTED', error => error.code);
+  await queued;
+  generation.invalidate();
+  released = true;
+  const outcome = await blocked;
+  const retained = await store.get(key);
+
+  const ids = [crypto.randomUUID(), crypto.randomUUID()];
+  const staged = ids.map((id, i) => ({
+    objectName: 'local', phase: 'PUBLISHING',
+    root: { version: 3, sourceHash: 'a'.repeat(64), sourceBytes: 2, fields: { generation: i + 1 }, files: {},
+      publication: { version: 1, epoch: 1, stageId: id } },
+  }));
+  for (const [index, id] of ids.entries()) await store.set(stageKey(id), staged[index]);
+  const digests = await Promise.all(staged.map(stage => digest(JSON.stringify(stage))));
+  const commits = await Promise.all(ids.map((id, index) =>
+    store.publishBindingRoot(prefix, 1, 'local', id, digests[index]!)));
+  return { retained, outcome, ids, commits, durability: blocker.durability };
+}

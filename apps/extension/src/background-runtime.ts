@@ -106,8 +106,8 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   decoder:typeof decodePngInFirefox=decodePngInFirefox,
   leaseFetcher?:LeaseFetcher,
   createComputeWorker?:()=>BridgedComputeWorker):ExtensionActivation{
-  const activation=new ExtensionActivation(store);
   const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
+  const activation=new ExtensionActivation(store,()=>leaseAuthority.clearAll());
   api.runtime.onConnect?.addListener((port)=>{
     if(port.name===LEASE_LIFECYCLE_CHANNEL){
       const sender=port.sender;
@@ -177,7 +177,8 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
     async()=>{
       try{return await leaseAuthority.operatorReceiptPrefix();}
       catch{return null;} // Missing/rotated approval never grants receipt access.
-    },(sender,operationId)=>leaseAuthority.operationJournalCurrent(sender,operationId));
+    },(sender,operationId)=>leaseAuthority.operationJournalCurrent(sender,operationId),
+    sender=>leaseAuthority.mutationAuthority(sender));
   // Fixed, internal-only session binding. Browser-supplied tab/document
   // identity is checked independently; the gateway derives the scope.
   api.runtime.onMessage.addListener((raw,sender)=>{
@@ -191,7 +192,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
            !["bind","unbind"].includes(String(row.action))||
            Object.keys(row).some(key=>
              !["type","requestId","action","lease","release"].includes(key))||
-           !await verifyActiveEditorDocument(api,sender,activation))
+           !authorizeStorageSender(sender,api.runtime.id))
           return {ok:false,requestId,code:"SENDER_DENIED"};
         if(row.action==="unbind"){
           if("lease" in row || ("release" in row && row.release!==true))return {ok:false,requestId,code:"INVALID_INPUT"};
@@ -199,6 +200,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
           return {ok:true,requestId};
         }
         if("release" in row)return {ok:false,requestId,code:"INVALID_INPUT"};
+        if(!await verifyActiveEditorDocument(api,sender,activation))return {ok:false,requestId,code:"SENDER_DENIED"};
         const scope=await leaseAuthority.bind(sender,row.lease);
         const epochPrefix=["perch","binding-v2",scope.installationId,
           scope.workspaceId,scope.assignmentGeneration,scope.bindingGeneration,

@@ -1,6 +1,8 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {FirefoxIndexedDbStore,encodedEntryBytes} from "../../apps/extension/src/indexeddb-store.js";
+import {LocalAuthorityGeneration} from "../../apps/extension/src/local-authority.js";
+import {digest} from "../../apps/extension/src/native-types.js";
 
 /** Deterministic transactional IDB event fixture. The production adapter's
  * actual oncomplete/onabort and entries+ledger code run; this is NOT a
@@ -10,6 +12,7 @@ function transactionalFactory(){
  const entries=new Map<string,unknown>();
  const meta=new Map<string,unknown>([["usage",{key:"usage",bytes:0,count:0}]]);
  let failNextCommit=false;
+ let beforeRequest:((kind:string,key:string)=>void)|undefined;
  let opened=0,strictMutations=0;
  const db={
    objectStoreNames:{contains:(name:string)=>name==="entries"||name==="meta"},
@@ -44,6 +47,8 @@ function transactionalFactory(){
              pending++;
              queueMicrotask(()=>{
                if(aborted)return;
+               if(mode==='readwrite')beforeRequest?.('get',key);
+               if(aborted)return;
                request.result=source.get(key);
                request.onsuccess?.();
                pending--;schedule();
@@ -66,7 +71,15 @@ function transactionalFactory(){
            },
            put(value:{key:string}){
              source.set(value.key,structuredClone(value));
-             if(name==="meta")schedule();
+             const request={onsuccess:undefined as (()=>void)|undefined};
+             pending++;
+             queueMicrotask(()=>{
+               if(aborted)return;
+               beforeRequest?.('put',value.key);
+               if(aborted)return;
+               request.onsuccess?.();pending--;schedule();
+             });
+             return request;
            },
            delete(key:string){source.delete(key);}
          };
@@ -105,8 +118,61 @@ function transactionalFactory(){
  };
  return {factory:factory as unknown as IDBFactory,entries,meta,
    fail:()=>{failNextCommit=true;},
+   intercept(callback:typeof beforeRequest){beforeRequest=callback;},
    opened:()=>opened,mutations:()=>strictMutations};
 }
+test('REM-R32 revocation before dispatch or before commit leaves entries and quota unchanged',async()=>{
+ const h=transactionalFactory();
+ const adapter=new FirefoxIndexedDbStore(h.factory);
+ const key='perch:controlled';
+ await adapter.set(key,{state:'retained'});
+ const ledger=structuredClone(h.meta.get('usage'));
+ for(const point of [['get',key],['get','usage'],['put',key],['put','usage']]){
+   const generation=new LocalAuthorityGeneration();
+   h.intercept((kind,key)=>{
+     if(kind===point[0]&&key===point[1])generation.invalidate();
+   });
+   await assert.rejects(adapter.compareAndSet(key,{state:'retained'},{state:'stale'},generation.fence()),{code:'SCOPE_DENIED'});
+   h.intercept(undefined);
+   const reopened=new FirefoxIndexedDbStore(h.factory);
+   assert.deepEqual(await reopened.get(key),{state:'retained'});
+   assert.deepEqual(h.meta.get('usage'),ledger);
+ }
+ const current=new LocalAuthorityGeneration();
+ await adapter.set(key,{state:'committed'},current.fence());
+ current.invalidate();
+ assert.deepEqual(await adapter.get(key),{state:'committed'});
+});
+
+test('REM-R32 root and finalized stage co-commit while a conflicting stage is retained',async()=>{
+ const h=transactionalFactory();
+ const store=new FirefoxIndexedDbStore(h.factory);
+ const prefix='perch:binding-v2:fixture:workspace:1:1:'+'a'.repeat(64);
+ const epoch=2, rootKey=prefix+':epoch:2:root:local';
+ const ids=[crypto.randomUUID(),crypto.randomUUID()];
+ const stageKeys=ids.map(id=>prefix+':epoch:2:stage:'+id);
+ const root=(generation:number)=>({version:3,sourceHash:'a'.repeat(64),sourceBytes:2,fields:{generation},files:{},
+   publication:{version:1,epoch,stageId:ids[generation-1]}});
+ const first={objectName:'local',phase:'PUBLISHING',root:root(1),adoption:{after:[]}};
+ const second={objectName:'local',phase:'PUBLISHING',root:root(2)};
+ await store.set(stageKeys[0]!,first);
+ await store.set(stageKeys[1]!,second);
+ const checksum=await digest(JSON.stringify(first));
+ const ledger=structuredClone(h.meta.get('usage'));
+ h.fail();
+ await assert.rejects(store.publishBindingRoot(prefix,epoch,'local',ids[0]!,checksum));
+ assert.equal(await store.get(rootKey),undefined);
+ assert.deepEqual(await store.get(stageKeys[0]!),first);
+ assert.deepEqual(h.meta.get('usage'),ledger);
+ assert.equal(await store.publishBindingRoot(prefix,epoch,'local',ids[0]!,checksum),true);
+ const fresh=new FirefoxIndexedDbStore(h.factory);
+ assert.deepEqual(await fresh.get(rootKey),first.root);
+ assert.deepEqual(await fresh.get(stageKeys[0]!),{...first,phase:'PUBLISHED'});
+ assert.deepEqual(await fresh.get(prefix+':epoch:2:adoptable'),[]);
+ assert.equal(await fresh.publishBindingRoot(prefix,epoch,'local',ids[1]!,await digest(JSON.stringify(second))),false);
+ assert.deepEqual(await fresh.get(stageKeys[1]!),second);
+ assert.deepEqual(await fresh.get(rootKey),first.root);
+});
 test("strict IDB transaction updates payload and quota ledger atomically; deletes restore budget",async()=>{
  const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
  await store.set("perch:journal",{state:"INTENT"});

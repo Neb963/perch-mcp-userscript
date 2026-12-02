@@ -38,8 +38,12 @@ export async function resolveBindingStorage(identity: BindingStorageIdentity,
 
 interface ChunkRef { sha256: string; bytes: number; epoch?: number }
 interface FileRef { sha256: string; bytes: number; chunks: ChunkRef[] }
-interface ObjectRoot { version: 2 | 3; sourceHash: string; sourceBytes: number; fields: Record<string, unknown>; files: Record<string, FileRef> }
-interface StagingRoot { objectName?: string; phase?: 'STAGING' | 'PUBLISHING'; root: ObjectRoot; previous?: ObjectRoot; previousEpoch?: number }
+interface ObjectRoot { version: 2 | 3; sourceHash: string; sourceBytes: number; fields: Record<string, unknown>; files: Record<string, FileRef>; publication?: {version:1;stageId:string;epoch:number} }
+interface StagingRoot {
+  objectName?: string; phase?: 'STAGING' | 'PUBLISHING' | 'PUBLISHED';
+  root: ObjectRoot; previous?: ObjectRoot; previousEpoch?: number;
+  adoption?: { before?: string[]; after: string[] };
+}
 /** The exact unchanged previous pointer and all retained bytes were independently read back. */
 export class BindingPublicationRejected extends BrowserError {
   constructor(quota: boolean) {
@@ -51,6 +55,13 @@ type ObjectScope = Pick<BindingStorageScope, 'bindingPrefix' | 'epochPrefix' | '
 const objectNamePattern = /^(?:local|checkpoint:[a-f0-9-]{36})$/;
 const stageIdPattern = /^[a-f0-9-]{36}$/;
 const failCorrupt = (message: string): never => { throw new BrowserError('STORAGE_CORRUPT', message); };
+function parseAdoptable(record:unknown):Set<string> {
+  if (record === undefined) return new Set();
+  if (!Array.isArray(record) || record.length > maxKeys ||
+      record.some(key => typeof key !== 'string' || !/^[a-f0-9]{64}:[1-9][0-9]{0,5}$/.test(key)))
+    return failCorrupt('Invalid adoptable Binding chunk inventory.');
+  return new Set(record as string[]);
+}
 function serializedBytes(key: string, value: unknown): number {
   return utf8.encode(key).length + utf8.encode(JSON.stringify(value)).length;
 }
@@ -63,6 +74,9 @@ function parseRoot(root: unknown, epoch: number): ObjectRoot {
       Array.isArray(row.fields) || !row.files || typeof row.files !== 'object' || Array.isArray(row.files) ||
       Object.keys(row.files).length > maxFiles)
     return failCorrupt('Invalid Binding manifest.');
+  if (row.publication !== undefined && (!row.publication || row.publication.version !== 1 ||
+      typeof row.publication.stageId !== 'string' || !stageIdPattern.test(row.publication.stageId) || row.publication.epoch !== epoch))
+    return failCorrupt('Invalid Binding publication receipt.');
   for (const [path, file] of Object.entries(row.files)) {
     let canonical: string;
     try { canonical = canonicalPath(path); }
@@ -91,7 +105,7 @@ export function checkpointRootReceipt(raw: unknown, epoch: number): {sha256:stri
 function parseStage(raw: unknown, epoch: number): StagingRoot {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return failCorrupt('Invalid staged Binding manifest.');
   const stage = raw as StagingRoot;
-  if (stage.phase !== undefined && stage.phase !== 'STAGING' && stage.phase !== 'PUBLISHING')
+  if (stage.phase !== undefined && stage.phase !== 'STAGING' && stage.phase !== 'PUBLISHING' && stage.phase !== 'PUBLISHED')
     return failCorrupt('Invalid staged Binding publication phase.');
   if (stage.objectName !== undefined && !objectNamePattern.test(stage.objectName))
     return failCorrupt('Invalid staged Binding object name.');
@@ -100,6 +114,38 @@ function parseStage(raw: unknown, epoch: number): StagingRoot {
     return failCorrupt('Invalid staged Binding previous Epoch.');
   return {...stage, root: parseRoot(stage.root, epoch),
     ...(stage.previous ? {previous: parseRoot(stage.previous, prior)} : {})};
+}
+
+/** Plan only the exact root, reference and stage writes owned by one stage. */
+export function bindingRootPublication(bindingPrefix:string,epoch:number,name:string,stageId:string,raw:unknown) {
+  const {epochPrefix}=readOnlyScope(bindingPrefix+':epoch:'+epoch);
+  if(!objectNamePattern.test(name)||!stageIdPattern.test(stageId))
+    throw new BrowserError('INVALID_INPUT','Invalid Binding publication identity.');
+  const stage=parseStage(raw,epoch);
+  if(stage.objectName!==name||stage.phase!=='PUBLISHING'||stage.root.publication?.stageId!==stageId)
+    throw new BrowserError('STALE_REVISION','Exact staged publication is unavailable.');
+  const priorEpoch=stage.previousEpoch??epoch;
+  const rootKey=epochPrefix+':root:'+name;
+  const expected=new Map<string,unknown>([
+    [rootKey,priorEpoch===epoch?stage.previous:undefined],
+    [epochPrefix+':stage:'+stageId,raw],
+  ]);
+  const updates=new Map<string,unknown>([
+    [rootKey,stage.root],
+    [epochPrefix+':stage:'+stageId,{...stage,phase:'PUBLISHED'}],
+  ]);
+  if(priorEpoch!==epoch)expected.set(bindingPrefix+':epoch:'+priorEpoch+':root:'+name,stage.previous);
+  if(stage.adoption!==undefined) {
+    if(name!=='local'||!stage.adoption||!Array.isArray(stage.adoption.after))
+      return failCorrupt('Invalid staged Binding reference update.');
+    const before=parseAdoptable(stage.adoption.before);
+    const after=parseAdoptable(stage.adoption.after);
+    if([...before].some(ref=>!after.has(ref)))
+      return failCorrupt('Publication cannot unpin retained references.');
+    expected.set(epochPrefix+':adoptable',stage.adoption.before);
+    updates.set(epochPrefix+':adoptable',stage.adoption.after);
+  }
+  return {expected,updates};
 }
 
 function blobKey(bindingPrefix: string, ref: ChunkRef, epoch: number) {
@@ -366,12 +412,7 @@ export class BoundObjectStore {
   }
   private get adoptableKey() { return this.prefix + 'adoptable'; }
   private async retainedAdoptable(): Promise<Set<string>> {
-    const record = await this.store.get<unknown>(this.adoptableKey);
-    if (record === undefined) return new Set();
-    if (!Array.isArray(record) || record.length > maxKeys ||
-        record.some(key => typeof key !== 'string' || !/^[a-f0-9]{64}:[1-9][0-9]{0,5}$/.test(key)))
-      return failCorrupt('Invalid adoptable Binding chunk inventory.');
-    return new Set(record as string[]);
+    return parseAdoptable(await this.store.get(this.adoptableKey));
   }
   async put(name: string, input: Uint8Array, beforePublish?: () => void | Promise<void>): Promise<void> {
     await this.writable();
@@ -423,12 +464,15 @@ export class BoundObjectStore {
       }
       files[path] = { sha256: await digest(bytes), bytes: bytes.length, chunks };
     }
+    const stageId=crypto.randomUUID();
     const root: ObjectRoot = { version: 3, sourceHash, sourceBytes: input.length,
-      fields: { ...raw, files: null }, files };
-    const pendingKey = this.prefix + 'stage:' + crypto.randomUUID();
+      fields: { ...raw, files: null }, files,
+      ...(this.store.publishBindingRoot ? {publication:{version:1,stageId,epoch:this.scope.epoch}} : {}) };
+    const pendingKey = this.prefix + 'stage:' + stageId;
     const stage: StagingRoot = {objectName:name, phase:'STAGING', root,
       ...(previous ? {previous: previous.root, previousEpoch: previous.epoch} : {})};
-    const adoptable = name === 'local' ? await this.retainedAdoptable() : undefined;
+    const priorAdoptable=name==='local'?await this.store.get<string[]>(this.adoptableKey):undefined;
+    const adoptable = name === 'local' ? parseAdoptable(priorAdoptable) : undefined;
     const beforeAdoptable = adoptable?.size;
     if (adoptable) {
       // A successor may have a previously verified view of any published local
@@ -438,24 +482,26 @@ export class BoundObjectStore {
           if (ref.epoch === this.scope.epoch) adoptable.add(`${ref.sha256}:${ref.bytes}`);
     }
     const newAdoptable = adoptable && adoptable.size !== beforeAdoptable ? [...adoptable].sort() : undefined;
-    let additionalBytes = serializedBytes(key, root) + serializedBytes(pendingKey, {...stage,phase:'PUBLISHING'});
+    const publishing:StagingRoot={...stage,phase:'PUBLISHING',
+      ...(this.store.publishBindingRoot&&newAdoptable?{adoption:{before:priorAdoptable,after:newAdoptable}}:{})};
+    let additionalBytes = serializedBytes(key, root) + serializedBytes(pendingKey,publishing);
     if (newAdoptable) additionalBytes += serializedBytes(this.adoptableKey, newAdoptable);
     for (const [chunkKey, encoded] of additions) additionalBytes += serializedBytes(chunkKey, encoded);
     const pendingCount = additions.size + 1 + Number(!existing.has(key)) + Number(!!newAdoptable && !existing.has(this.adoptableKey));
     await this.checkRoom(additionalBytes,pendingCount,keys);
     await this.writable();
     await this.store.set(pendingKey, stage);
-    let rootAttempted = false;
+    let rootAttempted = false, preserveStage=false;
     try {
       for (const [chunkKey, encoded] of additions) await this.store.set(chunkKey, encoded);
       await this.readRoot({root, epoch:this.scope.epoch});
-      if (newAdoptable) await this.store.set(this.adoptableKey, newAdoptable);
+      if (newAdoptable&&!this.store.publishBindingRoot) await this.store.set(this.adoptableKey, newAdoptable);
       await this.writable();
       if (!samePointer(await this.store.get(key),previousPhysical))
         throw new BrowserError('STALE_REVISION','Binding manifest changed during staging.');
       // Reserve and durably mark the exact prior/intended publication before
       // obtaining the final permit; a crash cannot erase the staged evidence.
-      await this.store.set(pendingKey,{...stage,phase:'PUBLISHING'});
+      await this.store.set(pendingKey,publishing);
       await this.writable();
       if (beforePublish) await beforePublish();
       // Permit acquisition can await remote work. Recheck the exact pointer and
@@ -466,8 +512,18 @@ export class BoundObjectStore {
       rootAttempted = true;
       let failure: unknown;
       let writeFailed = false;
-      try { await this.store.set(key, root); }
+      try {
+        if(this.store.publishBindingRoot) {
+          const committed=await this.store.publishBindingRoot(this.scope.bindingPrefix,this.scope.epoch,
+            name,stageId,await digest(JSON.stringify(publishing)));
+          if(!committed)throw new BrowserError('STALE_REVISION','Binding manifest changed before atomic publication.');
+        } else await this.store.set(key, root);
+      }
       catch (error) { failure=error; writeFailed=true; }
+      if(failure instanceof BrowserError&&failure.code==='STALE_REVISION') {
+        rootAttempted=false;
+        throw failure;
+      }
       const observed = await this.store.get(key);
       if (samePointer(observed,root)) {
         await this.readRoot({root:parseRoot(observed,this.scope.epoch),epoch:this.scope.epoch});
@@ -496,11 +552,12 @@ export class BoundObjectStore {
       }
       throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication could not be verified. Preserve its staged evidence.');
     } catch (error) {
+      if(error instanceof BrowserError&&error.code==='STALE_REVISION')preserveStage=true;
       if (rootAttempted)
         throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication requires exact readback reconciliation.');
       throw error;
     } finally {
-      if (!rootAttempted) await this.store.delete(pendingKey).catch(() => undefined);
+      if (!rootAttempted&&!preserveStage) await this.store.delete(pendingKey).catch(() => undefined);
     }
   }
   async delete(name: string): Promise<void> {

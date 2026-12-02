@@ -253,7 +253,13 @@ test('restricted native and mixed compute journals checkpoints, fences Holds, an
   await broker.run(failPubProof,{action:'chunk',token:failToken,phase:'native_before',index:0,offset:0,data:b64(afterFiles['index.html'])},allow);
   await broker.run(failPubProof,{action:'chunk',token:failToken,phase:'native_before',index:1,offset:0,data:b64(newMain)},allow);
   await broker.run(failPubProof,{action:'prepare_native',token:failToken},allow);
-  await broker.run(failPubProof,{action:'dispatch_native',token:failToken},allow);
+  await assert.rejects(broker.run(failPubProof,{action:'dispatch_native',token:failToken},async mutated=>{
+    if(mutated)throw new BrowserError('STORAGE_EFFECT_UNKNOWN','Fixture revocation after durable dispatch');
+  }),{code:'STORAGE_EFFECT_UNKNOWN'});
+  const retained = await Promise.all((await store.list()).filter(k=>k.includes(':journal:'))
+    .map(key=>store.get<{gatewayOperationId:string;state:string}>(key)));
+  assert.equal(retained.find(row=>row?.gatewayOperationId===failPubProof.operationId)?.state,'DISPATCHED');
+  await assert.rejects(broker.run(failPubProof,{action:'dispatch_native',token:failToken},allow),{code:'STALE_REVISION'});
   assert.deepEqual(await broker.run(failPubProof,{action:'fail_native',token:failToken,noNativeEffect:false,status:'PARTIAL',committed:['main.pjs'],uncertainPaths:['scratch/out.txt']},allow),{status:'PARTIAL'});
   const nextReadProof:VerifiedOperationJournal={...readProof,operationId:crypto.randomUUID()};
   const {token:blockedToken}=await broker.run(nextReadProof,{action:'prepare',args:mixedArgs,nativePaths:['main.pjs']},allow) as {token:string};

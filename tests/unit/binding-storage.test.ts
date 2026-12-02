@@ -397,7 +397,9 @@ test('Binding publication fences pointer changes during permit acquisition and s
   }), (error:unknown) => error instanceof BrowserError && error.code === 'STALE_REVISION');
   assert.equal(store.attempts,baseline+1,'Only the competing writer changed the pointer');
   assert.deepEqual(await objects.get('local'),competing);
-  assert.ok((await store.list()).every(key=>!key.includes(':stage:')));
+  const conflicted = (await store.list()).filter(key=>key.includes(':stage:'));
+  assert.equal(conflicted.length,1);
+  assert.equal((await store.get<{phase:string}>(conflicted[0]!))?.phase,'PUBLISHING');
 
   await store.set(store.rootKey,priorRoot);
   store.raceAfterRoot = true;
@@ -405,8 +407,8 @@ test('Binding publication fences pointer changes during permit acquisition and s
     error instanceof BrowserError && error.code === 'EFFECT_UNKNOWN');
   assert.deepEqual(await objects.get('local'),competing);
   const retained = (await store.list()).filter(key=>key.includes(':stage:'));
-  assert.equal(retained.length,1);
-  assert.equal((await store.get<{phase:string}>(retained[0]!))?.phase,'PUBLISHING');
+  assert.equal(retained.length,2);
+  for(const key of retained)assert.equal((await store.get<{phase:string}>(key))?.phase,'PUBLISHING');
   assert.equal(await objects.collectOrphans(),0,'Both staged and prior bytes remain protected');
 });
 

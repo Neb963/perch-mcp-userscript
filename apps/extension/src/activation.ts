@@ -56,7 +56,8 @@ function ackValid(value:unknown):value is ActivationAcknowledgment {
 }
 export class ExtensionActivation {
   private queue:Promise<unknown>=Promise.resolve();
-  constructor(private readonly store:KeyValueStore) {}
+  constructor(private readonly store:KeyValueStore,
+    private readonly invalidateStorage:()=>void=()=>undefined) {}
   async status():Promise<ActivationView>{
     const state=readRecord(await this.store.get(ACTIVATION_KEY));
     const identity=await this.store.get<unknown>(INSTALLATION_KEY);
@@ -138,6 +139,7 @@ export class ExtensionActivation {
       installationId,intentId,ownerAcknowledged:true,
       updatedAt:Date.now(),
     };
+    this.invalidateStorage();
     await this.publishVerified(ACTIVATION_KEY,next);
     return this.status();
   }

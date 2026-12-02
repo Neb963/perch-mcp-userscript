@@ -2666,6 +2666,46 @@
       "description": "Integration conformance verification for STORE-002:pre-index-migration"
     },
     {
+      "id": "STORE-003:authority-transaction",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "REM-R32 revocation before dispatch or before commit leaves entries and quota unchanged",
+      "description": "Abort strict transactions at each write callback and verify exact retained bytes and quota."
+    },
+    {
+      "id": "STORE-003:atomic-root-publication",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "REM-R32 root and finalized stage co-commit while a conflicting stage is retained",
+      "description": "Verify the atomic stage, reference and root update against a commit abort and conflicting stage."
+    },
+    {
+      "id": "STORE-003:dispatch-postflight",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/private-compute.test.ts",
+      "name": "restricted native and mixed compute journals checkpoints, fences Holds, and preserves partial failures without READ_SOURCE",
+      "description": "Revoke authority after dispatch persistence and verify the durable intent remains and a duplicate cannot receive permission."
+    },
+    {
+      "id": "STORE-003:firefox-transaction-fence",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-transaction-fence.test.ts",
+      "name": "REM-R32 Firefox aborts a queued revoked transaction and retains the exact atomic publication after restart",
+      "description": "Exercise strict Firefox IndexedDB with a genuine queued transaction, conflicting publications and restart."
+    },
+    {
       "id": "STORE-003:adapter-free-adoption",
       "clauses": [
         "STORE-003"

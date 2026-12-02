@@ -77,7 +77,7 @@ export class RestrictedPrivateWrite{
   private prune(){
     for(const [key,s] of this.sessions)if(!s.publishing&&s.deadlineMs<=Date.now())this.drop(key,s);
   }
-  async run(proof:VerifiedOperationJournal,raw:unknown,verify:(mutated:boolean)=>Promise<void>):Promise<unknown>{
+  async run(proof:VerifiedOperationJournal,raw:unknown,verify:(mutated:boolean)=>Promise<void>,baseStore:KeyValueStore=this.store):Promise<unknown>{
     const parsed=request.safeParse(raw);
     if(!parsed.success)throw new BrowserError('INVALID_INPUT','Invalid restricted private write request.');
     const req=parsed.data,p=proof.writePublication;
@@ -95,7 +95,7 @@ export class RestrictedPrivateWrite{
     const fence=async(mutated=false)=>{
       if(proof.deadlineMs<=Date.now())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Restricted write deadline expired.');
       await verify(mutated);
-      if(kind)await verifyRunningBatchStep(this.store,proof,kind,stepIndex,stepId,
+      if(kind)await verifyRunningBatchStep(baseStore,proof,kind,stepIndex,stepId,
         req.action==='preflight'?undefined:p.segment,mutated);
       if(proof.deadlineMs<=Date.now())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Restricted write deadline expired during authorization.');
       if(req.action!=='preflight'&&this.sessions.get(key)!==current)
@@ -114,10 +114,10 @@ export class RestrictedPrivateWrite{
         if(stepIndex!==undefined||proof.tool!==req.tool)throw denied();
         await fence();
       }
-      const objects=new BoundObjectStore(this.store,{bindingPrefix,epochPrefix,epoch,readOnly:true,assertCurrent:()=>fence()},64*MiB);
+      const objects=new BoundObjectStore(baseStore,{bindingPrefix,epochPrefix,epoch,readOnly:true,assertCurrent:()=>fence()},64*MiB);
       await adoptBoundLocal(objects);
       const view=await objects.localView();
-      const unresolved=await readUnresolvedJournals(this.store,epochPrefix);
+      const unresolved=await readUnresolvedJournals(baseStore,epochPrefix);
       let allowsNative=false,rules:string[]=[],preflightSequence:number|undefined;
       let requests:BrowserToolArgs<'fetch_url'>['requests']|undefined,slugs:string[]|undefined;
       if(req.tool==='page_eval'){
@@ -194,7 +194,7 @@ export class RestrictedPrivateWrite{
       if(current.stage?.nativeDispatched)throw stale();
       if(current.stage?.nativePrepared){
         current.stage.nativePrepared.journal.state='REJECTED';
-        await this.store.set(current.stage.nativePrepared.journalKey,current.stage.nativePrepared.journal).catch(()=>undefined);
+        await baseStore.set(current.stage.nativePrepared.journalKey,current.stage.nativePrepared.journal).catch(()=>undefined);
       }
       this.drop(key,current);return {aborted:true};
     }
@@ -247,7 +247,7 @@ export class RestrictedPrivateWrite{
     }
     if(current.allowsNative&&current.kind==='fetch_url'){
       const nativeOutcome=await runNativeRestrictedLifecycle({
-        req,proof,baseStore:this.store,bindingPrefix,epochPrefix,epoch,baseRevision:current.baseRevision,stage,fence,assertIdle,
+        req,proof,baseStore,bindingPrefix,epochPrefix,epoch,baseRevision:current.baseRevision,stage,fence,assertIdle,
         markPublishing:()=>{current.publishing=true;},
         dropSession:()=>{this.drop(key,current);},
         releaseNativeBefore:()=>{if(stage.nativeBefore){this.reserved-=stage.nativeBefore.reserved;stage.nativeBefore=undefined;}},
@@ -264,17 +264,17 @@ export class RestrictedPrivateWrite{
     current.publishing=true;
     const rootKey=epochPrefix+':root:local';
     const casState:RestrictedCasState={
-      rootKey,beforeRoot:await this.store.get(rootKey),attempted:false,allowNativeRecords:false,
-      missingCompareAndSet:()=>{if(!this.store.compareAndSet)throw new BrowserError('STORAGE_UNSUPPORTED','Atomic Binding publication unavailable.');},
+      rootKey,beforeRoot:await baseStore.get(rootKey),attempted:false,allowNativeRecords:false,
+      missingCompareAndSet:()=>{if(!baseStore.compareAndSet)throw new BrowserError('STORAGE_UNSUPPORTED','Atomic Binding publication unavailable.');},
     };
     const guard=()=>fence(casState.attempted);
     try{
       casState.missingCompareAndSet();
-      const store=createRestrictedBindingStore(this.store,bindingPrefix,epochPrefix,epoch,guard,proof.deadlineMs,casState);
+      const store=createRestrictedBindingStore(baseStore,bindingPrefix,epochPrefix,epoch,guard,proof.deadlineMs,casState);
       const objects=new BoundObjectStore(store,{bindingPrefix,epochPrefix,epoch,readOnly:false,assertCurrent:guard},64*MiB);
       await adoptBoundLocal(objects);
       if((await objects.localView()).revision.value!==current.baseRevision||
-        JSON.stringify(await this.store.get(rootKey))!==JSON.stringify(casState.beforeRoot))throw stale();
+        JSON.stringify(await baseStore.get(rootKey))!==JSON.stringify(casState.beforeRoot))throw stale();
       if(current.kind==='fetch_generator'){
         const fileMap:Record<string,Uint8Array>=Object.create(null);
         for(const file of stage.files)fileMap[file.path]=file.bytes!;
