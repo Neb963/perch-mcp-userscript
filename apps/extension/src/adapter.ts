@@ -407,7 +407,8 @@ export class NativeAdapter {
     return selected;
   }
   getSnapshot(): Promise<NativeSnapshot> { return this.snapshot(); }
-  async applyFiles(writes: FileWrite[], expectedRevision: string, onDispatch?: () => Promise<void>, assertCurrent?: () => Promise<void>): Promise<MutationResult> {
+  async applyFiles(writes: FileWrite[], expectedRevision: string, onDispatch?: () => Promise<void>, assertCurrent?: () => Promise<void>,
+      beforeInvoke?:(alreadyInvoked:boolean)=>void): Promise<MutationResult> {
     const report = await this.probe(); if (!report.ready) throw new BrowserError('TAB_BUSY', 'Native source write interfaces not ready.'); this.assertMutationReady(); if (!report.sourceWrite) throw new BrowserError('UNSUPPORTED_INTERFACE', 'Native source setter interfaces unavailable.');
     let expected = await this.snapshot(); if (expected.revision !== expectedRevision) throw new BrowserError('STALE_REVISION', 'Source changed before native mutation.');
     const names = new Set<string>(); for (const write of writes) { canonicalPath(write.path); if (write.path.startsWith('scratch/') || write.path.startsWith('imports/')) throw new BrowserError('PATH_DENIED', 'Not a native source path.'); if (names.has(write.path.toLowerCase())) throw new BrowserError('PATH_DENIED', 'Duplicate/colliding write path.'); names.add(write.path.toLowerCase()); if ((write.path === 'main.pjs' || write.path === 'index.html') && write.bytes === null) throw new BrowserError('PATH_DENIED', 'Native panels cannot be deleted.'); }
@@ -440,6 +441,7 @@ export class NativeAdapter {
         await assertCurrent();
         this.assertMutationReady();
       }
+      beforeInvoke?.(invoked);
       try {
         invoked = true;
         unverifiedPath = write.path;

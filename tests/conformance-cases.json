@@ -177,6 +177,22 @@
       "description": "Verify the original segment authority expires on time and may be spent only once"
     },
     {
+      "id": "AUTH-003:local-native-publication-deadline",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R08 native publication rechecks the segment immediately after the durable dispatch await",
+      "description": "Verify expiry during native dispatch journaling preserves evidence and prevents the setter"
+    },
+    {
+      "id": "AUTH-003:local-scratch-publication-deadline",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R08 expired scratch publication leaves staged bytes and the original pointer",
+      "description": "Verify staged scratch bytes survive expiry before publication and the pointer stays unchanged"
+    },
+    {
       "id": "AUTH-003:private-compute-seal",
       "clauses": ["AUTH-003"],
       "tier": "Unit",

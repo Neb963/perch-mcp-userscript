@@ -48,8 +48,9 @@ export async function publishViaRestrictedChannel(opts: {
     [entry.path, entry.bytes === null ? null : await digest(entry.bytes)]));
   const beforeNativeRevision = beforeNative?.revision ?? null;
   const publication = await digest(JSON.stringify([versionOrTool, beforeNativeRevision, token, writeSet]));
+  let permit:ActiveSegmentPermit|void;
   try {
-    await context.permit('source-publication', publication,opts.sealStagedCompute?{publication:{writes:writeSet}}:undefined);
+    permit=await context.permit('source-publication', publication,opts.sealStagedCompute?{publication:{writes:writeSet}}:undefined);
   } catch (error) {
     if (!opts.wrapPermitError) throw error;
     const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'REVOKED';
@@ -85,6 +86,7 @@ export async function publishViaRestrictedChannel(opts: {
     if (stage?.staged !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted staging acknowledgement is invalid.');
     await uploadChunks('write', writes);
     await assertCurrent();
+    permit?.consume();
     onStartPublication();
     const result = await channel(key, { action: 'publish', token }) as { revision?: unknown } | null;
     if (typeof result?.revision !== 'string' || !/^\d+:[a-f0-9]{64}$/.test(result.revision))
@@ -111,7 +113,10 @@ export async function publishViaRestrictedChannel(opts: {
       const ack = await channel(key, { action: 'dispatch_native', token }) as { dispatched?: unknown } | null;
       if (ack?.dispatched !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted dispatch record was not acknowledged.');
       dispatchConfirmed = true;
-    }, assertCurrent);
+    },assertCurrent,alreadyInvoked=>{
+      if(alreadyInvoked)permit?.assertCurrent();
+      else permit?.consume();
+    });
   } catch (error) {
     if (dispatched && !dispatchConfirmed) {
       onStartPublication();
@@ -188,9 +193,11 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   const maxWrites = args.access.maxWrites ?? 64;
   if(context.envelope.tool==='batch'&&stepIndex===undefined)
     throw new BrowserError('SCOPE_DENIED','Exact batch step required.');
-  if (viewRules.length)
-    await context.permit('read-view', await digest(readViewPermitPayload(context.envelope.target,args.access,pins,stepIndex)));
+  const viewPermit=viewRules.length
+    ?await context.permit('read-view',await digest(readViewPermitPayload(context.envelope.target,args.access,pins,stepIndex)))
+    :undefined;
   await context.assertCurrent();
+  viewPermit?.consume();
   // Pure computation and native read-only access do not authorize a private manifest read.
   // Publication needs the local revision, including for native writes.
   const needsLocalView = writeRules.length > 0 || viewRules.some(rule=>!native(rule));
@@ -482,19 +489,21 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     const writeSet=await Promise.all(writes.map(async (entry):Promise<StagedPublication['writes'][number]>=>
       [entry.path,entry.bytes===null?null:await digest(entry.bytes)]));
     const publication=await digest(JSON.stringify([version,beforeNativeRevision,publicationView,writeSet]));
-    try{await context.permit('source-publication',publication,{publication:{writes:writeSet}});}
-    catch(error){
-      const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
-      throw new ExecutionError(code,'Staged write publication was denied or unavailable.');
-    }
+    const authorizePublication=async()=>{
+      try{return await context.permit('source-publication',publication,{publication:{writes:writeSet}});}
+      catch(error){
+        const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
+        throw new ExecutionError(code,'Staged write publication was denied or unavailable.');
+      }
+    };
     await assertComputeCurrent();
     if(before){
-      const result=await context.vfs.writeBatch(writes,before.revision,context.envelope.operationId,assertComputeCurrent);
+      const result=await context.vfs.writeBatch(writes,before.revision,context.envelope.operationId,assertComputeCurrent,authorizePublication);
       if(result.status!=='SUCCEEDED')
         throw new ExecutionError(result.error?.code??'EFFECT_UNKNOWN','Guest publication requires reconciliation.',result.status);
       revision=result.revision;
     }else{
-      const result=await context.vfs.writeLocalBatch(writes,publicationView,context.envelope.operationId,assertComputeCurrent);
+      const result=await context.vfs.writeLocalBatch(writes,publicationView,context.envelope.operationId,assertComputeCurrent,authorizePublication);
       revision=result.value;
     }
   }
@@ -738,9 +747,9 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
     });
     return { imports: revisions, localRevision: { value: published.revision, verified: true } };
   }
-  await context.permit('source-publication', await digest(JSON.stringify(revisions)));
+  const publicationDigest=await digest(JSON.stringify(revisions));
   const revision = await context.vfs.publishImportedFiles(names, imports, local!.revision.value,
-    context.envelope.operationId, context.assertCurrent);
+    context.envelope.operationId,context.assertCurrent,()=>context.permit('source-publication',publicationDigest));
   return {imports:revisions,localRevision:revision};
   } finally {
     if (writePrivate && privateKey && privateToken && !publicationStarted)
@@ -814,7 +823,7 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     operationKey:operation.operationKey,
     transferRecoveryOnly: operation.transferRecoveryOnly,
     assertCurrent:context.assertCurrent,
-    authorizePublication: async input=>{await action.permit('source-publication',input.digest);},
+    authorizePublication: input=>action.permit('source-publication',input.digest),
   });
   const run = async (name: BrowserToolV2, args: Record<string,unknown>, stepIndex?:number) => {
     await context.assertCurrent();

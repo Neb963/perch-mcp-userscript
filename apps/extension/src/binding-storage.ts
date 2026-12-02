@@ -414,7 +414,7 @@ export class BoundObjectStore {
   private async retainedAdoptable(): Promise<Set<string>> {
     return parseAdoptable(await this.store.get(this.adoptableKey));
   }
-  async put(name: string, input: Uint8Array, beforePublish?: () => void | Promise<void>): Promise<void> {
+  async put(name: string, input: Uint8Array, beforePublish?: () => void | Promise<void>, beforeInvoke?:()=>void): Promise<void> {
     await this.writable();
     const key = this.rootKey(name);
     if (input.length > this.maxBytes) throw new BrowserError('QUOTA_EXCEEDED', 'Binding object exceeds capacity.');
@@ -502,6 +502,7 @@ export class BoundObjectStore {
       // Reserve and durably mark the exact prior/intended publication before
       // obtaining the final permit; a crash cannot erase the staged evidence.
       await this.store.set(pendingKey,publishing);
+      const stageDigest=this.store.publishBindingRoot?await digest(JSON.stringify(publishing)):undefined;
       await this.writable();
       if (beforePublish) await beforePublish();
       // Permit acquisition can await remote work. Recheck the exact pointer and
@@ -509,13 +510,14 @@ export class BoundObjectStore {
       await this.writable();
       if (!samePointer(await this.store.get(key),previousPhysical))
         throw new BrowserError('STALE_REVISION','Binding manifest changed before publication.');
+      beforeInvoke?.();
       rootAttempted = true;
       let failure: unknown;
       let writeFailed = false;
       try {
         if(this.store.publishBindingRoot) {
           const committed=await this.store.publishBindingRoot(this.scope.bindingPrefix,this.scope.epoch,
-            name,stageId,await digest(JSON.stringify(publishing)));
+            name,stageId,stageDigest!);
           if(!committed)throw new BrowserError('STALE_REVISION','Binding manifest changed before atomic publication.');
         } else await this.store.set(key, root);
       }
@@ -553,7 +555,8 @@ export class BoundObjectStore {
       }
       throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication could not be verified. Preserve its staged evidence.');
     } catch (error) {
-      if(error instanceof BrowserError&&error.code==='STALE_REVISION')preserveStage=true;
+      if(error instanceof BrowserError&&(error.code==='STALE_REVISION'||beforeInvoke&&['TIMEOUT','CANCELLED','REVOKED'].includes(error.code)))
+        preserveStage=true;
       if (rootAttempted)
         throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication requires exact readback reconciliation.');
       throw error;

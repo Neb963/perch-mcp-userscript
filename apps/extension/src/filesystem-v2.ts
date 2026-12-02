@@ -4,6 +4,7 @@ import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equa
   type FileWrite } from './native-types.js';
 import {checkTransfer,assertOpenTransferPrefix,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation} from './transfer-state.js';
 import type { VirtualFileSystem, WorkspaceSnapshot } from './vfs.js';
+import type { ActiveSegmentPermit } from './segment-invocation.js';
 
 type Preconditions = { expectedSourceRevision?: string; expectedLocalRevision?: string };
 interface FileCondition { ifSha256?: string; ifAbsent?: true }
@@ -28,7 +29,7 @@ export interface FilesystemCallScope {
   assertCurrent: () => void | Promise<void>;
   beforePublication?: () => Promise<void>;
   authorizePublication: (value: {digest: string; paths: string[]; expectedSourceRevision?: string;
-    expectedLocalRevision?: string}) => Promise<void>;
+    expectedLocalRevision?: string}) => Promise<ActiveSegmentPermit|void>;
 }
 type TransferCall = Exclude<FilesystemArgs<'write'>, {mode?: 'inline'}>;
 type TransferStorage = Pick<VirtualFileSystem,'store'|'assertLocalRoom'|'transferPublicationReceipt'> & {
@@ -318,19 +319,23 @@ export class FilesystemV2 {
     const native = writes.some(write=>nativePath(write.path));
     const writeDigests = await Promise.all(writes.map(async write => [write.path, write.bytes === null ? null : await digest(write.bytes)]));
     const writeSetDigest = await digest(JSON.stringify([name, before?.nativeRevision ?? null, localRevisionValue, writeDigests]));
-    await scope.authorizePublication({digest: writeSetDigest, paths: writes.map(write => write.path),
-      expectedSourceRevision: before?.nativeRevision, expectedLocalRevision: localRevisionValue});
-    await scope.assertCurrent();
-    const publicationFence = scope.beforePublication ? async () => {
+    const authorizePublication = async () => {
       await scope.assertCurrent();
-      await scope.beforePublication!();
+      const permit=await scope.authorizePublication({digest:writeSetDigest,paths:writes.map(write=>write.path),
+        expectedSourceRevision:before?.nativeRevision,expectedLocalRevision:localRevisionValue});
       await scope.assertCurrent();
-    } : scope.assertCurrent;
+      if(scope.beforePublication){
+        await scope.beforePublication();
+        await scope.assertCurrent();
+      }
+      permit?.assertCurrent();
+      return permit;
+    };
     if (!native) {
-      const localRevision = await this.vfs.writeLocalBatch(writes, localRevisionValue, scope.operationId, publicationFence);
+      const localRevision=await this.vfs.writeLocalBatch(writes,localRevisionValue,scope.operationId,scope.assertCurrent,authorizePublication);
       return {status: 'SUCCEEDED', committed: writes.map(write => write.path), localRevision};
     }
-    const result = await this.vfs.writeBatch(writes,before!.revision,scope.operationId,publicationFence);
+    const result=await this.vfs.writeBatch(writes,before!.revision,scope.operationId,scope.assertCurrent,authorizePublication);
     const localRevision = result.status === 'SUCCEEDED'
       ? await this.vfs.localView().then(view => view.revision, () => ({value: null, verified: false, reason: 'READBACK_UNAVAILABLE'}))
       : undefined;

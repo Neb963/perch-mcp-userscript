@@ -96,6 +96,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **AUTH-003.05** [Unit] Verify the original staged compute seal in the privileged store before accepting a write set, chunk or publication. Cases: `AUTH-003:private-compute-seal`.
 - **AUTH-003.06** [Unit] Keep the original segment window immutable. Reject repeat invocation, cancellation and expiry using the elapsed deadline, including after a wall-clock change. Cases: `AUTH-003:local-segment-deadline`, `AUTH-003:local-segment-cancellation`.
 - **AUTH-003.07** [Integration] Clamp the issued segment to the operation, original lease and five-second deadline. Keep the same issuance window when verifying an already consumed capture segment. Cases: `AUTH-003:issued-segment-window`, `CAP-001:original-permit`.
+- **AUTH-003.08** [Unit] Stage normal file publication before acquiring the permit. Recheck the original permit synchronously before invoking the native setter or submitting the staged root publication. An expired permit preserves staged data and forbids publication. Cases: `AUTH-003:local-native-publication-deadline`, `AUTH-003:local-scratch-publication-deadline`.
 
 **AUTH-004 — Results and recovery.** [Integration]
 - **AUTH-004.01** [Integration] Authorize operation_status/cancel_operation by original Connector/Grant/Workspace/gens & underlying op perm (no extra WRITE_SOURCE), even paused/offline; recheck pre-disclosure; revocation/reassignment blocks model access keeping operator receipts (I1,I6). Cases: `AUTH-004:original-scope`, `OP-002:projection-revocation`.

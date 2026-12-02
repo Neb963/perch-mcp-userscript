@@ -6,6 +6,7 @@ import { FilesystemV2, type FilesystemCallScope } from '../../apps/extension/src
 import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
 import { MemoryStore } from '../../apps/extension/src/storage.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
+import { retainSegmentPermit } from '../../apps/extension/src/segment-invocation.js';
 
 async function fixture(n = 4, store = new MemoryStore()) {
   let pjs = 'output\n  line\n';
@@ -91,6 +92,54 @@ test('exact multi-file preflight, zero-byte scratch and protected native rename'
   assert.equal(f.files.has('f0.bin'), false);
   assert.deepEqual(f.files.get('replacement.bin'), source);
   assert.equal(f.permits(), 2);
+});
+
+test('REM-R08 native publication rechecks the segment immediately after the durable dispatch await',async t=>{
+  let monotonic=0;
+  t.mock.method(performance,'now',()=>monotonic);
+  class DelayedDispatchStore extends MemoryStore {
+    override async set<T>(key:string,value:T):Promise<void>{
+      await super.set(key,value);
+      if(key.includes(':journal:')&&value&&typeof value==='object'&&'state' in value&&value.state==='DISPATCHED')
+        monotonic+=5000;
+    }
+  }
+  const f=await fixture(1,new DelayedDispatchStore());
+  const scope={...f.scope,authorizePublication:async()=>{
+    const now=Date.now();
+    return retainSegmentPermit({issuedAt:now,expiresAt:now+5000},()=>{},()=>false);
+  }};
+  await assert.rejects(f.filesystem.run('write',{files:[{path:'src/segment.bin',encoding:'utf8',content:'fixture',ifAbsent:true}]},scope),
+    expectCode('TIMEOUT'));
+  assert.equal(f.files.has('segment.bin'),false);
+  const journals=(await f.store.list()).filter(key=>key.includes(':journal:'));
+  assert.equal(journals.length,1);
+  assert.equal((await f.store.get<{state:string}>(journals[0]!))?.state,'REJECTED');
+});
+
+test('REM-R08 expired scratch publication leaves staged bytes and the original pointer',async t=>{
+  let monotonic=0,armed=false;
+  t.mock.method(performance,'now',()=>monotonic);
+  class DelayedPointerStore extends MemoryStore {
+    override async get<T>(key:string):Promise<T|undefined>{
+      const value=await super.get<T>(key);
+      if(armed&&key.endsWith(':root:local')){armed=false;monotonic+=5000;}
+      return value;
+    }
+  }
+  const f=await fixture(1,new DelayedPointerStore({atomicBindingRoots:true}));
+  const previous=(await f.vfs.localView()).revision.value;
+  const scope={...f.scope,authorizePublication:async()=>{
+    assert.ok((await f.store.list()).some(key=>key.includes(':stage:')));
+    const now=Date.now();
+    armed=true;
+    return retainSegmentPermit({issuedAt:now,expiresAt:now+5000},()=>{},()=>false);
+  }};
+  await assert.rejects(f.filesystem.run('write',{files:[{path:'scratch/segment.txt',encoding:'utf8',content:'fixture',ifAbsent:true}]},scope),
+    expectCode('TIMEOUT'));
+  assert.equal((await f.vfs.localView()).revision.value,previous);
+  assert.equal((await f.vfs.localView()).files.length,0);
+  assert.ok((await f.store.list()).some(key=>key.includes(':stage:')));
 });
 
 test('binary transfer retry is scoped, exact and cannot commit twice', async () => {
