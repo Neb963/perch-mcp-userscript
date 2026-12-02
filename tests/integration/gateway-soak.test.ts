@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { createCapacityHarness } from "./gateway-capacity-harness.js";
+import { createCapacityHarness, type CapacityFixture } from "./gateway-capacity-harness.js";
 import { developmentFixtureFlags, issueSyntheticToken, syntheticMcp, upgradeSyntheticDevelopment } from "../fixtures/optimization-client.js";
 
 const DURATION_MS = 30 * 60_000;
 const SESSION_COUNT = 20;
+interface Session {
+  f: CapacityFixture;
+  target: string;
+  token: string;
+  samples: number[];
+}
 function p95(samples: readonly number[]) {
   assert.ok(samples.length > 0);
   const sorted = [...samples].sort((a,b) => a-b);
@@ -16,13 +22,12 @@ const operationKey = () => "k2." + Date.now() + "." + crypto.randomUUID();
 test("20 isolated v2 OAuth/MCP sessions sustain a 30-minute read soak and bounded queue rejection", { timeout: 34 * 60_000 }, async () => {
   const h = await createCapacityHarness(SESSION_COUNT, developmentFixtureFlags);
   try {
-    const sessions = [];
+    const sessions: Session[] = [];
     for (const f of h.fixtures) {
       const target = await upgradeSyntheticDevelopment(h,f);
       const token = await issueSyntheticToken(h,f);
-      sessions.push({f,target,token,samples:[] as number[]});
+      sessions.push({f,target,token,samples:[]});
     }
-    type Session = (typeof sessions)[number];
     const readArgs = (s: Session) => ({target:s.target,operationKey:operationKey(),files:[{path:"main.pjs"}]});
     async function cycle(s: Session) {
       const start = performance.now(), args = readArgs(s);
