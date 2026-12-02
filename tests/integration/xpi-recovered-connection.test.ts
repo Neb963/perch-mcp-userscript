@@ -18,7 +18,7 @@ test("recovered XPI: real gateway, privileged document broker, exact lease admis
     RECOVERY_SECRET:recoverySecret,DEVELOPMENT_CONTRACT_V2_ENABLED:"true",
     DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:"true",BINARY_PAYLOADS_ENABLED:"true",
   });
-  const durable=new MemoryStore();
+  const durable=new MemoryStore({atomicBindingRoots:true});
   const listeners:Array<(raw:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined>=[];
   const manager:ExtensionSender={id:"perch-mcp@neb963.local",frameId:0,
     url:"moz-extension://fixture/manager.html",origin:"moz-extension://fixture"};

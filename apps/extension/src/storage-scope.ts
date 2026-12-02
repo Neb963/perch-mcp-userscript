@@ -105,10 +105,8 @@ export function classifyScopedKey(
     // storage write/delete may never forge, replace or erase the fence.
     if(suffix==="superseded"&&op!=="get"&&op!=="list")return "deny";
     if(suffix.startsWith("compat:")){
-      const stable=epoch===1&&(suffix.startsWith("compat:lifecycle:")||
-        suffix==="compat:backup-signing-key:"+scope.installationId);
-      if(stable)return suffix.startsWith("compat:backup-signing-key:")&&
-        op==="delete"?"deny":"current";
+      if(suffix.startsWith('compat:backup-signing-key:'))return 'deny';
+      if(epoch===1&&suffix.startsWith('compat:lifecycle:'))return 'current';
       if(epoch<scope.epoch)return op==="get"?"historical-read":"deny";
       // A locally staged journal, draft or artifact never authorizes any
       // provider mutation; its caller must independently hold READ_SOURCE.

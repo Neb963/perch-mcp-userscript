@@ -1,3 +1,4 @@
+import type { BackupProof } from './backup-signing.js';
 import type { BindingPhysicalCapacity } from './binding-physical-usage.js';
 import type { TransactionFence } from './local-authority.js';
 /** Browser-native data only. Never project native account/store objects. */
@@ -6,7 +7,34 @@ export interface NativeSnapshot { identity: NativeIdentity; files: Record<string
 export interface FileWrite { path: string; bytes: Uint8Array | null }
 export interface MutationResult { status: 'SUCCEEDED' | 'PARTIAL' | 'UNKNOWN'; revision: string; nativeRevision?: string; committed: string[]; uncertainPaths?: string[]; error?: { code: string; message: string; recovery: string } }
 export interface CapabilityReport { adapterVersion: 1; ready: boolean; identity?: NativeIdentity; sourceRead: boolean; sourceWrite: boolean; sourceWriteBlocked: string[]; nativeSave: boolean; preview: boolean; dirty: boolean; blocked: string[]; liveExternalWritesEnabled: boolean }
-export interface KeyValueStore { get<T>(key: string): Promise<T | undefined>; set<T>(key: string, value: T, fence?: TransactionFence): Promise<void>; /** Privileged atomic insert, not exposed as a general content RPC. */ setIfAbsent?<T>(key: string, value: T, fence?: TransactionFence): Promise<boolean>; /** Privileged compare-and-set, never exposed as a generic RPC. */ compareAndSet?<T>(key:string,expected:unknown,value:T,fence?:TransactionFence):Promise<boolean>; compareAndDelete?(key:string,expected:unknown,fence?:TransactionFence):Promise<boolean>; publishBindingRoot?(prefix:string,epoch:number,name:string,stageId:string,digest:string,fence?:TransactionFence):Promise<boolean>; stageTransfer?(journalKey:string,args:unknown):Promise<unknown>; privateCompute?(journalKey:string,args:unknown):Promise<unknown>; writePrivate?(journalKey:string,args:unknown):Promise<unknown>; getOperationJournal?<T>(key:string):Promise<T|undefined>; setOperationJournal?<T>(key:string,value:T):Promise<void>; /** Privileged quota check includes sealed Operation records without disclosing their keys or values. */ bindingPhysicalCapacity?(bindingPrefix:string):Promise<BindingPhysicalCapacity>; checkBindingRoom?(bindingPrefix:string,epoch:number,additionalBytes:number,additionalRecords:number,maxBytes:number):Promise<void>; /** Fixed exact-Binding checkpoint retention; privileged transaction in Firefox. */ pruneBindingCheckpoints?(bindingPrefix: string, epoch: number, fence?:TransactionFence): Promise<number>; collectBindingOrphans?(bindingPrefix: string, epoch: number, fence?:TransactionFence): Promise<number>; pruneBindingOperations?(bindingPrefix: string, epoch: number, fence?:TransactionFence): Promise<number>; pruneBindingTransfers?(bindingPrefix: string, epoch: number, fence?:TransactionFence): Promise<number>; setBindingCheckpointPin?(bindingPrefix: string, epoch: number, ownerEpoch: number, id: string, pinned: boolean, fence?:TransactionFence): Promise<void>; delete(key: string, fence?:TransactionFence): Promise<void>; list(): Promise<string[]> }
+export interface KeyValueStore {
+  get<T>(key: string): Promise<T | undefined>;
+  set<T>(key: string, value: T, fence?: TransactionFence): Promise<void>;
+  /** Privileged atomic insert, not exposed as a general content RPC. */
+  setIfAbsent?<T>(key: string, value: T, fence?: TransactionFence): Promise<boolean>;
+  /** Privileged compare-and-set, never exposed as a generic RPC. */
+  compareAndSet?<T>(key:string,expected:unknown,value:T,fence?:TransactionFence):Promise<boolean>;
+  compareAndDelete?(key:string,expected:unknown,fence?:TransactionFence):Promise<boolean>;
+  publishBindingRoot?(prefix:string,epoch:number,name:string,stageId:string,digest:string,fence?:TransactionFence):Promise<boolean>;
+  stageTransfer?(journalKey:string,args:unknown):Promise<unknown>;
+  privateCompute?(journalKey:string,args:unknown):Promise<unknown>;
+  writePrivate?(journalKey:string,args:unknown):Promise<unknown>;
+  getOperationJournal?<T>(key:string):Promise<T|undefined>;
+  setOperationJournal?<T>(key:string,value:T):Promise<void>;
+  /** Archive signatures and verification results. Signing material stays in the background. */
+  backupProof?(prefix:string,epoch:number,digest:string,signature?:string):Promise<BackupProof>;
+  /** Privileged quota checks include sealed Operation records and protect their contents. */
+  bindingPhysicalCapacity?(bindingPrefix:string):Promise<BindingPhysicalCapacity>;
+  checkBindingRoom?(bindingPrefix:string,epoch:number,additionalBytes:number,additionalRecords:number,maxBytes:number):Promise<void>;
+  /** Fixed exact-Binding checkpoint retention in a privileged Firefox transaction. */
+  pruneBindingCheckpoints?(bindingPrefix: string, epoch: number, fence?:TransactionFence): Promise<number>;
+  collectBindingOrphans?(bindingPrefix: string, epoch: number, fence?:TransactionFence): Promise<number>;
+  pruneBindingOperations?(bindingPrefix: string, epoch: number, fence?:TransactionFence): Promise<number>;
+  pruneBindingTransfers?(bindingPrefix: string, epoch: number, fence?:TransactionFence): Promise<number>;
+  setBindingCheckpointPin?(bindingPrefix: string, epoch: number, ownerEpoch: number, id: string, pinned: boolean, fence?:TransactionFence): Promise<void>;
+  delete(key: string, fence?:TransactionFence): Promise<void>;
+  list(): Promise<string[]>;
+}
 export class BrowserError extends Error {
   constructor(public readonly code: string, message: string, public readonly recovery = 'Inspect workspace_status and reconcile before retrying.') { super(message); this.name = 'BrowserError'; }
 }

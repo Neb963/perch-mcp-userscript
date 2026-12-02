@@ -100,7 +100,7 @@ test("Workspace-only legacy bytes and names remain quarantined even after reassi
 
 test("operator install signing key is neither foreign-accessible nor a wildcard for metadata",()=>{
   const signer=key(own,"workspaceA",3,5,hash,1,"compat:backup-signing-key:"+own);
-  assert.equal(classifyScopedKey(signer,"get",scope),"current");
+  for(const op of ["get","set","delete","list"] as const)assert.equal(classifyScopedKey(signer,op,scope),"deny");
   assert.deepEqual(filterScopedKeys([signer],scope),[]);
   assert.equal(classifyScopedKey("perch:backup-signing-key:"+own,"get",scope),"deny");
   assert.equal(classifyScopedKey("perch:backup-signing-key:other","get",scope),"deny");

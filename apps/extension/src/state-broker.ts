@@ -1,3 +1,4 @@
+import {backupSigningProof,type BackupProof} from './backup-signing.js';
 import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
 import { withTransactionFence, type LocalAuthorityGeneration } from "./local-authority.js";
@@ -63,7 +64,7 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "publish_root" | "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
+export type StorageOperation = "backup_proof" | "publish_root" | "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
   requestId: string;
@@ -141,6 +142,13 @@ function validRootPublication(value:unknown):value is RootPublicationRequest{
     typeof row.stageId==="string"&&/^[a-f0-9-]{36}$/.test(row.stageId)&&
     typeof row.digest==="string"&&/^[a-f0-9]{64}$/.test(row.digest);
 }
+function validBackupRequest(value:unknown):value is {digest:string;signature?:string}{
+  if(!value||typeof value!=='object'||Array.isArray(value))return false;
+  const row=value as Record<string,unknown>;
+  return Object.keys(row).every(key=>key==='digest'||key==='signature')&&
+    typeof row.digest==='string'&&/^[a-f0-9]{64}$/.test(row.digest)&&
+    (!hasOwn(row,'signature')||typeof row.signature==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(row.signature));
+}
 function hasOwn(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value,key);
 }
@@ -151,10 +159,10 @@ export function parseStateRequest(value: unknown): StateRequest {
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
       !REQUEST_ID.test(row.requestId) ||
-      !["publish_root","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
+      !["backup_proof","publish_root","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
-  const allowed=op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
+  const allowed=op==="backup_proof"||op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
     op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
       op==="prune_checkpoints"||op==="collect_orphans"||op==="prune_operations"||op==="prune_transfers" ? ["type","requestId","op","key"] :
       ["type","requestId","op","key"];
@@ -166,10 +174,11 @@ export function parseStateRequest(value: unknown): StateRequest {
   } else {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
-    if (op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+    if (op==="backup_proof"||op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
     if(op==="pin_checkpoint"&&!validPinRequest(row.value))throw invalid();
     if(op==="check_binding_room"&&!validRoomRequest(row.value))throw invalid();
     if(op==="publish_root"&&!validRootPublication(row.value))throw invalid();
+    if(op==="backup_proof"&&!validBackupRequest(row.value))throw invalid();
   }
   let json: string | undefined;
   try { json=JSON.stringify(row); } catch { throw invalid(); }
@@ -310,7 +319,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const receiptRequest=OPERATOR_RECEIPT.test(key);
         const stopRequest=OPERATOR_STOP.exec(key);
         const controlRequest=receiptRequest||!!stopRequest;
-        const globalRequest=req.op!=="publish_root"&&req.op!=="check_binding_room"&&req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&req.op!=="collect_orphans"&&req.op!=="prune_operations"&&req.op!=="prune_transfers"&&classifyScopedKey(key,req.op,null)==="global";
+        const globalRequest=req.op!=="backup_proof"&&req.op!=="publish_root"&&req.op!=="check_binding_room"&&req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&req.op!=="collect_orphans"&&req.op!=="prune_operations"&&req.op!=="prune_transfers"&&classifyScopedKey(key,req.op,null)==="global";
         // A stale lease must not prevent pairing recovery or exact
         // installation-owned operator metadata access. No bound data are
         // admitted through this path.
@@ -416,8 +425,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           await postflight(false);
           return {ok:true,requestId:req.requestId,keys:page,nextCursor};
         }
-        if(req.op==="publish_root"||req.op==="check_binding_room"||req.op==="prune_checkpoints"||req.op==="pin_checkpoint"||req.op==="collect_orphans"||req.op==="prune_operations"||req.op==="prune_transfers"){
-          if(!verified||!verified.permissions.includes("READ_SOURCE")||(req.op!=="prune_operations"&&!verified.permissions.includes("WRITE_SOURCE")))
+        if(req.op==="backup_proof"||req.op==="publish_root"||req.op==="check_binding_room"||req.op==="prune_checkpoints"||req.op==="pin_checkpoint"||req.op==="collect_orphans"||req.op==="prune_operations"||req.op==="prune_transfers"){
+          if(!verified||!verified.permissions.includes("READ_SOURCE")||(req.op!=="prune_operations"&&req.op!=="backup_proof"&&!verified.permissions.includes("WRITE_SOURCE")))
             return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
           const prefix=["perch","binding-v2",verified.installationId,verified.workspaceId,
             verified.assignmentGeneration,verified.bindingGeneration,verified.nativeIdentityDigest].join(":");
@@ -426,6 +435,17 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           if(key!==prefix+":epoch:"+verified.epoch)
             throw new BrowserError("STALE_EPOCH","Checkpoint maintenance caller scope changed.");
           await postflight(false);
+          if(req.op==='backup_proof'){
+            if(!validBackupRequest(req.value))throw new BrowserError('INVALID_INPUT','Invalid source archive proof request.');
+            const pairing=await operatorReceiptPrefix();
+            if(!pairing)throw new BrowserError('PAIRING_APPROVAL_REQUIRED','Approve the active pairing before signing archives.');
+            await postflight(false);
+            const key=prefix+':epoch:1:compat:backup-signing-key:'+verified.installationId;
+            const proof=await backupSigningProof(scopedStore,key,req.value.digest,req.value.signature);
+            if(pairing!==await operatorReceiptPrefix())throw new BrowserError('STALE_EPOCH','The approved archive signer changed.');
+            await postflight(req.value.signature===undefined);
+            return {ok:true,requestId,value:proof};
+          }
           if(req.op==="publish_root"){
             if(!scopedStore.publishBindingRoot||!validRootPublication(req.value))
               throw new BrowserError("STORAGE_UNSUPPORTED","Atomic Binding root publication unavailable.");
@@ -647,7 +667,7 @@ export class BackgroundStateClient implements KeyValueStore {
     const requestId=crypto.randomUUID();
     const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
     const request={type:REQUEST_TYPE,requestId,op,
-      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
+      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="backup_proof"||op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
       ...(op==="list"&&this.lastLease?{scopeRequired:true}:{}),
       ...(op==="list"&&cursor!==undefined?{cursor}:{})} as StateRequest;
     parseStateRequest(request);
@@ -733,6 +753,18 @@ export class BackgroundStateClient implements KeyValueStore {
   async checkBindingRoom(bindingPrefix:string,epoch:number,additionalBytes:number,additionalRecords:number,maxBytes:number):Promise<void>{
     await this.ask("check_binding_room",bindingPrefix+":epoch:"+epoch,
       {additionalBytes,additionalRecords,maxBytes});
+  }
+  async backupProof(prefix:string,epoch:number,digest:string,signature?:string):Promise<BackupProof>{
+    const key=prefix+':epoch:'+epoch;
+    if(!this.alias||this.alias.epochPrefix!==key)
+      throw new BrowserError('BINDING_MISMATCH','Archive proof requires the exact current Binding.');
+    const result=await this.ask('backup_proof',key,{digest,...(signature!==undefined?{signature}:{})});
+    const proof=result.ok?result.value as BackupProof|null:null;
+    if(!proof||(signature===undefined
+        ?typeof proof.signature!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(proof.signature)
+        :typeof proof.valid!=='boolean'))
+      throw new BrowserError('STORAGE_EFFECT_UNKNOWN','Archive proof acknowledgement is invalid.');
+    return proof;
   }
   async bindingPhysicalCapacity(bindingPrefix:string):Promise<BindingPhysicalCapacity>{
     if(!this.alias||this.alias.epochPrefix!==bindingPrefix+':epoch:'+this.alias.epoch)

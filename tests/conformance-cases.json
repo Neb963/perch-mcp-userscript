@@ -2432,6 +2432,16 @@
       "description": "Integration conformance verification for SCOPE-006:lease-fencing"
     },
     {
+      "id": "SCOPE-007:background-archive-signing",
+      "clauses": [
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-compat-integration.test.ts",
+      "name": "signing key is per-Binding, never raw global or enumerated; lifecycle Hold survives Epoch rotation",
+      "description": "Verify historical key identity and reject generic, stale-document and wrong-Binding access."
+    },
+    {
       "id": "SCOPE-007:staging-proof-renewal",
       "clauses": [
         "SCOPE-007"

@@ -1,0 +1,11 @@
+# Firefox compatibility and control storage
+
+| Record | Current callers and authority |
+| --- | --- |
+| Installation identity and activation record | Firefox Setup and background activation own writes. The isolated editor can read the installation identity needed to bind. Activation invalidates the previous storage generation. |
+| Pairing and approved pairing | GatewayTransport initializes, pairs, recovers and unpairs through the existing installation-global pairing record. Firefox Setup independently approves the gateway in the background. The isolated transport currently needs pairing credentials for authenticated gateway calls. This dependency must move before closing its compatibility path. |
+| Operator Stop marker | The editor manager records Stop in the approved pairing namespace. The marker is a scoped boolean. Legacy unscoped markers only inform readback of the corresponding Workspace. |
+| Transition receipts | The editor manager retains, verifies and retires exact receipts under the approved pairing prefix. They carry management intent metadata. |
+| Backup signing | The isolated editor requests an exact-Binding archive signature or verification. The background uses the original stable Epoch-1 signing record and can create a missing key with atomic insert. Generic reads, writes, deletes and listing are denied. |
+| Lifecycle Holds, artifacts and manager drafts | The compatibility mapper binds active editor access to current verified storage authority. Lifecycle Holds retain their stable Binding identity across Epoch changes. |
+| Retired operation journals and historical evidence | Exact original-Operation proof and owner recovery are separate access paths. Historic records retain their keys and bytes. |

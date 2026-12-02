@@ -1,5 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import {createHmac} from "node:crypto";
 import {MemoryStore} from "../../apps/extension/src/storage.js";
 import {BackgroundStateClient,installExtensionStateBroker,
  type ExtensionRuntime,type ExtensionSender} from "../../apps/extension/src/state-broker.js";
@@ -23,7 +24,7 @@ const lease={
  workspaceId:"workspaceA",epoch:7,bindingRevision:4,
  tabInstanceId:"tabA",leaseCredential:"secret".repeat(8),
 };
-function create(){
+function create(approveSigning=false){
  const store=new MemoryStore();
  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
  let live:VerifiedStorageScope|null=null, advertised=base, bindingCount=0,
@@ -51,8 +52,10 @@ function create(){
    throw Error("No handler");
   },
  };
- installExtensionStateBroker(runtime,store,async()=>true,async()=>live);
- return {store,client:new BackgroundStateClient(runtime),scope:(next:VerifiedStorageScope)=>{
+ installExtensionStateBroker(runtime,store,async s=>s.documentId===base.documentId&&s.tab?.id===base.tabId,async()=>live,
+   async()=>approveSigning?"perch:manager-transition:"+"a".repeat(64)+":":null);
+ return {store,client:new BackgroundStateClient(runtime),request:runtime.sendMessage,
+   from:(message:unknown,source:ExtensionSender)=>listeners[0]?.(message,source),scope:(next:VerifiedStorageScope)=>{
      advertised=next;live=next;backendRevoked=false;
    },revoke:()=>{live=null;backendRevoked=true;},binds:()=>bindingCount};
 }
@@ -95,18 +98,38 @@ test("shared local lifecycle, artifacts and manager drafts remain writable; reti
  assert.equal(await h.client.get("perch:manager-draft:v2:doc:abc"),undefined);
 });
 test("signing key is per-Binding, never raw global or enumerated; lifecycle Hold survives Epoch rotation",async()=>{
- const h=create();
+ const h=create(true);
  await h.store.set("perch:installation-id",installation);
- await h.client.bindLease(lease);
+ const prefix="perch:binding-v2:"+installation+":workspaceA:2:3:"+base.nativeIdentityDigest;
  const signing="perch:backup-signing-key:"+installation;
- await h.client.set(signing,"opaque-signing-key");
- await h.client.set("perch:lifecycle:stable",{state:"UNKNOWN"});
- assert.equal(await h.client.get(signing),"opaque-signing-key");
+ const physical=prefix+":epoch:1:compat:backup-signing-key:"+installation;
+ const historic=Buffer.alloc(32,49);
+ await h.store.set(physical,historic.toString("base64"));
+ await h.client.bindLease(lease);
+ for(const generic of [signing,physical]){
+   await assert.rejects(()=>h.client.get(generic),{code:"SCOPE_DENIED"});
+   await assert.rejects(()=>h.client.set(generic,"replacement"),{code:"SCOPE_DENIED"});
+   await assert.rejects(()=>h.client.delete(generic),{code:"SCOPE_DENIED"});
+ }
  assert.ok(!(await h.client.list()).includes(signing));
  assert.equal(await h.store.get(signing),undefined);
+ const checksum="a".repeat(64);
+ const request={type:"PERCH_EXTENSION_STORE_V1",requestId:crypto.randomUUID(),op:"backup_proof",
+   key:prefix+":epoch:7",value:{digest:checksum}};
+ assert.equal((await h.from(request,{...sender,frameId:1}) as {code?:string}|undefined)?.code,"SENDER_DENIED");
+ assert.notEqual((await h.from(request,{...sender,documentId:"former-document"}) as {ok?:boolean}|undefined)?.ok,true);
+ assert.notEqual((await h.from(request,{...sender,tab:{id:99,url:sender.url}}) as {ok?:boolean}|undefined)?.ok,true);
+ const foreign=await h.request({...request,key:request.key.replace(":workspaceA:",":workspaceB:")});
+ assert.equal((foreign as {ok:boolean}).ok,false);
+ const signed=await h.client.backupProof(prefix,7,checksum);
+ assert.equal(signed.signature,createHmac("sha256",historic).update(checksum).digest("base64"));
+ assert.equal(JSON.stringify(signed).includes(historic.toString("base64")),false);
+ await h.client.set("perch:lifecycle:stable",{state:"UNKNOWN"});
  h.scope({...base,epoch:8});
  await h.client.bindLease({...lease,epoch:8});
- assert.equal(await h.client.get(signing),"opaque-signing-key");
+ assert.deepEqual(await h.client.backupProof(prefix,8,checksum,signed.signature),{valid:true});
+ assert.deepEqual(await h.client.backupProof(prefix,8,"b".repeat(64),signed.signature),{valid:false});
+ assert.equal(await h.store.get(physical),historic.toString("base64"));
  assert.deepEqual(await h.client.get("perch:lifecycle:stable"),{state:"UNKNOWN"});
  assert.ok((await h.client.list()).includes("perch:lifecycle:stable"));
 });
