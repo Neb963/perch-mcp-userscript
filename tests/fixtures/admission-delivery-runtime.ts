@@ -1,11 +1,19 @@
-import worker, {Workspace as ProductWorkspace} from '../../apps/gateway/src/index.js';
+import worker, {Registry as ProductRegistry, Workspace as ProductWorkspace} from '../../apps/gateway/src/index.js';
 import {SqlRecords} from '../../apps/gateway/src/sql.js';
 import {OperationStore} from '../../apps/gateway/src/operation-store.js';
 import type {Env} from '../../apps/gateway/src/common.js';
 import type {DurableObjectState} from '@cloudflare/workers-types';
 
-export { Registry } from '../../apps/gateway/src/index.js';
 export default worker;
+export class Registry extends ProductRegistry {
+  private lastDispatch?:Record<string,unknown>;
+  async fetch(request:Request):Promise<Response>{
+    const path=new URL(request.url).pathname;
+    if(path==='/__fixture_dispatch_input')return Response.json(this.lastDispatch??null);
+    if(path==='/internal/dispatch')this.lastDispatch=await request.clone().json() as Record<string,unknown>;
+    return super.fetch(request);
+  }
+}
 export class Workspace extends ProductWorkspace {
   private loseNextAdmission=false;
   constructor(private fixtureState:DurableObjectState,env:Env){super(fixtureState,env);}

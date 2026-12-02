@@ -40,6 +40,8 @@ import {
   projectAssignment, projectWorkspaceCapabilities, currentAssignmentObservation, requireAssignment, resolveTarget,
 } from './assignments.js';
 import { capturePermitPayload, captureProofSchema, segmentRequestSchema, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { dispatchIdentityPayload, dispatchIntentSchema } from '../../../packages/contracts/src/effect-plan.js';
+import { versionedReceiptDigest } from './operation-store.js';
 import { capabilityObservationSchema, type CapabilityObservation, nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
 
 import {
@@ -1105,12 +1107,27 @@ export class Registry {
       const b = await parseBody(request);
       return json(
         this.db.transaction(() => {
-          const result = this.authorize(b),
+          const result = this.authorize({...b,resultAccess:false}),
             w = result.workspace;
           revision(b.bindingRevision, w.bindingRevision);
           if (b.epoch !== w.epoch)
             throw new ApiError("STALE_EPOCH", "Workspace epoch changed.", 409);
           const operationId = id(b.operationId);
+          let dispatchIdentity:string|undefined;
+          if(b.dispatchIntent!==undefined){
+            const parsed=dispatchIntentSchema.safeParse(b.dispatchIntent);
+            if(!parsed.success||result.grant.contractVersion!==2||typeof b.target!=='string')
+              throw new ApiError('INVALID_INPUT','Exact versioned dispatch attempt required.');
+            const intent=parsed.data,now=Date.now();
+            if(intent.deadlineMs<=now||intent.reconcileAt<=now)
+              throw new ApiError('TIMEOUT','The original dispatch attempt expired.',409);
+            if(b.workspaceId!==w.id||intent.policyRevision!==result.policyRevision||intent.permissionRevision!==(w.permissionRevision??1)||
+               !Array.isArray(b.permissions)||!b.permissions.every(permission=>intent.permissions.includes(permission)))
+              throw new ApiError('STALE_EPOCH','The admitted dispatch scope or permission revision changed.',409);
+            dispatchIdentity=versionedReceiptDigest(dispatchIdentityPayload({operationId,target:b.target,workspaceId:w.id,
+              connectorId:result.agent.id,grantId:result.grant.id,bindingRevision:w.bindingRevision,epoch:w.epoch},intent));
+          }
+          const authority=dispatchIdentity?{...result,dispatchIdentity}:result;
           // Cancellation/expiry may publish before a delayed dispatch RPC.
           // A receipt is terminal authority even without a consumed permit.
           if(this.db.get("terminal-notice/"+w.id+"/"+operationId)!==undefined)
@@ -1119,19 +1136,24 @@ export class Registry {
             workspaceId: string;
             epoch: number;
             state: string;
+            dispatchIdentity?:string;
+            target?:string;
+            grantId?:string;
           }>("permit/" + operationId);
           if (prior) {
             if (
               prior.workspaceId !== w.id ||
               prior.epoch !== w.epoch ||
-              prior.state === "terminal"
+              prior.state !== "consumed" ||
+              prior.dispatchIdentity!==dispatchIdentity||
+              (result.grant.contractVersion===2&&(prior.target!==b.target||prior.grantId!==result.grant.id))
             )
               throw new ApiError(
                 "CONFLICT",
-                "Dispatch permit is already terminal or belongs to another epoch.",
+                "Dispatch permit is terminal or belongs to a different attempt.",
                 409,
               );
-            return result;
+            return authority;
           }
           const transferRecoveryOnly = b.transferRecoveryOnly === true && w.contractVersion === 2 && b.tool === 'write';
           this.db.put("permit/" + operationId, {
@@ -1140,6 +1162,7 @@ export class Registry {
             createdAt: Date.now(),
             state: "consumed",
             ...(result.grant.contractVersion === 2 ? {target: b.target, grantId: result.grant.id} : {}),
+            ...(dispatchIdentity ? {dispatchIdentity} : {}),
             ...(transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
           });
           if (!transferRecoveryOnly && requiresGeneratorReservation(String(b.tool ?? ''), b.mutating === true) && w.binding) {

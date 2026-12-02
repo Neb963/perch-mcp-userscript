@@ -1,6 +1,9 @@
+import { z } from 'zod/v4';
 import { browserToolSchemas, developmentToolArgs, requiredPermissionsV2, type BrowserToolV2 } from './development-v2.js';
 import type { SegmentRequest } from './operations-v2.js';
 import { ToolError } from './errors.js';
+import { v2Permissions } from './target.js';
+import { versionedOperationDigest } from './canonical-operation.js';
 
 type PlanTool = BrowserToolV2 | 'workspace_status_verified';
 type PlannedSegment = {
@@ -22,9 +25,25 @@ export type EffectPlan = {
   version: 1;
   target: string;
   epoch: number;
-  permissions: string[];
+  permissions: DispatchIntent['permissions'];
   actions: PlannedAction[];
 };
+
+const timestamp=z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+export const dispatchIntentSchema=z.strictObject({
+  version:z.literal(1),attemptId:z.string().uuid(),reconcileAt:timestamp,deadlineMs:timestamp,
+  permissionRevision:timestamp,policyRevision:timestamp,
+  planDigest:z.string().regex(versionedOperationDigest),
+  permissions:z.array(z.enum(v2Permissions)).max(v2Permissions.length),
+});
+export type DispatchIntent=z.infer<typeof dispatchIntentSchema>;
+const admittedPermissions=dispatchIntentSchema.shape.permissions;
+
+export function dispatchIdentityPayload(scope:{operationId:string;target:string;workspaceId:string;
+  connectorId:string;grantId:string;bindingRevision:number;epoch:number},intent:DispatchIntent):unknown {
+  return [scope.operationId,scope.target,scope.workspaceId,scope.connectorId,scope.grantId,
+    scope.bindingRevision,scope.epoch,intent];
+}
 
 const segment = (kind: SegmentRequest['kind']): PlannedSegment => ({kind,invocations:1});
 const publish = (paths:string[]): PlannedSegment => ({...segment('source-publication'),paths});
@@ -83,9 +102,10 @@ export function deriveEffectPlan(input:{tool:string; args:Record<string,unknown>
   const tool=input.tool as PlanTool|'batch';
   const batch=tool==='batch'?developmentToolArgs.batch.parse(input.args).actions:undefined;
   const actions=batch??[{tool:tool as PlanTool,args:input.args}];
-  const ceiling=new Set(input.permissions);
+  const permissions=admittedPermissions.parse([...new Set(input.permissions)].sort());
+  const ceiling=new Set<string>(permissions);
   let publicationGroup:number|undefined;
-  return {version:1,target:input.target,epoch:input.epoch,permissions:[...ceiling].sort(),
+  return {version:1,target:input.target,epoch:input.epoch,permissions,
     actions:actions.map(({tool,args},index)=>{
       const permissions=tool==='workspace_status_verified'?['READ_SOURCE']:requiredPermissionsV2(tool,args);
       if(!permissions.every(permission=>ceiling.has(permission)))

@@ -24,7 +24,7 @@ import {
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
-import { deriveEffectPlan, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
+import { deriveEffectPlan, dispatchIdentityPayload, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
@@ -95,7 +95,7 @@ interface Operation {
   terminalCanonicalizationFailed?: true;
   resultUnavailableReason?: 'RETENTION_CAPACITY'|'ADAPTER_LIMIT'|'EXPIRED';
   terminalResultDigest?: string;
-  dispatchAttempt?: {id:string;reconcileAt:number};
+  dispatchAttempt?: {id:string;reconcileAt:number;intent?:DispatchIntent};
   budgetReservation?: BudgetVector;
 }
 interface WorkspaceRequest {
@@ -1527,7 +1527,20 @@ export class Workspace {
       }
       if(op.dispatchAttempt)return json({operations:[],expiresAt:l.expiresAt,idleWaitMs:5000});
       maintenance.operation=op;
-      const attempt={id:crypto.randomUUID(),reconcileAt:Date.now()+5000};
+      const attempt:NonNullable<Operation['dispatchAttempt']>={id:crypto.randomUUID(),reconcileAt:Date.now()+5000};
+      let dispatchIdentity:string|undefined;
+      if(op.effectPlan||op.effectPlanDigest){
+        if(!op.target||!op.effectPlan||op.effectPlan.version!==1||op.effectPlan.target!==op.target||
+           op.effectPlan.epoch!==op.epoch||versionedReceiptDigest(op.effectPlan)!==op.effectPlanDigest||
+           op.policyRevision===undefined||op.permissionRevision===undefined)
+          throw new ApiError('GATEWAY_DEGRADED','The retained effect plan could not be verified.',503);
+        attempt.intent={version:1,attemptId:attempt.id,reconcileAt:attempt.reconcileAt,deadlineMs:op.deadlineMs,
+          planDigest:op.effectPlanDigest,permissions:[...op.effectPlan.permissions],
+          policyRevision:op.policyRevision,permissionRevision:op.permissionRevision};
+        dispatchIdentity=versionedReceiptDigest(dispatchIdentityPayload({operationId:op.operationId,target:op.target,
+          workspaceId:op.workspaceId,connectorId:op.agentId,grantId:op.props.grantId,bindingRevision:op.bindingRevision,
+          epoch:op.epoch},attempt.intent));
+      }
       const dispatchExpired=captureElapsedDeadline(Math.min(op.deadlineMs,attempt.reconcileAt,l.expiresAt));
       this.db.transaction(()=>{
         const fresh=this.operations.get("operation/"+op.operationId);
@@ -1547,7 +1560,7 @@ export class Workspace {
           throw new ApiError("STALE_EPOCH","Dispatch was cancelled or its lease changed.",409);
         if(dispatchExpired()||this.operationExpired(before))
           throw new ApiError('TIMEOUT','The elapsed dispatch deadline expired before permit issuance.',409);
-        const authority=await rpc<{workspace:{permissions:string[]};grant:{permissions:string[]}}>(registry(this.env), "/internal/dispatch", {
+        const authority=await rpc<{workspace:{permissions:string[]};grant:{permissions:string[]};dispatchIdentity?:string}>(registry(this.env), "/internal/dispatch", {
           props: op.props,
           agentId: op.agentId,
           ...(op.target ? { target: op.target } : {}),
@@ -1558,9 +1571,11 @@ export class Workspace {
           epoch: l.epoch,
           operationId: op.operationId,
           tool: op.tool,
+          ...(attempt.intent ? {dispatchIntent:attempt.intent} : {}),
           ...(op.transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
         });
-        if(!Array.isArray(authority.workspace?.permissions)||!Array.isArray(authority.grant?.permissions))
+        if(!Array.isArray(authority.workspace?.permissions)||!Array.isArray(authority.grant?.permissions)||
+           authority.dispatchIdentity!==dispatchIdentity)
           throw new ApiError("GATEWAY_DEGRADED","Registry dispatch authority has an invalid shape.",503);
         dispatchPermissions=op.permissions.filter(p=>authority.workspace.permissions.includes(p)&&authority.grant.permissions.includes(p));
       } catch (error) {

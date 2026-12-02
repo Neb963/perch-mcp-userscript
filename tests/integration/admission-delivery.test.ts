@@ -91,7 +91,20 @@ test('REM-R07 retains a versioned plan with durable admission and an exact deliv
     assert.equal(JSON.stringify(plan).includes('synthetic'),false);
     const retry=await syntheticMcp(h,f,token,'write',{...args,waitMs:2});
     assert.equal(retry.operationId,operationId);
-    await h.browser(f,'poll',{waitMs:0});
+    const polled=await h.browser(f,'poll',{waitMs:0});
+    assert.equal((polled.operations as {operationId:string}[])[0]?.operationId,operationId);
+    const dispatch=await h.internal(h.registry,'/__fixture_dispatch_input',{});
+    const intent=dispatch.dispatchIntent as Record<string,unknown>;
+    assert.equal(dispatch.operationId,operationId);
+    assert.equal(intent.planDigest,snapshot.effectPlanDigest);
+    assert.equal(typeof intent.attemptId,'string');
+    const exact=()=>h.internal(h.registry,'/internal/dispatch',dispatch);
+    const firstIdentity=(await exact()).dispatchIdentity;
+    assert.match(String(firstIdentity),/^v2:[a-f0-9]{64}$/);
+    await assert.rejects(h.internal(h.registry,'/internal/dispatch',{...dispatch,
+      dispatchIntent:{...intent,attemptId:crypto.randomUUID()}}),/CONFLICT/);
+    assert.equal((await exact()).dispatchIdentity,firstIdentity);
+    assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
     await h.browser(f,'reply',{operationId,phase:'RUNNING'});
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'VERIFIED'}});
     assert.deepEqual(await stored(),snapshot);
