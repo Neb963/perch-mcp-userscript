@@ -11,6 +11,7 @@ import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equa
 import type { VirtualFileSystem } from './vfs.js';
 import { fetchPublic, validatePublicFetchUrl } from './public-fetch.js';
 import { readPublicGenerator } from './public-generator.js';
+import { captureElapsedBudget } from '../../../packages/contracts/src/canonical-operation.js';
 
 export interface DevelopmentContext {
   envelope: BrowserEnvelopeV2;
@@ -173,6 +174,7 @@ export async function publishViaRestrictedChannel(opts: {
 
 async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: DevelopmentContext,
   engine: ComputeWorkerClient, stepIndex?:number) {
+  const operationRemaining = captureElapsedBudget(context.envelope.deadlineMs);
   const readRules = args.access.read ?? [];
   const writeRules = args.access.write ?? [];
   const pins = args.modules ?? [];
@@ -357,16 +359,16 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     try { modules[pin.specifier] = new TextDecoder('utf-8', {fatal:true}).decode(bytes); }
     catch { throw new ExecutionError('INVALID_INPUT', 'Pinned module is not valid UTF-8.'); }
   }
-  const remaining = Math.max(0, context.envelope.deadlineMs - Date.now());
+  const remaining = operationRemaining();
   const replyMargin = remaining > 1000 ? Math.min(1000, Math.max(400, Math.floor(remaining * 0.2)))
     : remaining > 500 ? Math.min(400, Math.floor(remaining * 0.25)) : 0;
-  const deadline=Math.min(context.envelope.deadlineMs - replyMargin, Date.now()+(args.timeoutMs??30_000));
+  const guestRemaining = captureElapsedBudget(Date.now()+Math.min(remaining-replyMargin,args.timeoutMs??30_000));
   const assertComputeCurrent=async()=>{
     if(context.signal.aborted)throw new ExecutionError('CANCELLED','Guest computation cancelled.');
-    if(Date.now()>=deadline)throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
+    if(!operationRemaining()||!guestRemaining())throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
     await context.assertCurrent();
     if(context.signal.aborted)throw new ExecutionError('CANCELLED','Guest computation cancelled.');
-    if(Date.now()>=deadline)throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
+    if(!operationRemaining()||!guestRemaining())throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
   };
   await assertComputeCurrent();
   const staged:{writes?:ComputeWrite[];closed:boolean}={closed:false};
@@ -374,7 +376,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   try{
     outcome=await engine.execute({
       js:args.js,modules,signal:context.signal,maxStagedBytes:maxBytes,
-      timeoutMs:Math.max(1,deadline-Date.now()),
+      timeoutMs:Math.max(1,Math.min(operationRemaining(),guestRemaining())),
       fileAccess:{read:readRules,write:writeRules,maxReads:maxReads-pins.length,maxWrites},
       files:{
         revision:async()=>version,
@@ -507,6 +509,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
 }
 async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: DevelopmentContext, fs: FilesystemV2,
   scope: FilesystemCallScope, fetchImpl?: typeof fetch, stepIndex?: number) {
+  const operationRemaining = captureElapsedBudget(context.envelope.deadlineMs);
   await context.assertCurrent();
   const writePrivate = !context.envelope.permissions.includes('READ_SOURCE')
     ? context.vfs.store.writePrivate?.bind(context.vfs.store) : undefined;
@@ -581,7 +584,7 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
     await context.permit(post ? 'public-post' : 'public-get', effect);
     for (const request of args.requests) {
       await context.assertCurrent();
-      const time = Math.min(args.timeoutMs ?? 30_000, context.envelope.deadlineMs - Date.now());
+      const time = Math.min(args.timeoutMs ?? 30_000, operationRemaining());
       if (time < 1 || transferred >= 16 * 1024 * 1024)
         throw new BrowserError('LIMIT_EXCEEDED','Retrieval budget exhausted.');
       const response = await fetchPublic(request.url, {
@@ -627,6 +630,7 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
   }
 }
 async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: DevelopmentContext, fetchImpl?: typeof fetch, stepIndex?: number) {
+  const operationRemaining = captureElapsedBudget(context.envelope.deadlineMs);
   const names = args.generators.map(row=>row.slug);
   if (new Set(names).size !== names.length) throw new BrowserError('INVALID_INPUT','Duplicate public generator.');
   const revisions = [], imports: Record<string,Uint8Array> = Object.create(null);
@@ -652,7 +656,7 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
   await context.permit('public-get', await digest(JSON.stringify(args.generators)));
   for (const generator of args.generators) {
     await context.assertCurrent();
-    const remaining = Math.min(args.timeoutMs ?? 30_000, context.envelope.deadlineMs-Date.now());
+    const remaining = Math.min(args.timeoutMs ?? 30_000, operationRemaining());
     if (remaining < 1) throw new BrowserError('TIMEOUT','Public source verification exceeded its deadline.');
     const controller=new AbortController();
     const abort=()=>controller.abort();

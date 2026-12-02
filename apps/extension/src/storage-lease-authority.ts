@@ -1,5 +1,5 @@
 import { LocalAuthorityGeneration } from './local-authority.js';
-import { versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
+import { captureElapsedBudget, versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import { type ExtensionSender, authorizeStorageSender } from "./state-broker.js";
 import type { VerifiedStorageScope, VerifiedOperationJournal } from "./storage-scope.js";
@@ -341,18 +341,19 @@ export class FirefoxStorageLeaseAuthority {
     const {scope,maxDimension}=parsed.data,key=sessionKey(sender),saved=this.sessions.get(key);
     if(!saved)return null;
     const e=saved.established;
+    const remaining=captureElapsedBudget(scope.deadlineMs);
     if(scope.workspaceId!==e.workspaceId||scope.connectorId!==e.connectorId||
       scope.assignmentGeneration!==e.assignmentGeneration||scope.bindingGeneration!==e.bindingGeneration||
       scope.bindingRevision!==e.bindingRevision||scope.epoch!==e.epoch||scope.tabInstanceId!==saved.claim.tabInstanceId||
-      scope.deadlineMs<=Date.now())return null;
+      !remaining())return null;
     const abort=new AbortController();
-    const timeout=setTimeout(()=>abort.abort(),Math.max(1,Math.min(10000,scope.deadlineMs-Date.now())));
+    const timeout=setTimeout(()=>abort.abort(),Math.max(1,Math.min(10000,remaining())));
     try{
       const pairing=await this.pairing();
       const identityDigest=await digest(JSON.stringify([scope.generatorId,scope.draftId]));
       const expectedDigest=await digest(capturePermitPayload(scope,maxDimension));
       if(identityDigest!==e.nativeIdentityDigest||this.sessions.get(key)!==saved||
-        !samePairing(saved.pairing,pairing)||abort.signal.aborted)return null;
+        !samePairing(saved.pairing,pairing)||abort.signal.aborted||!remaining())return null;
       const response=await this.fetcher(pairing.origin+"/api/v1/tab/storage-scope",{
         method:"POST",credentials:"omit",redirect:"error",cache:"no-store",signal:abort.signal,
         headers:{"Authorization":"Bearer "+saved.claim.leaseCredential,"Content-Type":"application/json"},
@@ -362,7 +363,7 @@ export class FirefoxStorageLeaseAuthority {
       if(!response.ok)return null;
       const proof=await boundedProofBody(response) as {operationId?:unknown;digest?:unknown;expiresAt?:number};
       if(!samePairing(saved.pairing,await this.pairing())||this.sessions.get(key)!==saved||
-        abort.signal.aborted||!proof||proof.operationId!==scope.operationId||proof.digest!==expectedDigest||
+        abort.signal.aborted||!remaining()||!proof||proof.operationId!==scope.operationId||proof.digest!==expectedDigest||
         !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt!<=Date.now()||proof.expiresAt!>scope.deadlineMs)return null;
       return proof.expiresAt!;
     }catch{return null;}finally{clearTimeout(timeout);}

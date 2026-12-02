@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
-  canonicalOperationJson, captureElapsedDeadline, digestVersion, legacyOperationJson,
+  canonicalOperationJson, captureElapsedBudget, captureElapsedDeadline, digestVersion, legacyOperationJson,
 } from '../../packages/contracts/src/canonical-operation.js';
 import {operationReceiptDigest, versionedReceiptDigest} from '../../apps/gateway/src/operation-store.js';
 import {operationDigestMatches, validateJournalRead, validateJournalWrite} from '../../apps/extension/src/operation-journal-access.js';
@@ -25,6 +25,30 @@ test('REM-R22 binary argument and receipt digests match independent UTF-8 fixtur
   assert.equal(await operationDigestMatches(value,legacy,'v2:'+'0'.repeat(64)),false);
   for(const invalid of [NaN,Infinity,-Infinity,'\ud800',{'\udc00':true},[undefined],{n:undefined}])
     assert.throws(()=>canonicalOperationJson(invalid),TypeError);
+});
+
+test('REM-R22 elapsed budgets expire even when wall time rolls back before the first recheck',t=>{
+  const start=1795000000000;
+  let wall=start,elapsed=100;
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>elapsed);
+  const remaining=captureElapsedBudget(start+1000);
+  assert.equal(remaining(),1000);
+  wall-=4000;
+  elapsed=800;
+  assert.equal(remaining(),300);
+  elapsed=1100;
+  assert.equal(remaining(),0);
+  assert.equal(remaining(),0);
+
+  wall=start;
+  const adjusted=captureElapsedBudget(start+1000);
+  wall+=800;
+  elapsed=1200;
+  assert.equal(adjusted(),200);
+  wall-=4000;
+  elapsed=1300;
+  assert.equal(adjusted(),100);
 });
 
 test('REM-R22 backward clock steps preserve retained acknowledgements and cannot revive an observed expired deadline',async t=>{

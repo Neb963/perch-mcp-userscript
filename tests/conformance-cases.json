@@ -1676,6 +1676,16 @@
       "description": "Drop the acknowledgement after a real Workspace commit and verify the existing key, terminal phase and omission reason."
     },
     {
+      "id": "OP-002:admission-delivery-revocation",
+      "clauses": [
+        "OP-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R11 exact revocation before commit and after admission produce different outcomes without result disclosure",
+      "description": "Revoke the original Grant at the execution authorization or result delivery boundary. Check admission independently from result access."
+    },
+    {
       "id": "OP-002:controller-effect-receipt",
       "clauses": [
         "OP-002"
@@ -2785,6 +2795,16 @@
       "file": "tests/unit/canonical-operation.test.ts",
       "name": "REM-R22 backward clock steps preserve retained acknowledgements and cannot revive an observed expired deadline",
       "description": "Check both digest readers and retain evidence across local clock changes."
+    },
+    {
+      "id": "STORE-002:monotonic-elapsed-budget",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/canonical-operation.test.ts",
+      "name": "REM-R22 elapsed budgets expire even when wall time rolls back before the first recheck",
+      "description": "Advance elapsed time during a wall-clock rollback and verify earlier observed shrinkage remains binding."
     },
     {
       "id": "STORE-002:exact-byte-accounting",

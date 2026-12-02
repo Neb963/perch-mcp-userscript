@@ -23,7 +23,7 @@ import {
 } from "./common.js";
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
-import { digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
+import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
@@ -109,6 +109,19 @@ export class Workspace {
   private alarmReconciliation:Promise<void>=Promise.resolve();
   private keysV2?: OperationKeys;
   private readonly deliveryWaiters=new DeliveryWaiters();
+  private readonly activeDeadlines=new Map<string,()=>boolean>();
+  private operationExpired(op:Operation):boolean {
+    if(op.deadlineMs<=Date.now()){
+      this.activeDeadlines.set(op.operationId,()=>true);
+      return true;
+    }
+    let expired=this.activeDeadlines.get(op.operationId);
+    if(!expired){
+      expired=captureElapsedDeadline(op.deadlineMs);
+      this.activeDeadlines.set(op.operationId,expired);
+    }
+    return expired();
+  }
   private traceOperation(op:Operation,stage:OperationTraceStage,causeCode?:string):void {
     try {
       this.operationTrace.record({stage,causeCode,operationId:op.operationId,traceId:op.traceId,
@@ -118,6 +131,13 @@ export class Workspace {
   }
   private putOperation(key:string,op:Operation):void {
     this.operations.put(key,op);
+    // Admission and Operator restore bound the live rows. Track the original
+    // deadline until their authoritative terminal transition commits.
+    if(op.terminalAt!==undefined||!this.activeDeadlines.has(op.operationId))
+      this.db.afterCommit(()=>{
+        if(op.terminalAt!==undefined)this.activeDeadlines.delete(op.operationId);
+        else this.operationExpired(op);
+      });
     if((op.terminalAt!==undefined||op.cancelRequested)&&this.deliveryWaiters.has(op.operationId))
       this.db.afterCommit(()=>this.deliveryWaiters.notify(op.operationId));
   }
@@ -375,7 +395,7 @@ export class Workspace {
     });
   }
   /** Expire exactly one canonical record. Returns true only when retention deleted it. */
-  private expireOperation(op: Operation, now: number): boolean {
+  private expireOperation(op: Operation, now: number, elapsedExpired=false): boolean {
     const terminalCode = (
       op.result as { error?: { code?: unknown } } | undefined
     )?.error?.code;
@@ -396,7 +416,7 @@ export class Workspace {
         "PARTIAL",
         "CANCELLED",
       ].includes(op.phase) &&
-      (op.deadlineMs <= now || (op.dispatchAttempt && op.dispatchAttempt.reconcileAt <= now))
+      (elapsedExpired || this.operationExpired(op) || (op.dispatchAttempt && op.dispatchAttempt.reconcileAt <= now))
     ) {
       op.phase = op.phase === "ADMITTED" && !op.dispatchAttempt ? "REJECTED" : "UNKNOWN";
       op.result = {
@@ -416,7 +436,7 @@ export class Workspace {
               : "Deadline expired before dispatch.",
         },
       };
-      op.terminalAt = now;
+      op.terminalAt = Math.max(op.createdAt, now);
       op.terminalErrorCode = op.phase === "UNKNOWN" ? "EFFECT_UNKNOWN" : "TIMEOUT";
       this.stampTerminalDigest(op,op.result);
       delete op.args;
@@ -496,7 +516,7 @@ export class Workspace {
     };
     const matching = (op: Operation | undefined) => op?.tool === operatorRestoreTool &&
       op.phase === 'RUNNING' && op.epoch === lease.epoch && op.tabInstanceId === lease.tabInstanceId &&
-      op.bindingRevision === lease.bindingRevision && op.deadlineMs > Date.now() &&
+      op.bindingRevision === lease.bindingRevision && !this.operationExpired(op) &&
       this.db.get<string>(operatorRestoreKey) === operationId;
     if (acquiring) {
       const digest = str(body.archiveSha256, 'archiveSha256', 64);
@@ -858,18 +878,20 @@ export class Workspace {
       if (!l || l.expiresAt <= Date.now() || l.epoch !== w.epoch || l.bindingRevision !== w.bindingRevision)
         throw new ApiError("TAB_OFFLINE", "Assigned editor is offline.", 503);
       if(operationKey)canonicalRequestDigest();
+      const argsDigest=await digest(canonical(args));
+      const createdAt=Date.now();
       const op: Operation = {
         operationId: crypto.randomUUID(),
         ...(target ? { target, operationKey, policyRevision,
           permissionRevision: w.permissionRevision ?? 1 } : {}),
         sequence: 0,
-        argsDigest: await digest(canonical(args)),
+        argsDigest,
         ...(target?{argsCanonicalDigest:versionedReceiptDigest(args)}:{}),
         workspaceId: w.id,
         epoch: l.epoch,
         bindingRevision: w.bindingRevision,
         tabInstanceId: l.tabInstanceId,
-        deadlineMs: Date.now() + operationTimeoutMs(tool, args),
+        deadlineMs: createdAt + operationTimeoutMs(tool, args),
         tool,
         args,
         permissions,
@@ -879,7 +901,7 @@ export class Workspace {
         agentId: String(b.agentId),
         traceId: crypto.randomUUID(),
         phase: "ADMITTED",
-        createdAt: Date.now(),
+        createdAt,
       };
       const admission = this.db.transaction(() => {
         const existing = replay();
@@ -998,7 +1020,7 @@ export class Workspace {
           !Number.isInteger(b.waitMs)||Number(b.waitMs)<0||Number(b.waitMs)>10000))
         throw new ApiError('INVALID_INPUT','Invalid scoped delivery wait.');
       const waitMs=Number(b.waitMs??0);
-      if(waitMs>0&&!op.terminalAt&&!op.cancelRequested&&op.deadlineMs>Date.now()&&
+      if(waitMs>0&&!op.terminalAt&&!op.cancelRequested&&!this.operationExpired(op)&&
           (!op.dispatchAttempt||op.dispatchAttempt.reconcileAt>Date.now())) {
         const original=op;
         const end=Math.min(Date.now()+waitMs,op.deadlineMs,op.dispatchAttempt?.reconcileAt??Infinity);
@@ -1271,7 +1293,7 @@ export class Workspace {
         // progress execution. Preserve evidence after cancellation/deadline
         // while the original Grant, exact lease and scope remain valid.
         const mayProgress=(o:Operation)=>['DISPATCHED','RUNNING'].includes(o.phase)&&
-          !o.cancelRequested&&o.deadlineMs>Date.now();
+          !o.cancelRequested&&!this.operationExpired(o);
         const phase=op.phase,terminalDigest=op.terminalResultDigest??null,progress=mayProgress(op);
         const proof=await rpc<{operationId:string;grantId:string;storageScope:unknown;permissions:string[];
           computeSegment?:unknown;writeAuthority?:boolean;writeSegment?:unknown}>(registry(this.env),
@@ -1320,11 +1342,12 @@ export class Workspace {
         if(!parsed.success)throw new ApiError('INVALID_INPUT','Invalid capture proof.');
         const {scope}=parsed.data;
         const op=this.operations.get('operation/'+id(scope.operationId));
+        const captureExpired=captureElapsedDeadline(scope.deadlineMs);
         const running=(o:Operation|undefined)=>!!o&&o.phase==='RUNNING'&&!o.cancelRequested&&!o.transferRecoveryOnly&&
           o.workspaceId===l.workspaceId&&o.epoch===l.epoch&&o.tabInstanceId===l.tabInstanceId&&
           o.target===scope.target&&o.agentId===scope.connectorId&&o.props.grantId===scope.grantId&&
           o.bindingRevision===scope.bindingRevision&&o.policyRevision===scope.policyRevision&&
-          o.permissionRevision===scope.permissionRevision&&o.deadlineMs>=scope.deadlineMs&&scope.deadlineMs>Date.now()&&
+          o.permissionRevision===scope.permissionRevision&&o.deadlineMs>=scope.deadlineMs&&!captureExpired()&&!this.operationExpired(o)&&
           (o.tool==='capture_page_image'||o.tool==='batch')&&
           ['PREVIEW_CONTROL','CAPTURE_PREVIEW'].every(p=>o.requiredPermissions.includes(p));
         if(!running(op)||scope.workspaceId!==l.workspaceId||scope.epoch!==l.epoch||
@@ -1472,6 +1495,7 @@ export class Workspace {
       }
       if(op.dispatchAttempt)return json({operations:[],expiresAt:l.expiresAt,idleWaitMs:5000});
       const attempt={id:crypto.randomUUID(),reconcileAt:Date.now()+5000};
+      const dispatchExpired=captureElapsedDeadline(Math.min(op.deadlineMs,attempt.reconcileAt,l.expiresAt));
       this.db.transaction(()=>{
         const fresh=this.operations.get("operation/"+op.operationId);
         if(!fresh||fresh.phase!=="ADMITTED"||fresh.dispatchAttempt)
@@ -1488,6 +1512,8 @@ export class Workspace {
         if(!before||before.phase!=="ADMITTED"||before.dispatchAttempt?.id!==attempt.id||
             !lease||lease.expiresAt<=Date.now()||lease.epoch!==op.epoch||lease.tabInstanceId!==op.tabInstanceId||lease.secretHash!==l.secretHash)
           throw new ApiError("STALE_EPOCH","Dispatch was cancelled or its lease changed.",409);
+        if(dispatchExpired()||this.operationExpired(before))
+          throw new ApiError('TIMEOUT','The elapsed dispatch deadline expired before permit issuance.',409);
         const authority=await rpc<{workspace:{permissions:string[]};grant:{permissions:string[]}}>(registry(this.env), "/internal/dispatch", {
           props: op.props,
           agentId: op.agentId,
@@ -1513,7 +1539,7 @@ export class Workspace {
               current.tabInstanceId !== op.tabInstanceId || current.bindingRevision !== op.bindingRevision || current.dispatchAttempt?.id!==attempt.id) return;
           const knownRejection=error instanceof ApiError&&error.status>=400&&error.status<500;
           current.phase = knownRejection ? "REJECTED" : "UNKNOWN";
-          current.terminalAt = Date.now();
+          current.terminalAt = Math.max(current.createdAt,Date.now());
           current.terminalErrorCode=current.phase==="UNKNOWN"?"EFFECT_UNKNOWN":error instanceof ApiError?error.code:"REVOKED";
           current.result = {operationId:current.operationId,status:current.phase,effectState:current.phase==="UNKNOWN"?"POSSIBLE":"NONE",error:{
             code:current.terminalErrorCode,message:current.phase==="UNKNOWN"?"Dispatch authority outcome requires reconciliation.":"Dispatch rejected after authorization changed.",
@@ -1542,8 +1568,8 @@ export class Workspace {
           this.cancelUndispatched(fresh,'Operation was cancelled before the browser received dispatch.');
           return;
         }
-        if (fresh.deadlineMs <= Date.now() || attempt.reconcileAt<=Date.now()) {
-          this.expireOperation(fresh, Date.now());
+        if (dispatchExpired() || this.operationExpired(fresh) || attempt.reconcileAt<=Date.now()) {
+          this.expireOperation(fresh, Date.now(), true);
           return;
         }
         fresh.phase = "DISPATCHED";
@@ -1585,11 +1611,12 @@ export class Workspace {
       if (op?.transferRecoveryOnly)
         throw new ApiError('SCOPE_DENIED', 'Transfer recovery may inspect scoped retained state only.', 403);
       if (!op?.target || op.phase !== 'RUNNING' || op.epoch !== l.epoch || op.tabInstanceId !== l.tabInstanceId ||
-          op.deadlineMs <= Date.now() || op.cancelRequested)
+          this.operationExpired(op) || op.cancelRequested)
         throw new ApiError('CANCELLED', 'V2 operation is ended, cancelled or fenced.', 409);
       const parsed = segmentRequestSchema.safeParse(b.segment);
       if (!parsed.success) throw new ApiError('INVALID_INPUT', 'Exact bounded segment required.');
       const segment = parsed.data;
+      const elapsedExpired = captureElapsedDeadline(Math.min(op.deadlineMs,l.expiresAt));
       const granted = await rpc(registry(this.env), '/internal/v2/segment', {
         props: op.props, agentId: op.agentId, target: op.target, workspaceId: l.workspaceId,
         epoch: l.epoch, bindingRevision: l.bindingRevision, operationId: op.operationId,
@@ -1599,7 +1626,7 @@ export class Workspace {
       const active = this.db.get<Lease>('lease');
       if (latest?.phase !== 'RUNNING' || latest.cancelRequested || !active ||
           active.epoch !== l.epoch || active.secretHash !== l.secretHash ||
-          active.expiresAt <= Date.now() || op.deadlineMs <= Date.now())
+          active.expiresAt <= Date.now() || elapsedExpired() || this.operationExpired(latest))
         throw new ApiError('CANCELLED', 'Operation authority changed before segment delivery.', 409);
       this.traceOperation(latest,'SEGMENT_ISSUED');
       return json(granted);

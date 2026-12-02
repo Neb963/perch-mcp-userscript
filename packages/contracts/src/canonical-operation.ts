@@ -60,9 +60,20 @@ export function canonicalOperationJson(value: unknown): string {
   return encode(value);
 }
 
-/** Convert a remote wall-clock deadline to a non-extending local deadline. */
+/** Enforce both the original wall deadline and the elapsed budget captured on entry. */
+export function captureElapsedBudget(expiresAt:number,wall=Date.now(),elapsed=performance.now()):()=>number {
+  let budget=expiresAt-wall;
+  let expired=!Number.isSafeInteger(expiresAt)||budget<=0;
+  return ()=>{
+    if(expired)return 0;
+    const spent=performance.now()-elapsed;
+    budget=Math.min(budget,expiresAt-Date.now()+spent);
+    const left=Math.floor(budget-spent);
+    expired=left<=0;
+    return expired?0:left;
+  };
+}
 export function captureElapsedDeadline(expiresAt:number,wall=Date.now(),elapsed=performance.now()):()=>boolean {
-  const remaining=expiresAt-wall;
-  let expired=!Number.isSafeInteger(expiresAt)||remaining<=0;
-  return ()=>expired ||= Date.now()>=expiresAt||performance.now()-elapsed>=remaining;
+  const remaining=captureElapsedBudget(expiresAt,wall,elapsed);
+  return ()=>remaining()===0;
 }

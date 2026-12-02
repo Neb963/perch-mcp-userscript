@@ -153,6 +153,38 @@ test('F05 A27-lost-admission-ack A27-retry-same A27-retry-changed retain exact c
     } finally { await h.close(); }
   });
 
+test('REM-R11 exact revocation before commit and after admission produce different outcomes without result disclosure',
+  {timeout: 30_000}, async context => {
+    for (const beforeAuthorization of [2, 3]) {
+      await context.test(beforeAuthorization === 2 ? 'before durable admission' : 'before delivery', async () => {
+        const {h, f, call, target} = await scopedFixture();
+        try {
+          const grants = (await h.get(admin + '/grants')).items as Record<string, unknown>[];
+          const grant = grants.find(item => item.agentId === f.agentId && item.state === 'active');
+          assert.ok(grant);
+          const armed = await h.internal(h.registry, '/__fixture_revoke_before_authorization', {
+            beforeAuthorization, grantId: grant.id, revision: grant.revision,
+            adminCredential: h.syntheticPairing().adminCredential,
+          });
+          assert.equal(armed.armed, true);
+          const key = operationKey();
+          const result = await call('write', {operationKey: key, ...writeArgs, waitMs: 500});
+          const admitted = beforeAuthorization === 3;
+          assert.equal(result.isError, true);
+          assert.deepEqual(receipt(result), {
+            phase: admitted ? 'ADMITTED' : 'REJECTED', effectState: 'NONE', operationId: null,
+            operationKey: key, resultAvailability: admitted ? 'UNAVAILABLE' : undefined, target,
+          });
+          assert.equal(result.structuredContent.admissionOutcome, admitted ? 'ADMITTED' : 'REJECTED');
+          assert.equal(result.structuredContent.resultUnavailableReason, admitted ? 'ACCESS_DENIED' : undefined);
+          assert.equal((result.structuredContent.error as {code: string}).code, 'REVOKED');
+          assert.equal(result.structuredContent.data, undefined);
+          assert.deepEqual(result.content.map(item => item.type), ['text']);
+        } finally { await h.close(); }
+      });
+    }
+  });
+
 test('F05 A24-successful-large-result A24-partial-large-result A24-expiry retain terminal phase without result bytes',
   {timeout: 30_000}, async (context) => {
     const fixture = await scopedFixture();

@@ -17,13 +17,13 @@ export async function executePrivateStaging(store:KeyValueStore,proof:VerifiedOp
   if(!parsed.success||'files' in parsed.data||parsed.data.mode==='commit')
     throw new BrowserError('INVALID_INPUT','Expected private staging action.');
   const args=parsed.data,authority=proof.staging;
+  const expired=captureElapsedDeadline(proof.deadlineMs);
   if(!authority||proof.tool!=='write'||proof.phase!=='RUNNING'||!proof.mayProgress||
-     !proof.scope.permissions.includes('WRITE_SOURCE')||proof.deadlineMs<=Date.now()||
+     !proof.scope.permissions.includes('WRITE_SOURCE')||expired()||
      (authority.recoveryOnly&&args.mode!=='abort')||
      !await operationDigestMatches(raw,authority.argsDigest,proof.argsCanonicalDigest))
     throw new BrowserError('SCOPE_DENIED','No exact admitted staging authority.');
   const bindingPrefix=journalKey(proof).split(':epoch:')[0]!;
-  const expired=captureElapsedDeadline(proof.deadlineMs);
   const epoch=proof.scope.epoch,epochPrefix=bindingPrefix+':epoch:'+epoch;
   let mutated=false;
   const within=(key:string)=>key.startsWith(bindingPrefix+':epoch:');
