@@ -523,3 +523,88 @@ test("Private staging checks the admitted deadline after fresh authorization bef
    assert.ok(!(await store.list()).some(k=>k.includes(":transfer:")));
  }
 });
+
+test('REM-R30 private staging crosses proof expiry intervals without extending the durable stage lifetime',async t=>{
+  const store=new MemoryStore();
+  await store.set('perch:installation-id',installation);
+  let now=Date.now(),base=now;
+  t.mock.method(Date,'now',()=>now);
+  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>listeners.push(f)},
+    sendMessage:async m=>{for(const listener of listeners){const result=listener(m,sender);if(result)return result;}throw Error('Missing broker');}};
+  const sameGrant=crypto.randomUUID();
+  type Proof=import('../../apps/extension/src/storage-scope.js').VerifiedOperationJournal;
+  let proof:Proof, reads=0;
+  let invalidate:'expired'|'grant'|'epoch'|'intent'|undefined;
+  const current=()=>({...scope,expiresAt:now+5000,permissions:['WRITE_SOURCE']});
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>current(),async()=>null,
+    async(_sender,id)=>{
+      if(proof.operationId!==id)return null;
+      if(++reads===2)now+=6000; // Expire the original proof within one request.
+      if(reads>1&&invalidate){
+        if(invalidate==='expired')return {...proof,scope:{...current(),expiresAt:now-1}};
+        if(invalidate==='grant')return {...proof,scope:current(),grantId:crypto.randomUUID()};
+        if(invalidate==='epoch')return {...proof,scope:{...current(),epoch:scope.epoch+1}};
+        return {...proof,scope:current(),staging:{...proof.staging!,argsDigest:'0'.repeat(64)}};
+      }
+      return {...proof,scope:current()};
+    });
+  const client=new BackgroundStateClient(runtime);
+  const apply=async(args:unknown)=>{
+    const operationId=crypto.randomUUID();
+    proof={scope:current(),operationId,grantId:sameGrant,tool:'write',phase:'RUNNING',mayProgress:true,
+      terminalDigest:null,deadlineMs:now+60000,
+      staging:{argsDigest:await digest(canonicalOperationValue(args)),operationKey:'k2.'+now+'.'+crypto.randomUUID(),recoveryOnly:false}};
+    reads=0;
+    return client.stageTransfer(key().replace(/root:local$/,'operation:'+operationId),args);
+  };
+  const started=await apply({mode:'start',path:'scratch/fresh-proof.txt',totalBytes:3,encoding:'utf8',ifAbsent:true,
+    sha256:await digest(new TextEncoder().encode('abc'))}) as {transferId:string};
+  assert.ok(now>=base+6000);
+  const metaKey=key().replace(/root:local$/,'transfer:'+started.transferId+':meta');
+  const original=await store.get<{expiresAt:number}>(metaKey);
+  assert.ok(original?.expiresAt);
+  const chunk={mode:'chunk',transferId:started.transferId,offset:0,data:'YWJj'};
+  for(const mode of ['expired','grant','epoch','intent'] as const){
+    invalidate=mode;
+    await assert.rejects(()=>apply(chunk),{code:'SCOPE_DENIED'});
+    assert.deepEqual(await store.get(metaKey),original);
+  }
+  invalidate=undefined;
+  assert.deepEqual(await apply(chunk),{offset:3});
+  assert.equal((await store.get<{expiresAt:number}>(metaKey))?.expiresAt,original.expiresAt);
+  now=original.expiresAt+1;
+  const retained=await store.get(metaKey);
+  await assert.rejects(()=>apply(chunk));
+  assert.deepEqual(await store.get(metaKey),retained);
+});
+
+test('REM-R30 separately refreshed maintenance and capacity proofs verify elapsed work against the same scope',async t=>{
+  const store=new MemoryStore();
+  await store.set('perch:installation-id',installation);
+  let now=Date.now(),epoch=scope.epoch,replaceEpoch=false;
+  t.mock.method(Date,'now',()=>now);
+  store.checkBindingRoom=async()=>{now+=6000;};
+  store.pruneBindingTransfers=async()=>{
+    now+=6000;
+    if(replaceEpoch)epoch++;
+    return 1;
+  };
+  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>listeners.push(f)},
+    sendMessage:async m=>{for(const listener of listeners){const result=listener(m,sender);if(result)return result;}throw Error('Missing broker');}};
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>({...scope,epoch,expiresAt:now+5000}));
+  const client=new BackgroundStateClient(runtime);
+  const prefix=key().split(':epoch:')[0]!;
+  await client.checkBindingRoom(prefix,scope.epoch,0,0,1);
+  const run=()=>runtime.sendMessage({
+    type:'PERCH_EXTENSION_STORE_V1',requestId:crypto.randomUUID(),op:'prune_transfers',key:prefix+':epoch:'+scope.epoch,
+  }) as Promise<{ok:boolean;removed?:number;code?:string}>;
+  const fresh=await run();
+  assert.equal(fresh.ok,true);
+  assert.equal(fresh.removed,1);
+  replaceEpoch=true;
+  const changed=await run();
+  assert.equal(changed.ok,false);
+  assert.equal(changed.code,'STORAGE_EFFECT_UNKNOWN');
+});

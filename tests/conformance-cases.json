@@ -2422,6 +2422,26 @@
       "description": "Integration conformance verification for SCOPE-006:lease-fencing"
     },
     {
+      "id": "SCOPE-007:staging-proof-renewal",
+      "clauses": [
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R30 private staging crosses proof expiry intervals without extending the durable stage lifetime",
+      "description": "Cross a proof expiry and reject a changed verified identity without modifying retained evidence."
+    },
+    {
+      "id": "SCOPE-007:maintenance-proof-renewal",
+      "clauses": [
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R30 separately refreshed maintenance and capacity proofs verify elapsed work against the same scope",
+      "description": "Cross a proof expiry and reject a changed verified identity without modifying retained evidence."
+    },
+    {
       "id": "SCOPE-007:background-restart",
       "clauses": [
         "SCOPE-007"

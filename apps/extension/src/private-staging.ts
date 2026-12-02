@@ -1,5 +1,6 @@
 import {filesystemV2Schemas} from '../../../packages/contracts/src/filesystem-v2.js';
 import {encodeTarget} from '../../../packages/contracts/src/target.js';
+import {captureElapsedDeadline} from '../../../packages/contracts/src/canonical-operation.js';
 import {BrowserError,digest,utf8,type KeyValueStore} from './native-types.js';
 import {BoundObjectStore} from './binding-storage.js';
 import {TransferSession} from './filesystem-v2.js';
@@ -22,11 +23,12 @@ export async function executePrivateStaging(store:KeyValueStore,proof:VerifiedOp
      !await operationDigestMatches(raw,authority.argsDigest,proof.argsCanonicalDigest))
     throw new BrowserError('SCOPE_DENIED','No exact admitted staging authority.');
   const bindingPrefix=journalKey(proof).split(':epoch:')[0]!;
+  const expired=captureElapsedDeadline(proof.deadlineMs);
   const epoch=proof.scope.epoch,epochPrefix=bindingPrefix+':epoch:'+epoch;
   let mutated=false;
   const within=(key:string)=>key.startsWith(bindingPrefix+':epoch:');
   const writable=(key:string)=>key.startsWith(epochPrefix+':transfer:');
-  const assertDeadline=()=>{if(proof.deadlineMs<=Date.now())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Private staging deadline expired.');};
+  const assertDeadline=()=>{if(expired())throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'TIMEOUT','Private staging deadline expired.');};
   const fence=async()=>{assertDeadline();await verify(mutated);assertDeadline();};
   const namespace={bindingPrefix,epochPrefix,epoch,readOnly:false,assertCurrent:fence};
   // Internal inventory and quota accounting never project source or key names.

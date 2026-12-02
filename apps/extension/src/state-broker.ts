@@ -195,13 +195,13 @@ export type CurrentOperationJournal = (sender:ExtensionSender,operationId:string
 /** Compare only immutable authority and current rights, never untrusted keys.
  * A browser document switch or loss of either lease invalidates the response.
  */
-function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope|null,requirePreviousFresh=true):boolean {
+function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope|null):boolean {
   if(!a||!b)return a===b;
   const fields=(["installationId","pairingInstanceId","workspaceId","connectorId",
     "assignmentGeneration","bindingGeneration","bindingRevision","epoch",
     "nativeIdentityDigest","tabId","documentId"] as const);
   return fields.every(key=>a[key]===b[key]) &&
-    (!requirePreviousFresh||a.expiresAt>Date.now())&&b.expiresAt>Date.now() &&
+    b.expiresAt>Date.now() &&
     [...a.permissions].sort().join(",")===[...b.permissions].sort().join(",");
 }
 export function installExtensionStateBroker(runtime: ExtensionRuntime,
@@ -241,10 +241,10 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             return {ok:false,requestId,code:await currentScope(sender)?"SCOPE_DENIED":"SCOPE_UNBOUND"};
           }
           const sameProof=(next:VerifiedOperationJournal|null)=>!!next&&
-            // The original compute proof is only the immutable identity baseline.
+            // The original proof is only the immutable identity baseline.
             // Each potentially long publication boundary independently fetches a
             // fresh, unexpired proof; it never spends the earlier proof again.
-            sameStorageAuthority(proof.scope,next.scope,req.op!=="compute_private"&&req.op!=="write_private")&&proof.operationId===next.operationId&&
+            sameStorageAuthority(proof.scope,next.scope)&&proof.operationId===next.operationId&&
             proof.grantId===next.grantId&&proof.phase===next.phase&&proof.mayProgress===next.mayProgress&&proof.tool===next.tool&&
             proof.deadlineMs===next.deadlineMs&&proof.terminalDigest===next.terminalDigest&&
             proof.terminalCanonicalDigest===next.terminalCanonicalDigest&&proof.argsCanonicalDigest===next.argsCanonicalDigest&&
@@ -252,7 +252,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             (req.op!=="compute_private"||JSON.stringify(proof.computePublication)===JSON.stringify(next.computePublication))&&
             (req.op!=="write_private"||JSON.stringify(proof.writePublication)===JSON.stringify(next.writePublication));
           const session=generation?.session;
-          let currentExpiry=proof.scope.expiresAt;
+          let requestFence=session?.fence(proof.scope.expiresAt);
           const verify=async(mutated:boolean)=>{
             try{
               if(!(await authorize(sender,req)))throw Error("authority");
@@ -260,8 +260,9 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
               if(!next||!sameProof(next)||
                 await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||!(await authorize(sender,req)))throw Error("authority");
               if(next.scope.expiresAt<=Date.now())throw Error("authority");
-              session?.fence(next.scope.expiresAt).check();
-              currentExpiry=next.scope.expiresAt;
+              const freshFence=session?.fence(next.scope.expiresAt);
+              freshFence?.check();
+              requestFence=freshFence;
             }catch{
               throw new BrowserError(mutated?"STORAGE_EFFECT_UNKNOWN":"SCOPE_DENIED","Exact operation journal authority changed.");
             }
@@ -270,7 +271,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||!(await authorize(sender,req)))
             return {ok:false,requestId,code:"SCOPE_DENIED"};
           if(generation&&!generation.session)return {ok:false,requestId,code:"SCOPE_UNBOUND"};
-          const journalStore=withTransactionFence(store,session?()=>session.fence(currentExpiry):undefined);
+          const journalStore=withTransactionFence(store,requestFence?()=>requestFence!:undefined);
           if(req.op==="stage_write"||req.op==="compute_private"||req.op==="write_private"){
             const binding=key.slice(0,key.lastIndexOf(':epoch:'));
             if(stagingWriters.has(binding))throw new BrowserError("NATIVE_CONFLICT","Another staging request is still settling.");
@@ -333,9 +334,10 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             "Extension-owned installation identity is invalid.");
         const installationId=rawInstallation as string|undefined;
         const verified=controlRequest||globalRequest?null:await currentScope(sender);
+        if(verified&&verified.expiresAt<=Date.now())return {ok:false,requestId,code:"SCOPE_DENIED"};
         if(verified&&generation&&!generation.session)return {ok:false,requestId,code:"SCOPE_UNBOUND"};
-        const fence=verified?generation?.session?.fence(verified.expiresAt):generation?.installation.fence();
-        const scopedStore=withTransactionFence(store,fence);
+        let fence=verified?generation?.session?.fence(verified.expiresAt):generation?.installation.fence();
+        const scopedStore=withTransactionFence(store,fence?()=>fence!:undefined);
         // The active document may have navigated during the independent network proof.
         if(!(await authorize(sender,req)))
           return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
@@ -353,13 +355,17 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const postflight=async(mutated:boolean):Promise<void>=>{
           try {
             if(!(await authorize(sender,req))||
-               ((controlRequest||req.op==="list")&&operatorPrefix!==await operatorReceiptPrefix())||
-               (!controlRequest&&!globalRequest&&!sameStorageAuthority(verified,await currentScope(sender)))||
+               ((controlRequest||req.op==="list")&&operatorPrefix!==await operatorReceiptPrefix()))
+              throw new BrowserError("SCOPE_DENIED","Extension storage document or pairing changed.");
+            const next=controlRequest||globalRequest?null:await currentScope(sender);
+            if((!controlRequest&&!globalRequest&&!sameStorageAuthority(verified,next))||
                (verified&&(await store.get<unknown>(PRIVATE_INSTALLATION_ID))!==verified.installationId)||
                !(await authorize(sender,req)))
               throw new BrowserError("SCOPE_DENIED",
                 "Extension storage authority changed during the operation.");
-            fence?.check();
+            const freshFence=next?generation?.session?.fence(next.expiresAt):fence;
+            freshFence?.check();
+            fence=freshFence;
           }catch{
             // A started IDB write may have committed: never claim success,
             // replay, roll back, or erase its unknown-effect evidence.
