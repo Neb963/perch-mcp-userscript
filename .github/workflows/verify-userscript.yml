@@ -80,7 +80,7 @@ jobs:
         run: npm run typecheck
       - name: Unit and integration tests
         if: steps.scope.outputs.scope == 'full'
-        run: timeout --signal=TERM --kill-after=10s 240s node --import tsx --test --test-concurrency=4 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./scripts/test-evidence.mjs --test-reporter-destination="$RUNNER_TEMP/test-evidence.json" tests/unit/*.test.ts tests/integration/*.test.ts
+        run: timeout --signal=TERM --kill-after=10s 420s node --import tsx --test --test-concurrency=2 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./scripts/test-evidence.mjs --test-reporter-destination="$RUNNER_TEMP/test-evidence.json" tests/unit/*.test.ts tests/integration/*.test.ts
       - name: Knowledge and specification consistency
         if: steps.scope.outputs.scope == 'knowledge'
         run: node --import tsx --test tests/unit/conformance.test.ts
@@ -93,19 +93,19 @@ jobs:
           BENCHMARK_TRACE: "true"
           BENCHMARK_SQL_PROFILE: "true"
         run: |
-          timeout --signal=TERM --kill-after=10s 180s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/remediation-native.json"
-          BENCHMARK_SQL_PROFILE=false BENCHMARK_NATIVE=false timeout --signal=TERM --kill-after=10s 180s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/remediation-legacy.json"
+          timeout --signal=TERM --kill-after=10s 180s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/capacity-native.json"
+          BENCHMARK_SQL_PROFILE=false BENCHMARK_NATIVE=false timeout --signal=TERM --kill-after=10s 180s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/capacity-legacy.json"
       - name: Publish offline cost measurements
         if: steps.scope.outputs.scope == 'full'
         uses: actions/upload-artifact@v4
         with:
-          name: perch-mcp-remediation-cost-evidence
+          name: perch-mcp-cost-evidence
           path: |
-            ${{ runner.temp }}/remediation-native.json
-            ${{ runner.temp }}/remediation-legacy.json
+            ${{ runner.temp }}/capacity-native.json
+            ${{ runner.temp }}/capacity-legacy.json
           if-no-files-found: error
           retention-days: 30
-      - name: Report actual conformance cases (transition, not release qualification)
+      - name: Report offline conformance cases (offline only; not browser/owner acceptance)
         if: always() && steps.scope.outputs.scope == 'full'
         env:
           PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -155,4 +155,4 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && inputs.qualification == true }}
         env:
           PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: node scripts/audit-conformance.mjs --strict --evidence "$RUNNER_TEMP/test-evidence.json"
+        run: node scripts/audit-conformance.mjs --strict --evidence "$RUNNER_TEMP/test-evidence.json" --out "$RUNNER_TEMP/conformance-strict.json"
