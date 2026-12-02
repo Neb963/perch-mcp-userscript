@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { unzipSync } from "fflate";
 import { Miniflare } from "miniflare";
+import { verifyArchivePaths, verifyFirefoxPackage } from "./firefox-package-contract.js";
 const sha256 = (bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
 const decode = (bytes:Uint8Array)=>new TextDecoder().decode(bytes);
 const packageNames = ["perch-agent-knowledge.zip","perch-mcp-cloudflare.zip","perch-mcp-firefox.xpi"];
@@ -40,41 +41,21 @@ for(const line of (await readFile("dist/SHA256SUMS.txt","utf8")).trim().split("\
   assert.equal(sha256(await readFile("dist/"+name)),match[1]);
 }
 assert.deepEqual([...checked].sort(),(await collect("dist")).filter(x=>x!=="SHA256SUMS.txt").sort());
-function archivePaths(files:Record<string,Uint8Array>,required:string[],licenses=false){
-  for(const name of Object.keys(files)){
-    assert.ok(!name.startsWith("/")&&!name.split("/").includes("..")&&!name.includes("\\"));
-    assert.ok(required.includes(name)||(licenses&&/^licenses\/[A-Za-z0-9_.-]+\/(?:licen[cs]e|copying|notice)(?:\.[^/]+)?$/i.test(name)),"Unexpected archive entry: "+name);
-  }
-  for(const name of required)assert.ok(files[name],"Missing archive entry: "+name);
-}
-const extensionFiles=unzipSync(await readFile("dist/perch-mcp-firefox.xpi"));
-archivePaths(extensionFiles,["background.js","compute-worker.js","content.js","manager.html","manager.js","manifest.json","THIRD_PARTY_NOTICES.md"],true);
-const extensionManifest=JSON.parse(decode(extensionFiles["manifest.json"]!));
-assert.equal(extensionManifest.manifest_version,2);
-assert.equal(extensionManifest.version,release.version);
-assert.equal(extensionManifest.browser_specific_settings.gecko.id,"perch-mcp@neb963.local");
-assert.deepEqual(extensionManifest.background,{scripts:["background.js"],persistent:false});
-assert.ok(extensionManifest.permissions.includes("<all_urls>"));
-assert.deepEqual(extensionManifest.content_scripts[0].matches,["https://perchance.org/*"]);
-assert.equal(extensionManifest.content_scripts[0].all_frames,false);
-assert.equal(extensionManifest.options_ui.page,"manager.html");
+const extensionFiles=verifyFirefoxPackage(await readFile("dist/perch-mcp-firefox.xpi"),release.version);
 assert.match(decode(extensionFiles["manager.html"]!),/<h2 id="activation-heading">Activate the extension<\/h2>/i);
 assert.match(decode(extensionFiles["background.js"]!),/installPrivilegedExtensionServices/);
 assert.ok(decode(extensionFiles["content.js"]!).includes(release.sourceCommit));
 assert.ok(decode(extensionFiles["manager.js"]!).includes(release.sourceCommit));
-assert.ok(extensionManifest.web_accessible_resources.includes("compute-worker.js"));
-assert.match(extensionManifest.content_security_policy,/wasm-unsafe-eval/);
-assert.doesNotMatch(extensionManifest.content_security_policy,/blob:|unsafe-eval(?!')/);
 assert.match(decode(extensionFiles["content.js"]!),/PERCH_EXTENSION_BOOTSTRAP_V1/);
 const cloud=unzipSync(await readFile("dist/perch-mcp-cloudflare.zip"));
-archivePaths(cloud,["worker.mjs","wrangler.json","package.json","README.md",".dev.vars.example","THIRD_PARTY_NOTICES.md"],true);
+verifyArchivePaths(cloud,["worker.mjs","wrangler.json","package.json","README.md",".dev.vars.example","THIRD_PARTY_NOTICES.md"],true);
 const knowledge=unzipSync(await readFile("dist/perch-agent-knowledge.zip"));
 const knowledgeManifest=JSON.parse(decode(knowledge["manifest.json"]!));
 assert.equal(knowledgeManifest.contractVersion,2);
 assert.equal(knowledgeManifest.sourceTree,release.sourceTree);
 assert.equal(knowledgeManifest.packageVersion,release.version);
 const expectedKnowledge=["START-HERE.md","AGENT-INSTRUCTIONS.md","TOOL-REFERENCE.md","tool-schemas.json","manifest.json","references/public-source-review.md","references/engineering.md","workflows/generator-development.md",...(await readdir("knowledge/skills")).map(name=>"skills/"+name+"/SKILL.md")];
-archivePaths(knowledge,expectedKnowledge);
+verifyArchivePaths(knowledge,expectedKnowledge);
 assert.equal(expectedKnowledge.filter(x=>x.startsWith("skills/")).length,11);
 assert.equal(knowledgeManifest.entries.length,Object.keys(knowledge).length-1);
 const knowledgeEntries=new Set<string>();

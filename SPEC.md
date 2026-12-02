@@ -399,10 +399,11 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 
 ## Release and acceptance (REL)
 
-**REL-001 — Single release and knowledge.** [Integration, Browser, Owner]
+**REL-001 — Single release and knowledge.** [Unit, Integration, Browser, Owner]
 - **REL-001.01** [Integration] Build reproducible XPI, Worker ZIP, knowledge ZIP & manifest (commit/tree, protocol, SPEC/fixture/artifact SHA-256, allowlist) bundling 11 domain skills/examples, START-HERE, AGENT-INSTRUCTIONS, 19-tool TOOL-REFERENCE & workflow rules from matching hashes; drop hard-coded IDs, knowledge runtime, creds, src, CLI/daemon & Resource deps from Worker (I5,I8). Cases: `REL-001:artifact-allowlist`, `REL-001:knowledge-package`, `REL-001:package-isolation`.
 - **REL-001.02** [Browser] Audit manifest perms, non-auto-install stance, Options JSON/text redaction, in-editor diagnostics & initial Inactive activation + explicit pairing gates in manager.html. Cases: `REL-001:manifest-and-diagnostics`, `SYS-003:console-credentials`.
 - **REL-001.03** [Owner] Deploy pinned release artifacts solely via owner-authorized dashboard/Wrangler flow. Cases: `REL-001:authorized-deploy`.
+- **REL-001.04** [Unit] Verify the exact Firefox manifest contract and CSP directives and tokens. Reject duplicate directives, unexpected script sources, expanded permissions or frame access, and unexpected archive members. Cases: `REL-001:exact-firefox-package`.
 
 **REL-002 — Reproducible qualification.** [Integration, Browser, Owner]
 - **REL-002.01** [Integration] Qualify clean exact HEAD via pinned toolchain (typecheck, requirement tests, build, verify:artifacts SHA-256 check, synthetic benchmarks, `wrangler deploy --dry-run`) with 0 live calls, merge or deploy; surface missed numerical gates as FAIL (I8). Cases: `REL-002:exact-head-qualification`.

@@ -2117,6 +2117,16 @@
       "description": "Integration conformance obligation for PREVIEW-005:serialized-viewport"
     },
     {
+      "id": "REL-001:exact-firefox-package",
+      "clauses": [
+        "REL-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-package-contract.test.ts",
+      "name": "REM-R72 Firefox package verifier rejects unapproved CSP tokens, manifest permissions and archive members",
+      "description": "Use the production package verifier against positive and mutated XPI fixtures."
+    },
+    {
       "id": "REL-001:artifact-allowlist",
       "clauses": [
         "REL-001"
