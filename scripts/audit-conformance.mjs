@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { sourceIdentity } from './conformance-source.mjs';
 import { parseSpecification } from './specification-grammar.mjs';
+import { checkRunInventory, qualificationContext } from './qualification-inventory.mjs';
 
 const identity = sourceIdentity(), { sourceCommit, sourceTree } = identity;
 const listTests = (dirs, pattern) => new Set(
@@ -47,11 +48,15 @@ for (const o of obligations.values()) for (const id of o.cases) {
 }
 
 function arg(name) { const at = process.argv.indexOf(name); return at < 0 ? null : process.argv[at + 1]; }
-function ingestEvidence(path, expectedFiles) {
+function ingestEvidence(path, expectedFiles, tier, manifestPath) {
   if (!path) return { data: null, outcomes: new Map(), missingFiles: [...expectedFiles].sort(), consistent: false, runnerComplete: false };
-  const data = JSON.parse(readFileSync(path, 'utf8'));
-  if (data.schemaVersion !== 2 || Object.entries(identity).some(([k, v]) => data[k] !== v) || !Array.isArray(data.cases))
+  const raw = readFileSync(path, 'utf8');
+  const data = JSON.parse(raw);
+  if (![2, 3].includes(data.schemaVersion) || Object.entries(identity).some(([k, v]) => data[k] !== v) || !Array.isArray(data.cases))
     throw new Error('Test evidence does not identify exact current source');
+  const manifest = manifestPath ? JSON.parse(readFileSync(manifestPath, 'utf8')) : null;
+  const inventoryVerified = !!manifest && manifest.tier === tier && data.schemaVersion === 3 &&
+    checkRunInventory(manifest, data, raw, qualificationContext(tier));
   const outcomes = new Map(), observed = new Set(), countsOut = { PASS: 0, FAIL: 0, SKIPPED: 0, TODO: 0 };
   for (const c of data.cases) {
     if (typeof c.file !== 'string' || !expectedFiles.has(c.file) || typeof c.name !== 'string' || !c.name || !['PASS', 'FAIL', 'SKIPPED', 'TODO'].includes(c.status))
@@ -69,15 +74,15 @@ function ingestEvidence(path, expectedFiles) {
   const consistent = !!counts && data.cases.length === counts.tests &&
     countsOut.PASS === counts.passed && countsOut.SKIPPED === counts.skipped &&
     countsOut.TODO === counts.todo && countsOut.FAIL === counts.failed + counts.cancelled;
-  const runnerComplete = missingFiles.length === 0 && consistent && data.summary?.success === true &&
+  const runnerComplete = inventoryVerified && missingFiles.length === 0 && consistent && data.summary?.success === true &&
     Number.isSafeInteger(counts?.tests) && counts.tests > 0 &&
     counts.passed === counts.tests && ['failed', 'cancelled', 'skipped', 'todo'].every((k) => counts[k] === 0);
-  return { data, outcomes, missingFiles, consistent, runnerComplete };
+  return { data, outcomes, missingFiles, consistent, runnerComplete, inventoryVerified };
 }
 
-const unitInt = ingestEvidence(arg('--evidence'), trackedTests);
+const unitInt = ingestEvidence(arg('--evidence'), trackedTests, 'offline', arg('--offline-run-manifest'));
 const browserEvPath = arg('--browser-evidence');
-const browser = ingestEvidence(browserEvPath, trackedBrowserTests);
+const browser = ingestEvidence(browserEvPath, trackedBrowserTests, 'browser', arg('--browser-run-manifest'));
 const browserEvaluated = !!browser.data;
 
 const results = definitions.cases.map((c) => {
@@ -123,7 +128,9 @@ const report = {
   schemaVersion: 2, grammarVersion, ...identity, nodeVersion: unitInt.data?.nodeVersion ?? null, platform: unitInt.data?.platform ?? null,
   testSummary: unitInt.data?.summary ?? null, browserTestSummary: browser.data?.summary ?? null,
   offlineComplete, specificationComplete, evidenceConsistent: unitInt.consistent, missingTestFiles: unitInt.missingFiles,
+  offlineRunInventoryVerified: unitInt.inventoryVerified ?? false,
   browserComplete, browserEvidenceConsistent: browser.consistent, missingBrowserTestFiles: browser.missingFiles,
+  browserRunInventoryVerified: browser.inventoryVerified ?? false,
   ownerAccepted: false, coverage, atomicResults, results,
 };
 const out = arg('--out');

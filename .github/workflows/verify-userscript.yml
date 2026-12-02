@@ -81,7 +81,7 @@ jobs:
         run: npm run typecheck
       - name: Unit and integration tests
         if: steps.scope.outputs.scope == 'full'
-        run: timeout --signal=TERM --kill-after=10s 2400s node --import tsx --test --test-concurrency=2 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./scripts/test-evidence.mjs --test-reporter-destination="$RUNNER_TEMP/test-evidence.json" tests/unit/*.test.ts tests/integration/*.test.ts
+        run: timeout --signal=TERM --kill-after=10s 2400s node scripts/run-test-qualification.mjs offline "$RUNNER_TEMP/test-evidence.json" "$RUNNER_TEMP/test-run-manifest.json"
       - name: Knowledge and specification consistency
         if: steps.scope.outputs.scope == 'knowledge'
         run: node --import tsx --test tests/unit/conformance.test.ts
@@ -153,7 +153,7 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum dist/perch-mcp-firefox.xpi | tee "$RUNNER_TEMP/browser-xpi.sha256"
-          timeout --signal=TERM --kill-after=10s 480s node --import tsx --test --test-concurrency=1 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./scripts/test-evidence.mjs --test-reporter-destination="$RUNNER_TEMP/browser-evidence.json" tests/browser/*.test.ts
+          timeout --signal=TERM --kill-after=10s 480s node scripts/run-test-qualification.mjs browser "$RUNNER_TEMP/browser-evidence.json" "$RUNNER_TEMP/browser-run-manifest.json"
           sha256sum --check "$RUNNER_TEMP/browser-xpi.sha256"
       - name: Require strict offline and packaged Firefox conformance
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' }}
@@ -162,7 +162,7 @@ jobs:
           set -euo pipefail
           test -s "$RUNNER_TEMP/test-evidence.json"
           test -s "$RUNNER_TEMP/browser-evidence.json"
-          node scripts/audit-conformance.mjs --strict --require-browser --evidence "$RUNNER_TEMP/test-evidence.json" --browser-evidence "$RUNNER_TEMP/browser-evidence.json" --out "$RUNNER_TEMP/conformance.json"
+          node scripts/audit-conformance.mjs --strict --require-browser --evidence "$RUNNER_TEMP/test-evidence.json" --offline-run-manifest "$RUNNER_TEMP/test-run-manifest.json" --browser-evidence "$RUNNER_TEMP/browser-evidence.json" --browser-run-manifest "$RUNNER_TEMP/browser-run-manifest.json" --out "$RUNNER_TEMP/conformance.json"
       - name: Publish conformance evidence
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' }}
         uses: actions/upload-artifact@v4
@@ -171,6 +171,8 @@ jobs:
           path: |
             ${{ runner.temp }}/test-evidence.json
             ${{ runner.temp }}/browser-evidence.json
+            ${{ runner.temp }}/test-run-manifest.json
+            ${{ runner.temp }}/browser-run-manifest.json
             ${{ runner.temp }}/conformance.json
             ${{ runner.temp }}/firefox-runtime.txt
             ${{ runner.temp }}/browser-xpi.sha256

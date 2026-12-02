@@ -2180,6 +2180,16 @@
       "description": "Integration conformance obligation for REL-001:package-isolation"
     },
     {
+      "id": "REL-002:run-inventory",
+      "clauses": [
+        "REL-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/qualification-inventory.test.ts",
+      "name": "REM-R69 strict auditor binds an unfiltered nested test inventory to the exact launcher run",
+      "description": "Run the actual launcher and auditor, then remove an outcome, duplicate a nested identity, filter the invocation and substitute another run."
+    },
+    {
       "id": "REL-002:exact-head-qualification",
       "clauses": [
         "REL-002"

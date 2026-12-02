@@ -405,7 +405,8 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **REL-001.03** [Owner] Deploy pinned release artifacts solely via owner-authorized dashboard/Wrangler flow. Cases: `REL-001:authorized-deploy`.
 - **REL-001.04** [Unit] Verify the exact Firefox manifest contract and CSP directives and tokens. Reject duplicate directives, unexpected script sources, expanded permissions or frame access, and unexpected archive members. Cases: `REL-001:exact-firefox-package`.
 
-**REL-002 — Reproducible qualification.** [Integration, Browser, Owner]
+**REL-002 — Reproducible qualification.** [Unit, Integration, Browser, Owner]
 - **REL-002.01** [Integration] Qualify clean exact HEAD via pinned toolchain (typecheck, requirement tests, build, verify:artifacts SHA-256 check, synthetic benchmarks, `wrangler deploy --dry-run`) with 0 live calls, merge or deploy; surface missed numerical gates as FAIL (I8). Cases: `REL-002:exact-head-qualification`.
 - **REL-002.02** [Browser] XPI lifecycle, storage/restart, QuickJS Worker, compositor capture & UI layout offline in packaged Firefox Developer Edition (`>=153.0`). Cases: `SYS-003:console-credentials`, `COMPUTE-001:packaged-runtime`, `CAP-001:packaged-acquisition`.
 - **REL-002.03** [Owner] Execute operator-authorized acceptance across live Perchance, ChatGPT two-chat Targets/foreign denial, image rendering, Save readback, KV token lifetime, sleep/crash, rollout/rollback compatibility & Cloudflare metering with preview builds disabled. Cases: `SYS-001:unsigned-install`, `SYS-004:deployment-identity`, `AUTH-007:client-interop`.
+- **REL-002.04** [Unit] Qualify the complete unfiltered tracked test inventory. Bind independently discovered test identities and one terminal outcome per test to the exact checkout, pinned package/runtime, qualification invocation, run ID and exercised package digests. Keep Owner acceptance separate. Cases: `REL-002:run-inventory`.

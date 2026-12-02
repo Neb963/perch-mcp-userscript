@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync,spawnSync} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
 const read=(path:string)=>readFileSync(path,'utf8');
 test('canonical product authority is explicit and agent workflow forbids uncertain replay',()=>{
   const spec=read('SPEC.md'),agent=read('knowledge/AGENT-INSTRUCTIONS.md');
@@ -36,13 +37,25 @@ test('mandatory obligations fail closed independently of the registered test inv
   const results=[a,b].map(({file,name})=>({file,name,status:'PASS'}));
   const mapping=(cases:unknown[])=>{put('tests/conformance-cases.json',JSON.stringify({schemaVersion:1,cases}));git('add','.');git('commit','--allow-empty','-qm','fixture mapping');};
   const sha=(p:string)=>createHash('sha256').update(readFileSync(join(cwd,p))).digest('hex');
-  const reportPath=join(root,'report.json'),evidencePath=join(root,'evidence.json');
-  const evidence=(cases:unknown[],overrides:Record<string,unknown>={})=>writeFileSync(evidencePath,JSON.stringify({
-    schemaVersion:2,sourceCommit:git('rev-parse','HEAD'),sourceTree:git('rev-parse','HEAD^{tree}'),
-    specSha256:sha('SPEC.md'),wireFixtureSha256:sha('tests/fixtures/mcp-wire-v2.json'),mappingSha256:sha('tests/conformance-cases.json'),
-    summary:{success:true,counts:{tests:2,passed:2,failed:0,cancelled:0,skipped:0,todo:0}},cases,...overrides
-  }));
-  const run=()=>spawnSync(process.execPath,[script,'--strict','--evidence',evidencePath,'--out',reportPath],{cwd,env,encoding:'utf8'});
+  const reportPath=join(root,'report.json'),evidencePath=join(root,'evidence.json'),manifestPath=join(root,'manifest.json');
+  const inventory=pathToFileURL(resolve('scripts/qualification-inventory.mjs')).href;
+  const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
+  const evidence=(cases:typeof results,overrides:Record<string,unknown>={})=>{
+    const context=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',
+      'import {qualificationContext} from '+JSON.stringify(inventory)+'; console.log(JSON.stringify(qualificationContext("offline")));',
+    ],{cwd,env,encoding:'utf8'}));
+    const runId=crypto.randomUUID();
+    const discovered=cases.map(({file,name},i)=>{
+      const parentId=null,line=i+1,column=1,ordinal=1;
+      return {file,name,parentId,line,column,ordinal,id:hash(JSON.stringify([file,parentId,line,column,name,ordinal]))};
+    });
+    const raw=JSON.stringify({schemaVersion:3,runId,...context.source,
+      summary:{success:true,counts:{tests:2,passed:2,failed:0,cancelled:0,skipped:0,todo:0}},
+      cases:cases.map((row,i)=>({...row,id:discovered[i]!.id,parentId:null})),...overrides});
+    writeFileSync(evidencePath,raw);
+    writeFileSync(manifestPath,JSON.stringify({schemaVersion:1,runId,tier:'offline',context,discovered,exitCode:0,evidenceSha256:hash(raw)}));
+  };
+  const run=()=>spawnSync(process.execPath,[script,'--strict','--evidence',evidencePath,'--offline-run-manifest',manifestPath,'--out',reportPath],{cwd,env,encoding:'utf8'});
   const expectGap=(state:string)=>{const x=run();assert.notEqual(x.status,0,x.stdout);const report=JSON.parse(readFileSync(reportPath,'utf8'));assert.equal(report.offlineComplete,false);assert.ok(report.atomicResults[0].cases.some((c:{status:string})=>c.status===state));};
   try{
     mkdirSync(join(cwd,'tests/unit'),{recursive:true});mkdirSync(join(cwd,'tests/fixtures'),{recursive:true});
@@ -50,10 +63,11 @@ test('mandatory obligations fail closed independently of the registered test inv
     const metadata=read('SPEC.md').split('\n\n## Invariants (INV)')[0]!;
     put('SPEC.md',metadata+'\n\n## Fixture (TEST)\n\n**TEST-001 — Fixture.** [Unit]\n\n- **TEST-001.01** [Unit] Verify both branches. Cases: `TEST-001:first`, `TEST-001:second`.\n');
     put('tests/fixtures/mcp-wire-v2.json','{}');put(a.file,'// synthetic selector fixture\n');
-    mapping([a]);evidence([results[0]]);expectGap('MISSING_CASE_DEFINITION');
-    mapping([a,b]);evidence([results[0]]);expectGap('MISSING_RESULT');
-    evidence([results[0],{...results[1],status:'SKIPPED'}]);expectGap('SKIPPED');
-    evidence([...results,results[1]]);expectGap('AMBIGUOUS_RESULT');
+    put('package.json','{}');put('package-lock.json','{}');
+    mapping([a]);evidence([results[0]!]);expectGap('MISSING_CASE_DEFINITION');
+    mapping([a,b]);evidence([results[0]!]);expectGap('MISSING_RESULT');
+    evidence([results[0]!,{...results[1]!,status:'SKIPPED'}]);expectGap('SKIPPED');
+    evidence([...results,results[1]!]);expectGap('AMBIGUOUS_RESULT');
     evidence(results);assert.equal(run().status,0);
     // A green filtered run can contain every mapped selector yet omit a
     // tracked regression file. Exact-head qualification requires both.
@@ -125,7 +139,7 @@ test('mandatory obligations fail closed independently of the registered test inv
     mapping([a,b,bMapped]);evidence(results);
     assert.equal(spawnSync(process.execPath,[script,'--strict','--require-browser','--evidence',evidencePath,'--out',reportPath],{cwd,env,encoding:'utf8'}).status,1);
     writeFileSync(browserEvPath,JSON.stringify({schemaVersion:2,sourceCommit:git('rev-parse','HEAD'),sourceTree:git('rev-parse','HEAD^{tree}'),specSha256:sha('SPEC.md'),wireFixtureSha256:sha('tests/fixtures/mcp-wire-v2.json'),mappingSha256:sha('tests/conformance-cases.json'),summary:{success:true,counts:{tests:1,passed:1,failed:0,cancelled:0,skipped:0,todo:0}},cases:[{file:'tests/browser/pkg.test.ts',name:'packaged check',status:'PASS'}]}));
-    assert.equal(spawnSync(process.execPath,[script,'--strict','--require-browser','--evidence',evidencePath,'--browser-evidence',browserEvPath,'--out',reportPath],{cwd,env,encoding:'utf8'}).status,0);
-    assert.equal(JSON.parse(readFileSync(reportPath,'utf8')).browserComplete,true);
+    assert.equal(spawnSync(process.execPath,[script,'--strict','--require-browser','--evidence',evidencePath,'--offline-run-manifest',manifestPath,'--browser-evidence',browserEvPath,'--out',reportPath],{cwd,env,encoding:'utf8'}).status,1);
+    assert.equal(JSON.parse(readFileSync(reportPath,'utf8')).browserComplete,false);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
