@@ -7,7 +7,7 @@ import {
   restrictedNativeSnapshotMetaSchema,runNativeRestrictedLifecycle,verifyRunningBatchStep,type RestrictedCasState,
   type RestrictedStage,
 } from './private-compute.js';
-import {canonicalOperationValue,journalKey} from './operation-journal-access.js';
+import {operationDigestMatches,journalKey} from './operation-journal-access.js';
 import {BrowserError,canonicalPath,digest,type KeyValueStore} from './native-types.js';
 import type {VerifiedOperationJournal} from './storage-scope.js';
 import {adoptBoundLocal,computeConflictingJournals,publishBoundImportedFiles,publishBoundPrivateFiles,readUnresolvedJournals} from './vfs.js';
@@ -102,7 +102,7 @@ export class RestrictedPrivateWrite{
         throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'STALE_REVISION','Restricted write preparation was reclaimed during authorization.');
     };
     if(req.action==='preflight'){
-      if(await digest(canonicalOperationValue(req.args))!==p.argsDigest)throw denied();
+      if(!await operationDigestMatches(req.args,p.argsDigest,proof.argsCanonicalDigest))throw denied();
       let actionArgs=req.args;
       if(proof.tool==='batch'){
         const batch=developmentToolArgs.batch.safeParse(req.args);

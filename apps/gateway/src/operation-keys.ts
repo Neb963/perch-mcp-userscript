@@ -1,6 +1,7 @@
 import { issuedAt, maxFutureOperationMs, maxNewOperationAgeMs } from '../../../packages/contracts/src/operations-v2.js';
 import { ApiError, canonical } from './common.js';
 import type { SqlRecords } from './sql.js';
+import { digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
 
 export interface OperationKeyRow { operationId: string; digest: string }
 interface ExpiringRow extends OperationKeyRow { scope: string; key: string }
@@ -18,8 +19,13 @@ export class OperationKeys {
   }
   get(scope: string, key: string): OperationKeyRow | undefined {
     issuedAt(key);
-    return this.db.query<{ operationId: string; digest: string }>(
+    const row=this.db.query<{ operationId: string; digest: string }>(
       `SELECT operationId, digest FROM ${table} WHERE scope=? AND key=?`, scope, key)[0];
+    if(row){
+      try { digestVersion(row.digest); }
+      catch { throw new Error('SQLITE_RECORD_CORRUPT'); }
+    }
+    return row;
   }
   add(scope: string, key: string, operationDigest: string, operationId: string, at: number): void {
     if (!this.db.inTransaction) throw new Error('Operation key must commit with admission.');

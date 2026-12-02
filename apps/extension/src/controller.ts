@@ -5,6 +5,7 @@ import type { NotificationChannel } from "./notifications.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { uploadCaptureImageResult } from "./image-transfer.js";
 import { errorCodes } from "../../../packages/contracts/src/index.js";
+import { captureElapsedDeadline } from '../../../packages/contracts/src/canonical-operation.js';
 import { NativeAdapter } from "./adapter.js";
 import { listCheckpointMetadata, readHistoricalCheckpoint, VirtualFileSystem, type CheckpointSummary } from "./vfs.js";
 import { createSourceArchive, inspectSourceArchive, sameBackupBinding,
@@ -1209,12 +1210,13 @@ export class BrowserController {
       throw new BrowserError('STALE_EPOCH','Operation does not match this exact scoped lease.');
     const abort = new AbortController();
     const signal = abort.signal;
+    const elapsedDeadline = captureElapsedDeadline(envelope.deadlineMs);
     const assertTimeAndLease = () => {
       if (signal.aborted && signal.reason instanceof BrowserError) throw signal.reason;
       if (signal.aborted || this.stopped || this.lease !== lease)
         throw new BrowserError('CANCELLED','Operation is cancelled or its lease is no longer active.');
       const now = Date.now();
-      if (now >= lease.expiresAt || now >= envelope.deadlineMs || envelope.deadlineMs - now > 3_600_000)
+      if (now >= lease.expiresAt || elapsedDeadline() || envelope.deadlineMs - now > 3_600_000)
         throw new BrowserError('TIMEOUT','Exact scoped operation deadline expired.');
     };
     const assertCurrent = async () => {
@@ -1235,7 +1237,7 @@ export class BrowserController {
     const dedicatedJournal=!!(this.store.getOperationJournal&&this.store.setOperationJournal);
     const writeJournal=(row:LocalOperation)=>dedicatedJournal?
       this.store.setOperationJournal!(key,row):this.store.set(key,row);
-    const seal = await digest(JSON.stringify(envelope));
+    const seal=await digest(JSON.stringify(envelope));
     const reply = (phase: string, result?: Record<string,unknown>) => this.transport.tab(
       '/api/v1/tab/reply', {...this.ids(lease),operationId,phase,...(result ? {result} : {})},lease.leaseCredential);
     const acceptTerminal = async (row:LocalOperation,result:Record<string,unknown>) => {

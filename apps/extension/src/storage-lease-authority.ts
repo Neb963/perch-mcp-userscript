@@ -1,4 +1,5 @@
 import { LocalAuthorityGeneration } from './local-authority.js';
+import { versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import { type ExtensionSender, authorizeStorageSender } from "./state-broker.js";
 import type { VerifiedStorageScope, VerifiedOperationJournal } from "./storage-scope.js";
@@ -411,6 +412,8 @@ export class FirefoxStorageLeaseAuthority {
         (writePublication.segment!==null&&(!segmentRequestSchema.safeParse(writePublication.segment).success||
           !['preview-effect','public-get','public-post','source-publication'].includes(writePublication.segment.kind)))))return null;
       const active=proof.phase==="DISPATCHED"||proof.phase==="RUNNING";
+      if((proof.argsCanonicalDigest!==undefined&&!versionedOperationDigest.test(proof.argsCanonicalDigest))||
+        (proof.terminalCanonicalDigest!==undefined&&(active||!versionedOperationDigest.test(proof.terminalCanonicalDigest))))return null;
       if(active?proof.terminalDigest!==null||proof.expiresAt!>proof.deadlineMs!+(proof.mayProgress?0:600_000):
         proof.mayProgress||!["SUCCEEDED","REJECTED","CANCELLED","UNKNOWN","PARTIAL"].includes(String(proof.phase))||
         typeof proof.terminalDigest!=="string"||!/^[a-f0-9]{64}$/.test(proof.terminalDigest))return null;
@@ -425,6 +428,8 @@ export class FirefoxStorageLeaseAuthority {
         this.sessions.get(key)!==saved||abort.signal.aborted||scope.expiresAt<=Date.now())return null;
       return {scope,operationId,grantId:proof.grantId,phase:proof.phase!,mayProgress:proof.mayProgress,tool:proof.tool,
         deadlineMs:proof.deadlineMs!,terminalDigest:proof.terminalDigest!,...(staging?{staging}:{}),
+        ...(proof.argsCanonicalDigest?{argsCanonicalDigest:proof.argsCanonicalDigest}:{}),
+        ...(proof.terminalCanonicalDigest?{terminalCanonicalDigest:proof.terminalCanonicalDigest}:{}),
         ...(computePublication?{computePublication}:{}),...(writePublication?{writePublication}:{})};
     }catch{return null;}finally{clearTimeout(timer);}
   }

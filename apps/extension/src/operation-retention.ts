@@ -62,6 +62,8 @@ export function planOperationRetention(records:ReadonlyMap<string,unknown>,bindi
       throw new BrowserError('STORAGE_CORRUPT','Malformed retained operation metadata.');
     rows.push({key,row,size:row.result===undefined?0:utf8.encode(JSON.stringify(row.result)).length});
   }
+  if(rows.some(({row})=>row.gatewayAcceptedAt!==undefined&&row.gatewayAcceptedAt>now))
+    throw new BrowserError('CLOCK_SKEW','The maintenance clock precedes a retained acknowledgement. Keep operation evidence intact.');
   const result:OperationRetentionPlan={deletes:[],updates:new Map()};
   if(staged||ambiguous)return result; // No deletion while unresolved evidence lacks an exact operation correlation.
   const eligible=rows.filter(({row})=>ordinary.has(row.status)&&!protectedIds.has(row.operationId)&&

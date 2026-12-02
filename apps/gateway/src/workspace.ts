@@ -22,7 +22,8 @@ import {
   type Env,
 } from "./common.js";
 import { SqlRecords } from "./sql.js";
-import { OperationStore, operationReceiptDigest } from "./operation-store.js";
+import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
+import { digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
 import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
   type BrowserWriterKind} from "./writer-exclusion.js";
@@ -63,6 +64,7 @@ interface Operation {
   transferRecoveryOnly?: true;
   sequence: number;
   argsDigest: string;
+  argsCanonicalDigest?: string;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -85,6 +87,8 @@ interface Operation {
   terminalEffectState?: 'NONE' | 'KNOWN';
   resolution?: unknown;
   lateObservation?: unknown;
+  terminalCanonicalDigest?: string;
+  terminalCanonicalizationFailed?: true;
   terminalResultDigest?: string;
   dispatchAttempt?: {id:string;reconcileAt:number};
   budgetReservation?: BudgetVector;
@@ -391,7 +395,7 @@ export class Workspace {
       };
       op.terminalAt = now;
       op.terminalErrorCode = op.phase === "UNKNOWN" ? "EFFECT_UNKNOWN" : "TIMEOUT";
-      op.terminalResultDigest = operationReceiptDigest(op.result);
+      this.stampTerminalDigest(op,op.result);
       delete op.args;
       this.putOperation("operation/" + op.operationId, op);
     } else if (
@@ -412,6 +416,18 @@ export class Workspace {
         op.createdAt + 7 * 86400000 <= now)
       { this.operations.delete("operation/" + op.operationId); return true; }
     return false;
+  }
+  private stampTerminalDigest(op:Operation,result:unknown):void {
+    op.terminalResultDigest=operationReceiptDigest(result);
+    if(op.argsCanonicalDigest){
+      try { op.terminalCanonicalDigest=versionedReceiptDigest(result); }
+      catch(error) {
+        if(!(error instanceof TypeError))throw error;
+        // The effect may already have happened. Preserve the exact submitted
+        // result under the compatibility digest and mark its missing v2 stamp.
+        op.terminalCanonicalizationFailed=true;
+      }
+    }
   }
   private lease(
     hash: string,
@@ -754,11 +770,16 @@ export class Workspace {
       let target: string | undefined, operationKey: string | undefined, scope: string | undefined;
       let requestDigest: string | undefined;
       let keys: OperationKeys | undefined;
+      const canonicalRequestDigest=()=>{
+        try { return requestDigest??=versionedReceiptDigest([tool,args]); }
+        catch { throw new ApiError('INVALID_INPUT','Operation arguments cannot be serialized as canonical JSON.'); }
+      };
       const replay = () => {
         if (!keys || !scope || !operationKey) return undefined;
         const found = keys.get(scope, operationKey);
         if (!found) return undefined;
-        if (found.digest !== requestDigest)
+        const expected=digestVersion(found.digest)===2?canonicalRequestDigest():operationReceiptDigest([tool,args]);
+        if (found.digest !== expected)
           throw new ApiError('IDEMPOTENCY_CONFLICT', 'Operation key was used for a different request.', 409);
         const retained = this.operations.get('operation/' + found.operationId);
         if (!retained) return {contractVersion: 2, target, operationKey, operationId: found.operationId,
@@ -777,7 +798,6 @@ export class Workspace {
         if (!selected.success) throw new ApiError('INVALID_INPUT', 'Canonical v2 operationKey required.');
         operationKey = selected.data;
         scope = keyScope(String(b.agentId), props.grantId, target);
-        requestDigest = await digest(canonical([tool, args]));
         keys = this.operationKeys();
         const existing = replay();
         if (existing) {
@@ -796,12 +816,14 @@ export class Workspace {
       }
       if (!l || l.expiresAt <= Date.now() || l.epoch !== w.epoch || l.bindingRevision !== w.bindingRevision)
         throw new ApiError("TAB_OFFLINE", "Assigned editor is offline.", 503);
+      if(operationKey)canonicalRequestDigest();
       const op: Operation = {
         operationId: crypto.randomUUID(),
         ...(target ? { target, operationKey, policyRevision: Number(b.policyRevision),
           permissionRevision: w.permissionRevision ?? 1 } : {}),
         sequence: 0,
         argsDigest: await digest(canonical(args)),
+        ...(target?{argsCanonicalDigest:versionedReceiptDigest(args)}:{}),
         workspaceId: w.id,
         epoch: l.epoch,
         bindingRevision: w.bindingRevision,
@@ -1212,7 +1234,8 @@ export class Workspace {
         const active=this.db.get<Lease>('lease'),current=this.operations.get('operation/'+operationId);
         if(!active||active.secretHash!==l.secretHash||active.epoch!==l.epoch||
           active.tabInstanceId!==l.tabInstanceId||active.expiresAt<=Date.now()||
-          !eligible(current)||current.phase!==phase||(current.terminalResultDigest??null)!==terminalDigest||mayProgress(current)!==progress||
+          !eligible(current)||current.phase!==phase||(current.terminalResultDigest??null)!==terminalDigest||
+          current.terminalCanonicalDigest!==op.terminalCanonicalDigest||current.argsCanonicalDigest!==op.argsCanonicalDigest||mayProgress(current)!==progress||
           proof.operationId!==operationId||proof.grantId!==op.props.grantId)
           throw new ApiError('REVOKED','Operation journal authority changed.',403);
         const expiresAt=Math.min(active.expiresAt,Date.now()+5000,
@@ -1234,6 +1257,8 @@ export class Workspace {
             ['preview-effect','public-get','public-post','source-publication'].includes(parsedWriteSeg.data.kind)))
           ?{argsDigest:op.argsDigest,segment:parsedWriteSeg.success?parsedWriteSeg.data:null}:undefined;
         return json({...journalProof,phase,tool:op.tool,deadlineMs:op.deadlineMs,terminalDigest,mayProgress:progress,expiresAt,
+          ...(op.argsCanonicalDigest?{argsCanonicalDigest:op.argsCanonicalDigest}:{}),
+          ...(op.terminalCanonicalDigest?{terminalCanonicalDigest:op.terminalCanonicalDigest}:{}),
           ...(computePublication?{computePublication}:{}),
           ...(writePublication?{writePublication}:{}),
           ...(op.tool==='write'&&op.operationKey?{staging:{argsDigest:op.argsDigest,operationKey:op.operationKey,
@@ -1447,7 +1472,7 @@ export class Workspace {
             code:current.terminalErrorCode,message:current.phase==="UNKNOWN"?"Dispatch authority outcome requires reconciliation.":"Dispatch rejected after authorization changed.",
             retryable:false,recovery:"Inspect the exact operation; do not replay an uncertain dispatch.",
           }};
-          current.terminalResultDigest=operationReceiptDigest(current.result);
+          this.stampTerminalDigest(current,current.result);
           delete current.args;
           this.putOperation("operation/" + current.operationId, current);
         });
@@ -1583,9 +1608,14 @@ export class Workspace {
         }
         if (op.terminalAt) {
           const receiptDigest = phase === "RUNNING" ? undefined : operationReceiptDigest(b.result);
-          if (op.phase === phase &&
-              (canonical(op.result) === canonical(b.result) ||
-               (op.terminalResultDigest ?? this.operations.receiptDigest("operation/"+operationId)) === receiptDigest)) {
+          const matchesTerminal=()=>{
+            if(op.terminalCanonicalDigest){
+              try{return versionedReceiptDigest(b.result)===op.terminalCanonicalDigest;}catch{return false;}
+            }
+            return canonical(op.result)===canonical(b.result)||
+              (op.terminalResultDigest??this.operations.receiptDigest("operation/"+operationId))===receiptDigest;
+          };
+          if (op.phase === phase && matchesTerminal()) {
             exactTerminalAccepted=true;
             return;
           }
@@ -1625,7 +1655,7 @@ export class Workspace {
           op.terminalEffectState = op.mutating && verifiedEffect === 'VERIFIED' ? 'KNOWN' : 'NONE';
         }
         if (phase !== "RUNNING") {
-          op.terminalResultDigest=operationReceiptDigest(b.result);
+          this.stampTerminalDigest(op,b.result);
           const errorCode=(b.result as {error?:{code?:unknown}})?.error?.code;
           if(typeof errorCode==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(errorCode))op.terminalErrorCode=errorCode;
           const retained = this.operations.payloadUsage();

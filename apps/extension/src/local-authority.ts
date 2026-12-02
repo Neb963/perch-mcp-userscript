@@ -1,4 +1,5 @@
 import { BrowserError, type KeyValueStore } from './native-types.js';
+import {captureElapsedDeadline} from '../../../packages/contracts/src/canonical-operation.js';
 
 export interface TransactionFence {
   check(): void;
@@ -53,8 +54,9 @@ export class LocalAuthorityGeneration {
 
   fence(expiresAt = Number.MAX_SAFE_INTEGER): TransactionFence {
     const signal = this.lifetime.signal;
+    const expired = captureElapsedDeadline(expiresAt);
     const check = () => {
-      if (signal.aborted || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())
+      if (signal.aborted || expired())
         throw new BrowserError('SCOPE_DENIED', 'Local storage authority expired or was superseded.');
     };
     return {

@@ -31,6 +31,8 @@ export interface VerifiedOperationJournal {
   tool: string;
   deadlineMs: number;
   terminalDigest: string|null;
+  argsCanonicalDigest?: string;
+  terminalCanonicalDigest?: string;
   staging?: {argsDigest:string;operationKey:string;recoveryOnly:boolean};
   /** Evidence of the latest consumed segment for restricted direct compute.
    * This does not itself authorize a storage effect or disclose source. */

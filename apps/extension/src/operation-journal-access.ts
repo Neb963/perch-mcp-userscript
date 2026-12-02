@@ -1,6 +1,7 @@
 import {BrowserError,digest} from './native-types.js';
 import {segmentRequestSchema} from '../../../packages/contracts/src/operations-v2.js';
 import type {VerifiedOperationJournal} from './storage-scope.js';
+import {canonicalOperationJson,legacyOperationJson} from '../../../packages/contracts/src/canonical-operation.js';
 
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export function journalOperationId(key:string):string|null{
@@ -46,23 +47,23 @@ function valid(value:unknown,p:VerifiedOperationJournal,allowCompacted=false):va
     !p.mayProgress&&typeof p.terminalDigest==='string'&&/^[a-f0-9]{64}$/.test(p.terminalDigest)&&
     value.result===undefined&&value.resultExpiresAt===undefined&&
     typeof value.gatewayAcceptedAt==='number'&&Number.isSafeInteger(value.gatewayAcceptedAt)&&
-    value.gatewayAcceptedAt>=value.createdAt&&value.gatewayAcceptedAt<=Date.now())return true;
+    value.gatewayAcceptedAt>=value.createdAt)return true;
   return [...ordinary,'UNKNOWN','PARTIAL'].includes(String(value.status))&&
     object(value.result)&&value.result.operationId===p.operationId&&value.result.status===value.status&&
     typeof value.resultExpiresAt==='number'&&Number.isSafeInteger(value.resultExpiresAt)&&value.resultExpiresAt>=value.createdAt&&
     (value.gatewayAcceptedAt===undefined||ordinary.includes(String(value.status))&&
-      typeof value.gatewayAcceptedAt==='number'&&Number.isSafeInteger(value.gatewayAcceptedAt)&&value.gatewayAcceptedAt>=value.createdAt&&value.gatewayAcceptedAt<=Date.now());
+      typeof value.gatewayAcceptedAt==='number'&&Number.isSafeInteger(value.gatewayAcceptedAt)&&value.gatewayAcceptedAt>=value.createdAt);
 }
 /** Receipt digest uses the same canonical JSON ordering as the Gateway.
  * This is comparison of a local result to the canonical terminal receipt,
  * not a signature or an alternative source of operation authority. */
-export function canonicalOperationValue(value:unknown):string{
-  if(Array.isArray(value))return '['+value.map(canonicalOperationValue).join(',')+']';
-  if(object(value))return '{'+Object.entries(value).sort(([a],[b])=>a.localeCompare(b))
-    .map(([k,v])=>JSON.stringify(k)+':'+canonicalOperationValue(v)).join(',')+'}';
-  return JSON.stringify(value)??'null';
+export const canonicalOperationValue=legacyOperationJson;
+export async function operationDigestMatches(value:unknown,legacy:string|null,versioned?:string):Promise<boolean>{
+  try {
+    if(versioned!==undefined)return 'v2:'+await digest(canonicalOperationJson(value))===versioned;
+    return legacy!==null&&await digest(legacyOperationJson(value))===legacy;
+  } catch {return false;}
 }
-const receiptDigest=(value:unknown)=>digest(canonicalOperationValue(JSON.parse(JSON.stringify(value))));
 export function validateJournalRead(value:unknown,p:VerifiedOperationJournal):void{
   if(value!==undefined&&!valid(value,p,true))throw new BrowserError('STORAGE_CORRUPT','Exact local operation journal is malformed.');
 }
@@ -75,10 +76,12 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Verif
     return;
   }
   if(!valid(previous,p))throw new BrowserError('STORAGE_CORRUPT','Exact local operation journal is malformed.');
+  if([previous.gatewayAcceptedAt,next.gatewayAcceptedAt].some(value=>typeof value==='number'&&value>Date.now()))
+    throw new BrowserError('CLOCK_SKEW','The local clock precedes a retained acknowledgement. Preserve the journal and retry after the clock is corrected.');
   if(!['operationId','digest','epoch','tool','createdAt','deadlineMs'].every(k=>same(previous[k],next[k])))throw denied();
   if(!active(p)&&previous.status!=='RUNNING'){
     if(!ordinary.includes(p.phase)||previous.status!==p.phase||next.status!==p.phase||previous.gatewayAcceptedAt!==undefined||
-      next.gatewayAcceptedAt===undefined||await receiptDigest(previous.result)!==p.terminalDigest)throw denied();
+      next.gatewayAcceptedAt===undefined||!await operationDigestMatches(previous.result,p.terminalDigest,p.terminalCanonicalDigest))throw denied();
     const {gatewayAcceptedAt:_,...rest}=next;
     if(!same(previous,rest))throw denied();
     return;
@@ -86,7 +89,7 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Verif
   if(previous.status!=='RUNNING'||next.gatewayAcceptedAt!==undefined||same(previous,next)||
     p.phase==='DISPATCHED'||(!active(p)&&next.status==='RUNNING'))throw denied();
   if(!active(p)&&p.phase!=='UNKNOWN'&&
-    (next.status!==p.phase||await receiptDigest(next.result)!==p.terminalDigest))throw denied();
+    (next.status!==p.phase||!await operationDigestMatches(next.result,p.terminalDigest,p.terminalCanonicalDigest)))throw denied();
   const oldSegments=previous.segments as unknown[],newSegments=next.segments as unknown[];
   if(oldSegments.length>newSegments.length||!oldSegments.every((v,i)=>same(v,newSegments[i]))||
     !p.mayProgress&&oldSegments.length!==newSegments.length)throw denied();

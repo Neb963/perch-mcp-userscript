@@ -5,6 +5,7 @@ import type { BudgetOperation, BudgetVector } from './admission-budget.js';
 import { ApiError, canonical } from './common.js';
 import { OperationAccounting } from './operation-accounting.js';
 import { serializedBytes } from './serialized-bytes.js';
+import { canonicalOperationJson } from '../../../packages/contracts/src/canonical-operation.js';
 import { blocksNewLease, blocksNewMutation, isTerminalViewportEffect } from '../../../packages/contracts/src/effect-policy.js';
 
 export interface StoredOperation {
@@ -47,6 +48,9 @@ type Verification=typeof EMPTY_VERIFICATION;
 const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value,key);
 function object(value:unknown): value is Record<string,unknown> { return !!value && typeof value==='object' && !Array.isArray(value); }
 export function operationReceiptDigest(value:unknown):string {return createHash('sha256').update(canonical(value)).digest('hex');}
+export function versionedReceiptDigest(value:unknown):string {
+  return 'v2:'+createHash('sha256').update(canonicalOperationJson(value)).digest('hex');
+}
 function corrupt(): never { throw new Error('SQLITE_RECORD_CORRUPT'); }
 function parsed(value:unknown): unknown { if(typeof value!=='string')return corrupt();try{return JSON.parse(value);}catch{return corrupt();} }
 function validate(value:unknown): asserts value is StoredOperation {

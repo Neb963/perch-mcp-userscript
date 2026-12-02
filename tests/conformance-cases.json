@@ -2657,6 +2657,26 @@
       "description": "Integration conformance verification for STORE-001:native-receipt"
     },
     {
+      "id": "STORE-002:versioned-operation-digests",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/canonical-operation.test.ts",
+      "name": "REM-R22 binary argument and receipt digests match independent UTF-8 fixtures with explicit legacy dispatch",
+      "description": "Check both digest readers and retain evidence across local clock changes."
+    },
+    {
+      "id": "STORE-002:operation-clock-rollback",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/canonical-operation.test.ts",
+      "name": "REM-R22 backward clock steps preserve retained acknowledgements and cannot revive an observed expired deadline",
+      "description": "Check both digest readers and retain evidence across local clock changes."
+    },
+    {
       "id": "STORE-002:exact-byte-accounting",
       "clauses": [
         "STORE-002"

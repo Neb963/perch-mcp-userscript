@@ -3,7 +3,7 @@ import {encodeTarget} from '../../../packages/contracts/src/target.js';
 import {BrowserError,digest,utf8,type KeyValueStore} from './native-types.js';
 import {BoundObjectStore} from './binding-storage.js';
 import {TransferSession} from './filesystem-v2.js';
-import {canonicalOperationValue,journalKey} from './operation-journal-access.js';
+import {operationDigestMatches,journalKey} from './operation-journal-access.js';
 import type {VerifiedOperationJournal} from './storage-scope.js';
 import {readTransferPublicationReceipt} from './vfs.js';
 
@@ -19,7 +19,7 @@ export async function executePrivateStaging(store:KeyValueStore,proof:VerifiedOp
   if(!authority||proof.tool!=='write'||proof.phase!=='RUNNING'||!proof.mayProgress||
      !proof.scope.permissions.includes('WRITE_SOURCE')||proof.deadlineMs<=Date.now()||
      (authority.recoveryOnly&&args.mode!=='abort')||
-     await digest(canonicalOperationValue(raw))!==authority.argsDigest)
+     !await operationDigestMatches(raw,authority.argsDigest,proof.argsCanonicalDigest))
     throw new BrowserError('SCOPE_DENIED','No exact admitted staging authority.');
   const bindingPrefix=journalKey(proof).split(':epoch:')[0]!;
   const epoch=proof.scope.epoch,epochPrefix=bindingPrefix+':epoch:'+epoch;

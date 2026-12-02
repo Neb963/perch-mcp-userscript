@@ -8,7 +8,7 @@ import {
   observeWorkspaceRevision,planSourceWrites,pruneRetainedCheckpointsAndJournals,publishBoundPrivateFiles,
   readLocalState,readUnresolvedJournals,type Journal,
 } from './vfs.js';
-import {canonicalOperationValue,journalKey,validateJournalRead} from './operation-journal-access.js';
+import {operationDigestMatches,journalKey,validateJournalRead} from './operation-journal-access.js';
 import {
   BrowserError,base64ToBytes,bytesToBase64,canonicalPath,digest,equalBytes,snapshotRevision,utf8,
   type FileWrite,type KeyValueStore,type NativeIdentity,
@@ -508,7 +508,7 @@ export class RestrictedPrivateCompute{
         throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'STALE_REVISION','Compute preparation was reclaimed during authorization.');
     };
     if(req.action==='prepare'){
-      if(await digest(canonicalOperationValue(req.args))!==p.argsDigest)throw denied();
+      if(!await operationDigestMatches(req.args,p.argsDigest,proof.argsCanonicalDigest))throw denied();
       let actionArgs=req.args;
       if(proof.tool==='batch'){
         const batch=developmentToolArgs.batch.safeParse(req.args);

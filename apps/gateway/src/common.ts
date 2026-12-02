@@ -1,3 +1,4 @@
+import { legacyOperationJson } from '../../../packages/contracts/src/canonical-operation.js';
 import { ToolError } from "../../../packages/contracts/src/errors.js";
 import type {
   DurableObjectNamespace,
@@ -235,19 +236,7 @@ export async function digest(value: string): Promise<string> {
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
 }
-export function canonical(value: unknown): string {
-  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
-  if (value && typeof value === "object")
-    return (
-      "{" +
-      Object.entries(value)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => JSON.stringify(k) + ":" + canonical(v))
-        .join(",") +
-      "}"
-    );
-  return JSON.stringify(value) ?? "null";
-}
+export const canonical=legacyOperationJson;
 export function origin(value: string): string {
   const u = new URL(value);
   if (

@@ -247,6 +247,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
             sameStorageAuthority(proof.scope,next.scope,req.op!=="compute_private"&&req.op!=="write_private")&&proof.operationId===next.operationId&&
             proof.grantId===next.grantId&&proof.phase===next.phase&&proof.mayProgress===next.mayProgress&&proof.tool===next.tool&&
             proof.deadlineMs===next.deadlineMs&&proof.terminalDigest===next.terminalDigest&&
+            proof.terminalCanonicalDigest===next.terminalCanonicalDigest&&proof.argsCanonicalDigest===next.argsCanonicalDigest&&
             JSON.stringify(proof.staging)===JSON.stringify(next.staging)&&
             (req.op!=="compute_private"||JSON.stringify(proof.computePublication)===JSON.stringify(next.computePublication))&&
             (req.op!=="write_private"||JSON.stringify(proof.writePublication)===JSON.stringify(next.writePublication));
