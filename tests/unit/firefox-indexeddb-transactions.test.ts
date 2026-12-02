@@ -220,6 +220,38 @@ test('REM-R33 resumes bounded partition accounting and preserves independent com
  assert.equal((await restarted.get<{status:string}>(intent))?.status,'SUCCEEDED');
  assert.equal(await restarted.get(oldKey),oldValue);
 });
+test('REM-R33 restarts a partial physical projection after an older writer updates an already-scanned entry',async()=>{
+ const h=transactionalFactory();
+ const prefix='perch:binding-v2:fixture:migration:1:1:'+'a'.repeat(64);
+ const keys=Array.from({length:17},(_,index)=>prefix+':epoch:1:fixture:'+String(index).padStart(2,'0'));
+ const oldWrite=(key:string,value:string)=>{
+   const bytes=Buffer.byteLength(key)+Buffer.byteLength(JSON.stringify(value));
+   h.entries.set(key,{key,value,bytes});
+   const entries=[...h.entries.values()] as {bytes:number}[];
+   h.meta.set('usage',{key:'usage',bytes:entries.reduce((sum,row)=>sum+row.bytes,0),count:entries.length});
+ };
+ for(const key of keys)oldWrite(key,'historical');
+ h.intercept((kind,key)=>{if(kind==='get'&&key===keys[16])h.fail();});
+ const interrupted=new FirefoxIndexedDbStore(h.factory);
+ await assert.rejects(interrupted.bindingPhysicalCapacity(prefix),{code:'STORAGE_UNAVAILABLE'});
+ h.intercept(undefined);
+ oldWrite(keys[0]!,'legacy update after the previous bounded page');
+ const recovered=new FirefoxIndexedDbStore(h.factory);
+ const expected=h.meta.get('usage') as {bytes:number;count:number};
+ assert.deepEqual((await recovered.bindingPhysicalCapacity(prefix)).binding,{bytes:expected.bytes,count:17});
+ assert.equal(await recovered.get(keys[0]!),'legacy update after the previous bounded page');
+
+ // A cached preparation cannot authorize another transaction after the
+ // legacy writer invalidates the verified ledger once more.
+ oldWrite(keys[1]!,'another retained value written by the old binary');
+ const denied=prefix+':epoch:1:fixture:new';
+ await assert.rejects(recovered.set(denied,'pending'),{code:'STORAGE_UNAVAILABLE'});
+ assert.equal(await recovered.get(denied),undefined);
+ const updated=h.meta.get('usage') as {bytes:number;count:number};
+ assert.deepEqual((await recovered.bindingPhysicalCapacity(prefix)).binding,{bytes:updated.bytes,count:17});
+ await recovered.set(denied,'explicit retry');
+ assert.equal(await recovered.get(denied),'explicit retry');
+});
 test("strict IDB transaction updates payload and quota ledger atomically; deletes restore budget",async()=>{
  const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
  await store.set("perch:journal",{state:"INTENT"});

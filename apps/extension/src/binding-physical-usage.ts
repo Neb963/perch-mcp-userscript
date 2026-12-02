@@ -25,12 +25,18 @@ export type PhysicalUsage = { bytes:number; count:number };
 export type BindingPhysicalCapacity = {
   binding:PhysicalUsage; installationRemaining:PhysicalUsage; bindingMaximum:PhysicalUsage;
 };
-export type InstallationUsage = PhysicalUsage & { key:'usage'; bindingAccounting?:1; reservedBytes?:number };
+export type InstallationUsage = PhysicalUsage & {
+  key:'usage'; bindingAccounting?:1; reservedBytes?:number; bindingProjection?:string;
+};
 type PhysicalEntry = { key:string; bytes:number; value:unknown };
 export type PhysicalChange = { key:string; before:PhysicalEntry|null; after:PhysicalEntry|null };
-type State = { key:typeof markerKey; phase:'CLEAR'|'SCAN'|'READY'; cursor:string; reservedBytes:number };
+type State = { key:typeof markerKey; phase:'CLEAR'|'SCAN'; cursor:string; reservedBytes:number; projection:string };
 const empty = (): PhysicalUsage => ({bytes:0,count:0});
 const corrupt = () => new BrowserError('STORAGE_CORRUPT','Binding physical accounting could not be verified.');
+
+export function bindingUsageReady(usage:InstallationUsage):boolean {
+  return usage.bindingAccounting===1&&usage.bindingProjection!==undefined;
+}
 
 export function bindingPartition(key:string):string|undefined {
   return /^(perch:binding-v2:[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128}:\d{1,16}:\d{1,16}:[a-f0-9]{64}):epoch:[1-9]\d{0,15}:/.exec(key)?.[1];
@@ -79,7 +85,8 @@ export function applyPhysicalChanges(usage:InstallationUsage,changes:readonly Ph
     throw new StorageQuotaError('INSTALLATION','The installation has insufficient physical capacity for this storage reservation.');
   }
   return {key:'usage',bytes:next.bytes,count:next.count,
-    ...(usage.bindingAccounting?{bindingAccounting:1 as const,reservedBytes:next.reservedBytes}:{})};
+    ...(usage.bindingAccounting?{bindingAccounting:1 as const,reservedBytes:next.reservedBytes}:{}),
+    ...(usage.bindingProjection?{bindingProjection:usage.bindingProjection}:{})};
 }
 function readUsage(value:unknown,key:string):PhysicalUsage {
   if(value===undefined)return empty();
@@ -99,8 +106,8 @@ function listRange(store:IDBObjectStore,prefix:string,after:string,limit:number,
 }
 
 /** Existing origins retain the same stores. Legacy writes replace the old
- * usage row and therefore clear the version stamp. A successor reconstructs
- * the projection in bounded strict transactions before admitting scoped writes. */
+ * usage row and clear its projection stamp. The stamp covers each bounded
+ * scan page, including a partial scan that spans an older writer or restart. */
 export async function prepareBindingUsage(createWrite:()=>IDBTransaction,
   verifyEntry:(key:string,value:unknown)=>PhysicalEntry|null,
   verifyInstallation:(value:unknown)=>InstallationUsage):Promise<void> {
@@ -116,15 +123,16 @@ export async function prepareBindingUsage(createWrite:()=>IDBTransaction,
       const global=meta.get('usage');
       global.onsuccess=step(()=>{
         const usage=verifyInstallation(global.result);
-        if(usage.bindingAccounting===1){complete=true;return;}
+        if(bindingUsageReady(usage)){complete=true;return;}
         const head=meta.get(markerKey);
         head.onsuccess=step(()=>{
           const state=head.result as State|undefined;
-          if(state?.phase==='SCAN'){
+          const currentProjection=usage.bindingProjection;
+          if(currentProjection!==undefined&&state?.projection===currentProjection&&state.phase==='SCAN'){
             if(typeof state.cursor!=='string'||!Number.isSafeInteger(state.reservedBytes)||state.reservedBytes<0)throw corrupt();
             listRange(entries,boundPrefix,state.cursor,pageSize,keys=>step(()=>{
               if(!keys.length){
-                meta.put({key:markerKey,phase:'READY',cursor:'',reservedBytes:state.reservedBytes} satisfies State);
+                meta.delete(markerKey);
                 meta.put({...usage,bindingAccounting:1,reservedBytes:state.reservedBytes});
                 complete=true;
                 return;
@@ -139,7 +147,7 @@ export async function prepareBindingUsage(createWrite:()=>IDBTransaction,
                     meta.put({key,bytes:prior.bytes+delta.bytes,count:prior.count+delta.count});
                   });
                 }
-                meta.put({key:markerKey,phase:'SCAN',cursor,reservedBytes} satisfies State);
+                meta.put({key:markerKey,phase:'SCAN',cursor,reservedBytes,projection:currentProjection} satisfies State);
               };
               const walk=()=>{
                 if(count>=keys.length||bytes>=pageBytes){flush();return;}
@@ -164,10 +172,12 @@ export async function prepareBindingUsage(createWrite:()=>IDBTransaction,
               walk();
             })());
           }else{
-            if(state&&state.phase!=='CLEAR'&&state.phase!=='READY')throw corrupt();
+            if(currentProjection!==undefined&&state?.projection===currentProjection&&state.phase!=='CLEAR')throw corrupt();
+            const projection=currentProjection??crypto.randomUUID();
             listRange(meta,ledgerPrefix,'',pageSize,keys=>step(()=>{
               for(const key of keys)meta.delete(key);
-              meta.put({key:markerKey,phase:keys.length?'CLEAR':'SCAN',cursor:'',reservedBytes:0} satisfies State);
+              meta.put({key:markerKey,phase:keys.length?'CLEAR':'SCAN',cursor:'',reservedBytes:0,projection} satisfies State);
+              if(currentProjection===undefined)meta.put({key:'usage',bytes:usage.bytes,count:usage.count,bindingProjection:projection} satisfies InstallationUsage);
             })());
           }
         });
@@ -212,7 +222,7 @@ export function readBindingUsage(db:IDBDatabase,prefix:string,verifyInstallation
     global.onsuccess=()=>{
       try{
         const usage=verifyInstallation(global.result);
-        if(usage.bindingAccounting!==1)throw corrupt();
+        if(!bindingUsageReady(usage))throw corrupt();
         remaining=ordinaryCapacity(usage);
       }catch(error){failure=error;tx.abort();}
     };

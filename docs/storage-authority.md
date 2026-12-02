@@ -9,3 +9,5 @@
 | Backup signing | The isolated editor requests an exact-Binding archive signature or verification. The background uses the original stable Epoch-1 signing record and can create a missing key with atomic insert. Generic reads, writes, deletes and listing are denied. |
 | Lifecycle Holds, artifacts and manager drafts | The compatibility mapper binds active editor access to current verified storage authority. Lifecycle Holds retain their stable Binding identity across Epoch changes. |
 | Retired operation journals and historical evidence | Exact original-Operation proof and owner recovery are separate access paths. Historic records retain their keys and bytes. |
+
+Each strict Binding mutation checks the physical accounting stamp inside its transaction. The stamp also identifies each page of a partial rebuild. An older extension writer replaces the installation usage row without that stamp. The next scoped mutation aborts before staging data. A subsequent storage call clears the derived counters and rebuilds them from existing entries in bounded transactions.

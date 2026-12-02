@@ -91,10 +91,36 @@ export async function runCapacity(databaseName:string) {
   const admission=await store.set(scopeA+':epoch:2:fixture:denied','new')
     .then(()=> 'COMMITTED',error=>error.code);
   const terminal={status:'SUCCEEDED',result:{fixture:'protected result'}};
-  await store.set(operation,terminal);
   await store.set('perch:extension:activation',{enabled:false});
+  await store.set(operation,terminal);
   await store.set(operation,{...terminal,gatewayAcceptedAt:Date.now()});
   return {full,admission,bindingB:(await store.bindingPhysicalCapacity(scopeB)).binding,
     usageBefore:start.usage??null,usageAfter:physical.usage??null,
     completed:await store.get(operation),stop:await store.get('perch:extension:activation')};
+}
+
+export async function runLegacyLedger(databaseName:string) {
+  let database!: IDBDatabase;
+  const factory={open(_name:string,version:number){
+    const request=indexedDB.open(databaseName,version);
+    request.addEventListener('success',()=>{database=request.result;});
+    return request;
+  }} as IDBFactory;
+  const store=new FirefoxIndexedDbStore(factory);
+  const entry=prefix+':epoch:1:fixture:old';
+  const future=prefix+':epoch:1:fixture:blocked';
+  await store.set(entry,'old');
+  const before=await store.bindingPhysicalCapacity(prefix);
+  const value='same entry retained after downgrade';
+  const bytes=new TextEncoder().encode(entry+JSON.stringify(value)).length;
+  await new Promise<void>((resolve,reject)=>{
+    const tx=database.transaction(['entries','meta'],'readwrite',{durability:'strict'});
+    tx.objectStore('entries').put({key:entry,value,bytes});
+    tx.objectStore('meta').put({key:'usage',bytes,count:1});
+    tx.oncomplete=()=>resolve();
+    tx.onabort=()=>reject(tx.error);
+  });
+  const outcome=await store.set(future,'must not be staged').then(()=> 'COMMITTED',error=>error.code);
+  const after=await store.bindingPhysicalCapacity(prefix);
+  return {bytes,before:before.binding,after:after.binding,outcome,retained:await store.get(entry),blocked:await store.get(future)};
 }

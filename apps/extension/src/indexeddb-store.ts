@@ -4,7 +4,7 @@ import {checkpointRetentionKeys,planCheckpointRetirement,checkpointPinKeys,check
 import {bindingOrphanMetadataKeys,bindingRootPublication,planBindingOrphanCollection} from "./binding-storage.js";
 import {transferRetentionKeys,planTransferRetention} from "./transfer-retention.js";
 import {operationRetentionKeys,planOperationRetention,type OperationRetentionPlan} from "./operation-retention.js";
-import {applyPhysicalChanges, bindingPartition, installationPhysicalLimit, prepareBindingUsage, readBindingUsage, StorageQuotaError, updateBindingUsage, type InstallationUsage, type PhysicalChange} from './binding-physical-usage.js';
+import {applyPhysicalChanges, bindingPartition, bindingUsageReady, installationPhysicalLimit, prepareBindingUsage, readBindingUsage, StorageQuotaError, updateBindingUsage, type InstallationUsage, type PhysicalChange} from './binding-physical-usage.js';
 
 /** Transaction-backed extension-origin persistent state.
  * IMPORTANT: instantiate only in the privileged extension background page,
@@ -66,8 +66,12 @@ function parseUsage(value: unknown): UsageRow {
   if(row.bindingAccounting!==undefined&&(row.bindingAccounting!==1||
      !Number.isSafeInteger(row.reservedBytes)||Number(row.reservedBytes)<0))
     throw new BrowserError("STORAGE_CORRUPT","Unknown Binding accounting version.");
+  if(row.bindingProjection!==undefined&&(typeof row.bindingProjection!=='string'||
+     !/^[a-f0-9-]{36}$/.test(row.bindingProjection)))
+    throw new BrowserError('STORAGE_CORRUPT','Invalid Binding accounting projection.');
   return {key:'usage',...nextUsage({bytes:Number(row.bytes),count:Number(row.count)},null,null),
-    ...(row.bindingAccounting===1?{bindingAccounting:1,reservedBytes:Number(row.reservedBytes)}:{})};
+    ...(row.bindingAccounting===1?{bindingAccounting:1,reservedBytes:Number(row.reservedBytes)}:{}),
+    ...(typeof row.bindingProjection==='string'?{bindingProjection:row.bindingProjection}:{})};
 }
 function parseEntry(key: string, value: unknown): Entry | null {
   if (value === undefined) return null;
@@ -127,7 +131,7 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
       const entries = request.result.createObjectStore("entries", {keyPath:"key"});
       void entries; // no secondary indexes: lookups and getAllKeys remain bounded.
       const meta = request.result.createObjectStore("meta", {keyPath:"key"});
-      meta.put({key:"usage",bytes:0,count:0,bindingAccounting:1,reservedBytes:0} satisfies UsageRow);
+      meta.put({key:"usage",bytes:0,count:0,bindingAccounting:1,reservedBytes:0,bindingProjection:crypto.randomUUID()} satisfies UsageRow);
     };
     request.onblocked=()=>reject(new BrowserError("STORAGE_UNAVAILABLE",
       "An incompatible extension storage connection blocks opening."));
@@ -181,8 +185,15 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
     await this.accounted.ready;
     return db;
   }
+  private scopedUsage(db:IDBDatabase,value:unknown):UsageRow {
+    const usage=parseUsage(value);
+    if(bindingUsageReady(usage))return usage;
+    if(this.accounted?.db===db)this.accounted=undefined;
+    throw new BrowserError('STORAGE_UNAVAILABLE','Binding accounting changed. Retry after re-verifying the exact storage ledger.');
+  }
   async bindingPhysicalCapacity(prefix:string){
-    return readBindingUsage(await this.scopedDb(prefix+':epoch:1:capacity'),prefix,parseUsage);
+    const db=await this.scopedDb(prefix+':epoch:1:capacity');
+    return readBindingUsage(db,prefix,value=>this.scopedUsage(db,value));
   }
   async checkBindingRoom(prefix:string,_epoch:number,bytes:number,count:number,maxBytes:number):Promise<void>{
     const {binding,bindingMaximum,installationRemaining}=await this.bindingPhysicalCapacity(prefix);
@@ -262,7 +273,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
       };
       const metaReq=meta.get("usage");
       metaReq.onsuccess=()=>{
-        try { usage=parseUsage(metaReq.result);stage(); }
+        try { usage=bindingPartition(key)?this.scopedUsage(db,metaReq.result):parseUsage(metaReq.result);stage(); }
         catch(error) { failure=error;tx.abort(); }
       };
       tx.oncomplete=()=>{unwatch();resolve(changed);};
@@ -309,7 +320,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
         request.onsuccess=()=>{try{observed.set(key,parseEntry(key,request.result));ready();}catch(error){abort(error);}};
       }
       const ledger=meta.get("usage");
-      ledger.onsuccess=()=>{try{usage=parseUsage(ledger.result);ready();}catch(error){abort(error);}};
+      ledger.onsuccess=()=>{try{usage=this.scopedUsage(db,ledger.result);ready();}catch(error){abort(error);}};
       tx.oncomplete=()=>{unwatch();resolve(changed);};
       tx.onabort=()=>{unwatch();reject(failure??badTransaction());};
       tx.onerror=()=>reject(failure??badTransaction());
@@ -350,7 +361,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
       const rootReq=entries.get(rootKey);
       rootReq.onsuccess=()=>{try{root=parseEntry(rootKey,rootReq.result);completeRead();}catch(error){abort(error);}};
       const ledger=meta.get("usage");
-      ledger.onsuccess=()=>{try{usage=parseUsage(ledger.result);completeRead();}catch(error){abort(error);}};
+      ledger.onsuccess=()=>{try{usage=this.scopedUsage(db,ledger.result);completeRead();}catch(error){abort(error);}};
       tx.oncomplete=()=>{unwatch();resolve();};
       tx.onabort=()=>{unwatch();reject(failure??badTransaction());};
       tx.onerror=()=>reject(failure??badTransaction());
@@ -459,7 +470,7 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
           };
           for(const key of selected)readEntry(key,completeRead);
           const ledger=meta.get("usage");
-          ledger.onsuccess=()=>{try{usage=parseUsage(ledger.result);completeRead();}catch(error){abort(error);}};
+          ledger.onsuccess=()=>{try{usage=this.scopedUsage(db,ledger.result);completeRead();}catch(error){abort(error);}};
         }catch(error){abort(error);}
       };
       tx.oncomplete=()=>{unwatch();resolve(removed);};
