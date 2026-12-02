@@ -112,6 +112,8 @@ export class RegistryIndex {
                   due=reservation>0?expires:null;
                 }
                 if(v.state==='revoked'&&num(v.revokedAt)!==null)due=Number(v.revokedAt)+RETENTION;
+                const reconcile=num(v.sdkReconcileAt);
+                if(reconcile!==null)due=due===null||v.sdkCleanupPending===true?reconcile:Math.min(due,reconcile);
               }
             }
             else if(kind==="idempotency")due=num(v.expires);

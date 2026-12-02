@@ -2,6 +2,7 @@ import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantClean
 import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
 import { appendOAuthDiagnostic, readOAuthDiagnostics } from "./oauth-diagnostics.js";
+import { inspectSdkExchange, removeRevokedSdkRecords } from './oauth-lifecycle-evidence.js';
 import { resourceStorageMaintenance, resourceStorageNeedsMaintenance, resourceStorageStatus, resourceLibraryIsNative, resourceLibraryRevision } from "./resource-storage.js";
 import { ResourceError } from "../../../packages/resource-library/src/index.js";
 import type { DurableObjectState } from "@cloudflare/workers-types";
@@ -87,6 +88,12 @@ export interface GrantRecord {
   authorizationCodeExpiresAt?: number;
   /** Bounds consent capacity before calling the SDK to issue a code. */
   authorizationReservationExpiresAt?:number;
+  sdkGrantId?:string;
+  sdkTokenGeneration?:string;
+  sdkTokenSealedAt?:number;
+  sdkCleanupPending?:true;
+  sdkReconcileAt?:number;
+  sdkCleanupCheckedAt?:number;
   contractVersion?: 2;
   audience?: string;
   credentialEpoch?: number;
@@ -100,6 +107,10 @@ export interface GrantRecord {
   expiresAt: number | null;
   revokedAt?: number;
   revision: number;
+}
+function projectGrant(grant:GrantRecord) {
+  const {sdkGrantId:_,sdkTokenGeneration:_generation,sdkReconcileAt:_next,sdkCleanupCheckedAt:_check,...visible}=grant;
+  return visible;
 }
 interface Approval {
   contractVersion?: 2;
@@ -243,9 +254,47 @@ export class Registry {
   async alarm():Promise<void> {
     return withSqlUsage(this.env.SQL_TELEMETRY_ENABLED==="true","registry","alarm",async()=>{
       this.db.transaction(()=>this.cleanup());
+      await this.advanceOAuthLifecycle();
       this.advanceStorage();
       await this.scheduleCleanup();
     });
+  }
+  private storeSdkSeal(grant:GrantRecord,sdkGrantId:string,generation:string):void {
+    const sealed=versionedReceiptDigest(['sdk-token-generation',sdkGrantId,generation]);
+    if(grant.sdkTokenGeneration===sealed)return;
+    const {sdkReconcileAt:_,...original}=grant;
+    this.db.put('grant/'+grant.id,{...original,sdkGrantId,sdkTokenGeneration:sealed,sdkTokenSealedAt:Date.now()});
+  }
+  private async advanceOAuthLifecycle():Promise<void> {
+    const now=Date.now();
+    const pending=this.catalog.due('grant',now).map(key=>this.db.get<GrantRecord|undefined>(key)).filter(
+      (grant):grant is GrantRecord&{sdkGrantId:string;sdkReconcileAt:number}=>!!grant?.sdkGrantId&&
+        Number.isSafeInteger(grant.sdkReconcileAt)&&grant.sdkReconcileAt!<=now).slice(0,4);
+    for(const grant of pending){
+      let generation:string|undefined, cleanup:{complete:boolean;removed:number}|undefined;
+      try {
+        if(grant.state==='active'&&grant.authorizationCodeExchangeStarted&&!grant.sdkTokenGeneration)
+          generation=await inspectSdkExchange(this.env,grant,now);
+        if(grant.state==='revoked'&&grant.sdkCleanupPending)
+          cleanup=await removeRevokedSdkRecords(this.env,grant);
+      }catch{ /* Ambiguous SDK storage stays pending. */ }
+      this.db.transaction(()=>{
+        const key='grant/'+grant.id,current=this.db.get<GrantRecord|undefined>(key);
+        if(!current||current.revision!==grant.revision||current.sdkGrantId!==grant.sdkGrantId||
+           current.sdkReconcileAt!==grant.sdkReconcileAt||current.state!==grant.state)return;
+        if(generation){this.storeSdkSeal(current,grant.sdkGrantId,generation);return;}
+        if(cleanup?.complete&&cleanup.removed===0&&current.sdkCleanupCheckedAt!==undefined&&
+           now>=current.sdkCleanupCheckedAt+60_000){
+          const {sdkCleanupPending:_,sdkCleanupCheckedAt:_checked,sdkReconcileAt:_next,...retained}=current;
+          this.db.put(key,retained);
+          return;
+        }
+        const {sdkCleanupCheckedAt:_old,...retained}=current;
+        const checkedAt=cleanup?.complete?now:undefined;
+        this.db.put(key,{...retained,sdkReconcileAt:now+(cleanup?.complete?60_000:5000),
+          ...(checkedAt===undefined?{}:{sdkCleanupCheckedAt:checkedAt})});
+      });
+    }
   }
   private scheduleCleanup():Promise<void> {
     const pending=this.cleanupScheduling.then(()=>this.reconcileCleanupAlarm());
@@ -292,6 +341,7 @@ export class Registry {
       if (g.workspaceId === workspaceId && g.state === "active") {
         g.state = "revoked";
         g.revokedAt = Date.now();
+        if(g.sdkGrantId){g.sdkCleanupPending=true;g.sdkReconcileAt=g.revokedAt+1000;}
         g.revision++;
         this.db.put(key, g);
       }
@@ -321,7 +371,9 @@ export class Registry {
       const response = await this.route(request);
       const path = new URL(request.url).pathname;
       if(response.ok && ((path.startsWith("/api/v1/admin/")&&request.method!=="GET") ||
-         ["/internal/oauth/pending","/internal/oauth/consume","/internal/oauth/redirect-commit","/internal/oauth/abort-completion","/internal/terminal"].includes(path) ||
+         ["/internal/oauth/pending","/internal/oauth/consume","/internal/oauth/redirect-commit","/internal/oauth/abort-completion",
+          "/internal/oauth/revoke-before","/internal/oauth/revoke-after","/internal/terminal"].includes(path) ||
+         (path==='/internal/oauth/token-authorize'&&response.headers.has('X-Perch-Sdk-Reconcile')) ||
          (this.env.CANONICAL_STORAGE_MODE!==undefined&&this.env.CANONICAL_STORAGE_MODE!=="legacy"&&
            !this.storageWakeScheduled))) {
         // A committed request must not be reported failed merely because scheduling failed.
@@ -791,10 +843,42 @@ export class Registry {
         return { ok: true };
       }));
     }
+    if(['/internal/oauth/exchange-seal','/internal/oauth/revoke-before','/internal/oauth/revoke-after'].includes(path)){
+      const b=await parseBody(request,2048);
+      fields(b,['userId','sdkGrantId','registryGrantId','clientId',
+        ...(path==='/internal/oauth/exchange-seal'?['generation','grantType']:[])]);
+      const grantId=id(b.registryGrantId),sdkGrantId=id(b.sdkGrantId),key='grant/'+grantId;
+      return json(this.db.transaction(()=>{
+        const grant=this.db.get<GrantRecord|undefined>(key);
+        if(!grant||b.userId!=='operator'||grant.clientId!==b.clientId||grant.sdkGrantId&&grant.sdkGrantId!==sdkGrantId)
+          throw new ApiError('REVOKED','The original SDK Grant identity is unavailable.',403);
+        if(path==='/internal/oauth/exchange-seal'){
+          if(!grantIsActive(grant)||b.grantType==='authorization_code'&&!grant.authorizationCodeExchangeStarted)
+            throw new ApiError('REVOKED','The original Grant cannot accept a token seal.',403);
+          if(typeof b.generation!=='string'||!/^[a-f0-9]{64}$/.test(b.generation)||
+             !['authorization_code','refresh_token'].includes(String(b.grantType)))
+            throw new ApiError('INVALID_INPUT','Verified SDK token generation is required.');
+          this.storeSdkSeal(grant,sdkGrantId,b.generation);
+        }else if(path==='/internal/oauth/revoke-before'){
+          if(grant.state!=='revoked'||!grant.sdkGrantId||!grant.sdkCleanupPending)
+            this.db.put(key,{...grant,state:'revoked',revokedAt:grant.revokedAt??Date.now(),revocationCause:'SDK_REFRESH_TOKEN',
+              revision:grant.state==='revoked'?grant.revision:nextGeneration(grant.revision),sdkGrantId,sdkCleanupPending:true,
+              sdkReconcileAt:Date.now()+1000});
+        }else {
+          if(grant.state!=='revoked'||grant.sdkGrantId!==sdkGrantId)
+            throw new ApiError('CONFLICT','SDK cleanup requires a committed revocation fence.',409);
+          if(grant.sdkCleanupPending){
+            const now=Date.now();
+            this.db.put(key,{...grant,sdkCleanupCheckedAt:now,sdkReconcileAt:now+60_000});
+          }
+        }
+        return {ok:true};
+      }));
+    }
     // Token renewal authenticates consent, not current execution eligibility.
     if (path === "/internal/oauth/token-authorize") {
       const b = await parseBody(request);
-      return json(this.db.transaction(() => {
+      const decision=this.db.transaction(() => {
         const props=b.props as AuthProps|undefined;
         // Only this internal route receives the pinned SDK's decrypted
         // props after its PKCE, client, redirect and audience validation.
@@ -807,16 +891,25 @@ export class Registry {
               original.authorizationCodeExpiresAt!<=Date.now())
             throw new ApiError('OAUTH_CODE_EXPIRED','Authorization code expired or has no current issuance proof.',403);
         }
+        const initial=b.authorizationCodeExchange===true;
         const auth=props?.contractVersion === 2
-          ?this.authenticateConnector(b,true):this.authorize(b);
+          ?this.authenticateConnector(b,true,initial):this.authorize(b,initial);
+        const sdkGrantId=b.sdkGrantId===undefined?undefined:id(b.sdkGrantId);
+        if(sdkGrantId&&(b.sdkUserId!=='operator'||auth.grant.clientId!==b.authenticatedClientId||
+           auth.grant.sdkGrantId&&auth.grant.sdkGrantId!==sdkGrantId))
+          throw new ApiError('REVOKED','The original SDK Grant identity changed.',403);
         if(b.authorizationCodeExchange===true){
           if(!original||original.id!==auth.grant.id)
             throw new ApiError('REVOKED','Authorization code Grant is unavailable.',403);
           // Never persist a projected/intersected permission snapshot here.
-          this.db.put("grant/"+original.id,{...original,authorizationCodeExchangeStarted:true});
+          this.db.put("grant/"+original.id,{...original,authorizationCodeExchangeStarted:true,
+            ...(sdkGrantId?{sdkGrantId,sdkReconcileAt:Date.now()+1000}:{})});
         }
-        return { ok: true };
-      }));
+        return {reconcile:initial&&sdkGrantId!==undefined};
+      });
+      const response=json({ok:true});
+      if(decision.reconcile)response.headers.set('X-Perch-Sdk-Reconcile','scheduled');
+      return response;
     }
     if (path === "/internal/authorize") {
       const b = await parseBody(request);
@@ -1671,7 +1764,7 @@ export class Registry {
       return latest;
     });
   }
-  private authorize(b: Record<string, unknown>): {
+  private authorize(b: Record<string, unknown>,allowUnsealed=false): {
     workspace: WorkspaceRecord;
     grant: GrantRecord;
     agent: AgentRecord;
@@ -1692,7 +1785,7 @@ export class Registry {
       throw new ApiError("AUTH_REQUIRED", "Grant context required.", 401);
     const c = this.core(),
       g = this.db.get<GrantRecord>("grant/" + id(props.grantId));
-    if (!g || g.contractVersion !== undefined || !grantIsActive(g))
+    if (!g || g.contractVersion !== undefined || !grantIsActive(g) || !allowUnsealed&&g.sdkGrantId&&!g.sdkTokenGeneration)
       throw new ApiError("REVOKED", "Grant is revoked or expired.", 403);
     const a = this.getAgent(g.agentId),
       w = this.getWorkspace(g.workspaceId);
@@ -1760,7 +1853,7 @@ export class Registry {
     if (this.env.DEVELOPMENT_CONTRACT_V2_ENABLED !== 'true' || core.assignmentContractVersion !== 2)
       throw new ApiError('UPGRADE_REQUIRED', 'The v2 assignment contract is disabled.', 409);
   }
-  private authenticateConnector(b: Record<string, unknown>, renewal = false): { agent: AgentRecord; grant: GrantRecord; core: Core } {
+  private authenticateConnector(b: Record<string, unknown>, renewal = false, allowUnsealed=false): { agent: AgentRecord; grant: GrantRecord; core: Core } {
     const props = b.props as AuthProps | undefined;
     const core = this.core();
     if (!renewal) this.requireDevelopmentContract(core);
@@ -1770,6 +1863,7 @@ export class Registry {
       throw new ApiError('AUTH_REQUIRED', 'A v2 Grant is required.', 401);
     const grant = this.db.get<GrantRecord | undefined>('grant/' + id(props.grantId));
     if (!grant || grant.contractVersion !== 2 || !grantIsActive(grant) ||
+        !allowUnsealed&&!!grant.sdkGrantId&&!grant.sdkTokenGeneration||
         grant.agentId !== props.agentId || grant.agentId !== b.agentId ||
         grant.credentialEpoch !== core.credentialEpoch || grant.credentialEpoch !== props.credentialEpoch ||
         grant.clientId !== props.clientId || grant.audience !== props.audience ||
@@ -1963,9 +2057,9 @@ export class Registry {
         .map((k) => this.db.get<Record<string, unknown>>(k))
         .map((v) => {
           const { handleHash: _, request: __, completionRedirect: ___, ...safe } = v;
-          return list === "workspace/"
-            ? this.projectAdminWorkspace(safe as unknown as WorkspaceRecord, connectors)
-            : safe;
+          if(list==='workspace/')return this.projectAdminWorkspace(safe as unknown as WorkspaceRecord,connectors);
+          if(list==='grant/')return projectGrant(safe as unknown as GrantRecord);
+          return safe;
         });
       return json({
         items,
@@ -2434,9 +2528,10 @@ export class Registry {
       revision(b.expectedRevision, g.revision);
       g.state = "revoked";
       g.revokedAt = Date.now();
+      if(g.sdkGrantId){g.sdkCleanupPending=true;g.sdkReconcileAt=g.revokedAt+1000;}
       g.revision++;
       this.db.put("grant/" + g.id, g);
-      return g;
+      return projectGrant(g);
     }
     m = /^\/api\/v1\/admin\/approvals\/([a-zA-Z0-9_-]+)\/decision$/.exec(path);
     if (m) {

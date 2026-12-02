@@ -196,6 +196,26 @@
       "description": "Verify a finite v2 lifetime denies SDK access, frees active quota and remains inspectable after maintenance."
     },
     {
+      "id": "AUTH-006:sdk-exchange-seal",
+      "clauses": [
+        "AUTH-006"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 the cold alarm seals a persisted SDK exchange after its first lifecycle callback failed",
+      "description": "Reject early delivery, inspect both SDK writes after restart and seal the original generation without exchanging the code again."
+    },
+    {
+      "id": "AUTH-006:sdk-revocation-fence",
+      "clauses": [
+        "AUTH-006"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 verified refresh revocation commits the Registry fence before SDK cleanup",
+      "description": "Check access-only and unknown tokens, inject a failed revocation fence, and distinguish canonical revocation from SDK cleanup."
+    },
+    {
       "id": "AUTH-006:code-expiry",
       "clauses": [
         "AUTH-006"

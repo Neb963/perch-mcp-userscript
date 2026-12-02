@@ -16,7 +16,9 @@ import {
   AuthorizationError,
   OAuthError,
   authorizationErrorRedirect,
+  perchOAuthLifecyclePatchVersion,
   type AuthRequest,
+  type PerchOAuthGrantEvent,
 } from "@cloudflare/workers-oauth-provider";
 import {
   Server,
@@ -210,6 +212,8 @@ function callbackAlreadySubmitted(exchangeStarted:boolean): Response {
   return new Response(page.body,{status:page.status,headers});
 }
 function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string}) {
+  if(perchOAuthLifecyclePatchVersion!==1)
+    throw new ApiError('INCOMPATIBLE_VERSION','The pinned OAuth lifecycle adapter is unavailable.',503);
   const persistent = config.assignmentContractVersion === 2 || env.DEVELOPMENT_CONTRACT_V2_ENABLED === 'true';
   const accessTokenTTL = persistent ? persistentAccessTokenTTL(env.OAUTH_ACCESS_TOKEN_TTL_SECONDS) : 900;
   if (!config.issuer)
@@ -218,6 +222,18 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
       "Pair the gateway before connector configuration.",
       503,
     );
+  const lifecycleFields=(event:PerchOAuthGrantEvent<Env>)=>({
+    userId:event.userId,sdkGrantId:event.sdkGrantId,registryGrantId:event.registryGrantId,clientId:event.clientId,
+  });
+  const lifecycle=async(path:string,event:PerchOAuthGrantEvent<Env>,extra:Record<string,unknown>={})=>{
+    try { await rpc(registry(event.env),path,{...lifecycleFields(event),...extra}); }
+    catch(error){
+      if(error instanceof ApiError&&error.code==='REVOKED')
+        throw new OAuthError('invalid_grant',{description:'The original Grant was invalidated.'});
+      throw new OAuthError('temporarily_unavailable',{statusCode:503,
+        description:'The original Grant could not record the OAuth lifecycle transition.'});
+    }
+  };
   return new OAuthAuthorizationServer<Env>({
     issuer: config.issuer,
     resources: config.resources.length
@@ -232,12 +248,17 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
     ...(persistent ? { clientRegistrationTTL: undefined } : {}),
     clientIdMetadataDocumentEnabled: true,
     clientIdMetadataDocumentFallback: false,
+    perchTokenPersisted:event=>lifecycle('/internal/oauth/exchange-seal',event,{
+      generation:event.generation,grantType:event.grantType,
+    }),
+    perchBeforeGrantRevocation:event=>lifecycle('/internal/oauth/revoke-before',event),
+    perchAfterGrantRevocation:event=>lifecycle('/internal/oauth/revoke-after',event),
     tokenExchangeCallback: async (options) => {
       try {
         await rpc(registry(options.env), "/internal/oauth/token-authorize", {
           props: options.props,
           agentId: options.props.agentId,
-          ...(options.props.contractVersion === 2 ? { authenticatedClientId: options.clientId } : {}),
+          authenticatedClientId:options.clientId,sdkGrantId:options.grantId,sdkUserId:options.userId,
           permissions: [],
           authorizationCodeExchange:options.grantType==='authorization_code',
         });

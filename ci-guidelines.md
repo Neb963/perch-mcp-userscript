@@ -10,6 +10,8 @@ Pull requests, merge-queue candidates and main pushes run full verification on t
 
 Use Node 22 and the locked dependencies to generate the offline and browser evidence with `scripts/run-test-qualification.mjs`. Keep each report with its separate launcher manifest. Pass both manifests to the strict auditor as `--offline-run-manifest` and `--browser-run-manifest`. The browser invocation runs after the clean release build and binds the exact XPI digest.
 
+The install script applies the OAuth lifecycle hooks to the exact Workers OAuth Provider 1.4.0 distribution. It checks both upstream files by SHA-256. The build re-verifies that the installed files match the pinned transformation. Review and requalify the patch before changing the SDK pin.
+
 Require the **Full release qualification** status for the exact merge candidate in repository settings. Verify the configured check and merge-queue coverage separately before merging. Full qualification publishes its source and tree marker only after every mandatory check succeeds. A targeted run can publish diagnostic checks and leaves the release status unqualified. Manual `qualification: true` runs independent diagnostics after an unrelated failure if their prerequisites succeeded. Publish available evidence while preserving the original failed job result.
 
 ## Evidence

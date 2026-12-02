@@ -22,7 +22,8 @@ export function persistentAccessTokenTTL(raw: string | undefined): number {
 }
 
 type GrantLifetime = { contractVersion?: number; state: string; expiresAt: number | null; revokedAt?: number;
-  authorizationCodeExpiresAt?:number; authorizationReservationExpiresAt?:number; authorizationCodeExchangeStarted?:boolean };
+  authorizationCodeExpiresAt?:number; authorizationReservationExpiresAt?:number; authorizationCodeExchangeStarted?:boolean;
+  sdkCleanupPending?:true };
 export function grantLifetimeValid(grant:{contractVersion?:unknown;expiresAt?:unknown}):boolean {
   if(grant.contractVersion===2)return grant.expiresAt===null;
   return grant.contractVersion===undefined&&typeof grant.expiresAt==='number'&&
@@ -46,7 +47,7 @@ export function grantIsActive(grant: GrantLifetime | null | undefined, now = Dat
   return grant.expiresAt===null||grant.expiresAt>now;
 }
 export function grantCleanupDue(grant: GrantLifetime, now: number): boolean {
-  if(!grantLifetimeValid(grant))return false;
+  if(!grantLifetimeValid(grant)||grant.sdkCleanupPending)return false;
   if (grant.state === 'revoked' && Number.isSafeInteger(grant.revokedAt))
     return grant.revokedAt! + 7 * 86400000 < now;
   const reservation=grantReservationDeadline(grant);

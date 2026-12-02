@@ -14,6 +14,7 @@ interface Plan {
   now?:number; sqlPattern?:string; sqlSkip:number; sqlFailures:number;
   alarmFailures:number; sqlFaults:number; alarmFaults:number; starts:number;
   dropAckPath?:string; dropAcks:number; droppedAcks:number;
+  failBeforePath?:string;
 }
 function stateWithFaults(state:DurableObjectState,plan:Plan):DurableObjectState {
   const sql=new Proxy(state.storage.sql,{get(target,key) {
@@ -103,6 +104,7 @@ class FixtureObject {
         this.plan.sqlFailures=body.sqlFailures??0;
         this.plan.alarmFailures=body.alarmFailures??0;
         this.plan.dropAckPath=body.dropAckPath;this.plan.dropAcks=body.dropAcks??0;
+        this.plan.failBeforePath=body.failBeforePath;
       }
       return Response.json(this.plan);
     }
@@ -135,6 +137,10 @@ class FixtureObject {
         this.grantRevocation = await request.json() as NonNullable<FixtureObject['grantRevocation']>;
       }
       return Response.json({armed: this.grantRevocation !== undefined});
+    }
+    if(path===this.plan.failBeforePath){
+      this.plan.failBeforePath=undefined;
+      return Response.json({code:'GATEWAY_DEGRADED',message:'Synthetic authority write unavailable'},{status:503});
     }
     const revocation = this.grantRevocation;
     if (path === '/internal/authorize' && revocation && --revocation.beforeAuthorization === 0) {
