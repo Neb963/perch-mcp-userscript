@@ -2,7 +2,7 @@
 
 Perch MCP connects external MCP clients to explicitly assigned Perchance editor Workspaces through a Firefox extension and Cloudflare gateway. The current product contract is one installable Firefox XPI, one Worker package and one agent knowledge package with exactly 19 development tools.
 
-**Status:** consolidation implementation complete offline on [draft PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46); live Firefox/ChatGPT/Perchance/Cloudflare acceptance (C25) remains owner-only. Do not install or deploy an unqualified candidate against a live installation.
+**Status:** consolidation candidate awaits exact-head qualification; see [current work](todo.md) and [PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46). Live Firefox/ChatGPT/Perchance/Cloudflare acceptance remains owner-only. Do not install or deploy an unqualified candidate against a live installation.
 
 - [Product specification](SPEC.md) — behavior, authorization, effects, recovery and acceptance.
 - [Operator guide](docs/OPERATOR.md) — setup, recovery and acceptance.

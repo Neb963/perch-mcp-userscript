@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       qualification:
-        description: Require complete offline conformance
+        description: Run qualification diagnostics even after an independent check fails
         type: boolean
         default: false
 
@@ -20,11 +20,12 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       CLOUDFLARE_CF_FETCH_ENABLED: "false"
       WRANGLER_SEND_METRICS: "false"
       PERCH_REQUIRE_CLEAN_ARTIFACT: "1"
+      PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,14 +88,14 @@ jobs:
       - name: Offline v2 capacity measurement (no provider/deployment)
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' && (success() || inputs.qualification == true) }}
         env:
-          BENCHMARK_HISTORIES: "0"
+          BENCHMARK_HISTORIES: "0,150,999,1000"
           BENCHMARK_NATIVE: "true"
           BENCHMARK_MULTI_CONNECTOR: "true"
           BENCHMARK_TRACE: "true"
           BENCHMARK_SQL_PROFILE: "true"
         run: |
-          timeout --signal=TERM --kill-after=10s 180s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/capacity-native.json"
-          BENCHMARK_SQL_PROFILE=false BENCHMARK_NATIVE=false timeout --signal=TERM --kill-after=10s 180s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/capacity-legacy.json"
+          timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/capacity-native.json"
+          BENCHMARK_SQL_PROFILE=false BENCHMARK_NATIVE=false timeout --signal=TERM --kill-after=10s 300s node --import tsx scripts/benchmark-development-v2.ts "$RUNNER_TEMP/capacity-legacy.json"
       - name: Publish offline cost measurements
         if: steps.scope.outputs.scope == 'full'
         uses: actions/upload-artifact@v4
@@ -103,26 +104,6 @@ jobs:
           path: |
             ${{ runner.temp }}/capacity-native.json
             ${{ runner.temp }}/capacity-legacy.json
-          if-no-files-found: error
-          retention-days: 30
-      - name: Report offline conformance cases (offline only; not browser/owner acceptance)
-        if: always() && steps.scope.outputs.scope == 'full'
-        env:
-          PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if test -f "$RUNNER_TEMP/test-evidence.json"; then
-            node scripts/audit-conformance.mjs --evidence "$RUNNER_TEMP/test-evidence.json" --out "$RUNNER_TEMP/conformance.json"
-          else
-            node scripts/audit-conformance.mjs --out "$RUNNER_TEMP/conformance.json"
-          fi
-      - name: Publish conformance evidence
-        if: always() && steps.scope.outputs.scope == 'full'
-        uses: actions/upload-artifact@v4
-        with:
-          name: perch-mcp-conformance
-          path: |
-            ${{ runner.temp }}/test-evidence.json
-            ${{ runner.temp }}/conformance.json
           if-no-files-found: error
           retention-days: 30
       - name: Build Firefox XPI, Worker and agent knowledge
@@ -136,6 +117,61 @@ jobs:
       - name: Cloudflare Worker dry-run (no deployment)
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' && (success() || inputs.qualification == true) }}
         run: npx wrangler deploy --dry-run --config apps/gateway/wrangler.jsonc
+      - name: Provision pinned Firefox Developer Edition
+        if: steps.scope.outputs.scope == 'full' && steps.artifacts.outcome == 'success'
+        id: firefox
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=153.0b13
+          root="https://archive.mozilla.org/pub/devedition/releases/$version"
+          archive="linux-x86_64/en-US/firefox-$version.tar.xz"
+          install="$RUNNER_TEMP/perch-firefox"
+          mkdir -p "$install/$(dirname "$archive")" "$install/bin"
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 "$root/SHA512SUMS" -o "$install/SHA512SUMS"
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 "$root/$archive" -o "$install/$archive"
+          (
+            cd "$install"
+            awk -v path="$archive" '$2 == path { print }' SHA512SUMS > firefox.sha512
+            test "$(wc -l < firefox.sha512)" -eq 1
+            sha512sum --check firefox.sha512
+            tar -xJf "$archive"
+          )
+          printf '#!/bin/sh\nexec "%s/firefox/firefox" "$@"\n' "$install" > "$install/bin/firefox-devedition"
+          chmod +x "$install/bin/firefox-devedition"
+          "$install/bin/firefox-devedition" --version | tee "$RUNNER_TEMP/firefox-runtime.txt"
+          printf 'Archive release: %s\n' "$version" >> "$RUNNER_TEMP/firefox-runtime.txt"
+          cat "$install/firefox.sha512" >> "$RUNNER_TEMP/firefox-runtime.txt"
+          echo "$install/bin" >> "$GITHUB_PATH"
+      - name: Packaged Firefox browser conformance (local fixtures only)
+        if: steps.scope.outputs.scope == 'full' && steps.firefox.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum dist/perch-mcp-firefox.xpi | tee "$RUNNER_TEMP/browser-xpi.sha256"
+          timeout --signal=TERM --kill-after=10s 480s node --import tsx --test --test-concurrency=1 --test-reporter=tap --test-reporter-destination=stdout --test-reporter=./scripts/test-evidence.mjs --test-reporter-destination="$RUNNER_TEMP/browser-evidence.json" tests/browser/*.test.ts
+          sha256sum --check "$RUNNER_TEMP/browser-xpi.sha256"
+      - name: Require strict offline and packaged Firefox conformance
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/test-evidence.json"
+          test -s "$RUNNER_TEMP/browser-evidence.json"
+          node scripts/audit-conformance.mjs --strict --require-browser --evidence "$RUNNER_TEMP/test-evidence.json" --browser-evidence "$RUNNER_TEMP/browser-evidence.json" --out "$RUNNER_TEMP/conformance.json"
+      - name: Publish conformance evidence
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: perch-mcp-conformance
+          path: |
+            ${{ runner.temp }}/test-evidence.json
+            ${{ runner.temp }}/browser-evidence.json
+            ${{ runner.temp }}/conformance.json
+            ${{ runner.temp }}/firefox-runtime.txt
+            ${{ runner.temp }}/browser-xpi.sha256
+          if-no-files-found: error
+          retention-days: 30
       - name: Publish tested release packages
         if: steps.scope.outputs.scope == 'full'
         uses: actions/upload-artifact@v4
@@ -150,9 +186,3 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
-
-      - name: Require strict offline conformance for qualification
-        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && inputs.qualification == true }}
-        env:
-          PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: node scripts/audit-conformance.mjs --strict --evidence "$RUNNER_TEMP/test-evidence.json" --out "$RUNNER_TEMP/conformance-strict.json"

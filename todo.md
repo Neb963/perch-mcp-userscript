@@ -1,36 +1,23 @@
 # Current work
 
 Branch `consolidation` — [draft PR #46](https://github.com/Neb963/perch-mcp-userscript/pull/46) (base `main`).
-Candidate status: offline `Unit`, `Integration`, and packaged Firefox `Browser` conformance verified; live `Owner` acceptance (C25) requires explicit operator authorization.
 
-## Phase status
-
-C00–C23 complete; C24 final exact-head verification covers this commit across full offline checks, packaged Firefox XPI, and CI. Only owner-only C25 remains.
-
-## Verified baseline evidence
-
-- Exact code+CI head `0787704`:
-  - GitHub Actions run `46863371228` (`Verify Perch MCP`) passed (`verify in 4m50s`): Node 22 full unit+integration (`offlineComplete: true`, `specificationComplete: true`, `73` clauses, `179` obligations, `333` cases), native/legacy v2 capacity benchmarks, artifact build + verification, and `wrangler deploy --dry-run`.
-  - Local C22 verification: `BENCHMARK_HISTORIES=0,150,999,1000 BENCHMARK_NATIVE=true` (`14` native samples) and `npx wrangler deploy --dry-run --config apps/gateway/wrangler.jsonc` (`2261.71 KiB` / `448.81 KiB` gzip).
-- Code head `477c6a3` (identical runtime/spec/test sources prior to C09 CI hardening):
-  - Full unit+integration evidence (`967/967` pass, `0` fail, `0` skipped) + packaged Firefox XPI browser suite (`21/21` pass, `0` fail, `0` skipped).
-  - Strict `scripts/audit-conformance.mjs --strict --require-browser`: `specificationComplete: true`, `offlineComplete: true`, `browserComplete: true` (`164` Unit, `142` Integration, `18` Browser PASS; `9` Owner `PENDING_OWNER`).
+C00–C23 implementation complete as recorded in prior checkpoints; C24 exact-head qualification pending. Owner explicitly authorizes merge and Cloudflare Git-integration deployment only after C24 passes. C25 live acceptance remains operator-controlled.
 
 ## Active checklist
 
-- [x] C05: compress [SPEC.md](SPEC.md) (`60,708` bytes across `73` clauses / `179` atomic obligations / `333` cases).
-- [x] C06: cross-repository historical context contamination audit and dead v1 retirement.
-- [x] C08: 1:1 `SPEC.md` <-> [tests/conformance-cases.json](tests/conformance-cases.json) mapping across all `333` cases (`tests/browser/` tracked).
-- [x] C09: CI workflow & verification-scope hardening (`.github/workflows/verify-userscript.yml`, `package.json`, `tests/unit/verification-scope.test.ts`).
-- [x] C14–C22: screenshot capture, QuickJS compute, resource retirement, save/fetch/budget/dry-run verification.
-- [x] C23: repository docs, operator guide, CI guidelines, and handoff hygiene (`node scripts/check-handoff.mjs`).
-- [ ] C24: final exact-head qualification on this commit across offline, packaged Firefox, strict conformance, and CI.
-- [ ] C25: owner-authorized live Firefox/ChatGPT/Perchance/Cloudflare acceptance, production deploy, and PR merge.
+- [x] Identify redeployment requirement: changed gateway runtime, shared contract and compatibility flag.
+- [x] Add packaged Firefox to full CI, strict exact-source conformance before release publication, full history benchmarks and Cloudflare production Version ID correlation; verify these changes in CI.
+- [ ] Observe all mandatory exact-head CI results, including Browser evidence and artifact hashes. Correct failures without weakening SPEC.
+- [ ] Verify final PR HEAD/tree and main baseline, preserve compatible rollback, merge qualified PR, verify Cloudflare GitHub build and live readiness correlation.
+- [ ] Deliver matching qualified XPI, manifest, checksums and operator procedure. C25 owner acceptance remains pending.
 
-## Blockers / deferred qualification
+## Evidence and blockers
 
-Live ChatGPT OAuth interop, live Perchance editor/save behavior, Cloudflare account quotas/deployment, and unsigned persistent Firefox install checks remain `PENDING_OWNER` (C25) and must not be executed without explicit operator authorization.
+- [CI 46863371228](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46863371228), preceding code head `0787704`: 967 pass, 0 fail/skip; specificationComplete and offlineComplete true; Browser not verified by CI. Prior local Browser pass was reported at `477c6a3` but exact-current runner evidence is not accessible.
+- [CI 46864895520](https://github.com/Neb963/perch-mcp-userscript/actions/runs/46864895520), `bfc2c65`: documentation-only; no candidate artifact. Superseded XPI is not final.
+- Local environment cannot resolve GitHub or execute Firefox; use full PR CI. Connector cannot manually dispatch workflow. Do not merge on incomplete, failed or missing mandatory evidence.
 
-## Next action
+## Resume
 
-Run C24 full exact-head offline, packaged Firefox XPI, strict conformance, and CI verification on this commit; hand off to operator for C25 acceptance.
+Inspect exact remote HEAD and full CI results; finish C24 before authorized merge. Verify deployment Version ID against the Cloudflare production check for merged commit. No account/provider effects or live operator acceptance by the agent.
