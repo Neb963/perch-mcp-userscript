@@ -14,6 +14,9 @@ interface PairingRecord {
   schemaVersion:1;origin:string;browserInstallationId:string;
   pairingInstanceId:string;adminCredential:string;executionCredential:string;
 }
+const pairingControlDigest=(pairing:PairingRecord)=>digest(JSON.stringify([
+  pairing.origin,pairing.browserInstallationId,
+]));
 interface PairingIdentity {
   origin:string;browserInstallationId:string;pairingInstanceId:string;credentialDigest:string;
 }
@@ -182,9 +185,7 @@ export class FirefoxStorageLeaseAuthority {
    */
   async operatorReceiptPrefix():Promise<string> {
     const pairing=await this.pairing();
-    return "perch:manager-transition:"+await digest(JSON.stringify([
-      pairing.origin,pairing.browserInstallationId,
-    ]))+":";
+    return "perch:manager-transition:"+await pairingControlDigest(pairing)+":";
   }
   /** Only invoked by the same verified manager.html sender as operator
    * activation. No content-supplied URL, credential or installation ID.
@@ -244,12 +245,27 @@ export class FirefoxStorageLeaseAuthority {
     const intent=++this.bindSequence;
     this.bindIntents.set(key,intent);
     this.invalidate(key);
+    const installation=this.installationGeneration;
     const pairing=await this.pairing();
     const scope=await this.verify(raw,sender,pairing);
     if(!samePairing(pairing,await this.pairing()))denied("STALE_EPOCH");
     if(this.bindIntents.get(key)!==intent||
        scope.workspaceId!==raw.workspaceId||scope.epoch!==raw.epoch ||
        scope.bindingRevision!==raw.bindingRevision)denied("STALE_EPOCH");
+    // Reserve the exact future Stop entry before granting an active Binding.
+    // Transitioning false to true can succeed at either physical limit.
+    if(!this.store.setIfAbsent)denied('STORAGE_UNSUPPORTED');
+    const stopKey='perch:operator-stop:'+await pairingControlDigest(pairing)+':'+scope.workspaceId;
+    if(this.installationGeneration!==installation||this.bindIntents.get(key)!==intent)denied('STALE_EPOCH');
+    const fence=installation.fence(scope.expiresAt);
+    if(!await this.store.setIfAbsent(stopKey,false,fence)){
+      const marker=await this.store.get<unknown>(stopKey);
+      if(marker===true)denied('LOCAL_STOPPED');
+      if(marker!==false)denied('STORAGE_CORRUPT');
+    }
+    if(!samePairing(pairing,await this.pairing())||this.installationGeneration!==installation||
+       this.bindIntents.get(key)!==intent)denied('STALE_EPOCH');
+    fence.check();
     // Even a stolen copy of the same browser lease cannot run concurrent
     // live XPI controllers in two distinct top-level documents.
     for(const [otherKey,other] of this.sessions){

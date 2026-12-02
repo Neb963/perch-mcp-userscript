@@ -596,11 +596,13 @@ export class BackgroundStateClient implements KeyValueStore {
     const raw=await this.runtime.sendMessage({
       type:SCOPE_CHANNEL,action:"bind",requestId,lease:claim,
     }) as {ok?:unknown;requestId?:unknown;code?:unknown;
-      epochPrefix?:unknown;epoch?:unknown;proof?:unknown}|undefined;
+      epochPrefix?:unknown;epoch?:unknown;proof?:unknown;quotaScope?:unknown}|undefined;
     if(!raw||raw.requestId!==requestId)
       throw new BrowserError("SCOPE_UNAVAILABLE","Browser lease response was missing or stale.");
     if(raw.ok!==true){
       const code=typeof raw.code==="string"&&/^[A-Z][A-Z0-9_]{1,47}$/.test(raw.code)?raw.code:"SCOPE_UNAVAILABLE";
+      if(code==='STORAGE_QUOTA'&&(raw.quotaScope==='INSTALLATION'||raw.quotaScope==='BINDING'))
+        throw new StorageQuotaError(raw.quotaScope,'Insufficient physical capacity to reserve Stop for this Binding.');
       const p=raw.proof&&typeof raw.proof==="object"?raw.proof as Record<string,unknown>:{};
       if(typeof p.status==="number"&&Number.isInteger(p.status)&&p.status>=0&&p.status<=599&&
          typeof p.elapsedMs==="number"&&Number.isInteger(p.elapsedMs)&&p.elapsedMs>=0){

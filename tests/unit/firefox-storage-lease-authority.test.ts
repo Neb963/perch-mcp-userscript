@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
+import { StorageQuotaError } from "../../apps/extension/src/binding-physical-usage.js";
 import { FirefoxStorageLeaseAuthority,APPROVED_PAIRING_KEY,
   type ClaimedLease }
   from "../../apps/extension/src/storage-lease-authority.js";
@@ -76,6 +77,24 @@ test("operator review pins exact independently stored gateway; silent pairing re
   await h.store.set("perch:pairing",{...pairing,pairingInstanceId:crypto.randomUUID()});
   await assert.rejects(()=>h.authority.current(sender),/authority/);
   assert.equal(await h.authority.current(sender),null,"invalid scope is never cached after revocation");
+});
+test('REM-R33 exact Binding reserves Stop before granting storage authority and preserves a recorded Stop',async()=>{
+  const {authority,store}=await setup();
+  await authority.approveCurrentPairing('https://gateway.example',instance);
+  const marker=(await authority.operatorReceiptPrefix()).replace('manager-transition','operator-stop')+'workspaceA';
+  const insert=store.setIfAbsent.bind(store);
+  store.setIfAbsent=async()=>{throw new StorageQuotaError('INSTALLATION','Synthetic installation capacity exhausted.');};
+  await assert.rejects(authority.bind(sender,lease),{code:'STORAGE_QUOTA',scope:'INSTALLATION'});
+  assert.equal(await authority.current(sender),null);
+  assert.equal(await store.get(marker),undefined);
+  store.setIfAbsent=insert;
+  await authority.bind(sender,lease);
+  assert.equal(await store.get(marker),false);
+  await authority.unbind(sender);
+  await store.set(marker,true);
+  await assert.rejects(authority.bind(sender,lease),{code:'LOCAL_STOPPED'});
+  assert.equal(await store.get(marker),true);
+  assert.equal(await authority.current(sender),null);
 });
 test("background derives scope from Registry, not caller-supplied Connector or key",async()=>{
   const h=await setup();

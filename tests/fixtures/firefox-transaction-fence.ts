@@ -68,6 +68,8 @@ export async function runCapacity(databaseName:string) {
   const scopeA='perch:binding-v2:fixture:alpha:1:1:'+'a'.repeat(64);
   const scopeB='perch:binding-v2:fixture:beta:1:1:'+'b'.repeat(64);
   const operation=scopeB+':epoch:1:operation:fixture';
+  const stopKey='perch:operator-stop:'+'c'.repeat(64)+':beta';
+  await store.setIfAbsent(stopKey,false);
   await store.set(operation,{status:'RUNNING'});
   const start=await navigator.storage.estimate();
   let room=(await store.bindingPhysicalCapacity(scopeA)).installationRemaining.bytes;
@@ -91,12 +93,13 @@ export async function runCapacity(databaseName:string) {
   const admission=await store.set(scopeA+':epoch:2:fixture:denied','new')
     .then(()=> 'COMMITTED',error=>error.code);
   const terminal={status:'SUCCEEDED',result:{fixture:'protected result'}};
+  await store.set(stopKey,true);
   await store.set('perch:extension:activation',{enabled:false});
   await store.set(operation,terminal);
   await store.set(operation,{...terminal,gatewayAcceptedAt:Date.now()});
   return {full,admission,bindingB:(await store.bindingPhysicalCapacity(scopeB)).binding,
     usageBefore:start.usage??null,usageAfter:physical.usage??null,
-    completed:await store.get(operation),stop:await store.get('perch:extension:activation')};
+    completed:await store.get(operation),stop:await store.get(stopKey),activation:await store.get('perch:extension:activation')};
 }
 
 export async function runLegacyLedger(databaseName:string) {

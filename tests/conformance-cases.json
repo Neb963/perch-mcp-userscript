@@ -2951,6 +2951,16 @@
       "description": "Fill the ordinary budget, commit the full-size unknown result and retain its separate reserved late-evidence capacity."
     },
     {
+      "id": "STORE-003:binding-stop-reserve",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-lease-authority.test.ts",
+      "name": "REM-R33 exact Binding reserves Stop before granting storage authority and preserves a recorded Stop",
+      "description": "Exhaust allocation before proof, then verify the exact reserved Stop entry and retained operator intent."
+    },
+    {
       "id": "STORE-003:firefox-physical-reserve",
       "clauses": [
         "STORE-003"

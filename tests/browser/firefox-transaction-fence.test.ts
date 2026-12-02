@@ -46,7 +46,7 @@ test('REM-R33 packaged Firefox records physical usage and completes another Bind
         full:{installationRemaining:{bytes:number};binding:{bytes:number};bindingMaximum:{bytes:number}};
         admission:string; bindingB:{bytes:number;count:number};
         usageBefore:number|null;usageAfter:number|null;
-        completed:{status:string;gatewayAcceptedAt:number};stop:{enabled:boolean};
+        completed:{status:string;gatewayAcceptedAt:number};stop:boolean;activation:{enabled:boolean};
       }>(bundle.outputFiles[0]!.text+'\nreturn perchFenceFixture.runCapacity("perch-physical-quota-fixture");');
       assert.equal(result.full.installationRemaining.bytes,0);
       assert.equal(result.full.bindingMaximum.bytes,64*1024*1024);
@@ -54,7 +54,8 @@ test('REM-R33 packaged Firefox records physical usage and completes another Bind
       assert.equal(result.admission,'STORAGE_QUOTA');
       assert.equal(result.completed.status,'SUCCEEDED');
       assert.ok(result.completed.gatewayAcceptedAt>0);
-      assert.deepEqual(result.stop,{enabled:false});
+      assert.equal(result.stop,true);
+      assert.deepEqual(result.activation,{enabled:false});
       assert.equal(result.bindingB.count,1);
       assert.ok(result.usageAfter!==null && result.usageBefore!==null && result.usageAfter>result.usageBefore);
       const legacy=await harness.evalPage<{bytes:number;before:{bytes:number;count:number};

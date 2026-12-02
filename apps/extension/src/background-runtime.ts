@@ -12,6 +12,7 @@ import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL, NATIVE_REC
 import { FirefoxStorageLeaseAuthority, StorageProofError, SCOPE_CHANNEL,
   PAIRING_APPROVAL_CHANNEL, type LeaseFetcher } from "./storage-lease-authority.js";
 import { installExtensionRecoveryReader } from "./recovery-handler.js";
+import { StorageQuotaError } from "./binding-physical-usage.js";
 import { validNativeRecoveryObservation,type NativeRecoveryReader,type NativeRecoveryObservation } from "./native-recovery-proof.js";
 
 export interface PrivilegedBrowser {
@@ -209,6 +210,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       }catch(error){
         return {ok:false,requestId,
           code:error instanceof BrowserError?error.code:"SCOPE_UNAVAILABLE",
+          ...(error instanceof StorageQuotaError?{quotaScope:error.scope}:{}),
           ...(error instanceof StorageProofError?{proof:{status:error.status,elapsedMs:error.elapsedMs,
             ...(error.traceId?{traceId:error.traceId}:{})}}:{})};
       }
