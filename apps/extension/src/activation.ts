@@ -56,6 +56,7 @@ function ackValid(value:unknown):value is ActivationAcknowledgment {
 }
 export class ExtensionActivation {
   private queue:Promise<unknown>=Promise.resolve();
+  private transitioning=false;
   constructor(private readonly store:KeyValueStore,
     private readonly invalidateStorage:()=>void=()=>undefined) {}
   async status():Promise<ActivationView>{
@@ -74,10 +75,12 @@ export class ExtensionActivation {
     };
   }
   async assertActive():Promise<string>{
+    if(this.transitioning)invalid("Firefox extension activation change is settling.");
     const status=await this.status();
     if(!status.enabled)
       invalid("Firefox extension controller is not owner-activated.");
     const identity=await this.store.get<string>(INSTALLATION_KEY);
+    if(this.transitioning)invalid("Firefox extension activation change is settling.");
     if(!identity||!ID.test(identity))
       invalid("Owner-activated extension identity is absent.","ACTIVATION_IDENTITY_MISMATCH");
     return identity;
@@ -139,8 +142,11 @@ export class ExtensionActivation {
       installationId,intentId,ownerAcknowledged:true,
       updatedAt:Date.now(),
     };
-    this.invalidateStorage();
-    await this.publishVerified(ACTIVATION_KEY,next);
+    this.transitioning=true;
+    try {
+      this.invalidateStorage();
+      await this.publishVerified(ACTIVATION_KEY,next);
+    } finally { this.transitioning=false; }
     return this.status();
   }
   private async publishVerified<T>(key:string,value:T):Promise<void>{
