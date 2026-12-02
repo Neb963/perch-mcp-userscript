@@ -252,6 +252,21 @@ test('REM-R33 restarts a partial physical projection after an older writer updat
  await recovered.set(denied,'explicit retry');
  assert.equal(await recovered.get(denied),'explicit retry');
 });
+test('REM-R33 converts a full-size result and carries late-evidence capacity at ordinary exhaustion',async()=>{
+ const h=transactionalFactory();
+ const store=new FirefoxIndexedDbStore(h.factory);
+ const prefix='perch:binding-v2:fixture:receipts:1:1:'+'a'.repeat(64);
+ const key=prefix+':epoch:1:operation:terminal';
+ await store.set(key,{status:'RUNNING'});
+ const ledger=h.meta.get('usage') as {bytes:number;reservedBytes:number};
+ h.meta.set('usage',{...ledger,bytes:48*1024*1024-256*1024-ledger.reservedBytes});
+ const metadata={status:'UNKNOWN',result:''};
+ const value={...metadata,result:'x'.repeat(384*1024-Buffer.byteLength(JSON.stringify(metadata)))};
+ await store.set(key,value);
+ assert.deepEqual(await store.get(key),value);
+ assert.equal((h.meta.get('usage') as {reservedBytes:number}).reservedBytes,4096);
+ await assert.rejects(store.set(prefix+':epoch:1:quota-probe','x'.repeat(4096)),{code:'STORAGE_QUOTA'});
+});
 test("strict IDB transaction updates payload and quota ledger atomically; deletes restore budget",async()=>{
  const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
  await store.set("perch:journal",{state:"INTENT"});

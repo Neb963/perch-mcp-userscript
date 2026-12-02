@@ -11,3 +11,5 @@
 | Retired operation journals and historical evidence | Exact original-Operation proof and owner recovery are separate access paths. Historic records retain their keys and bytes. |
 
 Each strict Binding mutation checks the physical accounting stamp inside its transaction. The stamp also identifies each page of a partial rebuild. An older extension writer replaces the installation usage row without that stamp. The next scoped mutation aborts before staging data. A subsequent storage call clears the derived counters and rebuilds them from existing entries in bounded transactions.
+
+Accounting version 2 reserves capacity for a full operation receipt plus late evidence before execution. An unresolved terminal receipt keeps its late-evidence reserve after completion. The version upgrade recalculates reservations from retained entries and preserves their bytes and keys.

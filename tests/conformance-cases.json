@@ -2921,6 +2921,16 @@
       "description": "Verify interrupted projection, older-writer invalidation, and a fresh count without deleting any retained entry."
     },
     {
+      "id": "STORE-003:physical-late-evidence-reserve",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "REM-R33 converts a full-size result and carries late-evidence capacity at ordinary exhaustion",
+      "description": "Fill the ordinary budget, commit the full-size unknown result and retain its separate reserved late-evidence capacity."
+    },
+    {
       "id": "STORE-003:firefox-physical-reserve",
       "clauses": [
         "STORE-003"

@@ -63,14 +63,14 @@ function parseUsage(value: unknown): UsageRow {
   if (row.key !== "usage" || !Number.isSafeInteger(row.bytes) ||
       !Number.isSafeInteger(row.count))
     throw new BrowserError("STORAGE_CORRUPT", "Invalid extension quota ledger.");
-  if(row.bindingAccounting!==undefined&&(row.bindingAccounting!==1||
+  if(row.bindingAccounting!==undefined&&((row.bindingAccounting!==1&&row.bindingAccounting!==2)||
      !Number.isSafeInteger(row.reservedBytes)||Number(row.reservedBytes)<0))
     throw new BrowserError("STORAGE_CORRUPT","Unknown Binding accounting version.");
   if(row.bindingProjection!==undefined&&(typeof row.bindingProjection!=='string'||
      !/^[a-f0-9-]{36}$/.test(row.bindingProjection)))
     throw new BrowserError('STORAGE_CORRUPT','Invalid Binding accounting projection.');
   return {key:'usage',...nextUsage({bytes:Number(row.bytes),count:Number(row.count)},null,null),
-    ...(row.bindingAccounting===1?{bindingAccounting:1,reservedBytes:Number(row.reservedBytes)}:{}),
+    ...(row.bindingAccounting===1||row.bindingAccounting===2?{bindingAccounting:row.bindingAccounting,reservedBytes:Number(row.reservedBytes)}:{}),
     ...(typeof row.bindingProjection==='string'?{bindingProjection:row.bindingProjection}:{})};
 }
 function parseEntry(key: string, value: unknown): Entry | null {
@@ -131,7 +131,7 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
       const entries = request.result.createObjectStore("entries", {keyPath:"key"});
       void entries; // no secondary indexes: lookups and getAllKeys remain bounded.
       const meta = request.result.createObjectStore("meta", {keyPath:"key"});
-      meta.put({key:"usage",bytes:0,count:0,bindingAccounting:1,reservedBytes:0,bindingProjection:crypto.randomUUID()} satisfies UsageRow);
+      meta.put({key:"usage",bytes:0,count:0,bindingAccounting:2,reservedBytes:0,bindingProjection:crypto.randomUUID()} satisfies UsageRow);
     };
     request.onblocked=()=>reject(new BrowserError("STORAGE_UNAVAILABLE",
       "An incompatible extension storage connection blocks opening."));

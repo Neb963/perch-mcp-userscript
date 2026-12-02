@@ -13,6 +13,7 @@ const pageBytes = 1024 * 1024;
 const operationEntryLimit = 384 * 1024 + 512;
 const acknowledgementBytes = 128;
 const lateEvidenceBytes = 4096;
+const nativeTerminalMetadataBytes = 1024;
 const controlBudget = {bytes:256 * 1024,count:16};
 
 export class StorageQuotaError extends BrowserError {
@@ -26,7 +27,7 @@ export type BindingPhysicalCapacity = {
   binding:PhysicalUsage; installationRemaining:PhysicalUsage; bindingMaximum:PhysicalUsage;
 };
 export type InstallationUsage = PhysicalUsage & {
-  key:'usage'; bindingAccounting?:1; reservedBytes?:number; bindingProjection?:string;
+  key:'usage'; bindingAccounting?:1|2; reservedBytes?:number; bindingProjection?:string;
 };
 type PhysicalEntry = { key:string; bytes:number; value:unknown };
 export type PhysicalChange = { key:string; before:PhysicalEntry|null; after:PhysicalEntry|null };
@@ -35,7 +36,7 @@ const empty = (): PhysicalUsage => ({bytes:0,count:0});
 const corrupt = () => new BrowserError('STORAGE_CORRUPT','Binding physical accounting could not be verified.');
 
 export function bindingUsageReady(usage:InstallationUsage):boolean {
-  return usage.bindingAccounting===1&&usage.bindingProjection!==undefined;
+  return usage.bindingAccounting===2&&usage.bindingProjection!==undefined;
 }
 
 export function bindingPartition(key:string):string|undefined {
@@ -45,11 +46,12 @@ function completionBytes(entry:PhysicalEntry|null):number {
   if(!entry||!bindingPartition(entry.key)||!entry.value||typeof entry.value!=='object')return 0;
   const row=entry.value as {status?:unknown; state?:unknown; gatewayAcceptedAt?:unknown};
   if(/:epoch:[1-9]\d{0,15}:journal:[a-f0-9-]{36}$/.test(entry.key)){
-    if(row.state==='INTENT'||row.state==='DISPATCHED')return Math.max(0,16*1024-entry.bytes);
+    if(row.state==='INTENT'||row.state==='DISPATCHED')
+      return Math.max(nativeTerminalMetadataBytes,16*1024-entry.bytes)+lateEvidenceBytes;
     return row.state==='UNKNOWN'||row.state==='PARTIAL'?lateEvidenceBytes:0;
   }
   if(!/:epoch:[1-9]\d{0,15}:operation:[A-Za-z0-9_-]{1,128}$/.test(entry.key))return 0;
-  if(row.status==='RUNNING')return Math.max(0,operationEntryLimit+acknowledgementBytes-entry.bytes);
+  if(row.status==='RUNNING')return Math.max(0,operationEntryLimit+lateEvidenceBytes-entry.bytes);
   if(row.status==='UNKNOWN'||row.status==='PARTIAL')return lateEvidenceBytes;
   if(['SUCCEEDED','REJECTED','CANCELLED'].includes(String(row.status))&&row.gatewayAcceptedAt===undefined)
     return acknowledgementBytes;
@@ -85,7 +87,7 @@ export function applyPhysicalChanges(usage:InstallationUsage,changes:readonly Ph
     throw new StorageQuotaError('INSTALLATION','The installation has insufficient physical capacity for this storage reservation.');
   }
   return {key:'usage',bytes:next.bytes,count:next.count,
-    ...(usage.bindingAccounting?{bindingAccounting:1 as const,reservedBytes:next.reservedBytes}:{}),
+    ...(usage.bindingAccounting?{bindingAccounting:usage.bindingAccounting,reservedBytes:next.reservedBytes}:{}),
     ...(usage.bindingProjection?{bindingProjection:usage.bindingProjection}:{})};
 }
 function readUsage(value:unknown,key:string):PhysicalUsage {
@@ -127,13 +129,13 @@ export async function prepareBindingUsage(createWrite:()=>IDBTransaction,
         const head=meta.get(markerKey);
         head.onsuccess=step(()=>{
           const state=head.result as State|undefined;
-          const currentProjection=usage.bindingProjection;
+          const currentProjection=usage.bindingAccounting===undefined?usage.bindingProjection:undefined;
           if(currentProjection!==undefined&&state?.projection===currentProjection&&state.phase==='SCAN'){
             if(typeof state.cursor!=='string'||!Number.isSafeInteger(state.reservedBytes)||state.reservedBytes<0)throw corrupt();
             listRange(entries,boundPrefix,state.cursor,pageSize,keys=>step(()=>{
               if(!keys.length){
                 meta.delete(markerKey);
-                meta.put({...usage,bindingAccounting:1,reservedBytes:state.reservedBytes});
+                meta.put({...usage,bindingAccounting:2,reservedBytes:state.reservedBytes});
                 complete=true;
                 return;
               }
