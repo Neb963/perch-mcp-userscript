@@ -85,3 +85,21 @@ test('pinned workerd pre-index corpus migration processes bounded records withou
     console.log(JSON.stringify({fixture:'workspace-pre-index-10000',first:first.usage,second:second.usage,legacyProjectionCreated:false}));
   }finally{await mf.dispose();}
 });
+
+test('REM-R20 workerd cold start re-arms persisted key-only retention after a storage failure',async()=>{
+  const h=await createCapacityHarness(1,{}, {entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
+  try {
+    const f=h.fixtures[0]!,stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+    for(let i=0;i<4;i++)await h.internal(stub,'/__fixture_alarm',{});
+    const due=Date.now()+60_000;
+    assert.equal((await h.internal(stub,'/__fixture_key_alarm',{retainUntil:due})).seeded,true);
+    await h.internal(stub,'/__fixture_restart',{});
+    await h.internal(stub,'/__fixture_faults',{clearAlarm:true,alarmFailures:1});
+    assert.equal((await h.internal(stub,'/__fixture_alarm',{})).ok,true);
+    const scheduled=await h.internal(stub,'/__fixture_alarm_if_due',{});
+    assert.equal(scheduled.fired,false);
+    assert.equal(scheduled.deadline,due);
+    const faults=await (await stub.fetch('https://internal/__fixture_faults')).json() as {alarmFaults:number};
+    assert.equal(faults.alarmFaults,1);
+  }finally{await h.close();}
+});

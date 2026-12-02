@@ -3,6 +3,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import measuredWorker, {Registry as MeasuredRegistry,Workspace as MeasuredWorkspace} from './optimization-runtime.js';
 import type {DurableObjectState,DurableObjectStorage} from '@cloudflare/workers-types';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
+import { OperationKeys } from '../../apps/gateway/src/operation-keys.js';
 import { ResourceLibrary, type ResourceInput } from '../../packages/resource-library/src/index.js';
 import type {Env} from '../../apps/gateway/src/common.js';
 
@@ -58,6 +59,14 @@ class FixtureObject {
   }
   async fetch(request:Request):Promise<Response> {
     const path=new URL(request.url).pathname;
+    if(path==='/__fixture_key_alarm'&&this.kind==='workspace'){
+      const {retainUntil}=await request.json() as {retainUntil:number};
+      const issued=retainUntil-7*86400000;
+      const db=new SqlRecords(this.state.storage),keys=new OperationKeys(db);
+      db.transaction(()=>keys.add('fixture-scope','k2.'+issued+'.'+crypto.randomUUID(),
+        'a'.repeat(64),'retention-fixture',issued));
+      return Response.json({seeded:true});
+    }
     if(path==='/__fixture_seed_library'&&request.method==='POST'&&this.kind==='registry') {
       const body=await request.json() as {resources:ResourceInput[]};
       const lib=new ResourceLibrary();

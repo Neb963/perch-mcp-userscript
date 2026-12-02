@@ -341,3 +341,22 @@ test('COMPUTE-002:declaration-matrix enforces 64 declarations, 16 pinned modules
     }), (e: unknown) => e instanceof ToolError && e.code === 'INVALID_INPUT');
   }
 });
+
+test('REM-R22 legacy Operation keys retain their original digest through additive canonical migration',()=>{
+  const {raw,db}=memorySqlDb();
+  try{
+    raw.exec('CREATE TABLE operation_key_v2(scope TEXT NOT NULL,key TEXT NOT NULL,digest TEXT NOT NULL,operationId TEXT NOT NULL,retainUntil INTEGER NOT NULL,PRIMARY KEY(scope,key)) WITHOUT ROWID');
+    const issued=1795000000000;
+    const prior='k2.'+issued+'.11111111-1111-4111-8111-111111111111';
+    const next='k2.'+issued+'.22222222-2222-4222-8222-222222222222';
+    const oldDigest='a'.repeat(64),newDigest='b'.repeat(64),canonical='v2:'+'c'.repeat(64);
+    raw.prepare('INSERT INTO operation_key_v2 VALUES(?,?,?,?,?)').run('fixture',prior,oldDigest,'old',issued+10000);
+    const keys=new OperationKeys(db);
+    assert.equal(keys.get('fixture',prior)?.digest,oldDigest);
+    assert.equal(keys.get('fixture',prior)?.canonicalDigest,null);
+    db.transaction(()=>keys.add('fixture',next,newDigest,'next',issued,canonical));
+    assert.equal(raw.prepare('SELECT digest FROM operation_key_v2 WHERE key=?').get(next)?.digest,newDigest);
+    assert.equal(new OperationKeys(db).get('fixture',next)?.canonicalDigest,canonical);
+    assert.equal(raw.prepare('SELECT digest FROM operation_key_v2 WHERE key=?').get(prior)?.digest,oldDigest);
+  }finally{raw.close();}
+});

@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { DurableObjectState, DurableObjectStorage } from '@cloudflare/workers-types';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { Workspace } from '../../apps/gateway/src/workspace.js';
+import {OperationKeys} from '../../apps/gateway/src/operation-keys.js';
 import { digest, type Env } from '../../apps/gateway/src/common.js';
 
 function fixture(onRpc: (path: string) => Promise<Response> = async () => Response.json({ ok: true })) {
@@ -180,4 +181,58 @@ test('first admission budget allocation prepares unknown retained media outside 
     assert.equal(accounting.cleanupSummary.imageManifests,1);assert.equal(accounting.cleanupSummary.imageBytes,8);
     assert.equal(f.records.get<{state:string}>('image/manifest/retained/0').state,'STAGING');
   }finally{f.close();}
+});
+
+test('REM-R20 cold Workspace preserves operation-key and terminal obligations across alarm read interleaving',async()=>{
+  const f=fixture();
+  try {
+    const keys=new OperationKeys(f.records);
+    const warmup=new Workspace(f.state,f.env);
+    for(let i=0;i<4;i++)await warmup.alarm();
+    const old=Date.now()+120_000;
+    const earlier=Date.now()+60_000;
+    await f.state.storage.setAlarm(old);
+    const workspace=new Workspace(f.state,f.env);
+    const reached=deferred(),release=deferred();
+    const getAlarm=f.state.storage.getAlarm.bind(f.state.storage);
+    let first=true;
+    f.state.storage.getAlarm=async()=>{
+      const observed=await getAlarm();
+      if(first){first=false;reached.release();await release.promise;}
+      return observed;
+    };
+    const wake=workspace.fetch(request('/internal/recovery',{workspaceId:'workspace-fixture'}));
+    await reached.promise;
+    const issued=earlier-7*86400000;
+    f.records.transaction(()=>keys.add('fixture-scope','k2.'+issued+'.'+crypto.randomUUID(),'a'.repeat(64),'operation-fixture',issued));
+    release.release();
+    assert.equal((await wake).status,200);
+    assert.equal(await getAlarm(),earlier);
+
+    // Reopening without enabling new v2 admission must keep key cleanup
+    // scheduled even when no operation or media accessor has been used.
+    const restarted=new Workspace(f.state,f.env);
+    await f.state.storage.deleteAlarm();
+    assert.equal((await restarted.fetch(request('/internal/recovery',{workspaceId:'workspace-fixture'}))).status,200);
+    assert.equal(await getAlarm(),earlier);
+  } finally { f.close(); }
+});
+
+test('REM-R20 alarm storage failure leaves durable retry work and re-arms from the current obligations',async()=>{
+  const f=fixture(async path=>path==='/internal/terminal'?Response.json({code:'FIXTURE_UNAVAILABLE'},{status:503}):Response.json({ok:true}));
+  try {
+    f.records.put('operation/terminal',{...operation('terminal','SUCCEEDED'),terminalAt:Date.now(),terminalNotified:false,args:undefined});
+    const workspace=new Workspace(f.state,f.env);
+    const native=f.state.storage.setAlarm.bind(f.state.storage);
+    let calls=0;
+    f.state.storage.setAlarm=async scheduled=>{
+      if(++calls===1)throw Error('Fixture alarm storage failure');
+      await native(scheduled);
+    };
+    await workspace.alarm();
+    assert.equal(calls,2);
+    assert.ok((await f.state.storage.getAlarm())!>Date.now());
+    assert.equal(f.records.get<{terminalNotified:boolean}>('operation/terminal').terminalNotified,false);
+    assert.ok(f.records.get<number>('outbox-retry-at')>Date.now());
+  } finally { f.close(); }
 });

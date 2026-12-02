@@ -2717,6 +2717,46 @@
       "description": "Integration conformance verification for STORE-001:native-receipt"
     },
     {
+      "id": "STORE-002:legacy-operation-key-digests",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/identity-and-bounds.test.ts",
+      "name": "REM-R22 legacy Operation keys retain their original digest through additive canonical migration",
+      "description": "Check retained operation identity and durable cold-start obligations."
+    },
+    {
+      "id": "STORE-002:alarm-race",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-optimization.test.ts",
+      "name": "REM-R20 cold Workspace preserves operation-key and terminal obligations across alarm read interleaving",
+      "description": "Check retained operation identity and durable cold-start obligations."
+    },
+    {
+      "id": "STORE-002:alarm-retry",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-optimization.test.ts",
+      "name": "REM-R20 alarm storage failure leaves durable retry work and re-arms from the current obligations",
+      "description": "Check retained operation identity and durable cold-start obligations."
+    },
+    {
+      "id": "STORE-002:cold-key-alarm",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/workspace-native.test.ts",
+      "name": "REM-R20 workerd cold start re-arms persisted key-only retention after a storage failure",
+      "description": "Check retained operation identity and durable cold-start obligations."
+    },
+    {
       "id": "STORE-002:versioned-operation-digests",
       "clauses": [
         "STORE-002"

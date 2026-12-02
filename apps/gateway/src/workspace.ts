@@ -106,6 +106,7 @@ export class Workspace {
   private mediaPreparing=false;
   private images: ImageTransferHandler<Operation>;
   private terminalDrain?: Promise<void>;
+  private alarmReconciliation:Promise<void>=Promise.resolve();
   private keysV2?: OperationKeys;
   private readonly deliveryWaiters=new DeliveryWaiters();
   private traceOperation(op:Operation,stage:OperationTraceStage,causeCode?:string):void {
@@ -141,6 +142,9 @@ export class Workspace {
     if (schema === undefined) this.db.put("schema", 1);
     this.operations = new OperationStore<Operation>(this.db, env.CANONICAL_STORAGE_MODE ?? "legacy");
     this.journal = this.operations;
+    // Existing operation-key retention survives cold starts and disabled v2 admission.
+    if(this.db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='operation_key_v2'").length)
+      this.keysV2=new OperationKeys(this.db);
     this.push=new PushNotifications(this.db,this.state,{
       enabled:env.PUSH_NOTIFICATIONS_ENABLED==="true",getLease:()=>this.db.get<Lease|undefined>("lease"),
       allowedOrigins:["https://perchance.org",...(env.ALLOWED_ORIGINS??"").split(",").map(s=>s.trim()).filter(Boolean),...(env.ISSUER_URL?[env.ISSUER_URL]:[])],
@@ -225,41 +229,45 @@ export class Workspace {
       if(this.mediaPreparing){const imagesReady=this.images.prepareStorage(),musicReady=this.music.prepareStorage();this.mediaPreparing=!(imagesReady&&musicReady);}
       if(!this.operations.journalReady){await this.scheduleAlarm();return;}
       this.expire();
-      if (this.env.DEVELOPMENT_CONTRACT_V2_ENABLED === 'true' &&
-          this.db.query("SELECT name FROM sqlite_master WHERE name='operation_key_v2'").length)
-        this.db.transaction(() => this.operationKeys().maintain(Date.now(),
-          operationId => this.operations.get('operation/' + operationId) !== undefined));
+      const keys=this.keysV2;
+      if(keys)this.db.transaction(() => keys.maintain(Date.now(),
+        operationId => this.operations.get('operation/' + operationId) !== undefined));
       await this.drainTerminalOutbox();
+      // Failed alarm reconciliation must be retried by the Durable Object.
+      await this.scheduleAlarm();
     });
   }
   webSocketMessage(socket:DurableSocket,message:string|ArrayBuffer):void {this.push.webSocketMessage(socket,message);}
   webSocketClose(socket:DurableSocket,code:number,_reason:string,_wasClean:boolean):void {this.push.webSocketClose(socket,code);}
   webSocketError(socket:DurableSocket,_error:unknown):void {this.push.webSocketError(socket);}
-  private async scheduleAlarm(retryAt?: number): Promise<void> {
-    const deadlines: number[] = [];
-    if(this.operations.migrating||!this.operations.accountingReady||this.mediaPreparing)deadlines.push(Date.now()+1000);
-    if(!this.operations.journalReady) {
-      const existing=await this.state.storage.getAlarm();
-      if(deadlines.length){const next=Date.now()+1000;if(existing===null||existing<=Date.now()||next<existing)await this.state.storage.setAlarm(next);}
-      else if(existing!==null)await this.state.storage.deleteAlarm();
+  private scheduleAlarm(retryAt?:number):Promise<void>{
+    const pending=this.alarmReconciliation.then(()=>this.reconcileAlarm(retryAt));
+    this.alarmReconciliation=pending.catch(()=>undefined);
+    return pending;
+  }
+  private async reconcileAlarm(retryAt?:number):Promise<void>{
+    const existing=await this.state.storage.getAlarm();
+    const now=Date.now();
+    // Read every durable index after the last await and invoke the alarm
+    // mutation without yielding. Later reconciliations observe this result.
+    const deadlines:number[]=[];
+    if(this.operations.migrating||!this.operations.accountingReady||this.mediaPreparing)deadlines.push(now+1000);
+    const keyDue=this.keysV2?.nextDue();
+    if(keyDue!==undefined)deadlines.push(keyDue);
+    if(this.operations.journalReady){
+      const due=this.journal.nextDue();
+      if(due!==undefined)deadlines.push(due);
+      if(this.journal.pendingExists())deadlines.push(retryAt??this.db.get<number>('outbox-retry-at',now+1000));
+      if(this.journal.eligible()>1000)deadlines.push(now);
+      const maintenanceDue=this.maintenance.nextDue();
+      if(maintenanceDue!==undefined)deadlines.push(maintenanceDue);
+    }
+    if(!deadlines.length){
+      if(existing!==null)await this.state.storage.deleteAlarm();
       return;
     }
-    const due = this.journal.nextDue();
-    const keyDue = this.keysV2?.nextDue();
-    if (keyDue !== undefined) deadlines.push(keyDue);
-    if (due !== undefined) deadlines.push(due);
-    if (this.journal.pendingExists()) deadlines.push(retryAt ?? Date.now() + 1000);
-    if (this.journal.eligible() > 1000) deadlines.push(Date.now());
-    const maintenanceDue=this.maintenance.nextDue();
-    if(maintenanceDue!==undefined)deadlines.push(maintenanceDue);
-    const existing = await this.state.storage.getAlarm();
-    if (!deadlines.length) {
-      if (existing !== null) await this.state.storage.deleteAlarm();
-      return;
-    }
-    const next = Math.max(Date.now() + 1000, Math.min(...deadlines));
-    if (existing === null || existing <= Date.now() || next < existing)
-      await this.state.storage.setAlarm(next);
+    const next=Math.max(now+1000,Math.min(...deadlines));
+    if(existing===null||existing<=now||next<existing)await this.state.storage.setAlarm(next);
   }
   private drainTerminalOutbox(): Promise<void> {
     // Requests may interleave at RPC awaits. Receipt dedup remains durable;
@@ -801,8 +809,9 @@ export class Workspace {
         if (!keys || !scope || !operationKey) return undefined;
         const found = keys.get(scope, operationKey);
         if (!found) return undefined;
-        const expected=digestVersion(found.digest)===2?canonicalRequestDigest():operationReceiptDigest([tool,args]);
-        if (found.digest !== expected)
+        const stored=found.canonicalDigest??found.digest;
+        const expected=digestVersion(stored)===2?canonicalRequestDigest():operationReceiptDigest([tool,args]);
+        if (stored !== expected)
           throw new ApiError('IDEMPOTENCY_CONFLICT', 'Operation key was used for a different request.', 409);
         const retained = this.operations.get('operation/' + found.operationId);
         if (!retained) return {contractVersion: 2, target, operationKey, operationId: found.operationId,
@@ -930,7 +939,7 @@ export class Workspace {
         op.sequence = this.db.get<number>("sequence", 0) + 1;
         this.db.put("sequence", op.sequence);
         if (keys && scope && operationKey && requestDigest)
-          keys.add(scope, operationKey, requestDigest, op.operationId, op.createdAt);
+          keys.add(scope, operationKey, operationReceiptDigest([tool,args]), op.operationId, op.createdAt, requestDigest);
         this.putOperation("operation/" + op.operationId, op);
         this.db.afterCommit(()=>{maintenance.operationEffect=true;this.traceOperation(op,'ADMITTED');});
         return {committedLease: current} as const;
