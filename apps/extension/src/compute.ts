@@ -55,6 +55,19 @@ function json(value: unknown): string {
   if (textEncoder.encode(result).byteLength > MAX_MESSAGE_BYTES) throw new ExecutionError('LIMIT_EXCEEDED', 'Compute message exceeds 256 KiB.');
   return result;
 }
+function parseComputeJson(raw: string, context: string): unknown {
+  try {
+    return JSON.parse(raw, (key, val) => {
+      if (key === '__proto__' || (key === 'constructor' && val !== null && typeof val === 'object'))
+        throw new ExecutionError('INVALID_INPUT', `${context} contains a forbidden property name.`);
+      return val;
+    });
+  } catch (error) {
+    if (error instanceof ExecutionError) throw error;
+    throw new ExecutionError('INVALID_INPUT', `${context} is not valid JSON.`);
+  }
+}
+
 function knownNoEffect(error: unknown): boolean {
   const e = error as { code?: unknown; effectState?: unknown } | null;
   if (e?.effectState !== undefined) return e.effectState === 'NONE';
@@ -179,7 +192,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   async function broker(raw: string): Promise<string> {
     assertActive();
     // The native callback enforces this bound before enqueueing host work.
-    const request = JSON.parse(raw) as { kind?: unknown; name?: unknown; args?: unknown };
+    const request = parseComputeJson(raw, 'Compute broker request') as { kind?: unknown; name?: unknown; args?: unknown };
     if (!Array.isArray(request.args) || typeof request.name !== 'string') throw new ExecutionError('INVALID_INPUT', 'Malformed compute broker request.');
     const args = request.args;
     if (request.kind === 'tool') {
@@ -227,7 +240,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   }
   const runtime = QuickJS.newRuntime();
   runtime.setMemoryLimit(memoryLimit);
-  runtime.setMaxStackSize(512 * 1024);
+  runtime.setMaxStackSize(256 * 1024);
   runtime.setInterruptHandler(() => controller.signal.aborted || Date.now() >= deadline);
   runtime.setModuleLoader(name => {
     if (!Object.hasOwn(modules, name)) throw new Error('Module is not in the approved pinned dependency set.');
@@ -298,7 +311,8 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
       if (state.type === 'fulfilled') {
         const raw = vm.getString(state.value); state.value.dispose();
         if (textEncoder.encode(raw).byteLength > MAX_MESSAGE_BYTES) throw new ExecutionError('LIMIT_EXCEEDED', 'Compute result exceeds 256 KiB.');
-        result = (JSON.parse(raw) as { value?: unknown }).value ?? null;
+        const decoded = parseComputeJson(raw, 'Compute result') as { value?: unknown };
+        result = decoded?.value ?? null;
         if (!pending) break;
       }
       await new Promise<void>(resolve => { const timer = setTimeout(() => { if (wake === wrapped) wake = undefined; resolve(); }, Math.min(10, Math.max(1, deadline - Date.now()))); const wrapped = () => { clearTimeout(timer); resolve(); }; wake = wrapped; });

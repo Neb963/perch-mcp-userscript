@@ -145,19 +145,30 @@ window.__fixtureControl = {
 function frameHtml(): string {
   return `<!doctype html><html><body style="margin:0;padding:0;overflow:hidden;background:rgb(10,180,90)">
 <script>
-document.__perchanceInternal = { renderReceipt: null, agentPreambleRan: false, perchanceErrorString: "" };
+const pendingPrefix = "__perchFixture:";
+let initialInternal = { renderReceipt: null, agentPreambleRan: false, perchanceErrorString: "" };
+if (typeof window.name === "string" && window.name.startsWith(pendingPrefix)) {
+  const payload = JSON.parse(window.name.slice(pendingPrefix.length));
+  window.name = "";
+  initialInternal = { renderReceipt: payload.receipt, agentPreambleRan: false, perchanceErrorString: "" };
+  document.__perchanceInternal = initialInternal;
+  if (typeof payload.preamble === "string" && payload.preamble) {
+    try { (0, eval)(payload.preamble); document.__perchanceInternal.agentPreambleRan = true; }
+    catch (e) { document.__perchanceInternal.perchanceErrorString = String(e); }
+  }
+  window.addEventListener("load", () => {
+    setTimeout(() => {
+      window.parent.postMessage({ type: "perchFixtureReloadAck" }, "https://perchance.org");
+    }, 0);
+  }, { once: true });
+} else {
+  document.__perchanceInternal = initialInternal;
+}
 window.addEventListener("message", (ev) => {
   const d = ev.data || {};
   if (d.type === "perchFixtureReload") {
-    for (const key of Object.getOwnPropertyNames(document)) {
-      if (key.startsWith("__perchMcp")) delete document[key];
-    }
-    document.__perchanceInternal = { renderReceipt: d.receipt, agentPreambleRan: false, perchanceErrorString: "" };
-    if (typeof d.preamble === "string" && d.preamble) {
-      try { (0, eval)(d.preamble); document.__perchanceInternal.agentPreambleRan = true; }
-      catch (e) { document.__perchanceInternal.perchanceErrorString = String(e); }
-    }
-    ev.source.postMessage({ type: "perchFixtureReloadAck" }, ev.origin);
+    window.name = pendingPrefix + JSON.stringify({ preamble: d.preamble ?? null, receipt: d.receipt });
+    location.reload();
     return;
   }
   if (d.command === "evaluateJs") {

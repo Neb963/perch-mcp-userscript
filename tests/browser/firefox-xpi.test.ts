@@ -81,203 +81,224 @@ const errorCodeOf = (resp: { isError: boolean; content: Array<Record<string, unk
   return String((topErr ?? innerErr)?.code);
 };
 
-test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (desktop/mobile/PNG/JPEG/WebP), runs QuickJS worker, and observes preview diagnostics', { timeout: 120_000 }, async () => {
+test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (desktop/mobile/PNG/JPEG/WebP), runs QuickJS worker, and observes preview diagnostics', { timeout: 150_000 }, async (t) => {
   const h = await createBrowserFixture();
   try {
-    // 1. Extension starts INACTIVE (REL-001:activation-gate), activates cleanly, and exports sanitized diagnostics.
-    const mgr = await h.activateInManager();
-    assert.match(mgr.initialState, /^Inactive — activation requires owner consent/);
-    assert.match(mgr.activeState, /^Active/);
-    assert.doesNotMatch(mgr.debugText, new RegExp(h.bootstrap));
-    assert.doesNotMatch(mgr.debugText, /https:\/\/capacity\.test/);
-    assert.ok(mgr.debugText.length > 50, 'Sanitized debug JSON should render cleanly in manager.html');
-    assert.match(mgr.recoveryText, /retained|Hold|scope|none|0/i);
+    let dev!: Awaited<ReturnType<typeof h.setupDevelopmentAssignment>>;
 
-    // 2. Open Perchance editor fixture, verify closed ShadowRoot isolation (SYS-003), and pair via native window.prompt.
-    await h.openEditor();
-    const isolation = await h.evalPage<{ present: boolean; shadowOpen: boolean }>(`
-      const el = document.querySelector('[data-perch-mcp-operator]');
-      return { present: Boolean(el), shadowOpen: Boolean(el && el.shadowRoot !== null) };
-    `);
-    assert.equal(isolation.present, true);
-    assert.equal(isolation.shadowOpen, false, 'Production console ShadowRoot must remain closed to page JavaScript');
+    await t.test('SYS-003/UI-001 closed ShadowRoot isolation and native bootstrap pairing', async () => {
+      const mgr = await h.activateInManager();
+      assert.match(mgr.initialState, /^Inactive — activation requires owner consent/);
+      assert.match(mgr.activeState, /^Active/);
+      assert.doesNotMatch(mgr.debugText, new RegExp(h.bootstrap));
+      assert.doesNotMatch(mgr.debugText, /https:\/\/capacity\.test/);
+      assert.ok(mgr.debugText.length > 50, 'Sanitized debug JSON should render cleanly in manager.html');
+      assert.match(mgr.recoveryText, /retained|Hold|scope|none|0/i);
 
-    const promptText = await h.clickLauncherAndPair();
-    assert.match(promptText, /one-time bootstrap secret/);
-    const approvedText = await h.approvePairingInManager();
-    assert.match(approvedText, /Approved: YES/);
+      await h.openEditor();
+      const isolation = await h.evalPage<{ present: boolean; shadowOpen: boolean }>(`
+        const el = document.querySelector('[data-perch-mcp-operator]');
+        return { present: Boolean(el), shadowOpen: Boolean(el && el.shadowRoot !== null) };
+      `);
+      assert.equal(isolation.present, true);
+      assert.equal(isolation.shadowOpen, false, 'Production console ShadowRoot must remain closed to page JavaScript');
 
-    // 3. Create Development Connector + Workspace + rebind + OAuth consent and reload editor to connect live XPI.
-    const dev = await h.setupDevelopmentAssignment();
-    await h.openEditor();
-    const connected = await h.waitForConnected();
-    assert.equal(connected.workspaceId, dev.workspaceId);
-
-    const statusBefore = await h.mcpCall(dev.connectorId, dev.accessToken, 'workspace_status', { target: dev.target, detail: true });
-    assert.equal(statusBefore.isError, false);
-    assert.equal((statusBefore.structuredContent.capabilities as Record<string, Record<string, unknown>>).capture?.availability, 'UNQUALIFIED');
-    assert.equal((statusBefore.structuredContent.capabilities as Record<string, Record<string, unknown>>).compute?.availability, 'UNQUALIFIED');
-
-    const probeRead = await h.mcpCall(dev.connectorId, dev.accessToken, 'read', {
-      target: dev.target,
-      operationKey: `k2.${Date.now()}.${randomUUID()}`,
-      files: [{ path: 'main.pjs' }],
+      const promptText = await h.clickLauncherAndPair();
+      assert.match(promptText, /one-time bootstrap secret/);
+      const approvedText = await h.approvePairingInManager();
+      assert.match(approvedText, /Approved: YES/);
     });
-    assert.equal(probeRead.isError, false, JSON.stringify(probeRead));
-    assert.equal(probeRead.structuredContent.phase, 'SUCCEEDED', `read failed: ${JSON.stringify(probeRead)}`);
 
-    // 4. Refresh preview first so PreviewRevision matches SourceRevision, then exercise CAP-001/002/003 & PREVIEW-004!
-    const refreshed = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_refresh', {
-      target: dev.target,
-      operationKey: `k2.${Date.now()}.${randomUUID()}`,
-      preambleJs: 'console.log("firefox-preview-ready"); window.__fxError = () => { console.error("fixture-err"); };',
-    });
-    assert.equal(refreshed.isError, false, JSON.stringify(refreshed));
-    if (refreshed.structuredContent.phase !== 'SUCCEEDED') {
-      assert.fail(`page_refresh=${JSON.stringify(refreshed)} console=${JSON.stringify(await h.getBrowserConsoleErrors())}`);
-    }
+    await t.test('ID-003/PREVIEW-002/PREVIEW-003 preview refresh aligns revisions and page_eval decodes result cleanly', async () => {
+      dev = await h.setupDevelopmentAssignment();
+      await h.openEditor();
+      const connected = await h.waitForConnected();
+      assert.equal(connected.workspaceId, dev.workspaceId);
 
-    const evaluated = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_eval', {
-      target: dev.target,
-      operationKey: `k2.${Date.now()}.${randomUUID()}`,
-      js: 'window.__fxError(); return 21 * 2;',
-    });
-    assert.equal(evaluated.isError, false, JSON.stringify(evaluated));
-    assert.equal(payloadOf(evaluated).result, 42);
+      const statusBefore = await h.mcpCall(dev.connectorId, dev.accessToken, 'workspace_status', { target: dev.target, detail: true });
+      assert.equal(statusBefore.isError, false);
+      assert.equal((statusBefore.structuredContent.capabilities as Record<string, Record<string, unknown>>).capture?.availability, 'UNQUALIFIED');
+      assert.equal((statusBefore.structuredContent.capabilities as Record<string, Record<string, unknown>>).compute?.availability, 'UNQUALIFIED');
 
-    const diag = await h.mcpCall(dev.connectorId, dev.accessToken, 'preview_diagnostics', {
-      target: dev.target,
-    });
-    assert.equal(diag.isError, false, JSON.stringify(diag));
-    const diagData = payloadOf(diag);
-    assert.match(JSON.stringify(diagData.entries), /firefox-preview-ready/);
-    assert.match(JSON.stringify(diagData.entries), /fixture-err/);
-    assert.equal((diagData.diagnosticsAvailability as Record<string, unknown>).syntax, 'unavailable');
-
-    // 5. Real Firefox compositor PNG capture at default size (320x240) across cross-origin OOPIF iframe!
-    const capturePng = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
-      target: dev.target,
-      format: 'png',
-    });
-    assert.equal(capturePng.isError, false, JSON.stringify(capturePng));
-    const pngBytes = imageOf(capturePng, 'image/png');
-    const pngDecoded = decodePngPixels(pngBytes);
-    assert.equal(pngDecoded.width, 320);
-    assert.equal(pngDecoded.height, 240);
-    for (const [r, g, b] of pngDecoded.samples) {
-      assert.ok(r < 30 && g > 150 && b > 60 && b < 120, `Expected #0ab45a green preview pixel, got rgb(${r},${g},${b})`);
-    }
-    const pngData = payloadOf(capturePng);
-    assert.equal(pngData.width, 320);
-    assert.equal(pngData.height, 240);
-    assert.equal(pngData.sha256, createHash('sha256').update(pngBytes).digest('hex'));
-
-    // Check C16 live rollout update on Registry after real capture succeeded!
-    let actualPixelCapture: unknown;
-    for (let i = 0; i < 30; i++) {
-      const stateAfterCapture = await h.adminRequest('GET', '/api/v1/admin/state');
-      actualPixelCapture = (stateAfterCapture.rollout as Record<string, unknown>).actualPixelCapture;
-      if (actualPixelCapture === 'READY') break;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    assert.equal(actualPixelCapture, 'READY');
-
-    // 6. Real Firefox OffscreenCanvas JPEG & WebP encoding + structure verification!
-    for (const [format, mime] of [['jpeg', 'image/jpeg'], ['webp', 'image/webp']] as const) {
-      const capFmt = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
-        target: dev.target,
-        format,
-        quality: 0.85,
-      });
-      assert.equal(capFmt.isError, false, JSON.stringify(capFmt));
-      assert.equal(capFmt.structuredContent.phase, 'SUCCEEDED', `${format} capture failed: ${JSON.stringify(capFmt)} console=${JSON.stringify(await h.getBrowserConsoleErrors())}`);
-      const rawFmt = imageOf(capFmt, mime);
-      assert.deepEqual(inspectCaptureImage(rawFmt, mime), { width: 320, height: 240 });
-    }
-
-    // 7. Mobile (390x844) & Desktop (1024x768) viewport scaling + actual Firefox compositor capture!
-    for (const [vw, vh] of [[390, 844], [1024, 768]] as const) {
-      const resized = await h.mcpCall(dev.connectorId, dev.accessToken, 'set_viewport_size', {
+      const probeRead = await h.mcpCall(dev.connectorId, dev.accessToken, 'read', {
         target: dev.target,
         operationKey: `k2.${Date.now()}.${randomUUID()}`,
-        width: vw,
-        height: vh,
+        files: [{ path: 'main.pjs' }],
       });
-      assert.equal(resized.isError, false, JSON.stringify(resized));
-      const resizedData = payloadOf(resized);
-      assert.equal(resizedData.width, vw);
-      assert.equal(resizedData.height, vh);
+      assert.equal(probeRead.isError, false, JSON.stringify(probeRead));
+      assert.equal(probeRead.structuredContent.phase, 'SUCCEEDED', `read failed: ${JSON.stringify(probeRead)}`);
 
-      const capScaled = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
+      const info = await h.mcpCall(dev.connectorId, dev.accessToken, 'generator_info', { target: dev.target });
+      assert.equal((payloadOf(info).savedRevision as { verified: boolean }).verified, false);
+
+      const refreshed = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_refresh', {
+        target: dev.target,
+        operationKey: `k2.${Date.now()}.${randomUUID()}`,
+        preambleJs: 'console.log("firefox-preview-ready"); window.__fxError = () => { console.error("fixture-err"); };',
+      });
+      assert.equal(refreshed.isError, false, JSON.stringify(refreshed));
+      if (refreshed.structuredContent.phase !== 'SUCCEEDED') {
+        assert.fail(`page_refresh=${JSON.stringify(refreshed)} console=${JSON.stringify(await h.getBrowserConsoleErrors())}`);
+      }
+      assert.equal(payloadOf(refreshed).previewRevision, payloadOf(refreshed).sourceRevision);
+
+      const evaluated = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_eval', {
+        target: dev.target,
+        operationKey: `k2.${Date.now()}.${randomUUID()}`,
+        js: 'window.__fxError(); return 21 * 2;',
+      });
+      assert.equal(evaluated.isError, false, JSON.stringify(evaluated));
+      assert.equal(payloadOf(evaluated).result, 42);
+
+      const diag = await h.mcpCall(dev.connectorId, dev.accessToken, 'preview_diagnostics', {
+        target: dev.target,
+      });
+      assert.equal(diag.isError, false, JSON.stringify(diag));
+      const diagData = payloadOf(diag);
+      assert.match(JSON.stringify(diagData.entries), /firefox-preview-ready/);
+      assert.match(JSON.stringify(diagData.entries), /fixture-err/);
+      assert.equal((diagData.diagnosticsAvailability as Record<string, unknown>).syntax, 'unavailable');
+
+      await h.evalPage('window.__fixtureControl.setModel("edited-unrefreshed\\n");');
+      const staleCapture = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
+        target: dev.target,
+        expectedPreviewRevision: String(payloadOf(refreshed).previewRevision),
+      });
+      assert.notEqual(staleCapture.structuredContent.phase, 'SUCCEEDED');
+      await h.evalPage('window.__fixtureControl.setModel("animal\\n  otter\\n");');
+      const reRefreshed = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_refresh', {
+        target: dev.target,
+        operationKey: `k2.${Date.now()}.${randomUUID()}`,
+      });
+      assert.equal(reRefreshed.structuredContent.phase, 'SUCCEEDED', JSON.stringify(reRefreshed));
+    });
+
+    await t.test('CAP-001 privileged capture acquires bound cross-origin compositor PNG and updates live rollout', async () => {
+      const capturePng = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
         target: dev.target,
         format: 'png',
       });
-      assert.equal(capScaled.isError, false, `${vw}x${vh} scaled capture failed: ${JSON.stringify(capScaled)}`);
-      const scaledPng = decodePngPixels(imageOf(capScaled, 'image/png'));
-      for (const [r, g, b] of scaledPng.samples) {
-        assert.ok(r < 30 && g > 150 && b < 120, `Scaled ${vw}x${vh} leaked non-preview pixel rgb(${r},${g},${b})`);
+      assert.equal(capturePng.isError, false, JSON.stringify(capturePng));
+      const pngBytes = imageOf(capturePng, 'image/png');
+      const pngDecoded = decodePngPixels(pngBytes);
+      assert.equal(pngDecoded.width, 320);
+      assert.equal(pngDecoded.height, 240);
+      for (const [r, g, b] of pngDecoded.samples) {
+        assert.ok(r < 30 && g > 150 && b > 60 && b < 120, `Expected #0ab45a green preview pixel, got rgb(${r},${g},${b})`);
       }
-      const meta = payloadOf(capScaled);
-      assert.deepEqual(meta.logicalViewport, { width: vw, height: vh });
-      assert.ok(typeof meta.displayScale === 'number' && meta.displayScale > 0 && meta.displayScale <= 1);
-    }
-    await h.mcpCall(dev.connectorId, dev.accessToken, 'set_viewport_size', {
-      target: dev.target,
-      operationKey: `k2.${Date.now()}.${randomUUID()}`,
-      reset: true,
+      const pngData = payloadOf(capturePng);
+      assert.equal(pngData.width, 320);
+      assert.equal(pngData.height, 240);
+      assert.equal(pngData.sha256, createHash('sha256').update(pngBytes).digest('hex'));
+
+      let actualPixelCapture: unknown;
+      for (let i = 0; i < 30; i++) {
+        const stateAfterCapture = await h.adminRequest('GET', '/api/v1/admin/state');
+        actualPixelCapture = (stateAfterCapture.rollout as Record<string, unknown>).actualPixelCapture;
+        if (actualPixelCapture === 'READY') break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.equal(actualPixelCapture, 'READY');
     });
 
-    // 8. Geometry & privacy negatives in real Firefox: overlay and offscreen clipping must deny without bytes!
-    await h.evalPage('window.__fixtureControl.addOverlay(true);');
-    const overlayDenied = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', { target: dev.target });
-    assert.equal(errorCodeOf(overlayDenied), 'CAPTURE_DENIED');
-    await h.evalPage('window.__fixtureControl.addOverlay(false);');
-
-    await h.evalPage('window.__fixtureControl.clipFrame(true);');
-    const clipDenied = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', { target: dev.target });
-    assert.equal(errorCodeOf(clipDenied), 'CAPTURE_DENIED');
-    await h.evalPage('window.__fixtureControl.clipFrame(false);');
-
-    // 9. Packaged compute-worker.js QuickJS WASM execution under Firefox CSP (COMPUTE-001..004)!
-    const computeReadWrite = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
-      target: dev.target,
-      operationKey: `k2.${Date.now()}.${randomUUID()}`,
-      js: `
-        const mod = await import("@fixture/mod@1.0.0");
-        const pjs = await fs.readTextFile("main.pjs");
-        const ambient = [typeof window, typeof document, typeof fetch, typeof browser];
-        await fs.writeTextFile("scratch/browser-proof.txt", pjs.trim() + ":" + mod.value);
-        return { value: mod.value * 2, ambient };
-      `,
-      timeoutMs: 10000,
-      access: { read: ['main.pjs'], write: ['scratch/browser-proof.txt'], maxReads: 2, maxWrites: 1 },
-      modules: [{
-        specifier: '@fixture/mod@1.0.0',
-        path: 'src/lib/mod.js',
-        sha256: createHash('sha256').update('export const value = 21;\n').digest('hex'),
-      }],
+    await t.test('CAP-003 compositor JPEG and WebP encoding preserve valid codec bytes and dimensions', async () => {
+      for (const [format, mime] of [['jpeg', 'image/jpeg'], ['webp', 'image/webp']] as const) {
+        const capFmt = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
+          target: dev.target,
+          format,
+          quality: 0.85,
+        });
+        assert.equal(capFmt.isError, false, JSON.stringify(capFmt));
+        assert.equal(capFmt.structuredContent.phase, 'SUCCEEDED', `${format} capture failed: ${JSON.stringify(capFmt)} console=${JSON.stringify(await h.getBrowserConsoleErrors())}`);
+        const rawFmt = imageOf(capFmt, mime);
+        assert.deepEqual(inspectCaptureImage(rawFmt, mime), { width: 320, height: 240 });
+      }
     });
-    assert.equal(computeReadWrite.isError, false, JSON.stringify(computeReadWrite));
-    assert.equal(computeReadWrite.structuredContent.phase, 'SUCCEEDED', `computeReadWrite=${JSON.stringify(computeReadWrite)} console=${JSON.stringify(await h.getBrowserConsoleErrors())}`);
-    const computeData = payloadOf(computeReadWrite);
-    assert.deepEqual(computeData.result, { value: 42, ambient: ['undefined', 'undefined', 'undefined', 'undefined'] });
 
-    const verifyWritten = await h.mcpCall(dev.connectorId, dev.accessToken, 'read', {
-      target: dev.target,
-      operationKey: `k2.${Date.now()}.${randomUUID()}`,
-      files: [{ path: 'scratch/browser-proof.txt' }],
-    });
-    assert.equal(verifyWritten.isError, false, JSON.stringify(verifyWritten));
-    assert.match(JSON.stringify(payloadOf(verifyWritten)), /animal.*otter.*:21/);
+    await t.test('PREVIEW-005/CAP-002 mobile 390x844 and desktop 1024x768 viewports scale, clip and restore geometry safely', async () => {
+      for (const [vw, vh] of [[390, 844], [1024, 768]] as const) {
+        const resized = await h.mcpCall(dev.connectorId, dev.accessToken, 'set_viewport_size', {
+          target: dev.target,
+          operationKey: `k2.${Date.now()}.${randomUUID()}`,
+          width: vw,
+          height: vh,
+        });
+        assert.equal(resized.isError, false, JSON.stringify(resized));
+        const resizedData = payloadOf(resized);
+        assert.equal(resizedData.width, vw);
+        assert.equal(resizedData.height, vh);
 
-    const computeTimeout = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
-      target: dev.target,
-      operationKey: `k2.${Date.now()}.${randomUUID()}`,
-      js: 'while (true) {}',
-      timeoutMs: 1500,
-      access: {},
+        const capScaled = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
+          target: dev.target,
+          format: 'png',
+        });
+        assert.equal(capScaled.isError, false, `${vw}x${vh} scaled capture failed: ${JSON.stringify(capScaled)}`);
+        const scaledPng = decodePngPixels(imageOf(capScaled, 'image/png'));
+        for (const [r, g, b] of scaledPng.samples) {
+          assert.ok(r < 30 && g > 150 && b < 120, `Scaled ${vw}x${vh} leaked non-preview pixel rgb(${r},${g},${b})`);
+        }
+        const meta = payloadOf(capScaled);
+        assert.deepEqual(meta.logicalViewport, { width: vw, height: vh });
+        assert.ok(typeof meta.displayScale === 'number' && meta.displayScale > 0 && meta.displayScale <= 1);
+      }
+      await h.mcpCall(dev.connectorId, dev.accessToken, 'set_viewport_size', {
+        target: dev.target,
+        operationKey: `k2.${Date.now()}.${randomUUID()}`,
+        reset: true,
+      });
+
+      await h.evalPage('window.__fixtureControl.addOverlay(true);');
+      const overlayDenied = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', { target: dev.target });
+      assert.equal(errorCodeOf(overlayDenied), 'CAPTURE_DENIED');
+      await h.evalPage('window.__fixtureControl.addOverlay(false);');
+
+      await h.evalPage('window.__fixtureControl.clipFrame(true);');
+      const clipDenied = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', { target: dev.target });
+      assert.equal(errorCodeOf(clipDenied), 'CAPTURE_DENIED');
+      await h.evalPage('window.__fixtureControl.clipFrame(false);');
     });
-    assert.equal(errorCodeOf(computeTimeout), 'TIMEOUT');
+
+    await t.test('COMPUTE-001 packaged QuickJS compute-worker executes under Firefox CSP, blocks ambient globals and interrupts infinite loop', async () => {
+      const computeReadWrite = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+        target: dev.target,
+        operationKey: `k2.${Date.now()}.${randomUUID()}`,
+        js: `
+          const mod = await import("@fixture/mod@1.0.0");
+          const pjs = await fs.readTextFile("main.pjs");
+          const ambient = [typeof window, typeof document, typeof fetch, typeof browser];
+          await fs.writeTextFile("scratch/browser-proof.txt", pjs.trim() + ":" + mod.value);
+          return { value: mod.value * 2, ambient };
+        `,
+        timeoutMs: 10000,
+        access: { read: ['main.pjs'], write: ['scratch/browser-proof.txt'], maxReads: 2, maxWrites: 1 },
+        modules: [{
+          specifier: '@fixture/mod@1.0.0',
+          path: 'src/lib/mod.js',
+          sha256: createHash('sha256').update('export const value = 21;\n').digest('hex'),
+        }],
+      });
+      assert.equal(computeReadWrite.isError, false, JSON.stringify(computeReadWrite));
+      assert.equal(computeReadWrite.structuredContent.phase, 'SUCCEEDED', `computeReadWrite=${JSON.stringify(computeReadWrite)} console=${JSON.stringify(await h.getBrowserConsoleErrors())}`);
+      const computeData = payloadOf(computeReadWrite);
+      assert.deepEqual(computeData.result, { value: 42, ambient: ['undefined', 'undefined', 'undefined', 'undefined'] });
+
+      const verifyWritten = await h.mcpCall(dev.connectorId, dev.accessToken, 'read', {
+        target: dev.target,
+        operationKey: `k2.${Date.now()}.${randomUUID()}`,
+        files: [{ path: 'scratch/browser-proof.txt' }],
+      });
+      assert.equal(verifyWritten.isError, false, JSON.stringify(verifyWritten));
+      assert.match(JSON.stringify(payloadOf(verifyWritten)), /animal.*otter.*:21/);
+
+      const computeTimeout = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+        target: dev.target,
+        operationKey: `k2.${Date.now()}.${randomUUID()}`,
+        js: 'while (true) {}',
+        timeoutMs: 1500,
+        access: {},
+      });
+      assert.equal(errorCodeOf(computeTimeout), 'TIMEOUT');
+    });
   } finally {
     await h.close();
   }

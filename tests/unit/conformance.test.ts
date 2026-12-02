@@ -112,6 +112,17 @@ test('mandatory obligations fail closed independently of the registered test inv
     evidence(results);put(a.file,'// changed\n');assert.match(run().stderr,/clean source tree/);git('checkout','--',a.file);
     put('tests/unit/untracked.test.ts','// untracked\n');assert.match(run().stderr,/clean source tree/);rmSync(join(cwd,'tests/unit/untracked.test.ts'));
     mapping([a,{...b,name:a.name}]);evidence(results);assert.match(run().stderr,/Duplicate test selector/);
+    mapping([a,b,{id:'TEST-001:extra',clauses:['TEST-001'],tier:'Unit',file:b.file,name:b.name,description:'Extra.'}]);evidence(results);assert.match(run().stderr,/Unreferenced case definition/);
     mapping([a,{...b,tier:'Integration'}]);evidence(results);assert.match(run().stderr,/Unknown clause\/tier/);
+    const browserEvPath=join(root,'browser-evidence.json');
+    mkdirSync(join(cwd,'tests/browser'),{recursive:true});
+    put('SPEC.md',externalSpec);put('tests/browser/pkg.test.ts','// browser fixture\n');
+    const bMapped={id:'EXT-001:real-browser',clauses:['EXT-001'],tier:'Browser',file:'tests/browser/pkg.test.ts',name:'packaged check'};
+    mapping([a,b,planned]);assert.match(run().stderr,/Executable tier requires mapped test selector/);
+    mapping([a,b,bMapped]);evidence(results);
+    assert.equal(spawnSync(process.execPath,[script,'--strict','--require-browser','--evidence',evidencePath,'--out',reportPath],{cwd,env,encoding:'utf8'}).status,1);
+    writeFileSync(browserEvPath,JSON.stringify({schemaVersion:2,sourceCommit:git('rev-parse','HEAD'),sourceTree:git('rev-parse','HEAD^{tree}'),specSha256:sha('SPEC.md'),wireFixtureSha256:sha('tests/fixtures/mcp-wire-v2.json'),mappingSha256:sha('tests/conformance-cases.json'),summary:{success:true,counts:{tests:1,passed:1,failed:0,cancelled:0,skipped:0,todo:0}},cases:[{file:'tests/browser/pkg.test.ts',name:'packaged check',status:'PASS'}]}));
+    assert.equal(spawnSync(process.execPath,[script,'--strict','--require-browser','--evidence',evidencePath,'--browser-evidence',browserEvPath,'--out',reportPath],{cwd,env,encoding:'utf8'}).status,0);
+    assert.equal(JSON.parse(readFileSync(reportPath,'utf8')).browserComplete,true);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
