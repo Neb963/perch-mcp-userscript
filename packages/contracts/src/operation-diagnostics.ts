@@ -15,7 +15,7 @@ export function diagnosticReasonCode(value:unknown):string|null {
 }
 
 const stages = ['ADMITTED','DISPATCH_EXPOSED','INTENT_PERSISTED','SEGMENT_ISSUED','EXECUTION_STARTED',
-  'EFFECT_PROGRESS','TERMINAL_PERSISTED','TERMINAL_DELIVERED','ACK_RECEIVED','ACK_PERSISTED',
+  'EFFECT_PROGRESS','TERMINAL_PERSISTED','TERMINAL_PROJECTED','TERMINAL_DELIVERED','ACK_RECEIVED','ACK_PERSISTED',
   'SESSION_LOST','RECOVERY_DECISION','FAILURE'] as const;
 export type OperationTraceStage = typeof stages[number];
 export type OperationTraceInput = {

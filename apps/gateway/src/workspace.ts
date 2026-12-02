@@ -95,6 +95,13 @@ interface Operation {
   dispatchAttempt?: {id:string;reconcileAt:number};
   budgetReservation?: BudgetVector;
 }
+interface WorkspaceRequest {
+  settled:boolean;
+  operationEffect?:true;
+  operation?:Operation;
+  requestId:ReturnType<typeof crypto.randomUUID>;
+  started:number;
+}
 export class Workspace {
   private readonly operationTrace=new OperationTrace();
   private db: SqlRecords;
@@ -122,10 +129,13 @@ export class Workspace {
     }
     return expired();
   }
-  private traceOperation(op:Operation,stage:OperationTraceStage,causeCode?:string):void {
+  private traceOperation(op:Operation,stage:OperationTraceStage,causeCode?:string,
+      request?:Pick<WorkspaceRequest,'requestId'|'started'>):void {
     try {
       this.operationTrace.record({stage,causeCode,operationId:op.operationId,traceId:op.traceId,
+        requestId:request?.requestId,started:request?.started,
         receiptId:op.terminalResultDigest,sessionGeneration:op.epoch,
+        ...(stage==='TERMINAL_PROJECTED'?{retry:'READ_ONLY' as const}:{}),
         scopeFingerprint:operationReceiptDigest([op.target??op.workspaceId,op.epoch,op.bindingRevision])});
     } catch { /* Optional trace work cannot affect committed state. */ }
   }
@@ -212,11 +222,15 @@ export class Workspace {
   private async fetchMetered(request: Request): Promise<Response> {
     let response: Response;
     const path = new URL(request.url).pathname;
-    const maintenance: {settled:boolean;operationEffect?:true} = { settled: false };
+    const maintenance: WorkspaceRequest = {settled:false,requestId:crypto.randomUUID(),started:performance.now()};
     try {
       response = await this.route(request, maintenance);
     } catch (error) {
-      response = errorResponse(error);
+      response = errorResponse(error,maintenance.requestId);
+      if(maintenance.operation){
+        const cause=error instanceof ApiError?error.code:'INTERNAL_ERROR';
+        this.traceOperation(maintenance.operation,'FAILURE',cause,maintenance);
+      }
       if((path==='/internal/admit'||path==='/internal/cancel')&&!maintenance.operationEffect&&error instanceof ApiError)
         response.headers.set('X-Perch-Operation-Outcome','PRE_EFFECT_REJECTED');
     }
@@ -325,6 +339,7 @@ export class Workspace {
               : op.phase === "CANCELLED"
                 ? "CANCELLED"
                 : undefined);
+      const requestTrace={requestId:crypto.randomUUID(),started:performance.now()};
       try {
         await rpc(registry(this.env), "/internal/terminal", {
           workspaceId: op.workspaceId,
@@ -345,7 +360,7 @@ export class Workspace {
               canonical(current.resolution) === canonical(op.resolution) && !current.terminalNotified) {
             current.terminalNotified = true;
             this.putOperation("operation/" + current.operationId, current);
-            this.db.afterCommit(()=>this.traceOperation(current,'ACK_PERSISTED'));
+            this.db.afterCommit(()=>this.traceOperation(current,'ACK_PERSISTED',undefined,requestTrace));
             if (current.tool === operatorRestoreTool && !['UNKNOWN', 'PARTIAL'].includes(current.phase) &&
                 this.db.get(operatorRestoreKey) === current.operationId)
               this.db.delete(operatorRestoreKey);
@@ -746,7 +761,7 @@ export class Workspace {
       throw error;
     }
   }
-  private async route(request: Request, maintenance: {settled:boolean;operationEffect?:true}): Promise<Response> {
+  private async route(request: Request, maintenance: WorkspaceRequest): Promise<Response> {
     const path = new URL(request.url).pathname;
     if(path==="/api/v1/tab/socket"){maintenance.settled=true;return this.push.upgrade(request);}
     const b=await parseBody(request);
@@ -964,7 +979,7 @@ export class Workspace {
         if (keys && scope && operationKey && requestDigest)
           keys.add(scope, operationKey, operationReceiptDigest([tool,args]), op.operationId, op.createdAt, requestDigest);
         this.putOperation("operation/" + op.operationId, op);
-        this.db.afterCommit(()=>{maintenance.operationEffect=true;this.traceOperation(op,'ADMITTED');});
+        this.db.afterCommit(()=>{maintenance.operationEffect=true;this.traceOperation(op,'ADMITTED',undefined,maintenance);});
         return {committedLease: current} as const;
       });
       if ('existing' in admission) {
@@ -1016,6 +1031,7 @@ export class Workspace {
           throw new ApiError('NOT_FOUND', 'Operation not found in this scope.', 404);
         op = current;
       }
+      maintenance.operation=op;
       if(b.waitMs!==undefined&&(!scoped||path!=='/internal/status'||
           !Number.isInteger(b.waitMs)||Number(b.waitMs)<0||Number(b.waitMs)>10000))
         throw new ApiError('INVALID_INPUT','Invalid scoped delivery wait.');
@@ -1089,6 +1105,7 @@ export class Workspace {
         }
       }
       if (scoped && mightHydrateImage) await this.authorizeScopedResult(op, b);
+      if(scoped&&op.terminalAt)this.traceOperation(op,'TERMINAL_PROJECTED',undefined,maintenance);
       return json(data);
     }
     // Admin-only read-only diagnostic path. Exposed by the top-level Worker
@@ -1494,6 +1511,7 @@ export class Workspace {
         return json({operations:[],expiresAt:l.expiresAt,idleWaitMs:idleFor>=120000?15000:5000});
       }
       if(op.dispatchAttempt)return json({operations:[],expiresAt:l.expiresAt,idleWaitMs:5000});
+      maintenance.operation=op;
       const attempt={id:crypto.randomUUID(),reconcileAt:Date.now()+5000};
       const dispatchExpired=captureElapsedDeadline(Math.min(op.deadlineMs,attempt.reconcileAt,l.expiresAt));
       this.db.transaction(()=>{
@@ -1580,7 +1598,7 @@ export class Workspace {
       });
       if (!dispatched || dispatched.phase !== "DISPATCHED")
         return json({ operations: [], expiresAt: l.expiresAt });
-      this.traceOperation(dispatched,'DISPATCH_EXPOSED');
+      this.traceOperation(dispatched,'DISPATCH_EXPOSED',undefined,maintenance);
       return json({
         operations: [
           {
@@ -1613,6 +1631,7 @@ export class Workspace {
       if (!op?.target || op.phase !== 'RUNNING' || op.epoch !== l.epoch || op.tabInstanceId !== l.tabInstanceId ||
           this.operationExpired(op) || op.cancelRequested)
         throw new ApiError('CANCELLED', 'V2 operation is ended, cancelled or fenced.', 409);
+      maintenance.operation=op;
       const parsed = segmentRequestSchema.safeParse(b.segment);
       if (!parsed.success) throw new ApiError('INVALID_INPUT', 'Exact bounded segment required.');
       const segment = parsed.data;
@@ -1628,7 +1647,7 @@ export class Workspace {
           active.epoch !== l.epoch || active.secretHash !== l.secretHash ||
           active.expiresAt <= Date.now() || elapsedExpired() || this.operationExpired(latest))
         throw new ApiError('CANCELLED', 'Operation authority changed before segment delivery.', 409);
-      this.traceOperation(latest,'SEGMENT_ISSUED');
+      this.traceOperation(latest,'SEGMENT_ISSUED',undefined,maintenance);
       return json(granted);
     }
     if (path === "/api/v1/tab/reply") {
@@ -1667,6 +1686,7 @@ export class Workspace {
             "Operation belongs to another lease.",
             409,
           );
+        maintenance.operation=op;
         // Verify exact identity before any expiry mutation. Do not throw
         // *inside* transactionSync after expireOperation has changed state:
         // that would roll back the durable UNKNOWN/REJECTED receipt. Instead
@@ -1745,12 +1765,12 @@ export class Workspace {
           if(op.result===undefined)op.resultUnavailableReason='RETENTION_CAPACITY';
           else if((b.result as {data?:{resultAvailability?:unknown}})?.data?.resultAvailability==='TOO_LARGE')
             op.resultUnavailableReason='ADAPTER_LIMIT';
-          op.terminalAt = Date.now();
+          op.terminalAt = Math.max(op.createdAt,Date.now());
           delete op.args;
           exactTerminalAccepted=true;
         }
         this.putOperation("operation/" + operationId, op);
-        if(phase!=="RUNNING")this.db.afterCommit(()=>this.traceOperation(op,'TERMINAL_PERSISTED',op.terminalErrorCode));
+        this.db.afterCommit(()=>this.traceOperation(op,phase==='RUNNING'?'EXECUTION_STARTED':'TERMINAL_PERSISTED',op.terminalErrorCode,maintenance));
       });
       if(refusedLateRunningAck)
         throw new ApiError("CONFLICT","Operation expired or finished before RUNNING acknowledgement.",409,
