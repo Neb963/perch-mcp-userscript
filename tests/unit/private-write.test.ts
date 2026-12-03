@@ -91,6 +91,7 @@ test('RestrictedPrivateWrite validates local bytes before a publication window a
   const chunk={action:'chunk',token,index:0,offset:0,data:bytesToBase64(bytes)};
   const validate={action:'validate_local_stage',token};
   const publish={action:'publish',token};
+  await assert.rejects(broker.run(baseProof,{action:'abort',token:'aaaaaaaa-aaaa-1aaa-8aaa-aaaaaaaaaaaa'},allow),{code:'INVALID_INPUT'});
   const fetchSegment={sequence:1,kind:'public-post' as const,digest:await digest(JSON.stringify(args.requests))};
   const proofFor=(segment:NonNullable<NonNullable<VerifiedOperationJournal['writePublication']>['segment']>,
     window?:{issuedAt:number;expiresAt:number}):VerifiedOperationJournal=>({...baseProof,writePublication:{

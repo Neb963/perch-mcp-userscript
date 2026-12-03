@@ -4,6 +4,7 @@ import {browserToolSchemas,developmentToolArgs} from '../../../packages/contract
 import {readViewPermitPayload,stagedPublicationPayload,type SegmentWindow,type StagedPublication} from '../../../packages/contracts/src/operations-v2.js';
 import {assertNoFilePathConflicts,pathMatchesRules} from '../../../packages/contracts/src/paths.js';
 import {encodeTarget,nextGeneration} from '../../../packages/contracts/src/target.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import {BoundObjectStore} from './binding-storage.js';
 import {
   adoptBoundLocal,computeConflictingJournals,createBoundCheckpointRecord,matchesPlannedFiles,
@@ -19,7 +20,7 @@ import type {VerifiedOperationJournal} from './storage-scope.js';
 import type {TransactionFence} from './local-authority.js';
 
 const MiB=1024*1024,MAX_FILE=16*MiB,MAX_CHUNK=192*1024,MAX_STAGED=64*MiB,MAX_SESSIONS=256;
-const tokenSchema=z.string().uuid(),hash=z.string().regex(/^[a-f0-9]{64}$/);
+const tokenSchema=z.string().refine(value=>isCanonicalUuid(value,4)),hash=z.string().regex(/^[a-f0-9]{64}$/);
 const entry=z.strictObject({path:z.string().min(1).max(512),
   length:z.number().int().min(0).max(MAX_FILE).nullable(),sha256:hash.nullable()})
   .refine(x=>(x.length===null)===(x.sha256===null));

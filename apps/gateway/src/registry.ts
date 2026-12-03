@@ -8,6 +8,7 @@ import { appendOAuthDiagnostic, readOAuthDiagnostics } from "./oauth-diagnostics
 import { inspectSdkExchange, removeRevokedSdkRecords } from './oauth-lifecycle-evidence.js';
 import { approvalHandle, OAUTH_APPROVAL_ADMISSION_KEY, reserveOAuthApproval, type OAuthApprovalAdmissionState } from './oauth-approval-admission.js';
 import { versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
+import { isCanonicalUuid } from '../../../packages/contracts/src/uuid.js';
 import { resourceStorageMaintenance, resourceStorageNeedsMaintenance, resourceStorageStatus, resourceLibraryIsNative, resourceLibraryRevision } from "./resource-storage.js";
 import { ResourceError } from "../../../packages/resource-library/src/index.js";
 import type { DurableObjectState } from "@cloudflare/workers-types";
@@ -511,7 +512,7 @@ export class Registry {
         !["GET", "POST"].includes(method) ||
         !["missing", "null", "same", "perchance", "chatgpt", "other"].includes(originClass) ||
         typeof b.status !== "number" || !Number.isInteger(b.status) || b.status < 200 || b.status > 599 ||
-        !/^[a-f0-9-]{36}$/.test(String(b.traceId))
+        !isCanonicalUuid(b.traceId,4)
       ) throw new ApiError("INVALID_INPUT", "Invalid bounded diagnostic event.");
       appendOAuthDiagnostic(this.db,b);
       return json({ ok: true });

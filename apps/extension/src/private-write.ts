@@ -3,6 +3,7 @@ import {browserToolSchemas,developmentToolArgs,type BrowserToolArgs} from '../..
 import {assertNoFilePathConflicts} from '../../../packages/contracts/src/paths.js';
 import {captureElapsedBudget} from '../../../packages/contracts/src/canonical-operation.js';
 import type {SegmentRequest} from '../../../packages/contracts/src/operations-v2.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import {BoundObjectStore} from './binding-storage.js';
 import {
   applyRestrictedChunk,createRestrictedBindingStore,isRestrictedNativePath,parseRestrictedNativeMeta,
@@ -16,7 +17,7 @@ import type {VerifiedOperationJournal} from './storage-scope.js';
 import {adoptBoundLocal,computeConflictingJournals,publishBoundImportedFiles,publishBoundPrivateFiles,readUnresolvedJournals} from './vfs.js';
 
 const MiB=1024*1024,MAX_FILE=16*MiB,MAX_CHUNK=192*1024,MAX_STAGED=64*MiB,MAX_SESSIONS=256;
-const tokenSchema=z.string().uuid(),hash=z.string().regex(/^[a-f0-9]{64}$/);
+const tokenSchema=z.string().refine(value=>isCanonicalUuid(value,4)),hash=z.string().regex(/^[a-f0-9]{64}$/);
 const entry=z.strictObject({path:z.string().min(1).max(512),length:z.number().int().min(0).max(MAX_FILE),sha256:hash});
 const toolName=z.enum(['page_eval','fetch_url','fetch_generator']);
 const request=z.discriminatedUnion('action',[

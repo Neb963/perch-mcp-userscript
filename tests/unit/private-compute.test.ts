@@ -141,6 +141,7 @@ test('REM-R08 restricted compute stages under the admitted read-view and publish
   const seal={actionIndex:0,planDigest,stageSeal:'v2:'+await digest(canonicalOperationJson(payload))};
   const source={...publication,computePublication:{...authorized,seal,prestage:true as const,window:{issuedAt:now,expiresAt:now+5000}}};
   try{
+    await assert.rejects(broker.run(reading,{...begin,token:'aaaaaaaa-aaaa-1aaa-8aaa-aaaaaaaaaaaa'},allow),{code:'INVALID_INPUT'});
     await broker.run(reading,begin,allow);
     await broker.run(reading,chunk,allow);
     await assert.rejects(broker.run(reading,publish,allow),{code:'SCOPE_DENIED'});

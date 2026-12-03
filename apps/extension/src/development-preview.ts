@@ -1,6 +1,7 @@
 import { browserToolSchemas, type BrowserToolV2 } from '../../../packages/contracts/src/development-v2.js';
 import { previewEffectIntentPayload } from '../../../packages/contracts/src/effect-plan.js';
 import { capturePermitPayload, previewEffectExecutionPayload, type BrowserEnvelopeV2, type CaptureScope } from '../../../packages/contracts/src/operations-v2.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { ExecutionError } from './compute.js';
 import { publishViaRestrictedChannel, type DevelopmentContext } from './development-v2.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
@@ -320,7 +321,7 @@ export class DevelopmentPreview {
         action: 'preflight', tool: 'page_eval', args: context.envelope.args,
         ...(stepIndex === undefined ? {} : { stepIndex }),
       }) as { token?: unknown } | null;
-      if (typeof preflight?.token !== 'string' || !/^[a-f0-9-]{36}$/.test(preflight.token))
+      if (!isCanonicalUuid(preflight?.token,4))
         throw new BrowserError('STORAGE_CORRUPT', 'Restricted preview token is invalid.');
       privateToken = preflight.token;
     }

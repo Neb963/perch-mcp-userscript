@@ -4,6 +4,7 @@ import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { assertNoFilePathConflicts, pathMatchesRules } from '../../../packages/contracts/src/paths.js';
 import { readViewPermitPayload, type BrowserEnvelopeV2, type SegmentAction, type SegmentRequest, type StagedPublication } from '../../../packages/contracts/src/operations-v2.js';
 import { filesystemV2Schemas, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { NativeEffectNotInvoked } from './adapter.js';
 import { ExecutionError, type ComputeWorkerClient, type ComputeWrite, type ComputeResult } from './compute.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
@@ -238,7 +239,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     if(!privateKey)throw new BrowserError('SCOPE_DENIED','Exact Binding required for private computation.');
     const prepared=await privateCompute!(privateKey,{action:'prepare',args:context.envelope.args,
       ...(stepIndex===undefined?{}:{stepIndex}),...(nativePaths.length?{nativePaths}:{})}) as {token?:unknown}|null;
-    if(typeof prepared?.token!=='string'||!/^[a-f0-9-]{36}$/.test(prepared.token))
+    if(!isCanonicalUuid(prepared?.token,4))
       throw new BrowserError('STORAGE_CORRUPT','Restricted preparation token is invalid.');
     privateToken=prepared.token;
   }
@@ -590,7 +591,7 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
       action: 'preflight', tool: 'fetch_url', args: context.envelope.args,
       ...(stepIndex === undefined ? {} : { stepIndex }),
     }) as { token?: unknown } | null;
-    if (typeof preflight?.token !== 'string' || !/^[a-f0-9-]{36}$/.test(preflight.token))
+    if (!isCanonicalUuid(preflight?.token,4))
       throw new BrowserError('STORAGE_CORRUPT', 'Restricted retrieval token is invalid.');
     privateToken = preflight.token;
   } else {
@@ -678,7 +679,7 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
       action: 'preflight', tool: 'fetch_generator', args: context.envelope.args,
       ...(stepIndex === undefined ? {} : { stepIndex }),
     }) as { token?: unknown } | null;
-    if (typeof preflight?.token !== 'string' || !/^[a-f0-9-]{36}$/.test(preflight.token))
+    if (!isCanonicalUuid(preflight?.token,4))
       throw new BrowserError('STORAGE_CORRUPT', 'Restricted import token is invalid.');
     privateToken = preflight.token;
   }
