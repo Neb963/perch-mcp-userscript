@@ -134,10 +134,10 @@ test("recovered XPI: real gateway, privileged document broker, exact lease admis
     const keys=await durable.list();
     assert.ok(keys.some(k=>k.includes(":binding-v2:")&&k.endsWith(":root:local")));
     await controller.pause();
-    await store.set(stopKey,true);
+    await store.operatorStop(hash,String(workspace.id),'stop');
     const reloaded=new BackgroundStateClient(api.runtime);
-    assert.equal(await reloaded.get(stopKey),true);
-    await reloaded.delete(stopKey);
+    assert.equal(await reloaded.operatorStop(hash,String(workspace.id),'read'),true);
+    await reloaded.operatorStop(hash,String(workspace.id),'clear');
     await controller.attach(await get(wpath));
     assert.equal(controller.diagnostics().connection,"connected",JSON.stringify(controller.diagnostics()));
   }finally{await controller.pause();await h.close();}
