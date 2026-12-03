@@ -6,7 +6,7 @@ import { assertNoFilePathConflicts, assertNoPathCollisions, canonicalPath } from
 import { LIMITS } from './envelopes.js';
 import { parsePublicFetchDestination } from './public-fetch.js';
 import { ToolError } from './errors.js';
-import { moduleSpecifierPattern } from './compute.js';
+import { MAX_SCOPED_SCRIPT_CODE_UNITS, MAX_SCOPED_SCRIPT_UTF8_BYTES, moduleSpecifierPattern } from './compute.js';
 import { isWellFormedUnicode } from './canonical-operation.js';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -21,7 +21,9 @@ const file = z.string().min(1).max(512).refine((path) => {
   try { canonicalPath(path); return true; } catch { return false; }
 });
 const effectDestination = file.refine(path => path.startsWith('scratch/') || path.startsWith('src/'));
-const script = z.string().min(1).max(131_072);
+const script = z.string().min(1).max(MAX_SCOPED_SCRIPT_CODE_UNITS);
+const scopedComputeScript=script.refine(source=>isWellFormedUnicode(source)&&
+  new TextEncoder().encode(source).length<=MAX_SCOPED_SCRIPT_UTF8_BYTES);
 const ms = z.number().int().min(1).max(3_600_000).optional();
 const browserMs = z.number().int().min(1).max(120_000).optional();
 const positive = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -54,7 +56,7 @@ export const browserToolSchemas = {
   set_viewport_size: z.union([z.strictObject({reset: z.literal(true), timeoutMs: browserMs}),
     z.strictObject({width: z.number().int().min(200).max(4096), height: z.number().int().min(150).max(4096), timeoutMs: browserMs})]),
   capture_page_image:captureImage,
-  execute_js: z.strictObject({js: script, timeoutMs: ms, access: z.strictObject({
+  execute_js: z.strictObject({js: scopedComputeScript, timeoutMs: ms, access: z.strictObject({
     read: z.array(boundedPath).max(64).optional(), write: z.array(boundedPath).max(64).optional(),
     maxReads: z.number().int().min(0).max(256).optional(), maxWrites: z.number().int().min(0).max(64).optional(),
     maxBytes: z.number().int().min(1).max(16 * 1024 * 1024).optional(),

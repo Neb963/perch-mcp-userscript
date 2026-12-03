@@ -1032,6 +1032,14 @@
       "description": "Integration conformance verification for CAP-004:wire-chunks"
     },
     {
+      "id": "COMPUTE-001:closed-scoped-guest",
+      "clauses": ["COMPUTE-001"],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "REM-R48 scoped QuickJS exposes only declared file actions and removes dynamic constructor access",
+      "description": "Verify scoped actions, unforgeable broker outcomes, and no dynamic compiler or write-only metadata access"
+    },
+    {
       "id": "COMPUTE-001:broker-reply-failure",
       "clauses": [
         "COMPUTE-001"
@@ -1407,6 +1415,14 @@
       "file": "tests/browser/firefox-obligations.test.ts",
       "name": "COMPUTE-004/OP-003 QuickJS OOM limit interruption and controller isolation protect subsequent calls",
       "description": "Verify actual packaged Firefox Worker startup, CSP/WASM initialization, independent interruption, bounds and isolation; synthetic Node Worker does not satisfy this case."
+    },
+    {
+      "id": "COMPUTE-004:scoped-source-limits",
+      "clauses": ["COMPUTE-004"],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "REM-R48 scoped compute enforces both source code-unit and UTF-8 limits before the broker opens",
+      "description": "Check both supported script length boundaries across the public parser and guest engine"
     },
     {
       "id": "COMPUTE-004:uncatchable-budget",

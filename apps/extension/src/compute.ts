@@ -1,6 +1,6 @@
 import { newQuickJSWASMModuleFromVariant, type QuickJSHandle, type QuickJSDeferredPromise } from 'quickjs-emscripten-core';
 import variant from '@jitl/quickjs-singlefile-browser-release-sync';
-import { moduleSpecifierPattern } from '../../../packages/contracts/src/compute.js';
+import { MAX_SCOPED_SCRIPT_CODE_UNITS, MAX_SCOPED_SCRIPT_UTF8_BYTES, moduleSpecifierPattern } from '../../../packages/contracts/src/compute.js';
 import { assertNoFilePathConflicts, assertNoPathCollisions, canonicalPath, pathMatchesRules } from '../../../packages/contracts/src/paths.js';
 import { isWellFormedUnicode } from '../../../packages/contracts/src/canonical-operation.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
@@ -43,6 +43,7 @@ const MAX_MESSAGE_BYTES = 262_144;
 const V2_OUTPUT_BYTES = 192 * 1024;
 const MAX_BROKER_CALLS = 1000;
 const CHILD_TOOLS = new Set(['page_eval', 'page_refresh', 'fetch_url', 'set_viewport_size', 'read', 'write', 'edit', 'patch', 'glob', 'grep', 'list_files', 'rename_file', 'delete_file', 'save_b64_file', 'read_b64_file']);
+const SCOPED_FILE_METHODS=new Set(['readTextFile','readFile','writeTextFile','writeFile','deleteFile','list']);
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 let modulePromise: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;
@@ -92,38 +93,50 @@ function bytes(value: unknown): Uint8Array {
 const bootstrap = (scoped: boolean) => `
 (() => {
   const nativeBroker = __perchBroker, nativeLog = __perchLog;
+  const parse=JSON.parse, stringify=JSON.stringify, toArray=Array.from, ByteArray=Uint8Array, GuestError=Error;
+  const hostFailures=new WeakMap();
+  const reportFailure=hostFailures.set.bind(hostFailures), originalFailure=hostFailures.get.bind(hostFailures);
   const invoke = async (kind, name, args) => {
-    const reply = JSON.parse(await nativeBroker(JSON.stringify({kind,name,args})));
-    if (!reply.ok) { const error = new Error(reply.error.message); error.code=reply.error.code; throw error; }
+    const reply = parse(await nativeBroker(stringify({kind,name,args})));
+    if (!reply.ok) {
+      const error = new GuestError(reply.error.message);
+      error.code=reply.error.code;
+      reportFailure(error,reply.failureId);
+      throw error;
+    }
     return reply.value;
   };
   globalThis.fs = Object.freeze({
-    readTextFile: p => invoke('fs','readTextFile',[p]), readFile: async p => new Uint8Array(await invoke('fs','readFile',[p])),
-    writeTextFile: (p,t) => invoke('fs','writeTextFile',[p,t]), writeFile: (p,b) => invoke('fs','writeFile',[p,Array.from(b)]),
-    list: p => invoke('fs','list',[p]), deleteFile: p => invoke('fs','deleteFile',[p]), stat: p => invoke('fs','stat',[p]),
-    rename: (a,b) => invoke('fs','rename',[a,b]), delete: p => invoke('fs','delete',[p])
+    readTextFile: p => invoke('fs','readTextFile',[p]), readFile: async p => new ByteArray(await invoke('fs','readFile',[p])),
+    writeTextFile: (p,t) => invoke('fs','writeTextFile',[p,t]), writeFile: (p,b) => invoke('fs','writeFile',[p,toArray(b)]),
+    list: p => invoke('fs','list',[p]), deleteFile: p => invoke('fs','deleteFile',[p])${scoped?'':`,
+    stat: p => invoke('fs','stat',[p]), rename: (a,b) => invoke('fs','rename',[a,b]), delete: p => invoke('fs','delete',[p])`}
   });
-  // Scoped guests retain the explicit denial outcome without a host tool bridge.
-  const denyTool = async () => { const error = new Error('Child tool denied.'); error.code = 'SCOPE_DENIED'; throw error; };
-  globalThis.tools = ${scoped}
-    ? new Proxy(Object.freeze(Object.create(null)), {get: () => denyTool})
-    : Object.freeze(Object.fromEntries(${JSON.stringify([...CHILD_TOOLS])}.map(name => [name, args => invoke('tool',name,[args])])));
-  globalThis.console = Object.freeze(Object.fromEntries(['log','info','warn','error','debug'].map(level => [level,(...args)=>nativeLog(JSON.stringify({level,args}))])));
+  ${scoped?`
+  for (const intrinsic of [function(){},async function(){},function*(){},async function*(){}]) {
+    Object.defineProperty(Object.getPrototypeOf(intrinsic),'constructor',{value:undefined,writable:false,configurable:false});
+  }
+  if (!Reflect.deleteProperty(globalThis,'eval')||!Reflect.deleteProperty(globalThis,'Function'))
+    throw new GuestError('Dynamic compilation intrinsics could not be removed.');
+  `:`globalThis.tools=Object.freeze(Object.fromEntries(${JSON.stringify([...CHILD_TOOLS])}.map(name=>[name,args=>invoke('tool',name,[args])])));`}
+  globalThis.console = Object.freeze(Object.fromEntries(['log','info','warn','error','debug'].map(level => [level,(...args)=>nativeLog(stringify({level,args}))])));
   delete globalThis.__perchBroker; delete globalThis.__perchLog;
+  return originalFailure;
 })();`;
 
 /** Engine entry. Production callers run this inside the bundled dedicated Worker. */
 export async function executeCompute(options: ComputeOptions): Promise<ComputeResult> {
   const timeout = options.timeoutMs ?? 120_000;
+  const access = options.fileAccess;
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3_600_000 || typeof options.js !== 'string' ||
-      !isWellFormedUnicode(options.js)||textEncoder.encode(options.js).byteLength > MAX_MESSAGE_BYTES)
+      (access&&(!options.js.length||options.js.length>MAX_SCOPED_SCRIPT_CODE_UNITS))||!isWellFormedUnicode(options.js)||
+      textEncoder.encode(options.js).byteLength > (access?MAX_SCOPED_SCRIPT_UTF8_BYTES:MAX_MESSAGE_BYTES))
     throw new ExecutionError('INVALID_INPUT', 'Compute source or timeout exceeds the documented limit.');
   const memoryLimit = options.memoryLimitBytes ?? 32 * 1024 * 1024;
   if (!Number.isInteger(memoryLimit) || memoryLimit < 1_048_576 || memoryLimit > 64 * 1024 * 1024) throw new ExecutionError('INVALID_INPUT', 'Compute memory must be 1–64 MiB.');
   const maxStaged = options.maxStagedBytes ?? 2 * 1024 * 1024;
   if (!Number.isInteger(maxStaged) || maxStaged < 1 || maxStaged > 16 * 1024 * 1024) throw new ExecutionError('INVALID_INPUT', 'Compute staging budget must be 1 byte–16 MiB.');
   const modules = options.modules ?? {};
-  const access = options.fileAccess;
   if (access && options.tools)
     throw new ExecutionError('SCOPE_DENIED','Declared computation cannot receive a child-tool broker.');
   let reads = 0,writesAttempted=0;
@@ -178,6 +191,8 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   function stage(p: string, value: Uint8Array | null) {
     if (access && !pathMatchesRules(p, access.write))
       throw new ExecutionError('SCOPE_DENIED', 'Guest write is outside declared access.');
+    if(access&&value===null&&(p==='main.pjs'||p==='index.html'))
+      throw new ExecutionError('PATH_DENIED','Guest computation cannot delete native panels.');
     if(access&&++writesAttempted>access.maxWrites)failBudget('Guest write count exceeded.');
     const maxFiles = access?.maxWrites ?? 500;
     let total = value?.byteLength ?? 0;
@@ -225,6 +240,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
       } finally { activeTool = undefined; }
     }
     if (request.kind !== 'fs') throw new ExecutionError('SCOPE_DENIED', 'Unknown compute broker capability.');
+    if(access&&!SCOPED_FILE_METHODS.has(request.name))throw new ExecutionError('SCOPE_DENIED','Unknown scoped compute file capability.');
     let value: unknown;
     const p = request.name === 'list' && (args[0] === undefined || args[0] === null || args[0] === '') ? '' : request.name === 'list' && typeof args[0] === 'string' && ['src', 'scratch', 'imports'].includes(args[0]) ? args[0] : path(args[0], ['writeTextFile', 'writeFile', 'rename', 'delete', 'deleteFile'].includes(request.name));
     switch (request.name) {
@@ -240,7 +256,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
       case 'deleteFile': case 'delete': stage(p, null); value = { path: p, staged: true }; break;
       case 'rename': { const target = path(args[1], true); if (target === p) throw new ExecutionError('INVALID_INPUT', 'Rename requires two different paths.'); if ((staged.has(target) ? staged.get(target) !== null : (await options.files.list()).includes(target))) throw new ExecutionError('INVALID_INPUT', 'Rename target already exists.'); const content = await read(p); const prior = new Map(staged); try { stage(target, content); stage(p, null); } catch (error) { staged.clear(); for (const entry of prior) staged.set(...entry); throw error; } value = { path: target, staged: true }; break; }
       case 'stat': { const content = await read(p); value = { path: p, size: content.byteLength }; break; }
-      case 'list': { countRead(); const all = new Set((await options.files.list()).filter(file => !access || pathMatchesRules(path(file), access.read))); for (const [s, b] of staged) { if (!access || pathMatchesRules(s, access.read)) b === null ? all.delete(s) : all.add(s); } value = [...all].filter(s => !p || s === p || s.startsWith(p + '/')).sort(); break; }
+      case 'list': { countRead(); const files=access?.read.length===0?[]:await options.files.list(); const all = new Set(files.filter(file => !access || pathMatchesRules(path(file), access.read))); for (const [s, b] of staged) { if (!access || pathMatchesRules(s, access.read)) b === null ? all.delete(s) : all.add(s); } value = [...all].filter(s => !p || s === p || s.startsWith(p + '/')).sort(); break; }
       default: throw new ExecutionError('SCOPE_DENIED', 'Unknown compute file capability.');
     }
     return json({ ok: true, value });
@@ -256,11 +272,16 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   runtime.setMemoryLimit(memoryLimit);
   runtime.setMaxStackSize(256 * 1024);
   runtime.setInterruptHandler(() => controller.signal.aborted || Date.now() >= deadline);
+  let moduleFailure:ExecutionError|undefined;
   runtime.setModuleLoader(name => {
-    if (!Object.hasOwn(modules, name)) throw new Error('Module is not in the approved pinned dependency set.');
+    if(!Object.hasOwn(modules,name)){
+      moduleFailure=new ExecutionError('SCOPE_DENIED','Module is not in the approved pinned dependency set.');
+      throw moduleFailure;
+    }
     return modules[name]!;
   });
   const vm = runtime.newContext();
+  const brokerFailures=new Map<number,ReturnType<typeof safeError>>();
   const deferred = new Set<QuickJSDeferredPromise>();
   let pending = 0;
   let serial: Promise<void> = Promise.resolve();
@@ -277,6 +298,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
       return {error:vm.newError(fatal.message)};
     }
     const promise = vm.newPromise();
+    const requestId=calls;
     deferred.add(promise);
     pending++;
     serial = serial.then(async () => {
@@ -286,7 +308,8 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
         const failure=safeError(error);
         if(access&&['LIMIT_EXCEEDED','REVOKED','STALE_REVISION','STALE_EPOCH','TIMEOUT','CANCELLED'].includes(failure.code))
           fatal??=new ExecutionError(failure.code,failure.message);
-        reply=json({ok:false,error:failure});
+        brokerFailures.set(requestId,failure);
+        reply=json({ok:false,error:failure,failureId:requestId});
       }
       if (!closed) { const handle = vm.newString(reply); promise.resolve(handle); handle.dispose(); }
       pending--;
@@ -307,21 +330,46 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   });
   vm.setProp(vm.global, '__perchLog', hostLog); hostLog.dispose();
   let resultHandle: QuickJSHandle | undefined;
+  let trustedFailureLookup:QuickJSHandle|undefined;
   try {
     assertActive();
     const initialized = vm.evalCode(bootstrap(!!access), 'perch-bootstrap.js');
     if (initialized.error) { initialized.error.dispose(); throw new ExecutionError('UNSUPPORTED_INTERFACE', 'Compute environment could not initialize.'); }
-    initialized.value.dispose();
+    trustedFailureLookup=initialized.value;
     const evaluated = vm.evalCode(`(async () => { const value = await (async () => {\n${options.js}\n})(); return JSON.stringify({value}); })()`, 'workspace-compute.js');
-    if (evaluated.error) { const message = vm.dump(evaluated.error); evaluated.error.dispose(); throw new ExecutionError(Date.now() >= deadline ? 'TIMEOUT' : 'INVALID_INPUT', String((message as { message?: unknown })?.message ?? 'Compute failed.').slice(0, 500)); }
+    if(evaluated.error){
+      evaluated.error.dispose();
+      assertActive();
+      throw new ExecutionError('INVALID_INPUT','The guest program could not be compiled.');
+    }
     resultHandle = evaluated.value;
     let result: unknown;
     for (;;) {
       assertActive();
       const jobs = runtime.executePendingJobs(100);
-      if (jobs.error) { const message = vm.dump(jobs.error); jobs.error.dispose(); throw new ExecutionError(Date.now() >= deadline ? 'TIMEOUT' : 'PROVIDER_REJECTED', String((message as { message?: unknown })?.message ?? 'Compute failed.').slice(0, 500)); }
+      if(jobs.error){
+        jobs.error.dispose();
+        assertActive();
+        throw new ExecutionError(access?'COMPUTE_GUEST_ERROR':'PROVIDER_REJECTED','The guest program failed while processing jobs.');
+      }
       const state = vm.getPromiseState(resultHandle);
-      if (state.type === 'rejected') { const error = vm.dump(state.error) as { message?: unknown; code?: unknown }; state.error.dispose(); throw new ExecutionError(typeof error.code === 'string' ? error.code : Date.now() >= deadline ? 'TIMEOUT' : 'PROVIDER_REJECTED', String(error.message ?? 'Compute rejected.').slice(0, 500)); }
+      if(state.type==='rejected'){
+        const observed=vm.callFunction(trustedFailureLookup,vm.undefined,state.error);
+        let failure:ReturnType<typeof safeError>|undefined;
+        if(observed.error)observed.error.dispose();
+        else{
+          failure=vm.typeof(observed.value)==='number'?brokerFailures.get(vm.getNumber(observed.value)):undefined;
+          observed.value.dispose();
+        }
+        let legacyMessage:unknown;
+        try{if(!access&&!failure&&!moduleFailure)legacyMessage=(vm.dump(state.error) as {message?:unknown})?.message;}
+        finally{state.error.dispose();}
+        if(failure)throw new ExecutionError(failure.code,failure.message,failure.effectState);
+        assertActive();
+        if(moduleFailure)throw moduleFailure;
+        throw new ExecutionError(access?'COMPUTE_GUEST_ERROR':'PROVIDER_REJECTED',
+          typeof legacyMessage==='string'?legacyMessage.slice(0,500):'The guest program rejected.');
+      }
       if (state.type === 'fulfilled') {
         const raw = vm.getString(state.value); state.value.dispose();
         if (textEncoder.encode(raw).byteLength > MAX_MESSAGE_BYTES) throw new ExecutionError('LIMIT_EXCEEDED', 'Compute result exceeds 256 KiB.');
@@ -347,6 +395,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     closed = true;
     options.signal?.removeEventListener('abort', onAbort);
     resultHandle?.dispose();
+    trustedFailureLookup?.dispose();
     for (const promise of deferred) promise.dispose();
     vm.dispose(); runtime.dispose();
   }

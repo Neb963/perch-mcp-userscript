@@ -62,7 +62,7 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
   await assert.rejects(client.execute({
     js:'await fs.writeTextFile("scratch/staged","value"); await tools.page_eval({js:"return 1"});',
     files:limited,fileAccess:{read:[],write:['scratch/staged'],maxReads:0,maxWrites:1},
-  }), (error:ExecutionError) => error.code==='SCOPE_DENIED' && error.effectState==='NONE');
+  }), (error:ExecutionError) => error.code==='COMPUTE_GUEST_ERROR' && error.effectState==='NONE');
   assert.equal(publications,0,'denied v2 child call must occur before flushing staged writes');
   let controllerTicks=0;
   const timer=setInterval(()=>controllerTicks++,5);

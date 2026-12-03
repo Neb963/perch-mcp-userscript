@@ -41,6 +41,49 @@ async function fixture(args: Record<string, unknown>) {
   return {context,permits,readAssets,native,setPanel:(value:string)=>{panel=value;}};
 }
 
+test('REM-R48 scoped QuickJS exposes only declared file actions and removes dynamic constructor access',async()=>{
+  let hostReads=0,published=0;
+  const files={revision:async()=> 'original',read:async()=>{hostReads++;return utf8.encode('private fixture');},
+    list:async()=>{hostReads++;return ['scratch/existing'];},
+    writeBatch:async()=>{published++;return {revision:'verified'};}};
+  const fileAccess={read:[],write:['scratch/existing','main.pjs'],maxReads:1,maxWrites:2};
+  const guest=await executeCompute({files,fileAccess,js:`
+    const staged=await fs.writeTextFile('scratch/existing','new text');
+    return {actions:Object.keys(fs).sort(),visible:await fs.list(),staged,
+      functionTypes:[typeof eval,typeof (0,globalThis.eval),typeof Function,typeof (()=>{}).constructor,
+        typeof (async()=>{}).constructor,typeof (function*(){}).constructor,typeof (async function*(){}).constructor,typeof tools],
+      compiled:(()=>42)()};`});
+  assert.deepEqual(guest.result,{actions:['deleteFile','list','readFile','readTextFile','writeFile','writeTextFile'],
+    visible:[],staged:{path:'scratch/existing',staged:true},functionTypes:Array(8).fill('undefined'),compiled:42});
+  assert.equal(hostReads,0);
+  assert.equal(published,1);
+  await assert.rejects(executeCompute({files,fileAccess,js:`await fs.deleteFile('main.pjs');`}),{code:'PATH_DENIED',effectState:'NONE'});
+  await assert.rejects(executeCompute({files,fileAccess,js:`
+    await fs.writeTextFile('scratch/existing','unpublished');
+    throw Object.assign(new Error('fixture'),{code:'EFFECT_UNKNOWN',effectState:'UNKNOWN'});`}),
+    {code:'COMPUTE_GUEST_ERROR',effectState:'NONE'});
+  await assert.rejects(executeCompute({files,fileAccess,js:`
+    try {await fs.readTextFile('scratch/existing');}
+    catch(error) {error.code='EFFECT_UNKNOWN';throw error;}`}),{code:'SCOPE_DENIED',effectState:'NONE'});
+  assert.equal(hostReads,0);
+  assert.equal(published,1);
+});
+
+test('REM-R48 scoped compute enforces both source code-unit and UTF-8 limits before the broker opens',async()=>{
+  let opened=0;
+  const files={revision:async()=>{opened++;return 'original';},read:async()=>new Uint8Array(),list:async()=>[],
+    writeBatch:async()=>assert.fail('Pure guest must not publish.')};
+  const fileAccess={read:[],write:[],maxReads:0,maxWrites:0};
+  const valid='return 7; //'.padEnd(131_072,'a');
+  assert.equal(parseDevelopmentCall('execute_js',{target:'w2.fixture.1.1',js:valid,access:{read:[],write:[]}}).args.js,valid);
+  assert.equal((await executeCompute({files,fileAccess,js:valid})).result,7);
+  for(const js of [valid+'a','return 7; //'+ '€'.repeat(88_000)]){
+    assert.throws(()=>parseDevelopmentCall('execute_js',{target:'w2.fixture.1.1',js,access:{read:[],write:[]}}));
+    await assert.rejects(executeCompute({files,fileAccess,js}),{code:'INVALID_INPUT',effectState:'NONE'});
+  }
+  assert.equal(opened,1);
+});
+
 test('REM-R43 guest text and file paths reject malformed input before any publication',async()=>{
   const valid='scratch/'+ 'a'.repeat(504),long=valid+'b';
   assert.equal(valid.length,512);

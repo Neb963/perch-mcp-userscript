@@ -423,6 +423,8 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
             if(canonicalPath(entry.path)!==entry.path||entry.path.startsWith('imports/')||
               !pathMatchesRules(entry.path,writeRules))
               throw new ExecutionError('SCOPE_DENIED','Guest write is outside declared access.');
+            if(entry.bytes===null&&(entry.path==='main.pjs'||entry.path==='index.html'))
+              throw new ExecutionError('PATH_DENIED','Guest computation cannot delete native panels.');
             if(entry.bytes!==null&&!(entry.bytes instanceof Uint8Array))
               throw new ExecutionError('INVALID_INPUT','Guest staged bytes are malformed.');
             total+=entry.bytes?.byteLength??0;

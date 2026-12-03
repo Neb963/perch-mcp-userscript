@@ -39,7 +39,7 @@ test('failed compute discards staged writes and rejects traversal/import writes'
   const f = fixture();
   await assert.rejects(executeCompute({ js: 'await fs.writeTextFile("scratch/uncommitted","x");throw new Error("intentional");', files: f.broker }), (e: ExecutionError) => e.effectState === 'NONE');
   assert.equal(f.files.has('scratch/uncommitted'), false);
-  for (const p of ['scratch/../main.pjs', '/main.pjs','imports/readonly']) await assert.rejects(executeCompute({ js: `await fs.writeTextFile(${JSON.stringify(p)},"no");`, files: f.broker }), /canonical|read-only/);
+  for (const p of ['scratch/../main.pjs', '/main.pjs','imports/readonly']) await assert.rejects(executeCompute({ js: `await fs.writeTextFile(${JSON.stringify(p)},"no");`, files: f.broker }), {code:'PATH_DENIED',effectState:'NONE'});
 });
 
 test('child tool sees flushed files; subsequent error enumerates committed partial effects', async () => {
@@ -356,7 +356,7 @@ test('COMPUTE-001 scoped guest denies child tools locally and cannot list undecl
     assert.deepEqual((await execute({js:source,files:f.broker,fileAccess})).result,expected);
     for(const name of ['page_eval','save','execute_js','arbitrary_host_rpc']){
       await assert.rejects(execute({js:'return await tools['+JSON.stringify(name)+']({});',files:f.broker,fileAccess}),
-        (error:ExecutionError)=>error.code==='SCOPE_DENIED'&&error.effectState==='NONE');
+        (error:ExecutionError)=>error.code==='COMPUTE_GUEST_ERROR'&&error.effectState==='NONE');
     }
     await assert.rejects(execute({js:'return await import("unapproved@1.0.0")',files:f.broker,fileAccess}),/approved pinned/);
     await assert.rejects(execute({js:'return 1;',files:f.broker,fileAccess,tools:{call:async()=>assert.fail('Child tool invoked')}}),{code:'SCOPE_DENIED'});
