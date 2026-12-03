@@ -2817,6 +2817,14 @@
       "description": "Verify typed Stop, resume and prior marker handling with no generic visibility across caller and pairing boundaries"
     },
     {
+      "id": "SCOPE-007:background-workspace-transitions",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-extension-broker.test.ts",
+      "name": "pre-Binding operator receipts use the approved pairing namespace, never arbitrary scoped storage",
+      "description": "Verify closed transition commands, namespace isolation and preservation of malformed retained records"
+    },
+    {
       "id": "SCOPE-007:background-archive-signing",
       "clauses": [
         "SCOPE-007"

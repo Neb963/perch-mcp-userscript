@@ -108,6 +108,7 @@ async function bootstrap():Promise<void>{
     store,page,
     storageLease:store,
     operatorStop:(scope,workspace,action)=>store.operatorStop(scope,workspace,action),
+    operatorTransition:(scope,command)=>store.operatorTransition(scope,command),
     storageDiagnostics:()=>store.diagnostics(),
     localPairingStatus:async()=> (await pairingSetup("status")).approved===true,
     openPairingSetup:async()=>{await pairingSetup("open");},

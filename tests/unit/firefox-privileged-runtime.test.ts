@@ -243,12 +243,12 @@ test("actual privileged runtime separates local readiness/navigation from truste
   const stateClient=new BackgroundStateClient({...h.api.runtime,sendMessage:m=>h.send(m)});
   const {digest}=await import("../../apps/extension/src/native-types.js");
   const hash=await digest(JSON.stringify([origin,install]));
-  const receipt="perch:manager-transition:"+hash+":"+crypto.randomUUID();
-  await assert.rejects(()=>stateClient.set(receipt,{intent:true}),/Approve the current gateway/);
+  const receipt={workspaceId:'workspaceA',action:'assign',key:crypto.randomUUID()};
+  await assert.rejects(()=>stateClient.operatorTransition(hash,{action:'retain',receipt}),/Approve the current gateway/);
   assert.equal((await h.send(pin,manager)).ok,true);
   assert.equal((await h.send(request("status"))).approved,true);
-  await stateClient.set(receipt,{intent:true});
-  assert.deepEqual(await stateClient.get(receipt),{intent:true});
+  await stateClient.operatorTransition(hash,{action:'retain',receipt});
+  assert.deepEqual(await stateClient.operatorTransition(hash,{action:'list'}),[receipt]);
   await stateClient.operatorStop(hash,'workspaceA','stop');
   assert.equal(await stateClient.operatorStop(hash,'workspaceA','read'),true);
   await stateClient.operatorStop(hash,'workspaceA','clear');
@@ -268,8 +268,8 @@ test("actual privileged runtime separates local readiness/navigation from truste
   await h.store.set("perch:pairing",{schemaVersion:1,origin,browserInstallationId:install,
     pairingInstanceId:crypto.randomUUID(),adminCredential:"b".repeat(64),executionCredential:"f".repeat(64)});
   assert.equal((await h.send(request("status"))).approved,false);
-  await assert.rejects(()=>stateClient.get(receipt),/Approve the current gateway/);
-  assert.ok(await h.store.get(receipt),"retained evidence survives rotation");
+  await assert.rejects(()=>stateClient.operatorTransition(hash,{action:'list'}),/Approve the current gateway/);
+  assert.deepEqual(await h.store.get('perch:manager-transition:'+hash+':'+receipt.key),receipt);
 });
 
 test("compute worker port authenticates sender, forwards messages, and terminates on disconnect",async()=>{

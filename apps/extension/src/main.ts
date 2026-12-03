@@ -10,7 +10,7 @@ import { GatewayTransport, TransportError, gatewayOrigin } from "./transport.js"
 import { BrowserController } from "./controller.js";
 import { DocumentDraftStore } from "./resource-drafts.js";
 import { RuntimeTools } from "./runtime-tools.js";
-import type { WorkspaceStopAction } from './state-broker.js';
+import type { TransitionControl,WorkspaceStopAction } from './state-broker.js';
 import {
   mountManager,
   type ManagerClient,
@@ -38,6 +38,7 @@ export interface BrowserPlatform {
   readonly storageDiagnostics?:()=>unknown;
   readonly localPairingStatus:()=>Promise<boolean>;
   readonly operatorStop:(scopeDigest:string,workspaceId:string,action:WorkspaceStopAction)=>Promise<boolean>;
+  readonly operatorTransition:(scopeDigest:string,command:TransitionControl)=>Promise<WorkspaceTransitionReceipt[]>;
   readonly openPairingSetup:()=>Promise<void>;
   readonly storageLease: {
     bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;
@@ -69,16 +70,11 @@ async function start(platform: BrowserPlatform): Promise<void> {
     return;
   const store: KeyValueStore = platform.store;
   const transport = new GatewayTransport(store);
-  const receiptId = /^[0-9a-f-]{36}$/;
-  const transitionActions = new Set(["assign", "detach", "rebind", "transfer", "unassign"]);
   async function controlScope() {
     const config = transport.configuration();
     if (!config.paired || !config.browserInstallationId)
       throw new Error("Pairing identity is unavailable.");
     return digest(JSON.stringify([config.origin,config.browserInstallationId]));
-  }
-  async function transitionPrefix() {
-    return 'perch:manager-transition:'+await controlScope()+':';
   }
   let approvalNeeded=false;
   async function requireLocalPairingApproval():Promise<void>{
@@ -95,11 +91,8 @@ async function start(platform: BrowserPlatform): Promise<void> {
       throw new BrowserError("INVALID_INPUT","Invalid Workspace stop identity.");
     return platform.operatorStop(await controlScope(),workspaceId,action);
   }
-  async function transitionKeys(prefix: string) {
-    await requireLocalPairingApproval();
-    const keys = (await store.list()).filter(key => key.startsWith(prefix)).sort();
-    if (keys.length > 100) throw new Error("Retained transition records exceed the inspection limit.");
-    return keys;
+  async function transition(command:TransitionControl){
+    return platform.operatorTransition(await controlScope(),command);
   }
   let initializationError = false;
   try {
@@ -332,31 +325,9 @@ async function start(platform: BrowserPlatform): Promise<void> {
     localPairingStatus:platform.localPairingStatus,
     openPairingSetup:platform.openPairingSetup,
     transitionReceipts: {
-      async list() {
-        const prefix = await transitionPrefix();
-        const keys = await transitionKeys(prefix);
-        return await Promise.all(keys.map(async key => {
-          const receipt = await store.get<WorkspaceTransitionReceipt>(key);
-          if (!receipt || key !== prefix + receipt.key || !receiptId.test(receipt.key) ||
-              !/^[A-Za-z0-9_-]{1,128}$/.test(receipt.workspaceId) || !transitionActions.has(receipt.action))
-            throw new Error("A retained Workspace transition record could not be verified.");
-          return receipt;
-        }));
-      },
-      async retain(receipt) {
-        const prefix = await transitionPrefix();
-        if ((await transitionKeys(prefix)).length >= 100)
-          throw new Error("Inspect retained Workspace transitions before submitting another.");
-        const key = prefix + receipt.key;
-        await store.set(key, receipt);
-        const verified = await store.get<WorkspaceTransitionReceipt>(key);
-        if (verified?.key !== receipt.key || verified.workspaceId !== receipt.workspaceId || verified.action !== receipt.action)
-          throw new Error("The Workspace transition locator could not be read back.");
-      },
-      async retire(key) {
-        if (!receiptId.test(key)) throw new Error("Invalid transition receipt ID.");
-        await store.delete((await transitionPrefix()) + key);
-      },
+      list:()=>transition({action:'list'}),
+      async retain(receipt){await transition({action:'retain',receipt});},
+      async retire(id){await transition({action:'retire',id});},
     },
     currentIdentity: async () => ({
       ...(await adapter.identity()),

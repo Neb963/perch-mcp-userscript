@@ -165,7 +165,7 @@ test("missing or corrupt extension installation identity never exposes historica
 test("pre-Binding operator receipts use the approved pairing namespace, never arbitrary scoped storage",async()=>{
   const store=new MemoryStore();
   await store.set("perch:installation-id",currentScope.installationId);
-  const prefix="perch:manager-transition:"+("c".repeat(64))+":";
+  const hash='c'.repeat(64),prefix='perch:manager-transition:'+hash+':';
   const key=prefix+"a4567890-1111-4111-8111-111111111111";
   const foreign="perch:manager-transition:"+("d".repeat(64))+":a4567890-1111-4111-8111-111111111111";
   let approved=true,activeSender={...sender};
@@ -178,33 +178,42 @@ test("pre-Binding operator receipts use the approved pairing namespace, never ar
     async(current)=>current.documentId===sender.documentId,
     async()=>null,async()=>approved?prefix:null);
   const client=new BackgroundStateClient(runtime);
-  assert.deepEqual(await client.list(),[]);
-  await client.set(key,{workspaceId:"w1",action:"assign",key:key.slice(prefix.length)});
-  assert.equal((await client.get<{workspaceId:string}>(key))?.workspaceId,"w1");
-  assert.ok((await client.list()).includes(key));
+  const receipt={workspaceId:'w1',action:'assign',key:key.slice(prefix.length)};
+  const list=()=>client.operatorTransition(hash,{action:'list'});
+  assert.deepEqual(await list(),[]);
+  await client.operatorTransition(hash,{action:'retain',receipt});
+  assert.deepEqual(await list(),[receipt]);
+  assert.ok(!(await client.list()).includes(key));
   for(const op of [
+    ()=>client.get(key),()=>client.set(key,receipt),()=>client.delete(key),
     ()=>client.get(foreign),()=>client.set(foreign,"foreign"),
     ()=>client.delete(foreign),
     ()=>client.set("perch:manager-transition:"+("c".repeat(64))+":evil","forged"),
     ()=>client.get("perch:operation:w1:journal"),
   ])await assert.rejects(op,(e:unknown)=>!!e&&typeof e==="object"&&"code" in e);
+  await assert.rejects(()=>client.operatorTransition('d'.repeat(64),{action:'list'}),/denied/i);
+  await assert.rejects(()=>client.operatorTransition(hash,{action:'retain',receipt:{...receipt,workspaceId:'w2'}}),/denied|unconfirmed/i);
   assert.equal(await store.get(foreign),undefined);
   activeSender={...sender,documentId:"different-document"};
-  await assert.rejects(()=>client.get(key),
+  await assert.rejects(list,
     (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="SCOPE_DENIED");
   activeSender={...sender};approved=false;
   assert.ok(!(await client.list()).includes(key));
-  await assert.rejects(()=>client.get(key),
+  await assert.rejects(list,
     (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="PAIRING_APPROVAL_REQUIRED");
-  await assert.rejects(()=>client.delete(key),
+  await assert.rejects(()=>client.operatorTransition(hash,{action:'retire',id:receipt.key}),
     (e:unknown)=>!!e&&typeof e==="object"&&"code" in e&&e.code==="PAIRING_APPROVAL_REQUIRED");
   assert.ok(await store.get(key),"revoking authority must not erase held receipts");
   // A new background event page retains only the independently revalidated
   // approved pairing, never a cached content-script lease.
   approved=true;
-  assert.equal((await new BackgroundStateClient(runtime).get<{workspaceId:string}>(key))?.workspaceId,"w1");
-  await client.delete(key);
-  assert.equal(await client.get(key),undefined);
+  assert.deepEqual(await new BackgroundStateClient(runtime).operatorTransition(hash,{action:'list'}),[receipt]);
+  await client.operatorTransition(hash,{action:'retire',id:receipt.key});
+  assert.deepEqual(await list(),[]);
+  await store.set(key,{stale:'legacy original'});
+  await assert.rejects(list,/denied|unconfirmed/i);
+  await assert.rejects(()=>client.operatorTransition(hash,{action:'retire',id:receipt.key}),/denied|unconfirmed/i);
+  assert.deepEqual(await store.get(key),{stale:'legacy original'});
 });
 
 test("pre-lease stop metadata is pairing-owned, non-enumerable, and survives restart/legacy migration",async()=>{
