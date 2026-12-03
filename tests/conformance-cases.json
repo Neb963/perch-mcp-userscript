@@ -233,6 +233,14 @@
       "description": "Verify restricted staging needs a distinct exact publication permit and cannot downgrade its seal"
     },
     {
+      "id": "AUTH-003:restricted-local-prestage",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/private-write.test.ts",
+      "name": "RestrictedPrivateWrite validates local bytes before a publication window and cannot replace that window",
+      "description": "Require the exact prior effect, a complete immutable stage, and the original next publication permit"
+    },
+    {
       "id": "AUTH-003:revocation",
       "clauses": [
         "AUTH-003",
@@ -3082,6 +3090,7 @@
     {
       "id": "SCOPE-007:restricted-private-publication",
       "clauses": [
+        "AUTH-003",
         "COMPUTE-002",
         "FETCH-001",
         "SCOPE-007"

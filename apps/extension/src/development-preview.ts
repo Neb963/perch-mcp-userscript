@@ -372,6 +372,7 @@ export class DevelopmentPreview {
             await publishViaRestrictedChannel({
               channel: writePrivate, key: privateKey, token: privateToken, context, versionOrTool: 'page_eval',
               writes: [{ path: resultPath, bytes: base64ToBytes(encoded) }], beforeNative: null,
+              prestageLocalWrite:context.supportsRestrictedLocalPrestage,
               assertCurrent: assertResultCurrent, onStartPublication: () => { publicationStarted = true; },
             });
             result = {...result, savedTo: resultPath};

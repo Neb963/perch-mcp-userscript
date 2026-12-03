@@ -18,6 +18,7 @@ export interface DevelopmentContext {
   envelope: BrowserEnvelopeV2;
   vfs: VirtualFileSystem;
   signal: AbortSignal;
+  supportsRestrictedLocalPrestage?:true;
   assertCurrent: () => Promise<void>;
   permit(kind: SegmentRequest['kind'], digest: string, action?:Partial<SegmentAction>): Promise<ActiveSegmentPermit|void>;
   recordStep(step: Omit<BatchStep, 'result'>): Promise<void>;
@@ -43,6 +44,7 @@ export async function publishViaRestrictedChannel(opts: {
   wrapPermitError?: boolean;
   sealStagedCompute?: true;
   prestageCompute?: true;
+  prestageLocalWrite?: true;
 }): Promise<{ revision: string; nativeRevision?: string; committed: string[] }> {
   const { channel, key, token, context, versionOrTool, writes, beforeNative, assertCurrent, onStartPublication } = opts;
   const writeSet = await Promise.all(writes.map(async (entry):Promise<StagedPublication['writes'][number]> =>
@@ -57,7 +59,8 @@ export async function publishViaRestrictedChannel(opts: {
       throw new ExecutionError(code,'Staged write publication was denied or unavailable.');
     }
   };
-  let permit=opts.prestageCompute?undefined:await acquire();
+  const prestageLocalWrite=opts.prestageLocalWrite===true&&!beforeNative;
+  let permit=opts.prestageCompute||prestageLocalWrite?undefined:await acquire();
   await assertCurrent();
   const uploadChunks = async (phase: 'write' | 'native_before' | 'native_after', entries: readonly { bytes: Uint8Array | null }[]) => {
     for (const [index, entry] of entries.entries()) {
@@ -87,7 +90,14 @@ export async function publishViaRestrictedChannel(opts: {
     const stage = await channel(key, { action: 'begin', token, files: fileHeaders }) as { staged?: unknown } | null;
     if (stage?.staged !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted staging acknowledgement is invalid.');
     await uploadChunks('write', writes);
-    if(opts.prestageCompute)permit=await acquire();
+    if(prestageLocalWrite){
+      await assertCurrent();
+      const prepared=await channel(key,{action:'validate_local_stage',token}) as {validated?:unknown}|null;
+      if(prepared?.validated!==true)throw new BrowserError('STORAGE_CORRUPT','Restricted stage validation was not acknowledged.');
+      await assertCurrent();
+    }
+    if(opts.prestageCompute||prestageLocalWrite)permit=await acquire();
+    if(prestageLocalWrite&&!permit)throw new BrowserError('SCOPE_DENIED','The original publication window is unavailable.');
     await assertCurrent();
     permit?.consume();
     onStartPublication();
@@ -624,7 +634,7 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
     if (writePrivate && privateKey && privateToken) {
       const published = await publishViaRestrictedChannel({
         channel: writePrivate, key: privateKey, token: privateToken, context, versionOrTool: 'fetch_url',
-        writes: rawWrites, beforeNative:null,
+        writes: rawWrites, beforeNative:null, prestageLocalWrite:context.supportsRestrictedLocalPrestage,
         assertCurrent: context.assertCurrent, onStartPublication: () => { publicationStarted = true; },
       });
       const publication = {
@@ -748,6 +758,7 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
     const published = await publishViaRestrictedChannel({
       channel: writePrivate, key: privateKey, token: privateToken, context, versionOrTool: 'fetch_generator',
       writes: entries, beforeNative: null, assertCurrent: context.assertCurrent,
+      prestageLocalWrite:context.supportsRestrictedLocalPrestage,
       onStartPublication: () => { publicationStarted = true; },
     });
     return { imports: revisions, localRevision: { value: published.revision, verified: true } };

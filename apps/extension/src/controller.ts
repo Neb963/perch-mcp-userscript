@@ -1322,6 +1322,9 @@ export class BrowserController {
     },index);
     const context: DevelopmentContext = {
       envelope,vfs,signal,assertCurrent,transferCapture,
+      // These leases support projecting the preceding effect and the
+      // original publication window through the privileged journal proof.
+      ...(lease.filePublicationVersion===1?{supportsRestrictedLocalPrestage:true as const}:{}),
       permit: async (kind, inputDigest, details) => {
         await assertCurrent();
         const segment = {sequence:intent.segments.length,kind,digest:inputDigest};

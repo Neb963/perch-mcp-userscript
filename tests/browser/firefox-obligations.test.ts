@@ -314,7 +314,7 @@ test(
         assert.equal(errorCodeOf(pureReadDenied), 'SCOPE_DENIED');
 
         const wo = await h.setupDevelopmentAssignment(
-          ['COMPUTE', 'WRITE_SOURCE'],
+          ['COMPUTE', 'WRITE_SOURCE', 'PREVIEW_CONTROL', 'PREVIEW_EXECUTE'],
           { generatorId: '4343', slug: 'fixture-gen-2' },
         );
         await h.openEditor('https://perchance.org/fixture-gen-2#edit');
@@ -336,6 +336,20 @@ test(
           access: { read: ['main.pjs'] },
         });
         assert.equal(errorCodeOf(woReadDenied), 'SCOPE_DENIED');
+
+        const woRefresh = await h.mcpCall(wo.connectorId, wo.accessToken, 'page_refresh', {
+          target: wo.target,
+          operationKey: key(),
+        });
+        assert.equal(woRefresh.structuredContent.phase, 'SUCCEEDED', JSON.stringify(woRefresh));
+        const woPreview = await h.mcpCall(wo.connectorId, wo.accessToken, 'page_eval', {
+          target: wo.target,
+          operationKey: key(),
+          js: 'return "data:text/plain;base64,cHJldmlldw==";',
+          resultPath: 'scratch/preview.txt',
+        });
+        assert.equal(woPreview.structuredContent.phase, 'SUCCEEDED', JSON.stringify(woPreview));
+        assert.equal(payloadOf(woPreview).savedTo, 'scratch/preview.txt');
 
         dev = await h.setupDevelopmentAssignment(undefined, { generatorId: '4444', slug: 'fixture-gen-3' });
         await h.openEditor('https://perchance.org/fixture-gen-3#edit');

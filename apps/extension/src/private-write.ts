@@ -2,6 +2,7 @@ import {z} from 'zod/v4';
 import {browserToolSchemas,developmentToolArgs,type BrowserToolArgs} from '../../../packages/contracts/src/development-v2.js';
 import {assertNoFilePathConflicts} from '../../../packages/contracts/src/paths.js';
 import {captureElapsedBudget} from '../../../packages/contracts/src/canonical-operation.js';
+import type {SegmentRequest} from '../../../packages/contracts/src/operations-v2.js';
 import {BoundObjectStore} from './binding-storage.js';
 import {
   applyRestrictedChunk,createRestrictedBindingStore,isRestrictedNativePath,parseRestrictedNativeMeta,
@@ -25,6 +26,7 @@ const request=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('chunk'),token:tokenSchema,phase:z.enum(['write','native_before','native_after']).optional(),
     index:z.number().int().min(0).max(2047),offset:z.number().int().min(0).max(MAX_FILE),
     data:z.string().min(4).max(MAX_CHUNK/3*4)}),
+  z.strictObject({action:z.literal('validate_local_stage'),token:tokenSchema}),
   z.strictObject({action:z.literal('prepare_native'),token:tokenSchema}),
   z.strictObject({action:z.literal('dispatch_native'),token:tokenSchema}),
   z.strictObject({action:z.literal('fail_native'),token:tokenSchema,noNativeEffect:z.boolean(),
@@ -44,6 +46,8 @@ interface WriteSession{
   kind:WriteTool;token:string;authority:string;operationId:string;remaining:()=>number;
   baseRevision:string;allowsNative:boolean;rules:string[];stepIndex?:number;stepId?:string;
   preflightSequence?:number;requests?:BrowserToolArgs<'fetch_url'>['requests'];slugs?:string[];
+  predecessor:{kind:SegmentRequest['kind'];digest:string};
+  localPreparation?:{segment:SegmentRequest;validated:boolean};
   stage?:RestrictedStage;timer:ReturnType<typeof setTimeout>;publishing:boolean;
 }
 const denied=()=>new BrowserError('SCOPE_DENIED','No exact restricted write publication authority.');
@@ -54,6 +58,13 @@ const authority=(p:VerifiedOperationJournal)=>{
   return JSON.stringify([journalKey(p),s.pairingInstanceId,s.connectorId,s.bindingRevision,s.tabId,s.documentId,
     [...s.permissions].sort(),p.grantId,p.deadlineMs,p.writePublication?.argsDigest]);
 };
+function exactSegment(a:SegmentRequest,b:SegmentRequest):boolean {
+  return a.kind===b.kind&&a.sequence===b.sequence&&a.digest===b.digest;
+}
+async function validateStagedFiles(stage:RestrictedStage):Promise<void>{
+  for(const file of stage.files)if(file.bytes&&(file.offset!==file.bytes.length||await digest(file.bytes)!==file.sha256))
+    throw new BrowserError('INVALID_INPUT','Private staged file is incomplete or has a different digest.');
+}
 
 /** Background-only publication for WRITE_SOURCE tools running without READ_SOURCE.
  * Holds preflight preconditions behind an opaque token and publishes after
@@ -125,14 +136,16 @@ export class RestrictedPrivateWrite{
       await adoptBoundLocal(objects);
       const view=await objects.localView();
       const unresolved=await readUnresolvedJournals(baseStore,epochPrefix);
-      let allowsNative=false,rules:string[]=[],preflightSequence:number|undefined;
+      let allowsNative=false,rules:string[]=[];
+      const preflightSequence=p.segment?.sequence;
+      let predecessor:WriteSession['predecessor'];
       let requests:BrowserToolArgs<'fetch_url'>['requests']|undefined,slugs:string[]|undefined;
       if(req.tool==='page_eval'){
         const args=browserToolSchemas.page_eval.safeParse(actionArgs);
         const resultPath=args.success?args.data.resultPath:undefined;
         if(!args.success||args.data.path!==undefined||!resultPath?.startsWith('scratch/')||
           p.segment?.kind!=='preview-effect')throw denied();
-        preflightSequence=p.segment.sequence;
+        predecessor=p.segment;
         if(computeConflictingJournals(unresolved,[resultPath]).length)
           throw new BrowserError('NATIVE_CONFLICT','Reconcile the conflicting retained destination effect before evaluation.');
         try{assertNoFilePathConflicts([...new Set([...view.files.map(file=>file.path),resultPath])]);}
@@ -142,6 +155,7 @@ export class RestrictedPrivateWrite{
         const args=browserToolSchemas.fetch_url.safeParse(actionArgs);
         if(!args.success)throw denied();
         requests=args.data.requests;
+        predecessor={kind:requests[0]?.method==='POST'?'public-post':'public-get',digest:await digest(JSON.stringify(requests))};
         const destinations=requests.map(r=>r.path);
         if(destinations.some(path=>canonicalPath(path)!==path||(!path.startsWith('scratch/')&&!path.startsWith('src/'))))
           throw denied();
@@ -161,6 +175,7 @@ export class RestrictedPrivateWrite{
       }else{
         const args=browserToolSchemas.fetch_generator.safeParse(actionArgs);
         if(!args.success)throw denied();
+        predecessor={kind:'public-get',digest:await digest(JSON.stringify(args.data.generators))};
         slugs=args.data.generators.map(g=>g.slug);
         if(new Set(slugs).size!==slugs.length)throw new BrowserError('INVALID_INPUT','Duplicate public generator.');
         if(unresolved.some(j=>j.kind==='IMPORT'&&j.paths.some(path=>slugs!.some(slug=>path.startsWith('imports/'+slug+'/')))))
@@ -171,7 +186,7 @@ export class RestrictedPrivateWrite{
       if(current&&this.sessions.get(key)!==current)throw stale();
       if(current?.authority===auth){
         if(current.stage||current.publishing||current.kind!==req.tool||current.baseRevision!==view.revision.value||
-          current.stepIndex!==stepIndex)throw stale();
+          current.stepIndex!==stepIndex||current.preflightSequence!==preflightSequence)throw stale();
         return {token:current.token};
       }
       if(current){
@@ -187,7 +202,7 @@ export class RestrictedPrivateWrite{
       const session:WriteSession={
         kind:req.tool,token,authority:auth,operationId:proof.operationId,remaining,
         baseRevision:view.revision.value,allowsNative,rules,stepIndex,stepId:stepIdValue,
-        preflightSequence,requests,slugs,publishing:false,
+        preflightSequence,predecessor,requests,slugs,publishing:false,
         timer:setTimeout(()=>{if(!session.publishing)this.drop(key,session);},remaining()),
       };
       (session.timer as unknown as {unref?:()=>void}).unref?.();
@@ -205,12 +220,23 @@ export class RestrictedPrivateWrite{
       }
       this.drop(key,current);return {aborted:true};
     }
-    if(p.segment?.kind!=='source-publication')throw denied();
+    const segment=p.segment;
+    if(!segment)throw denied();
+    const publication=segment.kind==='source-publication';
+    const localPreparation=current.localPreparation;
+    if(!publication){
+      if(current.allowsNative||segment.kind!==current.predecessor.kind||segment.digest!==current.predecessor.digest||
+        (current.kind==='page_eval'?segment.sequence!==current.preflightSequence:segment.sequence<=(current.preflightSequence??-1))||
+        (localPreparation&&!exactSegment(segment,localPreparation.segment))||
+        (req.action!=='begin'&&req.action!=='validate_local_stage'&&
+          (req.action!=='chunk'||req.phase!==undefined&&req.phase!=='write')))throw denied();
+    }
     if(req.action==='begin'){
+      if(!publication&&req.native)throw denied();
       try{assertNoFilePathConflicts(req.files.map(file=>file.path));}catch{throw new BrowserError('PATH_DENIED','Invalid private write set.');}
       if(req.files.some(file=>canonicalPath(file.path)!==file.path))throw denied();
       if(current.kind==='page_eval'){
-        if(p.segment.sequence!==current.preflightSequence!+1||req.files.length!==1||
+        if((publication&&segment.sequence!==current.preflightSequence!+1)||req.files.length!==1||
           req.files[0]!.path!==current.rules[0]||req.native)throw denied();
       }else if(current.kind==='fetch_url'){
         if(req.files.length!==current.requests!.length||
@@ -227,10 +253,10 @@ export class RestrictedPrivateWrite{
       const nativeBytes=req.native?await parseRestrictedNativeMeta(req.native,proof.scope.nativeIdentityDigest):0;
       const writeSet=req.files.map(file=>[file.path,file.sha256]);
       const writeDigest=await digest(JSON.stringify([current.kind,req.native?.revision??null,current.token,writeSet]));
-      if(writeDigest!==p.segment.digest)throw denied();
+      if(publication&&writeDigest!==segment.digest)throw denied();
       await fence();assertIdle();
       if(current.stage){
-        if(current.stage.digest!==writeDigest||!sameRestrictedPublicationWindow(current.stage,p.window)||
+        if(publication===!!current.localPreparation||current.stage.digest!==writeDigest||!sameRestrictedPublicationWindow(current.stage,p.window)||
           JSON.stringify(current.stage.files.map(({path,length,sha256})=>({path,length,sha256})))!==JSON.stringify(req.files)||
           (!!current.stage.nativeBefore!==!!req.native))
           throw denied();
@@ -244,10 +270,26 @@ export class RestrictedPrivateWrite{
         reserved:nativeBytes,
       }:undefined;
       current.stage={files,digest:writeDigest,reserved:total,nativeBefore,segmentWindow:pinRestrictedPublicationWindow(p.window)};
+      if(!publication)current.localPreparation={segment,validated:false};
       return {staged:true};
     }
     const stage=current.stage;
-    if(!stage||stage.digest!==p.segment.digest||!sameRestrictedPublicationWindow(stage,p.window))throw denied();
+    if(!stage)throw denied();
+    if(req.action==='validate_local_stage'){
+      if(publication||!localPreparation)throw denied();
+      if(!localPreparation.validated)await validateStagedFiles(stage);
+      await fence();assertIdle();
+      localPreparation.validated=true;
+      return {validated:true};
+    }
+    if(localPreparation){
+      if(publication){
+        if(req.action!=='publish'||!localPreparation.validated||stage.digest!==segment.digest||
+          segment.sequence!==localPreparation.segment.sequence+1||!p.window)throw denied();
+        stage.segmentWindow??=pinRestrictedPublicationWindow(p.window);
+        if(!sameRestrictedPublicationWindow(stage,p.window))throw denied();
+      }else if(localPreparation.validated)throw denied();
+    }else if(!publication||stage.digest!==segment.digest||!sameRestrictedPublicationWindow(stage,p.window))throw denied();
     if(req.action==='chunk'){
       const target=req.phase==='native_before'?stage.nativeBefore?.files:req.phase==='native_after'?stage.nativeAfter?.files:stage.files;
       return applyRestrictedChunk(target,req.index,req.offset,req.data,async()=>{await fence();assertIdle();});
@@ -265,9 +307,9 @@ export class RestrictedPrivateWrite{
       throw denied();
     }
     if(req.action!=='publish'||stage.nativeBefore)throw stale();
-    for(const file of stage.files)if(file.bytes&&(file.offset!==file.bytes.length||await digest(file.bytes)!==file.sha256))
-      throw new BrowserError('INVALID_INPUT','Private staged file is incomplete or has a different digest.');
+    if(!localPreparation)await validateStagedFiles(stage);
     await fence();assertIdle();
+    stage.segmentWindow?.fence.check();
     current.publishing=true;
     const rootKey=epochPrefix+':root:local';
     const casState:RestrictedCasState={

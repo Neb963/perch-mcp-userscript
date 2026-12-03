@@ -253,8 +253,16 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
  const id='perch-mcp@neb963.local',url='https://perchance.org/restricted-write#edit';
  const sender:ExtensionSender={id,frameId:0,documentId:crypto.randomUUID(),documentLifecycle:'active',url,origin:'https://perchance.org',tab:{id:9,url}};
  const listeners:((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)[]=[];
+ const publicationOrder:string[]=[];
  const dispatch=async(message:unknown,from:ExtensionSender)=>{
-   for(const listener of listeners){const reply=listener(message,from);if(reply!==undefined)return reply;}
+   const row=message as {op?:string;value?:{action?:string};command?:{path?:string;body?:{segment?:{kind:string}}}};
+   const segment=row.command?.path==='/api/v1/tab/segment'?row.command.body?.segment:undefined;
+   if(segment)publicationOrder.push(segment.kind);
+   for(const listener of listeners){const reply=listener(message,from);if(reply!==undefined){
+     const result=await reply;
+     if(row.op==='write_private'&&(result as {ok?:boolean}).ok)publicationOrder.push(String(row.value?.action));
+     return result;
+   }}
    throw Error('No fixture background listener');
  };
  const api:PrivilegedBrowser={
@@ -355,8 +363,14 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    const refreshRes=await callTool('page_refresh',{});
    assert.equal(refreshRes.phase,'SUCCEEDED',JSON.stringify(refreshRes));
 
+   const assertStagedBeforePublication=(start:number,predecessor:string)=>{
+     const observed=publicationOrder.slice(start).filter(event=>![ 'preflight','chunk' ].includes(event));
+     assert.deepEqual(observed,[predecessor,'begin','validate_local_stage','source-publication','publish']);
+   };
+   let start=publicationOrder.length;
    const evalRes=await callTool('page_eval',{js:'return "data:text/plain;base64,ZXZhbC1vayE=";',resultPath:'scratch/eval.txt'});
    assert.equal(evalRes.phase,'SUCCEEDED',JSON.stringify(evalRes));
+   assertStagedBeforePublication(start,'preview-effect');
 
    const beforeDeniedReads=sourceReads,beforeDeniedRequests=toolRequests.length;
    for(const requests of [[
@@ -374,18 +388,24 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    assert.equal(sourceReads,beforeDeniedReads);
    assert.equal(toolRequests.length,beforeDeniedRequests);
    assert.equal(srcMap.has('fetched.txt'),false);
+   start=publicationOrder.length;
    const fetchGet=await callTool('fetch_url',{requests:[
      {url:'https://cdn.perchance.org/data.txt',path:'scratch/fetched.txt',ifAbsent:true},
    ],timeoutMs:5000});
    assert.equal(fetchGet.phase,'SUCCEEDED',JSON.stringify(fetchGet));
+   assertStagedBeforePublication(start,'public-get');
 
+   start=publicationOrder.length;
    const fetchPost=await callTool('fetch_url',{requests:[
      {method:'POST',url:'https://cdn.perchance.org/data.txt',body:'hi',path:'scratch/posted.txt',ifAbsent:true},
    ],timeoutMs:5000});
    assert.equal(fetchPost.phase,'SUCCEEDED',JSON.stringify(fetchPost));
+   assertStagedBeforePublication(start,'public-post');
 
+   start=publicationOrder.length;
    const fetchGen=await callTool('fetch_generator',{generators:[{slug:'public-demo'}],timeoutMs:5000});
    assert.equal(fetchGen.phase,'SUCCEEDED',JSON.stringify(fetchGen));
+   assertStagedBeforePublication(start,'public-get');
 
    const {BoundObjectStore,resolveBindingStorage}=await import('../../apps/extension/src/binding-storage.js');
    const root=(await store.list()).find(k=>k.endsWith(':root:local'))!;
