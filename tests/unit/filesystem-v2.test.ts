@@ -397,7 +397,7 @@ test('FETCH-002 native and scratch retrieval preflight and one guarded publicati
     envelope:{version:2,operationId:'fetch-native',operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),
       target:'w2.fixture.1.1',workspaceId:'fixture',bindingRevision:1,tabInstanceId:'tab',assignmentGeneration:1,bindingGeneration:1,epoch:1,
       grantId:'grant',connectorId:'connector',policyRevision:1,permissionRevision:1,deadlineMs:Date.now()+30000,
-      tool:'fetch_url',args:{requests:[]},permissions:['FETCH_PUBLIC','WRITE_SOURCE'],traceId:'trace'},
+      tool:'fetch_url',args:{requests:[]},permissions:['FETCH_PUBLIC','READ_SOURCE','WRITE_SOURCE'],traceId:'trace'},
     vfs:f.vfs,signal:new AbortController().signal,assertCurrent:async()=>undefined,
     permit:async kind=>{permits.push(kind);},recordStep:async()=>undefined,
     additional:async()=>{throw Error('unexpected');},
