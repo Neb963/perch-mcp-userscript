@@ -5,7 +5,7 @@ import {issueSyntheticToken,syntheticMcp,syntheticMcpResult,developmentFixtureFl
 import {digest} from '../../apps/extension/src/native-types.js';
 import {NativeAdapter} from '../../apps/extension/src/adapter.js';
 import {BrowserController} from '../../apps/extension/src/controller.js';
-import {GatewayTransport} from '../../apps/extension/src/transport.js';
+import {BackgroundGatewayClient} from '../../apps/extension/src/gateway-control.js';
 import {MemoryStore} from '../../apps/extension/src/storage.js';
 import {BackgroundStateClient,type ExtensionSender} from '../../apps/extension/src/state-broker.js';
 import {installPrivilegedExtensionServices,type PrivilegedBrowser} from '../../apps/extension/src/background-runtime.js';
@@ -65,7 +65,7 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
    const rebind=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId:w.id,expectedRevision:w.revision,binding,tabInstanceId:'restricted-fixture',adapterVersion:'2'});
    const bound=await h.request('/api/v1/admin/workspaces/'+w.id+'/rebind',{expectedRevision:w.revision,expectedConnectorRevision:connector.revision,binding,bindingProof:rebind.proof});
    const client=new BackgroundStateClient(api.runtime);
-   const transport=new GatewayTransport(client,fetcher);
+   const transport=new BackgroundGatewayClient(api.runtime);
    await transport.initialize();
    const adapter=new NativeAdapter({
      app:{data:{generator:{id:binding.generatorId,name:binding.slug}}},
@@ -328,7 +328,7 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    const rebind=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId:w.id,expectedRevision:w.revision,binding,tabInstanceId:'restricted-write',adapterVersion:'2'});
    const bound=await h.request('/api/v1/admin/workspaces/'+w.id+'/rebind',{expectedRevision:w.revision,expectedConnectorRevision:connector.revision,binding,bindingProof:rebind.proof});
    const client=new BackgroundStateClient(api.runtime);
-   const transport=new GatewayTransport(client,fetcher);
+   const transport=new BackgroundGatewayClient(api.runtime);
    await transport.initialize();
    controller=new BrowserController(adapter,client,transport,{callDevelopment:context=>executeDevelopment({
      ...context,additional:(name,args,scope,stepIndex)=>{

@@ -111,7 +111,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
   const activation=new ExtensionActivation(store,()=>leaseAuthority.clearAll());
   installGatewayControl(api.runtime,store,sender=>verifyActiveEditorDocument(api,sender,activation),
-    ()=>leaseAuthority.clearAll());
+    ()=>leaseAuthority.clearAll(),leaseFetcher?(input,init)=>leaseFetcher(String(input),init??{}):undefined);
   api.runtime.onConnect?.addListener((port)=>{
     if(port.name===LEASE_LIFECYCLE_CHANNEL){
       const sender=port.sender;
