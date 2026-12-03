@@ -190,6 +190,52 @@ test('REM-R07 staged compute publication seals admitted paths after the same act
   }finally{await h.close();}
 });
 
+test('REM-R07 negotiated preview permits bind the admitted action and exact invocation before sequence consumption',async()=>{
+  const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
+  try{
+    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f,2,1);
+    assert.equal(f.lease.previewIntentVersion,1);
+    const workspace='/api/v1/admin/workspaces/'+f.workspaceId,connectors='/api/v1/admin/connectors';
+    const connector=((await h.get(connectors)).items as Record<string,unknown>[]).find(row=>row.id===f.agentId);
+    assert.ok(connector);
+    await h.update(connectors+'/'+f.agentId,{expectedRevision:connector.revision,permissionCeiling:['PREVIEW_CONTROL']});
+    await h.update(workspace,{expectedRevision:(await h.get(workspace)).revision,permissions:['PREVIEW_CONTROL']});
+    const token=await issueSyntheticToken(h,f),operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+    const source='a'.repeat(64),actions=[{tool:'page_refresh',args:{intendedSourceRevision:source}},
+      {tool:'set_viewport_size',args:{reset:true}}];
+    const admitted=await syntheticMcp(h,f,token,'batch',{target,operationKey,actions});
+    assert.equal(admitted.phase,'ADMITTED');
+    const operationId=String(admitted.operationId),polled=await h.browser(f,'poll',{waitMs:0});
+    assert.equal((polled.operations as Record<string,unknown>[])[0]?.previewIntentVersion,1);
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const stamp=(index:number)=>{const entry=actions[index]!;return {
+      intentDigest:createHash('sha256').update(JSON.stringify(['preview-intent-v1',target,index,entry.tool,entry.args])).digest('hex'),
+      invocationDigest:(index===0?'b':'c').repeat(64),sourceRevision:source,previewEpoch:7,
+    };};
+    const first=stamp(0),second=stamp(1);
+    const digest=(index:number,preview:ReturnType<typeof stamp>,scope=operationId)=>createHash('sha256').update(JSON.stringify([
+      'preview-execution-v1',target,scope,index,preview.intentDigest,preview.invocationDigest,preview.sourceRevision,preview.previewEpoch,
+    ])).digest('hex');
+    const send=(sequence:number,index:number,proof?:ReturnType<typeof stamp>,claimedHash='f'.repeat(64))=>
+      h.browser(f,'segment',{operationId,segment:{sequence,kind:'preview-effect',digest:claimedHash},action:{index,...(proof?{preview:proof}:{})}});
+    await assert.rejects(send(0,0),/SCOPE_DENIED/);
+    await assert.rejects(send(0,1,second,digest(1,second)),/SCOPE_DENIED/);
+    await assert.rejects(send(0,0,second,digest(0,second)),/SCOPE_DENIED/);
+    const otherSource={...first,sourceRevision:'d'.repeat(64)};
+    await assert.rejects(send(0,0,otherSource,digest(0,otherSource)),/SCOPE_DENIED/);
+    await assert.rejects(send(0,0,first,digest(0,first,crypto.randomUUID())),/SCOPE_DENIED/);
+    await assert.rejects(send(0,0,{...first,previewEpoch:8},digest(0,first)),/SCOPE_DENIED/);
+    const permit=await send(0,0,first,digest(0,first));
+    assert.equal(permit.sequence,0);
+    assert.equal(permit.actionIndex,0);
+    assert.equal(permit.digest,digest(0,first));
+    await assert.rejects(send(0,0,first,digest(0,first)),/CONFLICT/);
+    await assert.rejects(send(1,1,first,digest(1,first)),/SCOPE_DENIED/);
+    assert.equal((await send(1,1,second,digest(1,second))).sequence,1);
+    await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
+  }finally{await h.close();}
+});
+
 test('REM-R08 the Registry clamps the original segment to its exact shorter lease',async()=>{
   const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
   try{

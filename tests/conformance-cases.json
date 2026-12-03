@@ -244,6 +244,22 @@
       "description": "Integration conformance verification for AUTH-003:revocation"
     },
     {
+      "id": "AUTH-003:preview-intent-binding",
+      "clauses": ["AUTH-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 negotiated preview permits bind the admitted action and exact invocation before sequence consumption",
+      "description": "Verify immutable preview scope and unchanged sequence after substituted commands, documents and source revisions"
+    },
+    {
+      "id": "AUTH-003:preview-intent-compatibility",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/effect-plan.test.ts",
+      "name": "REM-R07 preview intent binds the selected code and result path only on a supporting peer",
+      "description": "Verify the negotiated deterministic intent and preserve the original wire boundary on earlier peers"
+    },
+    {
       "id": "AUTH-003:staged-compute-action",
       "clauses": ["AUTH-003"],
       "tier": "Integration",

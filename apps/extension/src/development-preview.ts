@@ -1,5 +1,6 @@
 import type { BrowserToolV2 } from '../../../packages/contracts/src/development-v2.js';
-import { capturePermitPayload, type BrowserEnvelopeV2, type CaptureScope } from '../../../packages/contracts/src/operations-v2.js';
+import { previewEffectIntentPayload } from '../../../packages/contracts/src/effect-plan.js';
+import { capturePermitPayload, previewEffectExecutionPayload, type BrowserEnvelopeV2, type CaptureScope } from '../../../packages/contracts/src/operations-v2.js';
 import { ExecutionError } from './compute.js';
 import { publishViaRestrictedChannel, type DevelopmentContext } from './development-v2.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
@@ -307,7 +308,13 @@ export class DevelopmentPreview {
       ? await digest(expected.files[resultPath]!)
       : local?.files.find(file => file.path === resultPath)?.sha256;
     const inputDigest = await digest(JSON.stringify([name,callArgs,expected.revision,initialEpoch]));
-    const permit=await context.permit('preview-effect',inputDigest);
+    const preview=context.envelope.previewIntentVersion===1?{
+      intentDigest:await digest(previewEffectIntentPayload({target:context.envelope.target,stepIndex},name,args)),
+      invocationDigest:inputDigest,sourceRevision:expected.revision,previewEpoch:initialEpoch,
+    }:undefined;
+    const permit=preview?await context.permit('preview-effect',
+      await digest(previewEffectExecutionPayload(context.envelope,stepIndex??0,preview)),{preview}):
+      await context.permit('preview-effect',inputDigest);
     let privateToken: string | null = null;
     let publicationStarted = false;
     if (writePrivate && privateKey) {
@@ -334,7 +341,12 @@ export class DevelopmentPreview {
             if (name!=='page_refresh' && initialEpoch!==this.observeEpoch())
               throw new BrowserError('STALE_EPOCH','Preview document changed before dispatch.');
           },
-          onDispatch: () => { permit?.consume();dispatched = true; },
+          onDispatch: () => {
+            if(preview&&initialEpoch!==this.observeEpoch())
+              throw new BrowserError('STALE_EPOCH','Preview document changed before invocation.');
+            permit?.consume();
+            dispatched = true;
+          },
         }) as Record<string,unknown>;
       } catch (error) {
         if (!dispatched) {

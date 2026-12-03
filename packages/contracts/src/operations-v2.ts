@@ -44,6 +44,7 @@ export const browserEnvelopeV2 = z.strictObject({
   operationId: opaqueId,
   operationKey: operationKeySchema,
   transferRecoveryOnly: z.literal(true).optional(),
+  previewIntentVersion:z.literal(1).optional(),
   policyRevision: generation,
   permissionRevision: generation,
   deadlineMs: generation,
@@ -98,16 +99,26 @@ export function capturePermitPayload(s:Omit<CaptureScope,'deadlineMs'>,maxDimens
 }
 
 const stagedWriteSchema=z.tuple([z.string().min(1).max(512),z.string().regex(/^[a-f0-9]{64}$/).nullable()]);
+export const previewIntentSchema=z.strictObject({intentDigest:z.string().regex(/^[a-f0-9]{64}$/),
+  invocationDigest:z.string().regex(/^[a-f0-9]{64}$/),sourceRevision:z.string().min(1).max(512),previewEpoch:generation});
 export const segmentActionSchema=z.strictObject({
   index:z.number().int().min(0).max(31),
   capture:captureIntentSchema.optional(),
   publication:z.strictObject({writes:z.array(stagedWriteSchema).min(1).max(64)}).optional(),
+  preview:previewIntentSchema.optional(),
 });
 export type SegmentAction=z.infer<typeof segmentActionSchema>;
 export type StagedPublication=NonNullable<SegmentAction['publication']>;
 export const stagedPublicationSealSchema=z.strictObject({actionIndex:z.number().int().min(0).max(31),
   planDigest:z.string().regex(/^v2:[a-f0-9]{64}$/),stageSeal:z.string().regex(/^v2:[a-f0-9]{64}$/)});
 export type StagedPublicationSeal=z.infer<typeof stagedPublicationSealSchema>;
+
+export type PreviewIntent=z.infer<typeof previewIntentSchema>;
+/** Bind the admitted command and observed native invocation to one operation and action. */
+export function previewEffectExecutionPayload(scope:{target:string;operationId:string},index:number,preview:PreviewIntent):string {
+  return JSON.stringify(['preview-execution-v1',scope.target,scope.operationId,index,preview.intentDigest,
+    preview.invocationDigest,preview.sourceRevision,preview.previewEpoch]);
+}
 
 /** Seal the operation's staged byte digests independently of its legacy intent digest. */
 export function stagedPublicationPayload(input:{planDigest:string;target:string;operationId:string},

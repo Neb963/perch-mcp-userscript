@@ -101,6 +101,8 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **AUTH-003.10** [Unit] Retain the original privileged publication window across proof refreshes. Reject expiry inside the root transaction and preserve the original root and staged bytes. Cases: `AUTH-003:privileged-publication-window`.
 - **AUTH-003.11** [Browser] Reject a strict Firefox transaction that remains queued past the original publication deadline without replacing the root or deleting the stage. Cases: `AUTH-003:queued-firefox-publication`.
 - **AUTH-003.12** [Unit] On a supporting peer, stage restricted compute bytes under the original read-view. Require the exact publication permit, byte seal and deadline before creating an effect. Cases: `AUTH-003:restricted-compute-prestage`.
+- **AUTH-003.13** [Integration] On a supporting peer, bind preview effects to the admitted command and action index, the original operation and the observed source revision and preview document. Reject a substituted command, required revision or invocation digest before consuming the sequence. Cases: `AUTH-003:preview-intent-binding`.
+- **AUTH-003.14** [Unit] Retain only the digest of the admitted preview command in the permit boundary and keep the original encoding for peers without negotiated preview intent. Cases: `AUTH-003:preview-intent-compatibility`.
 
 **AUTH-004 — Results and recovery.** [Integration]
 - **AUTH-004.01** [Integration] Authorize operation_status/cancel_operation by original Connector/Grant/Workspace/gens & underlying op perm (no extra WRITE_SOURCE), even paused/offline; recheck pre-disclosure; revocation/reassignment blocks model access keeping operator receipts (I1,I6). Cases: `AUTH-004:original-scope`, `OP-002:projection-revocation`.

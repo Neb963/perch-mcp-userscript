@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
-import {deriveEffectPlan,effectPlanBoundary} from '../../packages/contracts/src/effect-plan.js';
+import {deriveEffectPlan,effectPlanBoundary,effectPlanSteps} from '../../packages/contracts/src/effect-plan.js';
 
 const target='w2.working.3.8';
 const fingerprint=(value:unknown)=>'v2:'+createHash('sha256').update(canonicalOperationJson(value)).digest('hex');
@@ -57,4 +57,22 @@ test('REM-R07 permits hash literal network and Save arguments without storing th
     assert.deepEqual(boundary.intents,[{actionIndex:0,kind,digest:wireDigest(JSON.stringify(payload))}]);
     assert.equal(JSON.stringify(boundary).includes('synthetic'),false);
   }
+});
+
+test('REM-R07 preview intent binds the selected code and result path only on a supporting peer',()=>{
+  const wireDigest=(value:string)=>createHash('sha256').update(value).digest('hex');
+  const args={js:'return "synthetic preview";',resultPath:'scratch/example.txt',requireFresh:true};
+  const make=(input:Record<string,unknown>)=>deriveEffectPlan({tool:'page_eval',target,epoch:6,
+    permissions:['PREVIEW_EXECUTE','WRITE_SOURCE'],args:input},fingerprint,wireDigest);
+  const plan=make(args);
+  const older=effectPlanSteps(plan),current=effectPlanSteps(plan,undefined,1);
+  assert.equal(older[0]?.previewIntentDigest,undefined);
+  const expected=wireDigest(JSON.stringify(['preview-intent-v1',target,null,'page_eval',{
+    js:args.js,requireFresh:true,resultPath:args.resultPath,
+  }]));
+  assert.equal(current[0]?.previewIntentDigest,expected);
+  assert.equal(current[1]?.previewIntentDigest,undefined);
+  assert.notEqual(effectPlanSteps(make({...args,js:'return "different synthetic preview";'}),undefined,1)[0]?.previewIntentDigest,expected);
+  assert.notEqual(effectPlanSteps(make({...args,resultPath:'scratch/other.txt'}),undefined,1)[0]?.previewIntentDigest,expected);
+  assert.equal(JSON.stringify(current).includes('synthetic preview'),false);
 });

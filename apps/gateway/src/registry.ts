@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, LEGACY_ACCESS_TOKEN_TTL_SECONDS,
   LEGACY_CONSENT_TTL_SECONDS, MAX_PENDING_AUTHORIZATION_CODES, grantCleanupDue, grantIsActive, grantLifetimeValid, grantSdkSealValid,
   persistentAccessTokenTTL } from './oauth-lifetime.js';
@@ -43,7 +44,8 @@ import {
   assignmentCount, changeAssignmentIndex, discoverAssignments, initializeAssignments, permissionCeiling,
   projectAssignment, projectWorkspaceCapabilities, currentAssignmentObservation, requireAssignment, resolveTarget,
 } from './assignments.js';
-import { capturePermitPayload, captureProofSchema, MAX_SEGMENT_LIFETIME_MS, segmentRequestSchema, segmentWindowSchema,
+import { capturePermitPayload, captureProofSchema, MAX_SEGMENT_LIFETIME_MS, previewEffectExecutionPayload, previewIntentSchema,
+  segmentRequestSchema, segmentWindowSchema,
   type SegmentRequest, type SegmentWindow } from '../../../packages/contracts/src/operations-v2.js';
 import { carriesAdmittedIntent, dispatchIdentityPayload, dispatchIntentSchema, type DispatchIntent } from '../../../packages/contracts/src/effect-plan.js';
 import { versionedReceiptDigest } from './operation-store.js';
@@ -1395,6 +1397,16 @@ export class Registry {
           if(!expected||expected.index!==b.actionIndex||expected.kind!==segment.kind||used>=expected.invocations||
              expected.digest!==undefined&&expected.digest!==segment.digest||used>0&&previous.at(-1)?.digest!==segment.digest)
             throw new ApiError('SCOPE_DENIED','The segment is outside the admitted action or its prerequisites.',403);
+          if(expected.previewIntentDigest!==undefined){
+            const preview=previewIntentSchema.safeParse(b.previewIntent);
+            if(segment.kind!=='preview-effect'||typeof parent.target!=='string'||!preview.success||
+              preview.data.intentDigest!==expected.previewIntentDigest||
+              expected.previewSourceRevision!==undefined&&preview.data.sourceRevision!==expected.previewSourceRevision||
+              createHash('sha256').update(previewEffectExecutionPayload({target:parent.target,operationId},expected.index,preview.data))
+                .digest('hex')!==segment.digest)
+              throw new ApiError('SCOPE_DENIED','The preview invocation does not match the admitted intent.',403);
+          }else if(b.previewIntent!==undefined)
+            throw new ApiError('SCOPE_DENIED','The admitted action has no preview invocation.',403);
           const stageSeal=b.stageSeal;
           if(expected.stagedCompute?(typeof stageSeal!=='string'||!versionedOperationDigest.test(stageSeal)):stageSeal!==undefined)
             throw new ApiError('SCOPE_DENIED','The segment has no exact staged publication seal.',403);

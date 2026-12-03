@@ -35,7 +35,7 @@ import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
 import { toolResultSchema } from "../../../packages/contracts/src/index.js";
 import { capturePermitPayload, captureProofSchema, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema,
-  stagedPublicationPayload, stagedPublicationSealSchema } from '../../../packages/contracts/src/operations-v2.js';
+  stagedPublicationPayload, stagedPublicationSealSchema, type PreviewIntent } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope, OperationKeys } from './operation-keys.js';
 import { encodeTarget } from '../../../packages/contracts/src/target.js';
 import type { AuthProps, WorkspaceRecord } from "./registry.js";
@@ -59,6 +59,7 @@ interface Lease {
   clientKind?: "firefox-xpi";
   segmentActionVersion?: 2;
   captureFlightVersion?:1;
+  previewIntentVersion?:1;
 }
 interface Operation {
   operationId: string;
@@ -75,6 +76,7 @@ interface Operation {
   effectPlanDigest?: string;
   segmentActionVersion?: 2;
   captureFlightVersion?:1;
+  previewIntentVersion?:1;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -1178,6 +1180,8 @@ export class Workspace {
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser segment action contract.',409);
       if(b.captureFlightVersion!==undefined&&(b.captureFlightVersion!==1||b.segmentActionVersion!==2))
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser capture flight contract.',409);
+      if(b.previewIntentVersion!==undefined&&(b.previewIntentVersion!==1||b.segmentActionVersion!==2))
+        throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser preview intent contract.',409);
       let incomingKind:BrowserWriterKind;
       try { incomingKind=writerKind(b.clientKind); }
       catch { throw new ApiError("INVALID_INPUT","Unknown browser writer kind.",400); }
@@ -1231,6 +1235,7 @@ export class Workspace {
             bindingGeneration: approved.workspace.bindingGeneration,
             ...(b.segmentActionVersion===2?{segmentActionVersion:2 as const}:{}),
             ...(b.captureFlightVersion===1?{captureFlightVersion:1 as const}:{}),
+            ...(b.previewIntentVersion===1?{previewIntentVersion:1 as const}:{}),
           } : {}),
           epoch: fresh.epoch,
           bindingRevision: approved.workspace.bindingRevision,
@@ -1258,6 +1263,7 @@ export class Workspace {
             generatorId: approved.workspace.binding?.generatorId, draftId: approved.workspace.binding?.draftId,
             ...(l.segmentActionVersion===2?{segmentActionVersion:2}:{}),
             ...(l.captureFlightVersion===1?{captureFlightVersion:1}:{}),
+            ...(l.previewIntentVersion===1?{previewIntentVersion:1}:{}),
           } : {}),
           ...(this.push.enabled?{notifications:{version:1}}:{}),
           epoch: l.epoch,
@@ -1565,7 +1571,8 @@ export class Workspace {
           planDigest:op.effectPlanDigest,permissions:[...op.effectPlan.permissions],
           policyRevision:op.policyRevision,permissionRevision:op.permissionRevision};
         attempt.intent=op.effectPlan.version===2?l.segmentActionVersion===2
-          ?{...dispatch,version:4,steps:effectPlanSteps(op.effectPlan,l.captureFlightVersion),
+          ?{...dispatch,version:4,steps:effectPlanSteps(op.effectPlan,l.captureFlightVersion,
+            op.effectPlan.previewIntentVersion===1?l.previewIntentVersion:undefined),
             ...(l.captureFlightVersion===1?{captureFlightVersion:1 as const}:{})}
           :{...dispatch,version:3,boundary:effectPlanBoundary(op.effectPlan)}:
           {...dispatch,version:2,
@@ -1658,6 +1665,7 @@ export class Workspace {
         if(attempt.intent?.version===4){
           fresh.segmentActionVersion=2;
           if(attempt.intent.captureFlightVersion===1)fresh.captureFlightVersion=1;
+          if(attempt.intent.steps.some(step=>step.previewIntentDigest!==undefined))fresh.previewIntentVersion=1;
         }
         delete fresh.dispatchAttempt;
         this.putOperation("operation/" + fresh.operationId, fresh);
@@ -1675,6 +1683,7 @@ export class Workspace {
               assignmentGeneration: l.assignmentGeneration, bindingGeneration: l.bindingGeneration,
               policyRevision: dispatched.policyRevision, permissionRevision: dispatched.permissionRevision,
               ...(dispatched.transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
+              ...(dispatched.previewIntentVersion===1?{previewIntentVersion:1}:{}),
             } : {version: 1}),
             operationId: dispatched.operationId,
             workspaceId: dispatched.workspaceId,
@@ -1704,6 +1713,7 @@ export class Workspace {
       const segment = parsed.data;
       let actionIndex:number|undefined,stageSeal:string|undefined;
       let captureIdentity:{generatorId:string;draftId:string}|undefined;
+      let previewIntent:PreviewIntent|undefined;
       if(op.segmentActionVersion===2){
         const action=segmentActionSchema.safeParse(b.action);
         const planDigest=op.effectPlanDigest;
@@ -1735,6 +1745,11 @@ export class Workspace {
           captureIdentity={generatorId:scope.generatorId,draftId:scope.draftId};
         }else if(action.data.capture)
           throw new ApiError('SCOPE_DENIED','This segment does not accept a capture intent.',403);
+        if(op.previewIntentVersion===1&&segment.kind==='preview-effect'){
+          if(!action.data.preview)throw new ApiError('SCOPE_DENIED','Exact preview intent is required.',403);
+          previewIntent=action.data.preview;
+        }else if(action.data.preview)
+          throw new ApiError('SCOPE_DENIED','This segment does not accept a preview intent.',403);
       }
       const elapsedExpired = captureElapsedDeadline(Math.min(op.deadlineMs,l.expiresAt));
       const granted = await rpc<{issuedAt:unknown;expiresAt:unknown}>(registry(this.env), '/internal/v2/segment', {
@@ -1743,6 +1758,7 @@ export class Workspace {
         permissions: op.requiredPermissions, mutating: op.mutating, tool: op.tool, segment,
         operationDeadlineMs:op.deadlineMs,leaseExpiresAt:l.expiresAt,
         ...(captureIdentity?{captureIdentity}:{}),
+        ...(previewIntent?{previewIntent}:{}),
         ...(actionIndex===undefined?{}:{actionIndex,...(stageSeal===undefined?{}:{stageSeal})}),
       });
       const latest = this.operations.get('operation/' + op.operationId);

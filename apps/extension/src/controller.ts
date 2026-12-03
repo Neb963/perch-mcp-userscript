@@ -45,6 +45,7 @@ interface Lease {
   xpiWriterExclusionVersion?: number;
   segmentActionVersion?: 2;
   captureFlightVersion?:1;
+  previewIntentVersion?:1;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -222,7 +223,7 @@ export class BrowserController {
       const claim = (await this.transport.tab("/api/v1/tab/claim", {
         workspaceId, binding: claimBinding, tabInstanceId: this.tabInstanceId,
         adapterVersion: scoped ? "2" : "1",
-        ...(scoped?{segmentActionVersion:2,captureFlightVersion:1}:{}),
+        ...(scoped?{segmentActionVersion:2,captureFlightVersion:1,previewIntentVersion:1}:{}),
         ...(this.storageLease?{clientKind:"firefox-xpi"}:{}),
       })) as Lease;
       if (!claim || claim.workspaceId !== workspaceId ||
@@ -231,6 +232,7 @@ export class BrowserController {
           !claim.leaseCredential || !Array.isArray(claim.permissions) ||
           (claim.segmentActionVersion!==undefined&&claim.segmentActionVersion!==2) ||
           (claim.captureFlightVersion!==undefined&&(claim.captureFlightVersion!==1||claim.segmentActionVersion!==2)) ||
+          (claim.previewIntentVersion!==undefined&&(claim.previewIntentVersion!==1||claim.segmentActionVersion!==2)) ||
           (this.storageLease && claim.xpiWriterExclusionVersion!==1) ||
           (scoped ? claim.contractVersion !== 2 || claim.installationId !== installationId ||
             claim.generatorId !== identity.generatorId || claim.draftId !== identity.draftId ||
@@ -1217,7 +1219,8 @@ export class BrowserController {
         envelope.tabInstanceId !== this.tabInstanceId || envelope.connectorId !== lease.connectorId || envelope.epoch !== lease.epoch ||
         envelope.bindingRevision !== lease.bindingRevision || envelope.bindingGeneration !== lease.bindingGeneration ||
         target.bindingGeneration !== lease.bindingGeneration || envelope.assignmentGeneration !== lease.assignmentGeneration ||
-        target.assignmentGeneration !== lease.assignmentGeneration || !envelope.permissions.every(p=>lease.permissions.includes(p)))
+        target.assignmentGeneration !== lease.assignmentGeneration || !envelope.permissions.every(p=>lease.permissions.includes(p)) ||
+        envelope.previewIntentVersion===1&&lease.previewIntentVersion!==1)
       throw new BrowserError('STALE_EPOCH','Operation does not match this exact scoped lease.');
     const abort = new AbortController();
     const signal = abort.signal;
@@ -1318,7 +1321,8 @@ export class BrowserController {
         const segment = {sequence:intent.segments.length,kind,digest:inputDigest};
         const action=lease.segmentActionVersion===2?{index:details?.index??0,
           ...(details?.publication?{publication:details.publication}:{}),
-          ...(details?.capture&&lease.captureFlightVersion===1?{capture:details.capture}:{})}:undefined;
+          ...(details?.capture&&lease.captureFlightVersion===1?{capture:details.capture}:{}),
+          ...(details?.preview&&envelope.previewIntentVersion===1?{preview:details.preview}:{})}:undefined;
         intent.segments.push(segment);
         await writeJournal(intent);
         const requestExpired=captureElapsedDeadline(Math.min(lease.expiresAt,envelope.deadlineMs,Date.now()+MAX_SEGMENT_LIFETIME_MS));

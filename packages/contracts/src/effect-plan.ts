@@ -4,7 +4,7 @@ import { readViewPermitPayload, segmentKindSchema, type SegmentAction, type Segm
 import { ToolError } from './errors.js';
 import { assertNoPathCollisions, pathMatchesRules } from './paths.js';
 import { v2Permissions } from './target.js';
-import { versionedOperationDigest } from './canonical-operation.js';
+import { canonicalOperationJson, versionedOperationDigest } from './canonical-operation.js';
 
 type PlanTool = BrowserToolV2 | 'workspace_status_verified';
 type PlannedSegment = {
@@ -15,6 +15,8 @@ type PlannedSegment = {
   endpointDigests?: string[];
   intentDigest?: string;
   maxStagedPaths?: number;
+  previewIntentDigest?:string;
+  previewSourceRevision?:string;
   capture?:{maxDimension:1024|2048;expectedPreviewRevision?:string};
 };
 type PlannedAction = {
@@ -31,6 +33,7 @@ export type EffectPlan = {
   epoch: number;
   permissions: DispatchIntent['permissions'];
   actions: PlannedAction[];
+  previewIntentVersion?:1;
 };
 
 const timestamp=z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -52,7 +55,8 @@ const planBoundarySchema=z.strictObject({
 const actionBoundarySchema=z.array(z.strictObject({
   index:z.number().int().min(0).max(31),kind:segmentKindSchema,invocations:z.union([z.literal(1),z.literal(2)]),
   digest:z.string().regex(/^[a-f0-9]{64}$/).optional(),omittable:z.literal(true).optional(),
-  stagedCompute:z.literal(true).optional(),
+  stagedCompute:z.literal(true).optional(),previewIntentDigest:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  previewSourceRevision:z.string().min(1).max(512).optional(),
 })).max(64);
 export const dispatchIntentSchema=z.discriminatedUnion('version',[
   dispatchIntentBase.extend({version:z.literal(1)}),
@@ -63,12 +67,14 @@ export const dispatchIntentSchema=z.discriminatedUnion('version',[
 ]);
 export type DispatchIntent=z.infer<typeof dispatchIntentSchema>;
 
-export function effectPlanSteps(plan:EffectPlan,captureFlightVersion?:1):z.infer<typeof actionBoundarySchema> {
+export function effectPlanSteps(plan:EffectPlan,captureFlightVersion?:1,previewIntentVersion?:1):z.infer<typeof actionBoundarySchema> {
   return actionBoundarySchema.parse(plan.actions.flatMap(action=>{
     if(action.publicationGroup!==undefined&&action.publicationGroup!==action.index)return [];
     return action.segments.map(segment=>({index:action.index,kind:segment.kind,
       invocations:segment.kind==='capture'&&captureFlightVersion===1?1:segment.invocations,
       ...(segment.intentDigest?{digest:segment.intentDigest}:{}),
+      ...(previewIntentVersion===1&&segment.previewIntentDigest?{previewIntentDigest:segment.previewIntentDigest,
+        ...(segment.previewSourceRevision?{previewSourceRevision:segment.previewSourceRevision}:{})}:{}),
       ...(segment.kind==='source-publication'&&action.tool==='execute_js'?{stagedCompute:true}:{}),
       ...(segment.kind==='source-publication'&&(action.tool==='execute_js'||action.publicationGroup!==undefined)?{omittable:true}:{})}));
   }));
@@ -110,12 +116,19 @@ const segment = (kind: SegmentRequest['kind']): PlannedSegment => ({kind,invocat
 const publish = (paths:string[]): PlannedSegment => ({...segment('source-publication'),paths});
 const groupedMutation = (tool:PlanTool) => tool==='write'||tool==='rename'||tool==='delete';
 
+export function previewEffectIntentPayload(scope:{target:string;stepIndex?:number},tool:BrowserToolV2,args:Record<string,unknown>):string {
+  return canonicalOperationJson(['preview-intent-v1',scope.target,scope.stepIndex??null,tool,args]);
+}
+
 /** Record the maximum effect scope of canonical admitted arguments. A live
  * permit must still prove the exact action and staged or captured bytes. */
 function planSegments(tool:PlanTool, args:Record<string,unknown>, scope:{target:string;stepIndex?:number},
   fingerprint:(value:unknown)=>string, wireDigest?: (value:string)=>string):PlannedSegment[] {
   const withIntent=(kind:z.infer<typeof intentKindSchema>,payload:string):PlannedSegment=>({ ...segment(kind),
     ...(wireDigest?{intentDigest:wireDigest(payload)}:{}) });
+  const preview=(name:BrowserToolV2,sourceRevision?:string):PlannedSegment=>({...segment('preview-effect'),
+    ...(wireDigest?{previewIntentDigest:wireDigest(previewEffectIntentPayload(scope,name,args)),
+      ...(sourceRevision?{previewSourceRevision:sourceRevision}:{})}:{})});
   switch(tool){
     case 'read': case 'list_files': case 'generator_info': case 'preview_diagnostics': case 'workspace_status_verified':
       return [];
@@ -145,9 +158,10 @@ function planSegments(tool:PlanTool, args:Record<string,unknown>, scope:{target:
     }
     case 'page_eval': {
       const request=browserToolSchemas.page_eval.parse(args);
-      return [segment('preview-effect'),...(request.resultPath?[publish([request.resultPath])]:[])];
+      return [preview(tool),...(request.resultPath?[publish([request.resultPath])]:[])];
     }
-    case 'page_refresh': case 'set_viewport_size': return [segment('preview-effect')];
+    case 'page_refresh': return [preview(tool,browserToolSchemas.page_refresh.parse(args).intendedSourceRevision)];
+    case 'set_viewport_size': return [preview(tool)];
     case 'save_generator': {
       const {intendedSourceRevision,expectedSavedRevision}=browserToolSchemas.save_generator.parse(args);
       return [withIntent('save',JSON.stringify([scope.target,intendedSourceRevision,expectedSavedRevision]))];
@@ -179,7 +193,7 @@ export function deriveEffectPlan(input:{tool:string; args:Record<string,unknown>
   const permissions=admittedPermissions.parse([...new Set(input.permissions)].sort());
   const ceiling=new Set<string>(permissions);
   let publicationGroup:number|undefined;
-  return {version:wireDigest?2:1,target:input.target,epoch:input.epoch,permissions,
+  return {version:wireDigest?2:1,target:input.target,epoch:input.epoch,permissions,...(wireDigest?{previewIntentVersion:1 as const}:{}),
     actions:actions.map(({tool,args},index)=>{
       const permissions=tool==='workspace_status_verified'?['READ_SOURCE']:requiredPermissionsV2(tool,args);
       if(!permissions.every(permission=>ceiling.has(permission)))
