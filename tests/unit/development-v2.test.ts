@@ -843,6 +843,40 @@ test('fetch_url invalid requests and missing POST authorization cannot reach net
   assert.equal((await partial.vfs.localView()).revision.value,partialBefore);
 });
 
+test('REM-R12 grouped publication records its committed suffix before any member ledger write',async()=>{
+  const first='scratch/first',second='scratch/second',content='committed by the group';
+  const args={actions:[
+    {tool:'write',args:{files:[{path:first,encoding:'utf8',content,ifAbsent:true}]}},
+    {tool:'rename',args:{base:'previous',moves:[{from:first,to:second,destination:'absent'}]}},
+  ]};
+  for(const failed of ['receipt','first','second'] as const){
+    const f=await fixture('batch',args),events:string[]=[];
+    let beforeReceiptRevision:string|undefined;
+    f.context.recordBatchPublication=async receipt=>{
+      events.push('receipt');
+      assert.deepEqual(receipt,{firstStep:0,stepCount:2,state:'COMMITTED_VERIFIED',committed:[1],uncertain:[],
+        revision:(await f.vfs.localView()).revision.value});
+      beforeReceiptRevision=receipt.revision;
+      if(failed==='receipt')throw Error('test group receipt acknowledgement lost');
+    };
+    f.context.recordStep=async step=>{
+      events.push(step.status);
+      if(failed==='first'&&step.status==='DISCARDED'||failed==='second'&&step.status==='SUCCEEDED')
+        throw Error('test member receipt acknowledgement lost');
+    };
+    await assert.rejects(executeDevelopment(f.context),{effectState:'PARTIAL'},failed);
+    const expected=['STAGED','STAGED','receipt'];
+    if(failed!=='receipt')expected.push('DISCARDED');
+    if(failed==='second')expected.push('SUCCEEDED');
+    assert.deepEqual(events,expected);
+    assert.deepEqual(f.permits,['source-publication']);
+    const view=await f.vfs.localView();
+    assert.equal(view.revision.value,beforeReceiptRevision);
+    assert.ok(!view.files.some(file=>file.path===first));
+    assert.equal(new TextDecoder().decode(await view.read(second)),content);
+  }
+});
+
 test('REM-R12 confirmed POST response survives body, formatting and receipt faults without replay',async t=>{
   for(const failure of ['body-limit','receipt','base64','hash'] as const){
     const path='scratch/post-result',request={method:'POST',url:'https://example.com/data',path,body:'test',ifAbsent:true};

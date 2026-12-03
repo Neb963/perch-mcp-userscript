@@ -3,7 +3,7 @@ import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { filePublicationPayload, type FilePublication } from '../../../packages/contracts/src/operations-v2.js';
 import { assertNoFilePathConflicts, assertNoPathCollisions } from '../../../packages/contracts/src/paths.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, encodeSourceText, equalBytes, utf8,
-  type FileWrite } from './native-types.js';
+  type FileWrite, type PublicationProgress } from './native-types.js';
 import {checkTransfer,assertOpenTransferPrefix,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation} from './transfer-state.js';
 import type { VirtualFileSystem, WorkspaceSnapshot } from './vfs.js';
 import type { ActiveSegmentPermit } from './segment-invocation.js';
@@ -227,13 +227,15 @@ export class FilesystemV2 {
     const finalPaths = finalWrites.map(write => write.path);
     const written = finalWrites.filter(write => write.bytes !== null);
     const removed = finalWrites.filter(write => write.bytes === null);
+    let progress:PublicationProgress={state:'NOT_INVOKED',committed:[],uncertain:[]};
     try {
       const result = written.length || removed.length
-        ? await this.publishPlan('batch', [...written, ...removed], stage.nativeBefore, stage.local.revision.value, scope)
+        ? await this.publishPlan('batch', [...written, ...removed], stage.nativeBefore, stage.local.revision.value, scope,
+          observation=>{progress=observation;})
         : {status:'SUCCEEDED' as const, committed:[]};
-      return {kind: 'published' as const, result, stagedPaths, finalPaths};
+      return {kind: 'published' as const, result, stagedPaths, finalPaths, progress};
     } catch (error) {
-      return {kind: 'publication-failed' as const, stagedPaths, finalPaths, error};
+      return {kind: 'publication-failed' as const, stagedPaths, finalPaths, error, progress};
     }
   }
   private async mutate(name: MutationName, args: MutationArgs, scope: FilesystemCallScope, stage?: MutationStage) {
@@ -305,7 +307,8 @@ export class FilesystemV2 {
     }
     return this.publishPlan(name,writes,before,local.revision.value,scope);
   }
-  private async publishPlan(name: string,writes:FileWrite[],before:WorkspaceSnapshot|null,localRevisionValue:string,scope:FilesystemCallScope) {
+  private async publishPlan(name: string,writes:FileWrite[],before:WorkspaceSnapshot|null,localRevisionValue:string,scope:FilesystemCallScope,
+    observePublication?:(progress:PublicationProgress)=>void) {
     const native = writes.some(write=>nativePath(write.path));
     const writeDigests = await Promise.all(writes.map(async (write):Promise<FilePublication['writes'][number]> =>
       [write.path, write.bytes === null ? null : await digest(write.bytes)]));
@@ -326,10 +329,11 @@ export class FilesystemV2 {
       return permit;
     };
     if (!native) {
-      const localRevision=await this.vfs.writeLocalBatch(writes,localRevisionValue,scope.operationId,scope.assertCurrent,authorizePublication);
+      const localRevision=await this.vfs.writeLocalBatch(writes,localRevisionValue,scope.operationId,scope.assertCurrent,
+        authorizePublication,observePublication);
       return {status: 'SUCCEEDED', committed: writes.map(write => write.path), localRevision};
     }
-    const result=await this.vfs.writeBatch(writes,before!.revision,scope.operationId,scope.assertCurrent,authorizePublication);
+    const result=await this.vfs.writeBatch(writes,before!.revision,scope.operationId,scope.assertCurrent,authorizePublication,observePublication);
     const localRevision = result.status === 'SUCCEEDED'
       ? await this.vfs.localView().then(view => view.revision, () => ({value: null, verified: false, reason: 'READBACK_UNAVAILABLE'}))
       : undefined;

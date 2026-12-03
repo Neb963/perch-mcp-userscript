@@ -390,6 +390,29 @@ test('F02 chunk retry adopts exact durable bytes after lost metadata and rejects
 });
 
 
+test('REM-R12 grouped native commit remains verified after its terminal journal write fails',async()=>{
+  const store=new TransferFaultStore(),f=await fixture(1,store);
+  const path='src/f0.bin',before=await f.vfs.snapshot(),after=Uint8Array.of(7,8,9);
+  let terminalFailures=0;
+  store.fault=(key,value)=>{
+    if(key.includes(':journal:')&&(value as {state?:unknown}).state==='SUCCEEDED'){
+      terminalFailures++;
+      return 'before';
+    }
+  };
+  const group=await f.filesystem.publishCoherent([{tool:'write',args:{
+    expectedSourceRevision:before.nativeRevision,
+    files:[{path,encoding:'base64',content:bytesToBase64(after),ifSha256:await digest(before.files[path]!)}],
+  }}],f.scope,async()=>undefined);
+  assert.equal(terminalFailures,1);
+  assert.equal(f.permits(),1);
+  assert.deepEqual(f.files.get('f0.bin'),after);
+  assert.equal(group.kind,'published');
+  if(group.kind!=='published')throw Error('The publication must retain its observed effects.');
+  assert.equal(group.result.status,'PARTIAL');
+  assert.deepEqual(group.progress,{state:'COMMITTED_VERIFIED',committed:[path],uncertain:[],revision:(await f.vfs.snapshot()).revision});
+});
+
 test('FETCH-002 native and scratch retrieval preflight and one guarded publication', async()=>{
   const f=await fixture(1);
   await f.store.set('perch:fetch-approved-hosts',['example.com']);

@@ -3,6 +3,7 @@ import {segmentRequestSchema} from '../../../packages/contracts/src/operations-v
 import type {VerifiedOperationJournal} from './storage-scope.js';
 import {canonicalOperationJson,legacyOperationJson} from '../../../packages/contracts/src/canonical-operation.js';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
+import type {PublicationProgress} from './native-types.js';
 
 export function journalOperationId(key:string):string|null{
   const id=key.slice(key.lastIndexOf(':')+1);
@@ -22,6 +23,15 @@ const stepPending=['RUNNING','STAGED'];
 const stepTerminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL','DISCARDED','SKIPPED'];
 const stepFields=['index','stepId','id','tool','status','effectState','code','paths','revision'];
 export interface PostResponseReceipt {sequence:number;status:number}
+export interface BatchPublicationReceipt {
+  sequence:number;
+  firstStep:number;
+  stepCount:number;
+  state:Exclude<PublicationProgress['state'],'NOT_INVOKED'>;
+  committed:number[];
+  uncertain:number[];
+  revision?:string;
+}
 const validStep=(s:unknown,i:number,p:VerifiedOperationJournal):boolean=>
   object(s)&&Object.keys(s).every(k=>stepFields.includes(k))&&s.index===i&&s.stepId===p.operationId+':'+i&&
   typeof s.tool==='string'&&s.tool.length>0&&s.tool.length<=100&&
@@ -29,7 +39,34 @@ const validStep=(s:unknown,i:number,p:VerifiedOperationJournal):boolean=>
   [...stepPending,...stepTerminal].includes(String(s.status))&&
   ['NONE','KNOWN','UNKNOWN','PARTIAL'].includes(String(s.effectState))&&
   (!stepPending.includes(String(s.status))||s.effectState==='NONE');
-const fields=['operationId','digest','epoch','tool','status','createdAt','deadlineMs','segments','steps','result','resultExpiresAt','gatewayAcceptedAt','postResponse'];
+const fields=['operationId','digest','epoch','tool','status','createdAt','deadlineMs','segments','steps','result','resultExpiresAt',
+  'gatewayAcceptedAt','postResponse','batchPublications'];
+const publicationFields=['sequence','firstStep','stepCount','state','committed','uncertain','revision'];
+const mutationTools=['write','rename','delete'];
+function validBatchPublication(receipt:unknown,steps:unknown[],segments:unknown[]):receipt is BatchPublicationReceipt{
+  if(!object(receipt)||Object.keys(receipt).some(key=>!publicationFields.includes(key)))return false;
+  const {sequence,firstStep,stepCount,state,committed,uncertain,revision}=receipt;
+  if(typeof sequence!=='number'||!Number.isSafeInteger(sequence)||sequence<0||
+    (segments[sequence] as {kind?:string}|undefined)?.kind!=='source-publication'||
+    typeof firstStep!=='number'||!Number.isSafeInteger(firstStep)||firstStep<0||
+    typeof stepCount!=='number'||!Number.isSafeInteger(stepCount)||stepCount<1||firstStep+stepCount>steps.length||
+    !['INVOKED_UNSETTLED','COMMITTED_VERIFIED','PARTIAL_PREFIX'].includes(String(state))||
+    !Array.isArray(committed)||!Array.isArray(uncertain)||
+    revision!==undefined&&(typeof revision!=='string'||revision.length>512))return false;
+  const paths=new Set<string>();
+  for(const step of steps.slice(firstStep,firstStep+stepCount)){
+    if(!object(step)||!mutationTools.includes(String(step.tool))||!Array.isArray(step.paths)||!step.paths.length)return false;
+    for(const entry of step.paths){
+      if(!object(entry)||typeof entry.path!=='string'||!entry.path.length||entry.path.length>512)return false;
+      paths.add(entry.path);
+      if(paths.size>4096)return false;
+    }
+  }
+  const indexes=[...committed,...uncertain];
+  if(indexes.some(index=>!Number.isSafeInteger(index)||index<0||index>=paths.size)||new Set(indexes).size!==indexes.length)return false;
+  return state==='INVOKED_UNSETTLED'?committed.length===0&&uncertain.length>0:
+    committed.length>0&&(state!=='COMMITTED_VERIFIED'||uncertain.length===0);
+}
 function valid(value:unknown,p:VerifiedOperationJournal,allowCompacted=false):value is RecordValue{
   if(!object(value)||Object.keys(value).some(k=>!fields.includes(k))||
     value.operationId!==p.operationId||value.epoch!==p.scope.epoch||value.tool!==p.tool||
@@ -44,6 +81,13 @@ function valid(value:unknown,p:VerifiedOperationJournal,allowCompacted=false):va
   if(post!==undefined&&(p.tool!=='fetch_url'||!object(post)||Object.keys(post).sort().join(',')!=='sequence,status'||
     typeof post.sequence!=='number'||!Number.isSafeInteger(post.sequence)||value.segments[post.sequence]?.kind!=='public-post'||
     typeof post.status!=='number'||!Number.isSafeInteger(post.status)||post.status<200||post.status>299))return false;
+  const publications=value.batchPublications;
+  if(publications!==undefined){
+    if(p.tool!=='batch'||!Array.isArray(publications)||publications.length>32||
+      !Array.from(publications).every((receipt,index)=>validBatchPublication(receipt,value.steps as unknown[],value.segments as unknown[])&&
+        (index===0||receipt.firstStep>=publications[index-1].firstStep+publications[index-1].stepCount&&
+          receipt.sequence>publications[index-1].sequence)))return false;
+  }
   if(value.status==='RUNNING')return value.result===undefined&&value.resultExpiresAt===undefined&&value.gatewayAcceptedAt===undefined;
   // Retention removes ordinary acknowledged result bytes, not the terminal
   // metadata. Only read this compacted record under matching authoritative
@@ -77,7 +121,7 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Verif
   if(!valid(next,p))throw denied();
   if(previous===undefined){
     if(p.phase!=='DISPATCHED'||!p.mayProgress||next.status!=='RUNNING'||(next.segments as unknown[]).length||
-      (next.steps as unknown[]).length)throw denied();
+      (next.steps as unknown[]).length||(next.batchPublications as unknown[]|undefined)?.length)throw denied();
     return;
   }
   if(!valid(previous,p))throw new BrowserError('STORAGE_CORRUPT','Exact local operation journal is malformed.');
@@ -107,10 +151,24 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Verif
     return same(v,n)||!!n&&stepPending.includes(String(v.status))&&
       stepTerminal.includes(String(n.status))&&v.stepId===n.stepId&&v.tool===n.tool&&v.id===n.id;
   }))throw denied();
+  const oldPublications=(previous.batchPublications??[]) as BatchPublicationReceipt[];
+  const newPublications=(next.batchPublications??[]) as BatchPublicationReceipt[];
+  if(oldPublications.length>newPublications.length||!oldPublications.every((receipt,index)=>same(receipt,newPublications[index]))||
+    newPublications.length>oldPublications.length+1)throw denied();
+  const appended=newPublications[oldPublications.length];
+  if(appended&&(appended.sequence>=oldSegments.length||appended.firstStep+appended.stepCount>oldSteps.length||
+    !oldSteps.slice(appended.firstStep,appended.firstStep+appended.stepCount).every((step,index)=>step.status==='STAGED'&&
+      same(step,newSteps[appended.firstStep+index]))))throw denied();
+  for(const receipt of oldPublications){
+    for(let index=receipt.firstStep;index<receipt.firstStep+receipt.stepCount;index++){
+      const pathNames=(step:RecordValue)=>Array.isArray(step.paths)?step.paths.map(path=>path.path):undefined;
+      if(!same(pathNames(oldSteps[index]!),pathNames(newSteps[index]!)))throw denied();
+    }
+  }
   // Cancelled/expired execution may finish recording already-started step
   // outcomes and skipped successors, but cannot create new executable intent.
   if(!p.mayProgress&&newSteps.slice(oldSteps.length).some(s=>
     !['SKIPPED','DISCARDED','CANCELLED','REJECTED'].includes(String(s.status))||s.effectState!=='NONE'))throw denied();
   if(!p.mayProgress&&next.status==='RUNNING'&&
-    (p.tool!=='batch'||same(oldSteps,newSteps)))throw denied();
+    (p.tool!=='batch'||same(oldSteps,newSteps)&&!appended))throw denied();
 }

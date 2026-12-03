@@ -2335,6 +2335,30 @@
       "description": "Unit conformance verification for OP-005:batch-journal-step-fence"
     },
     {
+      "id": "OP-005:group-publication-progress",
+      "clauses": ["OP-005"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R12 grouped publication records its committed suffix before any member ledger write",
+      "description": "Retain the committed group through faults in its atomic receipt and both member records"
+    },
+    {
+      "id": "OP-005:group-publication-receipt",
+      "clauses": ["OP-005"],
+      "tier": "Unit",
+      "file": "tests/unit/operation-journal-access.test.ts",
+      "name": "REM-R12 batch journal retains one immutable group receipt before replacing its staged members",
+      "description": "Tie the bounded receipt to the original segment and staged members while preventing replacement"
+    },
+    {
+      "id": "OP-005:native-publication-progress",
+      "clauses": ["OP-005"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R12 grouped native commit remains verified after its terminal journal write fails",
+      "description": "Preserve exact native readback and prohibit replay after journal failure"
+    },
+    {
       "id": "OP-005:batch-preflight",
       "clauses": [
         "OP-005"

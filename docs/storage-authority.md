@@ -24,4 +24,6 @@ When Firefox and the Gateway negotiate `resultPublicationVersion: 1`, the Gatewa
 
 A scoped Firefox lease that negotiates `rootPublicationFenceVersion: 1` carries the original source-publication segment to the background for an Operation's ordinary local root commit. The background verifies the staged Operation against the Gateway's original segment and applies that window inside the strict IndexedDB transaction. An expired transaction leaves the prior root and staged data available for reconciliation.
 
+An adjacent mutation group keeps one publication receipt before the controller records each action's final outcome. The committed and uncertain path indexes refer to first-occurrence order across the staged actions. If a later action owns a path in the final write set, the receipt preserves that action's outcome even when an earlier action on the path is discarded.
+
 Upgrade the Gateway before activating the XPI that keeps pairing credentials in the background. The XPI checks `xpiBackgroundGatewayVersion: 1` on the public `/live` response before sending Gateway credentials. A Gateway without this capability returns an incompatible readiness state. The earlier XPI can continue using its existing origin until the matching XPI is activated. Keep the same installation, pairing and storage namespaces through the upgrade.

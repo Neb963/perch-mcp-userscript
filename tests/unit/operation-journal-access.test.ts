@@ -48,6 +48,31 @@ test('exact batch journal records RUNNING and STAGED outcomes without rewriting 
  await validateJournalWrite(skipped,terminal,cancelled);
 });
 
+test('REM-R12 batch journal retains one immutable group receipt before replacing its staged members',async()=>{
+ const operationId=crypto.randomUUID(),now=Date.now(),deadlineMs=now+30000;
+ const scope={installationId:crypto.randomUUID(),pairingInstanceId:crypto.randomUUID(),workspaceId:'ws',connectorId:'connector',
+   assignmentGeneration:1,bindingGeneration:1,bindingRevision:1,epoch:1,nativeIdentityDigest:'a'.repeat(64),
+   permissions:['READ_SOURCE','WRITE_SOURCE'],expiresAt:now+5000,tabId:1,documentId:crypto.randomUUID()};
+ const proof:VerifiedOperationJournal={scope,operationId,grantId:'grant',phase:'RUNNING',tool:'batch',deadlineMs,mayProgress:true,terminalDigest:null};
+ const first={index:0,stepId:operationId+':0',tool:'write',status:'STAGED',effectState:'NONE',paths:[{path:'scratch/first',outcome:'STAGED'}]};
+ const second={index:1,stepId:operationId+':1',tool:'rename',status:'STAGED',effectState:'NONE',
+   paths:[{path:'scratch/first',outcome:'STAGED'},{path:'scratch/second',outcome:'STAGED'}]};
+ const staged={operationId,digest:'b'.repeat(64),epoch:1,tool:'batch',createdAt:now,deadlineMs,status:'RUNNING',
+   segments:[{sequence:0,kind:'source-publication',digest:'a'.repeat(64)}],steps:[first,second]};
+ const receipt={sequence:0,firstStep:0,stepCount:2,state:'COMMITTED_VERIFIED',committed:[1],uncertain:[],revision:'1:'+'c'.repeat(64)};
+ const retained={...staged,batchPublications:[receipt]};
+ await assert.rejects(validateJournalWrite(staged,{...retained,batchPublications:[{...receipt,committed:[2]}]},proof));
+ await assert.rejects(validateJournalWrite(staged,{...retained,batchPublications:[receipt,receipt]},proof));
+ await validateJournalWrite(staged,retained,proof);
+ const projected={...retained,steps:[{...first,status:'DISCARDED'},{...second,status:'SUCCEEDED',effectState:'KNOWN'}]};
+ await validateJournalWrite(retained,projected,proof);
+ await assert.rejects(validateJournalWrite(staged,projected,proof));
+ await assert.rejects(validateJournalWrite(retained,{...projected,batchPublications:[]},proof));
+ await assert.rejects(validateJournalWrite(retained,{...projected,batchPublications:[{...receipt,committed:[0]}]},proof));
+ await assert.rejects(validateJournalWrite(retained,{...projected,steps:[projected.steps[0],
+   {...projected.steps[1],paths:[{path:'scratch/first',outcome:'DISCARDED'},{path:'scratch/replaced',outcome:'COMMITTED'}]}]},proof));
+});
+
 
 test('STORE-003 acknowledged compacted journal remains readable only under matching terminal proof',async()=>{
  const operationId=crypto.randomUUID(),now=Date.now(),deadlineMs=now-1000;

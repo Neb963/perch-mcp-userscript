@@ -15,6 +15,7 @@ import { fetchPublic, validatePublicFetchUrl } from './public-fetch.js';
 import { readPublicGenerator } from './public-generator.js';
 import { captureElapsedBudget } from '../../../packages/contracts/src/canonical-operation.js';
 import type { ActiveSegmentPermit } from './segment-invocation.js';
+import type { BatchPublicationReceipt } from './operation-journal-access.js';
 
 export interface DevelopmentContext {
   envelope: BrowserEnvelopeV2;
@@ -25,6 +26,7 @@ export interface DevelopmentContext {
   permit(kind: SegmentRequest['kind'], digest: string, action?:Partial<SegmentAction>): Promise<ActiveSegmentPermit|void>;
   recordStep(step: Omit<BatchStep, 'result'>): Promise<void>;
   recordPostResponse?(status:number):Promise<void>;
+  recordBatchPublication?(receipt:Omit<BatchPublicationReceipt,'sequence'>):Promise<void>;
   transferCapture?(result:unknown,index:number):Promise<unknown>;
   additional(name: BrowserToolV2, args: Record<string, unknown>, scope: FilesystemCallScope,
     stepIndex: number|undefined, actionContext: DevelopmentContext): Promise<unknown>;
@@ -1028,17 +1030,35 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
       }
       const final = new Set(publication.finalPaths);
       const result = publication.kind === 'published' ? publication.result : undefined;
-      const fault = publication.kind === 'publication-failed' ? stepFailure(publication.error, true) : undefined;
-      const committed = new Set(result?.committed ?? []);
-      const uncertain = new Set(result && 'uncertainPaths' in result && result.uncertainPaths
-        ? result.uncertainPaths : fault?.effectState === 'UNKNOWN' ? publication.finalPaths : []);
+      const progress=publication.progress;
+      const committed = new Set([...progress.committed,...(result?.committed??[])]);
+      const failure = publication.kind === 'publication-failed'
+        ? stepFailure(publication.error,progress.state!=='NOT_INVOKED') : undefined;
+      const fault = failure&&committed.size?{status:'PARTIAL' as const,effectState:'PARTIAL' as const,code:failure.code}:failure;
+      const reportedUncertainty=result&&'uncertainPaths' in result?result.uncertainPaths:undefined;
+      const unresolved = new Set([...progress.uncertain,...(reportedUncertainty??[])]);
+      if(!unresolved.size&&fault?.effectState==='UNKNOWN')for(const path of final)unresolved.add(path);
+      for(const path of committed)unresolved.delete(path);
+      known ||= committed.size>0;
+      uncertain ||= unresolved.size>0;
       const resultCode: string | undefined = result && 'error' in result ? result.error?.code : fault?.code;
-      const revision = result && 'revision' in result ? result.revision : undefined;
+      const revision = progress.revision??(result && 'revision' in result ? result.revision : undefined);
+      if(progress.state!=='NOT_INVOKED'&&(committed.size||unresolved.size)){
+        const indexes=new Map([...owners.keys()].map((path,index)=>[path,index]));
+        const order=(paths:Set<string>)=>[...paths].map(path=>indexes.get(path)!).sort((a,b)=>a-b);
+        const state=progress.state==='COMMITTED_VERIFIED'?'COMMITTED_VERIFIED':committed.size?'PARTIAL_PREFIX':'INVOKED_UNSETTLED';
+        try{
+          await context.recordBatchPublication?.({firstStep:begin,stepCount:group.length,state,revision,
+            committed:order(committed),uncertain:order(unresolved)});
+        }catch{
+          throw effectError('EFFECT_UNKNOWN','Batch publication receipt could not be persisted.',committed.size?'PARTIAL':'UNKNOWN');
+        }
+      }
       for (const [offset, paths] of publication.stagedPaths.entries()) {
         const outcomes: NonNullable<BatchStep['paths']> = paths.map(path => ({
           path,
           outcome: !final.has(path) || owners.get(path) !== offset ? 'DISCARDED'
-            : committed.has(path) ? 'COMMITTED' : uncertain.has(path) ? 'UNCERTAIN' : 'SKIPPED',
+            : committed.has(path) ? 'COMMITTED' : unresolved.has(path) ? 'UNCERTAIN' : 'SKIPPED',
         }));
         const hasCommit = outcomes.some(path => path.outcome === 'COMMITTED');
         const hasUncertainty = outcomes.some(path => path.outcome === 'UNCERTAIN');
