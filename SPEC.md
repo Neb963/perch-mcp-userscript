@@ -216,6 +216,8 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 **FS-001 — Namespace, path and bytes.** [Unit, Integration]
 - **FS-001.01** [Unit] Check canonical paths (`paths.ts`: panels `main.pjs`/`index.html` R/replace; R/W `src/` & `scratch/`; R/O `imports/<slug>/`; `[A-Za-z0-9][A-Za-z0-9._-]*` segs) blocking traversal/`\`/aliases/ctrls/bad Unicode/case clashes & exact binary/0B/BOM replacement (I3,I6). Cases: `FS-001:invalid-paths`, `ID-003:exact-bytes`.
 - **FS-001.02** [Integration] Ban recursive delete, dir rename, cross-ns move, swaps/cycles/dups & MIME trust; keep 0B files, leading UTF-8 BOM & strict UTF-8 with readback proof (I6). Cases: `FS-001:gateway-bytes`.
+- **FS-001.03** [Unit] Normalize native and public source manifests to sorted canonical paths, declared byte sizes and stable metadata. Reject path collisions and retain exact zero-byte and binary assets. Invalid listing or text data remains unchanged in its original source. Cases: `FS-001:canonical-native-manifest`, `FS-001:canonical-public-manifest`.
+- **FS-001.04** [Unit] Validate guest paths through the 512-character Workspace path contract. Reject unpaired UTF-16 surrogates and case or file/directory conflicts before publishing guest writes. Cases: `FS-001:guest-source-validation`.
 
 **FS-002 — Preconditions and inline writes.** [Unit, Integration, Browser]
 - **FS-002.01** [Unit] Need ifAbsent (create) or ifSha256/expectedRevision (update/del/rename; mutex; mixed native+local needs both; absent dest); cap 1-64 items, path <=512, inline <=512 Ki CU, valid UTF-16 & canonical b64 (I3,I7). Cases: `FS-002:atomic-preflight`.

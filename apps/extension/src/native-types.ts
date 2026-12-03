@@ -1,6 +1,9 @@
 import type { BackupProof } from './backup-signing.js';
 import type { BindingPhysicalCapacity } from './binding-physical-usage.js';
 import type { TransactionFence } from './local-authority.js';
+import { isWellFormedUnicode } from '../../../packages/contracts/src/canonical-operation.js';
+import { canonicalPath as validatePath } from '../../../packages/contracts/src/paths.js';
+import { ToolError } from '../../../packages/contracts/src/errors.js';
 /** Browser-native data only. Never project native account/store objects. */
 export interface NativeIdentity { generatorId: string; slug: string; publicId?: string; draftId: string }
 export interface NativeSnapshot { identity: NativeIdentity; files: Record<string, Uint8Array>; revision: string; dirty: boolean; saveState: string }
@@ -39,13 +42,17 @@ export class BrowserError extends Error {
   constructor(public readonly code: string, message: string, public readonly recovery = 'Inspect workspace_status and reconcile before retrying.') { super(message); this.name = 'BrowserError'; }
 }
 export const utf8 = new TextEncoder();
+export function encodeSourceText(value:string):Uint8Array {
+  if(!isWellFormedUnicode(value))throw new BrowserError('INVALID_INPUT','Source text contains an unpaired UTF-16 surrogate.');
+  return utf8.encode(value);
+}
 export function decodeText(bytes: Uint8Array): string { try { const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); if (text.includes('\0')) throw new Error(); return text; } catch { throw new BrowserError('BINARY_FILE', 'File is not UTF-8 text; use read_b64_file.'); } }
 export async function digest(bytes: Uint8Array | string): Promise<string> { const value = typeof bytes === 'string' ? utf8.encode(bytes) : bytes; return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', value as BufferSource)), b => b.toString(16).padStart(2, '0')).join(''); }
 export function equalBytes(a: Uint8Array, b: Uint8Array): boolean { return a.length === b.length && a.every((v, i) => b[i] === v); }
 export function equalIdentity(a: NativeIdentity, b: NativeIdentity): boolean { return a.generatorId === b.generatorId && a.slug === b.slug && a.draftId === b.draftId; }
 export function canonicalPath(path: string): string {
-  if (typeof path !== 'string' || path.length > 512 || !/^(main\.pjs|index\.html|(?:src|scratch|imports)\/[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*)$/.test(path) || path.split('/').some(p => p === '.' || p === '..')) throw new BrowserError('PATH_DENIED', 'Use main.pjs, index.html, src/, scratch/ or imports/ with canonical ASCII segments.');
-  return path;
+  try{return validatePath(path);}
+  catch(error){if(error instanceof ToolError)throw new BrowserError(error.code,error.message,error.recovery);throw error;}
 }
 /** Typed-array brand, not realm-local instanceof (Firefox content globals may differ). */
 const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get;

@@ -17,14 +17,11 @@ export function digestVersion(digest:string):1|2 {
   if(legacyDigest.test(digest))return 1;
   throw new TypeError('Unsupported operation digest format');
 }
+export function isWellFormedUnicode(value:string):boolean {
+  return !/[\uD800-\uDFFF]/u.test(value);
+}
 function wellFormed(value: string): string {
-  for(let i=0;i<value.length;i++){
-    const code=value.charCodeAt(i);
-    if(code>=0xd800&&code<=0xdbff){
-      const tail=value.charCodeAt(++i);
-      if(!(tail>=0xdc00&&tail<=0xdfff))throw new TypeError('Malformed operation Unicode');
-    }else if(code>=0xdc00&&code<=0xdfff)throw new TypeError('Malformed operation Unicode');
-  }
+  if(!isWellFormedUnicode(value))throw new TypeError('Malformed operation Unicode');
   return value;
 }
 function compareBytes(a: Uint8Array, b: Uint8Array): number {

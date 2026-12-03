@@ -1,7 +1,8 @@
 import { filesystemV2Schemas, preflightTransferStart, type FilesystemArgs, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { filePublicationPayload, type FilePublication } from '../../../packages/contracts/src/operations-v2.js';
-import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes, utf8,
+import { assertNoFilePathConflicts, assertNoPathCollisions } from '../../../packages/contracts/src/paths.js';
+import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, encodeSourceText, equalBytes, utf8,
   type FileWrite } from './native-types.js';
 import {checkTransfer,assertOpenTransferPrefix,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation} from './transfer-state.js';
 import type { VirtualFileSystem, WorkspaceSnapshot } from './vfs.js';
@@ -63,33 +64,19 @@ function commitReceipt(stage: Transfer, transferId: string, result: Record<strin
 }
 
 function requireDistinctPaths(paths: readonly string[]) {
-  const seen = new Set<string>();
-  for (const path of paths) {
-    const key = canonicalPath(path).toLowerCase();
-    if (seen.has(key)) throw new BrowserError('PATH_DENIED', 'Duplicate or case-colliding path.');
-    seen.add(key);
-  }
+  try{assertNoPathCollisions(paths);}
+  catch(error){if(error instanceof ToolError)throw new BrowserError(error.code,error.message,error.recovery);throw error;}
 }
 function requireNoPrefixConflicts(paths: readonly string[]) {
-  requireDistinctPaths(paths);
-  const keys = new Set(paths.map(path => path.toLowerCase()));
-  for (const key of keys) {
-    const parts = key.split('/');
-    for (let i = 2; i < parts.length; i++) {
-      if (keys.has(parts.slice(0, i).join('/')))
-        throw new BrowserError('PATH_DENIED', 'File and directory paths overlap.');
-    }
-  }
+  try{assertNoFilePathConflicts(paths);}
+  catch(error){if(error instanceof ToolError)throw new BrowserError(error.code,error.message,error.recovery);throw error;}
 }
 function text(bytes: Uint8Array) {
   try { return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes); }
   catch { throw new BrowserError('BINARY_FILE', 'Selected bytes are not complete UTF-8 text. Use base64.'); }
 }
 function contentBytes(input: string, encoding: 'utf8' | 'base64'): Uint8Array {
-  if (encoding === 'utf8') {
-    if (/[\uD800-\uDFFF]/u.test(input)) throw new BrowserError('INVALID_INPUT', 'Text contains unpaired Unicode surrogates.');
-    return utf8.encode(input);
-  }
+  if(encoding==='utf8')return encodeSourceText(input);
   const decoded = base64ToBytes(input);
   if (bytesToBase64(decoded) !== input) throw new BrowserError('INVALID_INPUT', 'Noncanonical base64.');
   return decoded;

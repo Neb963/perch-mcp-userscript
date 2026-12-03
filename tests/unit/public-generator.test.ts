@@ -32,6 +32,36 @@ test("complete public snapshot verifies exact binary and zero bytes without cred
     calls.every((c) => c.credentials === "omit" && c.redirect === "error"),
   );
 });
+
+test('REM-R43 public source compares normalized manifest forms and rejects malformed evidence before asset reads',async()=>{
+  let observations=0,assets=0;
+  const metadata={...generator,modelText:'supplementary 😀'};
+  const endpoint=(async(url:string|URL|Request)=>{
+    if(String(url).includes('getGeneratorPageData')){
+      const source=++observations%2?metadata.srcManifest:[{path:'binary.bin',size:3,key:'binary'},
+        {key:'empty',path:'empty.bin',size:0}];
+      return Response.json({generator:{...metadata,srcManifest:source}});
+    }
+    assets++;
+    return new Response(String(url).endsWith('/empty')?new Uint8Array():Uint8Array.of(0,255,1));
+  }) as typeof fetch;
+  const first=await readPublicGenerator('fixture',endpoint);
+  assert.equal((await readPublicGenerator('fixture',endpoint)).revision,first.revision);
+  assert.equal(new TextDecoder().decode(first.files['main.pjs']),metadata.modelText);
+  assert.deepEqual([...first.files['src/binary.bin']!],[0,255,1]);
+  assert.equal(assets,4);
+  for(const {record,code} of [
+    {record:{...metadata,srcManifest:{'one':'a','one/next':'b'}},code:'PATH_DENIED'},
+    {record:{...metadata,srcManifest:{'Bin':'a','bin':'b'}},code:'PATH_DENIED'},
+    {record:{...metadata,modelText:'broken\uD800'},code:'INVALID_INPUT'},
+  ]){
+    const provider=(async(url:string|URL|Request)=>{
+      assert.match(String(url),/getGeneratorPageData/);
+      return Response.json({generator:record});
+    }) as typeof fetch;
+    await assert.rejects(readPublicGenerator('fixture',provider),{code});
+  }
+});
 test("saved revision drift rejects; absent manifest is explicitly panels-only, never a complete backup", async () => {
   let n = 0;
   const f = (async (url: string | URL | Request) =>

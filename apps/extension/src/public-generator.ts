@@ -1,4 +1,6 @@
-import { canonicalPath, digest, utf8 } from "./native-types.js";
+import { BrowserError, digest, encodeSourceText } from "./native-types.js";
+import { ToolError } from '../../../packages/contracts/src/errors.js';
+import { normalizeSourceManifest, type SourceManifestEntry } from '../../../packages/contracts/src/source-manifest.js';
 import { ExecutionError } from "./compute.js";
 
 export interface PublicGeneratorSnapshot {
@@ -64,9 +66,9 @@ async function boundedResponse(response: Response, max: number, stage: 'metadata
 interface PublicPanels {
   id: string;
   name: string;
-  modelText: string;
-  outputTemplate: string;
-  manifest?: Record<string, unknown>;
+  model: Uint8Array;
+  template: Uint8Array;
+  manifest?: SourceManifestEntry[];
   fingerprint: string;
 }
 
@@ -122,62 +124,45 @@ export async function readPublicGenerator(
         typeof gen.outputTemplate !== 'string')
       throw new ExecutionError('UNSUPPORTED_INTERFACE',
         'Public metadata lacks exact Generator ID, Slug or bounded source panels.');
-    if (utf8.encode(gen.modelText).length + utf8.encode(gen.outputTemplate).length > MAX_PANEL_JSON)
-      throw new ExecutionError('LIMIT_EXCEEDED', 'Public source panels exceed the 4 MiB limit.');
-    const manifest = gen.srcManifest ?? root.srcManifest;
-    if (manifest !== undefined && (!manifest || typeof manifest !== 'object' ||
-        Array.isArray(manifest) || Object.keys(manifest).length > 1000))
-      throw new ExecutionError('UNSUPPORTED_INTERFACE', 'Public source manifest has an unsupported shape.');
-    const normalized = manifest as Record<string, unknown> | undefined;
-    // Canonical, sorted fingerprint: property order changes must not present
-    // a false provider revision mismatch.
-    const fields = normalized
-      ? Object.keys(normalized).sort().map(path => [path, normalized[path]]) : null;
+    let model:Uint8Array,template:Uint8Array,manifest:SourceManifestEntry[]|undefined;
+    try{
+      model=encodeSourceText(gen.modelText);
+      template=encodeSourceText(gen.outputTemplate);
+      const observed=gen.srcManifest??root.srcManifest;
+      if(observed!==undefined)manifest=normalizeSourceManifest(observed,MAX_FILE);
+    }catch(error){
+      if(error instanceof BrowserError||error instanceof ToolError)throw new ExecutionError(error.code,error.message);
+      throw error;
+    }
+    if(model.length+template.length>MAX_PANEL_JSON)
+      throw new ExecutionError('LIMIT_EXCEEDED','Public source panels exceed the 4 MiB limit.');
+    const revisions=[gen.sourceRevision??null,gen.editorPayloadRevision??null,gen.saveCount??null];
+    if(revisions.some(revision=>revision!==null&&typeof revision!=='string'&&!Number.isSafeInteger(revision)))
+      throw new ExecutionError('UNSUPPORTED_INTERFACE','Public metadata contains invalid revision evidence.');
     return {
-      id, name: slug, modelText: gen.modelText, outputTemplate: gen.outputTemplate,
-      manifest: normalized,
-      fingerprint: JSON.stringify([id, slug, gen.modelText, gen.outputTemplate, fields,
-        gen.sourceRevision ?? null, gen.editorPayloadRevision ?? null, gen.saveCount ?? null]),
+      id,name:slug,model,template,manifest,
+      fingerprint:JSON.stringify([id,slug,gen.modelText,gen.outputTemplate,manifest??null,...revisions]),
     };
   }
   const before = await metadata();
   const files: Record<string, Uint8Array> = Object.create(null);
-  files['main.pjs'] = utf8.encode(before.modelText);
-  files['index.html'] = utf8.encode(before.outputTemplate);
+  files['main.pjs']=before.model;
+  files['index.html']=before.template;
   let total = files['main.pjs']!.length + files['index.html']!.length;
-  const paths = Object.keys(before.manifest ?? {}).sort();
-  const seen = new Set<string>();
-  for (const relative of paths) {
-    const path = canonicalPath(`src/${relative}`);
-    if (seen.has(path.toLowerCase()))
-      throw new ExecutionError('PATH_DENIED', 'Public source manifest contains duplicate/colliding paths.');
-    seen.add(path.toLowerCase());
-    const entry = before.manifest![relative];
-    const key = typeof entry === 'string' ? entry :
-      entry && typeof entry === 'object' && !Array.isArray(entry) ? (entry as Record<string, unknown>).key : undefined;
-    const size = entry && typeof entry === 'object' && !Array.isArray(entry)
-      ? (entry as Record<string, unknown>).size : undefined;
-    const expectedSha256 = entry && typeof entry === 'object' && !Array.isArray(entry)
-      ? (entry as Record<string, unknown>).sha256 : undefined;
-    if (typeof key !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9_.~-]{0,511}$/.test(key) ||
-        (size !== undefined && (typeof size !== 'number' ||
-          !Number.isSafeInteger(size) || size < 0 || size > MAX_FILE)) ||
-        (expectedSha256 !== undefined &&
-          (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256))))
-      throw new ExecutionError('UNSUPPORTED_INTERFACE',
-        'Public manifest asset key or declared byte size is unsupported.');
+  for(const {path,assetKey,bytes:size,sha256:expectedSha256} of before.manifest??[]){
+    if(assetKey===undefined)throw new ExecutionError('UNSUPPORTED_INTERFACE','Public source asset has no key.');
     let response: Response;
     try {
-      response = await fetcher(`https://user.uploads.dev/file/${encodeURIComponent(key)}`, options);
+      response = await fetcher(`https://user.uploads.dev/file/${encodeURIComponent(assetKey)}`, options);
     } catch {
       throw new ExecutionError('PROVIDER_REJECTED',
         'Public asset request failed (network/CORS/CSP or timeout); no source installed.');
     }
     const bytes = await boundedResponse(response, Math.min(MAX_FILE, MAX_SOURCE - total), 'asset');
-    if (size !== undefined && bytes.length !== size)
+    if (size !== null && bytes.length !== size)
       throw new ExecutionError('NATIVE_CONFLICT',
         'Public asset byte size differs from the saved manifest; no source installed.');
-    if (expectedSha256 !== undefined && await digest(bytes) !== expectedSha256)
+    if (expectedSha256 !== null && await digest(bytes) !== expectedSha256)
       throw new ExecutionError('NATIVE_CONFLICT',
         'Public asset digest differs from its declared manifest; no source installed.');
     files[path] = bytes;

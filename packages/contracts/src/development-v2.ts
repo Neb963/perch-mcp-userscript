@@ -7,6 +7,7 @@ import { LIMITS } from './envelopes.js';
 import { parsePublicFetchDestination } from './public-fetch.js';
 import { ToolError } from './errors.js';
 import { moduleSpecifierPattern } from './compute.js';
+import { isWellFormedUnicode } from './canonical-operation.js';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const computeModule = z.strictObject({
@@ -153,7 +154,7 @@ const batchLedgerBaseBytes = 16 * 1024;
  * Keep valid supplementary code points (including emoji) intact. */
 function stringifyWellFormed(value: unknown): string {
   return JSON.stringify(value, (_key, field: unknown) => {
-    if (typeof field === 'string' && /[\uD800-\uDFFF]/u.test(field))
+    if (typeof field === 'string' && !isWellFormedUnicode(field))
       throw new ToolError('INVALID_INPUT', 'Development input contains unpaired Unicode surrogates.');
     return field;
   });

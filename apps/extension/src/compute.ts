@@ -1,7 +1,9 @@
 import { newQuickJSWASMModuleFromVariant, type QuickJSHandle, type QuickJSDeferredPromise } from 'quickjs-emscripten-core';
 import variant from '@jitl/quickjs-singlefile-browser-release-sync';
 import { moduleSpecifierPattern } from '../../../packages/contracts/src/compute.js';
-import { pathMatchesRules } from '../../../packages/contracts/src/paths.js';
+import { assertNoFilePathConflicts, assertNoPathCollisions, canonicalPath, pathMatchesRules } from '../../../packages/contracts/src/paths.js';
+import { isWellFormedUnicode } from '../../../packages/contracts/src/canonical-operation.js';
+import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { BrowserError } from './native-types.js';
 
 export interface ComputeWrite { path: string; bytes: Uint8Array | null }
@@ -45,9 +47,9 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 let modulePromise: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;
 function path(value: unknown, write = false): string {
-  if (typeof value !== 'string' || value.length > 1024 || !/^(main\.pjs|index\.html|(?:src|scratch|imports)\/[A-Za-z0-9][A-Za-z0-9._/-]*)$/.test(value) || value.split('/').some(x => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(x) || x === '.' || x === '..')) throw new ExecutionError('PATH_DENIED', 'Use a canonical Workspace path.');
-  if (write && value.startsWith('imports/')) throw new ExecutionError('PATH_DENIED', 'Imported source is read-only.');
-  return value;
+  if(typeof value!=='string')throw new ExecutionError('PATH_DENIED','Use a canonical Workspace path.');
+  try{return canonicalPath(value,{write});}
+  catch(error){if(error instanceof ToolError)throw new ExecutionError(error.code,error.message);throw error;}
 }
 function json(value: unknown): string {
   const result = JSON.stringify(value);
@@ -113,7 +115,9 @@ const bootstrap = (scoped: boolean) => `
 /** Engine entry. Production callers run this inside the bundled dedicated Worker. */
 export async function executeCompute(options: ComputeOptions): Promise<ComputeResult> {
   const timeout = options.timeoutMs ?? 120_000;
-  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3_600_000 || typeof options.js !== 'string' || textEncoder.encode(options.js).byteLength > MAX_MESSAGE_BYTES) throw new ExecutionError('INVALID_INPUT', 'Compute source or timeout exceeds the documented limit.');
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3_600_000 || typeof options.js !== 'string' ||
+      !isWellFormedUnicode(options.js)||textEncoder.encode(options.js).byteLength > MAX_MESSAGE_BYTES)
+    throw new ExecutionError('INVALID_INPUT', 'Compute source or timeout exceeds the documented limit.');
   const memoryLimit = options.memoryLimitBytes ?? 32 * 1024 * 1024;
   if (!Number.isInteger(memoryLimit) || memoryLimit < 1_048_576 || memoryLimit > 64 * 1024 * 1024) throw new ExecutionError('INVALID_INPUT', 'Compute memory must be 1–64 MiB.');
   const maxStaged = options.maxStagedBytes ?? 2 * 1024 * 1024;
@@ -124,7 +128,8 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     throw new ExecutionError('SCOPE_DENIED','Declared computation cannot receive a child-tool broker.');
   let reads = 0,writesAttempted=0;
   const moduleEntries=Object.entries(modules);
-  if (moduleEntries.length > (access?16:32) || moduleEntries.some(([id, source]) => !moduleSpecifierPattern.test(id) || typeof source !== 'string' || textEncoder.encode(source).byteLength > MAX_MESSAGE_BYTES) ||
+  if (moduleEntries.length > (access?16:32) || moduleEntries.some(([id, source]) => !moduleSpecifierPattern.test(id) ||
+      typeof source !== 'string' || !isWellFormedUnicode(source) || textEncoder.encode(source).byteLength > MAX_MESSAGE_BYTES) ||
     (access&&moduleEntries.reduce((total,[,source])=>total+textEncoder.encode(source).byteLength,0)>512*1024))
     throw new ExecutionError('INVALID_INPUT', 'Compute modules must be explicit, version-pinned, and bounded.');
   const initialRevision = await options.files.revision();
@@ -158,6 +163,10 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     assertActive();
     if (!staged.size) return;
     const writes = [...staged].map(([p, b]) => ({ path: p, bytes: b }));
+    try{
+      assertNoPathCollisions(writes.map(write=>write.path));
+      assertNoFilePathConflicts(writes.filter(write=>write.bytes!==null).map(write=>write.path));
+    }catch(error){if(error instanceof ToolError)throw new ExecutionError(error.code,error.message);throw error;}
     let receipt: { revision: string };
     try { receipt = await options.files.writeBatch(writes, baseRevision); }
     catch (error) { if (!knownNoEffect(error)) { uncertain = true; effects.push({ kind: 'files', paths: writes.map(w => w.path), outcome: 'unknown' }); } throw error; }
@@ -221,7 +230,12 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     switch (request.name) {
       case 'readTextFile': value = textDecoder.decode(await read(p)); break;
       case 'readFile': value = Array.from(await read(p)); break;
-      case 'writeTextFile': if (typeof args[1] !== 'string') throw new ExecutionError('INVALID_INPUT', 'Text file content must be a string.'); stage(p, textEncoder.encode(args[1])); value = { path: p, staged: true }; break;
+      case 'writeTextFile':
+        if(typeof args[1]!=='string'||!isWellFormedUnicode(args[1]))
+          throw new ExecutionError('INVALID_INPUT','Text file content must be a well-formed Unicode string.');
+        stage(p,textEncoder.encode(args[1]));
+        value={path:p,staged:true};
+        break;
       case 'writeFile': stage(p, bytes(args[1])); value = { path: p, staged: true }; break;
       case 'deleteFile': case 'delete': stage(p, null); value = { path: p, staged: true }; break;
       case 'rename': { const target = path(args[1], true); if (target === p) throw new ExecutionError('INVALID_INPUT', 'Rename requires two different paths.'); if ((staged.has(target) ? staged.get(target) !== null : (await options.files.list()).includes(target))) throw new ExecutionError('INVALID_INPUT', 'Rename target already exists.'); const content = await read(p); const prior = new Map(staged); try { stage(target, content); stage(p, null); } catch (error) { staged.clear(); for (const entry of prior) staged.set(...entry); throw error; } value = { path: target, staged: true }; break; }

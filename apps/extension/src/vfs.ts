@@ -1,4 +1,6 @@
 import { nextGeneration } from '../../../packages/contracts/src/target.js';
+import { assertNoFilePathConflicts } from '../../../packages/contracts/src/paths.js';
+import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { NativeAdapter, NativeEffectNotInvoked } from './adapter.js';
 import { BindingPublicationRejected, BoundObjectStore, readBoundCheckpoint, resolveBindingStorage, type BindingStorageIdentity, type BindingStorageScope } from './binding-storage.js';
 import { unresolvedHistoricalStages } from './historical-recovery.js';
@@ -14,6 +16,10 @@ export interface CheckpointSummary {
 export interface LocalState { version: 1; files: Record<string, string>; lastHash: string; generation: number }
 type AssertOperationCurrent = () => void | Promise<void>;
 type AuthorizePublication = () => Promise<ActiveSegmentPermit|void>;
+function validatePublicationManifest(files:Record<string,unknown>):void {
+  try{assertNoFilePathConflicts(Object.keys(files));}
+  catch(error){if(error instanceof ToolError)throw new BrowserError(error.code,error.message,error.recovery);throw error;}
+}
 export interface Journal { id: string; state: 'INTENT' | 'DISPATCHED' | 'SUCCEEDED' | 'PARTIAL' | 'UNKNOWN' | 'REJECTED'; paths: string[]; baseRevision: string; checkpointId?: string; kind?: 'SOURCE'|'IMPORT'|'SAVE'; createdAt: number; resolvedByOperator?: boolean; inspectedRevision?: string; resolvedAt?: number; operatorEvidence?: string;
   gatewayOperationId?: string; plannedHash?: string; plannedPaths?: Record<string,string|null>; identity?: NativeIdentity;
   committed?: string[]; uncertainPaths?: string[]; verifiedNativeRevision?: string;
@@ -133,6 +139,7 @@ export async function planSourceWrites(
   maxBytes: number,
 ): Promise<{ planned: Record<string, Uint8Array>; plannedPaths: Record<string, string | null> }> {
   if (!writes.length || writes.length > 1000) throw new BrowserError('LIMIT_EXCEEDED', 'Batch requires 1–1000 files.');
+  validatePublicationManifest(beforeFiles);
   const planned = { ...beforeFiles };
   const seen = new Set<string>();
   for (const write of writes) {
@@ -156,6 +163,7 @@ export async function planSourceWrites(
       planned[write.path] = write.bytes.slice();
     }
   }
+  validatePublicationManifest(planned);
   if (Object.values(planned).reduce((n, b) => n + b.length, 0) > maxBytes)
     throw new BrowserError('QUOTA_EXCEEDED', 'Workspace exceeds configured total local budget.');
   const plannedPaths: Record<string, string | null> = {};
@@ -359,6 +367,7 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
   if ((await chunks.localView()).revision.value !== expectedLocalRevision)
     throw new BrowserError('STALE_REVISION', 'Private files changed during publication preparation.');
   const prefix = kind === 'SOURCE' ? 'scratch/' : 'imports/';
+  validatePublicationManifest(local.files);
   for (const write of writes) {
     if (!canonicalPath(write.path).startsWith(prefix))
       throw new BrowserError('PATH_DENIED', 'Private publication does not match its authorized namespace.');
@@ -366,12 +375,7 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
     else local.files[write.path] = bytesToBase64(write.bytes);
   }
   local.generation = nextGeneration(local.generation);
-  const paths = Object.keys(local.files).map(path=>path.toLowerCase());
-  const manifest = new Set(paths);
-  if (manifest.size !== paths.length || paths.some(path=>{
-    const parts = path.split('/');
-    return parts.some((_part,index)=>index >= 2 && manifest.has(parts.slice(0,index).join('/')));
-  })) throw new BrowserError('PATH_DENIED', 'Private publication had a case or file/directory collision.');
+  validatePublicationManifest(local.files);
   const expectedFiles = new Map(old.files.map(file => [file.path, file]));
   for (const write of writes) {
     if (write.bytes === null) expectedFiles.delete(write.path);

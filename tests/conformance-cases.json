@@ -1477,6 +1477,30 @@
       "description": "Integration conformance obligation for FS-001:gateway-bytes"
     },
     {
+      "id": "FS-001:canonical-native-manifest",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/native-realm-recovery.test.ts",
+      "name": "REM-R43 native snapshots and selected reads use the same normalized source manifest",
+      "description": "Verify ordering and representation stability, zero-byte readback, malformed source evidence and bounded path checks"
+    },
+    {
+      "id": "FS-001:canonical-public-manifest",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/public-generator.test.ts",
+      "name": "REM-R43 public source compares normalized manifest forms and rejects malformed evidence before asset reads",
+      "description": "Verify stable public source identity, exact bytes and rejection before retrieval of malformed assets"
+    },
+    {
+      "id": "FS-001:guest-source-validation",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "REM-R43 guest text and file paths reject malformed input before any publication",
+      "description": "Verify malformed surrogate and path rejection, the 512-character boundary and valid supplementary text"
+    },
+    {
       "id": "FS-001:invalid-paths",
       "clauses": [
         "FS-001"

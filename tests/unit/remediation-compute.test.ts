@@ -41,6 +41,30 @@ async function fixture(args: Record<string, unknown>) {
   return {context,permits,readAssets,native,setPanel:(value:string)=>{panel=value;}};
 }
 
+test('REM-R43 guest text and file paths reject malformed input before any publication',async()=>{
+  const valid='scratch/'+ 'a'.repeat(504),long=valid+'b';
+  assert.equal(valid.length,512);
+  let published=0;
+  const files={revision:async()=> 'original',read:async()=>new Uint8Array(),list:async()=>[],
+    writeBatch:async()=>{published++;return {revision:'verified'};}};
+  for (const [js,code] of [
+    ['await fs.writeTextFile("scratch/output",String.fromCharCode(0xd800))','INVALID_INPUT'],
+    ['await fs.writeTextFile("scratch/output",String.fromCharCode(0xdc00))','INVALID_INPUT'],
+    [`await fs.writeTextFile(${JSON.stringify(long)},"valid")`,'PATH_DENIED'],
+    ['await fs.writeTextFile("scratch/a","x"); await fs.writeTextFile("scratch/a/b","y")','PATH_DENIED'],
+    ['await fs.writeTextFile("scratch/A","x"); await fs.writeTextFile("scratch/a","y")','PATH_DENIED'],
+  ] as const)await assert.rejects(executeCompute({files,js}),{code,effectState:'NONE'});
+  assert.equal(published,0);
+  const decoded=await executeCompute({files:{...files,writeBatch:async(writes)=>{
+    published++;
+    assert.equal(writes[0]?.path,valid);
+    assert.deepEqual(writes[0]?.bytes,new TextEncoder().encode('😀'));
+    return {revision:'verified'};
+  }},js:`await fs.writeTextFile(${JSON.stringify(valid)},String.fromCodePoint(0x1f600));return 'ok';`});
+  assert.equal(decoded.result,'ok');
+  assert.equal(published,1);
+});
+
 test('F09 100 repeated reads of one PJS use no unrelated native content or per-file permits', async () => {
   const f = await fixture({js:`let n=0;
     for(let i=0;i<100;i++) if(await fs.readTextFile("main.pjs")==="native source") n++;
