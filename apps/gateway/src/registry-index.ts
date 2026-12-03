@@ -359,7 +359,13 @@ export class RegistryIndex {
     }
     return result;
   }
-  approvalFull(now:number):boolean {this.sync();return this.db.query("SELECT key FROM registry_entity_v1 WHERE kind='approval' AND expires>? ORDER BY expires LIMIT 1 OFFSET 99",now).length>0;}
+  approvalRetryAfter(now:number):number|undefined {
+    this.sync();
+    const active="SELECT expires FROM registry_entity_v1 WHERE kind='approval' AND expires>? ORDER BY expires LIMIT 1";
+    if(!this.db.query(active+' OFFSET 99',now).length)return undefined;
+    const first=this.db.query<{expires:number}>(active,now)[0]!;
+    return Math.max(1,Math.min(300,Math.ceil((first.expires-now)/1000)));
+  }
   page(kind:Kind,offset:number,now:number):string[]{
     this.sync();
     // Legacy Library is one canonical singleton, not a prefix namespace.

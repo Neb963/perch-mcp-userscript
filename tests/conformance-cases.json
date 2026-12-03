@@ -418,6 +418,14 @@
       "description": "Advance a bounded lifecycle cursor across restart and reclaim only the eligible reservation from an older writer"
     },
     {
+      "id": "AUTH-006:approval-allocation-scope",
+      "clauses": ["AUTH-006"],
+      "tier": "Unit",
+      "file": "tests/unit/oauth-approval-admission.test.ts",
+      "name": "REM-R29 approval admission retains bounded client and origin counts through a fixed TTL",
+      "description": "Verify client, origin and installation limits, bounded identifiers, classified backoff and expiration"
+    },
+    {
       "id": "AUTH-006:code-expiry",
       "clauses": [
         "AUTH-006"
@@ -524,6 +532,14 @@
       "file": "tests/integration/conformance-obligations.test.ts",
       "name": "AUTH-007:revoke-uncertain",
       "description": "Integration conformance obligation for AUTH-007:revoke-uncertain"
+    },
+    {
+      "id": "AUTH-008:approval-allocation-and-completion",
+      "clauses": ["AUTH-008"],
+      "tier": "Integration",
+      "file": "tests/integration/oauth-approval-admission.test.ts",
+      "name": "REM-R29 exact pending forms survive allocation saturation and completion emits zero CORS",
+      "description": "Verify cold duplicate reuse, successful completion under saturation, canonical issuer and zero CORS on completion"
     },
     {
       "id": "AUTH-008:approval-lifecycle",

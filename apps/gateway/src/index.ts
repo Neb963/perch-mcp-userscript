@@ -71,18 +71,22 @@ export function allowedOrigin(
   issuer?: string | null,
 ): boolean {
   const o = request.headers.get("origin");
+  const url=new URL(request.url), pathname=url.pathname;
+  if(pathname==='/authorize/complete'){
+    if(o===url.origin)return true;
+    return (!o||o==='null')&&request.headers.get('sec-fetch-site')!=='cross-site';
+  }
   if (!o) return true;
   if (
     o === "https://perchance.org" ||
     o === issuer ||
-    o === new URL(request.url).origin ||
+    o === url.origin ||
     (env.ALLOWED_ORIGINS ?? "")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean)
       .includes(o)
   ) return true;
-  const pathname = new URL(request.url).pathname;
   // A privileged Firefox background request can carry an opaque or
   // installation-specific Origin. These endpoints are non-renewing and
   // independently authenticate the exact XPI lease; Origin is not proof.
@@ -92,15 +96,6 @@ export function allowedOrigin(
       (o === "null" || /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o))) {
     return /^Bearer [^\s]+$/i.test(request.headers.get("authorization") ?? "");
   }
-  // Firefox and Chromium may send Origin:null for ordinary HTML form POSTs
-  // under a no-referrer policy. An OAuth completion is authorized by its
-  // one-use 256-bit handle and exact server-side approval, not by Origin.
-  // Still reject an explicitly cross-site Fetch Metadata request.
-  if (
-    pathname === "/authorize/complete" &&
-    request.method === "POST" &&
-    o === "null"
-  ) return request.headers.get("sec-fetch-site") !== "cross-site";
   const publicProtocolPath =
     pathname === "/authorize" ||
     pathname === "/register" ||
@@ -121,7 +116,9 @@ function cors(
   if(response.status===101)return response;
   const o = request.headers.get("origin");
   const headers = new Headers(response.headers);
-  if (o && o !== "null" && allowedOrigin(request, env, issuer)) {
+  if(new URL(request.url).pathname==='/authorize/complete'){
+    for(const name of [...headers.keys()])if(name.startsWith('access-control-'))headers.delete(name);
+  }else if (o && o !== "null" && allowedOrigin(request, env, issuer)) {
     headers.set("Access-Control-Allow-Origin", o);
     headers.set("Vary", "Origin");
     headers.set(
@@ -134,7 +131,7 @@ function cors(
     );
     headers.set(
       "Access-Control-Expose-Headers",
-      "WWW-Authenticate, MCP-Session-Id",
+      headers.has('Retry-After')?'WWW-Authenticate, MCP-Session-Id, Retry-After':'WWW-Authenticate, MCP-Session-Id',
     );
   }
   return new Response(response.body, {
@@ -689,7 +686,9 @@ async function route(
       clientId: string;
       redirectUri: string;
       scope: string[];
-    }>(registry(env), "/internal/oauth/pending", { request: auth });
+    }>(registry(env), "/internal/oauth/pending", {
+      request:auth,originClass:originClass(request),origin:request.headers.get('origin')??'',
+    });
     const connectorConsent = pending.contractVersion === 2;
     return html(
       "<h1>Approve in Perch MCP</h1><p>Open Perch MCP → " + (connectorConsent ? "Connectors" : "Agents") +

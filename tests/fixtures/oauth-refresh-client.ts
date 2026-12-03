@@ -13,7 +13,7 @@ async function session(response:{status:number;json():Promise<unknown>},clientId
   return {clientId,resource,accessToken:body.access_token,refreshToken:body.refresh_token,expiresIn:body.expires_in};
 }
 /** Prepare an approved request against the pinned SDK without issuing a code. */
-export async function approveSyntheticOfflineAccess(h:Harness,f:CapacityFixture,registeredClientId?:string) {
+export async function approveSyntheticOfflineAccess(h:Harness,f:CapacityFixture,registeredClientId?:string,authorizationOrigin?:string) {
   let clientId=registeredClientId;
   if(!clientId){
     const registration=await h.mf.dispatchFetch(base+'/register',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -26,7 +26,8 @@ export async function approveSyntheticOfflineAccess(h:Harness,f:CapacityFixture,
   const resource=base+'/mcp/'+f.agentId;
   const authorize=await h.mf.dispatchFetch(base+'/authorize?'+new URLSearchParams({client_id:clientId,
     redirect_uri:'https://client.test/callback',response_type:'code',scope:'mcp offline_access',state:'synthetic-state',
-    code_challenge:challenge,code_challenge_method:'S256',resource}));
+    code_challenge:challenge,code_challenge_method:'S256',resource}),
+    authorizationOrigin?{headers:{Origin:authorizationOrigin}}:undefined);
   assert.equal(authorize.status,200);
   const html=await authorize.text(),id=/name="id" value="([^"]+)"/.exec(html)?.[1],handle=/name="handle" value="([^"]+)"/.exec(html)?.[1];
   assert.ok(id&&handle);

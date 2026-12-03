@@ -68,6 +68,7 @@ export class ApiError extends Error {
     public recovery = "Review the request and retry only after correcting it.",
     public connectivityRetryAfterSeconds?: number,
     public operationRejectedBeforeEffect = false,
+    public admissionRetryAfterSeconds?:number,
   ) {
     super(message);
   }
@@ -103,7 +104,7 @@ export function errorResponse(error: unknown, traceId = crypto.randomUUID()): Re
             500,
             "Inspect redacted Activity and the operation handle.",
           );
-  return json(
+  const response=json(
     {
       code: e.code,
       message: e.message,
@@ -115,6 +116,9 @@ export function errorResponse(error: unknown, traceId = crypto.randomUUID()): Re
     },
     e.status,
   );
+  if(e.status===429&&e.admissionRetryAfterSeconds!==undefined)
+    response.headers.set('Retry-After',String(e.admissionRetryAfterSeconds));
+  return response;
 }
 
 /** Result delivery can fail independently of the operation's durable outcome. */
@@ -360,15 +364,21 @@ export async function rpc<T = Record<string, unknown>>(
     }) as never,
   );
   const data = (await r.json()) as Record<string, unknown>;
-  if (!r.ok)
+  if (!r.ok){
+    const retryAfter=Number(r.headers.get('Retry-After'));
+    const allocationDelay=path==='/internal/oauth/pending'&&r.status===429&&
+      (data.code==='QUOTA_EXCEEDED'||data.code==='QUEUE_FULL')&&Number.isSafeInteger(retryAfter)&&retryAfter>=1&&retryAfter<=300
+      ?retryAfter:undefined;
     throw new ApiError(
       String(data.code ?? "INTERNAL_ERROR"),
       String(data.message ?? "Internal request failed."),
       r.status,
-      "Review the request and retry only after correcting it.",
+      allocationDelay===undefined?"Review the request and retry only after correcting it.":'Wait for Retry-After before starting a new authorization.',
       data.code==="GATEWAY_DEGRADED" && data.connectivityRetryAfterSeconds===300 ? 300 : undefined,
       (path==='/internal/admit'||path==='/internal/cancel')&&r.headers.get('X-Perch-Operation-Outcome')==='PRE_EFFECT_REJECTED',
+      allocationDelay,
     );
+  }
   return data as T;
 }
 export function registry(env: Env): DurableObjectStub {

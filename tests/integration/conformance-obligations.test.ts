@@ -537,15 +537,16 @@ test('AUTH-007/AUTH-008/SCOPE-001..005 grant budget, 100-approval cap, writer re
       await h.internal(h.registry, '/__fixture_clock', { now: baseAt });
       for (let i = 0; i < 98; i++) {
         const p = await h.internal(h.registry, '/internal/oauth/pending', {
-          request: { resource: c.endpoint, clientId: client.client_id, redirectUri: 'https://client.test/cb', scope: ['mcp'] },
+          request: { resource: c.endpoint, clientId: 'fixture-capacity-' + i, redirectUri: 'https://client.test/cb', scope: ['mcp'] },
+          originClass:i%2===0?'same':'chatgpt',
         });
         assert.ok(p.id);
       }
       await assert.rejects(
         h.internal(h.registry, '/internal/oauth/pending', {
-          request: { resource: c.endpoint, clientId: client.client_id, redirectUri: 'https://client.test/cb', scope: ['mcp'] },
+          request: { resource: c.endpoint, clientId: 'fixture-capacity-overflow', redirectUri: 'https://client.test/cb', scope: ['mcp'] },
         }),
-        /QUEUE_FULL|429/,
+        /QUEUE_FULL/,
       );
       await h.internal(h.registry, '/__fixture_clock', { now: baseAt + 301_000 });
       const expiredCheck = await createApproval();

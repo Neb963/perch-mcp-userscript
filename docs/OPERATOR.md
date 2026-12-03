@@ -41,6 +41,8 @@ The persisted installation contract selects OAuth registration policy. Each Gran
 
 Registry alarms rebuild the OAuth lifecycle schedule from retained Grant records in batches of at most 64. The schedule tracks code reservations, finite consent, revoked retention and SDK repair separately. The current credential epoch gates active Grant maintenance. Previously revoked Grants with pending SDK cleanup and Grants retained after recovery stay available for reconciliation. The schedule is derived and can coexist with compatible earlier Workers that update the canonical Grant records.
 
+New OAuth approval requests share a 60-second allocation window with limits of 12 per registered client, 60 per recognized origin class and 120 per installation. The existing limit of 100 unexpired approvals also applies. A `429` response includes `Retry-After` for new requests. An exact pending request can reuse its original form and deadline. To finish an existing approval, submit its original form on the gateway origin. Completion operates independently of allocation capacity.
+
 ## Acceptance checklist (explicitly authorized operator work)
 
 - Verify exact release hashes and compatible deployed Worker/flags, stable extension ID and activation. Demonstrate real Firefox isolation, restart, storage/recovery, writer exclusion, revocation and stale scope rejection.

@@ -6,6 +6,7 @@ import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
 import { appendOAuthDiagnostic, readOAuthDiagnostics } from "./oauth-diagnostics.js";
 import { inspectSdkExchange, removeRevokedSdkRecords } from './oauth-lifecycle-evidence.js';
+import { approvalHandle, OAUTH_APPROVAL_ADMISSION_KEY, reserveOAuthApproval, type OAuthApprovalAdmissionState } from './oauth-approval-admission.js';
 import { versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
 import { resourceStorageMaintenance, resourceStorageNeedsMaintenance, resourceStorageStatus, resourceLibraryIsNative, resourceLibraryRevision } from "./resource-storage.js";
 import { ResourceError } from "../../../packages/resource-library/src/index.js";
@@ -457,7 +458,8 @@ export class Registry {
       const response = await this.route(request);
       const path = new URL(request.url).pathname;
       if(response.ok && ((path.startsWith("/api/v1/admin/")&&request.method!=="GET") ||
-         ["/internal/oauth/pending","/internal/oauth/consume","/internal/oauth/redirect-commit","/internal/oauth/abort-completion",
+         (path==='/internal/oauth/pending'&&!response.headers.has('X-Perch-Approval-Reused')) ||
+         ["/internal/oauth/consume","/internal/oauth/redirect-commit","/internal/oauth/abort-completion",
           "/internal/oauth/revoke-before","/internal/oauth/revoke-after","/internal/terminal"].includes(path) ||
          (path==='/internal/oauth/token-authorize'&&response.headers.has('X-Perch-Sdk-Reconcile')) ||
          (this.env.CANONICAL_STORAGE_MODE!==undefined&&this.env.CANONICAL_STORAGE_MODE!=="legacy"&&
@@ -710,14 +712,14 @@ export class Registry {
     if (path === "/internal/oauth/pending") {
       const b = await parseBody(request),
         auth = b.request as Record<string, unknown>;
-      if (!auth || typeof auth.resource !== "string")
+      if (!auth || typeof auth.resource !== "string"||typeof auth.clientId!=='string'||auth.clientId.length===0||auth.clientId.length>256)
         throw new ApiError(
           "INVALID_INPUT",
           "Validated OAuth request required.",
         );
       const baseline = this.core();
       const prefix = baseline.issuer + '/mcp/';
-      if (!auth.resource.startsWith(prefix)) throw new ApiError('INVALID_TARGET', 'Unknown Connector resource.');
+      if (!baseline.issuer||!auth.resource.startsWith(prefix)) throw new ApiError('INVALID_TARGET', 'Unknown Connector resource.');
       const a = this.db.get<AgentRecord | undefined>('agent/' + id(auth.resource.slice(prefix.length)));
       if (!a || a.endpoint !== auth.resource || a.suspended)
         throw new ApiError('INVALID_TARGET', 'Unknown Connector resource.');
@@ -733,9 +735,7 @@ export class Registry {
       if (w?.paused || baseline.paused)
         throw new ApiError("PAUSED", "Execution is paused.", 403);
       const ceiling = isV2 ? permissionCeiling(a.permissionCeiling) : w!.permissions;
-      const handle = randomSecret(),
-        handleHash = await digest(handle),
-        requestDigest = await digest(
+      const requestDigest = createHash('sha256').update(
           canonical({
             request: auth,
             contractVersion: isV2 ? 2 : 1,
@@ -745,57 +745,82 @@ export class Registry {
             permissions: ceiling,
             policyRevision: baseline.policyRevision,
           }),
-        ),
-        approvalId = crypto.randomUUID();
-      const approval: Approval = {
-        id: approvalId,
-        code: crypto.randomUUID().slice(0, 8).toUpperCase(),
-        kind: "oauth",
-        digest: requestDigest,
-        agentId: a.id,
-        workspaceId: w?.id ?? '',
-        ...(isV2 ? { contractVersion: 2 as const, connectorRevision: a.revision,
-          credentialEpoch: baseline.credentialEpoch, audience: a.endpoint } : {}),
-        clientId: String(auth.clientId),
-        redirectUri: String(auth.redirectUri),
-        scope: Array.isArray(auth.scope) ? (auth.scope as string[]) : [],
-        expiresAt: Date.now() + 300000,
-        state: "pending",
-        revision: 1,
-        bindingRevision: w?.bindingRevision ?? 0,
-        permissionSnapshot: [...ceiling],
-        policyRevision: baseline.policyRevision,
-        request: auth,
-        handleHash,
-      };
-      this.db.transaction(() => {
+        ).digest('hex');
+      const originalOrigin=b.origin===undefined||b.origin===''?'':str(b.origin,'origin',2048);
+      const intent=createHash('sha256').update(canonical([requestDigest,baseline.issuer,originalOrigin])).digest('hex');
+      const clientId=auth.clientId;
+      const pending=this.db.transaction(() => {
         const c = this.core();
-        this.verifyApprovalScope(approval, c);
+        const now=Date.now();
+        const admission=this.db.get<OAuthApprovalAdmissionState|undefined>(OAUTH_APPROVAL_ADMISSION_KEY)??{
+          handleKey:randomSecret(),pending:{},
+        };
+        const link=admission.pending[intent];
+        if(link&&link.expiresAt>now){
+          const previous=this.db.get<Approval|undefined>('approval/'+link.id);
+          if(previous?.kind==='oauth'&&previous.state==='pending'&&previous.digest===requestDigest&&previous.expiresAt===link.expiresAt){
+            const handle=approvalHandle(admission.handleKey,previous.id,intent);
+            if(createHash('sha256').update(handle).digest('hex')===previous.handleHash){
+              this.verifyApprovalScope(previous,c);
+              return {approval:previous,handle,reused:true};
+            }
+          }
+        }
         this.cleanup();
-        if (
-          this.catalog.approvalFull(Date.now())
-        )
+        const retryAfter=this.catalog.approvalRetryAfter(now);
+        if(retryAfter!==undefined)
           throw new ApiError(
             "QUEUE_FULL",
             "Too many pending authorizations.",
             429,
+            'Wait for Retry-After before starting a new authorization.',undefined,false,retryAfter,
           );
+        reserveOAuthApproval(admission,clientId,b.originClass,now);
+        for(const [key,entry] of Object.entries(admission.pending))if(entry.expiresAt<=now)delete admission.pending[key];
+        const approvalId=crypto.randomUUID();
+        const handle=approvalHandle(admission.handleKey,approvalId,intent);
+        const approval:Approval={
+          id:approvalId,
+          code:crypto.randomUUID().slice(0,8).toUpperCase(),
+          kind:'oauth',
+          digest:requestDigest,
+          agentId:a.id,
+          workspaceId:w?.id??'',
+          ...(isV2?{contractVersion:2,connectorRevision:a.revision,credentialEpoch:baseline.credentialEpoch,audience:a.endpoint}:{}),
+          clientId,
+          redirectUri:String(auth.redirectUri),
+          scope:Array.isArray(auth.scope)?auth.scope as string[]:[],
+          expiresAt:now+300_000,
+          state:'pending',
+          revision:1,
+          bindingRevision:w?.bindingRevision??0,
+          permissionSnapshot:[...ceiling],
+          policyRevision:baseline.policyRevision,
+          request:auth,
+          handleHash:createHash('sha256').update(handle).digest('hex'),
+        };
+        this.verifyApprovalScope(approval,c);
+        admission.pending[intent]={id:approvalId,expiresAt:approval.expiresAt};
+        this.db.put(OAUTH_APPROVAL_ADMISSION_KEY,admission);
         this.db.put("approval/" + approvalId, approval);
         this.bump(c);
+        return {approval,handle,reused:false};
       });
-      return json({
-        id: approvalId,
-        code: approval.code,
-        handle,
+      const response=json({
+        id: pending.approval.id,
+        code: pending.approval.code,
+        handle:pending.handle,
         agentLabel: a.label,
         workspaceLabel: w?.label ?? null,
         contractVersion: isV2 ? 2 : 1,
         permissionCeiling: isV2 ? ceiling : undefined,
-        clientId: approval.clientId,
-        redirectUri: approval.redirectUri,
-        scope: approval.scope,
-        expiresAt: approval.expiresAt,
+        clientId: pending.approval.clientId,
+        redirectUri: pending.approval.redirectUri,
+        scope: pending.approval.scope,
+        expiresAt: pending.approval.expiresAt,
       });
+      if(pending.reused)response.headers.set('X-Perch-Approval-Reused','1');
+      return response;
     }
     if (path === "/internal/oauth/consume") {
       const b = await parseBody(request),

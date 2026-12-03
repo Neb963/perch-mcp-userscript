@@ -255,8 +255,10 @@ test('REM-R23 the cold alarm reclaims one hundred abandoned code reservations wi
     const {h,fixture,grants,token}=await lifecycleFixture({REGISTRY_GRANT_BUDGET:'1'});
     try{
       let first:Record<string,string>|undefined;
+      let clientId:string|undefined;
       for(let index=0;index<100;index++){
-        const approval=await approveSyntheticOfflineAccess(h,fixture,first?.client_id);
+        const approval=await approveSyntheticOfflineAccess(h,fixture,index%10===0?undefined:clientId,index%2===0?base:undefined);
+        clientId=approval.clientId;
         const completed=await approval.complete();
         assert.equal(completed.status,302,`Reservation ${index+1} must be independent of active consent.`);
         const code=new URL(completed.headers.get('location')!).searchParams.get('code');
