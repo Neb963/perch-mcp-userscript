@@ -114,6 +114,7 @@ export class BrowserController {
   readonly tabInstanceId = crypto.randomUUID();
   readonly artifacts: ArtifactStore;
   private lease?: Lease;
+  private provisionalLease?: Lease;
   private identity?: NativeIdentity;
   private vfs?: VirtualFileSystem;
   private heartbeat?: ReturnType<typeof setInterval>;
@@ -193,6 +194,7 @@ export class BrowserController {
     const previousStatus = this.currentStatus;
     const attempt = ++this.attachGeneration;
     let claimGeneration:number|undefined;
+    let provisional:Lease|undefined;
     let published=false;
     const currentAttempt=()=>attempt===this.attachGeneration&&
       (claimGeneration===undefined||this.connectionGeneration===claimGeneration);
@@ -241,7 +243,7 @@ export class BrowserController {
       // Pause is only reached after a complete native and local preflight.
       // Its intermediate status must not be mistaken for a requested Stop.
       claimGeneration=this.connectionGeneration+1;
-      await this.retireConnection(false);
+      await this.retireConnection(false,null);
       if(!currentAttempt())return;
       this.updateStatus({connection:"connecting",workspace:workspaceId,
         reason:"Requesting the verified editor lease."});
@@ -290,33 +292,24 @@ export class BrowserController {
         },claim.leaseCredential); } catch { /* Expiration remains authoritative. */ }
         return;
       }
+      provisional=this.provisionalLease=claim;
       // Never expose current-Binding IDB bytes before a distinct privileged
       // background verifies this exact browser lease against the Registry.
       // A rejected/unknown bind releases the newly obtained lease; no
       // implicit local storage fallback or old-scope adoption.
       if(scoped&&this.storageLease){
         stage="STORAGE_SCOPE";this.lastAttachStage=stage;
-        try{await this.storageLease.bindLease({
+        await this.storageLease.bindLease({
           workspaceId:claim.workspaceId,epoch:claim.epoch,
           tabInstanceId:claim.tabInstanceId,leaseCredential:claim.leaseCredential,
           bindingRevision:claim.bindingRevision,
-        });}
-        catch(error){
-          if(currentAttempt())
-            await this.storageLease.unbindLease().catch(()=>{});
-          try{await this.transport.tab("/api/v1/tab/release",
-            this.ids(claim),claim.leaseCredential);}catch{/* Expiry remains authoritative. */}
-          throw error;
-        }
+        });
         if(!currentAttempt()){
-          try{await this.transport.tab("/api/v1/tab/release",
-            this.ids(claim),claim.leaseCredential);}catch{}
+          await this.releaseProvisionalLease(claim);
           return;
         }
       }
       this.adapter.bind(identity);
-      this.identity = identity;
-      this.lease = claim;
       if (scoped) {
         stage = 'BINDING_STORAGE';
         this.lastAttachStage = stage;
@@ -328,17 +321,21 @@ export class BrowserController {
           if(!currentAttempt())throw new BrowserError('STALE_EPOCH','The attach attempt was replaced.');
           const canRead=claim.permissions.includes('READ_SOURCE');
           const canWrite=canRead&&claim.permissions.includes('WRITE_SOURCE');
+          const ownsStorage=()=>claimGeneration===this.connectionGeneration&&claim.expiresAt>Date.now()&&
+            (published?this.lease===claim&&!this.stopped:this.provisionalLease===claim&&currentAttempt());
           candidateVfs = await VirtualFileSystem.openBound(this.adapter, this.store, storageIdentity, {
             readOnly:!canWrite,attachReadOnly:canRead&&!canWrite,assertCurrent: async () => {
-            if (this.lease!==claim||claimGeneration!==this.connectionGeneration||!published&&!currentAttempt()||claim.expiresAt<=Date.now())
+            if (!ownsStorage())
               throw new BrowserError('STALE_EPOCH', 'Binding storage writer has lost its lease.');
             await this.adapter.assertIdentity();
+            if(!ownsStorage())throw new BrowserError('STALE_EPOCH','Binding storage writer changed during native identity verification.');
             if ((canRead&&await hasHistoricalEpochFence(this.store, storageScope.epochPrefix, claim.epoch)) ||
-                this.lease!==claim||claimGeneration!==this.connectionGeneration||!published&&!currentAttempt()||claim.expiresAt<=Date.now())
+                !ownsStorage())
               throw new BrowserError('STALE_EPOCH', 'Binding storage writer changed during native identity verification.');
           } });
+          if(!ownsStorage())throw new BrowserError('STALE_EPOCH','The attach lease expired or was replaced.');
           candidateHolds = canRead ? (await candidateVfs.unresolved()).length : null;
-          if(!currentAttempt())throw new BrowserError('STALE_EPOCH','The attach attempt was replaced.');
+          if(!ownsStorage())throw new BrowserError('STALE_EPOCH','The attach lease expired or was replaced.');
         } catch (error) {
           let failure = error;
           if (currentAttempt()&&error instanceof BrowserError && error.code === 'EFFECT_UNKNOWN') {
@@ -348,18 +345,15 @@ export class BrowserController {
               failure = fenceError;
             }
           }
-          if (this.lease === claim) {
-            this.lease = undefined;
-            if(this.storageLease)await this.storageLease.unbindLease().catch(()=>{});
-            try { await this.transport.tab('/api/v1/tab/release', this.ids(claim), claim.leaseCredential); }
-            catch { /* The failed lease expires and cannot write. */ }
-          }
           throw failure;
         }
-        if (this.lease!==claim||!currentAttempt())return;
+        if(this.provisionalLease!==claim||!currentAttempt())return;
       }
       const connectedVfs = candidateVfs!;
       published=true;
+      this.provisionalLease=undefined;
+      this.lease=claim;
+      this.identity=identity;
       this.vfs = connectedVfs;
       this.stopped = false;
       this.localPendingHolds=candidateHolds;
@@ -381,6 +375,7 @@ export class BrowserController {
       this.updateStatus({connection:"connected",workspace:workspaceId,dirty:probe.dirty,
         ...(this.localPendingHolds ? {reason:`${this.localPendingHolds} local source operation(s) need review. The agent connection stays online; source writes remain fenced.`} :
           this.localRecoveryWarning ? {reason:'Local storage inspection unavailable. The agent connection stays online; writes remain fail-closed.'} : {})});
+      if(this.lease!==claim||this.stopped)return;
       // Probe actual complete native bytes after obtaining the lease, without
       // turning readback failure into a transport failure. Agent status must be
       // truthful even when a platform-specific source bridge is unavailable.
@@ -414,21 +409,18 @@ export class BrowserController {
           this.localRecoveryWarning = error && typeof error==='object' && 'code' in error
             ? String((error as {code:unknown}).code) : 'LOCAL_READBACK_UNAVAILABLE';
         });
-      this.running = this.poll().catch((error:unknown) => {
+      this.running = this.poll().catch(async (error:unknown) => {
         if (this.lease !== claim || this.stopped) return;
-        this.stopped = true;
-        this.push?.stop();
-        this.pollAbort?.abort();
-        if (this.heartbeat) clearInterval(this.heartbeat);
-        this.heartbeat = undefined;
-        this.lastFailureCode = error instanceof TransportError ? error.code : "POLL_FAILED";
+        const code=error instanceof TransportError?error.code:'POLL_FAILED';
+        this.lastFailureCode = code;
         this.lastFailureConnectivityRetryable = error instanceof TransportError ? error.connectivityRetryable : undefined;
-        this.updateStatus({connection:this.lastFailureConnectivityRetryable===false?"blocked":"offline",workspace:workspaceId,
+        await this.retireConnection(false,{connection:this.lastFailureConnectivityRetryable===false?"blocked":"offline",workspace:workspaceId,
           reason:this.lastFailureConnectivityRetryable===false
             ? "Gateway storage or configuration needs repair. Automatic connection retries stopped; inspect readiness and diagnostics."
-            : `Poll stopped (${this.lastFailureCode}). Read-only reconnect will check the lease and any pending effects.`});
+            : `Poll stopped (${code}). Read-only reconnect will check the lease and any pending effects.`});
       });
     } catch (error) {
+      if(provisional)await this.releaseProvisionalLease(provisional);
       if(!currentAttempt())return;
       const code=error && typeof error==="object" && "code" in error &&
         typeof error.code==="string" ? error.code : "CONNECTION_FAILED";
@@ -439,16 +431,27 @@ export class BrowserController {
       const blocked=this.lastFailureConnectivityRetryable===false || ["BINDING_MISMATCH","EFFECT_UNKNOWN","TAB_BUSY","PAUSED","SCOPE_DENIED","PAIRING_APPROVAL_REQUIRED"].includes(code);
       const reason=`Connection failed at ${stage} (${code}). ${error instanceof Error ? error.message : "Inspect the editor and Workspace before retrying."}`;
       // A failed preflight never evicts an unrelated healthy lease.
-      this.updateStatus(this.lease ? {...previousStatus,reason} :
-        {connection:blocked?"blocked":"offline",workspace:workspaceId,reason});
+      const failedStatus:ControllerStatus={connection:blocked?"blocked":"offline",workspace:workspaceId,reason};
+      if(published)await this.retireConnection(false,failedStatus);
+      else this.updateStatus(this.lease?{...previousStatus,reason}:failedStatus);
       throw error;
     }
+  }
+  private async releaseProvisionalLease(claim:Lease):Promise<void>{
+    if(this.provisionalLease!==claim)return;
+    const generation=this.connectionGeneration;
+    this.provisionalLease=undefined;
+    const scopeUnconfirmed=await this.storageLease?.unbindLease().then(()=>false,()=>true);
+    const leaseUnconfirmed=await this.transport.tab('/api/v1/tab/release',this.ids(claim),claim.leaseCredential)
+      .then(()=>false,()=>true);
+    if(generation===this.connectionGeneration&&(scopeUnconfirmed||leaseUnconfirmed))
+      this.localRecoveryWarning=scopeUnconfirmed?'STORAGE_RELEASE_UNCONFIRMED':'LEASE_RELEASE_UNCONFIRMED';
   }
   async pause(unload = false): Promise<void> {
     this.attachGeneration++;
     await this.retireConnection(unload);
   }
-  private async retireConnection(unload:boolean):Promise<void> {
+  private async retireConnection(unload:boolean,finalStatus?:ControllerStatus|null):Promise<void> {
     if(this.lease)this.operationTrace.record({stage:'SESSION_LOST',operationId:this.scopedControl?.operationId,
       sessionGeneration:this.lease.epoch,causeCode:'LOCAL_STOPPED',retry:'AFTER_RECONCILIATION'});
     const generation = ++this.connectionGeneration;
@@ -461,11 +464,20 @@ export class BrowserController {
     this.heartbeat = undefined;
     this.abort?.abort();
     this.clearScopedControl();
-    const lease = this.lease;
+    const lease = this.lease??this.provisionalLease;
     this.lease = undefined;
+    this.provisionalLease=undefined;
+    this.vfs=undefined;
+    this.identity=undefined;
+    if(this.renewingLease===lease)this.renewingLease=undefined;
     // Local scoped admission is removed before any asynchronous gateway
     // release, so a partial network failure never preserves an active writer.
-    const unbind = this.storageLease ? this.storageLease.unbindLease(unload || undefined).catch(() => undefined) : undefined;
+    let unbindFailed=false,releaseFailed=false;
+    const unbind = this.storageLease ? this.storageLease.unbindLease(unload || undefined).catch(()=>{unbindFailed=true;}) : undefined;
+    const status:ControllerStatus|undefined=finalStatus===null?undefined:finalStatus??{
+      connection:this.transport.configuration().paired?'paused':'unpaired',
+    };
+    if(status)this.updateStatus(status);
     if (!unload && unbind) await unbind;
     // A transport abort never asserts cancellation of a dispatched effect.
     if (lease) {
@@ -474,7 +486,7 @@ export class BrowserController {
         this.ids(lease),
         lease.leaseCredential,
       ).catch(() => {
-        /* authoritative gateway expires lease conservatively */
+        releaseFailed=true;
       });
       if (unload) await Promise.allSettled([unbind, release]);
       else await release;
@@ -483,9 +495,14 @@ export class BrowserController {
     }
     if (generation !== this.connectionGeneration) return;
     this.tools?.dispose?.();
-    this.updateStatus({
-      connection: this.transport.configuration().paired ? "paused" : "unpaired",
-    });
+    if(unbindFailed||releaseFailed){
+      this.localRecoveryWarning=unbindFailed?'STORAGE_RELEASE_UNCONFIRMED':'LEASE_RELEASE_UNCONFIRMED';
+      const current=status??this.currentStatus;
+      this.updateStatus({...current,reason:[current.reason,
+        unbindFailed?'Firefox could not confirm the original storage release.':undefined,
+        releaseFailed?'The Gateway could not confirm the original lease release.':undefined,
+      ].filter(Boolean).join(' ')});
+    }
   }
   private scheduleCapabilityRefresh(lease: Lease): void {
     if (this.stopped || this.lease !== lease || !this.heartbeat || !this.vfs || !this.tools?.developmentCapabilities) return;
@@ -506,7 +523,9 @@ export class BrowserController {
         const current = await this.adapter.probe();
         if(this.stopped||this.lease!==lease)return;
         if(identity&&current.identity&&!equalIdentity(current.identity,identity)){
-          await this.pause();
+          this.lastFailureCode='BINDING_MISMATCH';
+          await this.retireConnection(false,{connection:'blocked',workspace:lease.workspaceId,
+            reason:'Native editor identity changed. Inspect the original operation before reconnecting.'});
           return;
         }
         const same=!!(current.identity&&identity&&equalIdentity(current.identity,identity));
@@ -558,13 +577,7 @@ export class BrowserController {
         });
         return;
       }
-      this.stopped = true;
-      this.push?.stop();
-      this.pollAbort?.abort();
-      this.abort?.abort();
-      if (this.heartbeat) clearInterval(this.heartbeat);
-      this.heartbeat = undefined;
-      this.updateStatus({
+      await this.retireConnection(false,{
         connection: temporary ? "offline" : "blocked", workspace: lease.workspaceId,
         reason: temporary
           ? `Gateway outage (${code}); lease expired. Connection recovery will run without replaying effects.`

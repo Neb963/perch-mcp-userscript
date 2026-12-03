@@ -11,15 +11,17 @@ function fixture(ready=true){
  const states:{connection:string;workspace?:string;reason?:string}[]=[];
  const paths:string[]=[];
  let probeReady=ready;
- const adapter={probe:async()=>({ready:probeReady,identity:probeReady?identity:undefined,dirty:false}),bind:()=>undefined} as unknown as NativeAdapter;
+ const adapter={probe:async()=>({ready:probeReady,identity:probeReady?identity:undefined,dirty:false}),
+   bind:()=>undefined,assertIdentity:async()=>undefined} as unknown as NativeAdapter;
  const transport={
   configuration:()=>({paired:true,origin:'https://gateway.test'}),
   installationId:async()=> 'browser',
   tab:async(path:string)=>{paths.push(path);return {};},
   request:async()=>({items:[],revision:1}),
  } as unknown as GatewayTransport;
- const controller=new BrowserController(adapter,new MemoryStore(),transport,undefined,state=>states.push(state));
- return {controller,transport,states,paths,workspace:{id:'w',binding},setReady:(v:boolean)=>probeReady=v};
+ const store=new MemoryStore();
+ const controller=new BrowserController(adapter,store,transport,undefined,state=>states.push(state));
+ return {controller,transport,store,states,paths,workspace:{id:'w',binding},setReady:(v:boolean)=>probeReady=v};
 }
 test('native preflight failure never becomes a phantom operator Pause and never claims',async()=>{
  const f=fixture(false);
@@ -74,6 +76,38 @@ test('Stop during an in-flight claim fences late lease and releases it without r
  assert.equal(f.controller.diagnostics().leasePresent,false);
  assert.equal(releases.length,1);
  assert.equal(releases[0]!.credential,'late-secret');
+});
+
+test('REM-R01 scoped attachment stays provisional during Binding storage preflight and Stop releases its exact lease',async t=>{
+ const f=fixture();
+ const workspace={...f.workspace,contractVersion:2,assignmentGeneration:2,bindingGeneration:3,connectorId:'connector'};
+ const claim={workspaceId:workspace.id,epoch:4,bindingRevision:5,tabInstanceId:f.controller.tabInstanceId,
+   leaseCredential:'provisional-fixture',expiresAt:Date.now()+120000,permissions:['READ_SOURCE'],
+   contractVersion:2,installationId:'browser',generatorId:identity.generatorId,draftId:identity.draftId,
+   assignmentGeneration:2,bindingGeneration:3,connectorId:workspace.connectorId};
+ let storageStarted!:()=>void,resumeStorage!:(keys:string[])=>void;
+ const readingStorage=new Promise<void>(resolve=>{storageStarted=resolve;});
+ const storageReply=new Promise<string[]>(resolve=>{resumeStorage=resolve;});
+ t.mock.method(f.store,'list',()=>{storageStarted();return storageReply;});
+ f.transport.tab=async(path,body,credential)=>{
+   f.paths.push(path);
+   if(path==='/api/v1/tab/claim')return claim;
+   assert.equal(path,'/api/v1/tab/release');
+   assert.equal(credential,claim.leaseCredential);
+   assert.deepEqual(body,{workspaceId:claim.workspaceId,epoch:claim.epoch,tabInstanceId:claim.tabInstanceId});
+   return {ok:true};
+ };
+ const attach=f.controller.attach(workspace);
+ await readingStorage;
+ assert.equal(f.controller.diagnostics().connection,'connecting');
+ assert.equal(f.controller.diagnostics().leasePresent,false);
+ await f.controller.pause();
+ resumeStorage([]);
+ await attach;
+ assert.equal(f.controller.diagnostics().connection,'paused');
+ assert.equal(f.controller.diagnostics().leasePresent,false);
+ assert.equal(f.states.some(s=>s.connection==='connected'),false);
+ assert.deepEqual(f.paths,['/api/v1/tab/claim','/api/v1/tab/release']);
 });
 
 test('REM-R01 malformed claim expiry, revision and permissions cannot publish a connected session',async()=>{
@@ -203,6 +237,28 @@ test('gateway 500 during a valid lease degrades heartbeat without permanently bl
  await internal.renew(lease);
  assert.equal(f.controller.diagnostics().connection,'offline',
    'expiry during a gateway outage must initiate reconnect, not require operator recovery');
+});
+
+test('REM-R01 terminal renewal loss removes the old lease before release and reports an unconfirmed release',async()=>{
+ const f=fixture();
+ const lease={workspaceId:'w',epoch:1,bindingRevision:1,
+   tabInstanceId:f.controller.tabInstanceId,leaseCredential:'fixture-only',
+   expiresAt:Date.now()+120000,permissions:['READ_SOURCE']};
+ const internal=f.controller as unknown as {lease:typeof lease;stopped:boolean;renew:(current:typeof lease)=>Promise<void>};
+ internal.lease=lease;internal.stopped=false;
+ f.transport.tab=async(path,body,credential)=>{
+   if(path==='/api/v1/tab/heartbeat')throw new TransportError('REVOKED','Exact lease revoked.',403);
+   assert.equal(path,'/api/v1/tab/release');
+   assert.equal(credential,lease.leaseCredential);
+   assert.deepEqual(body,{workspaceId:lease.workspaceId,epoch:lease.epoch,tabInstanceId:lease.tabInstanceId});
+   assert.equal(f.controller.diagnostics().leasePresent,false);
+   assert.equal(f.controller.diagnostics().connection,'blocked');
+   throw new Error('Synthetic loss of the original release acknowledgement.');
+ };
+ await internal.renew(lease);
+ assert.equal(f.controller.diagnostics().leasePresent,false);
+ assert.equal(f.controller.diagnostics().connection,'blocked');
+ assert.equal(f.controller.diagnostics().localRecoveryWarning,'LEASE_RELEASE_UNCONFIRMED');
 });
 
 test('HTTP 500 during read-only poll retries the same lease, without a second claim or effect replay',async()=>{
