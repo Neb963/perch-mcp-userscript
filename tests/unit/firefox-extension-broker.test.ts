@@ -119,6 +119,32 @@ test('REM-R01 scoped requests share one exact background rebind and an obsolete 
   }
 });
 
+test('REM-R01 successful broker responses suspended before replacement cannot publish old reads or confirm writes',async()=>{
+  const prefix=(epoch:number)=>`perch:binding-v2:${currentScope.installationId}:workspace:1:1:${currentScope.nativeIdentityDigest}:epoch:${epoch}`;
+  const replies: Array<()=>void>=[];
+  const observed:string[]=[];
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:()=>undefined},sendMessage:async raw=>{
+    const {action,op,requestId,lease,key}=raw as {action?:string;op?:string;requestId:string;lease?:{epoch:number};key?:string};
+    if(action==='bind')return {ok:true,requestId,epoch:lease!.epoch,epochPrefix:prefix(lease!.epoch),leaseToken:crypto.randomUUID()};
+    observed.push(String(key));
+    if(key?.startsWith(prefix(1)))return new Promise(resolve=>replies.push(()=>resolve({ok:true,requestId,
+      ...(op==='get'?{found:true,value:'old value'}:{})})));
+    return {ok:true,requestId,found:true,value:'successor value'};
+  }};
+  const client=new BackgroundStateClient(runtime),lease={workspaceId:'workspace',epoch:1,tabInstanceId:'tab',bindingRevision:1,leaseCredential:'original'};
+  await client.bindLease(lease);
+  const original=prefix(1)+':root:local';
+  const read=assert.rejects(client.get(original),{code:'STALE_EPOCH'});
+  const write=assert.rejects(client.set(original,{new:'attempt'}),{code:'STORAGE_EFFECT_UNKNOWN'});
+  assert.equal(replies.length,2);
+  await client.bindLease({...lease,epoch:2,leaseCredential:'replacement'});
+  for(const respond of replies)respond();
+  await Promise.all([read,write]);
+  const successor=prefix(2)+':root:local';
+  assert.equal(await client.get(successor),'successor value');
+  assert.deepEqual(observed,[original,original,successor]);
+});
+
 test("background rejects foreign frame and client rejects replayed nonce",async()=>{
   let handler: ((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
   const runtime: ExtensionRuntime={

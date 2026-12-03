@@ -78,6 +78,49 @@ test('Stop during an in-flight claim fences late lease and releases it without r
  assert.equal(releases[0]!.credential,'late-secret');
 });
 
+test('REM-R01 replacing a queued attachment aborts its captured claim before publication',async()=>{
+ const f=fixture(),attempt=new AbortController();
+ let returnClaim!:(value:unknown)=>void,entered!:()=>void;
+ const claim=new Promise<unknown>(resolve=>{returnClaim=resolve;});
+ const entering=new Promise<void>(resolve=>{entered=resolve;});
+ const releaseCredentials:string[]=[];
+ f.transport.tab=async(path,_body,credential)=>{
+   if(path==='/api/v1/tab/claim'){entered();return claim;}
+   assert.equal(path,'/api/v1/tab/release');
+   releaseCredentials.push(credential!);
+   return {};
+ };
+ const pending=f.controller.attach(f.workspace,attempt.signal);
+ await entering;
+ attempt.abort();
+ returnClaim({workspaceId:'w',epoch:7,bindingRevision:8,tabInstanceId:f.controller.tabInstanceId,
+   leaseCredential:'aborted-attempt',expiresAt:Date.now()+120000,permissions:['READ_SOURCE']});
+ await pending;
+ assert.deepEqual(releaseCredentials,['aborted-attempt']);
+ assert.equal(f.controller.diagnostics().leasePresent,false);
+ assert.equal(f.states.some(state=>state.connection==='connected'),false);
+});
+
+test('REM-R01 positive native mismatch retires the captured working lease during preflight',async()=>{
+ const f=fixture();
+ const old={workspaceId:'old-workspace',epoch:7,bindingRevision:2,tabInstanceId:f.controller.tabInstanceId,
+   leaseCredential:'old-lease',expiresAt:Date.now()+120000,permissions:['READ_SOURCE']};
+ const internal=f.controller as unknown as {lease:typeof old;identity:typeof identity;stopped:boolean};
+ internal.lease=old;internal.identity={...identity,generatorId:'other-generator'};internal.stopped=false;
+ const mismatched={id:'w',binding:{...binding,slug:'wrong-requested-binding'}};
+ f.transport.tab=async(path,body,credential)=>{
+   f.paths.push(path);
+   assert.equal(path,'/api/v1/tab/release');
+   assert.equal(credential,old.leaseCredential);
+   assert.deepEqual(body,{workspaceId:old.workspaceId,epoch:old.epoch,tabInstanceId:old.tabInstanceId});
+   assert.equal(f.controller.diagnostics().leasePresent,false);
+   return {};
+ };
+ await assert.rejects(f.controller.attach(mismatched),{code:'BINDING_MISMATCH'});
+ assert.deepEqual(f.paths,['/api/v1/tab/release']);
+ assert.equal(f.controller.diagnostics().connection,'blocked');
+});
+
 test('REM-R01 scoped attachment stays provisional during Binding storage preflight and Stop releases its exact lease',async t=>{
  const f=fixture();
  const workspace={...f.workspace,contractVersion:2,assignmentGeneration:2,bindingGeneration:3,connectorId:'connector'};

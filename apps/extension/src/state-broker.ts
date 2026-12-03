@@ -876,12 +876,21 @@ export class BackgroundStateClient implements KeyValueStore {
     const requestId=crypto.randomUUID();
     const lease=this.lastLease,alias=this.alias,generation=this.scopeGeneration,revision=this.brokerRevision;
     const actualKey=key===undefined?undefined:physicalLocalKey(key,alias);
+    const scoped=!!(lease&&alias&&(op==='list'||actualKey?.startsWith(BINDING_DATA_PREFIX)));
+    const owned=()=>this.lastLease===lease&&this.alias===alias&&this.scopeGeneration===generation;
+    const checkReply=()=>{
+      if(!scoped||owned())return;
+      const read=op==='get'||op==='list'||op==='journal_get'||op==='check_binding_room';
+      throw new BrowserError(read?'STALE_EPOCH':'STORAGE_EFFECT_UNKNOWN',
+        'The original storage session was replaced while its request was pending.');
+    };
     const request={type:REQUEST_TYPE,requestId,op,
       ...(actualKey!==undefined?{key:actualKey}:{}), ...(VALUE_OPERATIONS.has(op)?{value}:{}),
       ...(op==="list"&&lease?{scopeRequired:true}:{}),
       ...(op==="list"&&cursor!==undefined?{cursor}:{})} as StateRequest;
     parseStateRequest(request);
     let raw=await this.runtime.sendMessage(request);
+    checkReply();
     if(raw&&typeof raw==="object"&&!Array.isArray(raw) &&
        (raw as Partial<StateResponse>).requestId===requestId&&
        (raw as Partial<StateResponse>).ok===false&&
@@ -889,10 +898,11 @@ export class BackgroundStateClient implements KeyValueStore {
       // Exactly one fresh gateway validation after background restart.
       // Never retry an unacknowledged write or a revoked permit.
       await this.rebindExact(lease,alias,generation,revision);
-      if(this.lastLease!==lease||this.alias!==alias||this.scopeGeneration!==generation)
+      if(!owned())
         throw new BrowserError("STALE_EPOCH",
           "The original storage session was replaced.");
       raw=await this.runtime.sendMessage(request);
+      checkReply();
     }
     if (!raw || typeof raw!=="object" || Array.isArray(raw))
       throw new BrowserError("STORAGE_EFFECT_UNKNOWN","Extension storage broker gave no response.");

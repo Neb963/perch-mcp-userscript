@@ -6,7 +6,7 @@ import { executeDevelopment, successfulDevelopmentEffect, type DevelopmentContex
 import { ExecutionError } from './compute.js';
 import { operationDigestMatches, type BatchPublicationReceipt, type PostResponseReceipt } from './operation-journal-access.js';
 import type { NotificationChannel } from "./notifications.js";
-import { isRetryableGatewayFailure } from "./connection-failures.js";
+import { isRetryableGatewayFailure, waitForConnectionRetry } from "./connection-failures.js";
 import { uploadCaptureImageResult } from "./image-transfer.js";
 import { errorCodes, permissions, ToolError } from "../../../packages/contracts/src/index.js";
 import { canonicalOperationJson, captureElapsedDeadline, versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
@@ -67,14 +67,6 @@ function leasePermissions(values:unknown,scoped:boolean):values is string[]{
   const allowed:readonly string[]=scoped?v2Permissions:permissions;
   return Array.isArray(values)&&values.length<=allowed.length&&
     values.every(value=>typeof value==='string'&&allowed.includes(value))&&new Set(values).size===values.length;
-}
-function waitForPollRetry(delay:number,signal?:AbortSignal):Promise<void>{
-  if(signal?.aborted)return Promise.resolve();
-  return new Promise(resolve=>{
-    const finish=()=>{clearTimeout(timer);signal?.removeEventListener('abort',finish);resolve();};
-    const timer=setTimeout(finish,delay);
-    signal?.addEventListener('abort',finish,{once:true});
-  });
 }
 const ACTIVE_OPERATION_HEARTBEAT_MS = 5000;
 interface ScopedOperationControl {
@@ -191,18 +183,20 @@ export class BrowserController {
       operationTrace:this.operationTrace.snapshot(),
     };
   }
-  async attach(workspace: Record<string, unknown>): Promise<void> {
+  async attach(workspace: Record<string, unknown>,signal?:AbortSignal): Promise<void> {
+    if(signal?.aborted)return;
     const workspaceId = typeof workspace.id === "string" ? workspace.id : "";
     if (this.executing || this.operatorWork)
       throw Object.assign(new Error("Finish the active operation before changing the editor connection."), {code: "TAB_BUSY"});
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId))
       throw Object.assign(new Error("Choose a valid Workspace."), {code: "INVALID_INPUT"});
     const previousStatus = this.currentStatus;
+    const working=this.lease,workingIdentity=this.identity;
     const attempt = ++this.attachGeneration;
     let claimGeneration:number|undefined;
     let provisional:Lease|undefined;
     let published=false;
-    const currentAttempt=()=>attempt===this.attachGeneration&&
+    const currentAttempt=()=>!signal?.aborted&&attempt===this.attachGeneration&&
       (claimGeneration===undefined||this.connectionGeneration===claimGeneration);
     let stage = "NATIVE_EDITOR";
     this.lastAttachCode = null;
@@ -214,6 +208,13 @@ export class BrowserController {
       // native editor must not silently replace the UI with `paused`.
       const probe = await this.adapter.probe();
       if(!currentAttempt())return;
+      if(working&&this.lease===working&&workingIdentity&&probe.identity&&!equalIdentity(workingIdentity,probe.identity)){
+        claimGeneration=this.connectionGeneration+1;
+        this.lastFailureCode='BINDING_MISMATCH';
+        await this.retireConnection(false,{connection:'blocked',workspace:working.workspaceId,
+          reason:'Native editor identity changed. Inspect the original operation before reconnecting.'});
+        if(!currentAttempt())return;
+      }
       if (!probe.ready || !probe.identity)
         throw Object.assign(new Error("This page is not a ready Perchance editor. Open your generator's Edit view and reconnect."),
           {code:"NATIVE_EDITOR_NOT_READY"});
@@ -408,8 +409,9 @@ export class BrowserController {
       // snapshots before consulting gateway Activity. Old local UUIDs are not
       // gateway Operation IDs. Neither readback nor storage outages drop the lease.
       if (this.localPendingHolds&&!connectedVfs.scope?.readOnly) void connectedVfs.reconcileRetained()
-        .then(()=>this.syncResolvedLocal(connectedVfs,workspaceId))
+        .then(()=>this.syncResolvedLocal(connectedVfs,workspaceId,()=>this.lease===claim&&!this.stopped))
         .then(async()=>{
+          if (this.lease !== claim || this.stopped) return;
           const remaining = (await connectedVfs.unresolved()).length;
           if (this.lease !== claim || this.stopped) return;
           this.localPendingHolds = remaining;
@@ -1235,7 +1237,7 @@ export class BrowserController {
         // Retry *only the read-only poll* and never re-ACK/replay an effect.
         const quotaDelay=error instanceof TransportError && error.connectivityRetryAfterSeconds===300 ? 300000 : 0;
         const backoff=Math.max(quotaDelay,Math.min(10000,250*2**Math.min(this.consecutivePollFailures-1,6)));
-        await waitForPollRetry(Math.min(backoff,Math.max(0,lease.expiresAt-Date.now()-1000)),abort?.signal);
+        await waitForConnectionRetry(Math.min(backoff,Math.max(0,lease.expiresAt-Date.now()-1000)),abort?.signal);
         continue;
       }
       if(!current())return;
@@ -1261,7 +1263,7 @@ export class BrowserController {
       // The existing heartbeat wakes this loop only when authoritative work
       // is pending, recovering a dropped advisory signal within its cadence.
       if (!reply.operations.length && !waitForNotification)
-        await waitForPollRetry(500+Math.random()*250,abort?.signal);
+        await waitForConnectionRetry(500+Math.random()*250,abort?.signal);
     }
   }
   private async execute(raw: unknown, lease: Lease): Promise<void> {
@@ -1589,9 +1591,11 @@ export class BrowserController {
   private async syncResolvedLocal(
     vfs: VirtualFileSystem,
     workspaceId: string,
+    current:()=>boolean,
   ): Promise<void> {
+    if(!current())return;
     const held = (await vfs.unresolved()).filter(j=>!!j.gatewayOperationId);
-    if (!held.length) return; // Browser-local UUIDs are not Gateway Operation IDs.
+    if (!current()||!held.length) return; // Browser-local UUIDs are not Gateway Operation IDs.
     let cursor: string | undefined, revision: number | undefined;
     for (let pageNumber = 0; pageNumber < 100; pageNumber++) {
       const page = (await this.transport.request(
@@ -1603,6 +1607,7 @@ export class BrowserController {
         revision: number;
         cursor?: string | null;
       };
+      if(!current())return;
       if (revision !== undefined && page.revision !== revision)
         throw new Error(
           "Activity changed during resolution recovery. Refresh and reconnect.",
@@ -1617,6 +1622,7 @@ export class BrowserController {
       );
       if (resolved) {
         const snapshot = await vfs.snapshot();
+        if(!current())return;
         if ((resolved.resolution as {observedRevision?:unknown}).observedRevision !== snapshot.revision)
           throw new BrowserError('STALE_REVISION','The remote acknowledgement does not match the current native draft.');
         const decision = resolved.resolution as {
@@ -1627,8 +1633,10 @@ export class BrowserController {
           throw new Error("Resolution digest differs from current source.");
         // A resolved gateway operation is not authority to erase unrelated
         // local journal failures merely because they predate its timestamp.
-        for (const journal of held.filter(j=>j.gatewayOperationId===String(resolved.operationId)))
+        for (const journal of held.filter(j=>j.gatewayOperationId===String(resolved.operationId))){
+          if(!current())return;
           await vfs.acknowledgeReconciliation(journal.id, snapshot.revision);
+        }
         return;
       }
       cursor = page.cursor ?? undefined;
