@@ -167,6 +167,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **SCOPE-007.03** [Browser] privileged storage, revocation & offline recovery across unload & restart. Cases: `SYS-001:firefox-lifecycle`, `SCOPE-006:browser-lease-lifecycle`.
 - **SCOPE-007.04** [Unit] Keep staged Operation and Binding identity independent of proof expiry. Acquire and verify each replacement proof against the same authenticated scope and intent. Pin the proof to the transaction at invocation and validate it again inside the transaction. Fresh postflight verifies a committed result without changing its original authorization. Preserve the stage creation deadline. Cases: `SCOPE-007:staging-proof-renewal`, `SCOPE-007:maintenance-proof-renewal`.
 - **SCOPE-007.05** [Unit] Sign and verify source archives in the background under current approved pairing and exact Binding authority. Preserve the original signing key and deny generic reads, writes, deletes and enumeration. Cases: `SCOPE-007:background-archive-signing`.
+- **SCOPE-007.06** [Unit] Read, record and clear Workspace Stop through the dedicated background command under the exact approved pairing and verified active document. Deny generic access to Stop keys and preserve the conservative interpretation of an older marker. Cases: `SCOPE-007:background-workspace-stop`.
 
 
 ## Public MCP contract (MCP)

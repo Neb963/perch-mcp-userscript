@@ -249,10 +249,10 @@ test("actual privileged runtime separates local readiness/navigation from truste
   assert.equal((await h.send(request("status"))).approved,true);
   await stateClient.set(receipt,{intent:true});
   assert.deepEqual(await stateClient.get(receipt),{intent:true});
-  const stop="perch:operator-stop:"+hash+":workspaceA";
-  await stateClient.set(stop,true);
-  assert.equal(await stateClient.get(stop),true);
-  await stateClient.delete(stop);
+  await stateClient.operatorStop(hash,'workspaceA','stop');
+  assert.equal(await stateClient.operatorStop(hash,'workspaceA','read'),true);
+  await stateClient.operatorStop(hash,'workspaceA','clear');
+  assert.equal(await stateClient.operatorStop(hash,'workspaceA','read'),false);
   // The full server claim must cross the client boundary as exactly five
   // fields; the strict real background handler rejects extra fields.
   let sent:Record<string,unknown>|undefined;

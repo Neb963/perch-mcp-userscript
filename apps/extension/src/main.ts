@@ -10,6 +10,7 @@ import { GatewayTransport, TransportError, gatewayOrigin } from "./transport.js"
 import { BrowserController } from "./controller.js";
 import { DocumentDraftStore } from "./resource-drafts.js";
 import { RuntimeTools } from "./runtime-tools.js";
+import type { WorkspaceStopAction } from './state-broker.js';
 import {
   mountManager,
   type ManagerClient,
@@ -36,6 +37,7 @@ export interface BrowserPlatform {
   readonly createComputeWorker: (source:string) => ComputeWorkerLike;
   readonly storageDiagnostics?:()=>unknown;
   readonly localPairingStatus:()=>Promise<boolean>;
+  readonly operatorStop:(scopeDigest:string,workspaceId:string,action:WorkspaceStopAction)=>Promise<boolean>;
   readonly openPairingSetup:()=>Promise<void>;
   readonly storageLease: {
     bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;
@@ -69,11 +71,14 @@ async function start(platform: BrowserPlatform): Promise<void> {
   const transport = new GatewayTransport(store);
   const receiptId = /^[0-9a-f-]{36}$/;
   const transitionActions = new Set(["assign", "detach", "rebind", "transfer", "unassign"]);
-  async function transitionPrefix() {
+  async function controlScope() {
     const config = transport.configuration();
     if (!config.paired || !config.browserInstallationId)
       throw new Error("Pairing identity is unavailable.");
-    return "perch:manager-transition:" + await digest(JSON.stringify([config.origin, config.browserInstallationId])) + ":";
+    return digest(JSON.stringify([config.origin,config.browserInstallationId]));
+  }
+  async function transitionPrefix() {
+    return 'perch:manager-transition:'+await controlScope()+':';
   }
   let approvalNeeded=false;
   async function requireLocalPairingApproval():Promise<void>{
@@ -85,11 +90,10 @@ async function start(platform: BrowserPlatform): Promise<void> {
       approvalNeeded=false;
     }catch(error){approvalNeeded=true;throw error;}
   }
-  async function stopKey(workspaceId:unknown):Promise<string>{
+  async function stopMarker(workspaceId:unknown,action:WorkspaceStopAction='read'):Promise<boolean>{
     if(typeof workspaceId!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId))
       throw new BrowserError("INVALID_INPUT","Invalid Workspace stop identity.");
-    const prefix=await transitionPrefix();
-    return prefix.replace("perch:manager-transition:","perch:operator-stop:")+workspaceId;
+    return platform.operatorStop(await controlScope(),workspaceId,action);
   }
   async function transitionKeys(prefix: string) {
     await requireLocalPairingApproval();
@@ -251,7 +255,7 @@ async function start(platform: BrowserPlatform): Promise<void> {
         const w=await transport.request('GET',
           '/api/v1/admin/workspaces/'+encodeURIComponent(capturedWorkspace)) as Record<string,unknown>;
         if(w.id!==capturedWorkspace)throw new Error('Workspace changed while reconnecting.');
-        if(await store.get<boolean>(await stopKey(capturedWorkspace))){
+        if(await stopMarker(capturedWorkspace)){
           reconnectWorkspace=undefined;return;
         }
         await connect(w,true,epoch);
@@ -374,8 +378,10 @@ async function start(platform: BrowserPlatform): Promise<void> {
         if(!stillCurrent())
           throw new BrowserError("CONNECTION_CANCELLED","Connection superseded.");
         manualAttachPhase="STOP_MARKER";
-        if(typeof workspace.id==="string")
-          await clearManualStopMarker(store,await stopKey(workspace.id),stillCurrent);
+        if(typeof workspace.id==="string"){
+          const workspaceId=workspace.id;
+          await clearManualStopMarker(()=>stopMarker(workspaceId),()=>stopMarker(workspaceId,'clear'),stillCurrent);
+        }
         manualAttachPhase="GATEWAY_AND_LEASE";
         await connect(workspace, false, epoch);
         if(!stillCurrent())throw new BrowserError("CONNECTION_CANCELLED","Connection superseded.");
@@ -416,7 +422,7 @@ async function start(platform: BrowserPlatform): Promise<void> {
       const release = controller.pause();
       let markerFailed = false;
       if (id) {
-        try { await store.set(await stopKey(id), true); }
+        try { await stopMarker(id,'stop'); }
         catch { markerFailed = true; }
       }
       // An auxiliary storage failure cannot defer local admission stop.
@@ -569,7 +575,7 @@ async function start(platform: BrowserPlatform): Promise<void> {
         return;
       }
       await requireLocalPairingApproval();
-      if (await store.get<boolean>(await stopKey(candidate.id))) {
+      if (await stopMarker(candidate.id)) {
         bootstrapCode='OPERATOR_STOP';
         manager?.setStatus({connection:'paused',workspace:matchedWorkspaceId,
           reason:'This Workspace was stopped in the browser. Select Connect this editor to resume.'});

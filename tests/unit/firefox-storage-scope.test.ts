@@ -21,7 +21,7 @@ test("current exact Connector/Workspace/Binding/Epoch can read and mutate its ow
     assert.equal(classifyScopedKey(key(),op,scope),"current");
   assert.equal(classifyScopedKey(key(own,"workspaceA",3,5,hash,7,"root:checkpoint:abc"),
     "get",scope),"current");
-  assert.equal(classifyScopedKey("perch:autoconnect-stop:workspaceA","set",scope),"current");
+  assert.equal(classifyScopedKey("perch:autoconnect-stop:workspaceA","set",scope),"deny");
 });
 
 test("foreign installations, Workspaces, Assignments, Bindings and identity digests deny all operations",()=>{
@@ -84,7 +84,7 @@ test("metadata enumeration reveals only own current and historical scope, never 
     "perch:autoconnect-stop:workspaceB", "perch:fetch-approved-hosts"];
   assert.deepEqual(filterScopedKeys(list,scope),[
     key(),key(own,"workspaceA",3,5,hash,6),
-    "perch:autoconnect-stop:workspaceA","perch:fetch-approved-hosts",
+    "perch:fetch-approved-hosts",
   ]);
   assert.deepEqual(filterScopedKeys(list,null),["perch:fetch-approved-hosts"]);
 });

@@ -34,7 +34,19 @@ const OPERATOR_RECEIPT=/^perch:manager-transition:[a-f0-9]{64}:[a-f0-9]{8}-[a-f0
  * Connector state. They must be readable before a lease and after Stop.
  * They are not enumerable and cannot carry source, credentials or journals.
  */
-const OPERATOR_STOP=/^perch:operator-stop:([a-f0-9]{64}):([A-Za-z0-9_-]{1,128})$/;
+const STOP_CONTROL_KEY='perch:control:workspace-stop';
+const STOP_MARKER_PREFIX='perch:operator-stop:';
+const LEGACY_STOP_PREFIX='perch:autoconnect-stop:';
+export type WorkspaceStopAction='read'|'stop'|'clear';
+interface StopControlRequest {scopeDigest:string;workspaceId:string;action:WorkspaceStopAction}
+function stopControl(value:unknown):value is StopControlRequest {
+  if(!value||typeof value!=='object'||Array.isArray(value))return false;
+  const row=value as Record<string,unknown>;
+  return Object.keys(row).sort().join(',')==='action,scopeDigest,workspaceId'&&
+    typeof row.scopeDigest==='string'&&/^[a-f0-9]{64}$/.test(row.scopeDigest)&&
+    typeof row.workspaceId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(row.workspaceId)&&
+    (row.action==='read'||row.action==='stop'||row.action==='clear');
+}
 
 /** A privileged active-document proof alone cannot grant access to state
  * explicitly stamped with a DIFFERENT extension installation identity.
@@ -64,7 +76,7 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "backup_proof" | "publish_root" | "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
+export type StorageOperation = "operator_stop" | "backup_proof" | "publish_root" | "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
   requestId: string;
@@ -159,10 +171,11 @@ export function parseStateRequest(value: unknown): StateRequest {
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
       !REQUEST_ID.test(row.requestId) ||
-      !["backup_proof","publish_root","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
+      !["operator_stop","backup_proof","publish_root","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
-  const allowed=op==="backup_proof"||op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? ["type","requestId","op","key","value"] :
+  const valueOp=op==="operator_stop"||op==="backup_proof"||op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint";
+  const allowed=valueOp ? ["type","requestId","op","key","value"] :
     op==="list" ? ["type","requestId","op","scopeRequired","cursor"] :
       op==="prune_checkpoints"||op==="collect_orphans"||op==="prune_operations"||op==="prune_transfers" ? ["type","requestId","op","key"] :
       ["type","requestId","op","key"];
@@ -174,7 +187,8 @@ export function parseStateRequest(value: unknown): StateRequest {
   } else {
     if (typeof row.key!=="string") throw invalid();
     encodedEntryBytes(row.key,null); // bound and namespace-check the key
-    if (op==="backup_proof"||op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint" ? !hasOwn(row,"value") : hasOwn(row,"value")) throw invalid();
+    if(valueOp!==hasOwn(row,"value"))throw invalid();
+    if(op==='operator_stop'&&(row.key!==STOP_CONTROL_KEY||!stopControl(row.value)))throw invalid();
     if(op==="pin_checkpoint"&&!validPinRequest(row.value))throw invalid();
     if(op==="check_binding_room"&&!validRoomRequest(row.value))throw invalid();
     if(op==="publish_root"&&!validRootPublication(row.value))throw invalid();
@@ -240,6 +254,41 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // claimed inside a page-origin or content message. Missing/corrupt
         // identity must not expose historical foreign-installation data.
         const key=req.key??"";
+        if(req.op==='operator_stop'){
+          const command=req.value as StopControlRequest;
+          const expected='perch:manager-transition:'+command.scopeDigest+':';
+          const prefix=await operatorReceiptPrefix();
+          if(!prefix)throw new BrowserError('PAIRING_APPROVAL_REQUIRED','Approve the active pairing before accessing Stop.');
+          if(prefix!==expected)throw new BrowserError('SCOPE_DENIED','Stop requires the exact approved pairing.');
+          const fence=generation?.installation.fence();
+          const scoped=withTransactionFence(store,fence?()=>fence:undefined);
+          const verify=async(mutated:boolean)=>{
+            try{
+              if(expected!==await operatorReceiptPrefix()||!await authorize(sender,req))throw Error('authority changed');
+              fence?.check();
+            }catch{
+              throw new BrowserError(mutated?'STORAGE_EFFECT_UNKNOWN':'SCOPE_DENIED','Stop authority changed.');
+            }
+          };
+          const marker=STOP_MARKER_PREFIX+command.scopeDigest+':'+command.workspaceId;
+          const legacy=LEGACY_STOP_PREFIX+command.workspaceId;
+          await verify(false);
+          if(command.action==='read'){
+            const stopped=await store.get(marker)===true||await store.get(legacy)===true;
+            await verify(false);
+            return {ok:true,requestId,value:stopped};
+          }
+          if(command.action==='stop')await scoped.set(marker,true);
+          else{
+            await scoped.delete(legacy);
+            await verify(true);
+            await scoped.delete(marker);
+          }
+          await verify(true);
+          return {ok:true,requestId};
+        }
+        if(key.startsWith(STOP_MARKER_PREFIX)||key.startsWith(LEGACY_STOP_PREFIX))
+          return {ok:false,requestId,code:'SCOPE_DENIED'};
         if(req.op==="compute_private"||req.op==="stage_write"||req.op==="write_private"||req.op==="journal_get"||req.op==="journal_set"){
           const id=journalOperationId(key);
           if(!id)return {ok:false,requestId,code:"SCOPE_DENIED"};
@@ -317,8 +366,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           return {ok:true,requestId};
         }
         const receiptRequest=OPERATOR_RECEIPT.test(key);
-        const stopRequest=OPERATOR_STOP.exec(key);
-        const controlRequest=receiptRequest||!!stopRequest;
+        const controlRequest=receiptRequest;
         const globalRequest=req.op!=="backup_proof"&&req.op!=="publish_root"&&req.op!=="check_binding_room"&&req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&req.op!=="collect_orphans"&&req.op!=="prune_operations"&&req.op!=="prune_transfers"&&classifyScopedKey(key,req.op,null)==="global";
         // A stale lease must not prevent pairing recovery or exact
         // installation-owned operator metadata access. No bound data are
@@ -326,12 +374,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         const operatorPrefix=controlRequest||req.op==="list"?await operatorReceiptPrefix():null;
         const operatorReceipt=(key:string)=>!!operatorPrefix &&
           OPERATOR_RECEIPT.test(key) && key.startsWith(operatorPrefix);
-        const operatorStop=!!stopRequest&&!!operatorPrefix&&
-          operatorPrefix==="perch:manager-transition:"+stopRequest[1]+":";
         if(controlRequest&&!operatorPrefix)
           return {ok:false,requestId:req.requestId,code:"PAIRING_APPROVAL_REQUIRED"};
-        if(stopRequest&&(!operatorStop||(req.op==="set"&&req.value!==true)))
-          return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
         const needsInstallationFence=(!controlRequest&&!globalRequest)||req.op==="list" ||
           req.key?.startsWith(BINDING_DATA_PREFIX) ||
           req.key?.startsWith(BACKUP_SIGNING_PREFIX);
@@ -507,15 +551,10 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           return {ok:true,requestId:req.requestId};
         }
         if (!ownedInstallationKey(key,installationId) ||
-            (!operatorStop&&!operatorReceipt(key) && classifyScopedKey(key,req.op,verified)==="deny"))
+            (!operatorReceipt(key) && classifyScopedKey(key,req.op,verified)==="deny"))
           return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
         if (req.op==="get") {
-          // Migrate the meaning of an older stop marker conservatively; only
-          // a boolean is projected, never the old scoped record or key names.
-          const stored=await store.get<unknown>(key);
-          const value=operatorStop
-            ? (stored===true||await store.get<unknown>("perch:autoconnect-stop:"+stopRequest![2])===true?true:undefined)
-            : stored;
+          const value=await store.get<unknown>(key);
           if (value!==undefined && new TextEncoder().encode(JSON.stringify(value)).byteLength>MAX_RESULT_BYTES)
             throw new BrowserError("LIMIT_EXCEEDED",
               "Large storage values require existing chunked journal reads.");
@@ -533,14 +572,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // mutation, not only after a possibly committed storage effect.
         if(verified||controlRequest)await postflight(false);
         if (req.op==="set") await scopedStore.set(key,req.value);
-        else if (req.op==="delete") {
-          if(operatorStop){
-            await scopedStore.delete("perch:autoconnect-stop:"+stopRequest![2]);
-            // The first delete may have committed even if authority is now lost.
-            await postflight(true);
-          }
-          await scopedStore.delete(key);
-        }
+        else if(req.op==="delete")await scopedStore.delete(key);
         await postflight(true);
         return {ok:true,requestId:req.requestId};
       } catch(error) {
@@ -654,7 +686,7 @@ export class BackgroundStateClient implements KeyValueStore {
     catch(error){
       const raw=error instanceof BrowserError?error.code:"STORAGE_EFFECT_UNKNOWN";
       const code=/^[A-Z][A-Z0-9_]{1,47}$/.test(raw)?raw:"STORAGE_EFFECT_UNKNOWN";
-      const category=key===undefined?"LIST":key.startsWith("perch:operator-stop:")?"STOP_MARKER":
+      const category=key===undefined?"LIST":op==='operator_stop'?"STOP_MARKER":
         key.startsWith("perch:manager-transition:")?"TRANSITION_RECEIPT":
         key.startsWith("perch:binding-v2:")?"BINDING_DATA":
         key==="perch:pairing"?"PAIRING":key==="perch:installation-id"?"INSTALLATION_ID":"OTHER";
@@ -669,7 +701,7 @@ export class BackgroundStateClient implements KeyValueStore {
     const requestId=crypto.randomUUID();
     const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
     const request={type:REQUEST_TYPE,requestId,op,
-      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="backup_proof"||op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
+      ...(actualKey!==undefined?{key:actualKey}:{}), ...(op==="operator_stop"||op==="backup_proof"||op==="publish_root"||op==="check_binding_room"||op==="compute_private"||op==="stage_write"||op==="write_private"||op==="set"||op==="journal_set"||op==="pin_checkpoint"?{value}:{}),
       ...(op==="list"&&this.lastLease?{scopeRequired:true}:{}),
       ...(op==="list"&&cursor!==undefined?{cursor}:{})} as StateRequest;
     parseStateRequest(request);
@@ -717,6 +749,13 @@ export class BackgroundStateClient implements KeyValueStore {
     return (response.found ? response.value : undefined) as T | undefined;
   }
   async set<T>(key:string,value:T):Promise<void> {await this.ask("set",key,value);}
+  async operatorStop(scopeDigest:string,workspaceId:string,action:WorkspaceStopAction):Promise<boolean>{
+    const response=await this.ask('operator_stop',STOP_CONTROL_KEY,{scopeDigest,workspaceId,action});
+    if(action!=='read')return false;
+    if(!response.ok||typeof response.value!=='boolean')
+      throw new BrowserError('STORAGE_CORRUPT','Stop state is unavailable.');
+    return response.value;
+  }
   async publishBindingRoot(prefix:string,epoch:number,name:string,stageId:string,digest:string):Promise<boolean>{
     const key=prefix+":epoch:"+epoch;
     if(this.alias?.epochPrefix!==key)

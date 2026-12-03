@@ -107,6 +107,7 @@ async function bootstrap():Promise<void>{
   const platform:BrowserPlatform={
     store,page,
     storageLease:store,
+    operatorStop:(scope,workspace,action)=>store.operatorStop(scope,workspace,action),
     storageDiagnostics:()=>store.diagnostics(),
     localPairingStatus:async()=> (await pairingSetup("status")).approved===true,
     openPairingSetup:async()=>{await pairingSetup("open");},

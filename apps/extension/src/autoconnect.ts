@@ -36,17 +36,16 @@ export function reconnectCandidate(
  * Do not mutate IDB merely to clear an absent marker. A failed marker
  * read/clear is not success, and an older click cannot claim a lease.
  */
-export async function clearManualStopMarker(store:import("./native-types.js").KeyValueStore,
-  key:string, stillCurrent:()=>boolean):Promise<void>{
+export async function clearManualStopMarker(read:()=>Promise<boolean>,
+  clear:()=>Promise<unknown>,stillCurrent:()=>boolean):Promise<void>{
   const current=()=>{if(!stillCurrent())throw Object.assign(new Error("Connection superseded."),{code:"CONNECTION_CANCELLED"});};
   current();
-  const value=await store.get<unknown>(key);
+  const stopped=await read();
   current();
-  if(value===undefined)return;
-  if(value!==true)throw Object.assign(new Error("Workspace stop marker is invalid."),{code:"STORAGE_CORRUPT"});
-  await store.delete(key);
+  if(!stopped)return;
+  await clear();
   current();
-  if(await store.get(key)!==undefined)
+  if(await read())
     throw Object.assign(new Error("Workspace stop marker was not cleared."),{code:"STORAGE_EFFECT_UNKNOWN"});
   current();
 }

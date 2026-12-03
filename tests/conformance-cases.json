@@ -2809,6 +2809,14 @@
       "description": "Integration conformance verification for SCOPE-006:lease-fencing"
     },
     {
+      "id": "SCOPE-007:background-workspace-stop",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-extension-broker.test.ts",
+      "name": "pre-lease stop metadata is pairing-owned, non-enumerable, and survives restart/legacy migration",
+      "description": "Verify typed Stop, resume and prior marker handling with no generic visibility across caller and pairing boundaries"
+    },
+    {
       "id": "SCOPE-007:background-archive-signing",
       "clauses": [
         "SCOPE-007"

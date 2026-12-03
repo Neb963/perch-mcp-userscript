@@ -46,7 +46,6 @@ const id=/^[A-Za-z0-9_-]{1,128}$/;
 const digest=/^[a-f0-9]{64}$/;
 const generation=/^(?:0|[1-9][0-9]{0,15})$/;
 const bound=/^perch:binding-v2:([A-Za-z0-9_-]{1,128}):([A-Za-z0-9_-]{1,128}):(0|[1-9][0-9]{0,15}):(0|[1-9][0-9]{0,15}):([a-f0-9]{64}):epoch:([1-9][0-9]{0,15}):(.+)$/;
-const stopKey=/^perch:autoconnect-stop:([A-Za-z0-9_-]{1,128})$/;
 const globalKeys=new Set([
   "perch:installation-id","perch:pairing","perch:suggested-origin",
   "perch:transport-failures-v1","perch:last-connected-workspace",
@@ -83,9 +82,7 @@ export function classifyScopedKey(
   // retracts the Workspace read ceiling, not even historical bound bytes
   // or their key names remain accessible through the content broker.
   if(!scope.permissions.includes("READ_SOURCE"))return "deny";
-  const stop=stopKey.exec(key);
-  if(stop)return stop[1]===scope.workspaceId?"current":"deny";
-  if(key.startsWith("perch:autoconnect-stop:"))return "deny";
+  if(key.startsWith("perch:autoconnect-stop:")||key.startsWith('perch:operator-stop:'))return "deny";
   const match=bound.exec(key);
   if(match){
     const [,installation,workspace,assignment,binding,hash,epochText,suffix]=match;

@@ -98,7 +98,7 @@ test("storage broker enforces independent app-level grant on trusted extension s
   await assert.rejects(()=>new BackgroundStateClient(runtime).get("perch:autoconnect-stop:foreign"),
     (error:unknown)=>!!error && typeof error==="object" && "code" in error &&
       error.code==="SCOPE_DENIED");
-  assert.equal(await new BackgroundStateClient(runtime).get("perch:autoconnect-stop:workspace"),undefined);
+  await assert.rejects(()=>new BackgroundStateClient(runtime).get('perch:autoconnect-stop:workspace'),/denied/i);
 });
 
 test("background storage broker hides foreign extension-install binding and backup state",async()=>{
@@ -211,21 +211,35 @@ test("pre-lease stop metadata is pairing-owned, non-enumerable, and survives res
   const store=new MemoryStore();await store.set("perch:installation-id",currentScope.installationId);
   const hash="c".repeat(64),prefix="perch:manager-transition:"+hash+":";
   const key="perch:operator-stop:"+hash+":workspace";
+  const legacy='perch:autoconnect-stop:workspace';
   let approved=true;
+  let activeSender=sender;
   let handler:((m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
   const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
-    sendMessage:async m=>handler?.(m,sender)};
-  installExtensionStateBroker(runtime,store,async()=>true,async()=>null,async()=>approved?prefix:null);
+    sendMessage:async m=>handler?.(m,activeSender)};
+  installExtensionStateBroker(runtime,store,async given=>given.tab?.id===sender.tab?.id&&given.documentId===sender.documentId,
+    async()=>null,async()=>approved?prefix:null);
   const client=new BackgroundStateClient(runtime);
-  await store.set("perch:autoconnect-stop:workspace",true);
-  assert.equal(await client.get(key),true);
-  await client.delete(key);assert.equal(await client.get(key),undefined);
-  await client.set(key,true);
-  assert.equal(await new BackgroundStateClient(runtime).get(key),true);
-  assert.ok(!(await client.list()).includes(key));
-  await assert.rejects(()=>client.set(key,{source:"not allowed"}),/denied/i);
-  await assert.rejects(()=>client.get("perch:operator-stop:"+"d".repeat(64)+":workspace"),/denied/i);
-  approved=false;await assert.rejects(()=>client.get(key),/Approve the current gateway/);
+  await store.set(legacy,true);
+  assert.equal(await client.operatorStop(hash,'workspace','read'),true);
+  for(const raw of [key,legacy]){
+    await assert.rejects(()=>client.get(raw),/denied/i);
+    await assert.rejects(()=>client.set(raw,true),/denied/i);
+    await assert.rejects(()=>client.delete(raw),/denied/i);
+    assert.ok(!(await client.list()).includes(raw));
+  }
+  await client.operatorStop(hash,'workspace','clear');
+  assert.equal(await client.operatorStop(hash,'workspace','read'),false);
+  await client.operatorStop(hash,'workspace','stop');
+  assert.equal(await new BackgroundStateClient(runtime).operatorStop(hash,'workspace','read'),true);
+  await assert.rejects(()=>client.operatorStop('d'.repeat(64),'workspace','read'),/denied/i);
+  for(const invalid of [{...sender,id:'page-world'}, {...sender,url:'moz-extension://extension/manager.html'},
+    {...sender,documentId:'retired-document'}, {...sender,tab:{...sender.tab,id:663}}]){
+    activeSender=invalid;
+    await assert.rejects(()=>client.operatorStop(hash,'workspace','read'),/denied/i);
+  }
+  activeSender=sender;
+  approved=false;await assert.rejects(()=>client.operatorStop(hash,'workspace','read'),/Approve the current gateway/);
   assert.equal(await store.get(key),true);
 });
 test("pairing recovery writes and credential reads do not depend on an obsolete editor lease",async()=>{
