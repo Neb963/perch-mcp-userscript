@@ -88,11 +88,11 @@ test("a transient outage is retried only while the existing lease remains valid"
   f = fixture(async () => {
     calls++;
     if(calls<=4) throw new TransportError("GATEWAY_UNAVAILABLE", "synthetic network outage");
-    f.internal.stopped = true;
+    if(calls===6)f.internal.stopped=true;
     return {operations:[],expiresAt:Date.now()+180000};
   });
   await f.internal.poll();
-  assert.equal(calls,5,'temporary loss should not permanently stop after the third poll');
+  assert.equal(calls,6,'the valid fifth reply must settle before the sixth request stops polling');
   assert.equal(f.controller.diagnostics().consecutivePollFailures,0);
   assert.equal(f.controller.diagnostics().reasonCode,null);
   assert.ok(f.statuses.some(s=>s.connection==='degraded'));

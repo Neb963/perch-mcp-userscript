@@ -280,6 +280,9 @@ export class Workspace {
   }
   async alarm(): Promise<void> {
     return withSqlUsage(this.env.SQL_TELEMETRY_ENABLED==="true","workspace","alarm",async()=>{
+      // The alarm callback consumes the prior observation. Reconcile from
+      // the obligations that survive this pass, including the empty case.
+      this.scheduledAlarm=undefined;
       if(this.operations.migrating)this.operations.prepareStep();
       if(!this.operations.accountingReady) {
         try { this.operations.prepareAccounting(); }

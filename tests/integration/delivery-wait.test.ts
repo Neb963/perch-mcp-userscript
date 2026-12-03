@@ -116,7 +116,8 @@ test('SDK delivery wait does not poll SQL and reauthorizes the exact Grant befor
       operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),files:[{path:'main.pjs'}]});
     const operationId=String(admitted.operationId);
     const ws=h.wns.get(h.wns.idFromName(f.workspaceId));
-    const metrics=async()=>await h.internal(ws,'/__fixture_metrics',{}) as {sqlReads:number;sqlWrites:number;sqlStatements:number};
+    const metrics=async()=>await h.internal(ws,'/__fixture_metrics',{}) as
+      {requestSqlReads:number;requestSqlWrites:number;requestSqlStatements:number};
     const authCount=async()=>Number((await h.internal(h.registry,'/__fixture_delivery_authorizations',{grantId:grant.id})).count);
     assert.equal((await raw(operationId,0)).structuredContent.phase,'ADMITTED'); // warm exact status path
     const observeTimeout=async(waitMs:number)=>{
@@ -126,8 +127,8 @@ test('SDK delivery wait does not poll SQL and reauthorizes the exact Grant befor
       assert.equal(result.structuredContent.operationId,operationId);
       assert.equal(result.structuredContent.phase,'ADMITTED');
       const after=await metrics();
-      return {reads:after.sqlReads-before.sqlReads,writes:after.sqlWrites-before.sqlWrites,
-        statements:after.sqlStatements-before.sqlStatements,auth:(await authCount())-authorizations};
+      return {reads:after.requestSqlReads-before.requestSqlReads,writes:after.requestSqlWrites-before.requestSqlWrites,
+        statements:after.requestSqlStatements-before.requestSqlStatements,auth:(await authCount())-authorizations};
     };
     const immediate=await observeTimeout(0);
     const short=await observeTimeout(50);
@@ -137,6 +138,7 @@ test('SDK delivery wait does not poll SQL and reauthorizes the exact Grant befor
     assert.equal(long.auth,2);
     assert.equal(immediate.writes,0);
     assert.equal(short.writes,0);
+    assert.ok(short.statements>0,'the fixture must measure real Workspace request SQL');
     assert.deepEqual(long,short,'Longer wait must not induce additional SQL statements or authority checks');
     context.diagnostic(JSON.stringify({immediate,wait50ms:short,wait750ms:long}));
 
