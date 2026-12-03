@@ -140,14 +140,16 @@ test('bundled v2 controller obtains one permit and publishes through the real lo
   await transport.initialize();
   const { default: vm }=await import('node:vm');
   const bundled=await build({stdin:{contents:`export {BrowserController} from './apps/extension/src/controller.ts';
-    export {NativeAdapter} from './apps/extension/src/adapter.ts';`,resolveDir:process.cwd()},
+    export {NativeAdapter} from './apps/extension/src/adapter.ts';
+    export {BrowserError} from './apps/extension/src/native-types.ts';`,resolveDir:process.cwd()},
     bundle:true,write:false,format:'iife',globalName:'V2Fixture',platform:'browser',target:'firefox128'});
   const realm=vm.createContext({TextEncoder,TextDecoder,crypto,console,fetch:()=>{throw new Error('NO_NETWORK');},
     setTimeout,clearTimeout,setInterval,clearInterval,AbortController,AbortSignal,structuredClone,atob,btoa,URL,performance,
     Uint8Array,ArrayBuffer});
   vm.runInContext(bundled.outputFiles[0]!.text,realm);
-  const {BrowserController:Controller,NativeAdapter:Adapter}=realm.V2Fixture as
-    {BrowserController:typeof BrowserController;NativeAdapter:typeof NativeAdapter};
+  const {BrowserController:Controller,NativeAdapter:Adapter,BrowserError:StorageFault}=realm.V2Fixture as
+    {BrowserController:typeof BrowserController;NativeAdapter:typeof NativeAdapter;
+      BrowserError:typeof import('../../apps/extension/src/native-types.js').BrowserError};
   const adapter=new Adapter({
     app:{data:{generator:{id:f.binding.generatorId!,name:f.binding.slug!}}},
     modelTextEditor:{state:{readOnly:false},getValue:()=> 'fixture',setValue:()=>undefined},
@@ -197,7 +199,7 @@ test('bundled v2 controller obtains one permit and publishes through the real lo
     assert.ok(!keys.some(key=>key.startsWith('perch:workspace:'+w.id+':')));
     // Simulate the privileged retention broker losing acknowledgement after
     // a storage mutation may have committed. Do not classify it as NONE.
-    store.pruneBindingTransfers=async()=>{throw Object.assign(new Error('Synthetic storage acknowledgement loss'),{code:'STORAGE_EFFECT_UNKNOWN'});};
+    store.pruneBindingTransfers=async()=>{throw new StorageFault('STORAGE_EFFECT_UNKNOWN','Synthetic storage acknowledgement loss');};
     const uncertainKey='k2.'+Date.now()+'.'+crypto.randomUUID();
     const uncertainArgs={target,operationKey:uncertainKey,waitMs:10000,mode:'start',path:'scratch/uncertain',totalBytes:0,encoding:'utf8',ifAbsent:true,sha256:'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'};
     const {structuredContent:initial,isError}=await syntheticMcpResult(h,f,token,'write',uncertainArgs);

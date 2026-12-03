@@ -5,6 +5,7 @@ import {
   type AdditionalTools,
 } from "../../apps/extension/src/controller.js";
 import { RuntimeTools } from "../../apps/extension/src/runtime-tools.js";
+import { ExecutionError } from "../../apps/extension/src/compute.js";
 import { NativeAdapter } from "../../apps/extension/src/adapter.js";
 import { GatewayTransport } from "../../apps/extension/src/transport.js";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
@@ -212,33 +213,35 @@ test("controller rejects changed arguments under an existing Operation ID", asyn
   const h = harness();
   const envelope = h.envelope();
   await h.internal.execute(envelope, h.lease);
-  await assert.rejects(
-    h.internal.execute({ ...envelope, args: { js: "return 2", timeoutMs: 5000, access: {} } }, h.lease),
-  );
+  const replies=h.replies.length;
+  await h.internal.execute({ ...envelope, args: { js: "return 2", timeoutMs: 5000, access: {} } }, h.lease);
   assert.equal(h.effects(), 1);
+  assert.equal(h.replies.length,replies);
+  assert.equal(h.controller.diagnostics().operationTrace.events.at(-1)?.causeCode,'NATIVE_CONFLICT');
 });
 
 test("controller rejects permission-ceiling changes under an existing Operation ID", async () => {
   const h = harness();
   const envelope = h.envelope();
   await h.internal.execute(envelope, h.lease);
-  await assert.rejects(
-    h.internal.execute(
-      { ...envelope, permissions: ["COMPUTE", "PREVIEW_EXECUTE"] },
-      h.lease,
-    ),
-  );
+  const replies=h.replies.length;
+  await h.internal.execute({ ...envelope, permissions: ["COMPUTE", "PREVIEW_EXECUTE"] },h.lease);
   assert.equal(h.effects(), 1);
+  assert.equal(h.replies.length,replies);
+  assert.equal(h.controller.diagnostics().operationTrace.events.at(-1)?.causeCode,'NATIVE_CONFLICT');
 });
 
-test("controller never retries a durable RUNNING intent after an ACK transport failure", async () => {
+test("controller retains proven rejection after a RUNNING acknowledgement transport failure", async () => {
   const h = harness({ failAck: true });
   const envelope = h.envelope();
-  await assert.rejects(h.internal.execute(envelope, h.lease));
-  assert.equal(h.effects(), 0);
   await h.internal.execute(envelope, h.lease);
   assert.equal(h.effects(), 0);
-  assert.equal(h.replies.at(-1)?.phase, "UNKNOWN");
+  assert.equal(h.replies.at(-1)?.phase,"REJECTED");
+  assert.equal((h.replies.at(-1)?.result as {effectState:string}).effectState,"NONE");
+  const replies=h.replies.length;
+  await h.internal.execute(envelope, h.lease);
+  assert.equal(h.effects(), 0);
+  assert.equal(h.replies.length,replies);
 });
 
 test("controller refuses effects if durable intent storage fails", async () => {
@@ -248,9 +251,10 @@ test("controller refuses effects if durable intent storage fails", async () => {
     }
   }
   const h = harness({ store: new FailedStore() });
-  await assert.rejects(h.internal.execute(h.envelope(), h.lease));
+  await h.internal.execute(h.envelope(), h.lease);
   assert.equal(h.effects(), 0);
-  assert.equal(h.replies.length, 0);
+  assert.deepEqual(h.replies.map(reply=>reply.phase),["REJECTED"]);
+  assert.equal((h.replies[0]?.result as {effectState:string}).effectState,"NONE");
 });
 
 test("controller does not repeat an effect if terminal storage fails after execution", async () => {
@@ -268,8 +272,9 @@ test("controller does not repeat an effect if terminal storage fails after execu
   }
   const h = harness({ store: new FailedTerminalStore() });
   const envelope = h.envelope();
-  await assert.rejects(h.internal.execute(envelope, h.lease));
+  await h.internal.execute(envelope, h.lease);
   assert.equal(h.effects(), 1);
+  assert.deepEqual(h.replies.map(reply=>reply.phase),["RUNNING"]);
   await h.internal.execute(envelope, h.lease);
   assert.equal(h.effects(), 1);
   assert.equal(h.replies.at(-1)?.phase, "UNKNOWN");
@@ -283,9 +288,10 @@ test("controller rejects wrong binding, Epoch and document before ACK or native 
     { bindingRevision: 2 },
   ]) {
     const h = harness();
-    await assert.rejects(h.internal.execute(h.envelope(change), h.lease));
+    await h.internal.execute(h.envelope(change), h.lease);
     assert.equal(h.effects(), 0);
     assert.equal(h.replies.length, 0);
+    assert.equal(h.controller.diagnostics().operationTrace.events.at(-1)?.causeCode,'STALE_EPOCH');
   }
   const h = harness();
   h.changeIdentity({
@@ -293,19 +299,18 @@ test("controller rejects wrong binding, Epoch and document before ACK or native 
     slug: "fixture",
     draftId: "different-draft",
   });
-  await assert.rejects(h.internal.execute(h.envelope(), h.lease));
+  await h.internal.execute(h.envelope(), h.lease);
   assert.equal(h.effects(), 0);
   assert.equal(h.replies.length, 0);
+  assert.equal(h.controller.diagnostics().operationTrace.events.at(-1)?.causeCode,'BINDING_MISMATCH');
 });
 
 test("controller denies envelope permissions exceeding the current lease before execution", async () => {
   const h = harness({ permissions: ["COMPUTE"] });
-  await assert.rejects(
-    h.internal.execute(h.envelope({ permissions: ["COMPUTE", "PREVIEW_EXECUTE"] }), h.lease),
-    (error: unknown) => error instanceof BrowserError && error.code === "STALE_EPOCH",
-  );
+  await h.internal.execute(h.envelope({ permissions: ["COMPUTE", "PREVIEW_EXECUTE"] }), h.lease);
   assert.equal(h.effects(), 0);
   assert.equal(h.replies.length, 0);
+  assert.equal(h.controller.diagnostics().operationTrace.events.at(-1)?.causeCode,'STALE_EPOCH');
 });
 
 test("controller denies concurrent execution and Workspace switch while an effect runs", async () => {
@@ -391,9 +396,7 @@ test("controller preserves partial and unknown effect states cleanly", async () 
   for (const state of ["PARTIAL", "UNKNOWN"] as const) {
     const h = harness({
       callDevelopment: async () => {
-        throw Object.assign(new BrowserError("LIMIT_EXCEEDED", "Interrupted broker effect"), {
-          effectState: state,
-        });
+        throw new ExecutionError("LIMIT_EXCEEDED", "Interrupted broker effect", state);
       },
     });
     await h.internal.execute(h.envelope(), h.lease);
