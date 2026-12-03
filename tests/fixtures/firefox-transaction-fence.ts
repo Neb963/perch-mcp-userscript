@@ -107,6 +107,7 @@ export async function runPublicationExpiry(databaseName:string){
     }
     return transaction(stores,mode,options);
   };
+  const releaseTimer=setTimeout(()=>{released=true;},2000);
   try{
     const reply=await runtime.sendMessage({type:'PERCH_EXTENSION_STORE_V1',op:'publish_root',key:publicationPrefix,
       requestId:crypto.randomUUID(),value:{name:'local',stageId,digest:stageDigest,claim}}) as {ok:boolean;code?:string};
@@ -114,7 +115,7 @@ export async function runPublicationExpiry(databaseName:string){
     released=true;
     const root=await store.get(publicationPrefix+':root:local'),retained=await store.get(stagedKey);
     return {outcome,registered,durability:blocker?.durability,check:{root:root??null,stage:retained}};
-  }finally{released=true;database.transaction=transaction;}
+  }finally{clearTimeout(releaseTimer);released=true;database.transaction=transaction;}
 }
 
 export async function runCapacity(databaseName:string) {
