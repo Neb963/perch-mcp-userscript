@@ -171,6 +171,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **MCP-001.01** [Integration] Expose only the 19 tools in `development-v2.ts` (workspace_status, generator_info, read, write, delete, rename, list_files, page_refresh, page_eval, preview_diagnostics, set_viewport_size, capture_page_image, execute_js, fetch_url, fetch_generator, save_generator, operation_status, cancel_operation, batch) matching SDK unions (I3). Cases: `MCP-001:authenticated-wire`.
 - **MCP-001.02** [Unit] Reject bad fields/enums, ambiguous unions, invalid Unicode/base64, depth >16 or >16,384 nodes & oversized inputs at Worker & browser preserving runtime refinements (I7). Cases: `MCP-001:closed-input`, `MCP-001:bounded-input`.
 - **MCP-001.03** [Owner] client lists all 19 tools with truthful annotations. Cases: `SYS-005:catalog-refresh`.
+- **MCP-001.04** [Unit] Share policy-independent validation across standalone calls, batches and browser revalidation. Reject invalid URLs, colliding paths, malformed capture combinations and oversized UTF-8 POST bodies. The browser checks the operator’s current approved hosts at execution. The advertised capture and discovery schemas enforce the same input branches as runtime. Cases: `MCP-001:shared-semantic-validation`, `MCP-001:canonical-input-branches`.
 
 **MCP-002 — Tool authorization and effect contract.** [Unit, Integration]
 - **MCP-002.01** [Unit] Enforce requiredPermissionsV2 & filesystemV2Permissions (operationKey on effects, 0 implicit Save), Development consent (`READ_SOURCE, WRITE_SOURCE, PREVIEW_CONTROL, COMPUTE, CAPTURE_PREVIEW`) vs opt-ins (`PREVIEW_EXECUTE, FETCH_PUBLIC, FETCH_POST, SAVE`), 0 `EXPORT_ARTIFACT->CAPTURE_PREVIEW` promotion & homogeneous fetch_url.requests (`1–8` GET or `minItems=maxItems=1` POST) (I1,I3). Cases: `MCP-002:permission-ceiling`, `MCP-002:fetch-url-schema`.
@@ -312,6 +313,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **CAP-003.02** [Integration] Deliver MCP image blocks minus dup base64/secrets classifying failures truthfully (I8). Cases: `CAP-003:sdk-image-delivery`, `CAP-003:failure-classification`.
 - **CAP-003.03** [Browser] PNG/JPEG/WebP compositor captures & decoded pixels. Cases: `CAP-003:packaged-codecs`.
 - **CAP-003.04** [Owner] ChatGPT image rendering. Cases: `CAP-003:owner-rendering`.
+- **CAP-003.05** [Integration] Reject PNG quality during standalone and batch admission before creating an Operation or segment. Cases: `CAP-003:png-quality-admission`.
 
 **CAP-004 — Scoped image transfer.** [Unit, Integration]
 - **CAP-004.01** [Unit] Reserve byte len/digest/MIME inside <=64 manifests & <=8 MiB/Workspace (`600000 ms` fixed TTL; fail `now>=expiresAt`); take sequential canonical b64 chunks <=196,608B (<=262,144 b64, <=6 chunks/1 MiB) + idempotent retry; check len/SHA-256/dims/MIME pre-READY; stop on post-await revoke/lease loss (I2,I3,I7). Cases: `CAP-004:quota-expiry`, `CAP-004:chunk-retry`, `CAP-004:commit-integrity`, `CAP-004:revocation`.

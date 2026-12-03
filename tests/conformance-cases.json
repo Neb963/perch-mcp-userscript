@@ -866,6 +866,30 @@
       "description": "Qualify all advertised codecs and actual Firefox capture, including decoded pixels, size and metadata, before release."
     },
     {
+      "id": "CAP-003:png-quality-admission",
+      "clauses": ["CAP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R27 invalid PNG quality is rejected before creating a capture Operation or segment",
+      "description": "Verify that neither a standalone nor a batch invalid capture admits an Operation or exposes browser work"
+    },
+    {
+      "id": "MCP-001:shared-semantic-validation",
+      "clauses": ["MCP-001"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R27 standalone, batch and browser validation agree on policy-independent input errors",
+      "description": "Verify shared URL, path, byte and capture checks before browser invocation"
+    },
+    {
+      "id": "MCP-001:canonical-input-branches",
+      "clauses": ["MCP-001"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R27 advertised capture and discovery branches agree with runtime validation",
+      "description": "Validate advertised MCP input against the pinned SDK and the canonical runtime schemas"
+    },
+    {
       "id": "CAP-003:png-integrity",
       "clauses": [
         "CAP-003"

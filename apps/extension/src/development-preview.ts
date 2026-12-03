@@ -1,4 +1,4 @@
-import type { BrowserToolV2 } from '../../../packages/contracts/src/development-v2.js';
+import { browserToolSchemas, type BrowserToolV2 } from '../../../packages/contracts/src/development-v2.js';
 import { previewEffectIntentPayload } from '../../../packages/contracts/src/effect-plan.js';
 import { capturePermitPayload, previewEffectExecutionPayload, type BrowserEnvelopeV2, type CaptureScope } from '../../../packages/contracts/src/operations-v2.js';
 import { ExecutionError } from './compute.js';
@@ -121,24 +121,22 @@ export class DevelopmentPreview {
       if (!this.capturePort) throw new BrowserError('UNSUPPORTED_INTERFACE',CAPTURE_UNAVAILABLE);
       if (!context.envelope.permissions.includes('CAPTURE_PREVIEW') || !context.envelope.permissions.includes('PREVIEW_CONTROL'))
         throw new BrowserError('REVOKED','Preview screenshot Grant is unavailable.');
-      const format=(args.format??'png') as CaptureFormat;
-      const quality=args.quality as number|undefined;
-      if (!['png','jpeg','webp'].includes(format)||quality!==undefined&&
-          (format==='png'||!Number.isFinite(quality)||quality<0.1||quality>1))
+      const capture=browserToolSchemas.capture_page_image.safeParse(args);
+      if(!capture.success)
         throw new BrowserError('INVALID_INPUT','Capture format or quality is invalid.');
+      const {format='png',maxWidth,maxHeight,expectedPreviewRevision}=capture.data;
+      const quality='quality' in capture.data?capture.data.quality:undefined;
       const before = await this.preview.freshness();
       const sourceRevision = (await context.vfs.adapter.snapshot()).revision;
       if (sourceRevision !== before.sourceRevision)
         throw new BrowserError('STALE_REVISION','Native source changed before screenshot admission.');
-      const previewRevision = requireExactPreviewForCapture(before,args.expectedPreviewRevision);
+      const previewRevision = requireExactPreviewForCapture(before,expectedPreviewRevision);
       const previewEpoch = this.preview.currentEpoch();
       if (previewEpoch !== initialEpoch)
         throw new BrowserError('STALE_EPOCH','Preview iframe changed before screenshot admission.');
       const frame = this.document.querySelector<HTMLIFrameElement>('#outputIframeEl');
       if (!frame) throw new BrowserError('CAPTURE_DENIED','Current output iframe is missing.');
       const identity = await context.vfs.adapter.identity();
-      const maxWidth = args.maxWidth as number | undefined;
-      const maxHeight = args.maxHeight as number | undefined;
       const maxDimension: 1024 | 2048 =
         Math.max(maxWidth??1024,maxHeight??1024)>1024 ? 2048 : 1024;
       const e=context.envelope;

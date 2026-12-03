@@ -1,5 +1,6 @@
 import { z } from 'zod/v4';
-import { encodeTarget, parseTarget, v2Permissions } from './target.js';
+import { encodeTarget, targetV2Schema, v2Permissions } from './target.js';
+export {targetV2Schema} from './target.js';
 import { ToolError } from './errors.js';
 
 export const maxNewOperationAgeMs = 15 * 60 * 1000;
@@ -14,9 +15,6 @@ export function issuedAt(key: string): number {
 }
 export const operationKeySchema = z.string().max(56).regex(keyPattern).refine((key) => {
   try { issuedAt(key); return true; } catch { return false; }
-});
-export const targetV2Schema = z.string().max(180).refine((value) => {
-  try { return encodeTarget(parseTarget(value)) === value; } catch { return false; }
 });
 export const deliveryFields = {
   target: targetV2Schema,

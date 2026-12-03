@@ -269,6 +269,28 @@ test('REM-R07 file publication rejects substituted paths and bytes without consu
   }finally{await h.close();}
 });
 
+test('REM-R27 invalid PNG quality is rejected before creating a capture Operation or segment',async()=>{
+  const h=await createCapacityHarness(1,developmentFixtureFlags);
+  try{
+    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f,2);
+    const token=await issueSyntheticToken(h,f);
+    for(const args of [{format:'png',quality:0.8},{quality:0.8}]){
+      for(const tool of ['capture_page_image','batch']){
+        const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+        const body=tool==='batch'?{actions:[{tool:'capture_page_image',args}]}:args;
+        const outcome=await syntheticMcp(h,f,token,tool,{target,operationKey,...body},true);
+        assert.equal(outcome.admissionOutcome,'REJECTED');
+        assert.equal(outcome.operationId,null);
+        assert.equal(outcome.effectState,'NONE');
+        assert.equal((outcome.error as {code:string}).code,'INVALID_INPUT');
+        const original=await syntheticMcp(h,f,token,'operation_status',{target,operationKey},true);
+        assert.equal((original.error as {code:string}).code,'NOT_FOUND');
+      }
+    }
+    assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+  }finally{await h.close();}
+});
+
 test('REM-R08 the Registry clamps the original segment to its exact shorter lease',async()=>{
   const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
   try{

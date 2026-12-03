@@ -1048,7 +1048,7 @@ export class Registry {
       return json(this.db.transaction(() => {
         const { agent, grant } = this.authenticateConnector(b);
         const common = { contractVersion: 2, connectorId: agent.id, serverTimeMs: Date.now() };
-        if (args.target === undefined)
+        if (!('target' in args))
           return { ...common, ...discoverAssignments(this.db, agent.id, grant.permissions, args.limit ?? 50, args.cursor) };
         const w = resolveTarget(this.db, agent.id, args.target);
         if (args.verifySource)

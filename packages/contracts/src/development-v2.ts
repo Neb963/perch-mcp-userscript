@@ -1,6 +1,7 @@
 import { z } from 'zod/v4';
 import { base64Length, filesystemV2Schemas, filesystemInlineWriteSchema, filesystemV2Permissions, preflightBatchMutation, preflightTransferStart, type FilesystemToolV2 } from './filesystem-v2.js';
-import { cancelOperationV2Schema, deliveryFields, operationKeySchema, operationStatusV2Schema, targetV2Schema } from './operations-v2.js';
+import { cancelOperationV2Schema, deliveryFields, operationKeySchema, operationStatusV2Schema } from './operations-v2.js';
+import { workspaceStatusV2Schema } from './target.js';
 import { assertNoFilePathConflicts, assertNoPathCollisions, canonicalPath } from './paths.js';
 import { LIMITS } from './envelopes.js';
 import { parsePublicFetchDestination } from './public-fetch.js';
@@ -37,6 +38,10 @@ const getRequest = z.strictObject({method: z.literal('GET').optional(), url: z.s
 const postRequest = z.strictObject({method: z.literal('POST'), url: z.string().min(1).max(2048),
   path: effectDestination, body: z.string().max(262_144), ifAbsent: z.literal(true).optional(), ifSha256: hash.optional()})
   .refine(r => (r.ifAbsent !== undefined) !== (r.ifSha256 !== undefined));
+const captureRegion={maxWidth:z.number().int().min(1).max(2048).optional(),
+  maxHeight:z.number().int().min(1).max(2048).optional(),expectedPreviewRevision:hash.optional()};
+const captureImage=z.union([z.strictObject({...captureRegion,format:z.literal('png').optional()}),
+  z.strictObject({...captureRegion,format:z.enum(['jpeg','webp']),quality:z.number().min(0.1).max(1).optional()})]);
 export const browserToolSchemas = {
   ...filesystemV2Schemas,
   page_eval: z.strictObject({js: script.optional(), path: file.optional(), timeoutMs: browserMs,
@@ -47,9 +52,7 @@ export const browserToolSchemas = {
     previewEpoch: positive.optional(), limit: z.number().int().min(1).max(100).optional()}),
   set_viewport_size: z.union([z.strictObject({reset: z.literal(true), timeoutMs: browserMs}),
     z.strictObject({width: z.number().int().min(200).max(4096), height: z.number().int().min(150).max(4096), timeoutMs: browserMs})]),
-  capture_page_image: z.strictObject({format: z.enum(['png','jpeg','webp']).optional(),
-    quality: z.number().min(0.1).max(1).optional(), maxWidth: z.number().int().min(1).max(2048).optional(),
-    maxHeight: z.number().int().min(1).max(2048).optional(), expectedPreviewRevision: hash.optional()}),
+  capture_page_image:captureImage,
   execute_js: z.strictObject({js: script, timeoutMs: ms, access: z.strictObject({
     read: z.array(boundedPath).max(64).optional(), write: z.array(boundedPath).max(64).optional(),
     maxReads: z.number().int().min(0).max(256).optional(), maxWrites: z.number().int().min(0).max(64).optional(),
@@ -98,10 +101,7 @@ const batchArguments = z.strictObject({
 });
 export type BatchArgumentsV2 = z.infer<typeof batchArguments>;
 
-export const discoveryV2Schema = z.strictObject({target: targetV2Schema.optional(), limit: z.number().int().min(1).max(100).optional(),
-  cursor: z.string().max(300).optional(), detail: z.boolean().optional(), verifySource: z.boolean().optional()})
-  .refine(a => a.target !== undefined ? a.limit === undefined && a.cursor === undefined :
-    a.detail === undefined && a.verifySource === undefined);
+export const discoveryV2Schema=workspaceStatusV2Schema;
 const special = {
   workspace_status: discoveryV2Schema,
   operation_status: operationStatusV2Schema,
@@ -189,6 +189,48 @@ function receiptPaths(step: BatchArgumentsV2['actions'][number]): string[] {
   }
 }
 
+/** Additional validation of one structurally decoded action. The Gateway
+ * checks policy-independent constraints, and the browser supplies live hosts. */
+function preflightBrowserTool(tool:BrowserToolV2,args:Record<string,unknown>,approvedHosts?:readonly string[]):number {
+  switch(tool){
+    case 'write': {
+      const request=args as BrowserToolArgs<'write'>;
+      if('files' in request)return preflightBatchMutation({tool,args:request});
+      if(request.mode==='start')preflightTransferStart(request);
+      if(request.mode==='chunk')base64Length(request.data);
+      break;
+    }
+    case 'delete': return preflightBatchMutation({tool,args:args as BrowserToolArgs<'delete'>});
+    case 'rename': return preflightBatchMutation({tool,args:args as BrowserToolArgs<'rename'>});
+    case 'read':
+      assertNoPathCollisions((args as BrowserToolArgs<'read'>).files.map(file=>file.path));
+      break;
+    case 'fetch_url': {
+      const {requests}=args as BrowserToolArgs<'fetch_url'>;
+      assertNoFilePathConflicts(requests.map(request=>request.path));
+      for(const request of requests){
+        parsePublicFetchDestination(request.url,approvedHosts);
+        if(request.method==='POST'&&utf8.encode(request.body).byteLength>262_144)
+          throw new ToolError('LIMIT_EXCEEDED','Fetch body exceeds 256 KiB.');
+      }
+      break;
+    }
+    case 'fetch_generator': {
+      const {generators}=args as BrowserToolArgs<'fetch_generator'>;
+      if(new Set(generators.map(generator=>generator.slug)).size!==generators.length)
+        throw new ToolError('INVALID_INPUT','Duplicate public generator.');
+      for(const {paths} of generators){
+        if(!paths)continue;
+        assertNoFilePathConflicts(paths);
+        if(paths.some(path=>path.startsWith('scratch/')||path.startsWith('imports/')))
+          throw new ToolError('PATH_DENIED','Public generators contain only native source files.');
+      }
+      break;
+    }
+  }
+  return 0;
+}
+
 /** Reserve space for path outcomes and digest-pinned read continuations. */
 export function batchEvidenceReserve(batch: BatchArgumentsV2): number {
   return batch.actions.reduce((size, step) => size + (step.tool==='capture_page_image'?2048:0) + receiptPaths(step).reduce(
@@ -228,8 +270,8 @@ export function preflightDevelopmentBatch(batch: BatchArgumentsV2, approvedHosts
     }
   };
   for (const step of batch.actions) {
+    decodedWriteBytes+=preflightBrowserTool(step.tool,step.args,approvedHosts);
     if (step.tool === 'write' || step.tool === 'delete' || step.tool === 'rename') {
-      decodedWriteBytes += preflightBatchMutation(step);
       if (step.tool === 'write') {
         for (const file of step.args.files) {
           requireStagedState(file.path, !file.ifAbsent);
@@ -253,27 +295,6 @@ export function preflightDevelopmentBatch(batch: BatchArgumentsV2, approvedHosts
     }
     declaredFiles.clear();
     declaredMissing.clear();
-    switch (step.tool) {
-      case 'read':
-        assertNoPathCollisions(step.args.files.map(file => file.path));
-        break;
-      case 'fetch_url':
-        assertNoFilePathConflicts(step.args.requests.map(request => request.path));
-        for (const request of step.args.requests) parsePublicFetchDestination(request.url, approvedHosts);
-        break;
-      case 'fetch_generator':
-        if (new Set(step.args.generators.map(generator => generator.slug)).size !== step.args.generators.length) {
-          throw new ToolError('INVALID_INPUT', 'Duplicate public generator.');
-        }
-        for (const generator of step.args.generators) {
-          if (!generator.paths) continue;
-          assertNoFilePathConflicts(generator.paths);
-          if (generator.paths.some(path => path.startsWith('scratch/') || path.startsWith('imports/'))) {
-            throw new ToolError('PATH_DENIED', 'Public generators contain only native source files.');
-          }
-        }
-        break;
-    }
   }
   if (decodedWriteBytes > LIMITS.transportBytes - batchEnvelopeReserve) {
     throw new ToolError('LIMIT_EXCEEDED', 'Batch inline writes exceed the decoded byte budget.');
@@ -303,26 +324,34 @@ export function parseDevelopmentCall(name: string, raw: unknown) {
     const serialized = stringifyWellFormed(parsed.data);
     if (utf8.encode(serialized).byteLength > LIMITS.transportBytes - batchEnvelopeReserve)
       throw new ToolError('LIMIT_EXCEEDED','Development input exceeds serialized envelope byte budget.');
-    // Public admission rejects invalid bytes, conflicting paths and missing
-    // mutation preconditions before the operation is durably recorded.
-    // Browser execution independently revalidates current file state.
-    if (tool === 'write') {
-      const args = parsed.data as z.infer<typeof filesystemV2Schemas.write>;
-      if ('files' in args) preflightBatchMutation({tool:'write',args});
-      else if (args.mode === 'start') preflightTransferStart(args);
-      else if (args.mode === 'chunk') base64Length(args.data);
-    } else if (tool === 'delete') {
-      preflightBatchMutation({tool:'delete',args:parsed.data as z.infer<typeof filesystemV2Schemas.delete>});
-    } else if (tool === 'rename') {
-      preflightBatchMutation({tool:'rename',args:parsed.data as z.infer<typeof filesystemV2Schemas.rename>});
-    }
+    preflightBrowserTool(tool,parsed.data as Record<string,unknown>);
   }
   if (hasEffectV2(tool, parsed.data as Record<string, unknown>) && operationKey === undefined)
     throw new ToolError('INVALID_INPUT', 'This tool requires an operationKey.');
   return {name: name as DevelopmentTool, args: parsed.data as Record<string, unknown>, delivery: delivery.data};
 }
 
+/** Keep root object properties visible to the MCP SDK and preserve the
+ * mutually exclusive runtime branches in the advertised JSON Schema. */
+function closedWireAlternatives(branches:Record<string,unknown>[]):Record<string,unknown> {
+  const properties:Record<string,unknown>={};
+  for(const branch of branches){
+    for(const [name,shape] of Object.entries(branch.properties as Record<string,unknown>)){
+      const previous=properties[name];
+      properties[name]=previous===undefined||JSON.stringify(previous)===JSON.stringify(shape)?shape:{anyOf:[previous,shape]};
+    }
+  }
+  const first=Array.isArray(branches[0]?.required)?branches[0].required:[];
+  const required=first.filter(name=>branches.every(branch=>Array.isArray(branch.required)&&branch.required.includes(name)));
+  return {$schema:'http://json-schema.org/draft-07/schema#',type:'object',properties,additionalProperties:false,
+    ...(required.length?{required}:{}),allOf:[{anyOf:branches}]};
+}
+
 function toolInputSchema(name: DevelopmentTool): Record<string, unknown> {
+  if(name==='workspace_status'){
+    const schema=z.toJSONSchema(workspaceStatusV2Schema,{target:'draft-7',io:'input'});
+    return closedWireAlternatives(schema.anyOf as Record<string,unknown>[]);
+  }
   if (Object.hasOwn(special, name))
     return z.toJSONSchema(special[name as keyof typeof special], {target:'draft-7',io:'input'});
   const tool = name as keyof typeof developmentToolArgs;
@@ -335,7 +364,10 @@ function toolInputSchema(name: DevelopmentTool): Record<string, unknown> {
       required.push('operationKey');
     return {...shape, type:'object', properties: {...shape.properties as object, ...base.properties}, required, additionalProperties:false};
   };
-  if (generated.anyOf) return {...generated, type:'object', anyOf: generated.anyOf.map(shape=> extend(shape))};
+  if (generated.anyOf) {
+    const anyOf=generated.anyOf.map(shape=>extend(shape));
+    return name==='capture_page_image'?closedWireAlternatives(anyOf):{...generated,type:'object',anyOf};
+  }
   return extend(generated);
 }
 

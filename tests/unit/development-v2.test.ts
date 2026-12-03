@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { z } from 'zod/v4';
+import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker';
 import { discoveryInputSchema } from '../../apps/gateway/src/tool-catalog-compat.js';
 import { browserToolSchemas, developmentToolDefinitions, parseDevelopmentCall, requiredPermissionsV2 } from '../../packages/contracts/src/development-v2.js';
 import { ToolError } from '../../packages/contracts/src/errors.js';
+import { workspaceStatusV2Schema } from '../../packages/contracts/src/target.js';
 import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
 import { executeCompute, ExecutionError } from '../../apps/extension/src/compute.js';
 import { BrowserError, digest } from '../../apps/extension/src/native-types.js';
@@ -42,6 +44,68 @@ test('catalog contains 19 names and rejects nested management, Save, POST and mi
   }
   assert.throws(()=>parseDevelopmentCall('batch',{target,operationKey,actions:[{tool:'fetch_url',
     args:{requests:[{method:'POST',url:'https://fixture.test/',path:'scratch/out',body:'x',ifAbsent:true}]}}]}),/Invalid development/);
+});
+
+test('REM-R27 standalone, batch and browser validation agree on policy-independent input errors',async()=>{
+  const target='w2.workspace.1.1',operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+  const publicUrl='https://fixture.example.org/file';
+  const request=(path:string,url=publicUrl)=>({url,path,ifAbsent:true as const});
+  const vectors=[
+    {tool:'read',args:{files:[{path:'main.pjs'},{path:'main.pjs'}]},code:'PATH_DENIED'},
+    {tool:'fetch_url',args:{requests:[request('scratch/item','relative/path')]},code:'INVALID_INPUT'},
+    {tool:'fetch_url',args:{requests:[request('scratch/item','https://fixture.example.org/file#fragment')]},code:'PATH_DENIED'},
+    {tool:'fetch_url',args:{requests:[request('scratch/Dir'),request('scratch/dir')]},code:'PATH_DENIED'},
+    {tool:'fetch_url',args:{requests:[request('scratch/dir'),request('scratch/dir/file')]},code:'PATH_DENIED'},
+    {tool:'fetch_generator',args:{generators:[{slug:'fixture'},{slug:'fixture'}]},code:'INVALID_INPUT'},
+    {tool:'fetch_generator',args:{generators:[{slug:'fixture',paths:['src/a','src/a/b']}]},code:'PATH_DENIED'},
+    {tool:'fetch_generator',args:{generators:[{slug:'fixture',paths:['scratch/private']}]},code:'PATH_DENIED'},
+    {tool:'capture_page_image',args:{format:'png',quality:0.8},code:'INVALID_INPUT'},
+    {tool:'capture_page_image',args:{quality:0.8},code:'INVALID_INPUT'},
+  ];
+  for(const {tool,args,code} of vectors){
+    const batch={actions:[{tool,args}]};
+    for(const input of [{tool,args},{tool:'batch',args:batch}]){
+      assert.throws(()=>parseDevelopmentCall(input.tool,{target,operationKey,...input.args}),{code});
+      const {context,permits}=await fixture(input.tool,input.args);
+      await assert.rejects(executeDevelopment(context,undefined,async()=>{throw new Error('Invalid request reached fetch');}),{code});
+      assert.deepEqual(permits,[]);
+    }
+  }
+  const post=(body:string)=>({requests:[{method:'POST',...request('scratch/body'),body}]});
+  assert.equal(parseDevelopmentCall('fetch_url',{target,operationKey,...post('é'.repeat(131_072))}).name,'fetch_url');
+  assert.throws(()=>parseDevelopmentCall('fetch_url',{target,operationKey,...post('é'.repeat(131_073))}),{code:'LIMIT_EXCEEDED'});
+  assert.throws(()=>parseDevelopmentCall('fetch_url',{target,operationKey,...post('x'.repeat(262_145))}),{code:'INVALID_INPUT'});
+  const input={requests:[request('scratch/data')]};
+  assert.equal(parseDevelopmentCall('fetch_url',{target,operationKey,...input}).name,'fetch_url');
+  const {context,permits}=await fixture('fetch_url',input);
+  await assert.rejects(executeDevelopment(context,undefined,async()=>{throw new Error('Unapproved host reached fetch');}),{code:'SCOPE_DENIED'});
+  assert.deepEqual(permits,[]);
+});
+
+test('REM-R27 advertised capture and discovery branches agree with runtime validation',()=>{
+  const target='w2.workspace.1.1';
+  const validator=new CfWorkerJsonSchemaValidator();
+  const check=(tool:string,args:Record<string,unknown>,valid:boolean)=>{
+    const wire=developmentToolDefinitions.find(entry=>entry.name===tool)!;
+    const schema=discoveryInputSchema(wire.inputSchema);
+    assert.equal(schema.type,'object');
+    assert.equal(schema.anyOf,undefined);
+    assert.equal(validator.getValidator(schema)(args).valid,valid,JSON.stringify(args));
+    if(valid)assert.equal(parseDevelopmentCall(tool,args).name,tool);
+    else assert.throws(()=>parseDevelopmentCall(tool,args),{code:'INVALID_INPUT'});
+  };
+  for(const args of [{},{limit:1,cursor:'opaque-cursor'},{target,detail:false,verifySource:true}]){
+    check('workspace_status',args,true);
+    assert.equal(workspaceStatusV2Schema.safeParse(args).success,true);
+  }
+  for(const args of [{cursor:''},{target,limit:10},{target,cursor:'opaque-cursor'},{detail:false},{verifySource:true}]){
+    check('workspace_status',args,false);
+    assert.equal(workspaceStatusV2Schema.safeParse(args).success,false);
+  }
+  for(const args of [{target},{target,format:'png'},{target,format:'jpeg',quality:0.1},{target,format:'webp',quality:1}])
+    check('capture_page_image',args,true);
+  for(const args of [{target,quality:0.8},{target,format:'png',quality:0.8},{target,format:'webp',quality:1.1},{target,maxWidth:2049}])
+    check('capture_page_image',args,false);
 });
 
 
@@ -181,7 +245,7 @@ test('S03-020 bounds delivery wait independently of every applicable tool execut
     list_files:{},page_eval:{js:'return 1',timeoutMs:20_000},page_refresh:{timeoutMs:20_000},
     preview_diagnostics:{},set_viewport_size:{reset:true,timeoutMs:20_000},
     capture_page_image:{},execute_js:{js:'return 1',timeoutMs:30_000,access:{}},
-    fetch_url:{requests:[{url:'https://example.test/file',path:'scratch/fetched',ifAbsent:true}]},
+    fetch_url:{requests:[{url:'https://fixture.example.org/file',path:'scratch/fetched',ifAbsent:true}]},
     fetch_generator:{generators:[{slug:'demo'}]},
     generator_info:{},save_generator:{intendedSourceRevision:hash,expectedSavedRevision:hash,timeoutMs:30_000},
     batch:{actions:[{tool:'read',args:read}],timeoutMs:30_000},

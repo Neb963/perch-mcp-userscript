@@ -891,11 +891,18 @@
         "type": "object",
         "properties": {
           "format": {
-            "type": "string",
-            "enum": [
-              "png",
-              "jpeg",
-              "webp"
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "png"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "jpeg",
+                  "webp"
+                ]
+              }
             ]
           },
           "quality": {
@@ -935,6 +942,103 @@
         "additionalProperties": false,
         "required": [
           "target"
+        ],
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "maxWidth": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2048
+                  },
+                  "maxHeight": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2048
+                  },
+                  "expectedPreviewRevision": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "target": {
+                    "type": "string",
+                    "maxLength": 180
+                  },
+                  "waitMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  "operationKey": {
+                    "type": "string",
+                    "maxLength": 56,
+                    "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+                  },
+                  "format": {
+                    "type": "string",
+                    "const": "png"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "target"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "maxWidth": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2048
+                  },
+                  "maxHeight": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2048
+                  },
+                  "expectedPreviewRevision": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "target": {
+                    "type": "string",
+                    "maxLength": 180
+                  },
+                  "waitMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  "operationKey": {
+                    "type": "string",
+                    "maxLength": 56,
+                    "pattern": "^k2\\.(0|[1-9][0-9]{0,15})\\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "jpeg",
+                      "webp"
+                    ]
+                  },
+                  "quality": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 1
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "target",
+                  "format"
+                ]
+              }
+            ]
+          }
         ]
       },
       "annotations": {
@@ -2074,37 +2178,67 @@
                       "const": "capture_page_image"
                     },
                     "args": {
-                      "type": "object",
-                      "properties": {
-                        "format": {
-                          "type": "string",
-                          "enum": [
-                            "png",
-                            "jpeg",
-                            "webp"
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "maxWidth": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2048
+                            },
+                            "maxHeight": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2048
+                            },
+                            "expectedPreviewRevision": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "format": {
+                              "type": "string",
+                              "const": "png"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "maxWidth": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2048
+                            },
+                            "maxHeight": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2048
+                            },
+                            "expectedPreviewRevision": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "format": {
+                              "type": "string",
+                              "enum": [
+                                "jpeg",
+                                "webp"
+                              ]
+                            },
+                            "quality": {
+                              "type": "number",
+                              "minimum": 0.1,
+                              "maximum": 1
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "format"
                           ]
-                        },
-                        "quality": {
-                          "type": "number",
-                          "minimum": 0.1,
-                          "maximum": 1
-                        },
-                        "maxWidth": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 2048
-                        },
-                        "maxHeight": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 2048
-                        },
-                        "expectedPreviewRevision": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
                         }
-                      },
-                      "additionalProperties": false
+                      ]
                     }
                   },
                   "required": [
@@ -2438,7 +2572,8 @@
         "properties": {
           "target": {
             "type": "string",
-            "maxLength": 180
+            "maxLength": 180,
+            "pattern": "^w2\\.([A-Za-z0-9_-]{1,128})\\.(0|[1-9][0-9]{0,15})\\.(0|[1-9][0-9]{0,15})$"
           },
           "limit": {
             "type": "integer",
@@ -2447,7 +2582,8 @@
           },
           "cursor": {
             "type": "string",
-            "maxLength": 300
+            "maxLength": 300,
+            "minLength": 1
           },
           "detail": {
             "type": "boolean"
@@ -2456,7 +2592,49 @@
             "type": "boolean"
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "maxLength": 300,
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "maxLength": 180,
+                    "pattern": "^w2\\.([A-Za-z0-9_-]{1,128})\\.(0|[1-9][0-9]{0,15})\\.(0|[1-9][0-9]{0,15})$"
+                  },
+                  "detail": {
+                    "type": "boolean"
+                  },
+                  "verifySource": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "target"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        ]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -2592,5 +2770,6 @@
         ]
       }
     }
-  ]
+  ],
+  "remediation": "R27 independently specified discovery and capture branches retain concrete root properties. The original fixture provenance remains above."
 }
