@@ -1212,6 +1212,12 @@ export class BrowserController {
     this.executing = true;
     try {
       await this.executeScopedOperation(raw, lease);
+    } catch (error) {
+      // One failed delivery must not tear down the lease or block its next
+      // operation. A malformed envelope has no trusted Operation identity.
+      this.operationTrace.record({stage:'FAILURE',sessionGeneration:lease.epoch,
+        causeCode:error instanceof BrowserError||error instanceof TransportError?error.code:'UNCLASSIFIED',
+        retry:'AFTER_RECONCILIATION'});
     } finally {
       this.clearScopedControl();
       this.executing = false;
@@ -1302,26 +1308,45 @@ export class BrowserController {
       await acceptTerminal(existing,result);
       return;
     }
-    // Compact only independently acknowledged ordinary records; never evict
-    // unacknowledged or uncertain effects to make a new operation fit.
-    if(!dedicatedJournal)await this.store.pruneBindingOperations?.(vfs.scope.bindingPrefix,vfs.scope.epoch);
-    await assertCurrent();
     const intent: LocalOperation & {segments: SegmentRequest[]; steps: Record<string,unknown>[]} = {
       operationId, digest:seal, epoch:envelope.epoch, tool:envelope.tool,status:'RUNNING',createdAt:Date.now(),deadlineMs:envelope.deadlineMs,segments:[],steps:[],
     };
-    try { await writeJournal(intent); }
-    catch(error) {
-      trace('FAILURE',error instanceof BrowserError?error.code:'STORAGE_EFFECT_UNKNOWN');
-      if(!(error instanceof BrowserError)||error.code!=='STORAGE_QUOTA')throw error;
-      await reply('REJECTED',{
-        operationId,status:'REJECTED',effectState:'NONE',
-        error:{code:'STORAGE_QUOTA',message:'Local storage could not reserve completion capacity for this operation.',
-          retryable:false,recovery:'Inspect Firefox storage for the current Binding before admitting more work.'},
-      });
+    try {
+      // Only independently acknowledged ordinary records may be compacted
+      // while reserving space for a new intent.
+      if(!dedicatedJournal)await this.store.pruneBindingOperations?.(vfs.scope.bindingPrefix,vfs.scope.epoch);
+      await assertCurrent();
+      await writeJournal(intent);
+      trace('INTENT_PERSISTED',undefined,operationId);
+      await assertCurrent();
+      const ack=await reply('RUNNING') as {ok?:unknown;operationId?:unknown;phase?:unknown}|undefined;
+      if(ack?.ok!==true||ack.operationId!==undefined&&ack.operationId!==operationId||ack.phase!==undefined&&ack.phase!=='RUNNING')
+        throw new BrowserError('PROVIDER_REJECTED','The Gateway did not acknowledge the original operation start.');
+      await assertCurrent();
+    } catch (error) {
+      const cause=error instanceof BrowserError||error instanceof TransportError?error.code:'STORAGE_EFFECT_UNKNOWN';
+      trace('FAILURE',cause,operationId);
+      const code=cause!=='EFFECT_UNKNOWN'&&cause!=='PARTIAL_EFFECT'&&
+        errorCodes.includes(cause as (typeof errorCodes)[number])?cause:'PROVIDER_REJECTED';
+      const status=code==='CANCELLED'?'CANCELLED':'REJECTED';
+      // A successful exact lookup established the absence of earlier local
+      // execution. No tool or segment was invoked on this path.
+      const result={operationId,status,effectState:'NONE',
+        error:{code,message:code==='STORAGE_QUOTA'?'Local storage could not reserve completion capacity.':
+          'Scoped operation stopped before executing any action.',retryable:false,
+          recovery:'Inspect the original operation status before proceeding.'}};
+      const stopped={...intent,status,result,resultExpiresAt:Date.now()+600_000};
+      try {
+        await writeJournal(stopped);
+      } catch (journalError) {
+        trace('FAILURE',journalError instanceof BrowserError?journalError.code:'STORAGE_EFFECT_UNKNOWN',operationId);
+        await reply(status,result);
+        return;
+      }
+      trace('TERMINAL_PERSISTED',undefined,operationId);
+      await acceptTerminal(stopped,result);
       return;
     }
-    trace('INTENT_PERSISTED',undefined,operationId);
-    await reply('RUNNING');
     let result: Record<string,unknown>;
     const transferCapture=(data:unknown,index=0)=>uploadCaptureImageResult(data,{
       operation:{operationId,workspaceId:lease.workspaceId,epoch:lease.epoch,

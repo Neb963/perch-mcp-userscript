@@ -216,6 +216,75 @@ test('F04 the running browser controller ignores a mismatched cancellation and a
   assert.deepEqual(phases, ['RUNNING', 'CANCELLED']);
 });
 
+test('REM-R14 an isolated setup or delivery fault keeps the exact lease available for later work', async () => {
+  const f = await nativeFixture();
+  const unreadable = crypto.randomUUID();
+  const unavailable = crypto.randomUUID();
+  const lostIntentAck = crypto.randomUUID();
+  const foreignRunningAck = crypto.randomUUID();
+  const terminalFailure = crypto.randomUUID();
+  const healthy = crypto.randomUUID();
+  const lease = {contractVersion: 2 as const, workspaceId: tuple.workspaceId, epoch: tuple.epoch,
+    bindingRevision: 1, assignmentGeneration: 1, bindingGeneration: 1, connectorId: 'connector',
+    expiresAt: Date.now() + 30_000, permissions: ['READ_SOURCE','WRITE_SOURCE'], leaseCredential: 'synthetic-lease'};
+  const rowKey = (operationId: string) => `${f.vfs.scope!.epochPrefix}:operation:${operationId}`;
+  const originalGet = f.store.get.bind(f.store);
+  const originalSet = f.store.set.bind(f.store);
+  f.store.get = async <T>(key: string) => {
+    if (key === rowKey(unreadable)) throw new BrowserError('STORAGE_EFFECT_UNKNOWN', 'Exact journal unreadable.');
+    return originalGet<T>(key);
+  };
+  f.store.set = async <T>(key: string, value: T) => {
+    const row = value as { status?: unknown };
+    if (key === rowKey(unavailable) || key === rowKey(terminalFailure) && row.status === 'SUCCEEDED')
+      throw new BrowserError('STORAGE_EFFECT_UNKNOWN', 'Synthetic storage rejection.');
+    await originalSet(key, value);
+    if (key === rowKey(lostIntentAck) && row.status === 'RUNNING')
+      throw new BrowserError('STORAGE_EFFECT_UNKNOWN', 'Synthetic lost intent acknowledgment.');
+  };
+  const replies: {id: string; phase: unknown; effect: unknown; durable: boolean}[] = [];
+  const effects: string[] = [];
+  const transport = {tab: async (route: string, body: Record<string, unknown>) => {
+    assert.equal(route, '/api/v1/tab/reply');
+    const id = String(body.operationId);
+    const row = await originalGet<{status:string}>(rowKey(id));
+    replies.push({id,phase:body.phase,effect:(body.result as {effectState?:unknown}|undefined)?.effectState,
+      durable:row?.status===body.phase});
+    if (body.phase === 'RUNNING') return id===foreignRunningAck ? {ok:true,operationId:healthy,phase:'RUNNING'} : {ok:true};
+    return {ok:true,terminalAccepted:true,operationId:id,phase:body.phase};
+  }} as unknown as GatewayTransport;
+  const controller = new BrowserController(f.adapter, f.store, transport, {callDevelopment:async ({envelope}) => {
+    effects.push(envelope.operationId);
+    return {sourceRevision:'fixture'};
+  }});
+  const bound = {...lease,tabInstanceId:controller.tabInstanceId};
+  const instance = controller as unknown as {vfs:VirtualFileSystem;lease:typeof bound;stopped:boolean;
+    execute(operation:unknown,current:typeof bound):Promise<void>};
+  instance.vfs = f.vfs;
+  instance.lease = bound;
+  instance.stopped = false;
+  const envelope = (operationId: string) => ({version:2,target,workspaceId:tuple.workspaceId,tabInstanceId:bound.tabInstanceId,
+    operationId,operationKey:operationKey(),grantId:'grant',connectorId:'connector',bindingRevision:1,
+    assignmentGeneration:1,bindingGeneration:1,epoch:tuple.epoch,policyRevision:1,permissionRevision:1,
+    deadlineMs:Date.now()+10_000,traceId:crypto.randomUUID(),tool:'write',args:{files:[newFile('scratch/asset')]},
+    permissions:lease.permissions});
+  await instance.execute({version:1},bound);
+  for (const id of [unreadable,unavailable,lostIntentAck,foreignRunningAck,terminalFailure,healthy])
+    await instance.execute(envelope(id),bound);
+  assert.deepEqual(effects,[terminalFailure,healthy]);
+  assert.deepEqual(replies,[
+    {id:unavailable,phase:'REJECTED',effect:'NONE',durable:false},
+    {id:lostIntentAck,phase:'REJECTED',effect:'NONE',durable:true},
+    {id:foreignRunningAck,phase:'RUNNING',effect:undefined,durable:true},
+    {id:foreignRunningAck,phase:'REJECTED',effect:'NONE',durable:true},
+    {id:terminalFailure,phase:'RUNNING',effect:undefined,durable:true},
+    {id:healthy,phase:'RUNNING',effect:undefined,durable:true},
+    {id:healthy,phase:'SUCCEEDED',effect:'VERIFIED',durable:true},
+  ]);
+  assert.equal((await originalGet<{status:string}>(rowKey(terminalFailure)))?.status,'RUNNING');
+  assert.equal(instance.lease,bound);
+});
+
 test('F02 stale destination before transfer publication leaves a safely abortable transfer', async () => {
   const f = await nativeFixture();
   const start = await f.fs.run('write', {mode: 'start', path: 'src/asset', totalBytes: 0,
