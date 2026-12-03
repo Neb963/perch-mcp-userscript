@@ -118,6 +118,7 @@ export type StateResponse =
 export interface LeaseLifecyclePort {
   postMessage(message: unknown): void;
   disconnect(): void;
+  onMessage: { addListener(listener:(message:unknown)=>void):void };
   onDisconnect: { addListener(listener: () => void): void };
 }
 export interface ExtensionRuntime {
@@ -680,6 +681,7 @@ export class BackgroundStateClient implements KeyValueStore {
   private lastLease?:ClaimedLease;
   private alias?:VerifiedAliasRoot;
   private leasePort?:LeaseLifecyclePort;
+  private lifecycleToken?:string;
   private scopeGeneration=0;
   private brokerRevision=0;
   private rebinding?:{generation:number;revision:number;lease:ClaimedLease;promise:Promise<void>};
@@ -688,10 +690,15 @@ export class BackgroundStateClient implements KeyValueStore {
   constructor(private readonly runtime: ExtensionRuntime) {}
   async bindLease(lease:ClaimedLease):Promise<void>{
     const generation=++this.scopeGeneration;
-    this.closeLeasePort(true);
+    const close=this.closeLeasePort();
     this.lastLease=undefined;
     this.alias=undefined;
-    try{await this.bindLeaseInternal(lease,generation);}
+    this.lifecycleToken=undefined;
+    try{
+      await close;
+      if(generation!==this.scopeGeneration)throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
+      await this.bindLeaseInternal(lease,generation);
+    }
     catch(error){
       const raw=error instanceof BrowserError?error.code:"SCOPE_MESSAGE_FAILED";
       const code=/^[A-Z][A-Z0-9_]{1,47}$/.test(raw)?raw:"SCOPE_MESSAGE_FAILED";
@@ -702,13 +709,32 @@ export class BackgroundStateClient implements KeyValueStore {
       throw error;
     }
   }
-  private closeLeasePort(suppressGatewayRelease:boolean):void{
-    const port=this.leasePort;
+  private portRequest(port:LeaseLifecyclePort,type:'register'|'suppress-release',token:string):Promise<void>{
+    const requestId=crypto.randomUUID();
+    return new Promise((resolve,reject)=>{
+      let done=false;
+      const finish=(error?:BrowserError)=>{
+        if(done)return;
+        done=true;
+        clearTimeout(timer);
+        if(error)reject(error);
+        else resolve();
+      };
+      const timer=setTimeout(()=>finish(new BrowserError('SCOPE_UNAVAILABLE','Lifecycle Port acknowledgement expired.')),3000);
+      port.onMessage.addListener(raw=>{
+        const ack=raw as {type?:unknown;requestId?:unknown;token?:unknown}|null;
+        if(ack?.type===type+'-ack'&&ack.requestId===requestId&&ack.token===token)finish();
+      });
+      port.onDisconnect.addListener(()=>finish(new BrowserError('SCOPE_UNAVAILABLE','Lifecycle Port disconnected before acknowledgement.')));
+      try {port.postMessage({type,requestId,token});}
+      catch {finish(new BrowserError('SCOPE_UNAVAILABLE','Lifecycle Port could not receive its request.'));}
+    });
+  }
+  private async closeLeasePort():Promise<void>{
+    const port=this.leasePort,token=this.lifecycleToken;
     this.leasePort=undefined;
-    if(!port)return;
-    if(suppressGatewayRelease){
-      try{port.postMessage({type:"release-port-without-gateway"});}catch{ /* Ignore. */ }
-    }
+    if(!port||!token)return;
+    await this.portRequest(port,'suppress-release',token);
     try{port.disconnect();}catch{ /* Ignore. */ }
   }
   private async bindLeaseInternal(lease:ClaimedLease,generation:number,originalAlias?:VerifiedAliasRoot):Promise<void>{
@@ -721,7 +747,7 @@ export class BackgroundStateClient implements KeyValueStore {
     const raw=await this.runtime.sendMessage({
       type:SCOPE_CHANNEL,action:"bind",requestId,lease:claim,
     }) as {ok?:unknown;requestId?:unknown;code?:unknown;
-      epochPrefix?:unknown;epoch?:unknown;proof?:unknown;quotaScope?:unknown}|undefined;
+      epochPrefix?:unknown;epoch?:unknown;proof?:unknown;quotaScope?:unknown;leaseToken?:unknown}|undefined;
     if(generation!==this.scopeGeneration||originalAlias&&(this.lastLease!==lease||this.alias!==originalAlias))
       throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
     if(!raw||raw.requestId!==requestId)
@@ -738,45 +764,62 @@ export class BackgroundStateClient implements KeyValueStore {
       }
       throw new BrowserError(code,"Browser lease was not independently verified.");
     }
-    if(typeof raw.epochPrefix!=="string"||!Number.isSafeInteger(raw.epoch))
+    if(typeof raw.epochPrefix!=="string"||!Number.isSafeInteger(raw.epoch)||!isCanonicalUuid(raw.leaseToken,4))
       throw new BrowserError("SCOPE_UNAVAILABLE","Verified Binding reference is missing.");
     const alias={epochPrefix:raw.epochPrefix,epoch:raw.epoch as number};
     physicalLocalKey("perch:lifecycle:proof",alias); // Validate fixed schema.
     if(alias.epoch!==claim.epoch||originalAlias&&alias.epochPrefix!==originalAlias.epochPrefix)
       throw new BrowserError('STALE_EPOCH','Background validation changed the exact Binding.');
-    if(originalAlias)this.closeLeasePort(true);
+    if(originalAlias)await this.closeLeasePort();
+    if(generation!==this.scopeGeneration||originalAlias&&(this.lastLease!==lease||this.alias!==originalAlias))
+      throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
+    const port=this.runtime.connect?.({name:LEASE_LIFECYCLE_CHANNEL});
+    if(port){
+      let disconnected=false;
+      port.onDisconnect.addListener(()=>{
+        disconnected=true;
+        if(this.leasePort===port)this.leasePort=undefined;
+      });
+      try{
+        await this.portRequest(port,'register',raw.leaseToken);
+        if(disconnected||generation!==this.scopeGeneration||originalAlias&&(this.lastLease!==lease||this.alias!==originalAlias))
+          throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
+      }catch(error){
+        try{port.disconnect();}catch{ /* Its exact token already fences release. */ }
+        throw error;
+      }
+    }
     this.alias=originalAlias??alias;
     this.lastLease=originalAlias?lease:claim;
+    this.lifecycleToken=raw.leaseToken;
+    this.leasePort=port;
     this.brokerRevision++;
-    if(typeof this.runtime.connect==="function"){
-      const port=this.runtime.connect({name:LEASE_LIFECYCLE_CHANNEL});
-      port.onDisconnect.addListener(()=>{if(this.leasePort===port)this.leasePort=undefined;});
-      this.leasePort=port;
-    }
   }
   async unbindLease(releaseGateway=false):Promise<void>{
     this.scopeGeneration++;
-    const port=this.leasePort;
+    const port=this.leasePort,leaseToken=this.lifecycleToken;
     this.leasePort=undefined;
     this.lastLease=undefined;
     this.alias=undefined;
-    if(port){
-      if(!releaseGateway){
-        try{port.postMessage({type:"release-port-without-gateway"});}catch{ /* Ignore. */ }
-      }else{
-        // Disconnect synchronously during unload before Conduits teardown or bfcache
-        // suspends Promise continuations; background onDisconnect releases the lease.
-        try{port.disconnect();}catch{ /* Ignore. */ }
-      }
+    this.lifecycleToken=undefined;
+    if(!leaseToken)return;
+    let suppressionFailure:unknown;
+    if(port&&releaseGateway){
+      // Firefox may suspend continuations during unload. Exact registered
+      // Port ownership lets the background release this original lease.
+      try{port.disconnect();}catch{ /* Exact unbind follows when available. */ }
+    }else if(port){
+      try{await this.portRequest(port,'suppress-release',leaseToken);}catch(error){suppressionFailure=error;}
     }
     try{
       const requestId=crypto.randomUUID();
       const raw=(await this.runtime.sendMessage({
-        type:SCOPE_CHANNEL,action:"unbind",requestId,
+        type:SCOPE_CHANNEL,action:"unbind",requestId,leaseToken,
         ...(releaseGateway?{release:true}:{}),
       })) as {ok?:unknown;requestId?:unknown}|undefined;
       if(!raw||raw.ok!==true||raw.requestId!==requestId)
         throw new BrowserError("SCOPE_UNAVAILABLE","Background lease release unconfirmed.");
+      if(suppressionFailure)throw suppressionFailure;
     }finally{
       try{port?.disconnect();}catch{ /* Ignore. */ }
     }

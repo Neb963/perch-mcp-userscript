@@ -119,6 +119,7 @@ function sessionKey(sender:ExtensionSender):string {
  * canonical Gateway scope. Each independent access verifies remote authority;
  * session identity is a fence, never a cached positive authorization. */
 interface ActiveSession {
+  lifecycleToken:string;
   claim: ClaimedLease;
   pairing:PairingIdentity;
   established: VerifiedStorageScope;
@@ -282,13 +283,20 @@ export class FirefoxStorageLeaseAuthority {
       }
     }
     this.sessions.set(key,{claim:{...raw},pairing:pairingIdentity(pairing),established:scope,
-      generation:new LocalAuthorityGeneration()});
+      lifecycleToken:crypto.randomUUID(),generation:new LocalAuthorityGeneration()});
     return scope;
   }
-  unbind(sender:ExtensionSender, releaseGatewayLease = false): Promise<void> {
+  lifecycleToken(sender:ExtensionSender,established?:VerifiedStorageScope):string|undefined {
+    if(!authorizeStorageSender(sender,this.extensionId))return undefined;
+    const saved=this.sessions.get(sessionKey(sender));
+    if(!saved||established&&saved.established!==established)return undefined;
+    return saved.lifecycleToken;
+  }
+  unbind(sender:ExtensionSender,releaseGatewayLease=false,expectedToken?:string):Promise<void> {
     if(!authorizeStorageSender(sender,this.extensionId))return Promise.resolve();
     const key=sessionKey(sender);
     const saved=this.sessions.get(key);
+    if(expectedToken!==undefined&&saved?.lifecycleToken!==expectedToken)return Promise.resolve();
     this.bindIntents.delete(key);
     this.invalidate(key);
     // The 10s storage-scope proof cap is shorter than the gateway lease lifetime;

@@ -258,7 +258,8 @@ test("actual privileged runtime separates local readiness/navigation from truste
   let sent:Record<string,unknown>|undefined;
   const leaseClient=new BackgroundStateClient({...h.api.runtime,sendMessage:async m=>{
     const r=m as Record<string,unknown>;if(r.type===SCOPE_CHANNEL){sent=r.lease as Record<string,unknown>;
-      return {ok:true,requestId:r.requestId,epoch:1,epochPrefix:"perch:binding-v2:"+install+":workspaceA:1:1:"+"a".repeat(64)+":epoch:1"};}
+      return {ok:true,requestId:r.requestId,leaseToken:crypto.randomUUID(),epoch:1,
+        epochPrefix:"perch:binding-v2:"+install+":workspaceA:1:1:"+"a".repeat(64)+":epoch:1"};}
     return h.send(m);
   }});
   const fullClaim={workspaceId:"workspaceA",epoch:1,bindingRevision:1,tabInstanceId:"tabA",leaseCredential:"q".repeat(64),
@@ -317,15 +318,16 @@ test("SCOPE_CHANNEL unbind validates release flag and releases only the bound ac
   await h.store.set("perch:pairing",{schemaVersion:1,origin,browserInstallationId:install,
     pairingInstanceId:instance,adminCredential:"a".repeat(64),executionCredential:"e".repeat(64)});
   assert.equal((await h.send({type:PAIRING_APPROVAL_CHANNEL,action:"approve",requestId:id,expectedOrigin:origin,expectedInstanceId:instance},manager)).ok,true);
-  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:id,lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}})).ok,true);
+  const bound=await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:id,lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}});
+  assert.equal(bound.ok,true);
   // Invalid release argument is rejected before modifying lease session.
   const bad=await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:"yes"});
   assert.equal(bad.ok,false);assert.equal(bad.code,"INVALID_INPUT");
   const extraOnBind=await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:crypto.randomUUID(),lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)},release:true});
   assert.equal(extraOnBind.ok,false);
-  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:true})).ok,true);
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:true,leaseToken:bound.leaseToken})).ok,true);
   // Session is already removed; repeat unbind sends zero duplicate release requests.
-  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:true})).ok,true);
+  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:true,leaseToken:bound.leaseToken})).ok,true);
 });
 
 test("LEASE_LIFECYCLE_CHANNEL releases active gateway lease on unexpected port disconnect but stays silent after suppressed disconnect",async()=>{
@@ -351,10 +353,57 @@ test("LEASE_LIFECYCLE_CHANNEL releases active gateway lease on unexpected port d
   await new Promise(r=>setTimeout(r,20));
   assert.equal(h.releaseCalls(),0);
 
+  const delayed: Array<()=>void>=[];
+  let markSuppressed!:()=>void;
+  const suppressed=new Promise<void>(resolve=>{markSuppressed=resolve;});
+  let hold=true,binds=0;
+  const transfer=new BackgroundStateClient({
+    ...h.api.runtime,
+    sendMessage:(message)=>{
+      if((message as {action?:unknown}).action==='bind')binds++;
+      return h.send(message,editor);
+    },
+    connect:({name})=>{
+      const {clientPort}=h.connect(name,editor);
+      return {...clientPort,onMessage:{addListener:listener=>clientPort.onMessage.addListener(message=>{
+        if(hold&&(message as {type?:unknown})?.type==='suppress-release-ack'){
+          delayed.push(()=>listener(message));
+          markSuppressed();
+          return;
+        }
+        listener(message);
+      })}};
+    },
+  });
+  const scopedClaim={workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)};
+  await transfer.bindLease(scopedClaim);
+  const pendingTransfer=transfer.bindLease(scopedClaim);
+  await suppressed;
+  assert.equal(binds,1,'Ownership transfer waits for the exact suppress-release acknowledgement.');
+  hold=false;
+  for(const resume of delayed)resume();
+  await pendingTransfer;
+  assert.equal(binds,2);
+  await transfer.unbindLease(false);
+  assert.equal(h.releaseCalls(),0);
+
   // Unexpected content unload drops the lifecycle port without sendMessage -> background releases gateway lease.
-  const portConn=h.connect(LEASE_LIFECYCLE_CHANNEL,editor);
-  assert.equal((await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:crypto.randomUUID(),lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}})).ok,true);
-  await new Promise(r=>setTimeout(r,15));
+  const register=async()=>{
+    const binding=await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:crypto.randomUUID(),
+      lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}});
+    assert.equal(binding.ok,true);
+    const port=h.connect(LEASE_LIFECYCLE_CHANNEL,editor);
+    const requestId=crypto.randomUUID();
+    const ack=new Promise<unknown>(resolve=>port.clientPort.onMessage.addListener(resolve));
+    port.clientPort.postMessage({type:'register',requestId,token:binding.leaseToken});
+    assert.deepEqual(await ack,{type:'register-ack',requestId,token:binding.leaseToken});
+    return port;
+  };
+  const obsolete=await register();
+  const portConn=await register();
+  obsolete.clientPort.disconnect();
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(h.releaseCalls(),0,'An obsolete Port cannot release a replacement binding in the same document.');
   portConn.clientPort.disconnect();
   await new Promise(r=>setTimeout(r,30));
   assert.equal(h.releaseCalls(),1);
@@ -377,8 +426,7 @@ test("LEASE_LIFECYCLE_CHANNEL releases active gateway lease on unexpected port d
   const base=realNow();
   Date.now=()=>base;
   try{
-    const portConn2=h.connect(LEASE_LIFECYCLE_CHANNEL,editor);
-    assert.equal((await h.send({type:SCOPE_CHANNEL,action:"bind",requestId:crypto.randomUUID(),lease:{workspaceId:"ws1",epoch:1,tabInstanceId:"tab",bindingRevision:1,leaseCredential:"q".repeat(64)}})).ok,true);
+    const portConn2=await register();
     Date.now=()=>base+20_000;
     portConn2.clientPort.disconnect();
     await new Promise(r=>setTimeout(r,30));

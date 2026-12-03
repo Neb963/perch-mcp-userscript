@@ -122,18 +122,28 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       }
       let disconnected=false;
       let suppressed=false;
+      let leaseToken:string|undefined;
+      const verified=verifyActiveEditorDocument(api,sender,activation);
       port.onMessage.addListener((raw)=>{
-        if(raw&&typeof raw==="object"&&!Array.isArray(raw)&&
-           (raw as {type?:unknown}).type==="release-port-without-gateway"){
+        if(!raw||typeof raw!=='object'||Array.isArray(raw))return;
+        const {type,requestId,token}=raw as Record<string,unknown>;
+        if(!isCanonicalUuid(requestId,4)||!isCanonicalUuid(token,4))return;
+        if(type==='register'){
+          void verified.then(ok=>{
+            if(!ok||disconnected||leaseToken!==undefined||leaseAuthority.lifecycleToken(sender)!==token)return;
+            leaseToken=token;
+            try{port.postMessage({type:'register-ack',requestId,token});}catch{/* Exact disconnect remains authoritative. */}
+          }).catch(()=>{});
+        }else if(type==='suppress-release'&&token===leaseToken&&!disconnected){
           suppressed=true;
-          try{port.disconnect();}catch{ /* Ignore. */ }
+          try{port.postMessage({type:'suppress-release-ack',requestId,token});}catch{/* Unacknowledged transfer stays fenced. */}
         }
       });
       port.onDisconnect.addListener(()=>{
         disconnected=true;
-        if(!suppressed)void leaseAuthority.unbind(sender,true).catch(()=>{ /* Ignore. */ });
+        if(!suppressed&&leaseToken)void leaseAuthority.unbind(sender,true,leaseToken).catch(()=>{ /* Ignore. */ });
       });
-      void verifyActiveEditorDocument(api,sender,activation).then((ok)=>{
+      void verified.then((ok)=>{
         if(!ok&&!disconnected){
           suppressed=true;
           try{port.disconnect();}catch{ /* Ignore. */ }
@@ -196,21 +206,24 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
         if(!requestId ||
            !["bind","unbind"].includes(String(row.action))||
            Object.keys(row).some(key=>
-             !["type","requestId","action","lease","release"].includes(key))||
+             !["type","requestId","action","lease","release","leaseToken"].includes(key))||
            !authorizeStorageSender(sender,api.runtime.id))
           return {ok:false,requestId,code:"SENDER_DENIED"};
         if(row.action==="unbind"){
-          if("lease" in row || ("release" in row && row.release!==true))return {ok:false,requestId,code:"INVALID_INPUT"};
-          await leaseAuthority.unbind(sender,row.release===true);
+          if("lease" in row||!isCanonicalUuid(row.leaseToken,4)||("release" in row&&row.release!==true))
+            return {ok:false,requestId,code:"INVALID_INPUT"};
+          await leaseAuthority.unbind(sender,row.release===true,row.leaseToken);
           return {ok:true,requestId};
         }
-        if("release" in row)return {ok:false,requestId,code:"INVALID_INPUT"};
+        if("release" in row||"leaseToken" in row)return {ok:false,requestId,code:"INVALID_INPUT"};
         if(!await verifyActiveEditorDocument(api,sender,activation))return {ok:false,requestId,code:"SENDER_DENIED"};
         const scope=await leaseAuthority.bind(sender,row.lease);
+        const leaseToken=leaseAuthority.lifecycleToken(sender,scope);
+        if(!leaseToken)return {ok:false,requestId,code:"STALE_EPOCH"};
         const epochPrefix=["perch","binding-v2",scope.installationId,
           scope.workspaceId,scope.assignmentGeneration,scope.bindingGeneration,
           scope.nativeIdentityDigest,"epoch",scope.epoch].join(":");
-        return {ok:true,requestId,epochPrefix,epoch:scope.epoch};
+        return {ok:true,requestId,epochPrefix,epoch:scope.epoch,leaseToken};
       }catch(error){
         return {ok:false,requestId,
           code:error instanceof BrowserError?error.code:"SCOPE_UNAVAILABLE",

@@ -81,7 +81,7 @@ test('REM-R01 scoped requests share one exact background rebind and an obsolete 
         const epoch=lease!.epoch;
         calls.push({epoch,requestId});
         if(recovering&&epoch===1){began();await blocked;}
-        return {ok:true,requestId,epoch,epochPrefix:prefix(epoch)};
+        return {ok:true,requestId,epoch,epochPrefix:prefix(epoch),leaseToken:crypto.randomUUID()};
       }
       queries++;
       if(recovering&&liveEpoch===1)return {ok:false,requestId,code:'SCOPE_UNBOUND'};
