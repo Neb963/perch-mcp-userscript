@@ -1,4 +1,4 @@
-import { startPerchMcpExtension, pausePerchMcpExtension,
+import { captureExtensionActivation,startPerchMcpExtension, pausePerchMcpExtension,
   openPerchMcpExtensionManager,
   type BrowserPlatform } from "./main.js";
 import { BrowserError } from "./native-types.js";
@@ -25,7 +25,6 @@ declare const browser:{runtime:Runtime};
 declare const cloneInto:
   | ((value:unknown,target:unknown)=>unknown) | undefined;
 let started=false;
-let activationStarted=false;
 function trustedBackground(sender:ExtensionSender):boolean {
   return sender.id===browser.runtime.id &&
     (sender.url===undefined ||
@@ -62,7 +61,6 @@ browser.runtime.onMessage.addListener((message,sender)=>{
   }
   if(value.type===PAUSE_MESSAGE) {
     if(Object.keys(value).length!==2||!isCanonicalUuid(value.requestId,4))return undefined;
-    activationStarted=false;
     const requestId=value.requestId;
     return pausePerchMcpExtension().then(()=>({
       ok:true,requestId,paused:true,
@@ -71,11 +69,13 @@ browser.runtime.onMessage.addListener((message,sender)=>{
   return undefined;
 });
 async function bootstrap():Promise<void>{
-  if(started||activationStarted)return;
+  const activationCurrent=captureExtensionActivation();
+  if(started||!activationCurrent())return;
   if(window.top!==window||location.origin!=="https://perchance.org"||
     /^\/(?:ai-agent|upload|login|signup)(?:\/|$)/.test(location.pathname))return;
   const requestId=crypto.randomUUID();
   const raw=await browser.runtime.sendMessage({type:BOOT_CHANNEL,requestId});
+  if(!activationCurrent())return;
   if(!raw||typeof raw!=="object"||Array.isArray(raw))return;
   const state=raw as Record<string,unknown>;
   if(state.ok!==true||state.requestId!==requestId||state.active!==true)return;
@@ -85,6 +85,7 @@ async function bootstrap():Promise<void>{
       "Firefox isolated page-realm adapter is unavailable; extension remains inactive.");
   const store=new BackgroundStateClient(browser.runtime);
   const identity=await store.get<string>(INSTALLATION_KEY);
+  if(!activationCurrent())return;
   if(!isCanonicalUuid(identity,4))
     throw new BrowserError("ACTIVATION_IDENTITY_MISMATCH",
       "Operator-approved Firefox identity is absent; no new identity was generated.");
@@ -119,9 +120,8 @@ async function bootstrap():Promise<void>{
     capture:createFirefoxPreviewCapturePort(browser.runtime),
     createComputeWorker:()=>createExtensionComputeWorker(name=>browser.runtime.connect({name})),
   };
-  activationStarted=true;
   started=true;
-  startPerchMcpExtension(platform);
+  startPerchMcpExtension(platform,activationCurrent);
 }
 void bootstrap().catch(error=>{
   // No raw keys, pairing tokens, source or page content in diagnostics.

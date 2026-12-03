@@ -48,7 +48,12 @@ export interface BrowserPlatform {
   };
 }
 let extensionStopRequested=false;
+let activationGeneration=0;
 let activeExtensionManagerOpen:(()=>boolean)|undefined;
+export function captureExtensionActivation():()=>boolean {
+  const generation=activationGeneration;
+  return ()=>!extensionStopRequested&&activationGeneration===generation;
+}
 /** Open an already-activated in-editor UI; never activate or pair implicitly. */
 export function openPerchMcpExtensionManager():boolean {
   return !extensionStopRequested && (activeExtensionManagerOpen?.() ?? false);
@@ -58,11 +63,12 @@ let extensionPause: (()=>Promise<void>)|undefined;
  * heartbeat may keep a deactivated extension writer running.
  */
 export async function pausePerchMcpExtension():Promise<void>{
+  activationGeneration++;
   extensionStopRequested=true;
   await extensionPause?.();
 }
-async function start(platform: BrowserPlatform): Promise<void> {
-  if(extensionStopRequested)return;
+async function start(platform: BrowserPlatform,activationCurrent:()=>boolean): Promise<void> {
+  if(!activationCurrent())return;
   if (
     window.top !== window.self ||
     location.origin !== "https://perchance.org" ||
@@ -101,6 +107,7 @@ async function start(platform: BrowserPlatform): Promise<void> {
   } catch {
     initializationError = true;
   }
+  if(!activationCurrent())return;
   const page = platform.page;
   const adapter = new NativeAdapter(page, {
     cloneInto: (value) => platform.cloneInto(value, page),
@@ -182,7 +189,7 @@ async function start(platform: BrowserPlatform): Promise<void> {
       manager?.destroy();
       await stopped;
     };
-    if(extensionStopRequested){
+    if(!activationCurrent()){
       await extensionPause();
       return;
     }
@@ -469,7 +476,7 @@ async function start(platform: BrowserPlatform): Promise<void> {
   };
   manager = mountManager({ version: APP_VERSION, client });
   activeExtensionManagerOpen=() => {
-    if(closing || extensionStopRequested || !manager)return false;
+    if(closing || !activationCurrent() || !manager)return false;
     void manager.open();return true;
   };
   if (initializationError)
@@ -607,7 +614,7 @@ async function start(platform: BrowserPlatform): Promise<void> {
     connectionQueue = connectionQueue.catch(() => undefined).then(() => immediateRelease);
   });
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted) {
+    if (event.persisted && activationCurrent()) {
       closing = false;
       void resumeBoundEditor();
     }
@@ -615,12 +622,11 @@ async function start(platform: BrowserPlatform): Promise<void> {
 }
 /** Shared extension controller entrypoint. Remains inactive until explicit
  * operator activation and single-writer fencing are verified. */
-export function startPerchMcpExtension(platform: BrowserPlatform): void {
-  extensionStopRequested=false;
-  scheduleStart(platform);
-}
-function scheduleStart(platform: BrowserPlatform): void {
-  const run = () => { void start(platform).catch(() => {
+export function startPerchMcpExtension(platform: BrowserPlatform,
+    activationCurrent=captureExtensionActivation()): void {
+  if(!activationCurrent())return;
+  const run = () => { void start(platform,activationCurrent).catch(() => {
+    if(!activationCurrent())return;
     console.warn("Perch MCP", {
       code: "INITIALIZATION_FAILED",
       recovery: "Extension controller halted; preserve local state and inspect Recovery.",
