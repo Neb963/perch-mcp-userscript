@@ -1,10 +1,10 @@
-import { newQuickJSWASMModuleFromVariant, type QuickJSHandle, type QuickJSDeferredPromise } from 'quickjs-emscripten-core';
-import variant from '@jitl/quickjs-singlefile-browser-release-sync';
+import { newQuickJSWASMModuleFromVariant, type QuickJSRuntime, type QuickJSHandle, type QuickJSDeferredPromise } from 'quickjs-emscripten-core';
 import { MAX_SCOPED_SCRIPT_CODE_UNITS, MAX_SCOPED_SCRIPT_UTF8_BYTES, moduleSpecifierPattern } from '../../../packages/contracts/src/compute.js';
 import { assertNoFilePathConflicts, assertNoPathCollisions, canonicalPath, pathMatchesRules } from '../../../packages/contracts/src/paths.js';
 import { isWellFormedUnicode } from '../../../packages/contracts/src/canonical-operation.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { BrowserError } from './native-types.js';
+import { newComputeContext, quickJSHeapExhausted, quickJSVariant } from './quickjs-engine.js';
 
 export interface ComputeWrite { path: string; bytes: Uint8Array | null }
 export interface ComputeFileBroker {
@@ -147,7 +147,9 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     throw new ExecutionError('INVALID_INPUT', 'Compute modules must be explicit, version-pinned, and bounded.');
   const initialRevision = await options.files.revision();
   const controller = new AbortController();
-  const onAbort = () => controller.abort();
+  let wake: (() => void) | undefined;
+  function notify() { const resume = wake; wake = undefined; resume?.(); }
+  const onAbort = () => { controller.abort(); notify(); };
   options.signal?.addEventListener('abort', onAbort, { once: true });
   if (options.signal?.aborted) controller.abort();
   const deadline = Date.now() + timeout;
@@ -159,6 +161,11 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   let closed = false;
   let calls = 0;
   let fatal:ExecutionError|undefined;
+  let runtime: QuickJSRuntime | undefined;
+  function observeHeap() {
+    if (runtime && quickJSHeapExhausted(runtime))
+      fatal ??= new ExecutionError('LIMIT_EXCEEDED', 'Compute exceeded its QuickJS heap budget.');
+  }
   const failBudget=(message:string):never=>{
     fatal??=new ExecutionError('LIMIT_EXCEEDED',message);
     throw fatal;
@@ -167,6 +174,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   let uncertain = false;
   let baseRevision = initialRevision;
   function assertActive() {
+    observeHeap();
     if(fatal)throw fatal;
     if (uncertain) throw new ExecutionError('EFFECT_UNKNOWN', 'A child effect requires reconciliation before further computation.', 'UNKNOWN', effects);
     if (controller.signal.aborted) throw new ExecutionError('CANCELLED', 'Compute was cancelled.');
@@ -262,79 +270,110 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     return json({ ok: true, value });
   }
   let QuickJS:Awaited<NonNullable<typeof modulePromise>>;
-  try{QuickJS=await (modulePromise??=newQuickJSWASMModuleFromVariant(variant));}
+  try{QuickJS=await (modulePromise??=newQuickJSWASMModuleFromVariant(quickJSVariant));}
   catch{
     modulePromise=undefined;
     options.signal?.removeEventListener('abort',onAbort);
     throw new ExecutionError('UNSUPPORTED_INTERFACE','Packaged QuickJS WASM initialization failed.');
   }
-  const runtime = QuickJS.newRuntime();
-  runtime.setMemoryLimit(memoryLimit);
-  runtime.setMaxStackSize(256 * 1024);
-  runtime.setInterruptHandler(() => controller.signal.aborted || Date.now() >= deadline);
   let moduleFailure:ExecutionError|undefined;
-  runtime.setModuleLoader(name => {
-    if(!Object.hasOwn(modules,name)){
-      moduleFailure=new ExecutionError('SCOPE_DENIED','Module is not in the approved pinned dependency set.');
-      throw moduleFailure;
-    }
-    return modules[name]!;
-  });
-  const vm = runtime.newContext();
+  let vm: ReturnType<typeof newComputeContext>;
+  try {
+    runtime = QuickJS.newRuntime();
+    runtime.setMemoryLimit(memoryLimit);
+    runtime.setMaxStackSize(256 * 1024);
+    runtime.setInterruptHandler(() => fatal !== undefined || controller.signal.aborted || Date.now() >= deadline);
+    runtime.setModuleLoader(name => {
+      if(!Object.hasOwn(modules,name)){
+        moduleFailure=new ExecutionError('SCOPE_DENIED','Module is not in the approved pinned dependency set.');
+        throw moduleFailure;
+      }
+      return modules[name]!;
+    });
+    assertActive();
+    vm = newComputeContext(runtime, !!access);
+  } catch (error) {
+    try { observeHeap(); } catch { /* The runtime may not have initialized. */ }
+    try { runtime?.dispose(); } catch { /* Preserve the primary startup outcome. */ }
+    options.signal?.removeEventListener('abort', onAbort);
+    throw fatal ?? (error instanceof ExecutionError ? error
+      : new ExecutionError('UNSUPPORTED_INTERFACE', 'QuickJS context could not initialize.'));
+  }
   const brokerFailures=new Map<number,ReturnType<typeof safeError>>();
   const deferred = new Set<QuickJSDeferredPromise>();
-  let pending = 0;
   let serial: Promise<void> = Promise.resolve();
-  let wake: (() => void) | undefined;
-  function notify() { wake?.(); wake = undefined; }
-  const hostBroker = vm.newFunction('__perchBroker', rawHandle => {
-    if(fatal||++calls>MAX_BROKER_CALLS){
-      fatal??=new ExecutionError('LIMIT_EXCEEDED','Compute broker call budget exceeded.');
-      return {error:vm.newError(fatal.message)};
-    }
-    const raw = vm.getString(rawHandle);
-    if(raw.length>MAX_MESSAGE_BYTES||textEncoder.encode(raw).byteLength>MAX_MESSAGE_BYTES){
-      fatal=new ExecutionError('LIMIT_EXCEEDED','Compute broker message exceeds its byte budget.');
-      return {error:vm.newError(fatal.message)};
-    }
-    const promise = vm.newPromise();
-    const requestId=calls;
-    deferred.add(promise);
-    pending++;
-    serial = serial.then(async () => {
-      let reply: string;
-      try { if (closed) throw new ExecutionError('CANCELLED', 'Compute has ended.'); reply = await broker(raw); }
-      catch (error) {
-        const failure=safeError(error);
-        if(access&&['LIMIT_EXCEEDED','REVOKED','STALE_REVISION','STALE_EPOCH','TIMEOUT','CANCELLED'].includes(failure.code))
-          fatal??=new ExecutionError(failure.code,failure.message);
-        brokerFailures.set(requestId,failure);
-        reply=json({ok:false,error:failure,failureId:requestId});
-      }
-      if (!closed) { const handle = vm.newString(reply); promise.resolve(handle); handle.dispose(); }
-      pending--;
-      notify();
-    });
-    return promise.handle;
-  });
-  vm.setProp(vm.global, '__perchBroker', hostBroker); hostBroker.dispose();
-  const hostLog = vm.newFunction('__perchLog', value => {
-    const raw = vm.getString(value);
-    logBytes += textEncoder.encode(raw).byteLength;
-    if (logBytes > 65_536){
-      fatal??=new ExecutionError('LIMIT_EXCEEDED','Console output exceeds 64 KiB.');
-      return {error:vm.newError(fatal.message)};
-    }
-    logs.push(raw.slice(0, 8192));
-    return vm.undefined;
-  });
-  vm.setProp(vm.global, '__perchLog', hostLog); hostLog.dispose();
   let resultHandle: QuickJSHandle | undefined;
   let trustedFailureLookup:QuickJSHandle|undefined;
   try {
+    const hostBroker = vm.newFunction('__perchBroker', rawHandle => {
+      if(fatal||++calls>MAX_BROKER_CALLS){
+        fatal??=new ExecutionError('LIMIT_EXCEEDED','Compute broker call budget exceeded.');
+        return {error:vm.undefined};
+      }
+      const raw = vm.getString(rawHandle);
+      if(raw.length>MAX_MESSAGE_BYTES||textEncoder.encode(raw).byteLength>MAX_MESSAGE_BYTES){
+        fatal=new ExecutionError('LIMIT_EXCEEDED','Compute broker message exceeds its byte budget.');
+        return {error:vm.undefined};
+      }
+      const promise = vm.newPromise();
+      observeHeap();
+      if (fatal) {
+        promise.dispose();
+        return { error: vm.undefined };
+      }
+      const requestId=calls;
+      deferred.add(promise);
+      serial = serial.then(async () => {
+        try {
+          if (closed) return;
+          let reply: string;
+          try { reply = await broker(raw); }
+          catch (error) {
+            if (closed) return;
+            const failure=safeError(error);
+            if(access&&['LIMIT_EXCEEDED','REVOKED','STALE_REVISION','STALE_EPOCH','TIMEOUT','CANCELLED'].includes(failure.code))
+              fatal??=new ExecutionError(failure.code,failure.message);
+            brokerFailures.set(requestId,failure);
+            reply=json({ok:false,error:failure,failureId:requestId});
+          }
+          if (closed) return;
+          const handle = vm.newString(reply);
+          try {
+            observeHeap();
+            if (fatal) throw fatal;
+            promise.resolve(handle);
+            observeHeap();
+          } finally { handle.dispose(); }
+        } catch {
+          if (!closed) {
+            try { observeHeap(); } catch { /* The VM may have trapped during allocation. */ }
+            fatal ??= new ExecutionError('PROVIDER_REJECTED', 'QuickJS could not deliver a broker response.');
+            try { promise.reject(); } catch { /* Finalization ends the guest and releases its handles. */ }
+          }
+        } finally {
+          if (deferred.delete(promise)) {
+            try { promise.dispose(); } catch { /* Keep host settlement independent of VM cleanup. */ }
+          }
+          notify();
+        }
+      });
+      return promise.handle;
+    });
+    try { vm.setProp(vm.global, '__perchBroker', hostBroker); } finally { hostBroker.dispose(); }
+    const hostLog = vm.newFunction('__perchLog', value => {
+      const raw = vm.getString(value);
+      logBytes += textEncoder.encode(raw).byteLength;
+      if (logBytes > 65_536){
+        fatal??=new ExecutionError('LIMIT_EXCEEDED','Console output exceeds 64 KiB.');
+        return {error:vm.undefined};
+      }
+      logs.push(raw.slice(0, 8192));
+      return vm.undefined;
+    });
+    try { vm.setProp(vm.global, '__perchLog', hostLog); } finally { hostLog.dispose(); }
     assertActive();
     const initialized = vm.evalCode(bootstrap(!!access), 'perch-bootstrap.js');
-    if (initialized.error) { initialized.error.dispose(); throw new ExecutionError('UNSUPPORTED_INTERFACE', 'Compute environment could not initialize.'); }
+    if (initialized.error) { initialized.error.dispose(); assertActive(); throw new ExecutionError('UNSUPPORTED_INTERFACE', 'Compute environment could not initialize.'); }
     trustedFailureLookup=initialized.value;
     const evaluated = vm.evalCode(`(async () => { const value = await (async () => {\n${options.js}\n})(); return JSON.stringify({value}); })()`, 'workspace-compute.js');
     if(evaluated.error){
@@ -352,6 +391,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
         assertActive();
         throw new ExecutionError(access?'COMPUTE_GUEST_ERROR':'PROVIDER_REJECTED','The guest program failed while processing jobs.');
       }
+      assertActive();
       const state = vm.getPromiseState(resultHandle);
       if(state.type==='rejected'){
         const observed=vm.callFunction(trustedFailureLookup,vm.undefined,state.error);
@@ -371,13 +411,18 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
           typeof legacyMessage==='string'?legacyMessage.slice(0,500):'The guest program rejected.');
       }
       if (state.type === 'fulfilled') {
-        const raw = vm.getString(state.value); state.value.dispose();
+        let raw: string;
+        try { raw = vm.getString(state.value); } finally { state.value.dispose(); }
         if (textEncoder.encode(raw).byteLength > MAX_MESSAGE_BYTES) throw new ExecutionError('LIMIT_EXCEEDED', 'Compute result exceeds 256 KiB.');
         const decoded = parseComputeJson(raw, 'Compute result') as { value?: unknown };
         result = decoded?.value ?? null;
-        if (!pending) break;
+        if (deferred.size === 0 && !runtime.hasPendingJob()) break;
       }
-      await new Promise<void>(resolve => { const timer = setTimeout(() => { if (wake === wrapped) wake = undefined; resolve(); }, Math.min(10, Math.max(1, deadline - Date.now()))); const wrapped = () => { clearTimeout(timer); resolve(); }; wake = wrapped; });
+      if (runtime.hasPendingJob()) continue;
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(notify, Math.max(1, deadline - Date.now()));
+        wake = () => { clearTimeout(timer); resolve(); };
+      });
     }
     assertActive();
     if (access && textEncoder.encode(JSON.stringify({result, consoleOutput:logs})).byteLength > V2_OUTPUT_BYTES)
@@ -386,18 +431,20 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     return { result, consoleOutput: logs, filesWritten: [...written].sort(), effects };
   } catch (error) {
     controller.abort();
+    try { observeHeap(); } catch { /* Preserve the original failure if the runtime is unavailable. */ }
     const info = fatal??(error instanceof ExecutionError ? error : new ExecutionError('PROVIDER_REJECTED', 'Compute could not complete.'));
     if (activeTool) effects.push({ kind: 'tool', tool: activeTool, outcome: 'unknown' });
     const state = info.effectState !== 'NONE' ? info.effectState
       : effects.some(e => e.outcome === 'unknown') ? 'UNKNOWN' : effects.length ? 'PARTIAL' : 'NONE';
-    throw new ExecutionError(info.code, info.message, state, effects);
+    throw new ExecutionError(info.code, info.message, state, [...effects]);
   } finally {
     closed = true;
+    notify();
     options.signal?.removeEventListener('abort', onAbort);
-    resultHandle?.dispose();
-    trustedFailureLookup?.dispose();
-    for (const promise of deferred) promise.dispose();
-    vm.dispose(); runtime.dispose();
+    for (const owned of [resultHandle, trustedFailureLookup, ...deferred, vm, runtime]) {
+      try { owned?.dispose(); } catch { /* The primary outcome and remaining cleanup take precedence. */ }
+    }
+    deferred.clear();
   }
 }
 

@@ -58,8 +58,34 @@ test('manual revision change rejects staged commit without overwriting', async (
 test('infinite loops and allocation are bounded; the next runtime remains usable', async () => {
   const f = fixture();
   await assert.rejects(executeCompute({ js: 'while(true){}', timeoutMs: 30, files: f.broker }), (e: ExecutionError) => e.code === 'TIMEOUT');
-  await assert.rejects(executeCompute({ js: 'const a=[];while(true)a.push(new Uint8Array(65536));', timeoutMs: 5000, memoryLimitBytes: 1_048_576, files: f.broker }), /out of memory/);
+  await assert.rejects(executeCompute({ js: 'const a=[];while(true)a.push(new Uint8Array(65536));', timeoutMs: 5000, memoryLimitBytes: 1_048_576, files: f.broker }),
+    (error: unknown) => error instanceof ExecutionError && error.code === 'LIMIT_EXCEEDED' && error.effectState === 'NONE');
   assert.equal((await executeCompute({ js: 'return 2+2;', files: f.broker })).result,4);
+});
+
+test('broker response heap exhaustion settles the guest and discards staging', async () => {
+  let reads = 0;
+  let writes = 0;
+  const options = {
+    js: `const held = new Uint8Array(800000);
+         await fs.writeTextFile('scratch/output', 'staged only');
+         try { return (await fs.readTextFile('scratch/input')).length + held.length; }
+         catch { return 'caught'; }`,
+    files: {
+      revision: async () => 'r1', list: async () => [],
+      read: async () => { reads++; return new Uint8Array(230000).fill(65); },
+      writeBatch: async () => { writes++; return { revision: 'r2' }; },
+    },
+    fileAccess: { read: ['scratch/input'], write: ['scratch/output'], maxReads: 1, maxWrites: 1 },
+    timeoutMs: 2000,
+  };
+  await assert.rejects(executeCompute({...options,memoryLimitBytes:1_048_576}),
+    (error: unknown) => error instanceof ExecutionError && error.code === 'LIMIT_EXCEEDED' && error.effectState === 'NONE');
+  assert.equal(reads, 1);
+  assert.equal(writes, 0);
+  assert.equal((await executeCompute({...options,memoryLimitBytes:8*1_048_576})).result, 1030000);
+  assert.equal(reads, 2);
+  assert.equal(writes, 1);
 });
 
 test('only explicitly pinned modules load without network access', async () => {

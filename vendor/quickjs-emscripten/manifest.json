@@ -1,0 +1,16 @@
+{
+  "quickjsEmscripten": {
+    "version": "0.32.0",
+    "commit": "df4efb9ef2cb25c417ecb57986da462d11b244ed",
+    "sourceSha256": "b6f342ad8e18bcff29ab4e78467d6e33c53c9e1a47986e58b91a1462beb31a8e"
+  },
+  "quickjsCommit": "f1139494d18a2053630c5ed3384a42bb70db3c53",
+  "emsdk": {
+    "version": "5.0.1",
+    "commit": "bf32ae8b61ac8efeb7eca01b54c8307f992724f7",
+    "sourceSha256": "171b822a7928c2edf780885b2a0829d5de4ee8af7dbbdfb9475dea674f9d346a"
+  },
+  "buildTarget": "variant-quickjs-singlefile-browser-release-sync BROWSER",
+  "moduleSha256": "b1e8c8defff2912fecf8bcfc3e13a303cd698151261ed3bf7c069a04330b2e5e",
+  "patchSha256": "e3ad60f4caf9064e56b7b038a12403bbbffa04b94d762bcc1e3f732799a5c559"
+}

@@ -21,7 +21,7 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
       workerSha256:createHash('sha256').update(entry).digest('hex'),runtime:process.version}));
   }else{
     const built=await build({entryPoints:['apps/extension/src/compute-worker.ts'],bundle:true,format:'iife',
-      platform:'browser',target:'firefox153',write:false,legalComments:'none',logLevel:'silent'});
+      platform:'browser',target:'firefox153',write:false,legalComments:'none',logLevel:'silent',define:{'import.meta.url':'""'}});
     source=built.outputFiles[0]!.text;
   }
   const broker: ComputeFileBroker = { revision:async()=>'r1',read:async()=>new Uint8Array([0,255]),list:async()=>['scratch/binary'],writeBatch:async()=>({revision:'r2'}) };
@@ -64,6 +64,19 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
     files:limited,fileAccess:{read:[],write:['scratch/staged'],maxReads:0,maxWrites:1},
   }), (error:ExecutionError) => error.code==='COMPUTE_GUEST_ERROR' && error.effectState==='NONE');
   assert.equal(publications,0,'denied v2 child call must occur before flushing staged writes');
+  const aggregate = {
+    js: `await fs.writeTextFile('scratch/staged', 'value');
+         const kept = [];
+         try { for (let n = 0; n < 8; n++) kept.push(new Array(50000).fill(n)); }
+         catch { return 'caught'; }
+         return kept.length;`,
+    files: limited, fileAccess: { read: [], write: ['scratch/staged'], maxReads: 0, maxWrites: 1 },
+  };
+  await assert.rejects(client.execute({...aggregate,memoryLimitBytes:1_048_576}),
+    (error:ExecutionError) => error.code==='LIMIT_EXCEEDED' && error.effectState==='NONE');
+  assert.equal(publications,0,'an aggregate heap rejection must discard guest staging');
+  assert.equal((await client.execute({...aggregate,memoryLimitBytes:8*1_048_576})).result,8);
+  assert.equal(publications,1);
   let controllerTicks=0;
   const timer=setInterval(()=>controllerTicks++,5);
   try{

@@ -293,9 +293,25 @@ test('COMPUTE-001:interrupt-lifecycle terminates on timeout, cancellation, memor
   };
   await assert.rejects(
     executeCompute({...boundedAllocation,memoryLimitBytes:1_048_576}),
-    (e: unknown) => e instanceof ExecutionError && e.effectState === 'NONE' && e.code==='COMPUTE_GUEST_ERROR',
+    (e: unknown) => e instanceof ExecutionError && e.effectState === 'NONE' && e.code==='LIMIT_EXCEEDED',
   );
   assert.equal((await executeCompute({...boundedAllocation,memoryLimitBytes:8*1_048_576})).result,2_097_152);
+  let published = 0;
+  const aggregateAllocation = {
+    ...boundedAllocation,
+    files: { ...files, writeBatch: async () => { published++; return { revision: 'r2' }; } },
+    fileAccess: { read: [], write: ['scratch/test.txt'], maxReads: 0, maxWrites: 1 },
+    js: `await fs.writeTextFile('scratch/test.txt', 'staged');
+         const kept = [];
+         try { for (let n = 0; n < 8; n++) kept.push(new Array(50000).fill(n)); }
+         catch { return 'caught'; }
+         return kept.length;`,
+  };
+  await assert.rejects(executeCompute({...aggregateAllocation,memoryLimitBytes:1_048_576}),
+    (e: unknown) => e instanceof ExecutionError && e.effectState === 'NONE' && e.code === 'LIMIT_EXCEEDED');
+  assert.equal(published, 0, 'A guest catch cannot publish staging after an engine budget breach.');
+  assert.equal((await executeCompute({...aggregateAllocation,memoryLimitBytes:8*1_048_576})).result, 8);
+  assert.equal(published, 1);
   let term = 0;
   const badWasm = createComputeWorkerClient('fixed', () => ({
     onmessage: null,

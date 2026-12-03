@@ -100,11 +100,19 @@ test(
         await h.openEditor();
         beforeRestart = await h.waitForConnected(15_000, dev.workspaceId);
 
-        const wr = await h.mcpCall(dev.connectorId, dev.accessToken, 'write', {
+        const writeKey = key();
+        let wr = await h.mcpCall(dev.connectorId, dev.accessToken, 'write', {
           target: dev.target,
-          operationKey: key(),
+          operationKey: writeKey,
           files: [{ path: 'scratch/persist.txt', encoding: 'utf8', content: 'survived-restart', ifAbsent: true }],
         });
+        const operationId = wr.structuredContent.operationId;
+        for (let poll = 0; poll < 3 && ['ADMITTED', 'DISPATCHED', 'RUNNING'].includes(String(wr.structuredContent.phase)); poll++) {
+          wr = await h.mcpCall(dev.connectorId, dev.accessToken, 'operation_status', {
+            target: dev.target, operationKey: writeKey, waitMs: 5000,
+          });
+          assert.equal(wr.structuredContent.operationId, operationId);
+        }
         assert.equal(wr.structuredContent.phase, 'SUCCEEDED', JSON.stringify(wr));
 
         refreshed = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_refresh', {
@@ -456,14 +464,32 @@ test(
       });
 
       await t.test('COMPUTE-004/OP-003 QuickJS OOM limit interruption and controller isolation protect subsequent calls', async () => {
-        const oom = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+        const oomKey = key();
+        let oom = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
           target: dev.target,
-          operationKey: key(),
-          js: 'const bag = []; while (true) bag.push(new Array(50000).fill(1));',
-          timeoutMs: 4000,
-          access: {},
+          operationKey: oomKey,
+          js: `await fs.writeTextFile('scratch/oom-must-discard.txt', 'staged only');
+               const bag = [];
+               try { for (let n = 0; n < 96; n++) bag.push(new Array(50000).fill(n)); }
+               catch { return 'caught'; }
+               return bag.length;`,
+          timeoutMs: 20_000,
+          access: { write: ['scratch/oom-must-discard.txt'], maxWrites: 1 },
         });
-        assert.notEqual(oom.structuredContent.phase, 'SUCCEEDED');
+        const operationId = oom.structuredContent.operationId;
+        for (let poll = 0; poll < 3 && ['ADMITTED', 'DISPATCHED', 'RUNNING'].includes(String(oom.structuredContent.phase)); poll++) {
+          oom = await h.mcpCall(dev.connectorId, dev.accessToken, 'operation_status', {
+            target: dev.target, operationKey: oomKey, waitMs: 5000,
+          });
+          assert.equal(oom.structuredContent.operationId, operationId);
+        }
+        assert.equal(errorCodeOf(oom), 'LIMIT_EXCEEDED', JSON.stringify(oom));
+        assert.equal(oom.structuredContent.effectState, 'NONE');
+        const files = await h.mcpCall(dev.connectorId, dev.accessToken, 'list_files', {
+          target: dev.target, operationKey: key(),
+        });
+        assert.equal(files.structuredContent.phase, 'SUCCEEDED');
+        assert.doesNotMatch(JSON.stringify(payloadOf(files)), /oom-must-discard\.txt/);
         const afterOom = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
           target: dev.target,
           operationKey: key(),

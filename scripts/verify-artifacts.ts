@@ -7,6 +7,7 @@ import { join, dirname } from "node:path";
 import { unzipSync } from "fflate";
 import { Miniflare } from "miniflare";
 import { verifyArchivePaths, verifyFirefoxPackage } from "./firefox-package-contract.js";
+import quickJSManifest from "../vendor/quickjs-emscripten/manifest.json";
 const sha256 = (bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
 const decode = (bytes:Uint8Array)=>new TextDecoder().decode(bytes);
 const packageNames = ["perch-agent-knowledge.zip","perch-mcp-cloudflare.zip","perch-mcp-firefox.xpi"];
@@ -21,6 +22,7 @@ assert.equal(release.specSha256,sha256(await readFile("SPEC.md")));
 assert.equal(release.wireFixtureSha256,sha256(await readFile("tests/fixtures/mcp-wire-v2.json")));
 if(process.env.PERCH_REQUIRE_CLEAN_ARTIFACT==="1")assert.equal(release.sourceDirty,false);
 assert.deepEqual(release.firefoxExtension,{id:"perch-mcp@neb963.local",operatorAccepted:false});
+assert.deepEqual(release.firefoxComputeEngine,quickJSManifest);
 assert.deepEqual(release.artifacts.map((a:{path:string})=>a.path).sort(),packageNames);
 for(const a of release.artifacts){const bytes=await readFile("dist/"+a.path);assert.equal(a.bytes,bytes.length);assert.equal(a.sha256,sha256(bytes));}
 async function collect(path:string,prefix=""):Promise<string[]>{
@@ -42,6 +44,8 @@ for(const line of (await readFile("dist/SHA256SUMS.txt","utf8")).trim().split("\
 }
 assert.deepEqual([...checked].sort(),(await collect("dist")).filter(x=>x!=="SHA256SUMS.txt").sort());
 const extensionFiles=verifyFirefoxPackage(await readFile("dist/perch-mcp-firefox.xpi"),release.version);
+for (const name of ["LICENSE.quickjs", "LICENSE.quickjs-emscripten", "LICENSE.emscripten", "LICENSE.musl"])
+  assert.deepEqual(extensionFiles[`licenses/perch-quickjs/${name}`],new Uint8Array(await readFile(`vendor/quickjs-emscripten/${name}`)));
 assert.match(decode(extensionFiles["manager.html"]!),/<h2 id="activation-heading">Activate the extension<\/h2>/i);
 assert.match(decode(extensionFiles["background.js"]!),/installPrivilegedExtensionServices/);
 assert.ok(decode(extensionFiles["content.js"]!).includes(release.sourceCommit));
