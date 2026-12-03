@@ -1,7 +1,8 @@
 import { newQuickJSWASMModuleFromVariant, type QuickJSRuntime, type QuickJSHandle, type QuickJSDeferredPromise } from 'quickjs-emscripten-core';
 import { MAX_SCOPED_SCRIPT_CODE_UNITS, MAX_SCOPED_SCRIPT_UTF8_BYTES, moduleSpecifierPattern } from '../../../packages/contracts/src/compute.js';
 import { assertNoFilePathConflicts, assertNoPathCollisions, canonicalPath, pathMatchesRules } from '../../../packages/contracts/src/paths.js';
-import { isWellFormedUnicode } from '../../../packages/contracts/src/canonical-operation.js';
+import { captureElapsedDeadline, isWellFormedUnicode } from '../../../packages/contracts/src/canonical-operation.js';
+import { isCanonicalUuid } from '../../../packages/contracts/src/uuid.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { BrowserError } from './native-types.js';
 import { newComputeContext, quickJSHeapExhausted, quickJSVariant } from './quickjs-engine.js';
@@ -40,6 +41,7 @@ export class ExecutionError extends Error {
   constructor(public readonly code: string, message: string, public readonly effectState: 'NONE' | 'PARTIAL' | 'UNKNOWN' = 'NONE', public readonly effects: ComputeEffect[] = []) { super(message); this.name = 'ExecutionError'; }
 }
 const MAX_MESSAGE_BYTES = 262_144;
+const MAX_CONSOLE_BYTES = 64 * 1024;
 const V2_OUTPUT_BYTES = 192 * 1024;
 const MAX_BROKER_CALLS = 1000;
 const CHILD_TOOLS = new Set(['page_eval', 'page_refresh', 'fetch_url', 'set_viewport_size', 'read', 'write', 'edit', 'patch', 'glob', 'grep', 'list_files', 'rename_file', 'delete_file', 'save_b64_file', 'read_b64_file']);
@@ -47,6 +49,11 @@ const SCOPED_FILE_METHODS=new Set(['readTextFile','readFile','writeTextFile','wr
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 let modulePromise: ReturnType<typeof newQuickJSWASMModuleFromVariant> | undefined;
+function validComputeSource(source: unknown, scoped: boolean): source is string {
+  return typeof source === 'string' && source.length<=MAX_MESSAGE_BYTES &&
+    (!scoped || source.length > 0 && source.length <= MAX_SCOPED_SCRIPT_CODE_UNITS) &&
+    isWellFormedUnicode(source) && textEncoder.encode(source).byteLength <= (scoped ? MAX_SCOPED_SCRIPT_UTF8_BYTES : MAX_MESSAGE_BYTES);
+}
 function path(value: unknown, write = false): string {
   if(typeof value!=='string')throw new ExecutionError('PATH_DENIED','Use a canonical Workspace path.');
   try{return canonicalPath(value,{write});}
@@ -72,16 +79,16 @@ function parseComputeJson(raw: string, context: string): unknown {
 }
 
 function knownNoEffect(error: unknown): boolean {
-  const e = error as { code?: unknown; effectState?: unknown } | null;
-  if (e?.effectState !== undefined) return e.effectState === 'NONE';
-  return ['STALE_REVISION', 'SCOPE_DENIED', 'PATH_DENIED', 'INVALID_INPUT', 'LIMIT_EXCEEDED', 'TAB_BUSY', 'BINDING_MISMATCH', 'STALE_EPOCH', 'TAB_OFFLINE', 'UNSUPPORTED_INTERFACE'].includes(String(e?.code));
+  if(error instanceof ExecutionError)return error.effectState==='NONE';
+  return (error instanceof BrowserError||error instanceof ToolError)&&
+    ['STALE_REVISION', 'SCOPE_DENIED', 'PATH_DENIED', 'INVALID_INPUT', 'LIMIT_EXCEEDED', 'TAB_BUSY', 'BINDING_MISMATCH', 'STALE_EPOCH', 'TAB_OFFLINE', 'UNSUPPORTED_INTERFACE'].includes(error.code);
 }
 function safeError(error: unknown, effectCapable = false): {
   code: string; message: string; effectState: ExecutionError['effectState'];
 } {
   if (error instanceof ExecutionError)
     return {code:error.code, message:error.message.slice(0, 500), effectState:error.effectState};
-  const code = error instanceof BrowserError ? error.code : 'PROVIDER_REJECTED';
+  const code = error instanceof BrowserError || error instanceof ToolError ? error.code : 'PROVIDER_REJECTED';
   const effectState = code === 'PARTIAL_EFFECT' ? 'PARTIAL' : code === 'EFFECT_UNKNOWN' ||
     effectCapable && !knownNoEffect(error) ? 'UNKNOWN' : 'NONE';
   return {code, message:'The bounded Workspace broker rejected this operation.', effectState};
@@ -128,9 +135,7 @@ const bootstrap = (scoped: boolean) => `
 export async function executeCompute(options: ComputeOptions): Promise<ComputeResult> {
   const timeout = options.timeoutMs ?? 120_000;
   const access = options.fileAccess;
-  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3_600_000 || typeof options.js !== 'string' ||
-      (access&&(!options.js.length||options.js.length>MAX_SCOPED_SCRIPT_CODE_UNITS))||!isWellFormedUnicode(options.js)||
-      textEncoder.encode(options.js).byteLength > (access?MAX_SCOPED_SCRIPT_UTF8_BYTES:MAX_MESSAGE_BYTES))
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3_600_000 || !validComputeSource(options.js,!!access))
     throw new ExecutionError('INVALID_INPUT', 'Compute source or timeout exceeds the documented limit.');
   const memoryLimit = options.memoryLimitBytes ?? 32 * 1024 * 1024;
   if (!Number.isInteger(memoryLimit) || memoryLimit < 1_048_576 || memoryLimit > 64 * 1024 * 1024) throw new ExecutionError('INVALID_INPUT', 'Compute memory must be 1–64 MiB.');
@@ -145,14 +150,23 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
       typeof source !== 'string' || !isWellFormedUnicode(source) || textEncoder.encode(source).byteLength > MAX_MESSAGE_BYTES) ||
     (access&&moduleEntries.reduce((total,[,source])=>total+textEncoder.encode(source).byteLength,0)>512*1024))
     throw new ExecutionError('INVALID_INPUT', 'Compute modules must be explicit, version-pinned, and bounded.');
-  const initialRevision = await options.files.revision();
   const controller = new AbortController();
+  const deadline = Date.now() + timeout;
+  const expired = captureElapsedDeadline(deadline);
   let wake: (() => void) | undefined;
   function notify() { const resume = wake; wake = undefined; resume?.(); }
-  const onAbort = () => { controller.abort(); notify(); };
+  const onAbort = () => { controller.abort(new ExecutionError('CANCELLED','Compute was cancelled.')); notify(); };
+  const deadlineTimer=setTimeout(()=>{
+    controller.abort(new ExecutionError('TIMEOUT','Compute deadline expired.'));
+    notify();
+  },timeout);
   options.signal?.addEventListener('abort', onAbort, { once: true });
-  if (options.signal?.aborted) controller.abort();
-  const deadline = Date.now() + timeout;
+  if (options.signal?.aborted) onAbort();
+  function releaseControl(){
+    clearTimeout(deadlineTimer);
+    options.signal?.removeEventListener('abort',onAbort);
+    notify();
+  }
   const effects: ComputeEffect[] = [];
   const written = new Set<string>();
   const staged = new Map<string, Uint8Array | null>();
@@ -172,13 +186,24 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   };
   let activeTool: string | undefined;
   let uncertain = false;
-  let baseRevision = initialRevision;
+  let baseRevision: string;
   function assertActive() {
     observeHeap();
     if(fatal)throw fatal;
     if (uncertain) throw new ExecutionError('EFFECT_UNKNOWN', 'A child effect requires reconciliation before further computation.', 'UNKNOWN', effects);
-    if (controller.signal.aborted) throw new ExecutionError('CANCELLED', 'Compute was cancelled.');
-    if (Date.now() >= deadline) throw new ExecutionError('TIMEOUT', 'Compute deadline expired.');
+    if (controller.signal.aborted) throw controller.signal.reason;
+    if (expired()) throw new ExecutionError('TIMEOUT', 'Compute deadline expired.');
+  }
+  async function awaitActive<T>(work:()=>Promise<T>):Promise<T>{
+    assertActive();
+    const signal=controller.signal;
+    let abort!:()=>void;
+    const interrupted=new Promise<never>((_,reject)=>{
+      abort=()=>reject(signal.reason);
+      signal.addEventListener('abort',abort,{once:true});
+    });
+    try {return await Promise.race([Promise.resolve().then(()=>{assertActive();return work();}),interrupted]);}
+    finally {signal.removeEventListener('abort',abort);}
   }
   async function flush() {
     assertActive();
@@ -189,8 +214,19 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
       assertNoFilePathConflicts(writes.filter(write=>write.bytes!==null).map(write=>write.path));
     }catch(error){if(error instanceof ToolError)throw new ExecutionError(error.code,error.message);throw error;}
     let receipt: { revision: string };
-    try { receipt = await options.files.writeBatch(writes, baseRevision); }
-    catch (error) { if (!knownNoEffect(error)) { uncertain = true; effects.push({ kind: 'files', paths: writes.map(w => w.path), outcome: 'unknown' }); } throw error; }
+    let invoked=false;
+    try {
+      receipt=await awaitActive(()=>{
+        invoked=true;
+        return options.files.writeBatch(writes,baseRevision);
+      });
+    } catch (error) {
+      if(invoked&&(error===controller.signal.reason||!knownNoEffect(error))){
+        uncertain=true;
+        effects.push({kind:'files',paths:writes.map(write=>write.path),outcome:'unknown'});
+      }
+      throw error;
+    }
     baseRevision = receipt.revision;
     effects.push({ kind: 'files', paths: writes.map(w => w.path), revision: receipt.revision, outcome: 'verified' });
     writes.forEach(w => written.add(w.path));
@@ -269,11 +305,14 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     }
     return json({ ok: true, value });
   }
+  try {baseRevision=await awaitActive(()=>options.files.revision());}
+  catch(error) {releaseControl();throw error;}
   let QuickJS:Awaited<NonNullable<typeof modulePromise>>;
-  try{QuickJS=await (modulePromise??=newQuickJSWASMModuleFromVariant(quickJSVariant));}
-  catch{
+  try{QuickJS=await awaitActive(()=>modulePromise??=newQuickJSWASMModuleFromVariant(quickJSVariant));}
+  catch(error){
+    releaseControl();
+    if(error instanceof ExecutionError)throw error;
     modulePromise=undefined;
-    options.signal?.removeEventListener('abort',onAbort);
     throw new ExecutionError('UNSUPPORTED_INTERFACE','Packaged QuickJS WASM initialization failed.');
   }
   let moduleFailure:ExecutionError|undefined;
@@ -282,7 +321,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     runtime = QuickJS.newRuntime();
     runtime.setMemoryLimit(memoryLimit);
     runtime.setMaxStackSize(256 * 1024);
-    runtime.setInterruptHandler(() => fatal !== undefined || controller.signal.aborted || Date.now() >= deadline);
+    runtime.setInterruptHandler(() => fatal !== undefined || controller.signal.aborted || expired());
     runtime.setModuleLoader(name => {
       if(!Object.hasOwn(modules,name)){
         moduleFailure=new ExecutionError('SCOPE_DENIED','Module is not in the approved pinned dependency set.');
@@ -295,7 +334,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   } catch (error) {
     try { observeHeap(); } catch { /* The runtime may not have initialized. */ }
     try { runtime?.dispose(); } catch { /* Preserve the primary startup outcome. */ }
-    options.signal?.removeEventListener('abort', onAbort);
+    releaseControl();
     throw fatal ?? (error instanceof ExecutionError ? error
       : new ExecutionError('UNSUPPORTED_INTERFACE', 'QuickJS context could not initialize.'));
   }
@@ -363,7 +402,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     const hostLog = vm.newFunction('__perchLog', value => {
       const raw = vm.getString(value);
       logBytes += textEncoder.encode(raw).byteLength;
-      if (logBytes > 65_536){
+      if (logBytes > MAX_CONSOLE_BYTES){
         fatal??=new ExecutionError('LIMIT_EXCEEDED','Console output exceeds 64 KiB.');
         return {error:vm.undefined};
       }
@@ -419,10 +458,8 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
         if (deferred.size === 0 && !runtime.hasPendingJob()) break;
       }
       if (runtime.hasPendingJob()) continue;
-      await new Promise<void>(resolve => {
-        const timer = setTimeout(notify, Math.max(1, deadline - Date.now()));
-        wake = () => { clearTimeout(timer); resolve(); };
-      });
+      assertActive();
+      await new Promise<void>(resolve => {wake=resolve;});
     }
     assertActive();
     if (access && textEncoder.encode(JSON.stringify({result, consoleOutput:logs})).byteLength > V2_OUTPUT_BYTES)
@@ -439,8 +476,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     throw new ExecutionError(info.code, info.message, state, [...effects]);
   } finally {
     closed = true;
-    notify();
-    options.signal?.removeEventListener('abort', onAbort);
+    releaseControl();
     for (const owned of [resultHandle, trustedFailureLookup, ...deferred, vm, runtime]) {
       try { owned?.dispose(); } catch { /* The primary outcome and remaining cleanup take precedence. */ }
     }
@@ -452,25 +488,32 @@ interface ComputeWorkerEndpoint { postMessage(message: unknown): void; onmessage
 interface WorkerPending { resolve(value: unknown): void; reject(error: unknown): void }
 /** Called only from the fixed, bundled Worker entry; the guest has no postMessage API. */
 export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
-  let started = false;
+  let runId: string | undefined;
   let nextId = 0;
   const pending = new Map<number, WorkerPending>();
   const request = (kind: string, name: string, args: unknown[]): Promise<unknown> => new Promise((resolve, reject) => {
-    const id = ++nextId; pending.set(id, { resolve, reject }); endpoint.postMessage({ type: 'broker', id, kind, name, args });
+    const id = ++nextId;
+    pending.set(id,{resolve,reject});
+    try { endpoint.postMessage({type:'broker',runId,id,kind,name,args}); }
+    catch {
+      pending.delete(id);
+      reject(new ExecutionError('UNSUPPORTED_INTERFACE','The compute controller could not receive its broker request.'));
+    }
   });
   endpoint.onmessage = event => {
     const message = event.data as Record<string, unknown>;
     if(!message||typeof message!=='object'||Array.isArray(message))return;
     if (message.type === 'reply') {
-      const entry = pending.get(Number(message.id));
+      if(!runId||message.runId!==runId||typeof message.id!=='number'||typeof message.ok!=='boolean')return;
+      const entry = pending.get(message.id);
       if (!entry) return;
-      pending.delete(Number(message.id));
+      pending.delete(message.id);
       message.ok ? entry.resolve(message.value) : entry.reject(new ExecutionError(String(message.code ?? 'PROVIDER_REJECTED'), String(message.message ?? 'Broker rejected.'),
         message.effectState as ExecutionError['effectState'] | undefined));
       return;
     }
-    if (message.type !== 'start' || started) return;
-    started = true;
+    if (message.type!=='start'||runId||!isCanonicalUuid(message.runId,4))return;
+    runId = message.runId;
     const files: ComputeFileBroker = {
       revision: () => request('fs', 'revision', []) as Promise<string>,
       read: async p => new Uint8Array(await request('fs', 'read', [p]) as number[]),
@@ -478,11 +521,22 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
       writeBatch: (writes, revision) => request('fs', 'writeBatch', [writes.map(w => ({ path: w.path, bytes: w.bytes === null ? null : Array.from(w.bytes) })), revision]) as Promise<{ revision: string }>,
     };
     const tools: ComputeToolBroker = { call: (name, args) => request('tool', name, [args]) };
-    executeCompute({ js: String(message.js), timeoutMs: Number(message.timeoutMs), files,
+    const finish = (terminal:Record<string,unknown>) => {
+      endpoint.onmessage=null;
+      const cancelled=new ExecutionError('CANCELLED','The original compute run closed.');
+      for(const entry of pending.values())entry.reject(cancelled);
+      pending.clear();
+      try {endpoint.postMessage({runId,...terminal});}
+      catch { /* The controller deadline still settles a disconnected Worker. */ }
+    };
+    const numberField=(value:unknown)=>typeof value==='number'?value:NaN;
+    void executeCompute({ js: message.js as string, timeoutMs: numberField(message.timeoutMs), files,
       ...(message.allowTools === true ? {tools} : {}),
-      fileAccess: message.fileAccess as ComputeFileAccess | undefined, modules: message.modules as Record<string, string> | undefined, memoryLimitBytes: Number(message.memoryLimitBytes), maxStagedBytes: Number(message.maxStagedBytes) })
-      .then(result => endpoint.postMessage({ type: 'result', result }))
-      .catch(error => endpoint.postMessage({ type: 'error', code: error instanceof ExecutionError ? error.code : 'PROVIDER_REJECTED', message: error instanceof ExecutionError ? error.message : 'Compute failed.', effectState: error instanceof ExecutionError ? error.effectState : 'NONE', effects: error instanceof ExecutionError ? error.effects : [] }));
+      fileAccess: message.fileAccess as ComputeFileAccess | undefined, modules: message.modules as Record<string, string> | undefined,
+      memoryLimitBytes: numberField(message.memoryLimitBytes), maxStagedBytes: numberField(message.maxStagedBytes) })
+      .then(({result,consoleOutput})=>finish({type:'result',result,consoleOutput}),
+        error=>finish({type:'error',code:error instanceof ExecutionError?error.code:'PROVIDER_REJECTED',
+          message:error instanceof ExecutionError?error.message.slice(0,500):'Compute failed.'}));
   };
 }
 
@@ -493,30 +547,32 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
   return { execute: options => new Promise((resolve, reject) => {
     let worker: ComputeWorkerLike;
     const effects: ComputeEffect[] = [];
-    const active = new Set<string>();
+    const active = new Map<number,ComputeEffect>();
+    const pending = new Set<number>();
     const controller = new AbortController();
+    const runId = crypto.randomUUID();
     let done = false;
     if(options.fileAccess&&options.tools){
       reject(new ExecutionError('SCOPE_DENIED','Declared computation cannot receive a child-tool broker.'));return;
     }
     const timeout=options.timeoutMs??120_000;
-    if(!Number.isInteger(timeout)||timeout<1||timeout>3_600_000){
-      reject(new ExecutionError('INVALID_INPUT','Compute timeout exceeds the documented limit.'));return;
+    if(!Number.isInteger(timeout)||timeout<1||timeout>3_600_000||!validComputeSource(options.js,!!options.fileAccess)){
+      reject(new ExecutionError('INVALID_INPUT','Compute source or timeout exceeds the documented limit.'));return;
     }
     const deadline = Date.now() + timeout;
+    const expired = captureElapsedDeadline(deadline);
     let lastRequestId=0;
-    let pendingBroker=0;
     const finish = (error?: ExecutionError, value?: ComputeResult) => {
       if (done) return; done = true; clearTimeout(timer); options.signal?.removeEventListener('abort', abort); controller.abort();
       worker.onmessage=null;worker.onerror=null;
-      try{worker.terminate();}catch{
-        error??=new ExecutionError('UNSUPPORTED_INTERFACE','Compute Worker termination failed.');
-      }
+      pending.clear();
+      active.clear();
+      try{worker.terminate();}catch{ /* Cleanup must preserve the primary outcome. */ }
       error ? reject(error) : resolve(value!);
     };
     const stop = (code: string, message: string) => {
-      const all = [...effects, ...[...active].map(tool => ({ kind: 'tool' as const, tool, outcome: 'unknown' as const }))];
-      finish(new ExecutionError(code, message, active.size ? 'UNKNOWN' : effects.length ? 'PARTIAL' : 'NONE', all));
+      const all = [...effects,...active.values()];
+      finish(new ExecutionError(code,message,all.some(effect=>effect.outcome==='unknown')?'UNKNOWN':all.length?'PARTIAL':'NONE',all));
     };
     const abort = () => stop('CANCELLED', 'Compute Worker was cancelled; dispatched child effects require reconciliation.');
     const timer = setTimeout(() => stop('TIMEOUT', 'Compute Worker exceeded its deadline; dispatched child effects require reconciliation.'), timeout);
@@ -532,21 +588,43 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
     worker.onmessage = event => {
       if (done) return;
       // A terminal message may win the task-queue race against the deadline timer.
-      if (Date.now() >= deadline) { stop('TIMEOUT','Compute Worker exceeded its deadline before message delivery.'); return; }
+      if (expired()) { stop('TIMEOUT','Compute Worker exceeded its deadline before message delivery.'); return; }
       const message = event.data as Record<string, unknown>;
-      if(!message||typeof message!=='object'||Array.isArray(message)){
+      if(!message||typeof message!=='object'||Array.isArray(message)||!isCanonicalUuid(message.runId,4)){
         stop('INVALID_INPUT','Compute Worker sent a malformed message.');return;
       }
+      if(message.runId!==runId)return;
+      if((message.type==='result'||message.type==='error')&&pending.size){
+        stop('INVALID_INPUT','Compute Worker returned before its broker requests settled.');return;
+      }
       if (message.type === 'result') {
-        if (pendingBroker !== 0) { stop('INVALID_INPUT','Compute Worker returned before its broker requests settled.'); return; }
-        const result=message.result as ComputeResult|undefined;
-        if(!result||typeof result!=='object'||!Object.hasOwn(result,'result')||
-          !Array.isArray(result.consoleOutput)||!Array.isArray(result.filesWritten)||!Array.isArray(result.effects)){
+        if(!Object.hasOwn(message,'result')||message.result===undefined||
+          !Array.isArray(message.consoleOutput)||message.consoleOutput.some(line=>typeof line!=='string')){
           stop('INVALID_INPUT','Compute Worker sent a malformed result.');return;
         }
-        finish(undefined,result);return;
+        try {
+          const consoleBytes=message.consoleOutput.reduce((size:number,line:string)=>size+textEncoder.encode(line).byteLength,0);
+          const output=options.fileAccess?{result:message.result,consoleOutput:message.consoleOutput}:message.result;
+          if(consoleBytes>MAX_CONSOLE_BYTES||
+            textEncoder.encode(JSON.stringify(output)).byteLength>(options.fileAccess?V2_OUTPUT_BYTES:MAX_MESSAGE_BYTES)){
+            stop('LIMIT_EXCEEDED','Compute Worker result exceeds its output budget.');return;
+          }
+        } catch {
+          stop('INVALID_INPUT','Compute Worker result could not be serialized.');return;
+        }
+        if(effects.some(effect=>effect.outcome==='unknown')){
+          stop('EFFECT_UNKNOWN','Compute could not verify an invoked broker effect.');return;
+        }
+        const filesWritten=[...new Set(effects.flatMap(effect=>effect.paths??[]))].sort();
+        finish(undefined,{result:message.result,consoleOutput:message.consoleOutput,filesWritten,effects:[...effects]});return;
       }
-      if (message.type === 'error') { finish(new ExecutionError(String(message.code), String(message.message), message.effectState as ExecutionError['effectState'], message.effects as ComputeEffect[])); return; }
+      if(message.type==='error'){
+        if(typeof message.code!=='string'||!/^[A-Z][A-Z0-9_]{0,63}$/.test(message.code)||
+          typeof message.message!=='string'||message.message.length>500){
+          stop('INVALID_INPUT','Compute Worker sent a malformed terminal error.');return;
+        }
+        stop(message.code,message.message);return;
+      }
       if (message.type !== 'broker' || !Number.isSafeInteger(message.id) || typeof message.name !== 'string' || !Array.isArray(message.args)) { stop('INVALID_INPUT', 'Compute Worker sent a malformed broker request.'); return; }
       const id = Number(message.id), name = message.name, args = message.args;
       // Guest broker calls are bounded in the Worker; independently reject
@@ -555,15 +633,12 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
         stop('LIMIT_EXCEEDED','Compute Worker exceeded its broker protocol budget.');return;
       }
       lastRequestId=id;
-      const key = `${message.kind}:${name}:${id}`;
-      const effectCapable = message.kind === 'tool' || message.kind === 'fs' && name === 'writeBatch';
-      pendingBroker++;
+      pending.add(id);
       // A message can be queued before cancellation but dispatched after it.
       // Only an actually started broker request can contribute an uncertain effect.
       Promise.resolve().then(async () => {
         if (done) return;
-        if (Date.now() >= deadline) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker dispatch.'); return; }
-        if (effectCapable) active.add(key);
+        if (expired()) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker dispatch.'); return; }
         let value: unknown;
         if (message.kind === 'fs') {
           switch (name) {
@@ -574,46 +649,74 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
                 throw new ExecutionError('SCOPE_DENIED','Worker read exceeds declared access.');
               value = Array.from(await options.files.read(selected)); break;
             }
-            case 'list': value = (await options.files.list()).filter(file=>!options.fileAccess||
+            case 'list': value = options.fileAccess?.read.length===0?[]:(await options.files.list()).filter(file=>!options.fileAccess||
               pathMatchesRules(path(file),options.fileAccess.read)); break;
             case 'writeBatch': {
-              if (!Array.isArray(args[0]) || args[0].length > 500 || typeof args[1] !== 'string') throw new ExecutionError('INVALID_INPUT', 'Invalid compute write batch.');
-              const writes = args[0].map((item: { path?: unknown; bytes?: unknown }) => ({ path: path(item.path, true), bytes: item.bytes === null ? null : bytes(item.bytes) }));
-              if(options.fileAccess&&(writes.length>options.fileAccess.maxWrites||
-                writes.some(write=>!pathMatchesRules(write.path,options.fileAccess!.write))))
-                throw new ExecutionError('SCOPE_DENIED','Worker write exceeds declared access.');
-              value = await options.files.writeBatch(writes, args[1]);
-              effects.push({ kind: 'files', paths: writes.map(w => w.path), outcome: 'verified', revision: (value as { revision: string }).revision });
+              const access=options.fileAccess;
+              if (!Array.isArray(args[0]) || args[0].length > (access?.maxWrites??500) || typeof args[1] !== 'string')
+                throw new ExecutionError('INVALID_INPUT', 'Invalid compute write batch.');
+              let size=0;
+              const writes = args[0].map((item: { path?: unknown; bytes?: unknown }) => {
+                if(!item||typeof item!=='object'||Array.isArray(item))throw new ExecutionError('INVALID_INPUT','Malformed staged file.');
+                const selected=path(item.path,true);
+                if(access&&!pathMatchesRules(selected,access.write))throw new ExecutionError('SCOPE_DENIED','Worker write exceeds declared access.');
+                if(item.bytes===null){
+                  if(access&&(selected==='main.pjs'||selected==='index.html'))
+                    throw new ExecutionError('PATH_DENIED','Guest computation cannot delete native panels.');
+                  return {path:selected,bytes:null};
+                }
+                if(!Array.isArray(item.bytes))throw new ExecutionError('INVALID_INPUT','Malformed staged bytes.');
+                size+=item.bytes.length;
+                if(size>(options.maxStagedBytes??2*1024*1024))throw new ExecutionError('LIMIT_EXCEEDED','Worker staging exceeds its byte budget.');
+                return {path:selected,bytes:bytes(item.bytes)};
+              });
+              const paths=writes.map(write=>write.path);
+              assertNoPathCollisions(paths);
+              assertNoFilePathConflicts(writes.filter(write=>write.bytes!==null).map(write=>write.path));
+              active.set(id,{kind:'files',paths,outcome:'unknown'});
+              const receipt=await options.files.writeBatch(writes,args[1]);
+              if(done)return;
+              if(typeof receipt?.revision!=='string'||receipt.revision.length>512)
+                throw new ExecutionError('EFFECT_UNKNOWN','Worker did not receive a verified file receipt.','UNKNOWN');
+              value=receipt;
+              effects.push({kind:'files',paths,outcome:'verified',revision:receipt.revision});
               break;
             }
             default: throw new ExecutionError('SCOPE_DENIED', 'Compute Worker requested an unknown file capability.');
           }
         } else {
           if (options.fileAccess || message.kind !== 'tool' || !CHILD_TOOLS.has(name) || !options.tools || !args[0] || typeof args[0] !== 'object' || Array.isArray(args[0])) throw new ExecutionError('SCOPE_DENIED', 'Compute child tool denied.');
+          const invoked:ComputeEffect={kind:'tool',tool:name,outcome:'unknown'};
+          active.set(id,invoked);
           value = await options.tools.call(name, args[0] as Record<string, unknown>, { signal: controller.signal, deadline });
-          effects.push({ kind: 'tool', tool: name, outcome: 'verified' });
+          if(done)return;
+          const outcome = value && typeof value==='object'&&'status' in value ? value.status : undefined;
+          if(outcome==='UNKNOWN'||outcome==='PARTIAL')effects.push(invoked);
+          else if(outcome!=='REJECTED'&&outcome!=='CANCELLED')effects.push({kind:'tool',tool:name,outcome:'verified'});
         }
         // Successful broker work is settled even if the Worker cannot receive
         // the reply. Do not attempt a second postMessage after transport failure.
-        active.delete(key);
-        pendingBroker--;
+        active.delete(id);
+        pending.delete(id);
         if (!done) {
-          if (Date.now() >= deadline) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker reply.'); return; }
-          try { worker.postMessage({ type: 'reply', id, ok: true, value }); }
+          if (expired()) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker reply.'); return; }
+          try { worker.postMessage({ type: 'reply', runId, id, ok: true, value }); }
           catch { stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its broker reply.'); }
         }
       }).catch(error => {
-        pendingBroker--;
+        pending.delete(id);
         if (done) return;
-        // Keep active effect authority until failure delivery: an elapsed deadline
-        // or failed reply must not report an unverified effect as absent.
-        if (Date.now() >= deadline) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker error reply.'); return; }
-        try { worker.postMessage({ type: 'reply', id, ok: false, ...safeError(error, effectCapable) }); }
+        const invoked=active.get(id);
+        active.delete(id);
+        const failure=safeError(error,!!invoked);
+        if(invoked&&failure.effectState!=='NONE')effects.push(invoked);
+        if (expired()) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker error reply.'); return; }
+        try { worker.postMessage({ type: 'reply', runId, id, ok: false, ...failure }); }
         catch { stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its broker error reply.'); }
-      }).finally(() => active.delete(key));
+      });
     };
     try{
-      worker.postMessage({ type: 'start', js: options.js, timeoutMs: timeout, modules: options.modules ?? {}, allowTools: !!options.tools, fileAccess: options.fileAccess, memoryLimitBytes: options.memoryLimitBytes ?? 32 * 1024 * 1024, maxStagedBytes: options.maxStagedBytes ?? 2 * 1024 * 1024 });
+      worker.postMessage({ type: 'start', runId, js: options.js, timeoutMs: timeout, modules: options.modules ?? {}, allowTools: !!options.tools, fileAccess: options.fileAccess, memoryLimitBytes: options.memoryLimitBytes ?? 32 * 1024 * 1024, maxStagedBytes: options.maxStagedBytes ?? 2 * 1024 * 1024 });
     }catch{stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its startup message.');}
   }) };
 }

@@ -88,6 +88,32 @@ test('broker response heap exhaustion settles the guest and discards staging', a
   assert.equal(writes, 1);
 });
 
+test('REM-R49 deadline and cancellation cover broker startup and an invoked direct publication',async()=>{
+  const f=fixture();
+  let opened=0;
+  await assert.rejects(executeCompute({js:'return 1;',timeoutMs:75,files:{...f.broker,
+    revision:async()=>{opened++;return new Promise<string>(()=>{});},
+  }}),{code:'TIMEOUT',effectState:'NONE'});
+  assert.equal(opened,1);
+  const abort=new AbortController();
+  let invoked=0;
+  await assert.rejects(executeCompute({js:'await fs.writeTextFile("scratch/pending", "value");',
+    signal:abort.signal,files:{...f.broker,writeBatch:async()=>{
+      invoked++;
+      queueMicrotask(()=>abort.abort());
+      return new Promise<{revision:string}>(()=>{});
+    }},
+  }),error=>{
+    assert.ok(error instanceof ExecutionError);
+    assert.equal(error.code,'CANCELLED');
+    assert.equal(error.effectState,'UNKNOWN');
+    assert.deepEqual(error.effects,[{kind:'files',paths:['scratch/pending'],outcome:'unknown'}]);
+    return true;
+  });
+  assert.equal(invoked,1);
+  assert.equal((await executeCompute({js:'return 42;',files:f.broker})).result,42);
+});
+
 test('only explicitly pinned modules load without network access', async () => {
   const f = fixture();
   assert.equal((await executeCompute({ js: 'return (await import("sum@1.0.0")).sum(2,3);', modules: { 'sum@1.0.0': 'export const sum=(a,b)=>a+b' }, files: f.broker })).result,5);
@@ -282,8 +308,9 @@ test('COMPUTE-001 cancellation before queued broker dispatch prevents invocation
   const client=createComputeWorkerClient('fixed',()=>{
     const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
       postMessage(message:unknown){
-        if((message as {type:string}).type==='start'){
-          worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+        const {type,runId}=message as {type:string;runId:string};
+        if(type==='start'){
+          worker.onmessage?.({data:{type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
           abort.abort();
         }
       },terminate(){terminated++;}};
@@ -303,8 +330,9 @@ test('COMPUTE-001 failed broker reply terminates once without retry or unhandled
     const client=createComputeWorkerClient('fixed',()=>{
       const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
         postMessage(message:unknown){
-          if((message as {type:string}).type==='start')
-            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
+          const {type,runId}=message as {type:string;runId:string};
+          if(type==='start')
+            worker.onmessage?.({data:{type:'broker',runId,id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
           else {replies++;throw new Error('synthetic reply failure');}
         },terminate(){terminated++;}};
       return worker;
@@ -324,8 +352,9 @@ test('COMPUTE-001 deadline before queued broker dispatch prevents invocation and
     const client=createComputeWorkerClient('fixed',()=>{
       const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
         postMessage(message:unknown){
-          if((message as {type:string}).type==='start'){
-            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+          const {type,runId}=message as {type:string;runId:string};
+          if(type==='start'){
+            worker.onmessage?.({data:{type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
             clock+=1000;
           }
         },terminate(){terminated++;}};
@@ -351,10 +380,11 @@ test('COMPUTE-001 terminal success cannot bypass deadline or unsettled broker wo
       const client=createComputeWorkerClient('fixed',()=>{
         const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
           postMessage(message:unknown){
-            if((message as {type:string}).type!=='start'){replies++;return;}
-            const success=()=>worker.onmessage?.({data:{type:'result',result:{result:1,consoleOutput:[],filesWritten:[],effects:[]}}} as MessageEvent);
+            const {type,runId}=message as {type:string;runId:string};
+            if(type!=='start'){replies++;return;}
+            const success=()=>worker.onmessage?.({data:{type:'result',runId,result:1,consoleOutput:[]}} as MessageEvent);
             if(mode==='deadline'){clock+=1000;success();return;}
-            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+            worker.onmessage?.({data:{type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
             if(mode==='queued')success();
             if(mode==='active')queueMicrotask(success);
           },terminate(){terminated++;}};
@@ -366,6 +396,98 @@ test('COMPUTE-001 terminal success cannot bypass deadline or unsettled broker wo
       assert.equal(invoked,mode==='active'||mode==='reply'?1:0);
       assert.equal(terminated,1);assert.equal(replies,0);
     }finally{release?.({revision:'2'});Date.now=now;}
+  }
+});
+
+test('REM-R49 stale Worker messages and a duplicate terminal cannot replace the original result',async()=>{
+  const f=fixture();
+  const stale=crypto.randomUUID();
+  let invoked=0;
+  let terminated=0;
+  f.broker.revision=async()=>{invoked++;return 'r1';};
+  const client=createComputeWorkerClient('fixed',()=>{
+    const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+      postMessage(message:unknown){
+        const {type,runId}=message as {type:string;runId:string};
+        const deliver=worker.onmessage!;
+        if(type==='start'){
+          deliver({data:{type:'result',runId:stale,result:'stale',consoleOutput:[]}} as MessageEvent);
+          deliver({data:{type:'broker',runId:stale,id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
+          deliver({data:{type:'broker',runId,id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
+          return;
+        }
+        deliver({data:{type:'result',runId,result:'original',consoleOutput:[]}} as MessageEvent);
+        deliver({data:{type:'error',runId,code:'TIMEOUT',message:'Duplicate terminal.'}} as MessageEvent);
+      },terminate(){terminated++;throw new Error('Synthetic termination failure.');}};
+    return worker;
+  });
+  assert.deepEqual(await client.execute({js:'return 1;',files:f.broker}),
+    {result:'original',consoleOutput:[],filesWritten:[],effects:[]});
+  assert.equal(invoked,1);
+  assert.equal(terminated,1);
+});
+
+test('REM-R49 the host independently checks the Worker result and console byte ceilings',async()=>{
+  const f=fixture();
+  const access={read:[],write:[],maxReads:0,maxWrites:0};
+  const budget=192*1024-JSON.stringify({result:'',consoleOutput:[]}).length;
+  for(const [result,consoleOutput,expected] of [
+    ['é'.repeat(Math.floor(budget/2))+(budget%2?'x':''),[],'accepted'],
+    ['é'.repeat(Math.floor(budget/2))+(budget%2?'xx':'x'),[],'LIMIT_EXCEEDED'],
+    [1,['x'.repeat(65_537)],'LIMIT_EXCEEDED'],
+  ] as const){
+    const client=createComputeWorkerClient('fixed',()=>{
+      const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+        postMessage(message:unknown){
+          const {type,runId}=message as {type:string;runId:string};
+          if(type==='start')worker.onmessage?.({data:{type:'result',runId,result,consoleOutput}} as MessageEvent);
+        },terminate(){}};
+      return worker;
+    });
+    const outcome=client.execute({js:'return 1;',files:f.broker,fileAccess:access});
+    if(expected==='accepted')assert.equal((await outcome).result,result);
+    else await assert.rejects(outcome,{code:expected,effectState:'NONE'});
+  }
+});
+
+test('REM-R49 a Worker error cannot erase queued, invoked or committed host publication evidence',async()=>{
+  for(const progress of ['queued','invoked','committed','untyped-rejection'] as const){
+    const f=fixture();
+    let invoked=0;
+    let terminated=0;
+    let release:((receipt:{revision:string})=>void)|undefined;
+    f.broker.writeBatch=async()=>{
+      invoked++;
+      if(progress==='invoked')return new Promise(resolve=>{release=resolve;});
+      if(progress==='untyped-rejection')throw {code:'STALE_REVISION',effectState:'NONE'};
+      return {revision:'verified-revision'};
+    };
+    const client=createComputeWorkerClient('fixed',()=>{
+      const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+        postMessage(message:unknown){
+          const {type,runId}=message as {type:string;runId:string};
+          const failure=()=>worker.onmessage?.({data:{type:'error',runId,code:'LIMIT_EXCEEDED',message:'Synthetic terminal.',
+            effectState:'NONE',effects:[]}} as MessageEvent);
+          if(type==='reply'){failure();return;}
+          worker.onmessage?.({data:{type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+          if(progress==='queued')failure();
+          if(progress==='invoked')queueMicrotask(failure);
+        },terminate(){terminated++;throw new Error('Synthetic termination failure.');}};
+      return worker;
+    });
+    try {
+      await assert.rejects(client.execute({js:'return 1;',files:f.broker,timeoutMs:1000}),error=>{
+        assert.ok(error instanceof ExecutionError);
+        assert.equal(error.code,progress==='queued'||progress==='invoked'?'INVALID_INPUT':'LIMIT_EXCEEDED');
+        assert.equal(error.effectState,progress==='queued'?'NONE':progress==='committed'?'PARTIAL':'UNKNOWN');
+        assert.deepEqual(error.effects,progress==='queued'?[]:progress==='committed'
+          ?[{kind:'files',paths:['scratch/a'],outcome:'verified',revision:'verified-revision'}]
+          :[{kind:'files',paths:['scratch/a'],outcome:'unknown'}]);
+        return true;
+      });
+    } finally {release?.({revision:'verified-revision'});}
+    assert.equal(invoked,progress==='queued'?0:1);
+    assert.equal(terminated,1);
   }
 });
 

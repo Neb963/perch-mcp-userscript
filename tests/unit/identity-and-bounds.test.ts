@@ -252,9 +252,10 @@ test('COMPUTE-004:malformed-guest rejects duplicate modules, prototype pollution
       onmessage: null as ((event: MessageEvent) => void) | null,
       onerror: null as ((event: ErrorEvent) => void) | null,
       postMessage(message: unknown) {
-        if ((message as { type: string }).type === 'start') {
-          worker.onmessage?.({ data: { type: 'broker', id: 1, kind: 'fs', name: 'list', args: [] } } as MessageEvent);
-          worker.onmessage?.({ data: { type: 'broker', id: 1, kind: 'fs', name: 'list', args: [] } } as MessageEvent);
+        const {type,runId}=message as {type:string;runId:string};
+        if (type === 'start') {
+          worker.onmessage?.({ data: { type: 'broker', runId, id: 1, kind: 'fs', name: 'list', args: [] } } as MessageEvent);
+          worker.onmessage?.({ data: { type: 'broker', runId, id: 1, kind: 'fs', name: 'list', args: [] } } as MessageEvent);
         }
       },
       terminate() { terminated++; },
