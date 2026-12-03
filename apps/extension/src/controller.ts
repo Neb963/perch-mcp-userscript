@@ -3,7 +3,7 @@ import { retainSegmentPermit } from './segment-invocation.js';
 import { parseTarget, type CapabilityObservation } from '../../../packages/contracts/src/target.js';
 import { executeDevelopment, successfulDevelopmentEffect, type DevelopmentContext } from './development-v2.js';
 import { ExecutionError } from './compute.js';
-import type { BatchPublicationReceipt, PostResponseReceipt } from './operation-journal-access.js';
+import { operationDigestMatches, type BatchPublicationReceipt, type PostResponseReceipt } from './operation-journal-access.js';
 import type { NotificationChannel } from "./notifications.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { uploadCaptureImageResult } from "./image-transfer.js";
@@ -51,6 +51,7 @@ interface Lease {
   filePublicationVersion?:1;
   resultPublicationVersion?:1;
   rootPublicationFenceVersion?:1;
+  terminalAckVersion?:1;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -230,7 +231,7 @@ export class BrowserController {
       const claim = (await this.transport.tab("/api/v1/tab/claim", {
         workspaceId, binding: claimBinding, tabInstanceId: this.tabInstanceId,
         adapterVersion: scoped ? "2" : "1",
-        ...(scoped?{segmentActionVersion:2,captureFlightVersion:1,previewIntentVersion:1,filePublicationVersion:1,resultPublicationVersion:1}:{}),
+        ...(scoped?{segmentActionVersion:2,captureFlightVersion:1,previewIntentVersion:1,filePublicationVersion:1,resultPublicationVersion:1,terminalAckVersion:1}:{}),
         ...(this.storageLease?{clientKind:"firefox-xpi",...(scoped?{rootPublicationFenceVersion:1}:{})}:{}),
       })) as Lease;
       if (!claim || claim.workspaceId !== workspaceId ||
@@ -243,6 +244,7 @@ export class BrowserController {
           (claim.filePublicationVersion!==undefined&&(claim.filePublicationVersion!==1||claim.segmentActionVersion!==2)) ||
           (claim.resultPublicationVersion!==undefined&&(claim.resultPublicationVersion!==1||claim.filePublicationVersion!==1)) ||
           (claim.rootPublicationFenceVersion!==undefined&&(claim.rootPublicationFenceVersion!==1||claim.segmentActionVersion!==2)) ||
+          (claim.terminalAckVersion!==undefined&&(claim.terminalAckVersion!==1||claim.contractVersion!==2)) ||
           (this.storageLease && claim.xpiWriterExclusionVersion!==1) ||
           (scoped ? claim.contractVersion !== 2 || claim.installationId !== installationId ||
             claim.generatorId !== identity.generatorId || claim.draftId !== identity.draftId ||
@@ -1285,11 +1287,18 @@ export class BrowserController {
     const reply = (phase: string, result?: Record<string,unknown>) => this.transport.tab(
       '/api/v1/tab/reply', {...this.ids(lease),operationId,phase,...(result ? {result} : {})},lease.leaseCredential);
     const acceptTerminal = async (row:LocalOperation,result:Record<string,unknown>) => {
-      const ack=await reply(String(result.status),result) as {ok?:unknown;terminalAccepted?:unknown;operationId?:unknown;phase?:unknown}|undefined;
+      const ack=await reply(String(result.status),result) as {ok?:unknown;terminalAccepted?:unknown;operationId?:unknown;
+        phase?:unknown;receiptDigest?:unknown}|undefined;
       trace('TERMINAL_DELIVERED');
-      if(ack?.ok!==true||ack.terminalAccepted!==true||ack.operationId!==operationId||ack.phase!==row.status||
-         !['SUCCEEDED','REJECTED','CANCELLED'].includes(row.status)||row.result!==result)return;
+      if(ack?.ok!==true||ack.terminalAccepted!==true||ack.operationId!==operationId||ack.phase!==result.status)return;
+      const receiptDigest=ack.receiptDigest;
+      if(lease.terminalAckVersion===1||receiptDigest!==undefined){
+        if(typeof receiptDigest!=='string')return;
+        const canonical=versionedOperationDigest.test(receiptDigest);
+        if(!await operationDigestMatches(result,canonical?null:receiptDigest,canonical?receiptDigest:undefined))return;
+      }
       trace('ACK_RECEIVED',undefined,operationId);
+      if(!['SUCCEEDED','REJECTED','CANCELLED'].includes(row.status)||row.result!==result)return;
       // A failed acknowledgement-marker write never causes effect replay.
       // Preserve the original terminal evidence if storage is unavailable.
       await writeJournal({...row,gatewayAcceptedAt:Date.now()}).then(()=>trace('ACK_PERSISTED',undefined,operationId),
@@ -1299,13 +1308,19 @@ export class BrowserController {
     if (existing) {
       trace('RECOVERY_DECISION');
       if (existing.digest !== seal) throw new BrowserError('NATIVE_CONFLICT','Operation envelope changed on replay.');
-      const retained = existing.result;
-      const result = retained && (existing.resultExpiresAt ?? 0) > Date.now() ? retained : {
+      if (existing.status !== 'RUNNING') {
+        // The payload expiry controls retrieval. An unacknowledged terminal
+        // still needs its exact delivery evidence, and an acknowledged
+        // compacted receipt has no work to repeat.
+        if (existing.gatewayAcceptedAt === undefined && existing.result)
+          await acceptTerminal(existing,existing.result);
+        return;
+      }
+      await acceptTerminal(existing,{
         operationId,status:'UNKNOWN',effectState:'POSSIBLE',
         error:{code:'EFFECT_UNKNOWN',message:'Scoped operation has retained execution evidence.',
           retryable:false,recovery:'Use the original operationKey to reconcile; no execution was repeated.'},
-      };
-      await acceptTerminal(existing,result);
+      });
       return;
     }
     const intent: LocalOperation & {segments: SegmentRequest[]; steps: Record<string,unknown>[]} = {

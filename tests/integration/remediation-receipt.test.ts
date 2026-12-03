@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { captureFixtures } from '../fixtures/capture-images.js';
 import { uploadCaptureImageResult } from '../../apps/extension/src/image-transfer.js';
@@ -12,7 +13,7 @@ const writeArgs = {
 const operationKey = () => `k2.${Date.now()}.${crypto.randomUUID()}`;
 const redacted = 'synthetic-result-bytes';
 
-async function scopedFixture(capture = false, native = false) {
+async function scopedFixture(capture = false, native = false, terminalAckVersion?:1) {
   const h = await createCapacityHarness(1, {
     DEVELOPMENT_CONTRACT_V2_ENABLED: 'true',
     DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED: 'true',
@@ -40,6 +41,7 @@ async function scopedFixture(capture = false, native = false) {
     }
     f.lease = await h.executionRequest('/api/v1/tab/claim', {
       workspaceId: f.workspaceId, binding: f.binding, tabInstanceId: 'receipt-tab', adapterVersion: '2',
+      ...(terminalAckVersion?{terminalAckVersion}:{}),
     });
     const token = await issueSyntheticToken(h, f);
     const target = `w2.${f.workspaceId}.${workspace.assignmentGeneration}.${workspace.bindingGeneration}`;
@@ -463,10 +465,12 @@ test('CAP-004 valid inline PNG cannot bypass committed capture manifest through 
   });
 
 
-test('gateway terminal acknowledgement distinguishes exact committed receipts from late observations', {timeout:30000}, async()=>{
- const fixture=await scopedFixture();
+test('gateway terminal acknowledgement distinguishes exact committed receipts from late observations', {timeout:30000}, async t=>{
+ for(const version of [undefined,1] as const) await t.test(version?'versioned receipt digest':'previous browser wire',async()=>{
+ const fixture=await scopedFixture(false,false,version);
  try {
    const {h,f}=fixture;
+   assert.equal(f.lease.terminalAckVersion,version);
    const args={...writeArgs,operationKey:operationKey()};
    const admitted=await fixture.call('write',args);
    const id=String(admitted.structuredContent.operationId);
@@ -475,8 +479,12 @@ test('gateway terminal acknowledgement distinguishes exact committed receipts fr
    await h.browser(f,'reply',{operationId:id,phase:'RUNNING'});
    const result={operationId:id,status:'SUCCEEDED',effectState:'VERIFIED',data:{verified:true}};
    const ack=await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',result});
-   assert.deepEqual(ack,{ok:true,terminalAccepted:true,operationId:id,phase:'SUCCEEDED'});
-   assert.deepEqual(await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',result}),ack);
+   const receiptDigest='v2:'+createHash('sha256').update(JSON.stringify({
+     data:{verified:true},effectState:'VERIFIED',operationId:id,status:'SUCCEEDED',
+   })).digest('hex');
+   assert.deepEqual(ack,{ok:true,terminalAccepted:true,operationId:id,phase:'SUCCEEDED',...(version?{receiptDigest}:{})});
+   const reordered={effectState:'VERIFIED',data:{verified:true},status:'SUCCEEDED',operationId:id};
+   assert.deepEqual(await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',result:reordered}),ack);
    const second=await fixture.call('write',{...writeArgs,operationKey:operationKey()});
    const id2=String(second.structuredContent.operationId);
    await h.browser(f,'poll',{waitMs:0});
@@ -486,4 +494,5 @@ test('gateway terminal acknowledgement distinguishes exact committed receipts fr
    assert.deepEqual(late,{ok:true,terminalAccepted:false,operationId:id2,phase:'SUCCEEDED'});
    assert.equal((await fixture.call('operation_status',{operationId:id2})).structuredContent.phase,'UNKNOWN');
  }finally{await fixture.h.close();}
+ });
 });

@@ -3,6 +3,24 @@ import assert from 'node:assert/strict';
 import {validateJournalRead,validateJournalWrite} from '../../apps/extension/src/operation-journal-access.js';
 import type {VerifiedOperationJournal} from '../../apps/extension/src/storage-scope.js';
 
+test('REM-R14 a dispatch-only journal can retain one exact no-invocation terminal',async()=>{
+ const operationId=crypto.randomUUID(),now=Date.now(),deadlineMs=now+30000;
+ const scope={installationId:crypto.randomUUID(),pairingInstanceId:crypto.randomUUID(),workspaceId:'ws',connectorId:'connector',
+   assignmentGeneration:1,bindingGeneration:1,bindingRevision:1,epoch:1,nativeIdentityDigest:'a'.repeat(64),
+   permissions:['WRITE_SOURCE'],expiresAt:now+5000,tabId:1,documentId:crypto.randomUUID()};
+ const proof:VerifiedOperationJournal={scope,operationId,grantId:'grant',phase:'DISPATCHED',tool:'write',deadlineMs,mayProgress:true,terminalDigest:null};
+ const intent={operationId,digest:'b'.repeat(64),epoch:1,tool:'write',createdAt:now,deadlineMs,status:'RUNNING',segments:[],steps:[]};
+ const rejected={...intent,status:'REJECTED',resultExpiresAt:now+600000,result:{operationId,status:'REJECTED',effectState:'NONE',
+   error:{code:'PROVIDER_REJECTED',message:'The operation could not start.',retryable:false,recovery:'Inspect the original receipt.'}}};
+ await validateJournalWrite(intent,rejected,proof);
+ await assert.rejects(validateJournalWrite(undefined,rejected,proof),{code:'SCOPE_DENIED'});
+ await assert.rejects(validateJournalWrite({...intent,segments:[{sequence:0,kind:'source-publication',digest:'a'.repeat(64)}]},
+   rejected,proof),{code:'SCOPE_DENIED'});
+ await assert.rejects(validateJournalWrite(intent,{...rejected,result:{...rejected.result,data:{unverified:'file'}}},proof),{code:'SCOPE_DENIED'});
+ await assert.rejects(validateJournalWrite(intent,{...rejected,result:{...rejected.result,effectState:'VERIFIED'}},proof),{code:'SCOPE_DENIED'});
+ await assert.rejects(validateJournalWrite(intent,{...rejected,result:{...rejected.result,operationId:crypto.randomUUID()}},proof),{code:'SCOPE_DENIED'});
+});
+
 test('REM-R12 journal retains one verified response for the original public POST segment',async()=>{
  const operationId=crypto.randomUUID(),now=Date.now(),deadlineMs=now+30000;
  const scope={installationId:crypto.randomUUID(),pairingInstanceId:crypto.randomUUID(),workspaceId:'ws',connectorId:'connector',

@@ -9,6 +9,7 @@ import { MemoryStore } from '../../apps/extension/src/storage.js';
 import type { GatewayTransport } from '../../apps/extension/src/transport.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import { parseDevelopmentCall } from '../../packages/contracts/src/development-v2.js';
+import { canonicalOperationJson } from '../../packages/contracts/src/canonical-operation.js';
 import { issueSyntheticToken, type Harness } from '../fixtures/optimization-client.js';
 import { createCapacityHarness, type CapacityFixture } from '../integration/gateway-capacity-harness.js';
 
@@ -226,7 +227,8 @@ test('REM-R14 an isolated setup or delivery fault keeps the exact lease availabl
   const healthy = crypto.randomUUID();
   const lease = {contractVersion: 2 as const, workspaceId: tuple.workspaceId, epoch: tuple.epoch,
     bindingRevision: 1, assignmentGeneration: 1, bindingGeneration: 1, connectorId: 'connector',
-    expiresAt: Date.now() + 30_000, permissions: ['READ_SOURCE','WRITE_SOURCE'], leaseCredential: 'synthetic-lease'};
+    expiresAt: Date.now() + 30_000, permissions: ['READ_SOURCE','WRITE_SOURCE'], leaseCredential: 'synthetic-lease',
+    terminalAckVersion: 1 as const};
   const rowKey = (operationId: string) => `${f.vfs.scope!.epochPrefix}:operation:${operationId}`;
   const originalGet = f.store.get.bind(f.store);
   const originalSet = f.store.set.bind(f.store);
@@ -242,6 +244,7 @@ test('REM-R14 an isolated setup or delivery fault keeps the exact lease availabl
     if (key === rowKey(lostIntentAck) && row.status === 'RUNNING')
       throw new BrowserError('STORAGE_EFFECT_UNKNOWN', 'Synthetic lost intent acknowledgment.');
   };
+  let validHealthyAck = false;
   const replies: {id: string; phase: unknown; effect: unknown; durable: boolean}[] = [];
   const effects: string[] = [];
   const transport = {tab: async (route: string, body: Record<string, unknown>) => {
@@ -251,7 +254,9 @@ test('REM-R14 an isolated setup or delivery fault keeps the exact lease availabl
     replies.push({id,phase:body.phase,effect:(body.result as {effectState?:unknown}|undefined)?.effectState,
       durable:row?.status===body.phase});
     if (body.phase === 'RUNNING') return id===foreignRunningAck ? {ok:true,operationId:healthy,phase:'RUNNING'} : {ok:true};
-    return {ok:true,terminalAccepted:true,operationId:id,phase:body.phase};
+    const receiptDigest = id===healthy && !validHealthyAck ? 'v2:'+'f'.repeat(64)
+      : 'v2:'+await digest(canonicalOperationJson(body.result));
+    return {ok:true,terminalAccepted:true,operationId:id,phase:body.phase,receiptDigest};
   }} as unknown as GatewayTransport;
   const controller = new BrowserController(f.adapter, f.store, transport, {callDevelopment:async ({envelope}) => {
     effects.push(envelope.operationId);
@@ -269,8 +274,10 @@ test('REM-R14 an isolated setup or delivery fault keeps the exact lease availabl
     deadlineMs:Date.now()+10_000,traceId:crypto.randomUUID(),tool:'write',args:{files:[newFile('scratch/asset')]},
     permissions:lease.permissions});
   await instance.execute({version:1},bound);
-  for (const id of [unreadable,unavailable,lostIntentAck,foreignRunningAck,terminalFailure,healthy])
+  for (const id of [unreadable,unavailable,lostIntentAck,foreignRunningAck,terminalFailure])
     await instance.execute(envelope(id),bound);
+  const initial = envelope(healthy);
+  await instance.execute(initial,bound);
   assert.deepEqual(effects,[terminalFailure,healthy]);
   assert.deepEqual(replies,[
     {id:unavailable,phase:'REJECTED',effect:'NONE',durable:false},
@@ -282,6 +289,21 @@ test('REM-R14 an isolated setup or delivery fault keeps the exact lease availabl
     {id:healthy,phase:'SUCCEEDED',effect:'VERIFIED',durable:true},
   ]);
   assert.equal((await originalGet<{status:string}>(rowKey(terminalFailure)))?.status,'RUNNING');
+  const retained = await originalGet<{result:unknown;resultExpiresAt:number;createdAt:number;gatewayAcceptedAt?:number}>(rowKey(healthy));
+  assert.ok(retained);
+  assert.equal(retained.gatewayAcceptedAt,undefined,'A digest mismatch must preserve the terminal delivery evidence.');
+  await originalSet(rowKey(healthy),{...retained,resultExpiresAt:retained.createdAt});
+  validHealthyAck = true;
+  await instance.execute(initial,bound);
+  assert.deepEqual(replies.at(-1),{id:healthy,phase:'SUCCEEDED',effect:'VERIFIED',durable:true});
+  const acknowledged=await originalGet<typeof retained>(rowKey(healthy));
+  assert.ok(acknowledged?.gatewayAcceptedAt);
+  const {result:_,resultExpiresAt:__,...compacted}=acknowledged;
+  await originalSet(rowKey(healthy),compacted);
+  const count = replies.length;
+  await instance.execute(initial,bound);
+  assert.equal(replies.length,count,'A compacted success must neither redeliver speculative evidence nor run again.');
+  assert.deepEqual(effects,[terminalFailure,healthy]);
   assert.equal(instance.lease,bound);
 });
 

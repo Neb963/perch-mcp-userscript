@@ -64,6 +64,7 @@ interface Lease {
   filePublicationVersion?:1;
   resultPublicationVersion?:1;
   rootPublicationFenceVersion?:1;
+  terminalAckVersion?:1;
 }
 interface Operation {
   operationId: string;
@@ -1194,6 +1195,8 @@ export class Workspace {
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser result publication contract.',409);
       if(b.rootPublicationFenceVersion!==undefined&&(b.rootPublicationFenceVersion!==1||b.segmentActionVersion!==2||b.clientKind!=='firefox-xpi'))
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser root publication fence.',409);
+      if(b.terminalAckVersion!==undefined&&(b.terminalAckVersion!==1||b.adapterVersion!=='2'))
+        throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser terminal acknowledgment contract.',409);
       let incomingKind:BrowserWriterKind;
       try { incomingKind=writerKind(b.clientKind); }
       catch { throw new ApiError("INVALID_INPUT","Unknown browser writer kind.",400); }
@@ -1251,6 +1254,7 @@ export class Workspace {
             ...(b.filePublicationVersion===1?{filePublicationVersion:1 as const}:{}),
             ...(b.resultPublicationVersion===1?{resultPublicationVersion:1 as const}:{}),
             ...(b.rootPublicationFenceVersion===1?{rootPublicationFenceVersion:1 as const}:{}),
+            ...(b.terminalAckVersion===1?{terminalAckVersion:1 as const}:{}),
           } : {}),
           epoch: fresh.epoch,
           bindingRevision: approved.workspace.bindingRevision,
@@ -1282,6 +1286,7 @@ export class Workspace {
             ...(l.filePublicationVersion===1?{filePublicationVersion:1}:{}),
             ...(l.resultPublicationVersion===1?{resultPublicationVersion:1}:{}),
             ...(l.rootPublicationFenceVersion===1?{rootPublicationFenceVersion:1}:{}),
+            ...(l.terminalAckVersion===1?{terminalAckVersion:1}:{}),
           } : {}),
           ...(this.push.enabled?{notifications:{version:1}}:{}),
           epoch: l.epoch,
@@ -1852,6 +1857,7 @@ export class Workspace {
       }
       let refusedLateRunningAck=false, refusedExpiredTerminalReply=false;
       let exactTerminalAccepted=false;
+      let acceptedReceiptDigest:string|undefined;
       this.db.transaction(() => {
         const op = this.operations.get("operation/" + operationId);
         if (!op || op.epoch !== l.epoch || op.tabInstanceId !== l.tabInstanceId)
@@ -1887,6 +1893,7 @@ export class Workspace {
           };
           if (op.phase === phase && matchesTerminal()) {
             exactTerminalAccepted=true;
+            acceptedReceiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest??receiptDigest;
             return;
           }
           if (op.phase === "UNKNOWN" && phase !== "RUNNING") {
@@ -1942,6 +1949,7 @@ export class Workspace {
           op.terminalAt = Math.max(op.createdAt,Date.now());
           delete op.args;
           exactTerminalAccepted=true;
+          acceptedReceiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest;
         }
         this.putOperation("operation/" + operationId, op);
         this.db.afterCommit(()=>this.traceOperation(op,phase==='RUNNING'?'EXECUTION_STARTED':'TERMINAL_PERSISTED',op.terminalErrorCode,maintenance));
@@ -1957,6 +1965,7 @@ export class Workspace {
       // identical repeat) permits browser-side ordinary retention cleanup.
       return json({ ok: true, ...(directV2Reply && phase!=="RUNNING" ? {
         terminalAccepted:exactTerminalAccepted,operationId,phase,
+        ...(l.terminalAckVersion===1&&acceptedReceiptDigest?{receiptDigest:acceptedReceiptDigest}:{}),
       } : {}) });
     }
     throw new ApiError("NOT_FOUND", "Route not found.", 404);

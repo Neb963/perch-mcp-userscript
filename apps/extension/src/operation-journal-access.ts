@@ -1,5 +1,6 @@
 import {BrowserError,digest} from './native-types.js';
 import {segmentRequestSchema} from '../../../packages/contracts/src/operations-v2.js';
+import {toolResultSchema} from '../../../packages/contracts/src/envelopes.js';
 import type {VerifiedOperationJournal} from './storage-scope.js';
 import {canonicalOperationJson,legacyOperationJson} from '../../../packages/contracts/src/canonical-operation.js';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
@@ -137,7 +138,17 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Verif
     return;
   }
   if(previous.status!=='RUNNING'||next.gatewayAcceptedAt!==undefined||same(previous,next)||
-    p.phase==='DISPATCHED'||(!active(p)&&next.status==='RUNNING'))throw denied();
+    (!active(p)&&next.status==='RUNNING'))throw denied();
+  if(p.phase==='DISPATCHED'){
+    const receipt=toolResultSchema.safeParse(next.result);
+    if(!receipt.success||!['REJECTED','CANCELLED'].includes(receipt.data.status)||receipt.data.effectState!=='NONE'||
+      receipt.data.data!==undefined||receipt.data.revision!==undefined||receipt.data.error?.retryable!==false||
+      (previous.segments as unknown[]).length||(next.segments as unknown[]).length||
+      (previous.steps as unknown[]).length||(next.steps as unknown[]).length||
+      previous.postResponse!==undefined||next.postResponse!==undefined||
+      previous.batchPublications!==undefined||next.batchPublications!==undefined)throw denied();
+    return;
+  }
   if(!active(p)&&p.phase!=='UNKNOWN'&&
     (next.status!==p.phase||!await operationDigestMatches(next.result,p.terminalDigest,p.terminalCanonicalDigest)))throw denied();
   const oldSegments=previous.segments as unknown[],newSegments=next.segments as unknown[];
