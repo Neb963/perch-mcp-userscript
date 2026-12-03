@@ -1,10 +1,11 @@
 import {z} from 'zod/v4';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import {BrowserError,type KeyValueStore} from './native-types.js';
 import {authorizeStorageSender,type ExtensionRuntime,type ExtensionSender} from './state-broker.js';
 import {GatewayTransport,TransportError,gatewayNotifications,transportDiagnosticRoute,type GatewaySessionTransport} from './transport.js';
 
 const CHANNEL='PERCH_GATEWAY_CONTROL_V1';
-const identity=z.uuidv4();
+const identity=z.string().refine(value=>isCanonicalUuid(value,4));
 const managementMethod=z.enum(['GET','POST','PATCH','PUT','DELETE']);
 const actionOptions=z.strictObject({timeoutMs:z.number().int().min(1).max(60_000).optional(),
   idempotencyKey:z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),keepalive:z.boolean().optional()});

@@ -1,5 +1,6 @@
 import { NotificationChannel, type NotificationSocket, type NotificationTicket } from "./notifications.js";
 import type { KeyValueStore } from "./native-types.js";
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 
 export interface TransportDiagnostic {
   at: number;
@@ -144,6 +145,8 @@ export class GatewayTransport {
     } catch { /* Diagnostic history is auxiliary and must not block connection. */ }
     const stored = await this.store.get<Pairing>("perch:pairing");
     if (stored) {
+      if(this.mode==='firefox-background'&&(!isCanonicalUuid(stored.pairingInstanceId,4)||!isCanonicalUuid(stored.browserInstallationId,4)))
+        throw new TransportError('IDENTITY_MIGRATION_REQUIRED','The retained pairing identity requires authenticated migration.');
       if (
         stored.schemaVersion !== 1 ||
         gatewayOrigin(stored.origin) !== stored.origin ||

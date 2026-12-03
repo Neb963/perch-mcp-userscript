@@ -27,7 +27,7 @@ const knownCodes = new Set([
 const safeCode = (value: unknown): string =>
   typeof value === "string" && knownCodes.has(value) ? value : "UNKNOWN";
 const stageNames = new Set(["activation", "pairing", "recovery", "clipboard"]);
-const modeNames = new Set(["UNINITIALIZED", "INACTIVE", "ACTIVE"]);
+const modeNames = new Set(["UNINITIALIZED", "INACTIVE", "ACTIVE", "MIGRATION_REQUIRED"]);
 const safeVersion = (value: unknown): string =>
   typeof value === "string" && /^\d{1,5}\.\d{1,5}\.\d{1,5}(?:\.\d{1,5})?$/.test(value)
     ? value : "unknown";

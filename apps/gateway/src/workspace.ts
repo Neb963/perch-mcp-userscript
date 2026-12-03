@@ -1,5 +1,6 @@
 import { withSqlUsage } from "./sql-meter.js";
 import { createHash } from 'node:crypto';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { DeliveryWaiters } from "./delivery-wait.js";
 import { ImageTransferHandler, isImageTransferTool } from "./image-transfer.js";
 import {hasBatchImageResults} from './image-result-shape.js';
@@ -1338,7 +1339,7 @@ export class Workspace {
         // Fixed control-plane proof: no source bytes, receipt contents,
         // dispatch, renewal, or caller-selected permission ceiling.
         if(Object.keys(b).some(k=>!['workspaceId','epoch','tabInstanceId','operationJournal'].includes(k))||
-          typeof b.operationJournal!=='string'||!/^[a-f0-9-]{36}$/.test(b.operationJournal))
+          !isCanonicalUuid(b.operationJournal))
           throw new ApiError('INVALID_INPUT','Exact operation journal identity required.');
         const operationId=id(b.operationJournal);
         const eligible=(o:Operation|undefined):o is Operation=>!!o&&

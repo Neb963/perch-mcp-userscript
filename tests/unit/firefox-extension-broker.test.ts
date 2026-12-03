@@ -4,8 +4,8 @@ import { BackgroundStateClient,authorizeStorageSender,installExtensionStateBroke
   parseStateRequest,type ExtensionRuntime,type ExtensionSender } from "../../apps/extension/src/state-broker.js";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
 import type { VerifiedStorageScope } from "../../apps/extension/src/storage-scope.js";
-const currentScope:VerifiedStorageScope={ pairingInstanceId:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
-  installationId:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+const currentScope:VerifiedStorageScope={ pairingInstanceId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  installationId:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   workspaceId:"workspace",connectorId:"connector",assignmentGeneration:1,
   bindingGeneration:1,bindingRevision:1,epoch:1,nativeIdentityDigest:"a".repeat(64),
   permissions:["READ_SOURCE","WRITE_SOURCE"],expiresAt:Date.now()+60_000,
@@ -33,7 +33,7 @@ test("storage broker sender authorizes only current top frame/document and exact
   }
 });
 test("storage request rejects hidden arguments, unauthorized keys and oversized values",()=>{
-  const normal={type:"PERCH_EXTENSION_STORE_V1",requestId:"c5ca881c-abcd-1234-abcd-c49b6290e340",
+  const normal={type:"PERCH_EXTENSION_STORE_V1",requestId:"c5ca881c-abcd-4234-abcd-c49b6290e340",
     op:"set",key:"perch:key",value:{x:1}};
   assert.equal(parseStateRequest(normal).op,"set");
   for (const bad of [
@@ -102,8 +102,8 @@ test("storage broker enforces independent app-level grant on trusted extension s
 });
 
 test("background storage broker hides foreign extension-install binding and backup state",async()=>{
-  const own="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-  const foreign="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  const own="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const foreign="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   const ownBinding="perch:binding-v2:"+own+":workspace:1:1:"+("a".repeat(64))+":epoch:1:root:local";
   const foreignBinding="perch:binding-v2:"+foreign+":workspace:1:1:"+("b".repeat(64))+":epoch:1:root:local";
   const ownBackup="perch:backup-signing-key:"+own;
@@ -144,7 +144,7 @@ test("background storage broker hides foreign extension-install binding and back
 
 test("missing or corrupt extension installation identity never exposes historical keys",async()=>{
   const store=new MemoryStore();
-  const scoped="perch:binding-v2:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa:workspace";
+  const scoped="perch:binding-v2:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:workspace";
   await store.set(scoped,{old:true});
   let handler:((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
   const runtime:ExtensionRuntime={

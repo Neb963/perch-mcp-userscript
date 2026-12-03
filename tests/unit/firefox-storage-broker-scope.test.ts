@@ -6,7 +6,7 @@ import {BackgroundStateClient,installExtensionStateBroker,
 import {digest} from "../../apps/extension/src/native-types.js";
 import {canonicalOperationValue} from "../../apps/extension/src/operation-journal-access.js";
 import type {VerifiedStorageScope} from "../../apps/extension/src/storage-scope.js";
-const installation="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const installation="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const sender:ExtensionSender={
  id:"perch-mcp@neb963.local",frameId:0,
  documentId:"dddddddd-dddd-dddd-dddd-dddddddddddd",
@@ -97,7 +97,7 @@ test("bound mutations reject installation changes during initial proof before wr
    await store.set(key(),"original");
    let checks=0;
    const h=harness(store,async()=>{
-     if(++checks===1)await store.set("perch:installation-id","cccccccc-cccc-cccc-cccc-cccccccccccc");
+     if(++checks===1)await store.set("perch:installation-id","cccccccc-cccc-4ccc-8ccc-cccccccccccc");
    });
    await assert.rejects(op==="set"?()=>h.client.set(key(),"unauthorized"):()=>h.client.delete(key()),
      (error:unknown)=>!!error&&typeof error==="object"&&"code" in error&&error.code==="SCOPE_DENIED");
@@ -357,7 +357,7 @@ test("restricted journal proof rejects installation changes during fresh authori
    installExtensionStateBroker(runtime,store,async()=>true,async()=>restricted,async()=>null,
      async(_sender,id)=>{
        if(id!==operationId)return null;
-       if(++checks===2)await store.set("perch:installation-id","cccccccc-cccc-cccc-cccc-cccccccccccc");
+       if(++checks===2)await store.set("perch:installation-id","cccccccc-cccc-4ccc-8ccc-cccccccccccc");
        return proof;
      });
    const client=new BackgroundStateClient(runtime);

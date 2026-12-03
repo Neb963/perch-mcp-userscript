@@ -7,7 +7,7 @@ import {BackgroundStateClient,installExtensionStateBroker,
 import {SCOPE_CHANNEL} from "../../apps/extension/src/protocol.js";
 import type {VerifiedStorageScope} from "../../apps/extension/src/storage-scope.js";
 
-const installation="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const installation="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const sender:ExtensionSender={
  id:"perch-mcp@neb963.local",frameId:0,
  documentId:"dddddddd-dddd-dddd-dddd-dddddddddddd",

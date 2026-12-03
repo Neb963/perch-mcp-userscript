@@ -8,6 +8,7 @@ import { resolveNativePageRealm } from "./page-context.js";
 import { BackgroundStateClient,type ExtensionRuntime,
   type ExtensionSender } from "./state-broker.js";
 import { BackgroundGatewayClient } from './gateway-control.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { BOOT_CHANNEL } from "./activation-handler.js";
 import { INSTALLATION_KEY } from "./activation.js";
 import { APP_VERSION } from "../../../packages/contracts/src/index.js";
@@ -23,7 +24,6 @@ interface Runtime extends ExtensionRuntime {
 declare const browser:{runtime:Runtime};
 declare const cloneInto:
   | ((value:unknown,target:unknown)=>unknown) | undefined;
-const validIdentity=/^[a-f0-9-]{36}$/;
 let started=false;
 let activationStarted=false;
 function trustedBackground(sender:ExtensionSender):boolean {
@@ -36,15 +36,14 @@ browser.runtime.onMessage.addListener((message,sender)=>{
      !trustedBackground(sender))return undefined;
   const value=message as Record<string,unknown>;
   if(value.type===DOCUMENT_PING_MESSAGE) {
-    if(typeof value.requestId!=="string" ||
-       !/^[a-f0-9-]{36}$/.test(value.requestId))
+    if(!isCanonicalUuid(value.requestId,4))
       return undefined;
     return Promise.resolve({ok:true,requestId:value.requestId,
       origin:location.origin});
   }
   if(value.type===NATIVE_RECOVERY_PROOF_MESSAGE){
     if(Object.keys(value).sort().join(",")!=="identityDigest,paths,requestId,type"||
-       typeof value.requestId!=="string"||!validIdentity.test(value.requestId)||
+       !isCanonicalUuid(value.requestId,4)||
        typeof value.identityDigest!=="string"||!(/^[a-f0-9]{64}$/).test(value.identityDigest)||
        !nativeRecoveryPaths(value.paths)||window.top!==window||location.origin!=="https://perchance.org")
       return undefined;
@@ -56,15 +55,13 @@ browser.runtime.onMessage.addListener((message,sender)=>{
       .catch(error=>({ok:false,requestId,code:error instanceof BrowserError?error.code:"SOURCE_READBACK_UNAVAILABLE"}));
   }
   if(value.type===OPEN_MANAGER_MESSAGE) {
-    if(Object.keys(value).length!==2 || typeof value.requestId!=="string" ||
-       !validIdentity.test(value.requestId))return undefined;
+    if(Object.keys(value).length!==2||!isCanonicalUuid(value.requestId,4))return undefined;
     const opened=openPerchMcpExtensionManager();
     return Promise.resolve({ok:opened,requestId:value.requestId,
       ...(opened?{}:{code:"OPERATOR_NOT_READY"})});
   }
   if(value.type===PAUSE_MESSAGE) {
-    if(Object.keys(value).length!==2||typeof value.requestId!=="string"||
-       !/^[a-f0-9-]{36}$/.test(value.requestId))return undefined;
+    if(Object.keys(value).length!==2||!isCanonicalUuid(value.requestId,4))return undefined;
     activationStarted=false;
     const requestId=value.requestId;
     return pausePerchMcpExtension().then(()=>({
@@ -88,7 +85,7 @@ async function bootstrap():Promise<void>{
       "Firefox isolated page-realm adapter is unavailable; extension remains inactive.");
   const store=new BackgroundStateClient(browser.runtime);
   const identity=await store.get<string>(INSTALLATION_KEY);
-  if(typeof identity!=="string"||!validIdentity.test(identity))
+  if(!isCanonicalUuid(identity,4))
     throw new BrowserError("ACTIVATION_IDENTITY_MISMATCH",
       "Operator-approved Firefox identity is absent; no new identity was generated.");
   // This extension has no access to retired standalone local storage. Pairing is

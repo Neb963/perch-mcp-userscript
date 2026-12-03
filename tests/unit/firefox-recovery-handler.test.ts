@@ -8,7 +8,7 @@ import { installExtensionRecoveryReader,RECOVERY_CHANNEL } from "../../apps/exte
 import type { ExtensionSender } from "../../apps/extension/src/state-broker.js";
 import type { OperatorRuntime } from "../../apps/extension/src/activation-handler.js";
 
-const installation="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const installation="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const journalId="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 const scopePrefix="perch:binding-v2:"+installation+":workspaceA:3:5:"+
   "b".repeat(64)+":epoch:7";
@@ -34,7 +34,7 @@ function fixture(readNative?:import("../../apps/extension/src/native-recovery-pr
   };
   return {store,send,activation};
 }
-const requestId="cccccccc-cccc-cccc-cccc-cccccccccccc";
+const requestId="cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 test("operator manager can list and inspect historical Holds without exposing raw source",async()=>{
   const h=fixture();
   await h.store.set("perch:installation-id",installation);
@@ -125,14 +125,15 @@ test("offline stage acknowledgement requires exact fenced scope, stopped activat
   const scope=await resolveBindingStorage(identity,()=>undefined);
   const objects=new BoundObjectStore(h.store,scope,32*1024*1024);
   await objects.put("local",utf8.encode(JSON.stringify({version:1,generation:1,lastHash:"",files:{"scratch/a":bytesToBase64(utf8.encode("first"))}})));
-  const rootKey=scope.epochPrefix+":root:local",stageKey=scope.epochPrefix+":stage:"+journalId;
+  const stageId=crypto.randomUUID();
+  const rootKey=scope.epochPrefix+":root:local",stageKey=scope.epochPrefix+":stage:"+stageId;
   const root=await h.store.get(rootKey);await h.store.set(stageKey,{objectName:"local",root});
   const scopeId=await digest(scope.epochPrefix);
   const inspect=()=>h.send({type:RECOVERY_CHANNEL,action:"inspect",requestId,scopeId});
   assert.equal((await inspect()).stageEvidence[0].inspection,null);
   await h.store.set(scope.epochPrefix+":superseded",{version:1,supersedingEpoch:8});
   const first=await inspect();assert.match(first.stageEvidence[0].inspection,/^[a-f0-9]{64}$/);
-  const command={type:RECOVERY_CHANNEL,action:"acknowledge-stage",requestId,scopeId,stageId:journalId,
+  const command={type:RECOVERY_CHANNEL,action:"acknowledge-stage",requestId,scopeId,stageId,
     inspection:first.stageEvidence[0].inspection,activationRevision:first.activationRevision,evidence:"Compared exact stored and observed digests."};
   assert.equal((await h.send(command,{...sender,url:"https://perchance.org/fixture"})).code,"SENDER_DENIED");
   await h.activation.transition("activate",0,crypto.randomUUID(),{legacyUserscriptStopped:true,existingEffectsReconciled:true,freshPairingAccepted:true});

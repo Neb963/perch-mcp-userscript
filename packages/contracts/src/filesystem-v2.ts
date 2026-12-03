@@ -1,6 +1,7 @@
 import { z } from 'zod/v4';
 import { assertNoFilePathConflicts, canonicalPath } from './paths.js';
 import { ToolError } from './errors.js';
+import {isCanonicalUuid} from './uuid.js';
 
 const filePath = z.string().min(1).max(512).refine((path) => {
   try { return canonicalPath(path) === path; } catch { return false; }
@@ -26,7 +27,7 @@ const inline = z.strictObject({
     content: z.string().max(512 * 1024), ...filePreconditions})).min(1).max(64),
   ...revisionFields,
 });
-const transferId = z.string().uuid();
+const transferId=z.string().uuid().refine(value=>isCanonicalUuid(value));
 export const filesystemV2Schemas = {
   read: z.strictObject({
     files: z.array(z.strictObject({path: filePath, encoding: z.enum(['utf8', 'base64']).optional(),

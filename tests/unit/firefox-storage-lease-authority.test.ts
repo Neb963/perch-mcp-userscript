@@ -8,8 +8,8 @@ import { FirefoxStorageLeaseAuthority,APPROVED_PAIRING_KEY,
 import {installExtensionStateBroker, type ExtensionRuntime,
   type ExtensionSender} from "../../apps/extension/src/state-broker.js";
 
-const install="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-const instance="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const install="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const instance="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const sender:ExtensionSender={
   id:"perch-mcp@neb963.local",frameId:0,
   documentId:"cccccccc-cccc-cccc-cccc-cccccccccccc",
@@ -332,7 +332,7 @@ test("privileged proof transport failure is distinguished from revoked authoriza
 test("storage proof preserves only allowlisted HTTP rejection and correlation evidence",async()=>{
   const h=await setup();
   await h.authority.approveCurrentPairing("https://gateway.example",instance);
-  const traceId="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const traceId="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
   for(const [wire,expected] of [["SCOPE_ORIGIN_DENIED","SCOPE_ORIGIN_DENIED"],["REVOKED","REVOKED"],["PRIVATE_SECRET_CODE","SCOPE_HTTP_403"]]){
     const authority=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async()=>Response.json({
       code:wire,traceId,message:"PRIVATE_RAW_MESSAGE",leaseCredential:"PRIVATE_LEASE",

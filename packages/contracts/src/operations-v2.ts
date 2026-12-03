@@ -2,6 +2,7 @@ import { z } from 'zod/v4';
 import { encodeTarget, targetV2Schema, v2Permissions } from './target.js';
 export {targetV2Schema} from './target.js';
 import { ToolError } from './errors.js';
+import {isCanonicalUuid} from './uuid.js';
 
 export const maxNewOperationAgeMs = 15 * 60 * 1000;
 export const maxFutureOperationMs = 60 * 1000;
@@ -20,7 +21,8 @@ export const deliveryFields = {
   target: targetV2Schema,
   waitMs: z.number().int().min(0).max(10_000).optional(),
 };
-const locate = {operationId: z.string().uuid().optional(), operationKey: operationKeySchema.optional()};
+const protocolUuid=z.string().uuid().refine(value=>isCanonicalUuid(value));
+const locate = {operationId: protocolUuid.optional(), operationKey: operationKeySchema.optional()};
 export const operationStatusV2Schema = z.strictObject({...deliveryFields, ...locate})
   .refine((args) => (args.operationId !== undefined) !== (args.operationKey !== undefined));
 export const cancelOperationV2Schema = z.strictObject({target: targetV2Schema, ...locate})
@@ -83,7 +85,7 @@ export const captureScopeSchema = z.strictObject({
     ctx.addIssue({code:'custom',message:'Capture scope does not identify the current preview.'});
 });
 export type CaptureScope = z.infer<typeof captureScopeSchema>;
-const captureFlightSchema=z.strictObject({id:z.string().uuid(),sequence:z.number().int().min(0).max(127),
+const captureFlightSchema=z.strictObject({id:protocolUuid,sequence:z.number().int().min(0).max(127),
   phase:z.enum(['claim','verify'])});
 const captureIntentSchema=z.strictObject({scope:captureScopeSchema,maxDimension:z.union([z.literal(1024),z.literal(2048)])});
 export const captureProofSchema=captureIntentSchema.extend({flight:captureFlightSchema.optional()});
@@ -102,7 +104,7 @@ export const previewIntentSchema=z.strictObject({intentDigest:z.string().regex(/
   invocationDigest:z.string().regex(/^[a-f0-9]{64}$/),sourceRevision:z.string().min(1).max(512),previewEpoch:generation});
 const filePublicationSchema=z.strictObject({writes:z.array(stagedWriteSchema).min(1).max(4096),
   expectedSourceRevision:z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  expectedLocalRevision:z.string().regex(/^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$/),transferId:z.string().uuid().optional()});
+  expectedLocalRevision:z.string().regex(/^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$/),transferId:protocolUuid.optional()});
 export const segmentActionSchema=z.strictObject({
   index:z.number().int().min(0).max(31),
   capture:captureIntentSchema.optional(),

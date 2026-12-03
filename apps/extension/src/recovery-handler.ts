@@ -7,9 +7,9 @@ import {ExtensionActivation} from "./activation.js";
 import {nativeRecoveryPaths,validNativeRecoveryObservation,type NativeRecoveryReader,type NativeRecoveryObservation} from "./native-recovery-proof.js";
 import type { ExtensionSender } from "./state-broker.js";
 import type { OperatorRuntime } from "./activation-handler.js";
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 
 export const RECOVERY_CHANNEL="PERCH_EXTENSION_RECOVERY_V1" as const;
-const uuid=/^[a-f0-9-]{36}$/;
 const sha=/^[a-f0-9]{64}$/;
 const journalIdPattern=/^[A-Za-z0-9_-]{1,128}$/;
 const nativeJournalEligible=(row:HistoricalJournal)=>historicalJournalPending(row)&&!row.gatewayOperationId&&
@@ -29,7 +29,7 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
     if(!message||typeof message!=="object"||Array.isArray(message)||
       (message as {type?:unknown}).type!==RECOVERY_CHANNEL)return undefined;
     const raw=message as Record<string,unknown>;
-    const requestId=typeof raw.requestId==="string"&&uuid.test(raw.requestId)
+    const requestId=isCanonicalUuid(raw.requestId,4)
       ? raw.requestId:"";
     if(sender.id!==runtime.id||sender.frameId!==0||
        sender.url!==runtime.getURL("manager.html")||
@@ -47,7 +47,7 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
            Object.keys(raw).length!==fields.length||Object.keys(raw).some(k=>!fields.includes(k))||
            (raw.action!=="list"&&(typeof raw.scopeId!=="string"||!sha.test(raw.scopeId)))||
            (acknowledging&&((journalAck?(typeof raw.journalId!=="string"||!journalIdPattern.test(raw.journalId)):
-             (typeof raw.stageId!=="string"||!uuid.test(raw.stageId)))||
+             !isCanonicalUuid(raw.stageId,4))||
              typeof raw.inspection!=="string"||!sha.test(raw.inspection)||
              !Number.isSafeInteger(raw.activationRevision)||Number(raw.activationRevision)<0||
              typeof raw.evidence!=="string"||!raw.evidence.trim()||raw.evidence.length>512)))
@@ -148,7 +148,7 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
           try{
             const stage=await inspectBoundStage(store,selected.prefix,id);
             const pending=(await unresolvedHistoricalStages(store,selected.prefix,[key])).length>0;
-            const eligible=uuid.test(id)&&!view.enabled&&fenced&&pending&&historicalStageVerifiable(stage);
+            const eligible=isCanonicalUuid(id,4)&&!view.enabled&&fenced&&pending&&historicalStageVerifiable(stage);
             stageEvidence.push({id,state:stage.observedState,pending,
               expectedDigest:stage.stagedSourceHash,observedDigest:stage.observedSourceHash,
               inspection:eligible?await digest(JSON.stringify([selected.scope.id,stage,view.revision])):null});

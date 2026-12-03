@@ -5,6 +5,7 @@ import { ToolError } from './errors.js';
 import { assertNoPathCollisions, canonicalPath, pathMatchesRules } from './paths.js';
 import { v2Permissions } from './target.js';
 import { canonicalOperationJson, versionedOperationDigest } from './canonical-operation.js';
+import {isCanonicalUuid} from './uuid.js';
 
 type PlanTool = BrowserToolV2 | 'workspace_status_verified';
 type PlannedSegment = {
@@ -42,7 +43,7 @@ export type EffectPlan = {
 const timestamp=z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const admittedPermissions=z.array(z.enum(v2Permissions)).max(v2Permissions.length);
 const dispatchIntentBase=z.strictObject({
-  attemptId:z.string().uuid(),reconcileAt:timestamp,deadlineMs:timestamp,
+  attemptId:z.string().uuid().refine(value=>isCanonicalUuid(value)),reconcileAt:timestamp,deadlineMs:timestamp,
   permissionRevision:timestamp,policyRevision:timestamp,
   planDigest:z.string().regex(versionedOperationDigest),
   permissions:admittedPermissions,

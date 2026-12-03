@@ -6,9 +6,9 @@ import type { VerifiedStorageScope, VerifiedOperationJournal } from "./storage-s
 import { capturePermitPayload, captureProofSchema, operationKeySchema, segmentRequestSchema, segmentWindowSchema, stagedPublicationSealSchema, type CaptureProof } from "../../../packages/contracts/src/operations-v2.js";
 
 import { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 export { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
 export const APPROVED_PAIRING_KEY="perch:extension:approved-pairing-v1";
-const uuid=/^[a-f0-9-]{36}$/;
 const opaque=/^[A-Za-z0-9_-]{1,128}$/;
 interface PairingRecord {
   schemaVersion:1;origin:string;browserInstallationId:string;
@@ -164,9 +164,9 @@ export class FirefoxStorageLeaseAuthority {
       !approved||typeof approved!=="object"||Array.isArray(approved))
       denied("PAIRING_APPROVAL_REQUIRED");
     const p=pairing as Record<string,unknown>,a=approved as Record<string,unknown>;
+    if(!isCanonicalUuid(installation,4)||!isCanonicalUuid(p.pairingInstanceId,4))denied('IDENTITY_MIGRATION_REQUIRED');
     if(p.schemaVersion!==1||typeof p.origin!=="string"||
       typeof p.browserInstallationId!=="string"||
-      typeof p.pairingInstanceId!=="string"||!uuid.test(p.pairingInstanceId)||
       typeof p.adminCredential!=="string"||!p.adminCredential ||
       typeof p.executionCredential!=="string"||!p.executionCredential ||
       p.browserInstallationId!==installation||a.version!==1||
@@ -196,8 +196,8 @@ export class FirefoxStorageLeaseAuthority {
     if(!pairing||typeof pairing!=="object"||Array.isArray(pairing))
       denied("PAIRING_APPROVAL_REQUIRED");
     const p=pairing as Record<string,unknown>;
-    if(typeof p.origin!=="string"||typeof p.pairingInstanceId!=="string"||
-      !uuid.test(p.pairingInstanceId))denied();
+    if(!isCanonicalUuid(p.pairingInstanceId,4))denied('IDENTITY_MIGRATION_REQUIRED');
+    if(typeof p.origin!=="string")denied();
     const origin=gatewayOrigin(p.origin);
     let approved=false;
     try{
@@ -209,16 +209,16 @@ export class FirefoxStorageLeaseAuthority {
     return {origin,pairingInstanceId:p.pairingInstanceId,approved};
   }
   async approveCurrentPairing(expectedOrigin:string,expectedInstanceId:string):Promise<{origin:string}> {
+    if(!isCanonicalUuid(expectedInstanceId,4))denied('INVALID_INPUT');
     const [pairing,installation]=await Promise.all([
       this.store.get<unknown>("perch:pairing"),
       this.store.get<unknown>("perch:installation-id"),
     ]);
-    if(!pairing||typeof pairing!=="object"||Array.isArray(pairing)||
-       typeof installation!=="string"||!uuid.test(installation))denied();
+    if(!pairing||typeof pairing!=="object"||Array.isArray(pairing))denied();
     const p=pairing as Record<string,unknown>;
+    if(!isCanonicalUuid(installation,4)||!isCanonicalUuid(p.pairingInstanceId,4))denied('IDENTITY_MIGRATION_REQUIRED');
     if(p.schemaVersion!==1||p.browserInstallationId!==installation||
-       typeof p.origin!=="string"||typeof p.pairingInstanceId!=="string"||
-       !uuid.test(p.pairingInstanceId)||typeof p.executionCredential!=="string"||
+       typeof p.origin!=="string"||typeof p.executionCredential!=="string"||
        p.executionCredential.length<32)denied();
     const origin=gatewayOrigin(p.origin);
     if(origin!==expectedOrigin||p.pairingInstanceId!==expectedInstanceId)
@@ -390,7 +390,7 @@ export class FirefoxStorageLeaseAuthority {
   /** A fresh fixed proof for one original Operation, not a source capability.
    * All routing and credentials come from the established background session. */
   async operationJournalCurrent(sender:ExtensionSender,operationId:string):Promise<VerifiedOperationJournal|null>{
-    if(!authorizeStorageSender(sender,this.extensionId)||!uuid.test(operationId))return null;
+    if(!authorizeStorageSender(sender,this.extensionId)||!isCanonicalUuid(operationId))return null;
     const key=sessionKey(sender),saved=this.sessions.get(key);
     if(!saved)return null;
     const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),10000);
@@ -485,7 +485,7 @@ export class FirefoxStorageLeaseAuthority {
       if(!response.ok){
         const row=body&&typeof body==="object"&&!Array.isArray(body)?body as Record<string,unknown>:{};
         const code=typeof row.code==="string"&&proofErrorCodes.has(row.code)?row.code:"SCOPE_HTTP_"+status;
-        const traceId=typeof row.traceId==="string"&&/^[a-f0-9-]{36}$/.test(row.traceId)?row.traceId:undefined;
+        const traceId=isCanonicalUuid(row.traceId)?row.traceId:undefined;
         return fail(code,traceId);
       }
       result=body as Heartbeat;

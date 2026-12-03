@@ -14,6 +14,7 @@ import { StorageProofError, type ClaimedLease } from "./storage-lease-authority.
 import {physicalLocalKey,logicalLocalKey,
  type VerifiedAliasRoot} from "./storage-compat-keys.js";
 import type { WorkspaceTransitionReceipt } from './editor-manager.js';
+import {isCanonicalUuid,isRetainedUuidText} from '../../../packages/contracts/src/uuid.js';
 
 /** Narrow extension-internal storage message contract. No arbitrary browser
  * or page API dispatch, no code execution, no screenshot and no external RPC.
@@ -25,14 +26,12 @@ const PRIVATE_KEY_PREFIX = "perch:extension:";
 const PRIVATE_INSTALLATION_ID = "perch:installation-id";
 const BINDING_DATA_PREFIX = "perch:binding-v2:";
 const BACKUP_SIGNING_PREFIX = "perch:backup-signing-key:";
-const INSTALLATION_ID = /^[a-f0-9-]{36}$/;
 /** Administrative idempotency receipts are the only pre-Binding storage
  * exception. They contain intent metadata, never source or credentials.
  * An independent privileged pairing authority supplies the exact prefix.
  */
 const TRANSITION_PREFIX='perch:manager-transition:';
 const TRANSITION_CONTROL_KEY='perch:control:workspace-transition';
-const TRANSITION_ID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const TRANSITION_ACTIONS=new Set(['assign','detach','rebind','transfer','unassign']);
 export type TransitionControl = {action:'list'}|{action:'retain';receipt:WorkspaceTransitionReceipt}|{action:'retire';id:string};
 function transitionReceipt(value:unknown):value is WorkspaceTransitionReceipt {
@@ -40,7 +39,7 @@ function transitionReceipt(value:unknown):value is WorkspaceTransitionReceipt {
   const row=value as Record<string,unknown>;
   return Object.keys(row).sort().join(',')==='action,key,workspaceId'&&
     typeof row.action==='string'&&TRANSITION_ACTIONS.has(row.action)&&
-    typeof row.key==='string'&&TRANSITION_ID.test(row.key)&&
+    isCanonicalUuid(row.key,4)&&
     typeof row.workspaceId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(row.workspaceId);
 }
 function transitionControl(value:unknown):value is TransitionControl&{scopeDigest:string}{
@@ -51,7 +50,7 @@ function transitionControl(value:unknown):value is TransitionControl&{scopeDiges
   switch(row.action){
     case 'list':return keys==='action,scopeDigest';
     case 'retain':return keys==='action,receipt,scopeDigest'&&transitionReceipt(row.receipt);
-    case 'retire':return keys==='action,id,scopeDigest'&&typeof row.id==='string'&&TRANSITION_ID.test(row.id);
+    case 'retire':return keys==='action,id,scopeDigest'&&isCanonicalUuid(row.id,4);
     default:return false;
   }
 }
@@ -91,7 +90,6 @@ const MAX_LIST_PAGE_BYTES = 256 * 1024;
 const MAX_LIST_KEYS = 4096;
 const MAX_LIST_PAGES = 64;
 const LIST_CURSOR = /^([a-f0-9]{64})\.([1-9][0-9]{0,3})$/;
-const REQUEST_ID = /^[a-f0-9-]{36}$/;
 export interface ExtensionSender {
   id?: string;
   frameId?: number;
@@ -161,7 +159,7 @@ function validPinRequest(value:unknown):value is PinRequest{
   const row=value as Record<string,unknown>;
   return Object.keys(row).sort().join(",")==="id,ownerEpoch,pinned"&&
     typeof row.ownerEpoch==="number"&&Number.isSafeInteger(row.ownerEpoch)&&row.ownerEpoch>0&&
-    typeof row.id==="string"&&/^[a-f0-9-]{36}$/.test(row.id)&&typeof row.pinned==="boolean";
+    isCanonicalUuid(row.id,4)&&typeof row.pinned==="boolean";
 }
 interface RoomRequest {additionalBytes:number;additionalRecords:number;maxBytes:number}
 function validRoomRequest(value:unknown):value is RoomRequest{
@@ -178,7 +176,7 @@ function validRootPublication(value:unknown):value is RootPublicationRequest{
   const row=value as Record<string,unknown>;
   return Object.keys(row).sort().join(",")==="digest,name,stageId"&&
     typeof row.name==="string"&&row.name.length>0&&row.name.length<=96&&
-    typeof row.stageId==="string"&&/^[a-f0-9-]{36}$/.test(row.stageId)&&
+    isCanonicalUuid(row.stageId,4)&&
     typeof row.digest==="string"&&/^[a-f0-9]{64}$/.test(row.digest);
 }
 function validBackupRequest(value:unknown):value is {digest:string;signature?:string}{
@@ -196,8 +194,7 @@ export function parseStateRequest(value: unknown): StateRequest {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw invalid();
   const row=value as Record<string,unknown>;
-  if (row.type!==REQUEST_TYPE || typeof row.requestId!=="string" ||
-      !REQUEST_ID.test(row.requestId) ||
+  if (row.type!==REQUEST_TYPE || !isCanonicalUuid(row.requestId,4) ||
       !["operator_stop","operator_transition","backup_proof","publish_root","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
@@ -269,7 +266,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
     if (!message || typeof message!=="object" || Array.isArray(message) ||
         (message as {type?:unknown}).type!==REQUEST_TYPE) return undefined;
     const rid=(message as {requestId?:unknown}).requestId;
-    const requestId=typeof rid==="string" && REQUEST_ID.test(rid)
+    const requestId=isCanonicalUuid(rid,4)
       ? rid : "00000000-0000-0000-0000-000000000000";
     if (!authorizeStorageSender(sender,runtime.id))
       return Promise.resolve({ok:false,requestId,code:"SENDER_DENIED"});
@@ -447,10 +444,11 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           req.key?.startsWith(BACKUP_SIGNING_PREFIX);
         const rawInstallation=needsInstallationFence
           ? await store.get<unknown>(PRIVATE_INSTALLATION_ID) : undefined;
-        if(rawInstallation!==undefined &&
-          (typeof rawInstallation!=="string"||!INSTALLATION_ID.test(rawInstallation)))
-          throw new BrowserError("STORAGE_CORRUPT",
-            "Extension-owned installation identity is invalid.");
+        if(rawInstallation!==undefined&&!isCanonicalUuid(rawInstallation,4)){
+          if(isRetainedUuidText(rawInstallation))
+            throw new BrowserError('IDENTITY_MIGRATION_REQUIRED','The retained installation identity requires authenticated migration.');
+          throw new BrowserError('STORAGE_CORRUPT','Extension-owned installation identity is invalid.');
+        }
         const installationId=rawInstallation as string|undefined;
         const verified=globalRequest?null:await currentScope(sender);
         if(verified&&verified.expiresAt<=Date.now())return {ok:false,requestId,code:"SCOPE_DENIED"};
@@ -701,7 +699,7 @@ export class BackgroundStateClient implements KeyValueStore {
       if(typeof p.status==="number"&&Number.isInteger(p.status)&&p.status>=0&&p.status<=599&&
          typeof p.elapsedMs==="number"&&Number.isInteger(p.elapsedMs)&&p.elapsedMs>=0){
         throw new StorageProofError(code,p.status,p.elapsedMs,
-          typeof p.traceId==="string"&&/^[a-f0-9-]{36}$/.test(p.traceId)?p.traceId:undefined);
+          isCanonicalUuid(p.traceId)?p.traceId:undefined);
       }
       throw new BrowserError(code,"Browser lease was not independently verified.");
     }

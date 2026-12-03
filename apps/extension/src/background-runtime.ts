@@ -13,6 +13,7 @@ import { FirefoxStorageLeaseAuthority, StorageProofError, SCOPE_CHANNEL,
   PAIRING_APPROVAL_CHANNEL, type LeaseFetcher } from "./storage-lease-authority.js";
 import { installExtensionRecoveryReader } from "./recovery-handler.js";
 import { installGatewayControl } from './gateway-control.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { StorageQuotaError } from "./binding-physical-usage.js";
 import { validNativeRecoveryObservation,type NativeRecoveryReader,type NativeRecoveryObservation } from "./native-recovery-proof.js";
 
@@ -190,9 +191,9 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       (raw as {type?:unknown}).type!==SCOPE_CHANNEL)return undefined;
     return (async()=>{
       const row=raw as Record<string,unknown>;
-      const requestId=typeof row.requestId==="string"?row.requestId:"";
+      const requestId=isCanonicalUuid(row.requestId,4)?row.requestId:"";
       try{
-        if(!/^[a-f0-9-]{36}$/.test(requestId) ||
+        if(!requestId ||
            !["bind","unbind"].includes(String(row.action))||
            Object.keys(row).some(key=>
              !["type","requestId","action","lease","release"].includes(key))||
@@ -226,9 +227,9 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
        (raw as {type?:unknown}).type!==PAIRING_SETUP_CHANNEL)return undefined;
     return (async()=>{
       const row=raw as Record<string,unknown>;
-      const requestId=typeof row.requestId==="string"?row.requestId:"";
+      const requestId=isCanonicalUuid(row.requestId,4)?row.requestId:"";
       try{
-        if(!/^[a-f0-9-]{36}$/.test(requestId)||
+        if(!requestId||
            !["status","open"].includes(String(row.action))||
            Object.keys(row).some(k=>!["type","requestId","action"].includes(k))||
            !await verifyActiveEditorDocument(api,sender,activation))
@@ -252,15 +253,17 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       (raw as {type?:unknown}).type!==PAIRING_APPROVAL_CHANNEL)return undefined;
     return (async()=>{
       const row=raw as Record<string,unknown>;
-      const requestId=typeof row.requestId==="string"?row.requestId:"";
+      const requestId=isCanonicalUuid(row.requestId,4)?row.requestId:"";
       try{
-        if(!/^[a-f0-9-]{36}$/.test(requestId)||
+        if(!requestId||
            !["status","approve"].includes(String(row.action))||
            Object.keys(row).some(k=>!["type","requestId","action",
              "expectedOrigin","expectedInstanceId"].includes(k))||
            sender.id!==api.runtime.id||sender.frameId!==0||
            sender.url!==api.runtime.getURL("manager.html"))
           return {ok:false,requestId,code:"SENDER_DENIED"};
+        if(row.action==='approve'&&!isCanonicalUuid(row.expectedInstanceId,4))
+          return {ok:false,requestId,code:'INVALID_INPUT'};
         await activation.assertActive();
         if(row.action==="status"){
           if("expectedOrigin" in row||"expectedInstanceId" in row)

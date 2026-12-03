@@ -2,11 +2,11 @@ import {BrowserError,digest} from './native-types.js';
 import {segmentRequestSchema} from '../../../packages/contracts/src/operations-v2.js';
 import type {VerifiedOperationJournal} from './storage-scope.js';
 import {canonicalOperationJson,legacyOperationJson} from '../../../packages/contracts/src/canonical-operation.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 
-const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export function journalOperationId(key:string):string|null{
   const id=key.slice(key.lastIndexOf(':')+1);
-  return key.startsWith('perch:binding-v2:')&&key.endsWith(':operation:'+id)&&uuid.test(id)?id:null;
+  return key.startsWith('perch:binding-v2:')&&key.endsWith(':operation:'+id)&&isCanonicalUuid(id)?id:null;
 }
 export function journalKey(p:VerifiedOperationJournal):string{
   const s=p.scope;

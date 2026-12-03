@@ -1,10 +1,10 @@
 import { BrowserError } from "./native-types.js";
 import { ExtensionActivation,type ActivationAcknowledgment } from "./activation.js";
 import { authorizeStorageSender,type ExtensionSender } from "./state-broker.js";
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 
 export const MANAGER_CHANNEL="PERCH_EXTENSION_OWNER_V1" as const;
 export const BOOT_CHANNEL="PERCH_EXTENSION_BOOTSTRAP_V1" as const;
-const uuid=/^[a-f0-9-]{36}$/;
 export interface OperatorRuntime {
   id:string;
   getURL(path:string):string;
@@ -23,7 +23,7 @@ interface ManagerCommand {
 function parseManager(raw:Record<string,unknown>):ManagerCommand {
   const allowed=["type","action","requestId","expectedRevision","acknowledged"];
   if(raw.type!==MANAGER_CHANNEL || !["status","activate","deactivate"].includes(String(raw.action))||
-     typeof raw.requestId!=="string" || !uuid.test(raw.requestId) ||
+     !isCanonicalUuid(raw.requestId,4) ||
      Object.keys(raw).some(k=>!allowed.includes(k)))
     throw new BrowserError("INVALID_INPUT","Malformed extension manager operation.");
   const action=raw.action as ManagerCommand["action"];
@@ -58,12 +58,13 @@ export function installExtensionActivationHandler(
     const raw=message as Record<string,unknown>;
     if(raw.type!==MANAGER_CHANNEL&&raw.type!==BOOT_CHANNEL)
       return undefined;
-    const requestId=typeof raw.requestId==="string"&&uuid.test(raw.requestId)
+    const requestId=isCanonicalUuid(raw.requestId,4)
       ?raw.requestId:"00000000-0000-0000-0000-000000000000";
     if(raw.type===BOOT_CHANNEL) {
       if(Object.keys(raw).sort().join(",")!=="requestId,type" ||
          !authorizeStorageSender(sender,runtime.id))
         return Promise.resolve({ok:false,requestId,code:"SENDER_DENIED"});
+      if(!isCanonicalUuid(raw.requestId,4))return Promise.resolve({ok:false,requestId,code:'INVALID_INPUT'});
       return activation.status().then(view=>({
         ok:true,requestId,active:view.enabled,mode:view.mode,
       })).catch(()=>({ok:false,requestId,code:"STORAGE_UNAVAILABLE"}));

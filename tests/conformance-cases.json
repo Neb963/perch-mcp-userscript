@@ -1848,6 +1848,22 @@
       "description": "Unit conformance verification for ID-001:target-nonsecret"
     },
     {
+      "id": "ID-002:canonical-protocol-uuids",
+      "clauses": ["ID-002"],
+      "tier": "Unit",
+      "file": "tests/unit/protocol-uuid.test.ts",
+      "name": "REM-R67 UUID-only inputs reject nil, noncanonical case and invalid groups while opaque identifiers keep their schema",
+      "description": "Verify canonical UUID versions, standard variants, invalid forms and independent opaque identifier rules"
+    },
+    {
+      "id": "ID-002:retained-identity-migration",
+      "clauses": ["ID-002"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-extension-activation.test.ts",
+      "name": "REM-R67 a retained malformed installation enters authenticated recovery without replacing its identity or credentials",
+      "description": "Deny activation while retaining the legacy identity, pairing and offline evidence access"
+    },
+    {
       "id": "ID-002:canonical-fields",
       "clauses": [
         "ID-002"

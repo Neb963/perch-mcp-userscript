@@ -5,6 +5,7 @@ import { inspectWireBody,wireNeedsBody,oauthSdkReason } from './wire-diagnostics
 import { developmentToolDefinitions, hasEffectV2, parseDevelopmentCall, requiredPermissionsV2,
   type developmentToolArgs } from '../../../packages/contracts/src/development-v2.js';
 import { parseTarget } from '../../../packages/contracts/src/target.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { pollWaitMs, paceIdlePoll } from "./poll-pacing.js";
 import { validatePushUpgrade } from './push-notifications.js';
 import {validateIngress,IngressAdmission,OAuthAuditAdmission} from './ingress.js';
@@ -55,9 +56,12 @@ interface Configuration {
   resources: string[];
   assignmentContractVersion: 1|2;
 }
+function firefoxExtensionOrigin(value:string):boolean{
+  return value.startsWith('moz-extension://')&&isCanonicalUuid(value.slice('moz-extension://'.length));
+}
 function firefoxBackgroundIngress(request:Request,url:URL):boolean{
   if(request.method==='OPTIONS'||request.headers.get('X-Perch-Firefox-Control')!=='1'||
-      !/^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.headers.get('origin')??''))return false;
+      !firefoxExtensionOrigin(request.headers.get('origin')??''))return false;
   if(request.method==='GET'&&(url.pathname==='/live'||url.pathname==='/health'))return true;
   return url.pathname.startsWith('/api/v1/admin/')||url.pathname.startsWith('/api/v1/tab/');
 }
@@ -102,7 +106,7 @@ export function allowedOrigin(
   // Do not extend this exception to admin, claim, heartbeat or native effects.
   if ((pathname === "/api/v1/tab/storage-scope" || pathname === "/api/v1/tab/release") &&
       request.method === "POST" &&
-      (o === "null" || /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o))) {
+      (o === "null" || firefoxExtensionOrigin(o))) {
     return /^Bearer [^\s]+$/i.test(request.headers.get("authorization") ?? "");
   }
   const publicProtocolPath =

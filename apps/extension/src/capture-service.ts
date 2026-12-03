@@ -5,9 +5,9 @@ export type { CaptureScope } from "../../../packages/contracts/src/operations-v2
 import { authorizeStorageSender, type ExtensionSender } from "./state-broker.js";
 import { type PreviewPixelRegion, samePreviewPixelRegion } from "./capture-geometry.js";
 import { decodePngInFirefox, verifyCapturedPng, type VerifiedPng } from "./capture-png.js";
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 
 const TYPE = "PERCH_PREVIEW_CAPTURE_V1";
-const uuid = /^[a-f0-9-]{36}$/;
 const MAX_CAPTURE_MS = 30000;
 
 export interface CaptureRequest {
@@ -78,7 +78,7 @@ export function parseCaptureRequest(raw: unknown): CaptureRequest {
   if(!raw||typeof raw!=="object"||Array.isArray(raw))
     deny("Malformed screenshot request.","INVALID_INPUT");
   const value=raw as Record<string,unknown>;
-  if(value.type!==TYPE||typeof value.requestId!=="string"||!uuid.test(value.requestId)||
+  if(value.type!==TYPE||!isCanonicalUuid(value.requestId,4)||
     !value.scope||typeof value.scope!=="object"||Array.isArray(value.scope)||
     (value.maxDimension!==undefined&&value.maxDimension!==1024&&value.maxDimension!==2048)||
     (value.captureSequence!==undefined&&(typeof value.captureSequence!=='number'||!Number.isSafeInteger(value.captureSequence)||value.captureSequence<0||value.captureSequence>127))||

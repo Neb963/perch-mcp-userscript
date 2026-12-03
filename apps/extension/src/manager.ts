@@ -1,5 +1,6 @@
 import { BrowserError,digest } from "./native-types.js";
 import { MANAGER_CHANNEL } from "./activation-handler.js";
+import type {ActivationView} from './activation.js';
 import { PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
 import { RECOVERY_CHANNEL } from "./recovery-handler.js";
 import {serializeExtensionDebugReport} from "./diagnostic-report.js";
@@ -10,8 +11,7 @@ declare const browser: {
 };
 declare const __PERCH_RELEASE_COMMIT__:string;
 const sourceId=typeof __PERCH_RELEASE_COMMIT__==="string"?__PERCH_RELEASE_COMMIT__.slice(0,12):"development";
-type View={revision:number;enabled:boolean;hasInstallationId:boolean;
-  mode:"UNINITIALIZED"|"INACTIVE"|"ACTIVE"};
+type View=ActivationView;
 type Reply={ok:boolean;requestId:string;view?:View;code?:string;
   pauseConfirmed?:boolean};
 function element<T extends HTMLElement>(id:string):T{
@@ -75,7 +75,7 @@ let pending=false;
 function render():void{
   const checked=choices.every(x=>x.checked);
   refresh.disabled=pending;
-  activate.disabled=pending||!current||current.enabled||!checked;
+  activate.disabled=pending||!current||current.enabled||current.mode==='MIGRATION_REQUIRED'||!checked;
   deactivate.disabled=pending||!current||!current.enabled;
   pairingRefresh.disabled=pending||pairingPending||current?.enabled!==true;
   pairingApprove.disabled=pending||pairingPending||current?.enabled!==true||
@@ -85,6 +85,7 @@ function render():void{
       pairingView.pairingInstanceId+"\nApproved: "+(pairingView.approved?"YES":"NO"):
     "Pairing has not been inspected.";
   if(!current)state.textContent="Unavailable — runtime not verified";
+  else if(current.mode==='MIGRATION_REQUIRED')state.textContent='Inactive — retained identity requires migration';
   else state.textContent=current.enabled?"Active — open Perchance and inspect gateway pairing":
     "Inactive — activation requires owner consent";
   details.textContent=current?[
