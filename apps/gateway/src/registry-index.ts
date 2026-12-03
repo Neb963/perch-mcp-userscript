@@ -1,6 +1,6 @@
 import { SqlRecords } from "./sql.js";
 import { ApiError } from "./common.js";
-import { grantLifetimeValid, grantQuotaProjection, grantReservationDeadline } from './oauth-lifetime.js';
+import { grantLifetimeValid, grantQuotaProjection, grantReservationDeadline, grantRetainedAfterRecovery } from './oauth-lifetime.js';
 import { CanonicalActivity, type ActivityStorageMode, type ActivityMigrationStatus, type ActivityPage } from "./activity-storage.js";
 type Event = Record<string,unknown>;
 type Key = { key: string };
@@ -134,14 +134,14 @@ export class RegistryIndex {
     for(const {key} of this.db.query<Key>("SELECT key FROM registry_activity_v1 WHERE base IS NOT NULL"))if(!events.has(key))this.setActivity(key,"base",null);
     for(const [key,event] of events)this.setActivity(key,"base",event);
   }
-  private sync(includeActivity=false,includeLibrary=false):void {
+  private sync(includeActivity=false,includeLibrary=false,keys?:readonly Key[]):void {
     this.db.transaction(()=>{
       // Monolithic legacy domains are reconciled only by their explicit readers.
       // Cleanup, grant checks and migration never materialize their full bodies.
       const excluded:string[]=[];
       if(!includeActivity)excluded.push("key<>'activity'");
       if(!includeLibrary)excluded.push("key<>'library'");
-      for(const {key} of this.db.query<Key>("SELECT key FROM registry_dirty_v1"+(excluded.length?" WHERE "+excluded.join(" AND "):"")+" ORDER BY key")){
+      for(const {key} of keys??this.db.query<Key>("SELECT key FROM registry_dirty_v1"+(excluded.length?" WHERE "+excluded.join(" AND "):"")+" ORDER BY key")){
         if(key==="activity") {
           if (!this.canonicalActivity?.isNative()) this.rebuildActivity();
         }
@@ -165,7 +165,8 @@ export class RegistryIndex {
                   due=reservation>0?expires:null;
                 }
                 if(v.state==='revoked'&&num(v.revokedAt)!==null)due=Number(v.revokedAt)+RETENTION;
-                const reconcile=num(v.sdkReconcileAt);
+                if(grantRetainedAfterRecovery(v)||v.credentialEpochQuarantined===true)due=null;
+                const reconcile=(grantRetainedAfterRecovery(v)||v.credentialEpochQuarantined===true)&&v.sdkCleanupPending!==true?null:num(v.sdkReconcileAt);
                 if(reconcile!==null)due=due===null||v.sdkCleanupPending===true?reconcile:Math.min(due,reconcile);
               }
             }
@@ -303,6 +304,11 @@ export class RegistryIndex {
     return rows.map(row=>row.key);
   }
   grants(workspace:string):string[]{this.sync();return this.db.query<Key>("SELECT key FROM registry_entity_v1 WHERE kind='grant' AND workspace=? AND state='active'",workspace).map(r=>r.key);}
+  activeGrantKeys():string[]{
+    this.sync();
+    return this.db.query<Key>("SELECT key FROM registry_entity_v1 WHERE kind='grant' AND state='active'").map(row=>row.key);
+  }
+  recordGrantRecovery(key:string):void {this.sync(false,false,[{key}]);}
   bindingBlocked(workspace:string):boolean {this.sync();return !!(this.db.query("SELECT key FROM registry_entity_v1 WHERE kind='permit' AND workspace=? AND state='consumed' LIMIT 1",workspace).length||this.db.query("SELECT key FROM registry_entity_v1 WHERE kind='terminal-notice' AND workspace=? AND hold=1 LIMIT 1",workspace).length);}
   libraryRevision():number {this.sync(false,true);return this.db.query<{revision:number|null}>("SELECT revision FROM registry_entity_v1 WHERE key='library'")[0]?.revision??0;}
   activity(offset:number,status:string|null,workspace:string|null):Event[] {

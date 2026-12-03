@@ -772,7 +772,11 @@ export class Workspace {
   }
   private async route(request: Request, maintenance: WorkspaceRequest): Promise<Response> {
     const path = new URL(request.url).pathname;
-    if(path==="/api/v1/tab/socket"){maintenance.settled=true;return this.push.upgrade(request);}
+    if(path==="/api/v1/tab/socket"){
+      maintenance.settled=true;
+      const minimum=request.headers.get('X-Perch-Registry-Recovery-Epoch');
+      return this.push.upgrade(request,minimum===null?undefined:Number(minimum));
+    }
     const b=await parseBody(request);
     if(path==='/internal/operation-diagnostics')return json(this.operationTrace.snapshot());
     if (path === "/internal/sql-usage") return json(this.db.snapshotUsage());

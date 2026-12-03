@@ -484,6 +484,38 @@
       "description": "Integration conformance obligation for AUTH-008:recovery-rotation"
     },
     {
+      "id": "AUTH-008:mixed-credential-recovery",
+      "clauses": ["AUTH-008"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R24 authorized recovery atomically fences real legacy and v2 Grants and retains their consent",
+      "description": "Verify recovery rollback, mixed SDK Grant revocation, original consent and lease receipt preservation"
+    },
+    {
+      "id": "AUTH-008:historical-recovery-repair",
+      "clauses": ["AUTH-008"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R24 historical recovery repairs only proven superseded metadata in restartable bounded batches",
+      "description": "Verify restart, injected batch failure, replay and retained Grant, credential and SDK evidence"
+    },
+    {
+      "id": "AUTH-008:recovery-grant-presentation",
+      "clauses": ["AUTH-008"],
+      "tier": "Integration",
+      "file": "tests/integration/grant-revocation-ui.test.ts",
+      "name": "REM-R24 Grant history shows superseded and unverified epochs without claiming active consent",
+      "description": "Verify that historical Grants remain inspectable and accurately show denied authorization"
+    },
+    {
+      "id": "AUTH-008:recovery-notification-fence",
+      "clauses": ["AUTH-008"],
+      "tier": "Integration",
+      "file": "tests/integration/push-notifications.test.ts",
+      "name": "REM-R24 credential recovery invalidates an issued notification ticket before socket allocation",
+      "description": "Verify an already issued notification ticket fails after recovery without allocating a socket"
+    },
+    {
       "id": "CAP-001:acquisition-failure-release",
       "clauses": [
         "CAP-001"

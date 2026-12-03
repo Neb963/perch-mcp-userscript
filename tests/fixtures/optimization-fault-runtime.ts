@@ -6,6 +6,7 @@ import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { OperationKeys } from '../../apps/gateway/src/operation-keys.js';
 import { ResourceLibrary, type ResourceInput } from '../../packages/resource-library/src/index.js';
 import type {Env} from '../../apps/gateway/src/common.js';
+import type {RegistryCore} from '../../apps/gateway/src/registry-core.js';
 
 const clocks=new AsyncLocalStorage<number>();
 const realNow=Date.now.bind(Date);
@@ -60,6 +61,26 @@ class FixtureObject {
   }
   async fetch(request:Request):Promise<Response> {
     const path=new URL(request.url).pathname;
+    if(path==='/__fixture_grant_recovery'&&this.kind==='registry'){
+      const {action,grantId}=await request.json() as {action:'snapshot'|'older-recovery';grantId?:string};
+      const db=new SqlRecords(this.state.storage);
+      if(action==='older-recovery')db.transaction(()=>{
+        const core=db.get<RegistryCore>('core'),grant=db.get<Record<string,unknown>>('grant/'+grantId);
+        if(core.credentialEpoch!==1||grant?.contractVersion!==2||grant.credentialEpoch!==1)
+          throw new Error('The fixture needs an original v2 Grant before metadata repair.');
+        db.put('core',{...core,credentialEpoch:2,recoveryHash:'a'.repeat(64)});
+        for(let index=0;index<70;index++){
+          const id='fixture-recovery-'+String(index).padStart(3,'0');
+          db.put('grant/'+id,{id,agentId:grant.agentId,workspaceId:'',bindingRevision:0,permissions:grant.permissions,
+            state:'active',clientId:'historical-fixture',expiresAt:null,audience:grant.audience,contractVersion:2,
+            credentialEpoch:index===69?3:index===68?undefined:1,revision:1});
+        }
+      });
+      const quotaTable=db.query("SELECT name FROM sqlite_master WHERE name='registry_grant_quota_v2'");
+      const ids=[...(grantId?[grantId]:[]),...db.keys('grant/fixture-recovery-').map(key=>key.slice('grant/'.length))];
+      return Response.json({core:db.get('core'),credentials:db.keys('credential-recovery/').map(key=>db.get(key)),
+        grants:ids.map(id=>db.get('grant/'+id)),quota:quotaTable.length?db.query('SELECT key,phase,credential_epoch FROM registry_grant_quota_v2 ORDER BY key'):[]});
+    }
     if(path==='/__fixture_grant_quota_history'&&this.kind==='registry'){
       const {action}=await request.json() as {action:'seed'|'status'|'legacy-write'};
       const db=new SqlRecords(this.state.storage),prefix='grant/fixture-quota-history-';

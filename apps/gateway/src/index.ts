@@ -599,6 +599,7 @@ async function route(
   if (path === '/api/v1/tab/rebind-proof')
     return await registry(env).fetch(request as never) as unknown as Response;
   if (path.startsWith("/api/v1/tab/")) {
+    type TabRegistryStatus={active:boolean;recoveryMinimumLeaseEpoch?:number};
     if(path==='/api/v1/tab/socket') {
       if(env.PUSH_NOTIFICATIONS_ENABLED!=='true')
         throw new ApiError('NOT_FOUND','Notifications are disabled.',404);
@@ -607,11 +608,15 @@ async function route(
       if(values.length!==1||[...u.searchParams.keys()].some(key=>key!=='workspaceId')||
           !/^[A-Za-z0-9_-]{1,128}$/.test(values[0]!))
         throw new ApiError('INVALID_INPUT','Exact Workspace ID required.');
-      const active=await rpc<{active:boolean}>(registry(env),"/internal/tab-active",
+      const active=await rpc<TabRegistryStatus>(registry(env),"/internal/tab-active",
         {workspaceId:values[0]});
       if(active.active!==true)throw new ApiError("REVOKED",
         "Workspace configuration was removed.",403);
-      return await workspace(env,values[0]!).fetch(request as never) as unknown as Response;
+      const headers=new Headers(request.headers);
+      headers.delete('X-Perch-Registry-Recovery-Epoch');
+      if(active.recoveryMinimumLeaseEpoch!==undefined)
+        headers.set('X-Perch-Registry-Recovery-Epoch',String(active.recoveryMinimumLeaseEpoch));
+      return await workspace(env,values[0]!).fetch(new Request(request,{headers}) as never) as unknown as Response;
     }
     const clone = request.clone(),
       body = await parseBody(clone);
@@ -624,10 +629,14 @@ async function route(
     // retirement. Fence every tab request, including poll, heartbeat and
     // reply, before reaching the old DO. Never rely on an untrusted version
     // field in the content request to skip this check.
-    const active=await rpc<{active:boolean}>(registry(env),"/internal/tab-active",
+    const active=await rpc<TabRegistryStatus>(registry(env),"/internal/tab-active",
       {workspaceId:body.workspaceId});
     if(active.active!==true)throw new ApiError("REVOKED",
       "Workspace configuration was removed.",403);
+    const retainedReceipt=path==='/api/v1/tab/reply'&&body.phase!=='RUNNING';
+    if(active.recoveryMinimumLeaseEpoch!==undefined&&path!=='/api/v1/tab/claim'&&path!=='/api/v1/tab/release'&&
+        !retainedReceipt&&(typeof body.epoch!=='number'||body.epoch<active.recoveryMinimumLeaseEpoch))
+      throw new ApiError('REVOKED','Browser lease was superseded by credential recovery.',403);
     const waitMs = path === "/api/v1/tab/poll" ? pollWaitMs(body.waitMs) : 0;
     const response = await workspace(env, body.workspaceId).fetch(
       request as never,

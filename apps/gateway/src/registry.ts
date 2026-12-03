@@ -1,5 +1,5 @@
 import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, LEGACY_ACCESS_TOKEN_TTL_SECONDS,
-  LEGACY_CONSENT_TTL_SECONDS, MAX_PENDING_AUTHORIZATION_CODES, grantCleanupDue, grantIsActive, grantSdkSealValid,
+  LEGACY_CONSENT_TTL_SECONDS, MAX_PENDING_AUTHORIZATION_CODES, grantCleanupDue, grantIsActive, grantLifetimeValid, grantSdkSealValid,
   persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
@@ -71,6 +71,7 @@ export interface WorkspaceRecord {
   paused: boolean;
   binding: Binding | null;
   recoveryBinding?: { binding: Binding; bindingRevision: number };
+  recoveryMinimumLeaseEpoch?:number;
   agentId?: string;
   epoch: number;
 }
@@ -97,11 +98,12 @@ export interface GrantRecord {
   sdkTokenSealedAt?:number;
   sdkCleanupPending?:true;
   sdkReconcileAt?:number;
-  revocationCause?:'SDK_REFRESH_TOKEN';
+  revocationCause?:'SDK_REFRESH_TOKEN'|'CREDENTIAL_RECOVERY'|'SUPERSEDED_CREDENTIAL_EPOCH';
   sdkCleanupCheckedAt?:number;
   contractVersion?: 2;
   audience?: string;
   credentialEpoch?: number;
+  credentialEpochQuarantined?:true;
   id: string;
   agentId: string;
   workspaceId: string;
@@ -113,10 +115,31 @@ export interface GrantRecord {
   revokedAt?: number;
   revision: number;
 }
-function projectGrant(grant:GrantRecord) {
-  const {sdkGrantId:_,sdkTokenGeneration:_generation,sdkReconcileAt:_next,sdkCleanupCheckedAt:_check,...visible}=grant;
-  return visible;
+function exactGrantScope(key:string,grant:GrantRecord):boolean {
+  return key==='grant/'+grant.id&&typeof grant.id==='string'&&grant.id.length>0&&
+    typeof grant.agentId==='string'&&grant.agentId.length>0&&
+    typeof grant.clientId==='string'&&grant.clientId.length>0&&grantLifetimeValid(grant)&&
+    Number.isSafeInteger(grant.revision)&&grant.revision>0&&
+    (grant.contractVersion===2?grant.workspaceId===''&&grant.bindingRevision===0:
+      typeof grant.workspaceId==='string'&&grant.workspaceId.length>0&&
+      Number.isSafeInteger(grant.bindingRevision)&&grant.bindingRevision>0);
 }
+function grantEpochStatus(grant:GrantRecord,currentEpoch:number):'SUPERSEDED'|'UNVERIFIED'|undefined {
+  if(grant.credentialEpochQuarantined===true)return 'UNVERIFIED';
+  const epoch=grant.credentialEpoch;
+  if(epoch===undefined&&grant.contractVersion===undefined)return undefined;
+  if(typeof epoch!=='number'||!Number.isSafeInteger(epoch)||epoch<1||epoch>currentEpoch)return 'UNVERIFIED';
+  return epoch<currentEpoch?'SUPERSEDED':undefined;
+}
+function projectGrant(grant:GrantRecord,currentEpoch:number) {
+  const {sdkGrantId:_,sdkTokenGeneration:_generation,sdkReconcileAt:_next,sdkCleanupCheckedAt:_check,...visible}=grant;
+  const credentialStatus=grant.state==='active'?grantEpochStatus(grant,currentEpoch):undefined;
+  return {...visible,...(credentialStatus?{credentialStatus}:{})};
+}
+const GRANT_RECOVERY_PATH='/api/v1/admin/grants/recovery-metadata';
+const GRANT_RECOVERY_KEY='grant-credential-recovery-progress/v1';
+const GRANT_RECOVERY_BATCH=64;
+type GrantRecoveryProgress={credentialEpoch:number;cursor:string|null;scanned:number;revoked:number};
 interface Approval {
   contractVersion?: 2;
   connectorRevision?: number;
@@ -288,7 +311,8 @@ export class Registry {
     for(const grant of pending){
       let generation:string|undefined, cleanup:{complete:boolean;removed:number}|undefined;
       try {
-        if(grant.state==='active'&&grant.authorizationCodeExchangeStarted&&!grantSdkSealValid(grant))
+        if(grant.state==='active'&&grant.authorizationCodeExchangeStarted&&!grantSdkSealValid(grant)&&
+            grantEpochStatus(grant,this.core().credentialEpoch)===undefined)
           generation=await inspectSdkExchange(this.env,grant,now);
         if(grant.state==='revoked'&&grant.sdkCleanupPending)
           cleanup=await removeRevokedSdkRecords(this.env,grant);
@@ -359,6 +383,38 @@ export class Registry {
   private putGrant(key:string,grant:GrantRecord):void {
     this.db.put(key,grant);
     this.catalog.recordGrantQuotaChange(key);
+  }
+  private revokeRecoveredGrant(key:string,grant:GrantRecord,cause:'CREDENTIAL_RECOVERY'|'SUPERSEDED_CREDENTIAL_EPOCH',now:number):void {
+    this.putGrant(key,{...grant,state:'revoked',revokedAt:now,revocationCause:cause,revision:nextGeneration(grant.revision),
+      ...(cause==='CREDENTIAL_RECOVERY'&&grant.sdkGrantId?{sdkCleanupPending:true,sdkReconcileAt:now+1000}:{})});
+    this.catalog.recordGrantRecovery(key);
+  }
+  private grantRecoveryProgress(core:Core):GrantRecoveryProgress {
+    const stored=this.db.get<GrantRecoveryProgress|undefined>(GRANT_RECOVERY_KEY);
+    if(stored?.credentialEpoch===core.credentialEpoch)return stored;
+    return {credentialEpoch:core.credentialEpoch,cursor:core.credentialEpoch>1?'grant/':null,scanned:0,revoked:0};
+  }
+  private repairGrantRecovery(core:Core,expectedEpoch:unknown,expectedScanned:unknown):GrantRecoveryProgress {
+    const progress=this.grantRecoveryProgress(core);
+    if(expectedEpoch!==core.credentialEpoch||typeof expectedScanned!=='number'||!Number.isSafeInteger(expectedScanned)||
+        expectedScanned<0||expectedScanned>progress.scanned)
+      throw new ApiError('STALE_REVISION','Read the current Grant recovery metadata progress before resuming.',409);
+    if(progress.cursor===null||expectedScanned<progress.scanned)return progress;
+    const candidates=this.db.query<{key:string}>('SELECT DISTINCT key FROM records WHERE key>? AND key<? ORDER BY key LIMIT ?',
+      progress.cursor,'grant/\uffff',GRANT_RECOVERY_BATCH+1);
+    const now=Date.now(),originalRevoked=progress.revoked;
+    for(const {key} of candidates.slice(0,GRANT_RECOVERY_BATCH)){
+      const grant=this.db.get<GrantRecord>(key);
+      if(grant?.state==='active'&&exactGrantScope(key,grant)&&grantEpochStatus(grant,core.credentialEpoch)==='SUPERSEDED'){
+        this.revokeRecoveredGrant(key,grant,'SUPERSEDED_CREDENTIAL_EPOCH',now);
+        progress.revoked++;
+      }
+    }
+    progress.scanned+=Math.min(candidates.length,GRANT_RECOVERY_BATCH);
+    progress.cursor=candidates.length>GRANT_RECOVERY_BATCH?candidates[GRANT_RECOVERY_BATCH-1]!.key:null;
+    this.db.put(GRANT_RECOVERY_KEY,progress);
+    if(progress.revoked!==originalRevoked)this.bump(core);
+    return progress;
   }
   private revokeWorkspace(workspaceId: string): void {
     for (const key of this.catalog.grants(workspaceId)) {
@@ -487,8 +543,8 @@ export class Registry {
       // Canonical Registry existence is the deletion/revocation barrier for
       // already-issued browser leases. No cached Workspace DO lease can
       // outlive an explicit legacy retirement and continue to poll/reply.
-      return json({active:this.db.get<WorkspaceRecord|undefined>(
-        "workspace/"+workspaceId)!==undefined});
+      const current=this.db.get<WorkspaceRecord|undefined>("workspace/"+workspaceId);
+      return json({active:current!==undefined,recoveryMinimumLeaseEpoch:current?.recoveryMinimumLeaseEpoch});
     }
     if (path === "/internal/config") {
       const c = this.core();
@@ -573,28 +629,49 @@ export class Registry {
         (await digest(s)) !== (await digest(this.env.RECOVERY_SECRET))
       )
         throw new ApiError("AUTH_REQUIRED", "Invalid recovery secret.", 401);
-      const h = await digest(s),
-        admin = randomSecret(),
+      const h = await digest(s), evidenceKey='credential-recovery/'+h;
+      const checkUnused = (core:Core)=>{
+        if(core.recoveryHash===h||this.db.get(evidenceKey)!==undefined)
+          throw new ApiError('RECOVERY_CONSUMED','Rotate the dashboard recovery secret before another recovery.',409);
+      };
+      checkUnused(this.core());
+      const admin = randomSecret(),
         execution = randomSecret(),
         ah = await digest(admin),
         eh = await digest(execution),
         installation = id(b.browserInstallationId, "browserInstallationId");
+      void this.catalog;
       this.db.transaction(() => {
         const c = this.core();
-        if (c.recoveryHash === h)
-          throw new ApiError(
-            "RECOVERY_CONSUMED",
-            "Rotate the dashboard recovery secret before another recovery.",
-            409,
-          );
+        checkUnused(c);
+        const now=Date.now(), nextEpoch=nextGeneration(c.credentialEpoch);
+        this.db.put(evidenceKey,{credentialEpoch:c.credentialEpoch,browserInstallationId:c.browserInstallationId,
+          adminHash:c.adminHash,executionHash:c.executionHash,previousRecoveryHash:c.recoveryHash,recoveredAt:now});
+        if(c.recoveryHash!==undefined){
+          const previousKey='credential-recovery/'+c.recoveryHash;
+          if(this.db.get(previousKey)===undefined)this.db.put(previousKey,{consumedBeforeCurrentRecovery:true});
+        }
+        for(const key of this.catalog.activeGrantKeys()){
+          const grant=this.db.get<GrantRecord>(key);
+          if(grant?.state!=='active'||!exactGrantScope(key,grant))continue;
+          const status=grantEpochStatus(grant,c.credentialEpoch);
+          if(status!=='UNVERIFIED')this.revokeRecoveredGrant(key,grant,
+            status==='SUPERSEDED'?'SUPERSEDED_CREDENTIAL_EPOCH':'CREDENTIAL_RECOVERY',now);
+          else if(grant.credentialEpoch===nextEpoch){
+            // An unverified future record cannot acquire authority when the
+            // installation happens to reach the epoch stored in that record.
+            this.putGrant(key,{...grant,credentialEpochQuarantined:true});
+            this.catalog.recordGrantRecovery(key);
+          }
+        }
         c.recoveryHash = h;
         c.adminHash = ah;
         c.executionHash = eh;
         c.browserInstallationId = installation;
         c.paired = true;
-        c.credentialEpoch++;
+        c.credentialEpoch=nextEpoch;
         c.paused = true;
-        c.policyRevision++;
+        c.policyRevision=nextGeneration(c.policyRevision);
         for (const key of this.db.keys("workspace/")) {
           const w = this.db.get<WorkspaceRecord>(key);
           if (w.binding)
@@ -611,10 +688,10 @@ export class Registry {
           w.binding = null;
           w.bindingRevision = nextGeneration(w.bindingRevision);
           w.epoch = nextGeneration(w.epoch);
+          w.recoveryMinimumLeaseEpoch=w.epoch;
           w.revision = nextGeneration(w.revision);
           w.paused = true;
           this.db.put(key, w);
-          this.revokeWorkspace(w.id);
         }
         this.bump(c);
       });
@@ -771,7 +848,8 @@ export class Registry {
             bindingRevision: a.bindingRevision,
             permissions: [...a.permissionSnapshot],
             ...(a.contractVersion === 2 ? { contractVersion: 2 as const,
-              audience: a.audience, credentialEpoch: a.credentialEpoch } : {}),
+              audience: a.audience } : {}),
+            credentialEpoch:c.credentialEpoch,
             state: "active",
             clientId: a.clientId,
             authorizationReservationExpiresAt:a.expiresAt,
@@ -890,7 +968,7 @@ export class Registry {
           this.storeSdkSeal(grant,sdkGrantId,b.generation);
         }else if(path==='/internal/oauth/revoke-before'){
           if(grant.state!=='revoked'||!grant.sdkGrantId||!grant.sdkCleanupPending)
-            this.putGrant(key,{...grant,state:'revoked',revokedAt:grant.revokedAt??Date.now(),revocationCause:'SDK_REFRESH_TOKEN',
+            this.putGrant(key,{...grant,state:'revoked',revokedAt:grant.revokedAt??Date.now(),revocationCause:grant.revocationCause??'SDK_REFRESH_TOKEN',
               revision:grant.state==='revoked'?grant.revision:nextGeneration(grant.revision),sdkGrantId,sdkCleanupPending:true,
               sdkReconcileAt:Date.now()+1000});
         }else {
@@ -1531,6 +1609,19 @@ export class Registry {
       throw new ApiError("NOT_FOUND", "Route not found.", 404);
     const hash = await digest(bearer(request));
     this.auth(hash);
+    if(path===GRANT_RECOVERY_PATH){
+      let progress:GrantRecoveryProgress;
+      if(request.method==='GET')progress=this.grantRecoveryProgress(this.auth(hash));
+      else if(request.method==='POST'){
+        const body=await parseBody(request,1024);
+        fields(body,['expectedCredentialEpoch','expectedScanned']);
+        this.auth(hash);
+        void this.catalog;
+        progress=this.db.transaction(()=>this.repairGrantRecovery(this.auth(hash),body.expectedCredentialEpoch,body.expectedScanned));
+      }else throw new ApiError('INVALID_INPUT','GET or POST required.',405);
+      const {cursor,...status}=progress;
+      return json({...status,complete:cursor===null});
+    }
     if (path.startsWith("/api/v1/admin/resources")) {
       // Active Resource authoring is retired. Retain only explicit read-only
       // export when a pre-existing historical archive is stored.
@@ -1919,7 +2010,8 @@ export class Registry {
       throw new ApiError("AUTH_REQUIRED", "Grant context required.", 401);
     const c = this.core(),
       g = this.db.get<GrantRecord>("grant/" + id(props.grantId));
-    if (!g || g.contractVersion !== undefined || !grantIsActive(g) || !options.allowUnsealed&&g.sdkGrantId!==undefined&&!grantSdkSealValid(g))
+    if (!g || g.contractVersion !== undefined || grantEpochStatus(g,c.credentialEpoch)!==undefined ||
+        !grantIsActive(g) || !options.allowUnsealed&&g.sdkGrantId!==undefined&&!grantSdkSealValid(g))
       throw new ApiError("REVOKED", "Grant is revoked or expired.", 403);
     const a = this.getAgent(g.agentId),
       w = this.getWorkspace(g.workspaceId);
@@ -2192,7 +2284,7 @@ export class Registry {
         .map((v) => {
           const { handleHash: _, request: __, completionRedirect: ___, ...safe } = v;
           if(list==='workspace/')return this.projectAdminWorkspace(safe as unknown as WorkspaceRecord,connectors);
-          if(list==='grant/')return projectGrant(safe as unknown as GrantRecord);
+          if(list==='grant/')return projectGrant(safe as unknown as GrantRecord,c.credentialEpoch);
           return safe;
         });
       return json({
@@ -2665,7 +2757,7 @@ export class Registry {
       if(g.sdkGrantId){g.sdkCleanupPending=true;g.sdkReconcileAt=g.revokedAt+1000;}
       g.revision++;
       this.putGrant('grant/'+g.id,g);
-      return projectGrant(g);
+      return projectGrant(g,c.credentialEpoch);
     }
     m = /^\/api\/v1\/admin\/approvals\/([a-zA-Z0-9_-]+)\/decision$/.exec(path);
     if (m) {

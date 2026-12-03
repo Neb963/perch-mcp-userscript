@@ -1067,11 +1067,14 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(!s.grants.length){text(box,"No Grants.","small muted");return;}
     for(const g of s.grants){
       const permanent=g.contractVersion===2&&g.expiresAt===null;
-      const state=g.state==="revoked"?"Revoked — no further authorization":str(g.state);
-      const card=item(box,str(g.clientId)||str(g.id),"Connector "+str(g.agentId)+" · "+state+(permanent&&g.state==="active"?" · Until explicitly revoked":""));
+      const state=g.state==="revoked"?"Revoked — no further authorization":
+        g.credentialStatus==="SUPERSEDED"?"Authorization ended with the previous credential epoch":
+        g.credentialStatus==="UNVERIFIED"?"Authorization unavailable — credential epoch cannot be verified":str(g.state);
+      const current=g.state==="active"&&g.credentialStatus===undefined;
+      const card=item(box,str(g.clientId)||str(g.id),"Connector "+str(g.agentId)+" · "+state+(permanent&&current?" · Until explicitly revoked":""));
       if(str(g.audience))text(card,"Audience: "+str(g.audience),"small muted");
       text(card,"Grant "+str(g.id)+" · "+(Array.isArray(g.permissions)?g.permissions.join(", "):"Permissions unavailable"),"small muted");
-      if(g.state==="active"&&Array.isArray(g.permissions)){
+      if(current&&Array.isArray(g.permissions)){
         const connector=s.connectors.find(c=>c.id===g.agentId);
         const missingProfile=missingDev(g.permissions);
         const ceiling=Array.isArray(connector?.permissionCeiling)?connector!.permissionCeiling as string[]:[];
@@ -1083,7 +1086,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           text(card,parts.join(" · ")+". Existing Grants never expand automatically. Reauthorize: revoke this Grant and reconnect OAuth in your MCP client.","small muted");
         }
       }
-      if(g.state!=="active"||!str(g.id)||!Number.isSafeInteger(g.revision))continue;
+      if(!current||!str(g.id)||!Number.isSafeInteger(g.revision))continue;
       actions(card,actionButton("Revoke Grant",async()=>{
         if(!await confirmOperator("Revoke Grant "+str(g.id)+" for "+str(g.clientId)+"? Reauthorization is required."))return false;
         assertActionCurrent(true);

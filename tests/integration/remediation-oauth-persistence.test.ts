@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,8 +9,8 @@ import { createCapacityHarness } from './gateway-capacity-harness.js';
 const admin='/api/v1/admin';
 const base='https://capacity.test';
 
-async function lifecycleFixture(bindings:Record<string,string>={}){
-  const h=await createCapacityHarness(0,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true',...bindings},
+async function lifecycleFixture(bindings:Record<string,string>={},legacyCount=0){
+  const h=await createCapacityHarness(legacyCount,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true',...bindings},
     {entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
   try{
     const connector=await h.request(admin+'/connectors',{expectedRevision:(await h.get(admin+'/state')).revision,label:'SDK lifecycle fixture'});
@@ -19,6 +20,171 @@ async function lifecycleFixture(bindings:Record<string,string>={}){
         headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(parameters)})};
   }catch(error){await h.close();throw error;}
 }
+
+const grantRecovery=admin+'/grants/recovery-metadata';
+const sha256=(value:string)=>createHash('sha256').update(value).digest('hex');
+
+test('REM-R24 authorized recovery atomically fences real legacy and v2 Grants and retains their consent',async()=>{
+  const secret='synthetic-recovery-'.padEnd(64,'r');
+  const {h,fixture,grants,token}=await lifecycleFixture({RECOVERY_SECRET:secret,REGISTRY_GRANT_BUDGET:'2'},1);
+  try{
+    const legacy=h.fixtures[0]!;
+    let legacySession=await authorizeSyntheticOfflineAccess(h,legacy);
+    const v2Session=await authorizeSyntheticOfflineAccess(h,fixture);
+    const workspace=h.wns.get(h.wns.idFromName(legacy.workspaceId));
+    await h.internal(workspace,'/__fixture_legacy_seed',{enabled:true});
+    const operationId=String((await h.admit(legacy,'write',{path:'fixture.pjs',content:'synthetic'},true,['WRITE_SOURCE'])).operationId);
+    const polled=await h.browser(legacy,'poll',{waitMs:0});
+    assert.ok((polled.operations as Record<string,unknown>[]).some(operation=>operation.operationId===operationId));
+    await h.browser(legacy,'reply',{operationId,phase:'RUNNING'});
+    await h.internal(workspace,'/__fixture_legacy_seed',{enabled:false});
+    const before=(await grants()).filter(row=>[legacySession.clientId,v2Session.clientId].includes(String(row.clientId)));
+    assert.equal(before.length,2);
+    const pairing=h.syntheticPairing();
+    const recoveryBody={recoverySecret:secret,browserInstallationId:'synthetic-recovery-new-installation'};
+    await h.internal(h.registry,'/__fixture_faults',{sqlPattern:'INSERT INTO registry_entity_v1 VALUES',sqlSkip:1,sqlFailures:1});
+    await assert.rejects(h.request(admin+'/recover',recoveryBody,''),(error:{status?:number})=>error.status===503);
+    assert.deepEqual((await grants()).filter(row=>before.some(original=>original.id===row.id)),before);
+    legacySession=await refreshSyntheticSession(h,legacySession);
+
+    const recovered=await h.request(admin+'/recover',recoveryBody,'');
+    const credential=String(recovered.adminCredential);
+    assert.notEqual(credential,pairing.adminCredential);
+    assert.notEqual(recovered.executionCredential,pairing.executionCredential);
+    assert.equal(recovered.paused,true);
+    const read=async(path:string)=>{
+      const response=await h.mf.dispatchFetch(base+path,{headers:{Authorization:'Bearer '+credential}});
+      assert.equal(response.status,200);
+      return await response.json() as Record<string,unknown>;
+    };
+    const after=(await read(admin+'/grants')).items as Record<string,unknown>[];
+    for(const original of before){
+      const revoked=after.find(row=>row.id===original.id)!;
+      assert.equal(revoked.state,'revoked');
+      assert.equal(revoked.revocationCause,'CREDENTIAL_RECOVERY');
+      for(const field of ['clientId','permissions','agentId','audience','workspaceId','bindingRevision','credentialEpoch','expiresAt'])
+        assert.deepEqual(revoked[field],original[field],field);
+      assert.equal(revoked.sdkGrantId,undefined);
+      assert.equal(typeof revoked.revokedAt,'number');
+    }
+    const inspect=()=>h.internal(h.registry,'/__fixture_grant_recovery',{action:'snapshot'});
+    const observed=await inspect();
+    assert.deepEqual(observed.credentials,[{credentialEpoch:1,browserInstallationId:pairing.browserInstallationId,
+      adminHash:sha256(pairing.adminCredential),executionHash:sha256(pairing.executionCredential),
+      recoveredAt:(observed.credentials as Record<string,unknown>[])[0]!.recoveredAt}]);
+    assert.deepEqual(observed.quota,[]);
+    assert.equal((await read(grantRecovery)).credentialEpoch,2);
+    await assert.rejects(h.request(admin+'/recover',recoveryBody,''),(error:{status?:number})=>error.status===409);
+    assert.deepEqual((await inspect()).core,observed.core);
+    assert.deepEqual((await inspect()).credentials,observed.credentials);
+    assert.equal((await h.mf.dispatchFetch(base+admin+'/grants',{headers:{Authorization:'Bearer '+pairing.adminCredential}})).status,401);
+    await assert.rejects(h.executionRequest('/api/v1/tab/claim',{workspaceId:legacy.workspaceId,binding:legacy.binding,
+      tabInstanceId:'old-installation',adapterVersion:'1'}),(error:{status?:number})=>error.status===401);
+    await assert.rejects(h.browser(legacy,'poll',{waitMs:0}),(error:{status?:number})=>typeof error.status==='number'&&error.status>=400);
+    await assert.rejects(h.browser(legacy,'reply',{operationId,phase:'RUNNING'}),(error:{status?:number})=>error.status===403);
+    await h.browser(legacy,'reply',{operationId,phase:'UNKNOWN',result:{operationId,status:'UNKNOWN',effectState:'POSSIBLE',
+      error:{code:'EFFECT_UNKNOWN',message:'Synthetic interrupted publication',retryable:false,recovery:'Inspect the original fixture.'}}});
+    assert.equal((await h.status(legacy,operationId)).status,'UNKNOWN');
+    for(const session of [legacySession,v2Session]){
+      const old=await h.mf.dispatchFetch(session.resource,{method:'POST',headers:{Authorization:'Bearer '+session.accessToken,
+        'Content-Type':'application/json','MCP-Protocol-Version':'2025-11-25'},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+      assert.ok(old.status===401||old.status===403,`Old access authority must be denied, received ${old.status}.`);
+      const renewal=await token({grant_type:'refresh_token',client_id:session.clientId,refresh_token:session.refreshToken,resource:session.resource});
+      assert.equal(renewal.status,400);
+      assert.equal((await renewal.json() as {error?:unknown}).error,'invalid_grant');
+    }
+    const operator={...h,get:read,request:((path,body,auth=credential,method='POST',key=crypto.randomUUID())=>
+      h.request(path,body,auth,method,key)) as typeof h.request};
+    await operator.request(admin+'/pause',{expectedRevision:(await read(admin+'/state')).policyRevision,paused:false});
+    const current=await authorizeSyntheticOfflineAccess(operator,fixture);
+    assert.equal(current.resource,v2Session.resource);
+    const currentGrant=((await read(admin+'/grants')).items as Record<string,unknown>[]).find(row=>row.clientId===current.clientId)!;
+    assert.equal(currentGrant.credentialEpoch,2);
+    assert.equal(currentGrant.state,'active');
+  }finally{await h.close();}
+});
+
+test('REM-R24 historical recovery repairs only proven superseded metadata in restartable bounded batches',async()=>{
+  const secret='synthetic-recovery-after-repair-'.padEnd(64,'r');
+  const {h,fixture,grants,token}=await lifecycleFixture({REGISTRY_GRANT_BUDGET:'1',RECOVERY_SECRET:secret});
+  try{
+    const old=await authorizeSyntheticOfflineAccess(h,fixture);
+    const [original]=await grants();
+    assert.ok(original);
+    const inspect=(action:'snapshot'|'older-recovery'='snapshot')=>
+      h.internal(h.registry,'/__fixture_grant_recovery',{action,grantId:original.id});
+    const initial=await inspect('older-recovery');
+    await h.internal(h.registry,'/__fixture_restart',{});
+    await h.internal(h.registry,'/__fixture_alarm',{});
+    const current=await authorizeSyntheticOfflineAccess(h,fixture);
+    const currentGrant=(await grants()).find(row=>row.clientId===current.clientId)!;
+    const item=(rows:Record<string,unknown>[],id:unknown)=>rows.find(row=>row.id===id)!;
+    const projected=await grants();
+    assert.equal(item(projected,original.id).credentialStatus,'SUPERSEDED');
+    assert.equal(item(projected,'fixture-recovery-068').credentialStatus,'UNVERIFIED');
+    assert.equal(item(projected,'fixture-recovery-069').credentialStatus,'UNVERIFIED');
+    assert.equal(currentGrant.credentialStatus,undefined);
+    const oldAccess=await h.mf.dispatchFetch(old.resource,{method:'POST',headers:{Authorization:'Bearer '+old.accessToken,
+      'Content-Type':'application/json','MCP-Protocol-Version':'2025-11-25'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+    assert.equal(oldAccess.status,403);
+    const kv=await h.mf.getKVNamespace('OAUTH_KV');
+    const sdkSnapshot=async()=>{
+      const keys=(await kv.list({prefix:'grant:'})).keys.map(key=>key.name).sort();
+      return Promise.all(keys.map(async key=>({key,contents:await kv.get(key)})));
+    };
+    const sdkBefore=await sdkSnapshot();
+    assert.equal(sdkBefore.length,2);
+    const request=(scanned:number,epoch=2)=>h.request(grantRecovery,{expectedCredentialEpoch:epoch,expectedScanned:scanned});
+    await assert.rejects(h.request(grantRecovery,{expectedCredentialEpoch:2,expectedScanned:0},''),(error:{status?:number})=>error.status===401);
+    await assert.rejects(request(0,1),(error:{status?:number})=>error.status===409);
+    assert.deepEqual(await h.get(grantRecovery),{credentialEpoch:2,scanned:0,revoked:0,complete:false});
+    const first=await request(0);
+    assert.deepEqual(first,{credentialEpoch:2,scanned:64,revoked:63,complete:false});
+    assert.deepEqual(await request(0),first);
+    await h.internal(h.registry,'/__fixture_restart',{});
+    const beforeFault=await inspect();
+    await h.internal(h.registry,'/__fixture_faults',{sqlPattern:'INSERT INTO registry_entity_v1 VALUES',sqlSkip:1,sqlFailures:1});
+    await assert.rejects(request(64),(error:{status?:number})=>error.status===503);
+    assert.deepEqual(await h.get(grantRecovery),first);
+    assert.deepEqual(await inspect(),beforeFault);
+    const completed=await request(64);
+    assert.deepEqual(completed,{credentialEpoch:2,scanned:72,revoked:69,complete:true});
+    assert.deepEqual(await request(64),completed);
+    const final=await inspect();
+    assert.deepEqual(final.credentials,[]);
+    const {revision:_,...installed}=final.core as Record<string,unknown>;
+    const {revision:__,...before}=initial.core as Record<string,unknown>;
+    assert.deepEqual(installed,before);
+    const raw=final.grants as Record<string,unknown>[],historical=initial.grants as Record<string,unknown>[];
+    assert.deepEqual(item(raw,'fixture-recovery-068'),item(historical,'fixture-recovery-068'));
+    assert.deepEqual(item(raw,'fixture-recovery-069'),item(historical,'fixture-recovery-069'));
+    const {revision:_r,state:_s,revocationCause,revokedAt,...retained}=item(raw,original.id);
+    const {revision:_or,state:_os,...originalRecord}=item(historical,original.id);
+    assert.equal(revocationCause,'SUPERSEDED_CREDENTIAL_EPOCH');
+    assert.equal(typeof revokedAt,'number');
+    assert.deepEqual(retained,originalRecord);
+    assert.deepEqual((await grants()).find(row=>row.id===currentGrant.id),currentGrant);
+    await h.internal(h.registry,'/__fixture_faults',{now:Date.now()+8*86_400_000});
+    await h.internal(h.registry,'/__fixture_alarm',{});
+    assert.deepEqual(await sdkSnapshot(),sdkBefore);
+    assert.deepEqual((await inspect()).grants,raw);
+    await h.internal(h.registry,'/__fixture_faults',{now:Date.now()});
+    const oldRenewal=await token({grant_type:'refresh_token',client_id:old.clientId,refresh_token:old.refreshToken,resource:old.resource});
+    assert.equal(oldRenewal.status,400);
+    assert.ok((await refreshSyntheticSession(h,current)).refreshToken);
+    const recovered=await h.request(admin+'/recover',{recoverySecret:secret,browserInstallationId:'synthetic-recovered-after-repair'},'');
+    const next=await inspect();
+    assert.equal((next.core as Record<string,unknown>).credentialEpoch,3);
+    const read=await h.mf.dispatchFetch(base+admin+'/grants',{headers:{Authorization:'Bearer '+recovered.adminCredential}});
+    assert.equal(read.status,200);
+    const future=item((await read.json() as {items:Record<string,unknown>[]}).items,'fixture-recovery-069');
+    assert.equal(future.credentialEpoch,3);
+    assert.equal(future.credentialStatus,'UNVERIFIED');
+    assert.ok(!(next.quota as {key:string}[]).some(row=>row.key==='grant/fixture-recovery-069'));
+  }finally{await h.close();}
+});
 
 test('REM-R23 pending codes do not consume consent and concurrent SDK exchanges reserve the one active slot',async()=>{
   const {h,fixture,grants,token}=await lifecycleFixture({REGISTRY_GRANT_BUDGET:'1'});
