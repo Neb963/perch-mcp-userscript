@@ -10,7 +10,7 @@ import type {ResultPublication} from '../../packages/contracts/src/operations-v2
 import { workspaceStatusV2Schema } from '../../packages/contracts/src/target.js';
 import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
 import { executeCompute, ExecutionError } from '../../apps/extension/src/compute.js';
-import { BrowserError, digest } from '../../apps/extension/src/native-types.js';
+import { BrowserError, digest,type KeyValueStore } from '../../apps/extension/src/native-types.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
 import { MemoryStore } from '../../apps/extension/src/storage.js';
@@ -36,6 +36,32 @@ async function fixture(tool: string, args: Record<string,unknown>) {
   };
   return {context,permits,vfs,store};
 }
+
+test('REM-R14 a stale restricted publication reply preserves possible effects and never reuses its volatile token',async()=>{
+  const f=await fixture('fetch_url',{requests:[{url:'https://example.com/item',path:'scratch/received',ifAbsent:true}]});
+  f.context.envelope.permissions=['FETCH_PUBLIC','WRITE_SOURCE'];
+  await f.store.set('perch:fetch-approved-hosts',['example.com']);
+  const original=crypto.randomUUID();
+  const actions:string[]=[];
+  (f.store as KeyValueStore).writePrivate=async(_key,raw)=>{
+    const request=raw as {action:string;token?:string};
+    actions.push(request.action);
+    if(request.action==='preflight')return {token:original};
+    assert.equal(request.token,original);
+    if(request.action==='begin')return {staged:true};
+    if(request.action==='chunk')return {offset:1};
+    assert.equal(request.action,'publish');
+    throw new BrowserError('STALE_REVISION','Synthetic loss of the original restricted publication session.');
+  };
+  let fetches=0;
+  await assert.rejects(executeDevelopment(f.context,undefined,async()=>{
+    fetches++;
+    return new Response('x');
+  }),(error:unknown)=>error instanceof ExecutionError&&error.code==='STALE_REVISION'&&error.effectState==='UNKNOWN');
+  assert.equal(fetches,1);
+  assert.deepEqual(actions,['preflight','begin','chunk','publish']);
+  assert.deepEqual(f.permits,['public-get','source-publication']);
+});
 
 test('catalog contains 19 names and rejects nested management, Save, POST and missing mutation keys', () => {
   assert.equal(developmentToolDefinitions.length,19);

@@ -121,7 +121,13 @@ export async function publishViaRestrictedChannel(opts: {
     await assertCurrent();
     permit?.consume();
     onStartPublication();
-    const result = await channel(key, { action: 'publish', token }) as { revision?: unknown } | null;
+    let result:{revision?:unknown}|null;
+    try {result=await channel(key,{action:'publish',token}) as {revision?:unknown}|null;}
+    catch(error){
+      if(error instanceof BrowserError&&error.code==='STALE_REVISION')
+        throw new ExecutionError('STALE_REVISION','Restricted publication lost its original session. Reconcile the retained evidence.','UNKNOWN');
+      throw error;
+    }
     if (typeof result?.revision !== 'string' || !/^\d+:[a-f0-9]{64}$/.test(result.revision))
       throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication acknowledgement is invalid.', 'UNKNOWN');
     try { await assertCurrent(); } catch { throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication lost delivery authority.', 'UNKNOWN'); }
