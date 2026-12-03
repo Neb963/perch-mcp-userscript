@@ -90,7 +90,10 @@ export async function runPublicationExpiry(databaseName:string){
           keepAlive();
         }
       },
-      watch(abort){registered=true;return timer.watch(abort);},
+      watch(abort){
+        registered=true;
+        return timer.watch(()=>{released=true;abort();});
+      },
     }).then(()=> 'COMMITTED',error=>error.code);
     released=true;
     const root=await store.get(rootKey),retained=await store.get(stageKey(id));
