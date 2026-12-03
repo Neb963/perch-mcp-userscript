@@ -288,14 +288,14 @@ test('COMPUTE-001:interrupt-lifecycle terminates on timeout, cancellation, memor
   );
   assert.equal(abort.signal.aborted,true);
   const boundedAllocation={
-    js:'const buffers = []; for (let i = 0; i < 8; i++) buffers.push(new Uint8Array(262144)); return buffers.length;',
+    js:'return new Uint8Array(2097152).length;',
     timeoutMs:5000,files,fileAccess:{read:[],write:[],maxReads:0,maxWrites:0},
   };
   await assert.rejects(
     executeCompute({...boundedAllocation,memoryLimitBytes:1_048_576}),
     (e: unknown) => e instanceof ExecutionError && e.effectState === 'NONE' && e.code==='COMPUTE_GUEST_ERROR',
   );
-  assert.equal((await executeCompute({...boundedAllocation,memoryLimitBytes:8*1_048_576})).result,8);
+  assert.equal((await executeCompute({...boundedAllocation,memoryLimitBytes:8*1_048_576})).result,2_097_152);
   let term = 0;
   const badWasm = createComputeWorkerClient('fixed', () => ({
     onmessage: null,
