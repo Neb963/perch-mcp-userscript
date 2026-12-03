@@ -3,6 +3,26 @@ import assert from 'node:assert/strict';
 import {validateJournalRead,validateJournalWrite} from '../../apps/extension/src/operation-journal-access.js';
 import type {VerifiedOperationJournal} from '../../apps/extension/src/storage-scope.js';
 
+test('REM-R12 journal retains one verified response for the original public POST segment',async()=>{
+ const operationId=crypto.randomUUID(),now=Date.now(),deadlineMs=now+30000;
+ const scope={installationId:crypto.randomUUID(),pairingInstanceId:crypto.randomUUID(),workspaceId:'ws',connectorId:'connector',
+   assignmentGeneration:1,bindingGeneration:1,bindingRevision:1,epoch:1,nativeIdentityDigest:'a'.repeat(64),
+   permissions:['FETCH_PUBLIC','FETCH_POST','WRITE_SOURCE'],expiresAt:now+5000,tabId:1,documentId:crypto.randomUUID()};
+ const proof:VerifiedOperationJournal={scope,operationId,grantId:'grant',phase:'RUNNING',tool:'fetch_url',deadlineMs,mayProgress:true,terminalDigest:null};
+ const intent={operationId,digest:'b'.repeat(64),epoch:1,tool:'fetch_url',createdAt:now,deadlineMs,status:'RUNNING',
+   segments:[{sequence:0,kind:'public-post',digest:'a'.repeat(64)}],steps:[]};
+ const observed={...intent,postResponse:{sequence:0,status:202}};
+ const empty={...intent,segments:[]};
+ await assert.rejects(validateJournalWrite(empty,observed,proof),{code:'SCOPE_DENIED'});
+ await assert.rejects(validateJournalWrite(intent,{...observed,postResponse:{sequence:1,status:202}},proof),{code:'SCOPE_DENIED'});
+ await assert.rejects(validateJournalWrite(intent,{...observed,postResponse:{sequence:0,status:404}},proof),{code:'SCOPE_DENIED'});
+ await validateJournalWrite(intent,observed,proof);
+ const terminal={...observed,status:'PARTIAL',resultExpiresAt:now+600000,result:{operationId,status:'PARTIAL',effectState:'PARTIAL'}};
+ await validateJournalWrite(observed,terminal,{...proof,mayProgress:false});
+ await assert.rejects(validateJournalWrite(observed,{...terminal,postResponse:undefined},proof),{code:'SCOPE_DENIED'});
+ await assert.rejects(validateJournalWrite(observed,{...terminal,postResponse:{sequence:0,status:204}},proof),{code:'SCOPE_DENIED'});
+});
+
 test('exact batch journal records RUNNING and STAGED outcomes without rewriting terminal evidence or progressing after cancellation',async()=>{
  const operationId=crypto.randomUUID(),now=Date.now(),deadlineMs=now+30000;
  const proof:VerifiedOperationJournal={scope:{installationId:crypto.randomUUID(),pairingInstanceId:crypto.randomUUID(),workspaceId:'ws',connectorId:'connector',assignmentGeneration:1,bindingGeneration:1,bindingRevision:1,epoch:1,nativeIdentityDigest:'a'.repeat(64),permissions:['COMPUTE','READ_SOURCE','WRITE_SOURCE'],expiresAt:now+5000,tabId:1,documentId:crypto.randomUUID()},operationId,grantId:'grant',phase:'RUNNING',tool:'batch',deadlineMs,mayProgress:true,terminalDigest:null};

@@ -1543,6 +1543,22 @@
       "description": "Unit conformance verification for FETCH-002:post-uncertainty"
     },
     {
+      "id": "FETCH-002:accepted-post-phase",
+      "clauses": ["FETCH-002"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R12 confirmed POST response survives body, formatting and receipt faults without replay",
+      "description": "Preserve the accepted response through body rejection, receipt failure, encoding failure and hash failure"
+    },
+    {
+      "id": "FETCH-002:retained-post-receipt",
+      "clauses": ["FETCH-002"],
+      "tier": "Unit",
+      "file": "tests/unit/operation-journal-access.test.ts",
+      "name": "REM-R12 journal retains one verified response for the original public POST segment",
+      "description": "Keep the original response immutable and deny observations without its retained public POST segment"
+    },
+    {
       "id": "FETCH-003:gateway-import",
       "clauses": [
         "FETCH-003"
@@ -3125,6 +3141,7 @@
         "AUTH-003",
         "COMPUTE-002",
         "FETCH-001",
+        "FETCH-002",
         "SCOPE-007"
       ],
       "tier": "Integration",

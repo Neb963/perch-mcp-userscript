@@ -2,10 +2,12 @@ import { browserEnvelopeV2, MAX_SEGMENT_LIFETIME_MS, segmentWindowSchema, staged
 import { retainSegmentPermit } from './segment-invocation.js';
 import { parseTarget, type CapabilityObservation } from '../../../packages/contracts/src/target.js';
 import { executeDevelopment, successfulDevelopmentEffect, type DevelopmentContext } from './development-v2.js';
+import { ExecutionError } from './compute.js';
+import type { PostResponseReceipt } from './operation-journal-access.js';
 import type { NotificationChannel } from "./notifications.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { uploadCaptureImageResult } from "./image-transfer.js";
-import { errorCodes } from "../../../packages/contracts/src/index.js";
+import { errorCodes, ToolError } from "../../../packages/contracts/src/index.js";
 import { canonicalOperationJson, captureElapsedDeadline, versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { NativeAdapter } from "./adapter.js";
@@ -78,6 +80,7 @@ interface LocalOperation {
   deadlineMs?: number;
   gatewayAcceptedAt?: number;
   resolvedByOperator?: boolean;
+  postResponse?:PostResponseReceipt;
 }
 export interface ControllerStatus {
   connection: "unpaired" | "connecting" | "connected" | "degraded" | "paused" | "offline" | "blocked";
@@ -1383,6 +1386,19 @@ export class BrowserController {
         await writeJournal(intent);
         trace('EFFECT_PROGRESS');
       },
+      recordPostResponse:async status=>{
+        const segment=intent.segments.at(-1);
+        if(envelope.tool!=='fetch_url'||segment?.kind!=='public-post'||!Number.isInteger(status)||status<200||status>299)
+          throw new BrowserError('SCOPE_DENIED','The response does not identify the original public POST.');
+        if(intent.postResponse){
+          if(intent.postResponse.sequence!==segment.sequence||intent.postResponse.status!==status)
+            throw new BrowserError('CONFLICT','A different POST response is already retained.');
+          return;
+        }
+        intent.postResponse=Object.freeze({sequence:segment.sequence,status});
+        await writeJournal(intent);
+        trace('EFFECT_PROGRESS');
+      },
       additional: async () => {
         throw new BrowserError('UNSUPPORTED_INTERFACE','The required v2 preview or native interface is unavailable.');
       },
@@ -1399,7 +1415,9 @@ export class BrowserController {
         data = await transferCapture(data);
       }
       const reported = data as {status?:string; effectState?:string};
-      const status = reported?.status === 'PARTIAL' || reported?.status === 'UNKNOWN' || (reported?.status==='REJECTED' || reported?.status==='CANCELLED') ? reported.status : 'SUCCEEDED';
+      const failure=reported?.status==='PARTIAL'||reported?.status==='UNKNOWN'||reported?.status==='REJECTED'||reported?.status==='CANCELLED'
+        ?reported.status:undefined;
+      const status = failure ? intent.postResponse?'PARTIAL':failure : 'SUCCEEDED';
       const effectState = status==='PARTIAL'?'PARTIAL':status==='UNKNOWN'?'POSSIBLE':
         status==='REJECTED'||status==='CANCELLED'||envelope.transferRecoveryOnly&&reported?.effectState==='NONE'||
         successfulDevelopmentEffect(envelope.tool,envelope.args,data)==='NONE'?'NONE':'VERIFIED';
@@ -1408,17 +1426,21 @@ export class BrowserController {
       if (status!=='SUCCEEDED') result.error = {code:status==='PARTIAL'?'PARTIAL_EFFECT':status==='UNKNOWN'?'EFFECT_UNKNOWN':status==='CANCELLED'?'CANCELLED':'PROVIDER_REJECTED',
         message:'Inspect exact operation or step evidence.',retryable:false,recovery:'Reconcile recorded effects before another mutation.'};
     } catch (error) {
-      const fault = error as {code?:string;effectState?:string};
-      trace('FAILURE',fault.code??'UNCLASSIFIED');
+      const fault = error instanceof BrowserError||error instanceof TransportError||error instanceof ExecutionError||error instanceof ToolError
+        ?error:undefined;
+      trace('FAILURE',fault?.code??'UNCLASSIFIED');
       // Internal storage acknowledgement uncertainty is an unknown effect,
       // not a provider rejection or proof of no mutation.
-      const code = fault.code === 'STORAGE_EFFECT_UNKNOWN' ? 'EFFECT_UNKNOWN' :
-        errorCodes.includes(fault.code as (typeof errorCodes)[number]) ? fault.code! : 'PROVIDER_REJECTED';
-      const unknown = fault.effectState==='UNKNOWN' || code==='EFFECT_UNKNOWN';
-      const status = fault.effectState==='PARTIAL'?'PARTIAL':unknown?'UNKNOWN':code==='CANCELLED'?'CANCELLED':'REJECTED';
+      const effect=fault instanceof ExecutionError?fault.effectState:undefined;
+      const partial=!!intent.postResponse||effect==='PARTIAL';
+      const code = partial?'PARTIAL_EFFECT':fault?.code==='STORAGE_EFFECT_UNKNOWN'?'EFFECT_UNKNOWN':
+        errorCodes.includes(fault?.code as (typeof errorCodes)[number]) ? fault!.code : 'PROVIDER_REJECTED';
+      const unknown = effect==='UNKNOWN'||code==='EFFECT_UNKNOWN';
+      const status = partial?'PARTIAL':unknown?'UNKNOWN':code==='CANCELLED'?'CANCELLED':'REJECTED';
       const detail = envelope.tool==='capture_page_image' && code==='UNSUPPORTED_INTERFACE' && error instanceof BrowserError
         ? error.message : 'Scoped operation stopped at '+code+'.';
       result = {operationId,status,effectState:status==='PARTIAL'?'PARTIAL':unknown?'POSSIBLE':'NONE',
+        ...(intent.postResponse?{data:{postResponse:{status:intent.postResponse.status}}}:{}),
         error:{code,message:detail,retryable:false,
           recovery:'Inspect operation status and reconcile before retrying an effect.'}};
     }

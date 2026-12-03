@@ -24,6 +24,7 @@ export interface DevelopmentContext {
   assertCurrent: () => Promise<void>;
   permit(kind: SegmentRequest['kind'], digest: string, action?:Partial<SegmentAction>): Promise<ActiveSegmentPermit|void>;
   recordStep(step: Omit<BatchStep, 'result'>): Promise<void>;
+  recordPostResponse?(status:number):Promise<void>;
   transferCapture?(result:unknown,index:number):Promise<unknown>;
   additional(name: BrowserToolV2, args: Record<string, unknown>, scope: FilesystemCallScope,
     stepIndex: number|undefined, actionContext: DevelopmentContext): Promise<unknown>;
@@ -620,6 +621,7 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
   }
   let transferred = 0;
   const writes = [], rawWrites: {path: string; bytes: Uint8Array}[] = [], receipts = [];
+  let postAccepted=false;
   try {
     await context.assertCurrent();
     const effect = await digest(JSON.stringify(args.requests));
@@ -634,6 +636,10 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
         approvedHosts: hosts, allowPost: post, method: request.method, fetchImpl,
         ...(request.method === 'POST' ? {body:request.body} : {}), timeoutMs:time,
         maxBytes:16 * 1024 * 1024 - transferred, signal:context.signal,
+        ...(post?{recordPostResponse:(status:number)=>{
+          postAccepted=true;
+          return context.recordPostResponse?.(status);
+        }}:{}),
         beforeInvoke:()=>{
           if(invoked)permit?.assertCurrent();
           else permit?.consume();
@@ -668,7 +674,7 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
     const status=post&&result.status!=='SUCCEEDED'?'PARTIAL':result.status;
     return {status,publication:result,receipts};
   } catch (error) {
-    if (post && receipts.length)
+    if (postAccepted)
       throw effectError('PARTIAL_EFFECT','Public POST completed but destination publication did not verify.','PARTIAL');
     throw error;
   } finally {

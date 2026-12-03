@@ -402,6 +402,10 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    assert.equal(fetchPost.phase,'SUCCEEDED',JSON.stringify(fetchPost));
    assertStagedBeforePublication(start,'public-post');
 
+   const localPostKey=(await store.list()).find(path=>path.endsWith(':operation:'+String(fetchPost.operationId)))!;
+   const localPost=await store.get<{postResponse:{status:number;sequence:number}}>(localPostKey);
+   assert.deepEqual(localPost?.postResponse,{sequence:0,status:200});
+
    start=publicationOrder.length;
    const fetchGen=await callTool('fetch_generator',{generators:[{slug:'public-demo'}],timeoutMs:5000});
    assert.equal(fetchGen.phase,'SUCCEEDED',JSON.stringify(fetchGen));

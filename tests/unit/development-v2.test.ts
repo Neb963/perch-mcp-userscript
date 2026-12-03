@@ -843,6 +843,37 @@ test('fetch_url invalid requests and missing POST authorization cannot reach net
   assert.equal((await partial.vfs.localView()).revision.value,partialBefore);
 });
 
+test('REM-R12 confirmed POST response survives body, formatting and receipt faults without replay',async t=>{
+  for(const failure of ['body-limit','receipt','base64','hash'] as const){
+    const path='scratch/post-result',request={method:'POST',url:'https://example.com/data',path,body:'test',ifAbsent:true};
+    const f=await fixture('fetch_url',{requests:[request]});
+    await f.store.set('perch:fetch-approved-hosts',['example.com']);
+    f.context.envelope.permissions.push('FETCH_POST');
+    const before=(await f.vfs.localView()).revision.value,events:string[]=[];
+    let cancelled=false;
+    const stream=new ReadableStream<Uint8Array>({
+      start(controller){controller.enqueue(Uint8Array.of(1,2,3));if(failure!=='body-limit'&&failure!=='receipt')controller.close();},
+      cancel(){cancelled=true;},
+    });
+    f.context.recordPostResponse=async status=>{
+      assert.equal(status,202);
+      events.push('accepted');
+      if(failure==='receipt')throw new Error('test journal unavailable');
+      if(failure==='base64')t.mock.method(globalThis,'btoa',()=>{throw new Error('test encoder failure');});
+      if(failure==='hash')t.mock.method(crypto.subtle,'digest',async()=>{throw new Error('test digest failure');});
+    };
+    await assert.rejects(executeDevelopment(f.context,undefined,async()=>{
+      events.push('post');
+      return new Response(stream,{status:202,headers:failure==='body-limit'?{'content-length':'16777217'}:{}});
+    }),{code:'PARTIAL_EFFECT',effectState:'PARTIAL'},failure);
+    t.mock.restoreAll();
+    assert.deepEqual(events,['post','accepted']);
+    assert.deepEqual(f.permits,['public-post']);
+    assert.equal((await f.vfs.localView()).revision.value,before);
+    if(failure==='body-limit'||failure==='receipt')assert.equal(cancelled,true);
+  }
+});
+
 test('REM-R28 governed retrieval checks all permission intersections before storage or network access',async()=>{
   const permissions=['READ_SOURCE','WRITE_SOURCE','FETCH_PUBLIC','FETCH_POST'] as const;
   const native={url:'https://fixture.example.org/data',path:'src/fetched',ifAbsent:true as const};

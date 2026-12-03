@@ -29,6 +29,8 @@ A source validation failure can reflect a malformed native file listing or sourc
 
 Public retrieval into `src/` requires `READ_SOURCE`, `WRITE_SOURCE` and `FETCH_PUBLIC`. POST also requires `FETCH_POST`. The private `scratch/` writer can publish with the fetch and write permissions. Grant additional permissions only through explicit operator consent.
 
+A positive POST response is retained even if its body or destination file cannot be verified. A partial receipt can include the accepted HTTP status. Inspect the original Operation before submitting another POST.
+
 If the native file listing fails validation, open the exact owned editor and choose Settings → Export invalid native manifest. Keep the downloaded evidence private. It preserves the observed listing and its ordering, including invalid path text. Resolve the file conflict explicitly in the native editor before resuming writes.
 
 If pairing was truly lost and Worker reports BOOTSTRAP_CONSUMED, credential recovery revokes prior Grants/leases, increments credential epoch, pauses/unbinds Workspaces, and requires approved local pairing and client consent. Only the operator may authorize rotation of a fresh one-use RECOVERY_SECRET (43–256 characters, at least 32 random bytes before encoding). Enter only in the native prompt. Cancel changes nothing. Lost response requires readback; do not blindly retry. Resume and link each intended Workspace after verified recovery.

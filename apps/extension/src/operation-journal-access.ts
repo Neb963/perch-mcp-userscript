@@ -21,6 +21,7 @@ const active=(p:VerifiedOperationJournal)=>p.phase==='DISPATCHED'||p.phase==='RU
 const stepPending=['RUNNING','STAGED'];
 const stepTerminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL','DISCARDED','SKIPPED'];
 const stepFields=['index','stepId','id','tool','status','effectState','code','paths','revision'];
+export interface PostResponseReceipt {sequence:number;status:number}
 const validStep=(s:unknown,i:number,p:VerifiedOperationJournal):boolean=>
   object(s)&&Object.keys(s).every(k=>stepFields.includes(k))&&s.index===i&&s.stepId===p.operationId+':'+i&&
   typeof s.tool==='string'&&s.tool.length>0&&s.tool.length<=100&&
@@ -28,7 +29,7 @@ const validStep=(s:unknown,i:number,p:VerifiedOperationJournal):boolean=>
   [...stepPending,...stepTerminal].includes(String(s.status))&&
   ['NONE','KNOWN','UNKNOWN','PARTIAL'].includes(String(s.effectState))&&
   (!stepPending.includes(String(s.status))||s.effectState==='NONE');
-const fields=['operationId','digest','epoch','tool','status','createdAt','deadlineMs','segments','steps','result','resultExpiresAt','gatewayAcceptedAt'];
+const fields=['operationId','digest','epoch','tool','status','createdAt','deadlineMs','segments','steps','result','resultExpiresAt','gatewayAcceptedAt','postResponse'];
 function valid(value:unknown,p:VerifiedOperationJournal,allowCompacted=false):value is RecordValue{
   if(!object(value)||Object.keys(value).some(k=>!fields.includes(k))||
     value.operationId!==p.operationId||value.epoch!==p.scope.epoch||value.tool!==p.tool||
@@ -39,6 +40,10 @@ function valid(value:unknown,p:VerifiedOperationJournal,allowCompacted=false):va
     !Array.isArray(value.steps)||value.steps.length>32||
     (p.tool!=='batch'&&value.steps.length!==0)||
     !Array.from(value.steps).every((s,i)=>validStep(s,i,p)))return false;
+  const post=value.postResponse;
+  if(post!==undefined&&(p.tool!=='fetch_url'||!object(post)||Object.keys(post).sort().join(',')!=='sequence,status'||
+    typeof post.sequence!=='number'||!Number.isSafeInteger(post.sequence)||value.segments[post.sequence]?.kind!=='public-post'||
+    typeof post.status!=='number'||!Number.isSafeInteger(post.status)||post.status<200||post.status>299))return false;
   if(value.status==='RUNNING')return value.result===undefined&&value.resultExpiresAt===undefined&&value.gatewayAcceptedAt===undefined;
   // Retention removes ordinary acknowledged result bytes, not the terminal
   // metadata. Only read this compacted record under matching authoritative
@@ -79,6 +84,7 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Verif
   if([previous.gatewayAcceptedAt,next.gatewayAcceptedAt].some(value=>typeof value==='number'&&value>Date.now()))
     throw new BrowserError('CLOCK_SKEW','The local clock precedes a retained acknowledgement. Preserve the journal and retry after the clock is corrected.');
   if(!['operationId','digest','epoch','tool','createdAt','deadlineMs'].every(k=>same(previous[k],next[k])))throw denied();
+  if(previous.postResponse!==undefined&&!same(previous.postResponse,next.postResponse))throw denied();
   if(!active(p)&&previous.status!=='RUNNING'){
     if(!ordinary.includes(p.phase)||previous.status!==p.phase||next.status!==p.phase||previous.gatewayAcceptedAt!==undefined||
       next.gatewayAcceptedAt===undefined||!await operationDigestMatches(previous.result,p.terminalDigest,p.terminalCanonicalDigest))throw denied();
@@ -93,6 +99,8 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Verif
   const oldSegments=previous.segments as unknown[],newSegments=next.segments as unknown[];
   if(oldSegments.length>newSegments.length||!oldSegments.every((v,i)=>same(v,newSegments[i]))||
     !p.mayProgress&&oldSegments.length!==newSegments.length)throw denied();
+  if(previous.postResponse===undefined&&object(next.postResponse)&&
+    (oldSegments[next.postResponse.sequence as number] as {kind?:string}|undefined)?.kind!=='public-post')throw denied();
   const oldSteps=previous.steps as RecordValue[],newSteps=next.steps as RecordValue[];
   if(oldSteps.length>newSteps.length||!oldSteps.every((v,i)=>{
     const n=newSteps[i];
