@@ -1,5 +1,6 @@
 import { filesystemV2Schemas, preflightTransferStart, type FilesystemArgs, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
+import { filePublicationPayload, type FilePublication } from '../../../packages/contracts/src/operations-v2.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes, utf8,
   type FileWrite } from './native-types.js';
 import {checkTransfer,assertOpenTransferPrefix,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation} from './transfer-state.js';
@@ -27,9 +28,11 @@ export interface FilesystemCallScope {
   operationKey?: string;
   transferRecoveryOnly?: true;
   assertCurrent: () => void | Promise<void>;
+  filePublication?:true;
+  transferId?:string;
   beforePublication?: () => Promise<void>;
   authorizePublication: (value: {digest: string; paths: string[]; expectedSourceRevision?: string;
-    expectedLocalRevision?: string}) => Promise<ActiveSegmentPermit|void>;
+    expectedLocalRevision?: string; publication?:FilePublication}) => Promise<ActiveSegmentPermit|void>;
 }
 type TransferCall = Exclude<FilesystemArgs<'write'>, {mode?: 'inline'}>;
 type TransferStorage = Pick<VirtualFileSystem,'store'|'assertLocalRoom'|'transferPublicationReceipt'> & {
@@ -317,12 +320,16 @@ export class FilesystemV2 {
   }
   private async publishPlan(name: string,writes:FileWrite[],before:WorkspaceSnapshot|null,localRevisionValue:string,scope:FilesystemCallScope) {
     const native = writes.some(write=>nativePath(write.path));
-    const writeDigests = await Promise.all(writes.map(async write => [write.path, write.bytes === null ? null : await digest(write.bytes)]));
-    const writeSetDigest = await digest(JSON.stringify([name, before?.nativeRevision ?? null, localRevisionValue, writeDigests]));
+    const writeDigests = await Promise.all(writes.map(async (write):Promise<FilePublication['writes'][number]> =>
+      [write.path, write.bytes === null ? null : await digest(write.bytes)]));
+    const prepared:FilePublication={writes:writeDigests,expectedSourceRevision:before?.nativeRevision,
+      expectedLocalRevision:localRevisionValue,...(scope.transferId?{transferId:scope.transferId}:{})};
+    const writeSetDigest = await digest(filePublicationPayload(name,prepared));
     const authorizePublication = async () => {
       await scope.assertCurrent();
       const permit=await scope.authorizePublication({digest:writeSetDigest,paths:writes.map(write=>write.path),
-        expectedSourceRevision:before?.nativeRevision,expectedLocalRevision:localRevisionValue});
+        expectedSourceRevision:prepared.expectedSourceRevision,expectedLocalRevision:localRevisionValue,
+        ...(scope.filePublication?{publication:prepared}:{})});
       await scope.assertCurrent();
       if(scope.beforePublication){
         await scope.beforePublication();
@@ -579,7 +586,7 @@ export class TransferSession {
     const content = stage.encoding === 'base64' ? bytesToBase64(bytes) : text(bytes);
     await scope.assertCurrent();
     let durable = await this.persistTransfer(key, {...stage, state: 'VERIFYING', commit: transferOperation(scope)});
-    const publication = {...scope, beforePublication: async () => {
+    const publication = {...scope,transferId, beforePublication: async () => {
       if (durable.state === 'VERIFYING') durable = await this.persistTransfer(key, {...durable, state: 'DISPATCHED'});
     }};
     let result: Record<string, unknown>;

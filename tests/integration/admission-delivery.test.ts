@@ -87,7 +87,8 @@ test('REM-R07 retains a versioned plan with durable admission and an exact deliv
     assert.equal(plan.epoch,admitted.epoch);
     const canonical='{"files":[{"content":"synthetic","encoding":"utf8","ifAbsent":true,"path":"scratch/planned.txt"}]}';
     assert.deepEqual(plan.actions,[{index:0,tool:'write',argsDigest:'v2:'+createHash('sha256').update(canonical).digest('hex'),
-      permissions:['READ_SOURCE','WRITE_SOURCE'],segments:[{kind:'source-publication',invocations:1,paths:[file.path]}]}]);
+      permissions:['READ_SOURCE','WRITE_SOURCE'],segments:[{kind:'source-publication',invocations:1,paths:[file.path],
+        fileChanges:[{path:file.path,digest:createHash('sha256').update(file.content).digest('hex'),basePresent:false}]}]}]);
     assert.match(String(snapshot.effectPlanDigest),/^v2:[a-f0-9]{64}$/);
     assert.equal(JSON.stringify(plan).includes('synthetic'),false);
     const retry=await syntheticMcp(h,f,token,'write',{...args,waitMs:2});
@@ -233,6 +234,38 @@ test('REM-R07 negotiated preview permits bind the admitted action and exact invo
     await assert.rejects(send(1,1,first,digest(1,first)),/SCOPE_DENIED/);
     assert.equal((await send(1,1,second,digest(1,second))).sequence,1);
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
+  }finally{await h.close();}
+});
+
+test('REM-R07 file publication rejects substituted paths and bytes without consuming the original sequence',async()=>{
+  const h=await createCapacityHarness(1,developmentFixtureFlags);
+  try{
+    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f,2,undefined,1);
+    assert.equal(f.lease.filePublicationVersion,1);
+    const token=await issueSyntheticToken(h,f),operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+    const path='scratch/file-proof.txt',content='synthetic publication';
+    const admitted=await syntheticMcp(h,f,token,'write',{target,operationKey,files:[{path,content,encoding:'utf8',ifAbsent:true}]});
+    assert.equal(admitted.phase,'ADMITTED');
+    const operationId=String(admitted.operationId),polled=await h.browser(f,'poll',{waitMs:0});
+    assert.equal((polled.operations as Record<string,unknown>[])[0]?.filePublicationVersion,1);
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
+    const expectedLocalRevision='0:'+'a'.repeat(64);
+    const proof={expectedLocalRevision,writes:[[path,digest(content)]]};
+    const publish=(filePublication?:typeof proof,override?:string)=>h.browser(f,'segment',{operationId,
+      segment:{sequence:0,kind:'source-publication',digest:override??digest(JSON.stringify([
+        'write',null,expectedLocalRevision,filePublication?.writes??[],
+      ]))},action:{index:0,...(filePublication?{filePublication}:{})}});
+    await assert.rejects(publish(),/SCOPE_DENIED/);
+    await assert.rejects(publish({...proof,writes:[['scratch/substituted.txt',digest(content)]]}),/SCOPE_DENIED/);
+    await assert.rejects(publish({...proof,writes:[[path,digest('other bytes')]]}),/SCOPE_DENIED/);
+    await assert.rejects(publish(proof,'f'.repeat(64)),/SCOPE_DENIED/);
+    const granted=await publish(proof);
+    assert.equal(granted.sequence,0);
+    const payload=['file-publication-v1',granted.planDigest,target,operationId,0,granted.digest,0,proof];
+    assert.equal(granted.stageSeal,'v2:'+digest(canonicalOperationJson(payload)));
+    await assert.rejects(publish(proof),/CONFLICT/);
+    await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'VERIFIED'}});
   }finally{await h.close();}
 });
 

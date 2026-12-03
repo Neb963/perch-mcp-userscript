@@ -25,7 +25,7 @@ import {
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
-import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, publicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
+import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, filePublicationTool, publicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
@@ -34,7 +34,7 @@ import { MaintenanceIndex } from "./maintenance-index.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
 import { toolResultSchema } from "../../../packages/contracts/src/index.js";
-import { capturePermitPayload, captureProofSchema, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema,
+import { capturePermitPayload, captureProofSchema, filePublicationPayload, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema,
   stagedPublicationPayload, stagedPublicationSealSchema, type PreviewIntent } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope, OperationKeys } from './operation-keys.js';
 import { encodeTarget } from '../../../packages/contracts/src/target.js';
@@ -60,6 +60,7 @@ interface Lease {
   segmentActionVersion?: 2;
   captureFlightVersion?:1;
   previewIntentVersion?:1;
+  filePublicationVersion?:1;
 }
 interface Operation {
   operationId: string;
@@ -77,6 +78,7 @@ interface Operation {
   segmentActionVersion?: 2;
   captureFlightVersion?:1;
   previewIntentVersion?:1;
+  filePublicationVersion?:1;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -970,9 +972,9 @@ export class Workspace {
         // Retain the original version for in-flight admissions.
         if(target&&(b.effectPlanVersion===1||b.effectPlanVersion===2)){
           try {
+            const hash=b.effectPlanVersion===2?(payload:string|Uint8Array)=>createHash('sha256').update(payload).digest('hex'):undefined;
             op.effectPlan=deriveEffectPlan({tool,args,target,epoch:op.epoch,permissions,
-              recoveryOnly:op.transferRecoveryOnly},versionedReceiptDigest,
-              b.effectPlanVersion===2?payload=>createHash('sha256').update(payload).digest('hex'):undefined);
+              recoveryOnly:op.transferRecoveryOnly},versionedReceiptDigest,hash,hash);
             op.effectPlanDigest=versionedReceiptDigest(op.effectPlan);
           } catch {
             throw new ApiError('INVALID_INPUT','Canonical effect planning failed before admission.');
@@ -1182,6 +1184,8 @@ export class Workspace {
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser capture flight contract.',409);
       if(b.previewIntentVersion!==undefined&&(b.previewIntentVersion!==1||b.segmentActionVersion!==2))
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser preview intent contract.',409);
+      if(b.filePublicationVersion!==undefined&&(b.filePublicationVersion!==1||b.segmentActionVersion!==2))
+        throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser file publication contract.',409);
       let incomingKind:BrowserWriterKind;
       try { incomingKind=writerKind(b.clientKind); }
       catch { throw new ApiError("INVALID_INPUT","Unknown browser writer kind.",400); }
@@ -1236,6 +1240,7 @@ export class Workspace {
             ...(b.segmentActionVersion===2?{segmentActionVersion:2 as const}:{}),
             ...(b.captureFlightVersion===1?{captureFlightVersion:1 as const}:{}),
             ...(b.previewIntentVersion===1?{previewIntentVersion:1 as const}:{}),
+            ...(b.filePublicationVersion===1?{filePublicationVersion:1 as const}:{}),
           } : {}),
           epoch: fresh.epoch,
           bindingRevision: approved.workspace.bindingRevision,
@@ -1264,6 +1269,7 @@ export class Workspace {
             ...(l.segmentActionVersion===2?{segmentActionVersion:2}:{}),
             ...(l.captureFlightVersion===1?{captureFlightVersion:1}:{}),
             ...(l.previewIntentVersion===1?{previewIntentVersion:1}:{}),
+            ...(l.filePublicationVersion===1?{filePublicationVersion:1}:{}),
           } : {}),
           ...(this.push.enabled?{notifications:{version:1}}:{}),
           epoch: l.epoch,
@@ -1571,8 +1577,9 @@ export class Workspace {
           planDigest:op.effectPlanDigest,permissions:[...op.effectPlan.permissions],
           policyRevision:op.policyRevision,permissionRevision:op.permissionRevision};
         attempt.intent=op.effectPlan.version===2?l.segmentActionVersion===2
-          ?{...dispatch,version:4,steps:effectPlanSteps(op.effectPlan,l.captureFlightVersion,
-            op.effectPlan.previewIntentVersion===1?l.previewIntentVersion:undefined),
+          ?{...dispatch,version:4,steps:effectPlanSteps(op.effectPlan,{captureFlightVersion:l.captureFlightVersion,
+            previewIntentVersion:op.effectPlan.previewIntentVersion===1?l.previewIntentVersion:undefined,
+            filePublicationVersion:op.effectPlan.filePublicationVersion===1?l.filePublicationVersion:undefined}),
             ...(l.captureFlightVersion===1?{captureFlightVersion:1 as const}:{})}
           :{...dispatch,version:3,boundary:effectPlanBoundary(op.effectPlan)}:
           {...dispatch,version:2,
@@ -1666,6 +1673,7 @@ export class Workspace {
           fresh.segmentActionVersion=2;
           if(attempt.intent.captureFlightVersion===1)fresh.captureFlightVersion=1;
           if(attempt.intent.steps.some(step=>step.previewIntentDigest!==undefined))fresh.previewIntentVersion=1;
+          if(attempt.intent.steps.some(step=>step.filePublication===true))fresh.filePublicationVersion=1;
         }
         delete fresh.dispatchAttempt;
         this.putOperation("operation/" + fresh.operationId, fresh);
@@ -1684,6 +1692,7 @@ export class Workspace {
               policyRevision: dispatched.policyRevision, permissionRevision: dispatched.permissionRevision,
               ...(dispatched.transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
               ...(dispatched.previewIntentVersion===1?{previewIntentVersion:1}:{}),
+              ...(dispatched.filePublicationVersion===1?{filePublicationVersion:1}:{}),
             } : {version: 1}),
             operationId: dispatched.operationId,
             workspaceId: dispatched.workspaceId,
@@ -1729,6 +1738,13 @@ export class Workspace {
             target:op.target,operationId:op.operationId},segment,action.data));
         }else if(action.data.publication!==undefined)
           throw new ApiError('SCOPE_DENIED','This segment does not accept a staged compute publication.',403);
+        const files=action.data.filePublication;
+        if(files){
+          const tool=segment.kind==='source-publication'&&op.filePublicationVersion===1?filePublicationTool(op.effectPlan,action.data):undefined;
+          if(!tool||createHash('sha256').update(filePublicationPayload(tool,files)).digest('hex')!==segment.digest)
+            throw new ApiError('SCOPE_DENIED','The file publication does not match the admitted paths and bytes.',403);
+          stageSeal=versionedReceiptDigest(stagedPublicationPayload({planDigest,target:op.target,operationId:op.operationId},segment,action.data));
+        }
         if(op.captureFlightVersion===1&&segment.kind==='capture'){
           const capture=action.data.capture,expected=planned?.segments.find(entry=>entry.kind==='capture')?.capture;
           if(!capture||!expected||capture.maxDimension!==expected.maxDimension||

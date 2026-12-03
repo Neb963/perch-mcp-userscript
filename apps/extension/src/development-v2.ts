@@ -822,16 +822,18 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
   const fs = new FilesystemV2(context.vfs);
   const actionContext=(index?:number):DevelopmentContext=>index===undefined?context:{...context,
     permit:(kind,digest,details)=>context.permit(kind,digest,{...details,index})};
-  const scopeFor=(action:DevelopmentContext):FilesystemCallScope=>({
+  const scopeFor=(action:DevelopmentContext,files:boolean):FilesystemCallScope=>({
     target:operation.target,grantId:operation.grantId,operationId:operation.operationId,
     operationKey:operation.operationKey,
     transferRecoveryOnly: operation.transferRecoveryOnly,
     assertCurrent:context.assertCurrent,
-    authorizePublication: input=>action.permit('source-publication',input.digest),
+    ...(files&&operation.filePublicationVersion===1?{filePublication:true}:{}),
+    authorizePublication: input=>action.permit('source-publication',input.digest,
+      input.publication?{filePublication:input.publication}:undefined),
   });
   const run = async (name: BrowserToolV2, args: Record<string,unknown>, stepIndex?:number) => {
     await context.assertCurrent();
-    const active=actionContext(stepIndex),scope=scopeFor(active);
+    const active=actionContext(stepIndex),scope=scopeFor(active,name==='write'||name==='delete'||name==='rename');
     if (name==='write'&&['start','chunk','abort'].includes(String(args.mode))&&context.vfs.store.stageTransfer){
       if(!context.vfs.scope)throw new BrowserError('INCOMPATIBLE_VERSION','Private staging requires an exact Binding.');
       const result=await context.vfs.store.stageTransfer(context.vfs.scope.epochPrefix+':operation:'+operation.operationId,operation.args);
@@ -849,7 +851,7 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     return active.additional(name,args,scope,stepIndex,active);
   };
   if (tool !== 'batch') return run(tool,args);
-  return executeBatch(args as unknown as BatchArgumentsV2, context, fs, index=>scopeFor(actionContext(index)), run);
+  return executeBatch(args as unknown as BatchArgumentsV2, context, fs, index=>scopeFor(actionContext(index),true), run);
 }
 
 type BatchAction = BatchArgumentsV2['actions'][number];

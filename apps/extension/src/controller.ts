@@ -46,6 +46,7 @@ interface Lease {
   segmentActionVersion?: 2;
   captureFlightVersion?:1;
   previewIntentVersion?:1;
+  filePublicationVersion?:1;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -223,7 +224,7 @@ export class BrowserController {
       const claim = (await this.transport.tab("/api/v1/tab/claim", {
         workspaceId, binding: claimBinding, tabInstanceId: this.tabInstanceId,
         adapterVersion: scoped ? "2" : "1",
-        ...(scoped?{segmentActionVersion:2,captureFlightVersion:1,previewIntentVersion:1}:{}),
+        ...(scoped?{segmentActionVersion:2,captureFlightVersion:1,previewIntentVersion:1,filePublicationVersion:1}:{}),
         ...(this.storageLease?{clientKind:"firefox-xpi"}:{}),
       })) as Lease;
       if (!claim || claim.workspaceId !== workspaceId ||
@@ -233,6 +234,7 @@ export class BrowserController {
           (claim.segmentActionVersion!==undefined&&claim.segmentActionVersion!==2) ||
           (claim.captureFlightVersion!==undefined&&(claim.captureFlightVersion!==1||claim.segmentActionVersion!==2)) ||
           (claim.previewIntentVersion!==undefined&&(claim.previewIntentVersion!==1||claim.segmentActionVersion!==2)) ||
+          (claim.filePublicationVersion!==undefined&&(claim.filePublicationVersion!==1||claim.segmentActionVersion!==2)) ||
           (this.storageLease && claim.xpiWriterExclusionVersion!==1) ||
           (scoped ? claim.contractVersion !== 2 || claim.installationId !== installationId ||
             claim.generatorId !== identity.generatorId || claim.draftId !== identity.draftId ||
@@ -1220,7 +1222,7 @@ export class BrowserController {
         envelope.bindingRevision !== lease.bindingRevision || envelope.bindingGeneration !== lease.bindingGeneration ||
         target.bindingGeneration !== lease.bindingGeneration || envelope.assignmentGeneration !== lease.assignmentGeneration ||
         target.assignmentGeneration !== lease.assignmentGeneration || !envelope.permissions.every(p=>lease.permissions.includes(p)) ||
-        envelope.previewIntentVersion===1&&lease.previewIntentVersion!==1)
+        envelope.previewIntentVersion===1&&lease.previewIntentVersion!==1 || envelope.filePublicationVersion===1&&lease.filePublicationVersion!==1)
       throw new BrowserError('STALE_EPOCH','Operation does not match this exact scoped lease.');
     const abort = new AbortController();
     const signal = abort.signal;
@@ -1322,7 +1324,8 @@ export class BrowserController {
         const action=lease.segmentActionVersion===2?{index:details?.index??0,
           ...(details?.publication?{publication:details.publication}:{}),
           ...(details?.capture&&lease.captureFlightVersion===1?{capture:details.capture}:{}),
-          ...(details?.preview&&envelope.previewIntentVersion===1?{preview:details.preview}:{})}:undefined;
+          ...(details?.preview&&envelope.previewIntentVersion===1?{preview:details.preview}:{}),
+          ...(details?.filePublication&&envelope.filePublicationVersion===1?{filePublication:details.filePublication}:{})}:undefined;
         intent.segments.push(segment);
         await writeJournal(intent);
         const requestExpired=captureElapsedDeadline(Math.min(lease.expiresAt,envelope.deadlineMs,Date.now()+MAX_SEGMENT_LIFETIME_MS));
@@ -1339,7 +1342,7 @@ export class BrowserController {
           permit.bindingRevision!==envelope.bindingRevision||permit.epoch!==envelope.epoch||
           typeof permit.planDigest!=='string'||!versionedOperationDigest.test(permit.planDigest)))
           throw new BrowserError('SCOPE_DENIED','The segment receipt does not identify the admitted action.');
-        if(action?.publication){
+        if(action?.publication||action?.filePublication){
           if(typeof permit.planDigest!=='string'||!versionedOperationDigest.test(permit.planDigest)||
              permit.stageSeal!==`v2:${await digest(canonicalOperationJson(stagedPublicationPayload({planDigest:permit.planDigest,
                operationId,target:envelope.target},segment,action)))}`)

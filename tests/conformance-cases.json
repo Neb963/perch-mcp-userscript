@@ -260,6 +260,22 @@
       "description": "Verify the negotiated deterministic intent and preserve the original wire boundary on earlier peers"
     },
     {
+      "id": "AUTH-003:file-publication-binding",
+      "clauses": ["AUTH-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 file publication rejects substituted paths and bytes without consuming the original sequence",
+      "description": "Verify the exact admitted destination, staged digest, original sequence and returned publication seal"
+    },
+    {
+      "id": "AUTH-003:grouped-file-publication",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/effect-plan.test.ts",
+      "name": "REM-R07 grouped file publication preserves the final byte identity and the admitted transfer handle",
+      "description": "Verify renamed staged bytes, omitted no-op removals, duplicate paths and exact transfer identity"
+    },
+    {
       "id": "AUTH-003:staged-compute-action",
       "clauses": ["AUTH-003"],
       "tier": "Integration",

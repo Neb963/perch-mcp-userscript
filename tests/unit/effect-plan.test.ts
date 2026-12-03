@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
-import {deriveEffectPlan,effectPlanBoundary,effectPlanSteps} from '../../packages/contracts/src/effect-plan.js';
+import {deriveEffectPlan,effectPlanBoundary,effectPlanSteps,filePublicationTool} from '../../packages/contracts/src/effect-plan.js';
 
 const target='w2.working.3.8';
 const fingerprint=(value:unknown)=>'v2:'+createHash('sha256').update(canonicalOperationJson(value)).digest('hex');
@@ -65,14 +65,41 @@ test('REM-R07 preview intent binds the selected code and result path only on a s
   const make=(input:Record<string,unknown>)=>deriveEffectPlan({tool:'page_eval',target,epoch:6,
     permissions:['PREVIEW_EXECUTE','WRITE_SOURCE'],args:input},fingerprint,wireDigest);
   const plan=make(args);
-  const older=effectPlanSteps(plan),current=effectPlanSteps(plan,undefined,1);
+  const older=effectPlanSteps(plan),current=effectPlanSteps(plan,{previewIntentVersion:1});
   assert.equal(older[0]?.previewIntentDigest,undefined);
   const expected=wireDigest(JSON.stringify(['preview-intent-v1',target,null,'page_eval',{
     js:args.js,requireFresh:true,resultPath:args.resultPath,
   }]));
   assert.equal(current[0]?.previewIntentDigest,expected);
   assert.equal(current[1]?.previewIntentDigest,undefined);
-  assert.notEqual(effectPlanSteps(make({...args,js:'return "different synthetic preview";'}),undefined,1)[0]?.previewIntentDigest,expected);
-  assert.notEqual(effectPlanSteps(make({...args,resultPath:'scratch/other.txt'}),undefined,1)[0]?.previewIntentDigest,expected);
+  assert.notEqual(effectPlanSteps(make({...args,js:'return "different synthetic preview";'}),{previewIntentVersion:1})[0]?.previewIntentDigest,expected);
+  assert.notEqual(effectPlanSteps(make({...args,resultPath:'scratch/other.txt'}),{previewIntentVersion:1})[0]?.previewIntentDigest,expected);
   assert.equal(JSON.stringify(current).includes('synthetic preview'),false);
+});
+
+test('REM-R07 grouped file publication preserves the final byte identity and the admitted transfer handle',()=>{
+  const hash=(value:string|Uint8Array)=>createHash('sha256').update(value).digest('hex');
+  const permissions=['READ_SOURCE','WRITE_SOURCE'],expectedLocalRevision='0:'+'a'.repeat(64);
+  const old='scratch/first.txt',current='scratch/second.txt';
+  const args={actions:[{tool:'write',args:{files:[{path:old,encoding:'base64',content:'AQID',ifAbsent:true}]}},
+    {tool:'rename',args:{base:'previous',moves:[{from:old,to:current,destination:'absent'}]}}]};
+  const plan=deriveEffectPlan({tool:'batch',args,target,epoch:6,permissions},fingerprint,hash,hash);
+  const byteHash=hash(Uint8Array.of(1,2,3));
+  assert.equal(effectPlanSteps(plan)[0]?.filePublication,undefined);
+  assert.equal(effectPlanSteps(plan,{filePublicationVersion:1})[0]?.filePublication,true);
+  assert.equal(filePublicationTool(plan,{index:0,filePublication:{expectedLocalRevision,writes:[[current,byteHash]]}}),'batch');
+  assert.equal(filePublicationTool(plan,{index:0,filePublication:{expectedLocalRevision,writes:[[current,'f'.repeat(64)]]}}),undefined);
+  assert.equal(filePublicationTool(plan,{index:0,filePublication:{expectedLocalRevision,writes:[[old,byteHash]]}}),undefined);
+  assert.equal(filePublicationTool(plan,{index:0,filePublication:{expectedLocalRevision,writes:[[current,byteHash],[current,byteHash]]}}),undefined);
+  assert.equal(filePublicationTool(plan,{index:1,filePublication:{expectedLocalRevision,writes:[[current,byteHash]]}}),undefined);
+  const removed='scratch/existing.txt';
+  const withDelete=deriveEffectPlan({tool:'batch',args:{actions:[...args.actions,
+    {tool:'delete',args:{paths:[{path:removed,ifSha256:'c'.repeat(64)}]}}]},target,epoch:6,permissions},fingerprint,hash,hash);
+  assert.equal(filePublicationTool(withDelete,{index:0,filePublication:{expectedLocalRevision,writes:[[current,byteHash]]}}),undefined);
+  assert.equal(filePublicationTool(withDelete,{index:0,filePublication:{expectedLocalRevision,writes:[[current,byteHash],[removed,null]]}}),'batch');
+  const transferId=crypto.randomUUID();
+  const transfer=deriveEffectPlan({tool:'write',target,epoch:6,permissions,args:{mode:'commit',transferId}},fingerprint,hash,hash);
+  assert.equal(filePublicationTool(transfer,{index:0,filePublication:{expectedLocalRevision,writes:[[current,byteHash]],transferId}}),'write');
+  assert.equal(filePublicationTool(transfer,{index:0,filePublication:{expectedLocalRevision,writes:[[current,byteHash]],transferId:crypto.randomUUID()}}),undefined);
+  assert.equal(filePublicationTool(transfer,{index:0,filePublication:{expectedLocalRevision,writes:[[current,null]],transferId}}),undefined);
 });

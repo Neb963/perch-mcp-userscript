@@ -94,7 +94,7 @@ export const developmentFixtureFlags={
   DEVELOPMENT_CONTRACT_V2_ENABLED:'true',
   DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true',
 };
-export async function upgradeSyntheticDevelopment(h:Harness,f:CapacityFixture,segmentActionVersion?:2,previewIntentVersion?:1) {
+export async function upgradeSyntheticDevelopment(h:Harness,f:CapacityFixture,segmentActionVersion?:2,previewIntentVersion?:1,filePublicationVersion?:1) {
   const workspace=await h.get('/api/v1/admin/workspaces/'+f.workspaceId);
   const connector=await h.get('/api/v1/admin/agents/'+f.agentId);
   const updated=await h.request('/api/v1/admin/connectors/'+f.agentId+'/upgrade',{
@@ -106,6 +106,7 @@ export async function upgradeSyntheticDevelopment(h:Harness,f:CapacityFixture,se
   f.lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:f.workspaceId,
     binding:f.binding,adapterVersion:'2',tabInstanceId:'development-fixture-'+crypto.randomUUID(),
     ...(segmentActionVersion===undefined?{}:{segmentActionVersion}),
-    ...(previewIntentVersion===undefined?{}:{previewIntentVersion})});
+    ...(previewIntentVersion===undefined?{}:{previewIntentVersion}),
+    ...(filePublicationVersion===undefined?{}:{filePublicationVersion})});
   return target;
 }

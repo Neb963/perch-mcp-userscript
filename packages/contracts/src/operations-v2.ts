@@ -45,6 +45,7 @@ export const browserEnvelopeV2 = z.strictObject({
   operationKey: operationKeySchema,
   transferRecoveryOnly: z.literal(true).optional(),
   previewIntentVersion:z.literal(1).optional(),
+  filePublicationVersion:z.literal(1).optional(),
   policyRevision: generation,
   permissionRevision: generation,
   deadlineMs: generation,
@@ -101,14 +102,19 @@ export function capturePermitPayload(s:Omit<CaptureScope,'deadlineMs'>,maxDimens
 const stagedWriteSchema=z.tuple([z.string().min(1).max(512),z.string().regex(/^[a-f0-9]{64}$/).nullable()]);
 export const previewIntentSchema=z.strictObject({intentDigest:z.string().regex(/^[a-f0-9]{64}$/),
   invocationDigest:z.string().regex(/^[a-f0-9]{64}$/),sourceRevision:z.string().min(1).max(512),previewEpoch:generation});
+const filePublicationSchema=z.strictObject({writes:z.array(stagedWriteSchema).min(1).max(4096),
+  expectedSourceRevision:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  expectedLocalRevision:z.string().regex(/^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$/),transferId:z.string().uuid().optional()});
 export const segmentActionSchema=z.strictObject({
   index:z.number().int().min(0).max(31),
   capture:captureIntentSchema.optional(),
   publication:z.strictObject({writes:z.array(stagedWriteSchema).min(1).max(64)}).optional(),
   preview:previewIntentSchema.optional(),
+  filePublication:filePublicationSchema.optional(),
 });
 export type SegmentAction=z.infer<typeof segmentActionSchema>;
 export type StagedPublication=NonNullable<SegmentAction['publication']>;
+export type FilePublication=z.infer<typeof filePublicationSchema>;
 export const stagedPublicationSealSchema=z.strictObject({actionIndex:z.number().int().min(0).max(31),
   planDigest:z.string().regex(/^v2:[a-f0-9]{64}$/),stageSeal:z.string().regex(/^v2:[a-f0-9]{64}$/)});
 export type StagedPublicationSeal=z.infer<typeof stagedPublicationSealSchema>;
@@ -123,6 +129,12 @@ export function previewEffectExecutionPayload(scope:{target:string;operationId:s
 /** Seal the operation's staged byte digests independently of its legacy intent digest. */
 export function stagedPublicationPayload(input:{planDigest:string;target:string;operationId:string},
   segment:SegmentRequest,action:SegmentAction):unknown {
+  if(action.filePublication)return ['file-publication-v1',input.planDigest,input.target,input.operationId,
+    segment.sequence,segment.digest,action.index,action.filePublication];
   return ['staged-publication-v1',input.planDigest,input.target,input.operationId,segment.sequence,
     segment.digest,action.index,action.publication?.writes];
+}
+
+export function filePublicationPayload(tool:string,publication:FilePublication):string {
+  return JSON.stringify([tool,publication.expectedSourceRevision??null,publication.expectedLocalRevision,publication.writes]);
 }

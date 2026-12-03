@@ -1408,7 +1408,8 @@ export class Registry {
           }else if(b.previewIntent!==undefined)
             throw new ApiError('SCOPE_DENIED','The admitted action has no preview invocation.',403);
           const stageSeal=b.stageSeal;
-          if(expected.stagedCompute?(typeof stageSeal!=='string'||!versionedOperationDigest.test(stageSeal)):stageSeal!==undefined)
+          if(expected.stagedCompute||expected.filePublication?
+            (typeof stageSeal!=='string'||!versionedOperationDigest.test(stageSeal)):stageSeal!==undefined)
             throw new ApiError('SCOPE_DENIED','The segment has no exact staged publication seal.',403);
           actionCursor=++used===expected.invocations?{step:step+1,used:0}:{step,used};
           actionReceipt={actionIndex:expected.index,...(typeof stageSeal==='string'?{stageSeal,planDigest:plan.planDigest}:{})};
