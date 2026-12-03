@@ -283,9 +283,10 @@ test('COMPUTE-001:interrupt-lifecycle terminates on timeout, cancellation, memor
     list: async () => { abort.abort(); return ['scratch/a.txt']; },
   };
   await assert.rejects(
-    executeCompute({ js: 'await fs.list(); while (true) {}', timeoutMs: 5000, signal: abort.signal, files: abortingFiles, fileAccess: { read: [], write: [], maxReads: 1, maxWrites: 0 } }),
+    executeCompute({ js: 'await fs.list(); while (true) {}', timeoutMs: 5000, signal: abort.signal, files: abortingFiles, fileAccess: { read: ['scratch/a.txt'], write: [], maxReads: 1, maxWrites: 0 } }),
     (e: unknown) => e instanceof ExecutionError && e.code === 'CANCELLED' && e.effectState === 'NONE',
   );
+  assert.equal(abort.signal.aborted,true);
   await assert.rejects(
     executeCompute({
       js: 'const a = []; while (true) a.push(new Uint8Array(262144));',
