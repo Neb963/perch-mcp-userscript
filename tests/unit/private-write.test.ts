@@ -117,3 +117,31 @@ test('RestrictedPrivateWrite validates local bytes before a publication window a
   await assert.rejects(broker.run(proofFor(publication,current),publish,allow),{code:'SCOPE_DENIED'});
   assert.deepEqual((await objects.localView()).files,[]);
 });
+
+test('REM-R07 restricted import stages only selected source and its matching immutable copy',async()=>{
+  const args={generators:[{slug:'public-demo',paths:['main.pjs']}]};
+  const {broker,objects,baseProof}=await writeFixture('fetch_generator',['FETCH_PUBLIC','WRITE_SOURCE'],args);
+  const {token}=await broker.run(baseProof,{action:'preflight',tool:'fetch_generator',args},allow) as {token:string};
+  const proof:VerifiedOperationJournal={...baseProof,writePublication:{...baseProof.writePublication!,
+    segment:{sequence:0,kind:'public-get',digest:await digest(JSON.stringify(args.generators))}}};
+  const prefix='imports/public-demo/';
+  const revision=prefix+'perch-revisions/'+'a'.repeat(64)+'/';
+  const source={path:prefix+'main.pjs',length:1,sha256:'b'.repeat(64)};
+  const archived={...source,path:revision+'files/main.pjs'};
+  const receipt={path:prefix+'perch-receipt.json',length:1,sha256:'c'.repeat(64)};
+  const manifest={...receipt,path:revision+'manifest.json'};
+  const valid=[source,archived,receipt,manifest];
+  const foreign={...source,path:'imports/other/main.pjs'};
+  const otherSource={...source,path:prefix+'index.html'};
+  const otherArchive={...archived,path:revision+'files/index.html'};
+  const conflictingRevision={...archived,path:archived.path.replace('a'.repeat(64),'d'.repeat(64))};
+  for(const files of [[...valid,foreign],[...valid,otherSource,otherArchive],[source,archived,manifest],
+    [source,conflictingRevision,receipt,manifest],[source,{...archived,sha256:'d'.repeat(64)},receipt,manifest],
+    [source,archived,receipt,{...manifest,sha256:'d'.repeat(64)}],
+    [otherSource,otherArchive,receipt,manifest]]){
+    await assert.rejects(broker.run(proof,{action:'begin',token,files},allow),{code:'SCOPE_DENIED'});
+  }
+  assert.deepEqual(await broker.run(proof,{action:'begin',token,files:valid},allow),{staged:true});
+  assert.deepEqual((await objects.localView()).files,[]);
+  await broker.run(proof,{action:'abort',token},allow);
+});

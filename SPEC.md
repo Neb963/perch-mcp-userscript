@@ -108,6 +108,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **AUTH-003.16** [Unit] Grouped file writes preserve the admitted final paths and bytes. A newly created path removed within the group needs no deletion, and a transfer commit requires the exact admitted handle. Cases: `AUTH-003:grouped-file-publication`.
 - **AUTH-003.17** [Unit] Validate and freeze restricted local preview, retrieval and import bytes under the exact preceding segment. Publish only under the next segment with the exact staged digest and original unexpired window. Cases: `AUTH-003:restricted-local-prestage`.
 - **AUTH-003.18** [Integration] On supporting peers, the restricted writer finishes staging and digest validation before the controller requests preview-result, retrieval or import publication. Cases: `SCOPE-007:restricted-private-publication`.
+- **AUTH-003.19** [Unit] Restrict an import stage to its admitted Slugs and source selectors. Require one matching current and immutable revision copy, including the receipt, for each Slug. Cases: `AUTH-003:restricted-import-scope`.
 
 **AUTH-004 — Results and recovery.** [Integration]
 - **AUTH-004.01** [Integration] Authorize operation_status/cancel_operation by original Connector/Grant/Workspace/gens & underlying op perm (no extra WRITE_SOURCE), even paused/offline; recheck pre-disclosure; revocation/reassignment blocks model access keeping operator receipts (I1,I6). Cases: `AUTH-004:original-scope`, `OP-002:projection-revocation`.
