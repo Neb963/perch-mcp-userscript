@@ -1468,6 +1468,13 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(!active())return false;
       client.download("perch-mcp-source-backup.json",JSON.stringify(data,null,2),"application/json");
     },"",false));
+    if(client.exportNativeManifestEvidence)actions(panel,actionButton('Export invalid native manifest',async()=>{
+      if(!active()||!await confirmOperator('Download the invalid manifest from the current owned editor? Keep the evidence private.'))return false;
+      if(!active())return false;
+      const evidence=await client.exportNativeManifestEvidence!();
+      if(!active())return false;
+      client.download('perch-mcp-native-manifest-evidence.json',JSON.stringify(evidence,null,2),'application/json');
+    },'',false));
     if(client.probe)actions(panel,actionButton("Read-only editor probe",async()=>{
       const probe=asRow(await client.probe!());
       if(!active())return false;

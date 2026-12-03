@@ -1517,6 +1517,14 @@
       "description": "Integration conformance obligation for FS-001:gateway-bytes"
     },
     {
+      "id": "FS-001:raw-native-manifest-evidence",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/native-realm-recovery.test.ts",
+      "name": "REM-R43 owned native inspection exports original malformed manifest code units without reading or mutating files",
+      "description": "Preserve the exact observed invalid listing and reject export if ownership or native identity changes"
+    },
+    {
       "id": "FS-001:canonical-native-manifest",
       "clauses": ["FS-001"],
       "tier": "Unit",

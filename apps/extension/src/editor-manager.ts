@@ -121,6 +121,7 @@ export interface ManagerClient {
   download(name: string, data: string | Uint8Array, mime: string): void;
   /** Source backup belongs to the browser VFS; never mixed with Library/settings export. */
   sourceBackup?(): Promise<unknown>;
+  exportNativeManifestEvidence?():Promise<unknown>;
   /** Separate unpublished Resource drafts from every retained document; controller excludes credentials. */
   localDrafts?(): Promise<unknown>;
   restoreSourceBackup?(backup: unknown, intent?: RestoreIntent): Promise<void>;

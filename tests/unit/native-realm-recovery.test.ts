@@ -162,6 +162,34 @@ test('REM-R43 native snapshots and selected reads use the same normalized source
   }
 });
 
+test('REM-R43 owned native inspection exports original malformed manifest code units without reading or mutating files',async()=>{
+  const raw=[{path:'a/b',size:-0,note:'\uD800'}, {size:0,path:'a'}];
+  let owned=true,draft='draft',reads=0,unstable=false;
+  const srcState={ready:()=>undefined,getDraftId:()=>draft,list:()=>{if(unstable)draft='other';return raw;},
+    readFile:()=>{reads++;throw Error('File reads are outside manifest evidence.');},
+    writeFile:()=>{throw Error('Manifest evidence cannot write files.');}};
+  const adapter=new NativeAdapter({userOwnsThisGenerator:()=>owned,app:{data:{generator:{id:'g',name:'fixture'}}},
+    modelTextEditor:{getValue:()=>''},outputTemplateEditor:{getValue:()=>''},srcState});
+  const evidence=await adapter.inspectMalformedManifest();
+  assert.equal(evidence.code,'PATH_DENIED');
+  assert.deepEqual(evidence.identity,{generatorId:'g',slug:'fixture',draftId:'draft'});
+  assert.equal(evidence.manifestJson,'[{"path":"a/b","size":-0,"note":"\\ud800"},{"size":0,"path":"a"}]');
+  assert.deepEqual(JSON.parse(evidence.manifestJson),raw);
+  assert.equal(reads,0);
+  await assert.rejects(adapter.readSelectedSource(['src/a']),{code:'PATH_DENIED'});
+  assert.equal(reads,0);
+  owned=false;
+  await assert.rejects(adapter.inspectMalformedManifest(),{code:'SCOPE_DENIED'});
+  owned=true;unstable=true;
+  await assert.rejects(adapter.inspectMalformedManifest(),{code:'BINDING_MISMATCH'});
+  const {nativeManifestJson}=await import('../../apps/extension/src/native-manifest-evidence.js');
+  let accessorCalls=0;
+  assert.throws(()=>nativeManifestJson({get path(){accessorCalls++;return 'hidden';}}),{code:'UNSUPPORTED_INTERFACE'});
+  assert.equal(accessorCalls,0);
+  assert.throws(()=>nativeManifestJson(new Date()),{code:'UNSUPPORTED_INTERFACE'});
+  assert.throws(()=>nativeManifestJson('😀'.repeat(262_144)),{code:'LIMIT_EXCEEDED'});
+});
+
 test('corrupt local intent remains preserved and is never treated as safe to overwrite',async()=>{
   const identity={generatorId:'g',slug:'g',draftId:'d'};
   const adapter={identity:async()=>identity,

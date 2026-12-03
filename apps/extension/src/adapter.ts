@@ -2,6 +2,7 @@ import { BrowserError, canonicalPath, copyArrayBuffer, encodeSourceText, equalBy
 import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { assertNoFilePathConflicts, assertNoPathCollisions } from '../../../packages/contracts/src/paths.js';
 import { normalizeSourceManifest } from '../../../packages/contracts/src/source-manifest.js';
+import { nativeManifestJson } from './native-manifest-evidence.js';
 interface TextEditor { state?: {readOnly?:unknown}; getValue(): unknown; setValue(value: string): unknown; isClean?(): unknown }
 interface SrcState { ready(): unknown; idle?(): unknown; list(): unknown; readFile(path: string): unknown; writeFile(path: string, bytes: unknown): unknown; deleteFile(path: string): unknown; getDraftId(): unknown; isDirty?(): unknown; hasPending?(): unknown }
 interface NativePage { Uint8Array?: Uint8ArrayConstructor; userOwnsThisGenerator?:unknown; userCanSaveThisGenerator?:unknown; generatorPublicId?:unknown; app?: { data?: { generator?: { id?: unknown; name?: unknown; publicId?: unknown } }; saveGenerator?: () => unknown; userOwnsThisGenerator?: unknown; userCanSaveThisGenerator?: unknown }; modelTextEditor?: TextEditor; outputTemplateEditor?: TextEditor; srcState?: SrcState; currentInterfaceMode?: unknown; __editorReady?: unknown; __draftChoiceSettled?: unknown; perchanceSaveState?: unknown; __generatorIdentityTransition?: unknown; __draftHandoffClosed?:unknown; editorCollabInitialSyncIsPending?:unknown; __collabRoomFailed?:unknown; yjsProvider?:unknown; aiAgentActivityState?:()=>unknown; __aiGeneratorGuard?:{blocked?:()=>unknown}; editor?: { handleReloadButtonClick?: () => unknown }; editorUndoManagers?: Record<string, { undo?: () => unknown; redo?: () => unknown }> }
@@ -295,6 +296,46 @@ export class NativeAdapter {
     const raw=await this.page.srcState!.list();
     try {return normalizeSourceManifest(raw);}
     catch(error){if(error instanceof ToolError)throw new BrowserError(error.code,error.message,error.recovery);throw error;}
+  }
+  /** Operator-only raw listing evidence. This does not read files or produce
+   * a verified revision, and these bytes never enter the write protocol. */
+  async inspectMalformedManifest():Promise<{schemaVersion:1;identity:NativeIdentity;code:string;manifestJson:string}>{
+    const timeout=AbortSignal.timeout(10_000);
+    let cancel:(()=>void)|undefined;
+    const expired=new Promise<never>((_,reject)=>{
+      cancel=()=>reject(new BrowserError('NATIVE_READ_TIMEOUT','The native manifest did not settle within the inspection window.'));
+      timeout.addEventListener('abort',cancel,{once:true});
+    });
+    const observe=async()=>{
+      const report=await this.probe();
+      if(!report.ready||!report.identity||await this.ownership()!==true)
+        throw new BrowserError('SCOPE_DENIED','Open the owned native editor before inspecting its manifest.');
+      const identity=await this.assertIdentity(),src=this.page.srcState!;
+      timeout.throwIfAborted();
+      await src.ready();
+      timeout.throwIfAborted();
+      if(src.idle)await src.idle();
+      timeout.throwIfAborted();
+      if(this.page.srcState!==src||!equalIdentity(report.identity,identity)||!equalIdentity(identity,await this.assertIdentity()))
+        throw new BrowserError('BINDING_MISMATCH','Native identity changed before manifest inspection.');
+      timeout.throwIfAborted();
+      const observed=nativeManifestJson(await src.list());
+      timeout.throwIfAborted();
+      if(this.page.srcState!==src||!equalIdentity(identity,await this.assertIdentity())||await this.ownership()!==true)
+        throw new BrowserError('BINDING_MISMATCH','Native identity or ownership changed during manifest inspection.');
+      try{normalizeSourceManifest(JSON.parse(observed));}
+      catch(error){
+        if(error instanceof ToolError)return {schemaVersion:1 as const,identity,code:error.code,manifestJson:observed};
+        throw error;
+      }
+      throw new BrowserError('INVALID_INPUT','The current native manifest passes validation.');
+    };
+    try{return await Promise.race([observe(),expired]);}
+    catch(error){
+      if(error instanceof BrowserError)throw error;
+      throw new BrowserError('UNSUPPORTED_INTERFACE','The native manifest could not be inspected as original evidence.');
+    }
+    finally{if(cancel)timeout.removeEventListener('abort',cancel);}
   }
   /** Metadata has no implied content proof. In particular, same-size edits
    * can leave this observation unchanged. */

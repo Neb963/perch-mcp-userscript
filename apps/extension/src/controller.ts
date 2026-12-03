@@ -587,6 +587,10 @@ export class BrowserController {
     return createSourceArchive(this.store, source.identity, source.revision, files, null);
   }
 
+  async exportNativeManifestEvidence():Promise<unknown>{
+    return this.exclusiveOperatorWork(()=>this.adapter.inspectMalformedManifest());
+  }
+
   async previewSourceRestore(archive: unknown, mode: RestoreMode): Promise<RestorePreview> {
     const {vfs} = this.operatorVfs();
     const {archiveSha256, files} = await inspectSourceArchive(this.store, archive, mode, vfs.scope);

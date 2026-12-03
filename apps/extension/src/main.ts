@@ -426,6 +426,7 @@ async function start(platform: BrowserPlatform): Promise<void> {
       await transport.disconnect();
     },
     sourceBackup: () => controller.sourceBackup(),
+    exportNativeManifestEvidence:()=>controller.exportNativeManifestEvidence(),
     previewSourceRestore: (archive, mode) => controller.previewSourceRestore(archive, mode),
     listCheckpoints: scopeId => controller.listCheckpoints(scopeId),
     exportCheckpoint: (scopeId, checkpointId) => controller.exportCheckpoint(scopeId, checkpointId),
