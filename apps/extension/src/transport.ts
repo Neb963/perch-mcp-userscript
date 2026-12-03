@@ -32,6 +32,15 @@ export interface Pairing {
   adminCredential: string;
   executionCredential: string;
 }
+export type GatewaySessionTransport=Pick<GatewayTransport,
+  'configuration'|'initialize'|'installationId'|'requireXpiWriterFence'|'health'|'pair'|'recover'|
+  'request'|'tab'|'notifications'|'exportResources'|'importSettingsOrigin'|'disconnect'|
+  'diagnostics'|'connectivityRetryDelayMs'|'recordBootstrapFailure'>;
+export function transportDiagnosticRoute(path:string):string{
+  return path.split('?')[0]!
+    .replace(/\/(workspaces|agents|approvals|grants|resources)\/[^/]+/g,'/$1/:id')
+    .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi,':id').slice(0,120);
+}
 export function gatewayOrigin(value: string): string {
   let url: URL;
   try {
@@ -108,6 +117,7 @@ export class GatewayTransport {
     private readonly store: KeyValueStore,
     private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args),
     private readonly socketFactory?: (url: string, protocols: string[]) => NotificationSocket,
+    private readonly requireInstallationIdentity=false,
   ) {}
   async initialize(): Promise<void> {
     const suggestion = await this.store.get<string>("perch:suggested-origin");
@@ -137,7 +147,8 @@ export class GatewayTransport {
         stored.schemaVersion !== 1 ||
         gatewayOrigin(stored.origin) !== stored.origin ||
         !stored.adminCredential ||
-        !stored.executionCredential
+        !stored.executionCredential ||
+        (this.requireInstallationIdentity&&stored.browserInstallationId!==await this.installationId())
       )
         throw new TransportError(
           "INCOMPATIBLE_VERSION",
@@ -157,6 +168,8 @@ export class GatewayTransport {
   async installationId(): Promise<string> {
     let id = await this.store.get<string>("perch:installation-id");
     if (!id) {
+      if(this.requireInstallationIdentity)
+        throw new TransportError('ACTIVATION_IDENTITY_MISMATCH','Open Firefox Setup to recover the existing installation identity.');
       id = crypto.randomUUID();
       await this.store.set("perch:installation-id", id);
     }
@@ -270,25 +283,7 @@ export class GatewayTransport {
     );
   }
   notifications(lease: { workspaceId: string; epoch: number; tabInstanceId: string; leaseCredential: string }): NotificationChannel | undefined {
-    const origin = this.pairing?.origin;
-    const factory = this.socketFactory ?? (typeof WebSocket === "function"
-      ? ((url: string, protocols: string[]) => new WebSocket(url, protocols)) : undefined);
-    if (!origin || !factory) return;
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(lease.workspaceId) ||
-        !/^[A-Za-z0-9_-]{1,128}$/.test(lease.tabInstanceId) ||
-        !Number.isSafeInteger(lease.epoch) || lease.epoch < 1)
-      throw new TransportError("INVALID_INPUT", "Notification lease scope is invalid.");
-    const url = new URL("/api/v1/tab/socket", origin);
-    url.protocol = "wss:";
-    url.searchParams.set("workspaceId", lease.workspaceId);
-    return new NotificationChannel({
-      url: url.href,
-      requestTicket: async signal => await this.tab("/api/v1/tab/ticket", {
-        workspaceId: lease.workspaceId, epoch: lease.epoch, tabInstanceId: lease.tabInstanceId,
-      }, lease.leaseCredential, { signal, timeoutMs: 10_000 }) as NotificationTicket,
-      socket: factory,
-      retryDelayMs: () => this.connectivityRetryDelayMs(),
-    });
+    return gatewayNotifications(this,lease,this.socketFactory);
   }
   private async authenticated(
     role: "admin" | "execution",
@@ -380,10 +375,7 @@ export class GatewayTransport {
     const started = Date.now();
     // Only the bounded route template is recorded. Never record Origin
     // headers, query strings, payloads, authentication headers or credentials.
-    const route = path.split("?")[0]!
-      .replace(/\/(workspaces|agents|approvals|grants|resources)\/[^/]+/g, "/$1/:id")
-      .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ":id")
-      .slice(0, 120);
+    const route = transportDiagnosticRoute(path);
     try {
       const result = await this.sendInternal(origin, method, path, body, credential, binary, options);
       this.recordDiagnostic({
@@ -575,4 +567,22 @@ export class GatewayTransport {
     }
     return data;
   }
+}
+
+export function gatewayNotifications(transport:Pick<GatewaySessionTransport,'configuration'|'tab'|'connectivityRetryDelayMs'>,
+  lease:Parameters<GatewayTransport['notifications']>[0],socketFactory?: (url:string,protocols:string[])=>NotificationSocket):NotificationChannel|undefined {
+  const {origin,paired}=transport.configuration();
+  const factory=socketFactory??(typeof WebSocket==='function'
+    ?((url:string,protocols:string[])=>new WebSocket(url,protocols)):undefined);
+  if(!paired||!origin||!factory)return undefined;
+  if(!/^[A-Za-z0-9_-]{1,128}$/.test(lease.workspaceId)||!/^[A-Za-z0-9_-]{1,128}$/.test(lease.tabInstanceId)||
+      !Number.isSafeInteger(lease.epoch)||lease.epoch<1)
+    throw new TransportError('INVALID_INPUT','Notification lease scope is invalid.');
+  const url=new URL('/api/v1/tab/socket',origin);
+  url.protocol='wss:';
+  url.searchParams.set('workspaceId',lease.workspaceId);
+  return new NotificationChannel({url:url.href,requestTicket:async signal=>await transport.tab('/api/v1/tab/ticket',{
+    workspaceId:lease.workspaceId,epoch:lease.epoch,tabInstanceId:lease.tabInstanceId,
+  },lease.leaseCredential,{signal,timeoutMs:10_000}) as NotificationTicket,socket:factory,
+    retryDelayMs:()=>transport.connectivityRetryDelayMs()});
 }

@@ -2,7 +2,8 @@ import { BrowserError } from "./native-types.js";
 
 /** Temporary compatibility bridge while the shared v0.3 controller still
  * addresses old unscoped local namespaces. Physical IDB keys are placed
- * inside a background-verified Binding, never in a global shared bucket.\n * Operator transition receipts use a separate installation/pairing-authorized\n * namespace, not this Binding-specific compatibility mapper.
+ * inside a background-verified Binding. Operator transition receipts use
+ * the separate installation and pairing-authorized background command.
  *
  * This is an alias of LOCAL browser state only. It never changes a gateway
  * operation ID, native Save request or remote authorization.

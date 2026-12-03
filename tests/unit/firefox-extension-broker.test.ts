@@ -251,15 +251,20 @@ test("pre-lease stop metadata is pairing-owned, non-enumerable, and survives res
   approved=false;await assert.rejects(()=>client.operatorStop(hash,'workspace','read'),/Approve the current gateway/);
   assert.equal(await store.get(key),true);
 });
-test("pairing recovery writes and credential reads do not depend on an obsolete editor lease",async()=>{
+test("pairing credentials and transport metadata deny generic access even before a lease",async()=>{
   const store=new MemoryStore();let handler:((m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined)|undefined;
   const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:f=>{handler=f;}},
     sendMessage:async m=>handler?.(m,sender)};
   installExtensionStateBroker(runtime,store,async()=>true,async()=>{throw Error("revoked old lease");},
     async()=>{throw Error("obsolete pairing");});
   const client=new BackgroundStateClient(runtime);
-  await client.set("perch:pairing",{schemaVersion:1,fixture:true});
-  assert.deepEqual(await client.get("perch:pairing"),{schemaVersion:1,fixture:true});
+  for(const key of ['perch:pairing','perch:suggested-origin','perch:transport-failures-v1']){
+    await store.set(key,'preserved fixture');
+    await assert.rejects(()=>client.set(key,'replacement'),/denied/i);
+    await assert.rejects(()=>client.get(key),/denied/i);
+    await assert.rejects(()=>client.delete(key),/denied/i);
+    assert.equal(await store.get(key),'preserved fixture');
+  }
   await assert.rejects(()=>client.get("perch:binding-v2:"+currentScope.installationId+":workspace:1:1:"+"a".repeat(64)+":epoch:1:root:local"));
 });
 

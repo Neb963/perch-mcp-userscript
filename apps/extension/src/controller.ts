@@ -21,7 +21,7 @@ import {
   type HistoricalRecoveryInspection, type HistoricalRecoveryRecord, type HistoricalRecoveryScope,
 } from './historical-recovery.js';
 import { NativeLifecycle } from "./lifecycle.js";
-import { GatewayTransport, TransportError } from "./transport.js";
+import { TransportError,type GatewaySessionTransport } from "./transport.js";
 import { ArtifactStore } from "./artifacts.js";
 import {
   BrowserError,
@@ -123,7 +123,7 @@ export class BrowserController {
   constructor(
     readonly adapter: NativeAdapter,
     readonly store: KeyValueStore,
-    readonly transport: GatewayTransport,
+    readonly transport: GatewaySessionTransport,
     readonly tools?: AdditionalTools,
     readonly status: (state: ControllerStatus) => void = () => {},
     readonly lifecycle?: NativeLifecycle,

@@ -47,8 +47,7 @@ const digest=/^[a-f0-9]{64}$/;
 const generation=/^(?:0|[1-9][0-9]{0,15})$/;
 const bound=/^perch:binding-v2:([A-Za-z0-9_-]{1,128}):([A-Za-z0-9_-]{1,128}):(0|[1-9][0-9]{0,15}):(0|[1-9][0-9]{0,15}):([a-f0-9]{64}):epoch:([1-9][0-9]{0,15}):(.+)$/;
 const globalKeys=new Set([
-  "perch:installation-id","perch:pairing","perch:suggested-origin",
-  "perch:transport-failures-v1","perch:last-connected-workspace",
+  "perch:installation-id","perch:last-connected-workspace",
   "perch:fetch-approved-hosts",
 ]);
 const inaccessiblePrefixes=[
@@ -56,6 +55,7 @@ const inaccessiblePrefixes=[
   "perch:manager-draft:","perch:artifact:","perch:artifacts:",
   "perch:backup-signing-key:",
 ];
+const currentCompatibility=['workspace:','artifact:','artifacts:','manager-draft:'];
 const writePermission = (scope:VerifiedStorageScope) =>
   scope.permissions.includes("WRITE_SOURCE");
 /** Conservative prefix and operation classifier; does not itself authorize.
@@ -102,12 +102,9 @@ export function classifyScopedKey(
     // storage write/delete may never forge, replace or erase the fence.
     if(suffix==="superseded"&&op!=="get"&&op!=="list")return "deny";
     if(suffix.startsWith("compat:")){
-      if(suffix.startsWith('compat:backup-signing-key:'))return 'deny';
       if(epoch===1&&suffix.startsWith('compat:lifecycle:'))return 'current';
-      if(epoch<scope.epoch)return op==="get"?"historical-read":"deny";
-      // A locally staged journal, draft or artifact never authorizes any
-      // provider mutation; its caller must independently hold READ_SOURCE.
-      return "current";
+      const logical=suffix.slice('compat:'.length);
+      return epoch===scope.epoch&&currentCompatibility.some(prefix=>logical.startsWith(prefix))?'current':'deny';
     }
     if(epoch<scope.epoch)return op==="get"?"historical-read":"deny";
     if(op==="set"||op==="delete")
@@ -149,7 +146,7 @@ export function filterScopedKeys(keys:readonly string[],scope:VerifiedStorageSco
     if(key.includes(":compat:backup-signing-key:"))return false;
     const classification=classifyScopedKey(key,"get",scope,now);
     return classification==="current"||classification==="historical-read"||
-      classification==="global"&&key!=="perch:installation-id"&&key!=="perch:pairing";
+      classification==="global"&&key!=="perch:installation-id";
   });
 }
 

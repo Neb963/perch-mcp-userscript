@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {BackgroundGatewayClient,installGatewayControl} from '../../apps/extension/src/gateway-control.js';
+import {type ExtensionRuntime,type ExtensionSender} from '../../apps/extension/src/state-broker.js';
+import {MemoryStore} from '../../apps/extension/src/storage.js';
+import type {Pairing} from '../../apps/extension/src/transport.js';
+
+const origin='https://gateway.fixture.test';
+const editor:ExtensionSender={id:'fixture-extension',frameId:0,documentId:'fixture-document',origin:'https://perchance.org',
+  url:'https://perchance.org/editor',tab:{id:5,url:'https://perchance.org/editor'}};
+
+test('REM-R40 background Gateway commands preserve paired credentials without revealing them to editor messages',async()=>{
+  const store=new MemoryStore(),installation=crypto.randomUUID();
+  await store.set('perch:installation-id',installation);
+  const prior:Pairing={schemaVersion:1,origin,browserInstallationId:installation,pairingInstanceId:crypto.randomUUID(),
+    adminCredential:'a'.repeat(43),executionCredential:'x'.repeat(43)};
+  const next={adminCredential:'b'.repeat(43),executionCredential:'y'.repeat(43)};
+  await store.set('perch:pairing',prior);
+  let sender=editor,active=true,pairingChanges=0;
+  let listener:Parameters<ExtensionRuntime['onMessage']['addListener']>[0]|undefined;
+  const replies:unknown[]=[];
+  const runtime:ExtensionRuntime={id:editor.id!,onMessage:{addListener:callback=>{listener=callback;}},async sendMessage(message){
+    const reply=await listener?.(message,sender);replies.push(reply);return reply;
+  }};
+  const observed:{path:string;authorization:string|null}[]=[];
+  let settlePoll:(()=>void)|undefined;
+  const pollStarted=new Promise<void>(resolve=>{settlePoll=resolve;});
+  const fetcher:typeof fetch=async(input,init)=>{
+    const address=new URL(String(input)),headers=new Headers(init?.headers);
+    assert.equal(address.origin,origin);
+    assert.equal(init?.redirect,'error');
+    observed.push({path:address.pathname,authorization:headers.get('Authorization')});
+    if(address.pathname==='/api/v1/admin/recover')return Response.json(next);
+    if(address.pathname==='/api/v1/admin/resources/export')return new Response(new Uint8Array([0,5,255]));
+    if(address.pathname==='/api/v1/tab/poll'){
+      settlePoll?.();
+      return new Promise((_resolve,reject)=>init!.signal!.addEventListener('abort',()=>reject(init!.signal!.reason),{once:true}));
+    }
+    return Response.json({exact:true});
+  };
+  const verified=async(current:ExtensionSender)=>active&&current.documentId===editor.documentId&&current.tab?.id===editor.tab?.id;
+  installGatewayControl(runtime,store,verified,()=>{pairingChanges++;},fetcher);
+  const client=new BackgroundGatewayClient(runtime),stale=new BackgroundGatewayClient(runtime);
+  await Promise.all([client.initialize(),stale.initialize()]);
+  assert.deepEqual(client.configuration(),{origin,paired:true,browserInstallationId:installation,pairingInstanceId:prior.pairingInstanceId});
+  assert.equal(await client.installationId(),installation);
+  assert.deepEqual(await client.request('GET','/api/v1/admin/state'),{exact:true});
+  assert.deepEqual(await client.tab('/api/v1/tab/rebind-proof',{}),{exact:true});
+  assert.deepEqual(await client.exportResources(),new Uint8Array([0,5,255]));
+  await assert.rejects(client.request('POST','/api/v1/admin/recover',{}),{code:'PATH_DENIED'});
+  await assert.rejects(client.request('POST','/api/v1/admin/pair',{}),{code:'PATH_DENIED'});
+  const abort=new AbortController();
+  const poll=client.tab('/api/v1/tab/poll',{},'l'.repeat(43),{signal:abort.signal});
+  await pollStarted;
+  abort.abort();
+  await assert.rejects(poll,{code:'CANCELLED'});
+
+  const before=observed.length;
+  for(const wrong of [{...editor,id:'page-world'}, {...editor,url:'moz-extension://fake/manager.html'},
+    {...editor,tab:{...editor.tab,id:9}},{...editor,documentId:'retired-document'}]){
+    sender=wrong;
+    await assert.rejects(client.request('GET','/api/v1/admin/state'),{code:'SENDER_DENIED'});
+  }
+  sender=editor;active=false;
+  await assert.rejects(client.request('GET','/api/v1/admin/state'),{code:'SENDER_DENIED'});
+  active=true;
+  assert.equal(observed.length,before);
+  await client.recover(origin,'r'.repeat(43));
+  await assert.rejects(stale.request('GET','/api/v1/admin/state'),{code:'PAIRING_APPROVAL_REQUIRED'});
+  assert.equal(pairingChanges,1);
+  const persisted=await store.get<Pairing>('perch:pairing');
+  assert.deepEqual(persisted,{...prior,...next,pairingInstanceId:client.configuration().pairingInstanceId});
+  assert.notEqual(persisted?.pairingInstanceId,prior.pairingInstanceId);
+  assert.deepEqual(observed,[
+    {path:'/api/v1/admin/state',authorization:'Bearer '+prior.adminCredential},
+    {path:'/api/v1/tab/rebind-proof',authorization:'Bearer '+prior.executionCredential},
+    {path:'/api/v1/admin/resources/export',authorization:'Bearer '+prior.adminCredential},
+    {path:'/api/v1/tab/poll',authorization:'Bearer '+'l'.repeat(43)},
+    {path:'/api/v1/admin/recover',authorization:null},
+  ]);
+  const publicBytes=JSON.stringify(replies);
+  for(const secret of [prior.adminCredential,prior.executionCredential,next.adminCredential,next.executionCredential])
+    assert.ok(!publicBytes.includes(secret));
+
+  installGatewayControl(runtime,store,verified,()=>{pairingChanges++;},fetcher);
+  const restarted=new BackgroundGatewayClient(runtime);
+  await restarted.initialize();
+  assert.equal(restarted.configuration().pairingInstanceId,persisted?.pairingInstanceId);
+  assert.deepEqual(await restarted.request('GET','/api/v1/admin/state'),{exact:true});
+  assert.equal(observed.at(-1)?.authorization,'Bearer '+next.adminCredential);
+});

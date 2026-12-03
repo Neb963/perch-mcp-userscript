@@ -2825,6 +2825,30 @@
       "description": "Verify closed transition commands, namespace isolation and preservation of malformed retained records"
     },
     {
+      "id": "SCOPE-007:background-gateway-control",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-gateway-control.test.ts",
+      "name": "REM-R40 background Gateway commands preserve paired credentials without revealing them to editor messages",
+      "description": "Verify existing credentials, exact sender and pairing generation, cancellation and credential-free responses across restart"
+    },
+    {
+      "id": "SCOPE-007:private-pairing-keys",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-extension-broker.test.ts",
+      "name": "pairing credentials and transport metadata deny generic access even before a lease",
+      "description": "Reject generic reads and writes while preserving the original private records"
+    },
+    {
+      "id": "SCOPE-007:retired-compatibility",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-scope.test.ts",
+      "name": "REM-R40 retired and unrecognized compatibility aliases have no generic storage authority",
+      "description": "Reject old and unknown aliases and retain the intentionally stable lifecycle namespace"
+    },
+    {
       "id": "SCOPE-007:background-archive-signing",
       "clauses": [
         "SCOPE-007"

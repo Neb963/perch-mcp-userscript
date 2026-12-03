@@ -1,8 +1,9 @@
 import {startPerchMcpExtension,type BrowserPlatform} from "../../apps/extension/src/main.js";
 import type {WorkspaceTransitionReceipt} from '../../apps/extension/src/editor-manager.js';
+import {GatewayTransport} from '../../apps/extension/src/transport.js';
 // Only bundled by synthetic tests, never a packaged extension entrypoint.
-declare const __fixturePlatform:Omit<BrowserPlatform,'operatorStop'|'operatorTransition'>;
-startPerchMcpExtension({...__fixturePlatform,async operatorStop(scope,workspace,action){
+declare const __fixturePlatform:Omit<BrowserPlatform,'gateway'|'operatorStop'|'operatorTransition'>;
+startPerchMcpExtension({...__fixturePlatform,gateway:new GatewayTransport(__fixturePlatform.store),async operatorStop(scope,workspace,action){
   const key='perch:operator-stop:'+scope+':'+workspace,store=__fixturePlatform.store;
   if(action==='read')return await store.get(key)===true;
   if(action==='clear')await store.delete(key);

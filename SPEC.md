@@ -169,6 +169,8 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **SCOPE-007.05** [Unit] Sign and verify source archives in the background under current approved pairing and exact Binding authority. Preserve the original signing key and deny generic reads, writes, deletes and enumeration. Cases: `SCOPE-007:background-archive-signing`.
 - **SCOPE-007.06** [Unit] Read, record and clear Workspace Stop through the dedicated background command under the exact approved pairing and verified active document. Deny generic access to Stop keys and preserve the conservative interpretation of an older marker. Cases: `SCOPE-007:background-workspace-stop`.
 - **SCOPE-007.07** [Unit] Retain, list and retire exact Workspace transition locators through the dedicated background command. Deny generic access, reject conflicting reuse, and preserve malformed retained records for recovery. Cases: `SCOPE-007:background-workspace-transitions`.
+- **SCOPE-007.08** [Unit] Keep the persisted Gateway credentials in background-only storage. Accept closed Gateway commands from the verified current editor document. Bind authenticated requests to the observed pairing generation and keep pairing and recovery responses private. Cases: `SCOPE-007:background-gateway-control`, `SCOPE-007:private-pairing-keys`.
+- **SCOPE-007.09** [Unit] Expose only current, recognized compatibility aliases through the generic broker. Preserve the stable Binding lifecycle record and retain retired aliases for authenticated recovery. Cases: `SCOPE-007:retired-compatibility`.
 
 
 ## Public MCP contract (MCP)

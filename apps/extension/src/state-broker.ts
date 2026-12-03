@@ -362,7 +362,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           await verify(true);
           return {ok:true,requestId};
         }
-        if(key.startsWith(STOP_MARKER_PREFIX)||key.startsWith(LEGACY_STOP_PREFIX)||key.startsWith(TRANSITION_PREFIX))
+        if(['perch:pairing','perch:suggested-origin','perch:transport-failures-v1'].includes(key)||
+            key.startsWith(STOP_MARKER_PREFIX)||key.startsWith(LEGACY_STOP_PREFIX)||key.startsWith(TRANSITION_PREFIX))
           return {ok:false,requestId,code:'SCOPE_DENIED'};
         if(req.op==="compute_private"||req.op==="stage_write"||req.op==="write_private"||req.op==="journal_get"||req.op==="journal_set"){
           const id=journalOperationId(key);

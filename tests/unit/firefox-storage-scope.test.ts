@@ -98,6 +98,23 @@ test("Workspace-only legacy bytes and names remain quarantined even after reassi
   }
 });
 
+test('REM-R40 retired and unrecognized compatibility aliases have no generic storage authority',()=>{
+  for(const suffix of ['compat:workspace:workspaceA:old','compat:artifact:old','compat:manager-draft:v2:old']){
+    const retired=key(own,'workspaceA',3,5,hash,6,suffix);
+    const current=key(own,'workspaceA',3,5,hash,7,suffix);
+    for(const action of ['get','list','set','delete'] as const){
+      assert.equal(classifyScopedKey(retired,action,scope),'deny');
+      assert.equal(classifyScopedKey(current,action,scope),'current');
+    }
+    assert.deepEqual(filterScopedKeys([retired,current],scope),[current]);
+  }
+  for(const suffix of ['compat:extension:pairing','compat:unrecognized:persistent','compat:backup-signing-key:'+own]){
+    const hidden=key(own,'workspaceA',3,5,hash,7,suffix);
+    for(const action of ['get','list','set','delete'] as const)assert.equal(classifyScopedKey(hidden,action,scope),'deny');
+  }
+  assert.equal(classifyScopedKey(key(own,'workspaceA',3,5,hash,1,'compat:lifecycle:hold'),'get',scope),'current');
+});
+
 test("operator install signing key is neither foreign-accessible nor a wildcard for metadata",()=>{
   const signer=key(own,"workspaceA",3,5,hash,1,"compat:backup-signing-key:"+own);
   for(const op of ["get","set","delete","list"] as const)assert.equal(classifyScopedKey(signer,op,scope),"deny");

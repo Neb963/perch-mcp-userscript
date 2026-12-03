@@ -7,6 +7,7 @@ import { inspectNativeRecovery,nativeRecoveryPaths } from "./native-recovery-pro
 import { resolveNativePageRealm } from "./page-context.js";
 import { BackgroundStateClient,type ExtensionRuntime,
   type ExtensionSender } from "./state-broker.js";
+import { BackgroundGatewayClient } from './gateway-control.js';
 import { BOOT_CHANNEL } from "./activation-handler.js";
 import { INSTALLATION_KEY } from "./activation.js";
 import { APP_VERSION } from "../../../packages/contracts/src/index.js";
@@ -106,6 +107,7 @@ async function bootstrap():Promise<void>{
   }
   const platform:BrowserPlatform={
     store,page,
+    gateway:new BackgroundGatewayClient(browser.runtime),
     storageLease:store,
     operatorStop:(scope,workspace,action)=>store.operatorStop(scope,workspace,action),
     operatorTransition:(scope,command)=>store.operatorTransition(scope,command),

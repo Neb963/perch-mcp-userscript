@@ -6,7 +6,7 @@ import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import type { ComputeWorkerLike } from "./compute.js";
 import type { PreviewCapturePort } from "./development-preview.js";
-import { GatewayTransport, TransportError, gatewayOrigin } from "./transport.js";
+import { TransportError, gatewayOrigin,type GatewaySessionTransport } from "./transport.js";
 import { BrowserController } from "./controller.js";
 import { DocumentDraftStore } from "./resource-drafts.js";
 import { RuntimeTools } from "./runtime-tools.js";
@@ -22,6 +22,7 @@ import {
 /** Only isolated browser-platform entrypoints may supply this contract. */
 export interface BrowserPlatform {
   readonly store: KeyValueStore;
+  readonly gateway:GatewaySessionTransport;
   readonly page: unknown;
   readonly cloneInto: (value: unknown, target: unknown) => unknown;
   readonly environment: {
@@ -69,7 +70,7 @@ async function start(platform: BrowserPlatform): Promise<void> {
   )
     return;
   const store: KeyValueStore = platform.store;
-  const transport = new GatewayTransport(store);
+  const transport = platform.gateway;
   async function controlScope() {
     const config = transport.configuration();
     if (!config.paired || !config.browserInstallationId)

@@ -12,6 +12,7 @@ import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL, NATIVE_REC
 import { FirefoxStorageLeaseAuthority, StorageProofError, SCOPE_CHANNEL,
   PAIRING_APPROVAL_CHANNEL, type LeaseFetcher } from "./storage-lease-authority.js";
 import { installExtensionRecoveryReader } from "./recovery-handler.js";
+import { installGatewayControl } from './gateway-control.js';
 import { StorageQuotaError } from "./binding-physical-usage.js";
 import { validNativeRecoveryObservation,type NativeRecoveryReader,type NativeRecoveryObservation } from "./native-recovery-proof.js";
 
@@ -109,6 +110,8 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   createComputeWorker?:()=>BridgedComputeWorker):ExtensionActivation{
   const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
   const activation=new ExtensionActivation(store,()=>leaseAuthority.clearAll());
+  installGatewayControl(api.runtime,store,sender=>verifyActiveEditorDocument(api,sender,activation),
+    ()=>leaseAuthority.clearAll());
   api.runtime.onConnect?.addListener((port)=>{
     if(port.name===LEASE_LIFECYCLE_CHANNEL){
       const sender=port.sender;
