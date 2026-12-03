@@ -76,6 +76,115 @@ test('Stop during an in-flight claim fences late lease and releases it without r
  assert.equal(releases[0]!.credential,'late-secret');
 });
 
+test('REM-R01 malformed claim expiry, revision and permissions cannot publish a connected session',async()=>{
+ for(const change of [
+   {expiresAt:Infinity},{expiresAt:Date.now()-1},{epoch:Number.MAX_SAFE_INTEGER+1},{bindingRevision:-1},
+   {permissions:['READ_SOURCE','READ_SOURCE']},{permissions:['UNKNOWN_PERMISSION']},{notifications:{version:2}},
+ ]){
+   const f=fixture();
+   f.transport.tab=async(path)=>{
+     f.paths.push(path);
+     return {workspaceId:'w',epoch:1,bindingRevision:1,tabInstanceId:f.controller.tabInstanceId,
+       leaseCredential:'fixture-only',expiresAt:Date.now()+120000,permissions:['READ_SOURCE'],...change};
+   };
+   await assert.rejects(f.controller.attach(f.workspace),{code:'INVALID_RESPONSE'});
+   assert.equal(f.controller.diagnostics().leasePresent,false);
+   assert.equal(f.states.some(state=>state.connection==='connected'),false);
+   assert.deepEqual(f.paths,['/api/v1/tab/claim']);
+ }
+});
+
+test('REM-R01 failed preflight leaves the original working generation and lease in place',async()=>{
+ const f=fixture(false);
+ const lease={workspaceId:'old-workspace',epoch:7,bindingRevision:2,tabInstanceId:f.controller.tabInstanceId,
+   leaseCredential:'old-lease',expiresAt:Date.now()+120000,permissions:['READ_SOURCE']};
+ const internal=f.controller as unknown as {lease:typeof lease;stopped:boolean;connectionGeneration:number;
+   updateStatus(state:{connection:string;workspace:string}):void};
+ internal.lease=lease;internal.stopped=false;internal.connectionGeneration=7;
+ internal.updateStatus({connection:'connected',workspace:'old-workspace'});
+ await assert.rejects(f.controller.attach(f.workspace),{code:'NATIVE_EDITOR_NOT_READY'});
+ assert.equal(internal.connectionGeneration,7);
+ assert.equal(internal.lease,lease);
+ assert.equal(internal.stopped,false);
+ assert.equal(f.controller.diagnostics().connection,'connected');
+ assert.equal(f.controller.diagnostics().workspaceId,'old-workspace');
+ assert.deepEqual(f.paths,[]);
+});
+
+test('REM-R01 Stop during native preflight owns the final status and prevents a stale claim',async()=>{
+ const f=fixture();
+ const internal=f.controller as unknown as {adapter:{probe():Promise<unknown>}};
+ let settle!:(value:unknown)=>void;
+ internal.adapter.probe=()=>new Promise(resolve=>{settle=resolve;});
+ const connecting=f.controller.attach(f.workspace);
+ await f.controller.pause();
+ settle({ready:false});
+ await connecting;
+ assert.equal(f.controller.diagnostics().connection,'paused');
+ assert.equal(f.controller.diagnostics().leasePresent,false);
+ assert.deepEqual(f.paths,[]);
+});
+
+test('REM-R01 a stale poll cannot publish state or fetch with the replacement lease',async()=>{
+ const f=fixture();
+ const old={workspaceId:'w',epoch:1,bindingRevision:1,tabInstanceId:f.controller.tabInstanceId,
+   leaseCredential:'old-lease',expiresAt:Date.now()+120000,permissions:['READ_SOURCE']};
+ const newer={...old,epoch:2,leaseCredential:'new-lease'};
+ const internal=f.controller as unknown as {lease:typeof old;stopped:boolean;poll:()=>Promise<void>};
+ internal.lease=old;internal.stopped=false;
+ let resolveOld!:(value:unknown)=>void;
+ let requested!:()=>void;
+ const started=new Promise<void>(resolve=>{requested=resolve;});
+ f.transport.tab=async(path,_body,credential)=>{
+   assert.equal(path,'/api/v1/tab/poll');
+   assert.equal(credential,'old-lease');
+   f.paths.push(path);
+   requested();
+   return new Promise(resolve=>{resolveOld=resolve;});
+ };
+ const running=internal.poll();
+ await started;
+ internal.lease=newer;
+ const before=f.controller.diagnostics();
+ resolveOld({operations:[],expiresAt:old.expiresAt+60000});
+ await running;
+ assert.equal(f.controller.diagnostics().lastPollSuccessAt,before.lastPollSuccessAt);
+ assert.deepEqual(f.paths,['/api/v1/tab/poll']);
+ assert.deepEqual(f.states,[]);
+ assert.equal(newer.expiresAt,old.expiresAt);
+});
+
+test('REM-R01 an obsolete renewal neither blocks nor clears a replacement renewal',async()=>{
+ const f=fixture();
+ const old={workspaceId:'w',epoch:1,bindingRevision:1,tabInstanceId:f.controller.tabInstanceId,
+   leaseCredential:'old-lease',expiresAt:Date.now()+120000,permissions:['READ_SOURCE']};
+ const newer={...old,epoch:2,leaseCredential:'new-lease'};
+ const internal=f.controller as unknown as {lease:typeof old;stopped:boolean;renew:(lease:typeof old)=>Promise<void>};
+ internal.lease=old;internal.stopped=false;
+ const long=old.expiresAt+30000;
+ const received:string[]=[];
+ const settle=new Map<string,(result:unknown)=>void>();
+ f.transport.tab=async(path,_body,credential)=>{
+   assert.equal(path,'/api/v1/tab/heartbeat');
+   received.push(credential!);
+   return new Promise(resolve=>settle.set(credential!,resolve));
+ };
+ const original=internal.renew(old);
+ internal.lease=newer;
+ const replacement=internal.renew(newer);
+ settle.get('old-lease')!({expiresAt:long,permissions:[]});
+ await original;
+ const duplicate=internal.renew(newer);
+ assert.deepEqual(received,['old-lease','new-lease']);
+ await duplicate;
+ settle.get('new-lease')!({expiresAt:long,permissions:['READ_SOURCE']});
+ await replacement;
+ assert.deepEqual(received,['old-lease','new-lease']);
+ assert.equal(newer.expiresAt,long);
+ assert.deepEqual(old.permissions,['READ_SOURCE']);
+ assert.notEqual(old.expiresAt,long);
+});
+
 test('gateway 500 during a valid lease degrades heartbeat without permanently blocking the agent',async()=>{
  const f=fixture();
  const lease={workspaceId:'w',epoch:1,bindingRevision:1,

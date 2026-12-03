@@ -1,13 +1,13 @@
 import { browserEnvelopeV2, MAX_SEGMENT_LIFETIME_MS, segmentWindowSchema, stagedPublicationPayload, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
 import { retainSegmentPermit } from './segment-invocation.js';
-import { parseTarget, type CapabilityObservation } from '../../../packages/contracts/src/target.js';
+import { parseTarget, v2Permissions, type CapabilityObservation } from '../../../packages/contracts/src/target.js';
 import { executeDevelopment, successfulDevelopmentEffect, type DevelopmentContext } from './development-v2.js';
 import { ExecutionError } from './compute.js';
 import { operationDigestMatches, type BatchPublicationReceipt, type PostResponseReceipt } from './operation-journal-access.js';
 import type { NotificationChannel } from "./notifications.js";
 import { isRetryableGatewayFailure } from "./connection-failures.js";
 import { uploadCaptureImageResult } from "./image-transfer.js";
-import { errorCodes, ToolError } from "../../../packages/contracts/src/index.js";
+import { errorCodes, permissions, ToolError } from "../../../packages/contracts/src/index.js";
 import { canonicalOperationJson, captureElapsedDeadline, versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { NativeAdapter } from "./adapter.js";
@@ -61,6 +61,19 @@ interface Lease {
   permissions: string[];
   notifications?: { version: 1 };
 }
+function leasePermissions(values:unknown,scoped:boolean):values is string[]{
+  const allowed:readonly string[]=scoped?v2Permissions:permissions;
+  return Array.isArray(values)&&values.length<=allowed.length&&
+    values.every(value=>typeof value==='string'&&allowed.includes(value))&&new Set(values).size===values.length;
+}
+function waitForPollRetry(delay:number,signal?:AbortSignal):Promise<void>{
+  if(signal?.aborted)return Promise.resolve();
+  return new Promise(resolve=>{
+    const finish=()=>{clearTimeout(timer);signal?.removeEventListener('abort',finish);resolve();};
+    const timer=setTimeout(finish,delay);
+    signal?.addEventListener('abort',finish,{once:true});
+  });
+}
 const ACTIVE_OPERATION_HEARTBEAT_MS = 5000;
 interface ScopedOperationControl {
   lease: Lease;
@@ -106,7 +119,7 @@ export class BrowserController {
   private heartbeat?: ReturnType<typeof setInterval>;
   private pollAbort?: AbortController;
   private push?: NotificationChannel;
-  private renewalInFlight = false;
+  private renewingLease?:Lease;
   private lastCapabilityKey?: string;
   private capabilityRefreshPending = false;
   private consecutivePollFailures = 0;
@@ -117,6 +130,7 @@ export class BrowserController {
   private stopped = true;
   /** Monotonic attachment generation. A late claim must never undo Pause. */
   private connectionGeneration = 0;
+  private attachGeneration = 0;
   private lastAttachStage: string | null = null;
   private lastAttachCode: string | null = null;
   private executing = false;
@@ -177,7 +191,11 @@ export class BrowserController {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId))
       throw Object.assign(new Error("Choose a valid Workspace."), {code: "INVALID_INPUT"});
     const previousStatus = this.currentStatus;
-    const generation = ++this.connectionGeneration;
+    const attempt = ++this.attachGeneration;
+    let claimGeneration:number|undefined;
+    let published=false;
+    const currentAttempt=()=>attempt===this.attachGeneration&&
+      (claimGeneration===undefined||this.connectionGeneration===claimGeneration);
     let stage = "NATIVE_EDITOR";
     this.lastAttachCode = null;
     this.lastAttachStage = stage;
@@ -187,6 +205,7 @@ export class BrowserController {
       // Read-only preflight BEFORE releasing any existing lease: a missing
       // native editor must not silently replace the UI with `paused`.
       const probe = await this.adapter.probe();
+      if(!currentAttempt())return;
       if (!probe.ready || !probe.identity)
         throw Object.assign(new Error("This page is not a ready Perchance editor. Open your generator's Edit view and reconnect."),
           {code:"NATIVE_EDITOR_NOT_READY"});
@@ -197,6 +216,7 @@ export class BrowserController {
         throw Object.assign(new Error("This Workspace targets a different generator or draft. Use its explicit Bind action; connection cannot replace it."),
           {code:"BINDING_MISMATCH"});
       const installationId = await this.transport.installationId();
+      if(!currentAttempt())return;
       if ((binding as {browserInstallationId?:unknown}).browserInstallationId !== installationId)
         throw Object.assign(new Error("This Workspace belongs to another browser installation. Rebind explicitly to revoke old Grants."),
           {code:"BINDING_MISMATCH"});
@@ -209,25 +229,27 @@ export class BrowserController {
       // Local intent concerns source writes only. Never fail the entire agent
       // connection because one old journal requires native /src byte readback.
       // The VFS and Save path independently fence any unresolved mutation.
-      this.localPendingHolds = null;
-      this.localRecoveryWarning = null;
-      this.sourceReadback = {state:'not-checked'};
-      try { if (candidateVfs) this.localPendingHolds = (await candidateVfs.unresolved()).length; }
+      let candidateHolds:number|null=null;
+      let candidateWarning:string|null=null;
+      try { if (candidateVfs) candidateHolds = (await candidateVfs.unresolved()).length; }
       catch (error) {
-        this.localRecoveryWarning = error instanceof Error ? error.name : 'LOCAL_STORE_UNAVAILABLE';
+        candidateWarning = error instanceof Error ? error.name : 'LOCAL_STORE_UNAVAILABLE';
       }
-      if (generation !== this.connectionGeneration) return;
+      if(!currentAttempt())return;
+      if(this.executing||this.operatorWork)
+        throw new BrowserError('TAB_BUSY','The working connection started an operation during preflight.');
       // Pause is only reached after a complete native and local preflight.
       // Its intermediate status must not be mistaken for a requested Stop.
-      await this.pause();
-      const claimGeneration = this.connectionGeneration;
-      if (claimGeneration !== generation + 1) return;
+      claimGeneration=this.connectionGeneration+1;
+      await this.retireConnection(false);
+      if(!currentAttempt())return;
       this.updateStatus({connection:"connecting",workspace:workspaceId,
         reason:"Requesting the verified editor lease."});
       const claimBinding = {...identity,browserInstallationId:installationId};
       stage = "GATEWAY_CLAIM";
       this.lastAttachStage = stage;
       if(this.storageLease)await this.transport.requireXpiWriterFence();
+      if(!currentAttempt())return;
       const claim = (await this.transport.tab("/api/v1/tab/claim", {
         workspaceId, binding: claimBinding, tabInstanceId: this.tabInstanceId,
         adapterVersion: scoped ? "2" : "1",
@@ -236,8 +258,12 @@ export class BrowserController {
       })) as Lease;
       if (!claim || claim.workspaceId !== workspaceId ||
           claim.tabInstanceId !== this.tabInstanceId ||
-          !Number.isInteger(claim.epoch) || claim.epoch < 1 ||
-          !claim.leaseCredential || !Array.isArray(claim.permissions) ||
+          !Number.isSafeInteger(claim.epoch) || claim.epoch < 1 ||
+          !Number.isSafeInteger(claim.bindingRevision) || claim.bindingRevision<0 ||
+          !Number.isSafeInteger(claim.expiresAt) || claim.expiresAt<=Date.now() ||
+          typeof claim.leaseCredential!=='string'||!/^[A-Za-z0-9._~-]{1,256}$/.test(claim.leaseCredential)||
+          !leasePermissions(claim.permissions,scoped) ||
+          (claim.notifications!==undefined&&(!claim.notifications||claim.notifications.version!==1)) ||
           (claim.segmentActionVersion!==undefined&&claim.segmentActionVersion!==2) ||
           (claim.captureFlightVersion!==undefined&&(claim.captureFlightVersion!==1||claim.segmentActionVersion!==2)) ||
           (claim.previewIntentVersion!==undefined&&(claim.previewIntentVersion!==1||claim.segmentActionVersion!==2)) ||
@@ -247,13 +273,17 @@ export class BrowserController {
           (claim.terminalAckVersion!==undefined&&(claim.terminalAckVersion!==1||claim.contractVersion!==2)) ||
           (this.storageLease && claim.xpiWriterExclusionVersion!==1) ||
           (scoped ? claim.contractVersion !== 2 || claim.installationId !== installationId ||
+            typeof claim.connectorId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(claim.connectorId)||
+            (workspace.connectorId!==undefined&&claim.connectorId!==workspace.connectorId)||
             claim.generatorId !== identity.generatorId || claim.draftId !== identity.draftId ||
+            !Number.isSafeInteger(claim.assignmentGeneration)||claim.assignmentGeneration!<1||
+            !Number.isSafeInteger(claim.bindingGeneration)||claim.bindingGeneration!<1||
             claim.assignmentGeneration !== workspace.assignmentGeneration || claim.bindingGeneration !== workspace.bindingGeneration :
             claim.contractVersion !== undefined))
         throw Object.assign(new Error("Gateway lease response is invalid."),{code:"INVALID_RESPONSE"});
       // Pause/Stop may race a slow claim reply. Never revive the old tab;
       // attempt a best-effort release using only the returned lease secret.
-      if (claimGeneration !== this.connectionGeneration) {
+      if (!currentAttempt()) {
         try { await this.transport.tab("/api/v1/tab/release",{
           workspaceId:claim.workspaceId,epoch:claim.epoch,
           tabInstanceId:claim.tabInstanceId,
@@ -272,14 +302,13 @@ export class BrowserController {
           bindingRevision:claim.bindingRevision,
         });}
         catch(error){
-          if(claimGeneration===this.connectionGeneration)
+          if(currentAttempt())
             await this.storageLease.unbindLease().catch(()=>{});
           try{await this.transport.tab("/api/v1/tab/release",
             this.ids(claim),claim.leaseCredential);}catch{/* Expiry remains authoritative. */}
           throw error;
         }
-        if(claimGeneration!==this.connectionGeneration){
-          await this.storageLease.unbindLease().catch(()=>{});
+        if(!currentAttempt()){
           try{await this.transport.tab("/api/v1/tab/release",
             this.ids(claim),claim.leaseCredential);}catch{}
           return;
@@ -296,21 +325,23 @@ export class BrowserController {
           generatorId: identity.generatorId, draftId: identity.draftId};
         try {
           const storageScope = await resolveBindingStorage(storageIdentity, () => undefined, true);
+          if(!currentAttempt())throw new BrowserError('STALE_EPOCH','The attach attempt was replaced.');
           const canRead=claim.permissions.includes('READ_SOURCE');
           const canWrite=canRead&&claim.permissions.includes('WRITE_SOURCE');
           candidateVfs = await VirtualFileSystem.openBound(this.adapter, this.store, storageIdentity, {
             readOnly:!canWrite,attachReadOnly:canRead&&!canWrite,assertCurrent: async () => {
-            if (this.lease !== claim || claimGeneration !== this.connectionGeneration || claim.expiresAt <= Date.now())
+            if (this.lease!==claim||claimGeneration!==this.connectionGeneration||!published&&!currentAttempt()||claim.expiresAt<=Date.now())
               throw new BrowserError('STALE_EPOCH', 'Binding storage writer has lost its lease.');
             await this.adapter.assertIdentity();
             if ((canRead&&await hasHistoricalEpochFence(this.store, storageScope.epochPrefix, claim.epoch)) ||
-                this.lease !== claim || claimGeneration !== this.connectionGeneration || claim.expiresAt <= Date.now())
+                this.lease!==claim||claimGeneration!==this.connectionGeneration||!published&&!currentAttempt()||claim.expiresAt<=Date.now())
               throw new BrowserError('STALE_EPOCH', 'Binding storage writer changed during native identity verification.');
           } });
-          this.localPendingHolds = canRead ? (await candidateVfs.unresolved()).length : null;
+          candidateHolds = canRead ? (await candidateVfs.unresolved()).length : null;
+          if(!currentAttempt())throw new BrowserError('STALE_EPOCH','The attach attempt was replaced.');
         } catch (error) {
           let failure = error;
-          if (error instanceof BrowserError && error.code === 'EFFECT_UNKNOWN') {
+          if (currentAttempt()&&error instanceof BrowserError && error.code === 'EFFECT_UNKNOWN') {
             try {
               await fenceHistoricalRecoveryEpochs(this.store, storageIdentity);
             } catch (fenceError) {
@@ -325,11 +356,15 @@ export class BrowserController {
           }
           throw failure;
         }
-        if (this.lease !== claim || claimGeneration !== this.connectionGeneration) return;
+        if (this.lease!==claim||!currentAttempt())return;
       }
       const connectedVfs = candidateVfs!;
+      published=true;
       this.vfs = connectedVfs;
       this.stopped = false;
+      this.localPendingHolds=candidateHolds;
+      this.localRecoveryWarning=candidateWarning;
+      this.sourceReadback={state:'not-checked'};
       this.lastFailureCode = undefined;
       this.lastFailureConnectivityRetryable = undefined;
       this.lastCapabilityKey = undefined;
@@ -394,9 +429,7 @@ export class BrowserController {
             : `Poll stopped (${this.lastFailureCode}). Read-only reconnect will check the lease and any pending effects.`});
       });
     } catch (error) {
-      if (generation !== this.connectionGeneration &&
-          // The internal pause increments the generation exactly once.
-          generation + 1 !== this.connectionGeneration) throw error;
+      if(!currentAttempt())return;
       const code=error && typeof error==="object" && "code" in error &&
         typeof error.code==="string" ? error.code : "CONNECTION_FAILED";
       this.lastFailureCode = code;
@@ -412,6 +445,10 @@ export class BrowserController {
     }
   }
   async pause(unload = false): Promise<void> {
+    this.attachGeneration++;
+    await this.retireConnection(unload);
+  }
+  private async retireConnection(unload:boolean):Promise<void> {
     if(this.lease)this.operationTrace.record({stage:'SESSION_LOST',operationId:this.scopedControl?.operationId,
       sessionGeneration:this.lease.epoch,causeCode:'LOCAL_STOPPED',retry:'AFTER_RECONCILIATION'});
     const generation = ++this.connectionGeneration;
@@ -454,19 +491,25 @@ export class BrowserController {
     if (this.stopped || this.lease !== lease || !this.heartbeat || !this.vfs || !this.tools?.developmentCapabilities) return;
     const nextKey = JSON.stringify([this.sourceReadback.state, this.tools.developmentCapabilities(this.vfs)]);
     if (nextKey === this.lastCapabilityKey) return;
-    if (this.renewalInFlight) this.capabilityRefreshPending = true;
+    if (this.renewingLease===lease) this.capabilityRefreshPending = true;
     else void this.renew(lease);
   }
   private async renew(lease: Lease, controlOnly = false): Promise<void> {
-    if (this.stopped || this.lease !== lease || this.renewalInFlight) return;
-    this.renewalInFlight = true;
+    if (this.stopped || this.lease !== lease || this.renewingLease===lease) return;
+    this.renewingLease=lease;
     try {
       const active = this.scopedControl?.lease === lease ? this.scopedControl : undefined;
       let observation = {};
       let nextCapKey: string | undefined;
       if (lease.contractVersion === 2 && !controlOnly) {
+        const identity=this.identity;
         const current = await this.adapter.probe();
-        const same=!!(current.identity&&this.identity&&equalIdentity(current.identity,this.identity));
+        if(this.stopped||this.lease!==lease)return;
+        if(identity&&current.identity&&!equalIdentity(current.identity,identity)){
+          await this.pause();
+          return;
+        }
+        const same=!!(current.identity&&identity&&equalIdentity(current.identity,identity));
         const readable=same&&current.ready&&current.sourceRead;
         const readback=this.sourceReadback.state==='verified'&&
           Date.now()-(this.sourceReadback.observedAt??0)<120_000;
@@ -488,21 +531,18 @@ export class BrowserController {
         {...this.ids(lease), ...observation, ...(active ? {activeOperationId: active.operationId} : {})},
         lease.leaseCredential,
       )) as { expiresAt: number; permissions: string[]; workAvailable?: boolean; cancelRequestedOperationId?: string };
-      if (nextCapKey !== undefined) this.lastCapabilityKey = nextCapKey;
       if (this.stopped || this.lease !== lease) return;
       if (
-        !Number.isSafeInteger(state.expiresAt) ||
-        state.expiresAt <= Date.now()
+        !state||!Number.isSafeInteger(state.expiresAt)||state.expiresAt<=Date.now()||
+        !leasePermissions(state.permissions,lease.contractVersion===2)
       )
-        throw new Error("Expired lease.");
+        throw new Error("Invalid lease renewal.");
+      if (nextCapKey !== undefined) this.lastCapabilityKey = nextCapKey;
       lease.expiresAt = Math.max(lease.expiresAt, state.expiresAt);
       if (active && this.scopedControl === active && state.cancelRequestedOperationId === active.operationId)
         active.abort.abort(new BrowserError('CANCELLED', 'The scoped operation was cancelled.'));
       this.push?.reconcile(state.workAvailable === true);
-      if (Array.isArray(state.permissions))
-        lease.permissions = lease.permissions.filter((p) =>
-          state.permissions.includes(p),
-        );
+      lease.permissions=lease.permissions.filter(p=>state.permissions.includes(p));
     } catch (error) {
       if (this.stopped || this.lease !== lease) return;
       const code = error instanceof TransportError ? error.code : "HEARTBEAT_FAILED";
@@ -531,10 +571,12 @@ export class BrowserController {
           : `Lease renewal rejected (${code}). Inspect pending effects before reconnecting.`,
       });
     } finally {
-      this.renewalInFlight = false;
-      if (this.capabilityRefreshPending && !this.stopped && this.lease === lease) {
-        this.capabilityRefreshPending = false;
-        void this.renew(lease);
+      if(this.renewingLease===lease){
+        this.renewingLease=undefined;
+        if (this.capabilityRefreshPending && !this.stopped && this.lease === lease) {
+          this.capabilityRefreshPending = false;
+          void this.renew(lease);
+        }
       }
     }
   }
@@ -1122,16 +1164,19 @@ export class BrowserController {
     return this.artifacts.list();
   }
   private async poll(): Promise<void> {
+    const lease=this.lease,push=this.push,abort=this.pollAbort;
+    if(!lease)return;
+    const current=()=>!this.stopped&&this.lease===lease&&this.push===push&&this.pollAbort===abort&&!abort?.signal.aborted;
     let waitForNotification = false, observedRevision = 0;
-    while (!this.stopped && this.lease) {
-      const lease = this.lease, push = this.push;
+    while (current()) {
       if (push) {
         // Reconnect only between HTTP requests. Never abort a poll which may
         // already have durably dispatched an operation.
         await push.connectIfDue();
+        if(!current())return;
         if (waitForNotification && push.healthy)
-          await push.wait(observedRevision, this.pollAbort?.signal);
-        if (this.stopped || this.lease !== lease || this.push !== push) return;
+          await push.wait(observedRevision,abort?.signal);
+        if(!current())return;
       }
       const beforeFetch = push?.revision ?? 0;
       let reply: { operations?: unknown[]; expiresAt?: number };
@@ -1142,10 +1187,10 @@ export class BrowserController {
         reply = (await this.transport.tab(
           "/api/v1/tab/poll", { ...this.ids(lease),
             ...(push?.healthy || push?.immediateFallback ? { waitMs: 0 } : {}) }, lease.leaseCredential,
-          { timeoutMs: 45000, signal: this.pollAbort?.signal },
+          { timeoutMs: 45000, signal: abort?.signal },
         )) as { operations?: unknown[]; expiresAt?: number };
       } catch (error) {
-        if (this.stopped || this.lease !== lease) return;
+        if(!current())return;
         const code = error instanceof TransportError ? error.code : "POLL_FAILED";
         waitForNotification = false;
         this.lastFailureCode = code;
@@ -1167,39 +1212,33 @@ export class BrowserController {
         // Retry *only the read-only poll* and never re-ACK/replay an effect.
         const quotaDelay=error instanceof TransportError && error.connectivityRetryAfterSeconds===300 ? 300000 : 0;
         const backoff=Math.max(quotaDelay,Math.min(10000,250*2**Math.min(this.consecutivePollFailures-1,6)));
-        await new Promise((resolve) => setTimeout(resolve,Math.min(backoff,
-          Math.max(0,lease.expiresAt-Date.now()-1000))));
+        await waitForPollRetry(Math.min(backoff,Math.max(0,lease.expiresAt-Date.now()-1000)),abort?.signal);
         continue;
       }
+      if(!current())return;
+      if (!reply || !Array.isArray(reply.operations) || reply.operations.length>8)
+        throw new Error("Invalid poll response.");
       this.consecutivePollFailures = 0;
       this.lastPollSuccessAt = Date.now();
       this.lastFailureCode = undefined;
       this.lastFailureConnectivityRetryable = undefined;
       if (this.currentStatus.connection === "degraded")
         this.updateStatus({ connection: "connected", workspace: lease.workspaceId });
-      if (this.stopped || this.lease !== lease) return;
-      if (
-        !reply ||
-        !Array.isArray(reply.operations) ||
-        reply.operations.length > 8
-      )
-        throw new Error("Invalid poll response.");
       if (typeof reply.expiresAt === "number" && Number.isSafeInteger(reply.expiresAt))
         lease.expiresAt = Math.max(lease.expiresAt, reply.expiresAt);
       push?.fetched();
       for (const raw of reply.operations) {
-        if (this.stopped) break;
+        if(!current())return;
         await this.execute(raw, lease);
       }
+      if(!current())return;
       waitForNotification = !reply.operations.length && push?.healthy === true;
       observedRevision = beforeFetch;
       // A healthy notification channel sleeps without periodic work-fetches.
       // The existing heartbeat wakes this loop only when authoritative work
       // is pending, recovering a dropped advisory signal within its cadence.
       if (!reply.operations.length && !waitForNotification)
-        await new Promise((resolve) =>
-          setTimeout(resolve, 500 + Math.random() * 250),
-        );
+        await waitForPollRetry(500+Math.random()*250,abort?.signal);
     }
   }
   private async execute(raw: unknown, lease: Lease): Promise<void> {
