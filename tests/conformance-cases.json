@@ -314,6 +314,38 @@
       "description": "Check access-only and unknown tokens, inject a failed revocation fence, and distinguish canonical revocation from SDK cleanup."
     },
     {
+      "id": "AUTH-006:grant-quota-race",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 pending codes do not consume consent and concurrent SDK exchanges reserve the one active slot",
+      "description": "Verify concurrent real SDK exchanges respect active consent capacity independently of pending codes"
+    },
+    {
+      "id": "AUTH-006:grant-quota-backfill",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 bounded Grant quota projection resumes after a cold Registry restart and follows older writes",
+      "description": "Verify bounded durable quota projection and older-writer reconciliation against canonical Grants"
+    },
+    {
+      "id": "AUTH-006:abandoned-code-capacity",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 the cold alarm reclaims one hundred abandoned code reservations without accepting the old code",
+      "description": "Verify a cold alarm reclaims 100 expired authorization reservations without restoring consent"
+    },
+    {
+      "id": "AUTH-006:grant-quota-classification",
+      "clauses": ["AUTH-006"],
+      "tier": "Unit",
+      "file": "tests/unit/oauth-lifetime.test.ts",
+      "name": "REM-R23 quota separates provisional codes, in-flight exchange reservations and sealed consent",
+      "description": "Verify Grant quota classification retains exact Epoch and distinguishes provisional and durable states"
+    },
+    {
       "id": "AUTH-006:code-expiry",
       "clauses": [
         "AUTH-006"

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, MAX_ACCESS_TOKEN_TTL_SECONDS, MAX_SINGLE_TIMER_MS, grantIsActive, grantCleanupDue, persistentAccessTokenTTL } from '../../apps/gateway/src/oauth-lifetime.js';
+import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, MAX_ACCESS_TOKEN_TTL_SECONDS, MAX_SINGLE_TIMER_MS, grantIsActive, grantCleanupDue,
+  grantQuotaProjection, persistentAccessTokenTTL } from '../../apps/gateway/src/oauth-lifetime.js';
 
 test('REM-R23 finite v2 Grant lifetimes fail closed and remain available for inspection',()=>{
   const now=1795000000000;
@@ -24,6 +25,22 @@ test('F16 persistent Grants have no age-based expiry or cleanup; old finite and 
   const revoked={...persistent,state:'revoked',revokedAt:now};
   assert.equal(grantCleanupDue(revoked,now+86400000),false);
   assert.equal(grantCleanupDue(revoked,now+8*86400000),true);
+});
+test('REM-R23 quota separates provisional codes, in-flight exchange reservations and sealed consent',()=>{
+  const now=1795000000000;
+  const v2={contractVersion:2,state:'active',expiresAt:null,credentialEpoch:3,authorizationReservationExpiresAt:now+60000};
+  assert.deepEqual(grantQuotaProjection(v2),{state:'provisional',expiresAt:now+60000,credentialEpoch:3});
+  assert.deepEqual(grantQuotaProjection({...v2,authorizationCodeExpiresAt:now+1000}),
+    {state:'provisional',expiresAt:now+1000,credentialEpoch:3});
+  const exchanging={...v2,authorizationCodeExchangeStarted:true,sdkGrantId:'fixture'};
+  assert.deepEqual(grantQuotaProjection(exchanging),{state:'exchanging',expiresAt:null,credentialEpoch:3});
+  assert.deepEqual(grantQuotaProjection({...exchanging,sdkTokenGeneration:'invalid'}),grantQuotaProjection(exchanging));
+  assert.deepEqual(grantQuotaProjection({...exchanging,sdkTokenGeneration:'v2:'+'a'.repeat(64)}),
+    {state:'active',expiresAt:null,credentialEpoch:3});
+  assert.equal(grantQuotaProjection({...v2,state:'revoked'}),undefined);
+  assert.equal(grantQuotaProjection({...v2,expiresAt:now+60000}),undefined);
+  assert.deepEqual(grantQuotaProjection({state:'active',expiresAt:now+60000}),
+    {state:'active',expiresAt:now+60000,credentialEpoch:null});
 });
 test('F16 finite access lifetime candidates are explicit and bounded', () => {
   for(const seconds of [900,1800,3600,7200,86400,604800,2592000,31536000,24*86400,315360000])

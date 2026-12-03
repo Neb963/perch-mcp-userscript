@@ -278,16 +278,12 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
       } catch (error) {
         if(error instanceof ApiError&&['OAUTH_CODE_EXPIRED','OAUTH_CODE_REPLAYED'].includes(error.code))
           audit.oauthReason=error.code;
-        throw new OAuthError(
-          error instanceof ApiError &&
-            ["REVOKED", "AUTH_REQUIRED", "NOT_FOUND","OAUTH_CODE_EXPIRED","OAUTH_CODE_REPLAYED"].includes(error.code)
-            ? "invalid_grant"
-            : "temporarily_unavailable",
-          {
-            description:
-              "Grant is unavailable under current assignment or policy.",
-          },
-        );
+        const invalid=error instanceof ApiError&&
+          ['REVOKED','AUTH_REQUIRED','NOT_FOUND','OAUTH_CODE_EXPIRED','OAUTH_CODE_REPLAYED'].includes(error.code);
+        throw new OAuthError(invalid?'invalid_grant':'temporarily_unavailable',{
+          description:'Grant is unavailable under current assignment or policy.',
+          ...(invalid?{}:{statusCode:503}),
+        });
       }
     },
     onError: (info) => { audit.oauthReason=oauthSdkReason(info.internal)??audit.oauthReason; return undefined; },

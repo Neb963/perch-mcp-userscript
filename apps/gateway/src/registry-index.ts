@@ -1,6 +1,6 @@
 import { SqlRecords } from "./sql.js";
 import { ApiError } from "./common.js";
-import { grantLifetimeValid, grantReservationDeadline } from './oauth-lifetime.js';
+import { grantLifetimeValid, grantQuotaProjection, grantReservationDeadline } from './oauth-lifetime.js';
 import { CanonicalActivity, type ActivityStorageMode, type ActivityMigrationStatus, type ActivityPage } from "./activity-storage.js";
 type Event = Record<string,unknown>;
 type Key = { key: string };
@@ -19,11 +19,14 @@ function eventsByKey(events:Event[]):Map<string,Event> { return new Map(events.m
 export class RegistryIndex {
   private readonly canonicalActivity?: CanonicalActivity;
   private readonly activityMode: ActivityStorageMode;
+  private grantQuotaTables:number;
+  private grantQuotaReady=false;
   constructor(private db:SqlRecords, options: {activityStorageMode?: string} = {}) {
     const mode = options.activityStorageMode ?? "legacy";
     if (!["legacy", "prepare", "native"].includes(mode)) throw new ApiError("INCOMPATIBLE_VERSION", "Unrecognized canonical storage mode.", 409);
     this.activityMode = mode as ActivityStorageMode;
-    const tables = db.query<{name:string}>("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('registry_index_version_v1','canonical_activity_meta_v2','canonical_activity_source_v2','canonical_activity_v2')");
+    const tables = db.query<{name:string}>("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('registry_index_version_v1','canonical_activity_meta_v2','canonical_activity_source_v2','canonical_activity_v2','registry_grant_quota_v2','registry_grant_quota_progress_v2','registry_grant_quota_dirty_v2')");
+    this.grantQuotaTables=tables.filter(row=>row.name.startsWith('registry_grant_quota_')).length;
     const canonicalTables=tables.filter(row=>row.name.startsWith("canonical_activity_"));
     if(canonicalTables.length!==0&&canonicalTables.length!==3)throw new Error("SQLITE_RECORD_CORRUPT");
     if (mode !== "legacy" || tables.some(row => row.name === "canonical_activity_meta_v2")) this.canonicalActivity = new CanonicalActivity(db);
@@ -60,6 +63,56 @@ export class RegistryIndex {
       db.query("CREATE TABLE registry_index_version_v1 (version INTEGER PRIMARY KEY)");
       db.query("INSERT INTO registry_index_version_v1 VALUES(1)");
     });
+  }
+  private projectGrantQuota(key:string,record:Event|undefined):void {
+    const quota=record&&key.startsWith('grant/')?grantQuotaProjection(record):undefined;
+    if(!quota)this.db.query('DELETE FROM registry_grant_quota_v2 WHERE key=?',key);
+    else this.db.query('INSERT INTO registry_grant_quota_v2 VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET phase=excluded.phase,expires=excluded.expires,credential_epoch=excluded.credential_epoch',
+      key,quota.state,quota.expiresAt,quota.credentialEpoch);
+    this.db.query('DELETE FROM registry_grant_quota_dirty_v2 WHERE key=?',key);
+  }
+  recordGrantQuotaChange(key:string):void {
+    if(this.grantQuotaTables===3)this.projectGrantQuota(key,this.db.get<Event>(key));
+  }
+  private refreshGrantQuotaChanges():boolean {
+    const changes=this.db.query<Key>('SELECT key FROM registry_grant_quota_dirty_v2 ORDER BY key LIMIT 65');
+    for(const row of changes.slice(0,64))this.projectGrantQuota(row.key,this.db.get<Event>(row.key));
+    return changes.length<=64;
+  }
+  advanceGrantQuotaProjection(start=false):boolean {
+    if(!this.grantQuotaTables){
+      if(!start)return true;
+      this.db.transaction(()=>{
+        this.db.query('CREATE TABLE registry_grant_quota_v2 (key TEXT PRIMARY KEY, phase TEXT NOT NULL, expires INTEGER, credential_epoch INTEGER) WITHOUT ROWID');
+        this.db.query('CREATE INDEX registry_grant_quota_phase_v2 ON registry_grant_quota_v2(phase,credential_epoch,expires)');
+        this.db.query('CREATE TABLE registry_grant_quota_progress_v2 (id INTEGER PRIMARY KEY, cursor TEXT)');
+        this.db.query("INSERT INTO registry_grant_quota_progress_v2 VALUES(1,'grant/')");
+        this.db.query('CREATE TABLE registry_grant_quota_dirty_v2 (key TEXT PRIMARY KEY) WITHOUT ROWID');
+        // A compatible earlier writer may drain the v1 dirty index. Preserve
+        // independent authoritative change hints for the newer quota reader.
+        for(const [event,row] of [['INSERT','NEW'],['DELETE','OLD']] as const)
+          this.db.query(`CREATE TRIGGER registry_grant_quota_${event.toLowerCase()}_v2 AFTER ${event} ON records WHEN ${row}.key LIKE 'grant/%' BEGIN INSERT INTO registry_grant_quota_dirty_v2 VALUES(${row}.key) ON CONFLICT(key) DO NOTHING; END`);
+        this.db.query("CREATE TRIGGER registry_grant_quota_update_v2 AFTER UPDATE ON records BEGIN INSERT INTO registry_grant_quota_dirty_v2 SELECT OLD.key WHERE OLD.key LIKE 'grant/%' ON CONFLICT(key) DO NOTHING; INSERT INTO registry_grant_quota_dirty_v2 SELECT NEW.key WHERE NEW.key LIKE 'grant/%' ON CONFLICT(key) DO NOTHING; END");
+      });
+      this.grantQuotaTables=3;
+    }
+    if(this.grantQuotaTables!==3)throw new ApiError('GATEWAY_DEGRADED','The OAuth quota index cannot be verified.',503);
+    this.grantQuotaReady=this.db.transaction(()=>{
+      if(this.grantQuotaReady)return this.refreshGrantQuotaChanges();
+      const progress=this.db.query<{cursor:string|null}>('SELECT cursor FROM registry_grant_quota_progress_v2 WHERE id=1')[0];
+      if(!progress)throw new ApiError('GATEWAY_DEGRADED','The OAuth quota index cursor is unavailable.',503);
+      if(progress.cursor===null)return this.refreshGrantQuotaChanges();
+      const rows=this.db.query<Key>('SELECT DISTINCT key FROM records WHERE key>? AND key<? ORDER BY key LIMIT 65',progress.cursor,'grant/\uffff');
+      for(const row of rows.slice(0,64))this.projectGrantQuota(row.key,this.db.get<Event>(row.key));
+      const next=rows.length>64?rows[63]!.key:null;
+      this.db.query('UPDATE registry_grant_quota_progress_v2 SET cursor=? WHERE id=1',next);
+      return next===null&&this.refreshGrantQuotaChanges();
+    });
+    return this.grantQuotaReady;
+  }
+  grantQuotaProjectionPending():boolean {
+    if(this.grantQuotaReady||this.grantQuotaTables!==3)return false;
+    return this.db.query('SELECT id FROM registry_grant_quota_progress_v2 WHERE id=1 AND (cursor IS NOT NULL OR EXISTS (SELECT 1 FROM registry_grant_quota_dirty_v2))').length>0;
   }
   private setActivity(key:string, side:"base"|"notice", value:Event|null):void {
     if (this.canonicalActivity?.isNative()) {
@@ -216,7 +269,18 @@ export class RegistryIndex {
     // even if a previous binary tracked additional kinds in the side table.
     return this.db.query<{count:number}>("SELECT count(*) AS count FROM registry_entity_v1 WHERE kind=?",kind)[0]?.count??0;
   }
-  activeGrantCount(now:number):number {this.sync();return this.db.query<{count:number}>("SELECT count(*) AS count FROM registry_entity_v1 WHERE kind='grant' AND state='active' AND (expires IS NULL OR expires>?)",now)[0]?.count??0;}
+  grantQuota(now:number,epoch:number):{active:number;pending:number;exchanging:number} {
+    if(!this.grantQuotaReady)throw new ApiError('GATEWAY_DEGRADED','The OAuth quota index is being prepared.',503);
+    if(!this.refreshGrantQuotaChanges())throw new ApiError('GATEWAY_DEGRADED','The OAuth quota index has unreconciled changes.',503);
+    const result={active:0,pending:0,exchanging:0};
+    for(const row of this.db.query<{phase:string;count:number}>(
+      'SELECT phase,count(*) AS count FROM registry_grant_quota_v2 WHERE (expires IS NULL OR expires>?) AND (credential_epoch IS NULL OR credential_epoch=?) GROUP BY phase',now,epoch)){
+      if(row.phase==='provisional')result.pending=row.count;
+      else if(row.phase==='active'||row.phase==='exchanging')result[row.phase]=row.count;
+      else throw new ApiError('GATEWAY_DEGRADED','The OAuth quota index contains an invalid phase.',503);
+    }
+    return result;
+  }
   approvalFull(now:number):boolean {this.sync();return this.db.query("SELECT key FROM registry_entity_v1 WHERE kind='approval' AND expires>? ORDER BY expires LIMIT 1 OFFSET 99",now).length>0;}
   page(kind:Kind,offset:number,now:number):string[]{
     this.sync();

@@ -8,8 +8,8 @@ import { createCapacityHarness } from './gateway-capacity-harness.js';
 const admin='/api/v1/admin';
 const base='https://capacity.test';
 
-async function lifecycleFixture(){
-  const h=await createCapacityHarness(0,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true'},
+async function lifecycleFixture(bindings:Record<string,string>={}){
+  const h=await createCapacityHarness(0,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true',...bindings},
     {entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
   try{
     const connector=await h.request(admin+'/connectors',{expectedRevision:(await h.get(admin+'/state')).revision,label:'SDK lifecycle fixture'});
@@ -19,6 +19,97 @@ async function lifecycleFixture(){
         headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(parameters)})};
   }catch(error){await h.close();throw error;}
 }
+
+test('REM-R23 pending codes do not consume consent and concurrent SDK exchanges reserve the one active slot',async()=>{
+  const {h,fixture,grants,token}=await lifecycleFixture({REGISTRY_GRANT_BUDGET:'1'});
+  try{
+    const approvals=await Promise.all([approveSyntheticOfflineAccess(h,fixture),approveSyntheticOfflineAccess(h,fixture)]);
+    const parameters=await Promise.all(approvals.map(async approval=>{
+      const completed=await approval.complete();
+      assert.equal(completed.status,302);
+      const code=new URL(completed.headers.get('location')!).searchParams.get('code');
+      assert.ok(code);
+      return {grant_type:'authorization_code',code,redirect_uri:'https://client.test/callback',client_id:approval.clientId,
+        code_verifier:approval.verifier,resource:approval.resource};
+    }));
+    const results=await Promise.all(parameters.map(token));
+    assert.deepEqual(results.map(result=>result.status).sort(),[200,503]);
+    const issuedIndex=results.findIndex(result=>result.status===200),deferredIndex=1-issuedIndex;
+    assert.equal((await results[deferredIndex]!.json() as {error:string}).error,'temporarily_unavailable');
+    const consent=(await grants()).find(row=>row.clientId===parameters[issuedIndex]!.client_id);
+    assert.ok(consent);
+    assert.equal(typeof consent.sdkTokenSealedAt,'number');
+    const pending=(await grants()).find(row=>row.clientId===parameters[deferredIndex]!.client_id);
+    assert.ok(pending);
+    assert.equal(pending.authorizationCodeExchangeStarted,undefined);
+    const kv=await h.mf.getKVNamespace('OAUTH_KV');
+    assert.equal((await kv.list({prefix:'token:'})).keys.length,1);
+    const {refresh_token}=await results[issuedIndex]!.json() as {refresh_token:string};
+    assert.equal((await token({token:refresh_token,token_type_hint:'refresh_token',client_id:parameters[issuedIndex]!.client_id})).status,200);
+    const retried=await token(parameters[deferredIndex]!);
+    assert.equal(retried.status,200);
+    assert.equal((await kv.list({prefix:'token:'})).keys.length,1);
+    assert.equal(typeof (await grants()).find(row=>row.id===pending.id)?.sdkTokenSealedAt,'number');
+  }finally{await h.close();}
+});
+
+test('REM-R23 bounded Grant quota projection resumes after a cold Registry restart and follows older writes',async()=>{
+  const {h,fixture,grants}=await lifecycleFixture({REGISTRY_GRANT_BUDGET:'1'});
+  try{
+    const snapshot=(action:'seed'|'status'|'legacy-write')=>h.internal(h.registry,'/__fixture_grant_quota_history',{action});
+    const original=await snapshot('seed');
+    assert.equal(original.count,130);
+    const approved=await approveSyntheticOfflineAccess(h,fixture);
+    assert.equal((await approved.complete()).status,503);
+    assert.equal((await snapshot('status')).cursor,'grant/fixture-quota-history-063');
+    assert.equal((await approved.complete()).status,503);
+    assert.equal((await snapshot('status')).cursor,'grant/fixture-quota-history-127');
+    await h.internal(h.registry,'/__fixture_restart',{});
+    await h.internal(h.registry,'/__fixture_alarm',{});
+    const ready=await snapshot('status');
+    assert.equal(ready.ready,true);
+    assert.equal(ready.count,130);
+    assert.equal(ready.digest,original.digest);
+    const pending=await approved.complete();
+    assert.equal(pending.status,302);
+    await snapshot('legacy-write');
+    const next=await approveSyntheticOfflineAccess(h,fixture);
+    const denied=await next.complete();
+    assert.equal(denied.status,429);
+    assert.match(await denied.text(),/QUOTA_EXCEEDED/);
+    assert.ok((await grants()).some(row=>row.id==='fixture-legacy-active'));
+    assert.equal((await snapshot('status')).digest,original.digest);
+  }finally{await h.close();}
+});
+
+test('REM-R23 the cold alarm reclaims one hundred abandoned code reservations without accepting the old code',
+  {timeout:90_000},async()=>{
+    const {h,fixture,grants,token}=await lifecycleFixture({REGISTRY_GRANT_BUDGET:'1'});
+    try{
+      let first:Record<string,string>|undefined;
+      for(let index=0;index<100;index++){
+        const approval=await approveSyntheticOfflineAccess(h,fixture,first?.client_id);
+        const completed=await approval.complete();
+        assert.equal(completed.status,302,`Reservation ${index+1} must be independent of active consent.`);
+        const code=new URL(completed.headers.get('location')!).searchParams.get('code');
+        assert.ok(code);
+        first??={grant_type:'authorization_code',code,redirect_uri:'https://client.test/callback',client_id:approval.clientId,
+          code_verifier:approval.verifier,resource:approval.resource};
+      }
+      assert.equal((await grants()).length,100);
+      await h.internal(h.registry,'/__fixture_restart',{});
+      await h.internal(h.registry,'/__fixture_faults',{now:Date.now()+360_001});
+      await h.internal(h.registry,'/__fixture_alarm',{});
+      assert.equal((await grants()).length,0);
+      await h.internal(h.registry,'/__fixture_faults',{now:Date.now()});
+      const expired=await token(first!);
+      assert.equal(expired.status,400);
+      assert.equal((await expired.json() as {error:string}).error,'invalid_grant');
+      const session=await authorizeSyntheticOfflineAccess(h,fixture);
+      assert.ok(session.expiresIn>=60);
+      assert.equal((await grants()).length,1);
+    }finally{await h.close();}
+  });
 
 test('REM-R23 the cold alarm seals a persisted SDK exchange after its first lifecycle callback failed',async()=>{
   const {h,fixture,grants,token}=await lifecycleFixture();

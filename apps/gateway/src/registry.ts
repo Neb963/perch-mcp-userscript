@@ -1,4 +1,6 @@
-import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, LEGACY_ACCESS_TOKEN_TTL_SECONDS, LEGACY_CONSENT_TTL_SECONDS, grantCleanupDue, grantIsActive, persistentAccessTokenTTL } from './oauth-lifetime.js';
+import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, LEGACY_ACCESS_TOKEN_TTL_SECONDS,
+  LEGACY_CONSENT_TTL_SECONDS, MAX_PENDING_AUTHORIZATION_CODES, grantCleanupDue, grantIsActive, grantSdkSealValid,
+  persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
 import { appendOAuthDiagnostic, readOAuthDiagnostics } from "./oauth-diagnostics.js";
@@ -95,6 +97,7 @@ export interface GrantRecord {
   sdkTokenSealedAt?:number;
   sdkCleanupPending?:true;
   sdkReconcileAt?:number;
+  revocationCause?:'SDK_REFRESH_TOKEN';
   sdkCleanupCheckedAt?:number;
   contractVersion?: 2;
   audience?: string;
@@ -204,7 +207,10 @@ export class Registry {
         this.db.delete(key);
     for (const key of this.catalog.due("grant",now)) {
       const grant = this.db.get<GrantRecord>(key);
-      if (grant && grantCleanupDue(grant, now)) this.db.delete(key);
+      if(grant&&grantCleanupDue(grant,now)){
+        this.db.delete(key);
+        this.catalog.recordGrantQuotaChange(key);
+      }
       else if(grant)this.catalog.refreshGrantProjection(key);
     }
     for (const key of this.catalog.due("permit",now)) {
@@ -259,6 +265,8 @@ export class Registry {
   async alarm():Promise<void> {
     return withSqlUsage(this.env.SQL_TELEMETRY_ENABLED==="true","registry","alarm",async()=>{
       this.db.transaction(()=>this.cleanup());
+      try{if(this.catalog.grantQuotaProjectionPending())this.catalog.advanceGrantQuotaProjection();}
+      catch{ /* OAuth allocation fails closed independently of receipt and storage maintenance. */ }
       await this.advanceOAuthLifecycle();
       this.advanceStorage();
       await this.scheduleCleanup();
@@ -268,7 +276,9 @@ export class Registry {
     const sealed=versionedReceiptDigest(['sdk-token-generation',sdkGrantId,generation]);
     if(grant.sdkTokenGeneration===sealed)return;
     const {sdkReconcileAt:_,...original}=grant;
-    this.db.put('grant/'+grant.id,{...original,sdkGrantId,sdkTokenGeneration:sealed,sdkTokenSealedAt:Date.now()});
+    const key='grant/'+grant.id;
+    this.db.put(key,{...original,sdkGrantId,sdkTokenGeneration:sealed,sdkTokenSealedAt:Date.now()});
+    if(!grantSdkSealValid(grant))this.catalog.recordGrantQuotaChange(key);
   }
   private async advanceOAuthLifecycle():Promise<void> {
     const now=Date.now();
@@ -278,7 +288,7 @@ export class Registry {
     for(const grant of pending){
       let generation:string|undefined, cleanup:{complete:boolean;removed:number}|undefined;
       try {
-        if(grant.state==='active'&&grant.authorizationCodeExchangeStarted&&!grant.sdkTokenGeneration)
+        if(grant.state==='active'&&grant.authorizationCodeExchangeStarted&&!grantSdkSealValid(grant))
           generation=await inspectSdkExchange(this.env,grant,now);
         if(grant.state==='revoked'&&grant.sdkCleanupPending)
           cleanup=await removeRevokedSdkRecords(this.env,grant);
@@ -309,10 +319,16 @@ export class Registry {
   private async reconcileCleanupAlarm():Promise<void> {
     const existing=await this.state.storage.getAlarm();
     const now=Date.now();
-    const due=Math.min(this.catalog.nextDue()??Infinity,this.storagePending()?now+1000:Infinity);
+    const due=Math.min(this.catalog.nextDue()??Infinity,
+      this.storagePending()||this.catalog.grantQuotaProjectionPending()?now+1000:Infinity);
     if(!Number.isFinite(due)){if(existing!==null)await this.state.storage.deleteAlarm();return;}
     const next=Math.max(now+1000,due+1);
     if(existing===null||existing<=now||next<existing)await this.state.storage.setAlarm(next);
+  }
+  private async prepareGrantQuota():Promise<void>{
+    if(this.catalog.advanceGrantQuotaProjection(true))return;
+    try{await this.scheduleCleanup();}catch{ /* The next verified issuance request can retry bounded preparation. */ }
+    throw new ApiError('GATEWAY_DEGRADED','The OAuth quota index is being prepared. Retry this original authorization.',503);
   }
   private storagePending(): boolean {
     const mode=this.env.CANONICAL_STORAGE_MODE??"legacy";
@@ -340,6 +356,10 @@ export class Registry {
     if (!a) throw new ApiError("NOT_FOUND", "Agent does not exist.", 404);
     return a;
   }
+  private putGrant(key:string,grant:GrantRecord):void {
+    this.db.put(key,grant);
+    this.catalog.recordGrantQuotaChange(key);
+  }
   private revokeWorkspace(workspaceId: string): void {
     for (const key of this.catalog.grants(workspaceId)) {
       const g = this.db.get<GrantRecord>(key);
@@ -348,7 +368,7 @@ export class Registry {
         g.revokedAt = Date.now();
         if(g.sdkGrantId){g.sdkCleanupPending=true;g.sdkReconcileAt=g.revokedAt+1000;}
         g.revision++;
-        this.db.put(key, g);
+        this.putGrant(key,g);
       }
     }
   }
@@ -699,6 +719,9 @@ export class Registry {
       const b = await parseBody(request),
         approvalId = id(b.id),
         hash = await digest(str(b.handle, "handle", 128));
+      const approval=this.db.get<Approval|undefined>('approval/'+approvalId);
+      if(approval?.state==='approved'&&approval.handleHash===hash&&approval.expiresAt>Date.now())
+        await this.prepareGrantQuota();
       return json(
         this.db.transaction(() => {
           const a = this.db.get<Approval>("approval/" + approvalId);
@@ -732,15 +755,15 @@ export class Registry {
           const c = this.core();
           this.verifyApprovalScope(a, c);
           this.cleanup();
-          if (
-            this.catalog.activeGrantCount(Date.now()) >=
-            configuredBudget(this.env.REGISTRY_GRANT_BUDGET, 1000)
-          )
+          const quota=this.catalog.grantQuota(Date.now(),c.credentialEpoch);
+          if (quota.active>=configuredBudget(this.env.REGISTRY_GRANT_BUDGET,1000))
             throw new ApiError(
               "QUOTA_EXCEEDED",
               "Active Grant budget reached; explicitly revoke an unused Grant before authorizing another.",
               429,
             );
+          if(quota.pending>=MAX_PENDING_AUTHORIZATION_CODES)
+            throw new ApiError('QUOTA_EXCEEDED','Pending authorization code capacity is full. Wait for old codes to expire.',429);
           const g: GrantRecord = {
             id: crypto.randomUUID(),
             agentId: a.agentId,
@@ -758,7 +781,7 @@ export class Registry {
           a.state = "consumed";
           a.completionGrantId = g.id;
           this.db.put("approval/" + a.id, a);
-          this.db.put("grant/" + g.id, g);
+          this.putGrant('grant/'+g.id,g);
           return {
             state: "approved",
             request: a.request,
@@ -818,7 +841,7 @@ export class Registry {
         // The pinned SDK retains an unredeemed code for 600 seconds. Apply
         // the shorter contract deadline at the authoritative exchange
         // boundary; never edit the SDK's encrypted KV records.
-        this.db.put("grant/"+g.id,{...g,authorizationCodeExpiresAt:
+        this.putGrant('grant/'+g.id,{...g,authorizationCodeExpiresAt:
           Math.min(Date.now()+AUTHORIZATION_CODE_TTL_MS,g.authorizationReservationExpiresAt??Infinity)});
         return { ok: true };
       }));
@@ -844,7 +867,7 @@ export class Registry {
           g.state = "revoked";
           g.revokedAt = Date.now();
           g.revision++;
-          this.db.put("grant/" + g.id, g);
+          this.putGrant('grant/'+g.id,g);
         }
         return { ok: true };
       }));
@@ -867,7 +890,7 @@ export class Registry {
           this.storeSdkSeal(grant,sdkGrantId,b.generation);
         }else if(path==='/internal/oauth/revoke-before'){
           if(grant.state!=='revoked'||!grant.sdkGrantId||!grant.sdkCleanupPending)
-            this.db.put(key,{...grant,state:'revoked',revokedAt:grant.revokedAt??Date.now(),revocationCause:'SDK_REFRESH_TOKEN',
+            this.putGrant(key,{...grant,state:'revoked',revokedAt:grant.revokedAt??Date.now(),revocationCause:'SDK_REFRESH_TOKEN',
               revision:grant.state==='revoked'?grant.revision:nextGeneration(grant.revision),sdkGrantId,sdkCleanupPending:true,
               sdkReconcileAt:Date.now()+1000});
         }else {
@@ -884,6 +907,7 @@ export class Registry {
     // Token renewal authenticates consent, not current execution eligibility.
     if (path === "/internal/oauth/token-authorize") {
       const b = await parseBody(request);
+      if(b.authorizationCodeExchange===true)await this.prepareGrantQuota();
       const decision=this.db.transaction(() => {
         const props=b.props as AuthProps|undefined;
         // Only this internal route receives the pinned SDK's decrypted
@@ -908,8 +932,11 @@ export class Registry {
         if(b.authorizationCodeExchange===true){
           if(!original||original.id!==auth.grant.id)
             throw new ApiError('REVOKED','Authorization code Grant is unavailable.',403);
+          const quota=this.catalog.grantQuota(Date.now(),this.core().credentialEpoch);
+          if(quota.active+quota.exchanging>=configuredBudget(this.env.REGISTRY_GRANT_BUDGET,1000))
+            throw new ApiError('QUOTA_EXCEEDED','No active OAuth consent slot is currently available.',429);
           // Never persist a projected/intersected permission snapshot here.
-          this.db.put("grant/"+original.id,{...original,authorizationCodeExchangeStarted:true,
+          this.putGrant('grant/'+original.id,{...original,authorizationCodeExchangeStarted:true,
             ...(sdkGrantId?{sdkGrantId,sdkReconcileAt:Date.now()+1000}:{})});
         }
         return {reconcile:initial&&sdkGrantId!==undefined,contractVersion:auth.grant.contractVersion??1,
@@ -1892,7 +1919,7 @@ export class Registry {
       throw new ApiError("AUTH_REQUIRED", "Grant context required.", 401);
     const c = this.core(),
       g = this.db.get<GrantRecord>("grant/" + id(props.grantId));
-    if (!g || g.contractVersion !== undefined || !grantIsActive(g) || !options.allowUnsealed&&g.sdkGrantId&&!g.sdkTokenGeneration)
+    if (!g || g.contractVersion !== undefined || !grantIsActive(g) || !options.allowUnsealed&&g.sdkGrantId!==undefined&&!grantSdkSealValid(g))
       throw new ApiError("REVOKED", "Grant is revoked or expired.", 403);
     const a = this.getAgent(g.agentId),
       w = this.getWorkspace(g.workspaceId);
@@ -1970,7 +1997,7 @@ export class Registry {
       throw new ApiError('AUTH_REQUIRED', 'A v2 Grant is required.', 401);
     const grant = this.db.get<GrantRecord | undefined>('grant/' + id(props.grantId));
     if (!grant || grant.contractVersion !== 2 || !grantIsActive(grant) ||
-        !allowUnsealed&&!!grant.sdkGrantId&&!grant.sdkTokenGeneration||
+        !allowUnsealed&&grant.sdkGrantId!==undefined&&!grantSdkSealValid(grant)||
         grant.agentId !== props.agentId || grant.agentId !== b.agentId ||
         grant.credentialEpoch !== core.credentialEpoch || grant.credentialEpoch !== props.credentialEpoch ||
         grant.clientId !== props.clientId || grant.audience !== props.audience ||
@@ -2637,7 +2664,7 @@ export class Registry {
       g.revokedAt = Date.now();
       if(g.sdkGrantId){g.sdkCleanupPending=true;g.sdkReconcileAt=g.revokedAt+1000;}
       g.revision++;
-      this.db.put("grant/" + g.id, g);
+      this.putGrant('grant/'+g.id,g);
       return projectGrant(g);
     }
     m = /^\/api\/v1\/admin\/approvals\/([a-zA-Z0-9_-]+)\/decision$/.exec(path);

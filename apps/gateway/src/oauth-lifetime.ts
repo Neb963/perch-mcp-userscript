@@ -1,4 +1,5 @@
 import { ApiError } from './common.js';
+import { versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
 
 /** Bounded finite access-token candidates; persistent consent is independent. */
 export const MAX_ACCESS_TOKEN_TTL_SECONDS = 10 * 365 * 86400;
@@ -9,6 +10,7 @@ export const MAX_SINGLE_TIMER_MS = 2_147_483_647;
 export const AUTHORIZATION_CODE_TTL_MS = 60_000;
 export const LEGACY_ACCESS_TOKEN_TTL_SECONDS = 900;
 export const LEGACY_CONSENT_TTL_SECONDS = 30 * 86400;
+export const MAX_PENDING_AUTHORIZATION_CODES=100;
 export function persistentAccessTokenTTL(raw: string | undefined): number {
   // The pinned SDK accepted ten-year tokens, but Chromium clamps timers beyond
   // 2^31-1 milliseconds to near-zero. A client that schedules its refresh by
@@ -41,6 +43,33 @@ export function grantReservationDeadline(grant:{authorizationCodeExchangeStarted
     deadline=deadline===undefined?stamp:Math.min(deadline,stamp);
   }
   return deadline;
+}
+
+export function grantQuotaProjection(grant:Record<string,unknown>):
+    {state:'provisional'|'exchanging'|'active';expiresAt:number|null;credentialEpoch:number|null}|undefined {
+  if(grant.state!=='active'||!grantLifetimeValid(grant))return undefined;
+  const expiresAt=grant.expiresAt as number|null;
+  let credentialEpoch:number|null=null;
+  if(grant.contractVersion===2){
+    if(typeof grant.credentialEpoch!=='number'||!Number.isSafeInteger(grant.credentialEpoch)||grant.credentialEpoch<1)return undefined;
+    credentialEpoch=grant.credentialEpoch;
+  }
+  const reservation=grantReservationDeadline(grant);
+  if(reservation!==undefined){
+    if(reservation<=0)return undefined;
+    return {state:'provisional',expiresAt:Math.min(reservation,expiresAt??Infinity),credentialEpoch};
+  }
+  if(grant.sdkGrantId!==undefined){
+    return {state:grantSdkSealValid(grant)?'active':'exchanging',expiresAt,credentialEpoch};
+  }
+  // A pre-hook exchanged Grant remains valid. The newer reservation marker
+  // denotes a record whose missing seal must not be interpreted as consent.
+  return {state:grant.authorizationReservationExpiresAt===undefined?'active':'exchanging',expiresAt,credentialEpoch};
+}
+
+export function grantSdkSealValid(grant:{sdkGrantId?:unknown;sdkTokenGeneration?:unknown}):boolean {
+  return typeof grant.sdkGrantId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(grant.sdkGrantId)&&
+    typeof grant.sdkTokenGeneration==='string'&&versionedOperationDigest.test(grant.sdkTokenGeneration);
 }
 export function grantIsActive(grant: GrantLifetime | null | undefined, now = Date.now()): boolean {
   if (!grant || grant.state !== 'active' || !grantLifetimeValid(grant)) return false;

@@ -60,6 +60,32 @@ class FixtureObject {
   }
   async fetch(request:Request):Promise<Response> {
     const path=new URL(request.url).pathname;
+    if(path==='/__fixture_grant_quota_history'&&this.kind==='registry'){
+      const {action}=await request.json() as {action:'seed'|'status'|'legacy-write'};
+      const db=new SqlRecords(this.state.storage),prefix='grant/fixture-quota-history-';
+      if(action==='seed')db.transaction(()=>{
+        for(let i=0;i<130;i++){
+          const id='fixture-quota-history-'+String(i).padStart(3,'0');
+          db.put('grant/'+id,{id,agentId:'history-only',workspaceId:'history-only',bindingRevision:1,
+            state:'revoked',clientId:'history-only',permissions:[],expiresAt:Date.now()+86_400_000,revokedAt:Date.now(),revision:2});
+        }
+      });
+      if(action==='legacy-write')db.transaction(()=>{
+        const key='grant/fixture-legacy-active';
+        const expiresAt=Date.now()+86_400_000;
+        db.put(key,{id:'fixture-legacy-active',agentId:'history-only',workspaceId:'history-only',bindingRevision:1,
+          state:'active',clientId:'history-only',permissions:[],expiresAt,revision:1});
+        // Model the earlier compatible reader consuming its own independent hint.
+        db.query("INSERT INTO registry_entity_v1 VALUES(?,'grant',?,?,'history-only','active',0,NULL,NULL)",key,expiresAt,expiresAt);
+        db.query('DELETE FROM registry_dirty_v1 WHERE key=?',key);
+      });
+      const cursorTable=db.query("SELECT name FROM sqlite_master WHERE name='registry_grant_quota_progress_v2'");
+      const progress=cursorTable.length?db.query<{cursor:string|null}>('SELECT cursor FROM registry_grant_quota_progress_v2 WHERE id=1')[0]:undefined;
+      const records=db.keys(prefix).map(key=>db.get(key));
+      const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(records)));
+      return Response.json({count:records.length,cursor:progress?.cursor??null,ready:progress?.cursor===null,
+        digest:Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('')});
+    }
     if(path==='/__fixture_finite_v2_grant'&&this.kind==='registry'){
       const {grantId,expiresAt}=await request.json() as {grantId:string;expiresAt:number};
       if(!/^[a-f0-9-]{36}$/.test(grantId)||!Number.isSafeInteger(expiresAt))throw Error('Invalid synthetic Grant fixture');

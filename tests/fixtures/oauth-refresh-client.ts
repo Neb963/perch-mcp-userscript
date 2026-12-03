@@ -13,15 +13,18 @@ async function session(response:{status:number;json():Promise<unknown>},clientId
   return {clientId,resource,accessToken:body.access_token,refreshToken:body.refresh_token,expiresIn:body.expires_in};
 }
 /** Prepare an approved request against the pinned SDK without issuing a code. */
-export async function approveSyntheticOfflineAccess(h:Harness,f:CapacityFixture) {
-  const registration=await h.mf.dispatchFetch(base+'/register',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({client_name:'Offline refresh benchmark',redirect_uris:['https://client.test/callback'],token_endpoint_auth_method:'none'})});
-  assert.equal(registration.status,201);
-  const client=await registration.json() as {client_id:string};
+export async function approveSyntheticOfflineAccess(h:Harness,f:CapacityFixture,registeredClientId?:string) {
+  let clientId=registeredClientId;
+  if(!clientId){
+    const registration=await h.mf.dispatchFetch(base+'/register',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({client_name:'Offline refresh benchmark',redirect_uris:['https://client.test/callback'],token_endpoint_auth_method:'none'})});
+    assert.equal(registration.status,201);
+    clientId=(await registration.json() as {client_id:string}).client_id;
+  }
   const verifier='synthetic-refresh-verifier-'.padEnd(64,'v');
   const challenge=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))).toString('base64url');
   const resource=base+'/mcp/'+f.agentId;
-  const authorize=await h.mf.dispatchFetch(base+'/authorize?'+new URLSearchParams({client_id:client.client_id,
+  const authorize=await h.mf.dispatchFetch(base+'/authorize?'+new URLSearchParams({client_id:clientId,
     redirect_uri:'https://client.test/callback',response_type:'code',scope:'mcp offline_access',state:'synthetic-state',
     code_challenge:challenge,code_challenge_method:'S256',resource}));
   assert.equal(authorize.status,200);
@@ -32,7 +35,7 @@ export async function approveSyntheticOfflineAccess(h:Harness,f:CapacityFixture)
   await h.request('/api/v1/admin/approvals/'+id+'/decision',{expectedRevision:approval.revision,digest:approval.digest,decision:'approve'});
   const complete=()=>h.mf.dispatchFetch(base+'/authorize/complete',{method:'POST',redirect:'manual',
     headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:base},body:new URLSearchParams({id,handle})});
-  return {complete,clientId:client.client_id,resource,verifier};
+  return {complete,clientId,resource,verifier};
 }
 /** Actual pinned SDK DCR, S256 PKCE, exact operator approval and offline_access exchange. */
 export async function authorizeSyntheticOfflineAccess(h:Harness,f:CapacityFixture):Promise<SyntheticOAuthSession> {
