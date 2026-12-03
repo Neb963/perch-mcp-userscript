@@ -1,6 +1,6 @@
 import {ApiError,bearer,MAX_BODY,type Env} from './common.js';
 import {WIRE_CODES} from './wire-diagnostics.js';
-const TAB=new Set(['claim','rebind-proof','poll','heartbeat','storage-scope','reply','release','segment','operator-restore','image','ticket','socket']);
+const TAB=new Set(['claim','rebind-proof','poll','heartbeat','storage-scope','reply','completion','release','segment','operator-restore','image','ticket','socket']);
 const OAUTH=new Set(['/authorize','/authorize/complete','/token','/register','/revoke']);
 /** Shape checks only. Authoritative credentials, grants and leases stay in their existing boundaries. */
 export function validateIngress(request:Request,env:Pick<Env,'PUSH_NOTIFICATIONS_ENABLED'>):void {

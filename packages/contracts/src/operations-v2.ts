@@ -56,6 +56,18 @@ export const browserEnvelopeV2 = z.strictObject({
   traceId: opaqueId,
 });
 export type BrowserEnvelopeV2 = z.infer<typeof browserEnvelopeV2>;
+export const completionReceiptPath='/api/v1/tab/completion';
+const completionDigest=z.string().regex(/^[a-f0-9]{64}$/);
+export const completionRegistrationSchema=z.strictObject({
+  credentialDigest:completionDigest,
+  documentDigest:completionDigest,
+  intentDigest:z.string().regex(/^v2:[a-f0-9]{64}$/),
+});
+export const completionReceiptRequestSchema=completionRegistrationSchema.omit({credentialDigest:true}).extend({
+  workspaceId:opaqueId,epoch:generation.min(1),tabInstanceId:opaqueId,operationId:protocolUuid,
+  phase:z.enum(['SUCCEEDED','REJECTED','UNKNOWN','PARTIAL','CANCELLED']),
+  result:z.unknown(),
+});
 export const segmentKindSchema=z.enum(['read-view','source-publication','preview-effect','public-get','public-post','save','capture']);
 export const segmentRequestSchema = z.strictObject({
   sequence: z.number().int().min(0).max(127),

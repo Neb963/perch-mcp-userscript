@@ -5,6 +5,7 @@ import { inspectWireBody,wireNeedsBody,oauthSdkReason } from './wire-diagnostics
 import { developmentToolDefinitions, hasEffectV2, parseDevelopmentCall, requiredPermissionsV2,
   type developmentToolArgs } from '../../../packages/contracts/src/development-v2.js';
 import { parseTarget } from '../../../packages/contracts/src/target.js';
+import {completionReceiptPath,completionReceiptRequestSchema} from '../../../packages/contracts/src/operations-v2.js';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { pollWaitMs, paceIdlePoll } from "./poll-pacing.js";
 import { validatePushUpgrade } from './push-notifications.js';
@@ -636,6 +637,8 @@ async function route(
       !/^[A-Za-z0-9_-]{1,128}$/.test(body.workspaceId)
     )
       throw new ApiError("INVALID_INPUT", "Workspace ID required.");
+    if(path===completionReceiptPath&&!completionReceiptRequestSchema.safeParse(body).success)
+      throw new ApiError('INVALID_INPUT','An exact completion receipt is required.');
     // A cached Workspace-DO lease is not authoritative after Registry
     // retirement. Fence every tab request, including poll, heartbeat and
     // reply, before reaching the old DO. Never rely on an untrusted version
@@ -644,7 +647,7 @@ async function route(
       {workspaceId:body.workspaceId});
     if(active.active!==true)throw new ApiError("REVOKED",
       "Workspace configuration was removed.",403);
-    const retainedReceipt=path==='/api/v1/tab/reply'&&body.phase!=='RUNNING';
+    const retainedReceipt=path===completionReceiptPath||path==='/api/v1/tab/reply'&&body.phase!=='RUNNING';
     if(active.recoveryMinimumLeaseEpoch!==undefined&&path!=='/api/v1/tab/claim'&&path!=='/api/v1/tab/release'&&
         !retainedReceipt&&(typeof body.epoch!=='number'||body.epoch<active.recoveryMinimumLeaseEpoch))
       throw new ApiError('REVOKED','Browser lease was superseded by credential recovery.',403);

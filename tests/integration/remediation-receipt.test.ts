@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { captureFixtures } from '../fixtures/capture-images.js';
 import { uploadCaptureImageResult } from '../../apps/extension/src/image-transfer.js';
 import { activateSyntheticNative, issueSyntheticToken, type Harness } from '../fixtures/optimization-client.js';
 import { createCapacityHarness, type CapacityFixture } from './gateway-capacity-harness.js';
+import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
 
 const admin = '/api/v1/admin';
 const writeArgs = {
@@ -13,7 +14,7 @@ const writeArgs = {
 const operationKey = () => `k2.${Date.now()}.${crypto.randomUUID()}`;
 const redacted = 'synthetic-result-bytes';
 
-async function scopedFixture(capture = false, native = false, terminalAckVersion?:1) {
+async function scopedFixture(capture = false, native = false, terminalAckVersion?:1,completion=false) {
   const h = await createCapacityHarness(1, {
     DEVELOPMENT_CONTRACT_V2_ENABLED: 'true',
     DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED: 'true',
@@ -21,6 +22,7 @@ async function scopedFixture(capture = false, native = false, terminalAckVersion
   }, { entryPoint: 'tests/fixtures/optimization-fault-runtime.ts' });
   try {
     const f = h.fixtures[0]!;
+    if(completion)await h.browser(f,'release');
     if (native) await activateSyntheticNative(h, f);
     const workspacePath = admin + '/workspaces/' + f.workspaceId;
     const connectorPath = admin + '/connectors/' + f.agentId;
@@ -42,6 +44,7 @@ async function scopedFixture(capture = false, native = false, terminalAckVersion
     f.lease = await h.executionRequest('/api/v1/tab/claim', {
       workspaceId: f.workspaceId, binding: f.binding, tabInstanceId: 'receipt-tab', adapterVersion: '2',
       ...(terminalAckVersion?{terminalAckVersion}:{}),
+      ...(completion?{clientKind:'firefox-xpi',completionReceiptVersion:1}:{}),
     });
     const token = await issueSyntheticToken(h, f);
     const target = `w2.${f.workspaceId}.${workspace.assignmentGeneration}.${workspace.bindingGeneration}`;
@@ -494,5 +497,69 @@ test('gateway terminal acknowledgement distinguishes exact committed receipts fr
    assert.deepEqual(late,{ok:true,terminalAccepted:false,operationId:id2,phase:'SUCCEEDED'});
    assert.equal((await fixture.call('operation_status',{operationId:id2})).structuredContent.phase,'UNKNOWN');
  }finally{await fixture.h.close();}
+ });
+});
+
+test('REM-R14 gateway completion capability is sealed to one original intent and appends after lease release', {timeout:30000},async t=>{
+ for(const expired of [false,true]) await t.test(expired?'revoked Grant and expired operation':'released active lease',async()=>{
+  const {h,f,call,fault}=await scopedFixture(false,false,1,true);
+  const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
+  const credential=randomBytes(32).toString('base64url');
+  const post=async(path:string,token:string,body:Record<string,unknown>)=>{
+    const response=await h.mf.dispatchFetch('https://capacity.test/api/v1/tab/'+path,{
+      method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      body:JSON.stringify({workspaceId:f.workspaceId,epoch:f.lease.epoch,tabInstanceId:f.lease.tabInstanceId,...body}),
+    });
+    return {status:response.status,body:await response.json() as Record<string,unknown>};
+  };
+  try{
+    assert.equal(f.lease.completionReceiptVersion,1);
+    const admitted=await call('write',{...writeArgs,operationKey:operationKey()});
+    const operationId=String(admitted.structuredContent.operationId);
+    const poll=await h.browser(f,'poll',{waitMs:0});
+    const [envelope]=poll.operations as Array<Record<string,unknown>>;
+    assert.equal(envelope?.operationId,operationId);
+    const proof={documentDigest:hash('original-synthetic-firefox-document'),
+      intentDigest:'v2:'+hash(canonicalOperationJson(envelope))};
+    const completion={...proof,credentialDigest:hash(credential)};
+    const result={operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{synthetic:true}};
+    const receipt={...proof,operationId,phase:'SUCCEEDED',result};
+    const leaseCredential=String(f.lease.leaseCredential);
+    const register=(value:unknown)=>post('reply',leaseCredential,{operationId,phase:'RUNNING',
+      ...(value===undefined?{}:{completion:value})});
+    assert.equal((await post('completion',credential,receipt)).status,403);
+    assert.equal((await register(undefined)).status,400);
+    assert.equal((await register({...completion,intentDigest:'v2:'+hash('other intent')})).status,403);
+    assert.equal((await register({...completion,credentialDigest:hash(leaseCredential)})).status,403);
+    const started={ok:true,phase:'RUNNING',operationId,intentDigest:proof.intentDigest};
+    assert.deepEqual(await register(completion),{status:200,body:started});
+    assert.deepEqual(await register(completion),{status:200,body:started});
+    assert.equal((await register({...completion,credentialDigest:hash('new authority')})).status,409);
+    assert.equal((await post('completion',credential,{...receipt,documentDigest:hash('same URL, new document')})).status,403);
+    assert.equal((await post('completion',credential,{...receipt,phase:'RUNNING'})).status,400);
+    assert.equal((await post('completion',credential,{...receipt,grantId:'different-grant'})).status,400);
+    const foreignId=crypto.randomUUID();
+    assert.equal((await post('completion',credential,{...receipt,operationId:foreignId,result:{...result,operationId:foreignId}})).status,403);
+    assert.equal((await post('completion',leaseCredential,receipt)).status,403);
+    for(const action of ['poll','heartbeat','segment','storage-scope','release'])
+      assert.equal((await post(action,credential,{})).status,409,action);
+    assert.equal((await post('reply',leaseCredential,{operationId,phase:'SUCCEEDED',result})).status,403);
+    await h.browser(f,'release');
+    if(expired){
+      const grants=(await h.get(admin+'/grants')).items as Array<Record<string,unknown>>;
+      const grant=grants.find(item=>item.id===envelope!.grantId);
+      assert.ok(grant);
+      const revoked=await h.request(admin+'/grants/'+grant.id+'/revoke',{expectedRevision:grant.revision});
+      assert.equal(revoked.state,'revoked');
+      await fault({now:Number(envelope!.deadlineMs)+1});
+    }
+    const accepted={ok:true,terminalAccepted:!expired,operationId,phase:'SUCCEEDED',
+      ...(expired?{observationAccepted:true,receiptDigest:hash(canonicalOperationJson(result))}:
+        {receiptDigest:'v2:'+hash(canonicalOperationJson(result))})};
+    assert.deepEqual(await post('completion',credential,receipt),{status:200,body:accepted});
+    assert.deepEqual(await post('completion',credential,receipt),{status:200,body:accepted});
+    assert.equal((await post('completion',credential,{...receipt,result:{...result,data:{synthetic:false}}})).status,409);
+    assert.equal((await h.status(f,operationId)).phase,expired?'UNKNOWN':'SUCCEEDED');
+  }finally{await h.close();}
  });
 });

@@ -1,5 +1,6 @@
 import { withSqlUsage } from "./sql-meter.js";
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { DeliveryWaiters } from "./delivery-wait.js";
 import { ImageTransferHandler, isImageTransferTool } from "./image-transfer.js";
@@ -36,7 +37,8 @@ import { WorkspaceAlarmGeneration } from "./workspace-alarm-generation.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
 import { toolResultSchema } from "../../../packages/contracts/src/index.js";
-import { capturePermitPayload, captureProofSchema, filePublicationPayload, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema,
+import { capturePermitPayload, captureProofSchema, completionReceiptPath, completionReceiptRequestSchema,
+  completionRegistrationSchema, filePublicationPayload, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema,
   stagedPublicationPayload, stagedPublicationSealSchema, type PreviewIntent } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope, OperationKeys } from './operation-keys.js';
 import { encodeTarget } from '../../../packages/contracts/src/target.js';
@@ -45,6 +47,7 @@ import { isTerminalViewportEffect } from "../../../packages/contracts/src/effect
 interface TransitionFence { id: string; bindingRevision: number; epoch: number; serial: number; aborted?: true }
 const operatorRestoreTool = 'operator_source_restore';
 const operatorRestoreKey = 'operator-restore/v1';
+const completionLifetimeMs=24*60*60*1000;
 interface Lease {
   contractVersion?: 2;
   assignmentGeneration?: number;
@@ -66,6 +69,7 @@ interface Lease {
   resultPublicationVersion?:1;
   rootPublicationFenceVersion?:1;
   terminalAckVersion?:1;
+  completionReceiptVersion?:1;
 }
 interface Operation {
   operationId: string;
@@ -111,6 +115,7 @@ interface Operation {
   terminalCanonicalizationFailed?: true;
   resultUnavailableReason?: 'RETENTION_CAPACITY'|'ADAPTER_LIMIT'|'EXPIRED';
   terminalResultDigest?: string;
+  completion?:{credentialDigest:string;documentDigest:string;intentDigest:string;expiresAt:number};
   dispatchAttempt?: {id:string;reconcileAt:number;intent?:DispatchIntent};
   budgetReservation?: BudgetVector;
 }
@@ -260,7 +265,8 @@ export class Workspace {
       catch { console.error(JSON.stringify({kind:"workspace-migration-deferred"})); }
     }
     if (!this.operations.accountingReady && !["/internal/sql-usage", "/internal/status", "/internal/migration"].includes(path) &&
-        (response.ok || path === "/internal/admit" || (path === "/api/v1/tab/reply" && response.status === 503))) {
+        (response.ok || path === "/internal/admit" ||
+         ((path === "/api/v1/tab/reply" || path===completionReceiptPath) && response.status === 503))) {
       try { this.operations.prepareAccounting(); }
       catch { console.error(JSON.stringify({kind:"workspace-byte-accounting-deferred"})); }
       try { await this.scheduleAlarm(); }
@@ -816,6 +822,13 @@ export class Workspace {
       return this.push.upgrade(request,minimum===null?undefined:Number(minimum));
     }
     const b=await parseBody(request);
+    if(path===completionReceiptPath){
+      const completion=completionReceiptRequestSchema.safeParse(b);
+      const credential=bearer(request);
+      if(!completion.success||!/^[A-Za-z0-9_-]{43}$/.test(credential))
+        throw new ApiError('INVALID_INPUT','An exact completion receipt is required.');
+      return this.tabReply(b,maintenance,{completionHash:await digest(credential)});
+    }
     if(path==='/internal/operation-diagnostics')return json(this.operationTrace.snapshot());
     if (path === "/internal/sql-usage") return json(this.db.snapshotUsage());
     if (path === "/internal/migration") {
@@ -1228,6 +1241,9 @@ export class Workspace {
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser root publication fence.',409);
       if(b.terminalAckVersion!==undefined&&(b.terminalAckVersion!==1||b.adapterVersion!=='2'))
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser terminal acknowledgment contract.',409);
+      if(b.completionReceiptVersion!==undefined&&(b.completionReceiptVersion!==1||b.adapterVersion!=='2'||
+        b.clientKind!=='firefox-xpi'||b.terminalAckVersion!==1))
+        throw new ApiError('INCOMPATIBLE_VERSION','Scoped completion requires the Firefox writer and exact terminal acknowledgement.',409);
       let incomingKind:BrowserWriterKind;
       try { incomingKind=writerKind(b.clientKind); }
       catch { throw new ApiError("INVALID_INPUT","Unknown browser writer kind.",400); }
@@ -1286,6 +1302,7 @@ export class Workspace {
             ...(b.resultPublicationVersion===1?{resultPublicationVersion:1 as const}:{}),
             ...(b.rootPublicationFenceVersion===1?{rootPublicationFenceVersion:1 as const}:{}),
             ...(b.terminalAckVersion===1?{terminalAckVersion:1 as const}:{}),
+            ...(b.completionReceiptVersion===1?{completionReceiptVersion:1 as const}:{}),
           } : {}),
           epoch: fresh.epoch,
           bindingRevision: approved.workspace.bindingRevision,
@@ -1318,6 +1335,7 @@ export class Workspace {
             ...(l.resultPublicationVersion===1?{resultPublicationVersion:1}:{}),
             ...(l.rootPublicationFenceVersion===1?{rootPublicationFenceVersion:1}:{}),
             ...(l.terminalAckVersion===1?{terminalAckVersion:1}:{}),
+            ...(l.completionReceiptVersion===1?{completionReceiptVersion:1}:{}),
           } : {}),
           ...(this.push.enabled?{notifications:{version:1}}:{}),
           epoch: l.epoch,
@@ -1743,33 +1761,7 @@ export class Workspace {
       if (!dispatched || dispatched.phase !== "DISPATCHED")
         return json({ operations: [], expiresAt: l.expiresAt });
       this.traceOperation(dispatched,'DISPATCH_EXPOSED',undefined,maintenance);
-      return json({
-        operations: [
-          {
-            ...(dispatched.target ? {
-              version: 2, target: dispatched.target, operationKey: dispatched.operationKey,
-              connectorId: dispatched.agentId, grantId: dispatched.props.grantId,
-              assignmentGeneration: l.assignmentGeneration, bindingGeneration: l.bindingGeneration,
-              policyRevision: dispatched.policyRevision, permissionRevision: dispatched.permissionRevision,
-              ...(dispatched.transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
-              ...(dispatched.previewIntentVersion===1?{previewIntentVersion:1}:{}),
-              ...(dispatched.filePublicationVersion===1?{filePublicationVersion:1}:{}),
-              ...(dispatched.resultPublicationVersion===1?{resultPublicationVersion:1}:{}),
-            } : {version: 1}),
-            operationId: dispatched.operationId,
-            workspaceId: dispatched.workspaceId,
-            epoch: dispatched.epoch,
-            bindingRevision: dispatched.bindingRevision,
-            tabInstanceId: dispatched.tabInstanceId,
-            deadlineMs: dispatched.deadlineMs,
-            tool: dispatched.tool,
-            args: dispatched.args,
-            traceId: dispatched.traceId,
-            permissions: dispatched.permissions,
-          },
-        ],
-        expiresAt: l.expiresAt,
-      });
+      return json({operations:[this.browserEnvelope(dispatched,l)],expiresAt:l.expiresAt});
     }
     if (path === '/api/v1/tab/segment') {
       const op = this.operations.get('operation/' + id(b.operationId));
@@ -1860,145 +1852,206 @@ export class Workspace {
       return json({...granted,...(segment.kind==='capture'&&op.captureFlightVersion===1?{captureFlightVersion:1}:{}),
         ...(prestage?{prestageCompute:true}:{})});
     }
-    if (path === "/api/v1/tab/reply") {
-      const operationId = id(b.operationId),
-        phase = String(b.phase);
-      if (
-        ![
-          "RUNNING",
-          "SUCCEEDED",
-          "REJECTED",
-          "UNKNOWN",
-          "PARTIAL",
-          "CANCELLED",
-        ].includes(phase)
-      )
-        throw new ApiError("INVALID_INPUT", "Invalid operation phase.");
-      if (phase !== "RUNNING") {
-        const parsed = toolResultSchema.safeParse(b.result);
-        if (
-          !parsed.success ||
-          parsed.data.operationId !== b.operationId ||
-          parsed.data.status !== phase
-        )
-          throw new ApiError(
-            "INVALID_INPUT",
-            "Terminal result must match operation and phase.",
-          );
-      }
-      let refusedLateRunningAck=false, refusedExpiredTerminalReply=false;
-      let exactTerminalAccepted=false;
-      let acceptedReceiptDigest:string|undefined;
-      this.db.transaction(() => {
-        const op = this.operations.get("operation/" + operationId);
-        if (!op || op.epoch !== l.epoch || op.tabInstanceId !== l.tabInstanceId)
-          throw new ApiError(
-            "STALE_EPOCH",
-            "Operation belongs to another lease.",
-            409,
-          );
-        maintenance.operation=op;
-        // Verify exact identity before any expiry mutation. Do not throw
-        // *inside* transactionSync after expireOperation has changed state:
-        // that would roll back the durable UNKNOWN/REJECTED receipt. Instead
-        // commit the outcome and reject the stale RUNNING ack afterwards.
-        if (directV2Reply) {
-          const removed=this.expireOperation(op,Date.now());
-          if (phase==="RUNNING" && (removed || op.terminalAt)) {
-            refusedLateRunningAck=true;
-            return;
-          }
-          if (removed) {
-            refusedExpiredTerminalReply=true;
-            return;
-          }
-        }
-        if (op.terminalAt) {
-          const receiptDigest = phase === "RUNNING" ? undefined : operationReceiptDigest(b.result);
-          const matchesTerminal=()=>{
-            if(op.terminalCanonicalDigest){
-              try{return versionedReceiptDigest(b.result)===op.terminalCanonicalDigest;}catch{return false;}
-            }
-            return canonical(op.result)===canonical(b.result)||
-              (op.terminalResultDigest??this.operations.receiptDigest("operation/"+operationId))===receiptDigest;
-          };
-          if (op.phase === phase && matchesTerminal()) {
-            exactTerminalAccepted=true;
-            acceptedReceiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest??receiptDigest;
-            return;
-          }
-          if (op.phase === "UNKNOWN" && phase !== "RUNNING") {
-            if (op.lateObservation !== undefined) {
-              if (operationReceiptDigest(op.lateObservation) !== receiptDigest)
-                throw new ApiError("CONFLICT", "A different unresolved observation is retained.", 409,
-                  "Retain the new observation and reconcile the original operation.");
-              return;
-            }
-            op.lateObservation = b.result;
-            this.putOperation("operation/" + operationId, op);
-            return;
-          }
-          throw new ApiError(
-            "CONFLICT",
-            "Terminal operation cannot be rewritten.",
-            409,
-          );
-        }
-        if (!["DISPATCHED", "RUNNING"].includes(op.phase))
-          throw new ApiError("CONFLICT", "Operation not dispatched.", 409);
-        // Scoped controllers can attest a known pre-effect stop. The parsed
-        // terminal receipt already requires effectState NONE for CANCELLED.
-        if (!op.target && phase === "CANCELLED" && op.phase === "RUNNING" && op.mutating)
-          throw new ApiError(
-            "EFFECT_UNKNOWN",
-            "Running mutation cannot be reported cancelled.",
-            409,
-          );
-        if (phase === "RUNNING" && op.phase === "RUNNING") return;
-        op.phase = phase;
-        if (op.target && phase === "SUCCEEDED") {
-          const verifiedEffect = (b.result as {effectState: unknown}).effectState;
-          if (verifiedEffect !== 'NONE' && verifiedEffect !== 'VERIFIED')
-            throw new ApiError('INVALID_INPUT', 'A successful operation requires a verified effect state.');
-          op.terminalEffectState = op.mutating && verifiedEffect === 'VERIFIED' ? 'KNOWN' : 'NONE';
-        }
-        if (phase !== "RUNNING") {
-          this.stampTerminalDigest(op,b.result);
-          const errorCode=(b.result as {error?:{code?:unknown}})?.error?.code;
-          if(typeof errorCode==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(errorCode))op.terminalErrorCode=errorCode;
-          const retained = this.operations.payloadUsage();
-          const resultBytes = serializedBytes(JSON.stringify(b.result));
-          const protectedResult = phase === "UNKNOWN" || phase === "PARTIAL";
-          if (!protectedResult && !retained)
-            throw new ApiError("GATEWAY_DEGRADED", "Workspace payload accounting is being verified. Retain and retry the terminal reply.", 503);
-          op.result = protectedResult ||
-            (retained && retained.resultBytes + retained.lateBytes + resultBytes <= RETAINED_RESULT_BYTES)
-            ? b.result : undefined;
-          if(op.result===undefined)op.resultUnavailableReason='RETENTION_CAPACITY';
-          else if((b.result as {data?:{resultAvailability?:unknown}})?.data?.resultAvailability==='TOO_LARGE')
-            op.resultUnavailableReason='ADAPTER_LIMIT';
-          op.terminalAt = Math.max(op.createdAt,Date.now());
-          delete op.args;
-          exactTerminalAccepted=true;
-          acceptedReceiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest;
-        }
-        this.putOperation("operation/" + operationId, op);
-        this.db.afterCommit(()=>this.traceOperation(op,phase==='RUNNING'?'EXECUTION_STARTED':'TERMINAL_PERSISTED',op.terminalErrorCode,maintenance));
-      });
-      if(refusedLateRunningAck)
-        throw new ApiError("CONFLICT","Operation expired or finished before RUNNING acknowledgement.",409,
-          "Inspect the exact retained operation status; never replay a possibly dispatched effect.");
-      if(refusedExpiredTerminalReply)
-        throw new ApiError("NOT_FOUND","Retained operation expired.",404,
-          "The original retained receipt exceeded its retention window.");
-      // A late observation of an UNKNOWN operation is not acceptance of
-      // the submitted terminal phase. Only an exact canonical commit (or
-      // identical repeat) permits browser-side ordinary retention cleanup.
-      return json({ ok: true, ...(directV2Reply && phase!=="RUNNING" ? {
-        terminalAccepted:exactTerminalAccepted,operationId,phase,
-        ...(l.terminalAckVersion===1&&acceptedReceiptDigest?{receiptDigest:acceptedReceiptDigest}:{}),
-      } : {}) });
-    }
+    if(path==='/api/v1/tab/reply')return this.tabReply(b,maintenance,{lease:l});
     throw new ApiError("NOT_FOUND", "Route not found.", 404);
+  }
+  private browserEnvelope(op:Operation,lease:Lease) {
+    return {
+      ...(op.target?{
+        version:2,target:op.target,operationKey:op.operationKey,
+        connectorId:op.agentId,grantId:op.props.grantId,
+        assignmentGeneration:lease.assignmentGeneration,bindingGeneration:lease.bindingGeneration,
+        policyRevision:op.policyRevision,permissionRevision:op.permissionRevision,
+        ...(op.transferRecoveryOnly?{transferRecoveryOnly:true}:{}),
+        ...(op.previewIntentVersion===1?{previewIntentVersion:1}:{}),
+        ...(op.filePublicationVersion===1?{filePublicationVersion:1}:{}),
+        ...(op.resultPublicationVersion===1?{resultPublicationVersion:1}:{}),
+      }:{version:1}),
+      operationId:op.operationId,workspaceId:op.workspaceId,epoch:op.epoch,bindingRevision:op.bindingRevision,
+      tabInstanceId:op.tabInstanceId,deadlineMs:op.deadlineMs,tool:op.tool,args:op.args,traceId:op.traceId,
+      permissions:op.permissions,
+    };
+  }
+  private tabReply(b:Record<string,unknown>,maintenance:WorkspaceRequest,
+    authority:{lease:Lease;completionHash?:never}|{lease?:never;completionHash:string}):Response {
+    const {lease,completionHash}=authority;
+    const scoped=completionHash!==undefined||lease?.contractVersion===2;
+    const operationId = id(b.operationId),
+      phase = String(b.phase);
+    if (
+      ![
+        "RUNNING",
+        "SUCCEEDED",
+        "REJECTED",
+        "UNKNOWN",
+        "PARTIAL",
+        "CANCELLED",
+      ].includes(phase)
+    )
+      throw new ApiError("INVALID_INPUT", "Invalid operation phase.");
+    if (phase !== "RUNNING") {
+      const parsed = toolResultSchema.safeParse(b.result);
+      if (
+        !parsed.success ||
+        parsed.data.operationId !== b.operationId ||
+        parsed.data.status !== phase
+      )
+        throw new ApiError(
+          "INVALID_INPUT",
+          "Terminal result must match operation and phase.",
+        );
+    }
+    const registration=b.completion===undefined?undefined:completionRegistrationSchema.safeParse(b.completion);
+    if(registration&&(phase!=='RUNNING'||lease?.completionReceiptVersion!==1||!registration.success||
+        Object.keys(b).some(key=>!['workspaceId','epoch','tabInstanceId','operationId','phase','completion'].includes(key))))
+      throw new ApiError('INVALID_INPUT','Malformed completion registration.');
+    if(phase==='RUNNING'&&lease?.completionReceiptVersion===1&&!registration?.success)
+      throw new ApiError('INVALID_INPUT','An exact completion registration is required before execution.');
+    let refusedLateRunningAck=false, refusedExpiredTerminalReply=false;
+    let exactTerminalAccepted=false;
+    let acceptedReceiptDigest:string|undefined;
+    let acceptedObservationDigest:string|undefined;
+    this.db.transaction(() => {
+      const op = this.operations.get("operation/" + operationId);
+      if(completionHash!==undefined){
+        const proof=op?.completion;
+        if(!op?.target||!proof||op.workspaceId!==b.workspaceId||op.epoch!==b.epoch||op.tabInstanceId!==b.tabInstanceId||
+          !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt<=Date.now()||
+          proof.intentDigest!==b.intentDigest||proof.documentDigest!==b.documentDigest||
+          !/^[a-f0-9]{64}$/.test(proof.credentialDigest)||
+          !timingSafeEqual(Buffer.from(proof.credentialDigest,'hex'),Buffer.from(completionHash,'hex')))
+          throw new ApiError('SCOPE_DENIED','The original completion authority could not be verified.',403);
+      }else if(!op||!lease||op.workspaceId!==lease.workspaceId||op.epoch!==lease.epoch||
+               op.tabInstanceId!==lease.tabInstanceId||op.bindingRevision!==lease.bindingRevision)
+        throw new ApiError(
+          "STALE_EPOCH",
+          "Operation belongs to another lease.",
+          409,
+        );
+      if(!op)throw new ApiError('SCOPE_DENIED','The original completion authority could not be verified.',403);
+      if(op.completion&&completionHash===undefined&&phase!=='RUNNING')
+        throw new ApiError('SCOPE_DENIED','The original completion credential is required.',403);
+      if(registration?.success&&lease){
+        const proof=registration.data;
+        if(!op.target||proof.credentialDigest===lease.secretHash)
+          throw new ApiError('SCOPE_DENIED','Completion registration does not identify the original execution intent.',403);
+        if(op.completion){
+          if(op.completion.credentialDigest!==proof.credentialDigest||op.completion.documentDigest!==proof.documentDigest||
+            op.completion.intentDigest!==proof.intentDigest)
+            throw new ApiError('CONFLICT','A different completion authority was already registered.',409);
+        }else{
+          if(op.phase!=='DISPATCHED')
+            throw new ApiError('CONFLICT','A retained execution cannot acquire new completion authority.',409);
+          if(proof.intentDigest!==versionedReceiptDigest(this.browserEnvelope(op,lease)))
+            throw new ApiError('SCOPE_DENIED','Completion registration does not identify the original execution intent.',403);
+        }
+      }
+      maintenance.operation=op;
+      // Verify exact identity before any expiry mutation. Do not throw
+      // *inside* transactionSync after expireOperation has changed state:
+      // that would roll back the durable UNKNOWN/REJECTED receipt. Instead
+      // commit the outcome and reject the stale RUNNING ack afterwards.
+      if (scoped) {
+        const removed=this.expireOperation(op,Date.now());
+        if (phase==="RUNNING" && (removed || op.terminalAt)) {
+          refusedLateRunningAck=true;
+          return;
+        }
+        if (removed) {
+          refusedExpiredTerminalReply=true;
+          return;
+        }
+      }
+      if (op.terminalAt) {
+        const receiptDigest = phase === "RUNNING" ? undefined : operationReceiptDigest(b.result);
+        const matchesTerminal=()=>{
+          if(op.terminalCanonicalDigest){
+            try{return versionedReceiptDigest(b.result)===op.terminalCanonicalDigest;}catch{return false;}
+          }
+          return canonical(op.result)===canonical(b.result)||
+            (op.terminalResultDigest??this.operations.receiptDigest("operation/"+operationId))===receiptDigest;
+        };
+        if (op.phase === phase && matchesTerminal()) {
+          exactTerminalAccepted=true;
+          acceptedReceiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest??receiptDigest;
+          return;
+        }
+        if (op.phase === "UNKNOWN" && phase !== "RUNNING") {
+          if (op.lateObservation !== undefined) {
+            if (operationReceiptDigest(op.lateObservation) !== receiptDigest)
+              throw new ApiError("CONFLICT", "A different unresolved observation is retained.", 409,
+                "Retain the new observation and reconcile the original operation.");
+            acceptedObservationDigest=receiptDigest;
+            return;
+          }
+          op.lateObservation = b.result;
+          this.putOperation("operation/" + operationId, op);
+          acceptedObservationDigest=receiptDigest;
+          return;
+        }
+        throw new ApiError(
+          "CONFLICT",
+          "Terminal operation cannot be rewritten.",
+          409,
+        );
+      }
+      if (!["DISPATCHED", "RUNNING"].includes(op.phase))
+        throw new ApiError("CONFLICT", "Operation not dispatched.", 409);
+      // Scoped controllers can attest a known pre-effect stop. The parsed
+      // terminal receipt already requires effectState NONE for CANCELLED.
+      if (!op.target && phase === "CANCELLED" && op.phase === "RUNNING" && op.mutating)
+        throw new ApiError(
+          "EFFECT_UNKNOWN",
+          "Running mutation cannot be reported cancelled.",
+          409,
+        );
+      if (phase === "RUNNING" && op.phase === "RUNNING") return;
+      if(registration?.success)
+        op.completion={...registration.data,expiresAt:op.deadlineMs+completionLifetimeMs};
+      op.phase = phase;
+      if (op.target && phase === "SUCCEEDED") {
+        const verifiedEffect = (b.result as {effectState: unknown}).effectState;
+        if (verifiedEffect !== 'NONE' && verifiedEffect !== 'VERIFIED')
+          throw new ApiError('INVALID_INPUT', 'A successful operation requires a verified effect state.');
+        op.terminalEffectState = op.mutating && verifiedEffect === 'VERIFIED' ? 'KNOWN' : 'NONE';
+      }
+      if (phase !== "RUNNING") {
+        this.stampTerminalDigest(op,b.result);
+        const errorCode=(b.result as {error?:{code?:unknown}})?.error?.code;
+        if(typeof errorCode==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(errorCode))op.terminalErrorCode=errorCode;
+        const retained = this.operations.payloadUsage();
+        const resultBytes = serializedBytes(JSON.stringify(b.result));
+        const protectedResult = phase === "UNKNOWN" || phase === "PARTIAL";
+        if (!protectedResult && !retained)
+          throw new ApiError("GATEWAY_DEGRADED", "Workspace payload accounting is being verified. Retain and retry the terminal reply.", 503);
+        op.result = protectedResult ||
+          (retained && retained.resultBytes + retained.lateBytes + resultBytes <= RETAINED_RESULT_BYTES)
+          ? b.result : undefined;
+        if(op.result===undefined)op.resultUnavailableReason='RETENTION_CAPACITY';
+        else if((b.result as {data?:{resultAvailability?:unknown}})?.data?.resultAvailability==='TOO_LARGE')
+          op.resultUnavailableReason='ADAPTER_LIMIT';
+        op.terminalAt = Math.max(op.createdAt,Date.now());
+        delete op.args;
+        exactTerminalAccepted=true;
+        acceptedReceiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest;
+      }
+      this.putOperation("operation/" + operationId, op);
+      this.db.afterCommit(()=>this.traceOperation(op,phase==='RUNNING'?'EXECUTION_STARTED':'TERMINAL_PERSISTED',op.terminalErrorCode,maintenance));
+    });
+    if(refusedLateRunningAck)
+      throw new ApiError("CONFLICT","Operation expired or finished before RUNNING acknowledgement.",409,
+        "Inspect the exact retained operation status; never replay a possibly dispatched effect.");
+    if(refusedExpiredTerminalReply)
+      throw new ApiError("NOT_FOUND","Retained operation expired.",404,
+        "The original retained receipt exceeded its retention window.");
+    // A late observation of an UNKNOWN operation is not acceptance of
+    // the submitted terminal phase. Only an exact canonical commit (or
+    // identical repeat) permits browser-side ordinary retention cleanup.
+    if(registration?.success)return json({ok:true,operationId,phase,intentDigest:registration.data.intentDigest});
+    return json({ ok: true, ...(scoped && phase!=="RUNNING" ? {
+      terminalAccepted:exactTerminalAccepted,operationId,phase,
+      ...((lease?.terminalAckVersion===1||completionHash!==undefined)&&acceptedReceiptDigest?{receiptDigest:acceptedReceiptDigest}:{}),
+      ...(completionHash!==undefined&&acceptedObservationDigest?{observationAccepted:true,receiptDigest:acceptedObservationDigest}:{}),
+    } : {}) });
   }
 }
