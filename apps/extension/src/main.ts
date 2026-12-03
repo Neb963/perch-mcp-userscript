@@ -7,7 +7,7 @@ import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import type { ComputeWorkerLike } from "./compute.js";
 import type { PreviewCapturePort } from "./development-preview.js";
 import { TransportError, gatewayOrigin,type GatewaySessionTransport } from "./transport.js";
-import { BrowserController } from "./controller.js";
+import { BrowserController, type BrowserStorageLease } from "./controller.js";
 import { DocumentDraftStore } from "./resource-drafts.js";
 import { RuntimeTools } from "./runtime-tools.js";
 import type { TransitionControl,WorkspaceStopAction } from './state-broker.js';
@@ -41,11 +41,7 @@ export interface BrowserPlatform {
   readonly operatorStop:(scopeDigest:string,workspaceId:string,action:WorkspaceStopAction)=>Promise<boolean>;
   readonly operatorTransition:(scopeDigest:string,command:TransitionControl)=>Promise<WorkspaceTransitionReceipt[]>;
   readonly openPairingSetup:()=>Promise<void>;
-  readonly storageLease: {
-    bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;
-      leaseCredential:string;bindingRevision:number}):Promise<void>;
-    unbindLease(releaseGateway?:boolean):Promise<void>;
-  };
+  readonly storageLease: BrowserStorageLease;
 }
 let extensionStopRequested=false;
 let activationGeneration=0;

@@ -83,7 +83,7 @@ async function bootstrap():Promise<void>{
   if(!page||typeof cloneInto!=="function")
     throw new BrowserError("UNSUPPORTED_INTERFACE",
       "Firefox isolated page-realm adapter is unavailable; extension remains inactive.");
-  const store=new BackgroundStateClient(browser.runtime);
+  const store=new BackgroundStateClient(browser.runtime,true);
   const identity=await store.get<string>(INSTALLATION_KEY);
   if(!activationCurrent())return;
   if(!isCanonicalUuid(identity,4))

@@ -1,4 +1,5 @@
-import { browserEnvelopeV2, MAX_SEGMENT_LIFETIME_MS, segmentWindowSchema, stagedPublicationPayload, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { browserEnvelopeV2, MAX_SEGMENT_LIFETIME_MS, segmentWindowSchema, stagedPublicationPayload, type SegmentRequest,
+  type CompletionRegistration } from '../../../packages/contracts/src/operations-v2.js';
 import { retainSegmentPermit } from './segment-invocation.js';
 import { parseTarget, v2Permissions, type CapabilityObservation } from '../../../packages/contracts/src/target.js';
 import { executeDevelopment, successfulDevelopmentEffect, type DevelopmentContext } from './development-v2.js';
@@ -52,6 +53,7 @@ interface Lease {
   resultPublicationVersion?:1;
   rootPublicationFenceVersion?:1;
   terminalAckVersion?:1;
+  completionReceiptVersion?:1;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -109,6 +111,14 @@ export interface AdditionalTools {
   callDevelopment?(context: DevelopmentContext): Promise<unknown>;
   developmentCapabilities?(vfs:VirtualFileSystem):Pick<CapabilityObservation,'preview'|'capture'|'compute'>;
 }
+export interface BrowserStorageLease {
+  bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;leaseCredential:string;bindingRevision:number}):Promise<void>;
+  unbindLease(releaseGateway?:boolean):Promise<void>;
+  supportsCompletion?:boolean;
+  reserveCompletion?(journalKey:string,intentDigest:string,legacyIntentDigest:string):Promise<CompletionRegistration>;
+  confirmCompletionStart?(journalKey:string,intentDigest:string):Promise<void>;
+  recordCompletion?(journalKey:string,terminal:unknown):Promise<void>;
+}
 export class BrowserController {
   private readonly operationTrace=new OperationTrace();
   readonly tabInstanceId = crypto.randomUUID();
@@ -150,11 +160,7 @@ export class BrowserController {
     readonly status: (state: ControllerStatus) => void = () => {},
     readonly lifecycle?: NativeLifecycle,
     readonly confirmNativeAction?: (message: string) => boolean,
-    private readonly storageLease?: {
-      bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;
-        leaseCredential:string;bindingRevision:number}):Promise<void>;
-      unbindLease(releaseGateway?:boolean):Promise<void>;
-    },
+    private readonly storageLease?: BrowserStorageLease,
   ) {
     this.artifacts = new ArtifactStore(store);
   }
@@ -256,6 +262,7 @@ export class BrowserController {
         workspaceId, binding: claimBinding, tabInstanceId: this.tabInstanceId,
         adapterVersion: scoped ? "2" : "1",
         ...(scoped?{segmentActionVersion:2,captureFlightVersion:1,previewIntentVersion:1,filePublicationVersion:1,resultPublicationVersion:1,terminalAckVersion:1}:{}),
+        ...(scoped&&this.storageLease?.supportsCompletion===true?{completionReceiptVersion:1}:{}),
         ...(this.storageLease?{clientKind:"firefox-xpi",...(scoped?{rootPublicationFenceVersion:1}:{})}:{}),
       })) as Lease;
       if (!claim || claim.workspaceId !== workspaceId ||
@@ -273,6 +280,9 @@ export class BrowserController {
           (claim.resultPublicationVersion!==undefined&&(claim.resultPublicationVersion!==1||claim.filePublicationVersion!==1)) ||
           (claim.rootPublicationFenceVersion!==undefined&&(claim.rootPublicationFenceVersion!==1||claim.segmentActionVersion!==2)) ||
           (claim.terminalAckVersion!==undefined&&(claim.terminalAckVersion!==1||claim.contractVersion!==2)) ||
+          (claim.completionReceiptVersion!==undefined&&(claim.completionReceiptVersion!==1||claim.terminalAckVersion!==1||
+            this.storageLease?.supportsCompletion!==true||!this.storageLease.reserveCompletion||
+            !this.storageLease.confirmCompletionStart||!this.storageLease.recordCompletion)) ||
           (this.storageLease && claim.xpiWriterExclusionVersion!==1) ||
           (scoped ? claim.contractVersion !== 2 || claim.installationId !== installationId ||
             typeof claim.connectorId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(claim.connectorId)||
@@ -1336,8 +1346,9 @@ export class BrowserController {
     const writeJournal=(row:LocalOperation)=>dedicatedJournal?
       this.store.setOperationJournal!(key,row):this.store.set(key,row);
     const seal=await digest(JSON.stringify(envelope));
-    const reply = (phase: string, result?: Record<string,unknown>) => this.transport.tab(
-      '/api/v1/tab/reply', {...this.ids(lease),operationId,phase,...(result ? {result} : {})},lease.leaseCredential);
+    const completionKey=lease.completionReceiptVersion===1?`${vfs.scope.epochPrefix}:operation:${operationId}`:undefined;
+    const reply = (phase: string, result?: Record<string,unknown>,completion?:CompletionRegistration) => this.transport.tab(
+      '/api/v1/tab/reply', {...this.ids(lease),operationId,phase,...(result ? {result} : {}),...(completion?{completion}:{})},lease.leaseCredential);
     const acceptTerminal = async (row:LocalOperation,result:Record<string,unknown>) => {
       const ack=await reply(String(result.status),result) as {ok?:unknown;terminalAccepted?:unknown;operationId?:unknown;
         phase?:unknown;receiptDigest?:unknown}|undefined;
@@ -1360,6 +1371,7 @@ export class BrowserController {
     if (existing) {
       trace('RECOVERY_DECISION');
       if (existing.digest !== seal) throw new BrowserError('NATIVE_CONFLICT','Operation envelope changed on replay.');
+      if(completionKey)return; // The privileged background owns retained receipt delivery.
       if (existing.status !== 'RUNNING') {
         // The payload expiry controls retrieval. An unacknowledged terminal
         // still needs its exact delivery evidence, and an acknowledged
@@ -1386,10 +1398,19 @@ export class BrowserController {
       await writeJournal(intent);
       trace('INTENT_PERSISTED',undefined,operationId);
       await assertCurrent();
-      const ack=await reply('RUNNING') as {ok?:unknown;operationId?:unknown;phase?:unknown}|undefined;
+      const completion=completionKey?
+        await this.storageLease!.reserveCompletion!(completionKey,'v2:'+await digest(canonicalOperationJson(envelope)),seal):undefined;
+      if(completion)await assertCurrent();
+      const ack=await reply('RUNNING',undefined,completion) as {ok?:unknown;operationId?:unknown;phase?:unknown;intentDigest?:unknown}|undefined;
       if(ack?.ok!==true||ack.operationId!==undefined&&ack.operationId!==operationId||ack.phase!==undefined&&ack.phase!=='RUNNING')
         throw new BrowserError('PROVIDER_REJECTED','The Gateway did not acknowledge the original operation start.');
       await assertCurrent();
+      if(completion&&completionKey){
+        if(ack.operationId!==operationId||ack.phase!=='RUNNING'||ack.intentDigest!==completion.intentDigest)
+          throw new BrowserError('PROVIDER_REJECTED','Completion authority for the original intent was not acknowledged.');
+        await this.storageLease!.confirmCompletionStart!(completionKey,completion.intentDigest);
+        await assertCurrent();
+      }
     } catch (error) {
       const cause=error instanceof BrowserError||error instanceof TransportError?error.code:'STORAGE_EFFECT_UNKNOWN';
       trace('FAILURE',cause,operationId);
@@ -1403,6 +1424,11 @@ export class BrowserController {
           'Scoped operation stopped before executing any action.',retryable:false,
           recovery:'Inspect the original operation status before proceeding.'}};
       const stopped={...intent,status,result,resultExpiresAt:Date.now()+600_000};
+      if(completionKey){
+        // A lost RUNNING acknowledgement may have registered the original
+        // capability even when no native action has run.
+        await this.storageLease!.recordCompletion!(completionKey,stopped).catch(()=>{});
+      }
       try {
         await writeJournal(stopped);
       } catch (journalError) {
@@ -1549,6 +1575,12 @@ export class BrowserController {
     intent.status=String(result.status);
     intent.result=result;
     intent.resultExpiresAt=Date.now()+600_000;
+    if(completionKey){
+      await this.storageLease!.recordCompletion!(completionKey,intent);
+      trace('TERMINAL_PERSISTED',undefined,operationId);
+      this.scheduleCapabilityRefresh(lease);
+      return;
+    }
     await writeJournal(intent);
     trace('TERMINAL_PERSISTED',undefined,operationId);
     await acceptTerminal(intent,result);

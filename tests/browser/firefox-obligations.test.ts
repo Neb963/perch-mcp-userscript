@@ -555,12 +555,20 @@ test(
           });
           assert.equal(ch.structuredContent.phase, 'SUCCEEDED', JSON.stringify(ch));
         }
-        const committed = await h.mcpCall(dev.connectorId, dev.accessToken, 'write', {
+        const commitKey=key();
+        let committed = await h.mcpCall(dev.connectorId, dev.accessToken, 'write', {
           target: dev.target,
-          operationKey: key(),
+          operationKey: commitKey,
           mode: 'commit',
           transferId,
         });
+        const commitId=committed.structuredContent.operationId;
+        for(let attempt=0;attempt<3&&['ADMITTED','DISPATCHED','RUNNING'].includes(String(committed.structuredContent.phase));attempt++){
+          committed=await h.mcpCall(dev.connectorId,dev.accessToken,'operation_status',{
+            target:dev.target,operationKey:commitKey,waitMs:5000,
+          });
+          assert.equal(committed.structuredContent.operationId,commitId);
+        }
         assert.equal(committed.structuredContent.phase, 'SUCCEEDED', JSON.stringify(committed));
         let reassembled = '';
         let nextCont: { unit: string; offset: number; length: number; ifSha256?: string } | undefined;

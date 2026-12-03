@@ -37,7 +37,7 @@ import { WorkspaceAlarmGeneration } from "./workspace-alarm-generation.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
 import { toolResultSchema } from "../../../packages/contracts/src/index.js";
-import { capturePermitPayload, captureProofSchema, completionReceiptPath, completionReceiptRequestSchema,
+import { capturePermitPayload, captureProofSchema, completionLifetimeMs, completionReceiptPath, completionReceiptRequestSchema,
   completionRegistrationSchema, filePublicationPayload, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema,
   stagedPublicationPayload, stagedPublicationSealSchema, type PreviewIntent } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope, OperationKeys } from './operation-keys.js';
@@ -47,7 +47,6 @@ import { isTerminalViewportEffect } from "../../../packages/contracts/src/effect
 interface TransitionFence { id: string; bindingRevision: number; epoch: number; serial: number; aborted?: true }
 const operatorRestoreTool = 'operator_source_restore';
 const operatorRestoreKey = 'operator-restore/v1';
-const completionLifetimeMs=24*60*60*1000;
 interface Lease {
   contractVersion?: 2;
   assignmentGeneration?: number;

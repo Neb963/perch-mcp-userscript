@@ -1,7 +1,7 @@
 import {BrowserError,digest} from './native-types.js';
 import {segmentRequestSchema} from '../../../packages/contracts/src/operations-v2.js';
 import {toolResultSchema} from '../../../packages/contracts/src/envelopes.js';
-import type {VerifiedOperationJournal} from './storage-scope.js';
+import type {VerifiedOperationJournal,VerifiedStorageScope} from './storage-scope.js';
 import {canonicalOperationJson,legacyOperationJson} from '../../../packages/contracts/src/canonical-operation.js';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import type {PublicationProgress} from './native-types.js';
@@ -16,10 +16,13 @@ export function journalKey(p:VerifiedOperationJournal):string{
     s.nativeIdentityDigest,'epoch',s.epoch,'operation',p.operationId].join(':');
 }
 type RecordValue=Record<string,unknown>;
+type JournalAuthority=Pick<VerifiedOperationJournal,
+  'operationId'|'deadlineMs'|'tool'|'phase'|'mayProgress'|'terminalDigest'|'terminalCanonicalDigest'>&
+  {scope:Pick<VerifiedStorageScope,'epoch'>};
 const object=(x:unknown):x is RecordValue=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const ordinary=['SUCCEEDED','REJECTED','CANCELLED'];
-const active=(p:VerifiedOperationJournal)=>p.phase==='DISPATCHED'||p.phase==='RUNNING';
+const active=(p:JournalAuthority)=>p.phase==='DISPATCHED'||p.phase==='RUNNING';
 const stepPending=['RUNNING','STAGED'];
 const stepTerminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL','DISCARDED','SKIPPED'];
 const stepFields=['index','stepId','id','tool','status','effectState','code','paths','revision'];
@@ -33,7 +36,7 @@ export interface BatchPublicationReceipt {
   uncertain:number[];
   revision?:string;
 }
-const validStep=(s:unknown,i:number,p:VerifiedOperationJournal):boolean=>
+const validStep=(s:unknown,i:number,p:JournalAuthority):boolean=>
   object(s)&&Object.keys(s).every(k=>stepFields.includes(k))&&s.index===i&&s.stepId===p.operationId+':'+i&&
   typeof s.tool==='string'&&s.tool.length>0&&s.tool.length<=100&&
   (s.id===undefined||typeof s.id==='string')&&
@@ -68,7 +71,7 @@ function validBatchPublication(receipt:unknown,steps:unknown[],segments:unknown[
   return state==='INVOKED_UNSETTLED'?committed.length===0&&uncertain.length>0:
     committed.length>0&&(state!=='COMMITTED_VERIFIED'||uncertain.length===0);
 }
-function valid(value:unknown,p:VerifiedOperationJournal,allowCompacted=false):value is RecordValue{
+function valid(value:unknown,p:JournalAuthority,allowCompacted=false):value is RecordValue{
   if(!object(value)||Object.keys(value).some(k=>!fields.includes(k))||
     value.operationId!==p.operationId||value.epoch!==p.scope.epoch||value.tool!==p.tool||
     value.deadlineMs!==p.deadlineMs||typeof value.digest!=='string'||!/^[a-f0-9]{64}$/.test(value.digest)||
@@ -114,10 +117,10 @@ export async function operationDigestMatches(value:unknown,legacy:string|null,ve
     return legacy!==null&&await digest(legacyOperationJson(value))===legacy;
   } catch {return false;}
 }
-export function validateJournalRead(value:unknown,p:VerifiedOperationJournal):void{
+export function validateJournalRead(value:unknown,p:JournalAuthority):void{
   if(value!==undefined&&!valid(value,p,true))throw new BrowserError('STORAGE_CORRUPT','Exact local operation journal is malformed.');
 }
-export async function validateJournalWrite(previous:unknown,next:unknown,p:VerifiedOperationJournal):Promise<void>{
+export async function validateJournalWrite(previous:unknown,next:unknown,p:JournalAuthority):Promise<void>{
   const denied=()=>new BrowserError('SCOPE_DENIED','Invalid exact operation journal transition.');
   if(!valid(next,p))throw denied();
   if(previous===undefined){

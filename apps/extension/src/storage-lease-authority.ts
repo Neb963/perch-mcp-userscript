@@ -56,7 +56,7 @@ export class StorageProofError extends BrowserError {
 const proofErrorCodes=new Set(["REVOKED","STALE_EPOCH","SCOPE_DENIED","SCOPE_ORIGIN_DENIED",
   "AUTH_REQUIRED","PAUSED","UPGRADE_REQUIRED","CONNECTOR_REQUIRED","TRANSITION_BLOCKED",
   "GATEWAY_DEGRADED","QUOTA_EXCEEDED","INTERNAL_ERROR","INVALID_INPUT"]);
-async function boundedProofBody(response:Response):Promise<unknown>{
+export async function boundedProofBody(response:Response):Promise<unknown>{
   const max=16*1024;
   const size=Number(response.headers.get("content-length")||0);
   if(size>max || !response.body)throw new Error("Invalid proof body");
@@ -399,6 +399,15 @@ export class FirefoxStorageLeaseAuthority {
   }
   /** A fresh fixed proof for one original Operation, not a source capability.
    * All routing and credentials come from the established background session. */
+  async completionContext(sender:ExtensionSender,operationId:string) {
+    if(!authorizeStorageSender(sender,this.extensionId))return null;
+    const key=sessionKey(sender),saved=this.sessions.get(key);
+    if(!saved)return null;
+    const proof=await this.operationJournalCurrent(sender,operationId);
+    if(!proof||!proof.mayProgress||this.sessions.get(key)!==saved)return null;
+    return {proof,origin:saved.pairing.origin,tabInstanceId:saved.claim.tabInstanceId,
+      fence:saved.generation.fence(proof.scope.expiresAt)};
+  }
   async operationJournalCurrent(sender:ExtensionSender,operationId:string):Promise<VerifiedOperationJournal|null>{
     if(!authorizeStorageSender(sender,this.extensionId)||!isCanonicalUuid(operationId))return null;
     const key=sessionKey(sender),saved=this.sessions.get(key);

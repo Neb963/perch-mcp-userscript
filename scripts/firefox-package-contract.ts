@@ -49,7 +49,7 @@ export function verifyFirefoxPackage(bytes: Uint8Array, version: string): Record
     description: 'Firefox integration candidate. Off by default; requires operator cutover and real-browser acceptance.',
     homepage_url: 'https://github.com/Neb963/perch-mcp-userscript',
     browser_specific_settings: {gecko: {id: 'perch-mcp@neb963.local', strict_min_version: '153.0'}},
-    permissions: ['storage', 'tabs', '<all_urls>'],
+    permissions: ['storage', 'tabs', 'alarms', '<all_urls>'],
     web_accessible_resources: ['compute-worker.js'],
     background: {scripts: ['background.js'], persistent: false},
     browser_action: {default_title: 'Perch MCP — manager'},

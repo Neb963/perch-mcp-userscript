@@ -57,12 +57,14 @@ export const browserEnvelopeV2 = z.strictObject({
 });
 export type BrowserEnvelopeV2 = z.infer<typeof browserEnvelopeV2>;
 export const completionReceiptPath='/api/v1/tab/completion';
+export const completionLifetimeMs=24*60*60*1000;
 const completionDigest=z.string().regex(/^[a-f0-9]{64}$/);
 export const completionRegistrationSchema=z.strictObject({
   credentialDigest:completionDigest,
   documentDigest:completionDigest,
   intentDigest:z.string().regex(/^v2:[a-f0-9]{64}$/),
 });
+export type CompletionRegistration=z.infer<typeof completionRegistrationSchema>;
 export const completionReceiptRequestSchema=completionRegistrationSchema.omit({credentialDigest:true}).extend({
   workspaceId:opaqueId,epoch:generation.min(1),tabInstanceId:opaqueId,operationId:protocolUuid,
   phase:z.enum(['SUCCEEDED','REJECTED','UNKNOWN','PARTIAL','CANCELLED']),

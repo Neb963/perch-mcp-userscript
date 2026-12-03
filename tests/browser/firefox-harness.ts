@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
+import {unzipSync} from 'fflate';
 import { developmentFixtureFlags } from '../fixtures/optimization-client.js';
 import { encodeTarget } from '../../packages/contracts/src/target.js';
 
@@ -30,7 +31,7 @@ export interface BrowserFixture {
   getBrowserConsoleErrors(): Promise<string[]>;
   getExtensionMeta(): Promise<{ id: string; version: string; permissions: string[]; active: boolean }>;
   openManager(): Promise<void>;
-  restartBrowser(): Promise<void>;
+  restartBrowser(afterStop?:()=>void): Promise<void>;
   activateInManager(): Promise<{ initialState: string; activeState: string; debugText: string; recoveryText: string }>;
   approvePairingInManager(): Promise<string>;
   openEditor(url?: string): Promise<void>;
@@ -191,7 +192,8 @@ function freePort(): Promise<number> {
   });
 }
 
-export async function createBrowserFixture(options: { devPixelsPerPx?: string } = {}): Promise<BrowserFixture> {
+export async function createBrowserFixture(options: { devPixelsPerPx?: string; packagedWorker?: boolean;
+  failCompletion?: (receipt:unknown)=>boolean } = {}): Promise<BrowserFixture> {
   const xpiPath = resolve('dist/perch-mcp-firefox.xpi');
   await readFile(xpiPath);
   const tmp = await mkdtemp(join(tmpdir(), 'perch-ff-browser-'));
@@ -201,7 +203,9 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
   let pairing: { adminCredential: string; executionCredential: string; browserInstallationId: string } | undefined;
   const gatewayHttpTrace: string[] = [];
 
-  const bundle = await build({
+  const worker = options.packagedWorker
+    ? new TextDecoder().decode(unzipSync(await readFile('dist/perch-mcp-cloudflare.zip'))['worker.mjs']!)
+    : (await build({
     entryPoints: ['apps/gateway/src/index.ts'],
     bundle: true,
     write: false,
@@ -210,12 +214,12 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
     target: 'es2022',
     external: ['cloudflare:*', 'node:*'],
     conditions: ['workerd', 'worker', 'browser'],
-  });
+    })).outputFiles[0]!.text;
   const mf = new Miniflare({
     cf: false,
     outboundService: () => { throw new Error('OFFLINE_FIXTURE_NETWORK_DENIED'); },
     modules: true,
-    script: bundle.outputFiles[0]!.text,
+    script: worker,
     compatibilityDate: '2026-07-30',
     compatibilityFlags: ['nodejs_compat', 'global_fetch_strictly_public', 'enable_request_signal'],
     kvNamespaces: ['OAUTH_KV'],
@@ -251,6 +255,11 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(Buffer.from(chunk));
         const body = chunks.length ? Buffer.concat(chunks) : undefined;
+        if(req.method==='POST'&&req.url==='/api/v1/tab/completion'&&options.failCompletion?.(JSON.parse(body?.toString('utf8')??'null'))){
+          res.writeHead(503,{'Content-Type':'application/json'});
+          res.end(JSON.stringify({code:'GATEWAY_DEGRADED'}));
+          return;
+        }
         const headers: Record<string, string> = {};
         for (const [k, v] of Object.entries(req.headers)) {
           if (v !== undefined && !['host', 'connection', 'content-length', 'transfer-encoding'].includes(k.toLowerCase()))
@@ -607,7 +616,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
       await marionette('Marionette:SetContext', { value: 'content' });
       await marionette('WebDriver:SwitchToWindow', { handle: managerHandle });
     },
-    async restartBrowser() {
+    async restartBrowser(afterStop) {
       const oldFirefox = firefox;
       const exited = new Promise<void>((resolveExit) => {
         if (oldFirefox.exitCode !== null) { resolveExit(); return; }
@@ -633,6 +642,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
         if (killTimer !== undefined) clearTimeout(killTimer);
       }
       await new Promise((r) => setTimeout(r, 150));
+      afterStop?.();
       await startFirefoxSession(true);
     },
     async getBrowserConsoleErrors() {

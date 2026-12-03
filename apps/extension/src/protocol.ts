@@ -21,3 +21,5 @@ export const COMPUTE_WORKER_CHANNEL="PERCH_EXTENSION_COMPUTE_WORKER_V1" as const
 
 /** Fixed lease-lifecycle port; background disconnect releases an active lease on clean tab unload. */
 export const LEASE_LIFECYCLE_CHANNEL="PERCH_EXTENSION_LEASE_LIFECYCLE_V1" as const;
+/** Fixed receipt-only background messages. No source or receipt read operation. */
+export const COMPLETION_CHANNEL='PERCH_EXTENSION_COMPLETION_V1' as const;

@@ -4,7 +4,7 @@ import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
 import { withTransactionFence, type LocalAuthorityGeneration, type TransactionFence } from "./local-authority.js";
 import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope, type VerifiedOperationJournal } from "./storage-scope.js";
 import { journalKey,journalOperationId,validateJournalRead,validateJournalWrite } from "./operation-journal-access.js";
-import { SCOPE_CHANNEL, LEASE_LIFECYCLE_CHANNEL } from "./protocol.js";
+import { SCOPE_CHANNEL, LEASE_LIFECYCLE_CHANNEL, COMPLETION_CHANNEL } from "./protocol.js";
 import { executePrivateStaging } from "./private-staging.js";
 import { pinPublicationWindow, RestrictedPrivateCompute } from "./private-compute.js";
 import { RestrictedPrivateWrite } from "./private-write.js";
@@ -15,7 +15,7 @@ import {physicalLocalKey,logicalLocalKey,
  type VerifiedAliasRoot} from "./storage-compat-keys.js";
 import type { WorkspaceTransitionReceipt } from './editor-manager.js';
 import {isCanonicalUuid,isRetainedUuidText} from '../../../packages/contracts/src/uuid.js';
-import {rootPublicationClaimSchema,type RootPublicationClaim} from '../../../packages/contracts/src/operations-v2.js';
+import {completionRegistrationSchema,rootPublicationClaimSchema,type RootPublicationClaim} from '../../../packages/contracts/src/operations-v2.js';
 
 /** Narrow extension-internal storage message contract. No arbitrary browser
  * or page API dispatch, no code execution, no screenshot and no external RPC.
@@ -687,7 +687,29 @@ export class BackgroundStateClient implements KeyValueStore {
   private rebinding?:{generation:number;revision:number;lease:ClaimedLease;promise:Promise<void>};
   private readonly failures:Array<{at:number;operation:string;category:string;code:string;status?:number;elapsedMs?:number;traceId?:string}>=[];
   diagnostics(){return {failures:this.failures.map(row=>({...row}))};}
-  constructor(private readonly runtime: ExtensionRuntime) {}
+  constructor(private readonly runtime: ExtensionRuntime,readonly supportsCompletion=false) {}
+  private async completionRequest(journalKey:string,data:Record<string,unknown>):Promise<unknown>{
+    const requestId=crypto.randomUUID();
+    const reply=await this.runtime.sendMessage({type:COMPLETION_CHANNEL,requestId,journalKey,...data}) as
+      {ok?:unknown;requestId?:unknown;code?:unknown;registration?:unknown}|undefined;
+    if(reply?.ok!==true||reply.requestId!==requestId)
+      throw new BrowserError(reply?.requestId===requestId&&typeof reply.code==='string'?reply.code:'STORAGE_EFFECT_UNKNOWN',
+        'The exact completion record could not be acknowledged.');
+    return reply.registration;
+  }
+  async reserveCompletion(journalKey:string,intentDigest:string,legacyIntentDigest:string){
+    const raw=await this.completionRequest(journalKey,{action:'reserve',intentDigest,legacyIntentDigest});
+    const registration=completionRegistrationSchema.safeParse(raw);
+    if(!registration.success||registration.data.intentDigest!==intentDigest)
+      throw new BrowserError('STORAGE_EFFECT_UNKNOWN','Completion registration does not match the original execution.');
+    return registration.data;
+  }
+  async confirmCompletionStart(journalKey:string,intentDigest:string):Promise<void>{
+    await this.completionRequest(journalKey,{action:'confirm-start',intentDigest});
+  }
+  async recordCompletion(journalKey:string,terminal:unknown):Promise<void>{
+    await this.completionRequest(journalKey,{action:'record',terminal});
+  }
   async bindLease(lease:ClaimedLease):Promise<void>{
     const generation=++this.scopeGeneration;
     const close=this.closeLeasePort();

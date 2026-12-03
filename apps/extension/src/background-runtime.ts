@@ -8,7 +8,7 @@ import { FirefoxCaptureService, type CaptureRequest, type CaptureServiceResult,
   type CaptureBrowserAPI } from "./capture-service.js";
 import { CAPTURE_PROOF_MESSAGE } from "./capture-client.js";
 import { decodePngInFirefox } from "./capture-png.js";
-import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL, NATIVE_RECOVERY_PROOF_MESSAGE, LEASE_LIFECYCLE_CHANNEL } from "./protocol.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL, NATIVE_RECOVERY_PROOF_MESSAGE, LEASE_LIFECYCLE_CHANNEL, COMPLETION_CHANNEL } from "./protocol.js";
 import { FirefoxStorageLeaseAuthority, StorageProofError, SCOPE_CHANNEL,
   PAIRING_APPROVAL_CHANNEL, type LeaseFetcher } from "./storage-lease-authority.js";
 import { installExtensionRecoveryReader } from "./recovery-handler.js";
@@ -16,6 +16,9 @@ import { installGatewayControl } from './gateway-control.js';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { StorageQuotaError } from "./binding-physical-usage.js";
 import { validNativeRecoveryObservation,type NativeRecoveryReader,type NativeRecoveryObservation } from "./native-recovery-proof.js";
+import {CompletionOutbox} from './completion-outbox.js';
+import {journalKey,journalOperationId} from './operation-journal-access.js';
+import {versionedOperationDigest} from '../../../packages/contracts/src/canonical-operation.js';
 
 export interface PrivilegedBrowser {
   runtime: ExtensionRuntime & OperatorRuntime & {
@@ -29,6 +32,10 @@ export interface PrivilegedBrowser {
       options:{documentId?:string;frameId?:number}):Promise<unknown>;
     query(query:{url:string[]}):Promise<Array<{id?:number;url?:string}>>;
     captureTab:CaptureBrowserAPI["captureTab"];
+  };
+  alarms?:{
+    create(name:string,options:{when:number}):void|Promise<void>;
+    onAlarm:{addListener(listener:(alarm:{name:string})=>void):void};
   };
 }
 function deny(message:string,code="SENDER_DENIED"):never {
@@ -111,6 +118,67 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   createComputeWorker?:()=>BridgedComputeWorker):ExtensionActivation{
   const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
   const activation=new ExtensionActivation(store,()=>leaseAuthority.clearAll());
+  const alarms=api.alarms;
+  if(alarms){
+    const name='perch-operation-completion';
+    const outbox=new CompletionOutbox(store,leaseFetcher?(url,init)=>leaseFetcher(url,init):undefined);
+    let active=false,requested=false;
+    const wake=()=>{
+      requested=true;
+      if(active)return;
+      active=true;
+      void (async()=>{
+        while(requested){
+          requested=false;
+          const due=await outbox.drain();
+          if(due!==null&&!requested)await alarms.create(name,{when:Math.max(Date.now()+1000,due)});
+        }
+      })().catch(async()=>{await alarms.create(name,{when:Date.now()+60_000});})
+        .catch(()=>{/* The durable record remains available on the next background start. */})
+        .finally(()=>{active=false;if(requested)wake();});
+    };
+    alarms.onAlarm.addListener(alarm=>{if(alarm.name===name)wake();});
+    api.runtime.onMessage.addListener((message,sender)=>{
+      if(!message||typeof message!=='object'||Array.isArray(message)||
+        (message as {type?:unknown}).type!==COMPLETION_CHANNEL)return undefined;
+      const raw=message as Record<string,unknown>;
+      const requestId=isCanonicalUuid(raw.requestId,4)?raw.requestId:'';
+      return (async()=>{
+        try{
+          if(!requestId||!authorizeStorageSender(sender,api.runtime.id)||typeof raw.journalKey!=='string'||raw.journalKey.length>512)
+            return {ok:false,requestId,code:'SENDER_DENIED'};
+          if(raw.action==='record'){
+            if(Object.keys(raw).sort().join(',')!=='action,journalKey,requestId,terminal,type')
+              return {ok:false,requestId,code:'INVALID_INPUT'};
+            await outbox.record(raw.journalKey,{tabId:sender.tab!.id!,documentId:sender.documentId!},raw.terminal);
+            wake();
+            return {ok:true,requestId};
+          }
+          const id=journalOperationId(raw.journalKey);
+          const start=raw.action==='confirm-start';
+          if(!id||!start&&raw.action!=='reserve'||typeof raw.intentDigest!=='string'||!versionedOperationDigest.test(raw.intentDigest)||
+            Object.keys(raw).sort().join(',')!==(start?'action,intentDigest,journalKey,requestId,type':
+              'action,intentDigest,journalKey,legacyIntentDigest,requestId,type')||
+            !await verifyActiveEditorDocument(api,sender,activation))return {ok:false,requestId,code:'SENDER_DENIED'};
+          const ctx=await leaseAuthority.completionContext(sender,id);
+          if(!ctx||journalKey(ctx.proof)!==raw.journalKey||!await verifyActiveEditorDocument(api,sender,activation))
+            return {ok:false,requestId,code:'SCOPE_DENIED'};
+          if(start){
+            await outbox.confirmStart(ctx.proof,raw.intentDigest,ctx.fence);
+            return {ok:true,requestId};
+          }
+          if(typeof raw.legacyIntentDigest!=='string'||!/^[a-f0-9]{64}$/.test(raw.legacyIntentDigest))
+            return {ok:false,requestId,code:'INVALID_INPUT'};
+          const registration=await outbox.reserve(ctx.proof,ctx.tabInstanceId,ctx.origin,raw.intentDigest,raw.legacyIntentDigest,ctx.fence);
+          wake();
+          return {ok:true,requestId,registration};
+        }catch(error){
+          return {ok:false,requestId,code:error instanceof BrowserError?error.code:'STORAGE_EFFECT_UNKNOWN'};
+        }
+      })();
+    });
+    wake();
+  }
   installGatewayControl(api.runtime,store,sender=>verifyActiveEditorDocument(api,sender,activation),
     ()=>leaseAuthority.clearAll(),leaseFetcher?(input,init)=>leaseFetcher(String(input),init??{}):undefined);
   api.runtime.onConnect?.addListener((port)=>{
