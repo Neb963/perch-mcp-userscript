@@ -5,6 +5,8 @@ import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/valida
 import { discoveryInputSchema } from '../../apps/gateway/src/tool-catalog-compat.js';
 import { browserToolSchemas, developmentToolDefinitions, parseDevelopmentCall, requiredPermissionsV2 } from '../../packages/contracts/src/development-v2.js';
 import { ToolError } from '../../packages/contracts/src/errors.js';
+import {expandImportPublication} from '../../packages/contracts/src/import-publication.js';
+import type {ResultPublication} from '../../packages/contracts/src/operations-v2.js';
 import { workspaceStatusV2Schema } from '../../packages/contracts/src/target.js';
 import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
 import { executeCompute, ExecutionError } from '../../apps/extension/src/compute.js';
@@ -563,6 +565,13 @@ test('Save uses the native revision and independent saved base, leaving a hold a
 test('F12 verified public import stores bytes and a revision-pinned private receipt atomically',async()=>{
   const args={generators:[{slug:'fixture'}],timeoutMs:5000};
   const f=await fixture('fetch_generator',args);
+  f.context.envelope.resultPublicationVersion=1;
+  let publicationProof:ResultPublication|undefined;
+  const permit=f.context.permit;
+  f.context.permit=(kind,hash,action)=>{
+    if(kind==='source-publication')publicationProof=action?.resultPublication;
+    return permit(kind,hash,action);
+  };
   const source={generator:{id:42,name:'fixture',modelText:'output = fixture',
     outputTemplate:'<p>fixture</p>',srcManifest:{}}};
   let calls=0;
@@ -591,6 +600,9 @@ test('F12 verified public import stores bytes and a revision-pinned private rece
     'scratch/input',
   ].sort());
   assert.deepEqual(JSON.parse(new TextDecoder().decode(await view.read(receipt.manifestPath))),receipt);
+  assert.ok(publicationProof);
+  assert.deepEqual(expandImportPublication(publicationProof)?.sort(),view.files.filter(row=>row.path.startsWith('imports/'))
+    .map(({path,sha256})=>[path,sha256]).sort());
   assert.equal(receipt.revision,result.imports[0]?.revision);
   assert.deepEqual(receipt.files.map((x:{path:string})=>x.path).sort(),['index.html','main.pjs']);
   for (const row of receipt.files as Array<{path:string;sha256:string;bytes:number}>) {

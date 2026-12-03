@@ -240,7 +240,7 @@ test('REM-R07 negotiated preview permits bind the admitted action and exact invo
 test('REM-R07 file publication rejects substituted paths and bytes without consuming the original sequence',async()=>{
   const h=await createCapacityHarness(1,developmentFixtureFlags);
   try{
-    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f,2,undefined,1);
+    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f,2,undefined,{filePublicationVersion:1});
     assert.equal(f.lease.filePublicationVersion,1);
     const token=await issueSyntheticToken(h,f),operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
     const path='scratch/file-proof.txt',content='synthetic publication';
@@ -265,6 +265,54 @@ test('REM-R07 file publication rejects substituted paths and bytes without consu
     const payload=['file-publication-v1',granted.planDigest,target,operationId,0,granted.digest,0,null,expectedLocalRevision,null,proof.writes];
     assert.equal(granted.stageSeal,'v2:'+digest(canonicalOperationJson(payload)));
     await assert.rejects(publish(proof),/CONFLICT/);
+    await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'VERIFIED'}});
+  }finally{await h.close();}
+});
+
+test('REM-R07 public import permits seal exact admitted results and retain the original privileged proof',async()=>{
+  const h=await createCapacityHarness(1,developmentFixtureFlags);
+  try{
+    const f=h.fixtures[0]!;
+    await h.browser(f,'release',{});
+    const target=await upgradeSyntheticDevelopment(h,f,2,undefined,{
+      filePublicationVersion:1,resultPublicationVersion:1,clientKind:'firefox-xpi',
+    });
+    assert.equal(f.lease.resultPublicationVersion,1);
+    const workspace='/api/v1/admin/workspaces/'+f.workspaceId,connectors='/api/v1/admin/connectors';
+    const connector=((await h.get(connectors)).items as Record<string,unknown>[]).find(row=>row.id===f.agentId);
+    assert.ok(connector);
+    const permissions=['FETCH_PUBLIC','WRITE_SOURCE'];
+    await h.update(connectors+'/'+f.agentId,{expectedRevision:connector.revision,permissionCeiling:permissions});
+    await h.update(workspace,{expectedRevision:(await h.get(workspace)).revision,permissions});
+    const token=await issueSyntheticToken(h,f),operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+    const generators=[{slug:'public-demo',paths:['main.pjs']}];
+    const admitted=await syntheticMcp(h,f,token,'fetch_generator',{target,operationKey,generators});
+    assert.equal(admitted.phase,'ADMITTED');
+    const operationId=String(admitted.operationId),polled=await h.browser(f,'poll',{waitMs:0});
+    assert.equal((polled.operations as Record<string,unknown>[])[0]?.resultPublicationVersion,1);
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
+    const segment={sequence:1,kind:'source-publication',digest:'a'.repeat(64)};
+    const proof={writes:[['imports/public-demo/main.pjs','b'.repeat(64)],['imports/public-demo/perch-receipt.json','c'.repeat(64)]],
+      archives:[['public-demo','d'.repeat(64)]]};
+    const send=(resultPublication?:typeof proof,index=0,sequence=segment.sequence)=>h.browser(f,'segment',{operationId,
+      segment:{...segment,sequence},action:{index,...(resultPublication?{resultPublication}:{})}});
+    await assert.rejects(send(proof,0,0),/SCOPE_DENIED/);
+    await h.browser(f,'segment',{operationId,segment:{sequence:0,kind:'public-get',digest:digest(JSON.stringify(generators))},action:{index:0}});
+    await assert.rejects(send(),/SCOPE_DENIED/);
+    await assert.rejects(send(proof,1),/SCOPE_DENIED/);
+    await assert.rejects(send({...proof,writes:[...proof.writes,['imports/public-demo/index.html','e'.repeat(64)]]}),/SCOPE_DENIED/);
+    await assert.rejects(send({...proof,archives:[...proof.archives,['extra-slug','f'.repeat(64)]]}),/SCOPE_DENIED/);
+    const granted=await send(proof);
+    assert.equal(granted.sequence,1);
+    const payload=['result-publication-v1',granted.planDigest,target,operationId,1,segment.digest,0,proof.writes,proof.archives];
+    assert.equal(granted.stageSeal,'v2:'+digest(canonicalOperationJson(payload)));
+    await assert.rejects(send(proof),/CONFLICT/);
+    const journal=await h.browser(f,'storage-scope',{operationJournal:operationId});
+    assert.deepEqual((journal.writePublication as Record<string,unknown>).seal,{
+      actionIndex:0,planDigest:granted.planDigest,stageSeal:granted.stageSeal,
+    });
+    assert.deepEqual((journal.writePublication as Record<string,unknown>).window,{issuedAt:granted.issuedAt,expiresAt:granted.expiresAt});
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'VERIFIED'}});
   }finally{await h.close();}
 });

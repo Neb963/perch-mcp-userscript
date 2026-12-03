@@ -6,6 +6,7 @@ import { assertNoPathCollisions, canonicalPath, pathMatchesRules } from './paths
 import { v2Permissions } from './target.js';
 import { canonicalOperationJson, versionedOperationDigest } from './canonical-operation.js';
 import {isCanonicalUuid} from './uuid.js';
+import {expandImportPublication,matchesImportPublication} from './import-publication.js';
 
 type PlanTool = BrowserToolV2 | 'workspace_status_verified';
 type PlannedSegment = {
@@ -62,6 +63,7 @@ const actionBoundarySchema=z.array(z.strictObject({
   stagedCompute:z.literal(true).optional(),previewIntentDigest:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   previewSourceRevision:z.string().min(1).max(512).optional(),
   filePublication:z.literal(true).optional(),
+  resultPublication:z.literal(true).optional(),
 })).max(64);
 export const dispatchIntentSchema=z.discriminatedUnion('version',[
   dispatchIntentBase.extend({version:z.literal(1)}),
@@ -73,7 +75,7 @@ export const dispatchIntentSchema=z.discriminatedUnion('version',[
 export type DispatchIntent=z.infer<typeof dispatchIntentSchema>;
 
 export function effectPlanSteps(plan:EffectPlan,features?:{captureFlightVersion?:1;previewIntentVersion?:1;
-  filePublicationVersion?:1}):z.infer<typeof actionBoundarySchema> {
+  filePublicationVersion?:1;resultPublicationVersion?:1}):z.infer<typeof actionBoundarySchema> {
   return actionBoundarySchema.parse(plan.actions.flatMap(action=>{
     if(action.publicationGroup!==undefined&&action.publicationGroup!==action.index)return [];
     return action.segments.map(segment=>({index:action.index,kind:segment.kind,
@@ -84,8 +86,40 @@ export function effectPlanSteps(plan:EffectPlan,features?:{captureFlightVersion?
       ...(segment.kind==='source-publication'&&action.tool==='execute_js'?{stagedCompute:true}:{}),
       ...(features?.filePublicationVersion===1&&segment.kind==='source-publication'&&
         (segment.fileChanges!==undefined||segment.transferId!==undefined)?{filePublication:true}:{}),
+      ...(features?.resultPublicationVersion===1&&segment.kind==='source-publication'&&
+        producesResultFiles(action.tool)?{resultPublication:true}:{}),
       ...(segment.kind==='source-publication'&&(action.tool==='execute_js'||action.publicationGroup!==undefined)?{omittable:true}:{})}));
   }));
+}
+
+const producesResultFiles=(tool:PlanTool)=>tool==='page_eval'||tool==='fetch_url'||tool==='fetch_generator';
+
+export function resultPublicationMatchesPlan(plan:EffectPlan,action:SegmentAction):boolean {
+  const step=plan.actions[action.index],publication=action.resultPublication;
+  if(!step||step.index!==action.index||!producesResultFiles(step.tool)||!publication||action.publication||action.filePublication)return false;
+  const paths=step.segments.find(entry=>entry.kind==='source-publication')?.paths;
+  if(!paths?.length)return false;
+  if(step.tool==='fetch_generator'){
+    const generators=new Map<string,string[]|undefined>();
+    for(const path of paths){
+      const selected=/^imports\/([a-z0-9][a-z0-9-]{0,119})\/(.*)$/.exec(path);
+      if(!selected)return false;
+      const slug=selected[1]!,source=selected[2]!;
+      if(!source){
+        if(generators.has(slug))return false;
+        generators.set(slug,undefined);
+      }else{
+        const existing=generators.get(slug);
+        if(!existing&&generators.has(slug))return false;
+        if(existing)existing.push(source);
+        else generators.set(slug,[source]);
+      }
+    }
+    const writes=expandImportPublication(publication);
+    return writes!==undefined&&matchesImportPublication([...generators].map(([slug,paths])=>({slug,paths})),writes);
+  }
+  return publication.archives===undefined&&paths.length===publication.writes.length&&
+    paths.every((path,index)=>publication.writes[index]![0]===path);
 }
 
 /** A grouped write can omit a removal when a path never existed in its base. */

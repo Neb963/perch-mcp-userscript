@@ -430,12 +430,15 @@ export class FirefoxStorageLeaseAuthority {
           !segmentWindowSchema.safeParse(computePublication.window).success||computePublication.window.expiresAt>proof.deadlineMs!))))return null;
       const writePublication=proof.writePublication;
       if(writePublication!==undefined&&(!writePublication||
-        Object.keys(writePublication).some(key=>!['argsDigest','segment','window'].includes(key))||
+        Object.keys(writePublication).some(key=>!['argsDigest','segment','window','resultPublication','seal'].includes(key))||
         !['page_eval','fetch_url','fetch_generator','batch'].includes(proof.tool!)||proof.phase!=='RUNNING'||!proof.mayProgress||
         !proof.permissions!.includes('WRITE_SOURCE')||proof.permissions.includes('READ_SOURCE')||
         !/^[a-f0-9]{64}$/.test(writePublication.argsDigest)||
         (writePublication.segment!==null&&(!segmentRequestSchema.safeParse(writePublication.segment).success||
           !['preview-effect','public-get','public-post','source-publication'].includes(writePublication.segment.kind)))||
+        (writePublication.resultPublication!==undefined&&writePublication.resultPublication!==true)||
+        (writePublication.seal!==undefined&&(writePublication.resultPublication!==true||
+          writePublication.segment?.kind!=='source-publication'||!stagedPublicationSealSchema.safeParse(writePublication.seal).success))||
         (writePublication.window!==undefined&&(writePublication.segment?.kind!=='source-publication'||
           !segmentWindowSchema.safeParse(writePublication.window).success||writePublication.window.expiresAt>proof.deadlineMs!))))return null;
       const active=proof.phase==="DISPATCHED"||proof.phase==="RUNNING";

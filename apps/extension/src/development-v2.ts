@@ -2,9 +2,10 @@ import { browserToolSchemas, developmentToolArgs, type BatchArgumentsV2, type Br
   type BrowserToolV2, batchEvidenceReserve, batchResultBudget, hasEffectV2, parseDevelopmentCall, preflightDevelopmentBatch, requiredPermissionsV2 } from '../../../packages/contracts/src/development-v2.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { assertNoFilePathConflicts, pathMatchesRules } from '../../../packages/contracts/src/paths.js';
-import { readViewPermitPayload, type BrowserEnvelopeV2, type SegmentAction, type SegmentRequest, type StagedPublication } from '../../../packages/contracts/src/operations-v2.js';
+import { readViewPermitPayload, type BrowserEnvelopeV2, type ResultPublication, type SegmentAction, type SegmentRequest, type StagedPublication } from '../../../packages/contracts/src/operations-v2.js';
 import { filesystemV2Schemas, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
+import {compactImportPublication} from '../../../packages/contracts/src/import-publication.js';
 import { NativeEffectNotInvoked } from './adapter.js';
 import { ExecutionError, type ComputeWorkerClient, type ComputeWrite, type ComputeResult } from './compute.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
@@ -31,6 +32,17 @@ const utf8 = new TextEncoder();
 const native = (path: string) => !path.startsWith('scratch/') && !path.startsWith('imports/');
 const effectError = (code: string, message: string, effect: 'NONE' | 'PARTIAL' | 'UNKNOWN') => new ExecutionError(code,message,effect);
 
+function resultPublicationProof(writes:StagedPublication['writes'],generators?:BrowserToolArgs<'fetch_generator'>['generators']):ResultPublication {
+  const results=writes.map(([path,hash]):ResultPublication['writes'][number]=>{
+    if(hash===null)throw new BrowserError('SCOPE_DENIED','A result file publication cannot delete a staged path.');
+    return [path,hash];
+  });
+  if(!generators)return {writes:results};
+  const compact=compactImportPublication(generators,results);
+  if(!compact)throw new BrowserError('SCOPE_DENIED','The staged import differs from the requested source and revision copy.');
+  return compact;
+}
+
 export async function publishViaRestrictedChannel(opts: {
   channel: (key: string, value: unknown) => Promise<unknown>;
   key: string;
@@ -46,14 +58,18 @@ export async function publishViaRestrictedChannel(opts: {
   sealStagedCompute?: true;
   prestageCompute?: true;
   prestageLocalWrite?: true;
+  importGenerators?:BrowserToolArgs<'fetch_generator'>['generators'];
 }): Promise<{ revision: string; nativeRevision?: string; committed: string[] }> {
   const { channel, key, token, context, versionOrTool, writes, beforeNative, assertCurrent, onStartPublication } = opts;
   const writeSet = await Promise.all(writes.map(async (entry):Promise<StagedPublication['writes'][number]> =>
     [entry.path, entry.bytes === null ? null : await digest(entry.bytes)]));
   const beforeNativeRevision = beforeNative?.revision ?? null;
   const publication = await digest(JSON.stringify([versionOrTool, beforeNativeRevision, token, writeSet]));
+  const resultPublication=opts.prestageLocalWrite&&context.envelope.resultPublicationVersion===1
+    ?resultPublicationProof(writeSet,opts.importGenerators):undefined;
   const acquire=async()=>{
-    try{return await context.permit('source-publication',publication,opts.sealStagedCompute?{publication:{writes:writeSet}}:undefined);}
+    try{return await context.permit('source-publication',publication,resultPublication?{resultPublication}:
+      opts.sealStagedCompute?{publication:{writes:writeSet}}:undefined);}
     catch(error){
       if(!opts.wrapPermitError)throw error;
       const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
@@ -753,20 +769,24 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
     for(const path of paths) imports[versionPrefix + 'files/' + path]=first.files[path]!.slice();
     revisions.push({...receipt,paths});
   }
+  const entries = Object.entries(imports).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   if (writePrivate && privateKey && privateToken) {
-    const entries = Object.entries(imports).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([path, bytes]) => ({ path, bytes }));
     const published = await publishViaRestrictedChannel({
       channel: writePrivate, key: privateKey, token: privateToken, context, versionOrTool: 'fetch_generator',
-      writes: entries, beforeNative: null, assertCurrent: context.assertCurrent,
+      writes: entries.map(([path,bytes])=>({path,bytes})), beforeNative: null, assertCurrent: context.assertCurrent,
       prestageLocalWrite:context.supportsRestrictedLocalPrestage,
+      importGenerators:args.generators,
       onStartPublication: () => { publicationStarted = true; },
     });
     return { imports: revisions, localRevision: { value: published.revision, verified: true } };
   }
   const publicationDigest=await digest(JSON.stringify(revisions));
+  const resultPublication=context.envelope.resultPublicationVersion===1?resultPublicationProof(await Promise.all(
+    entries.map(async([path,bytes]):Promise<[string,string]>=>[path,await digest(bytes)])),
+    args.generators):undefined;
   const revision = await context.vfs.publishImportedFiles(names, imports, local!.revision.value,
-    context.envelope.operationId,context.assertCurrent,()=>context.permit('source-publication',publicationDigest));
+    context.envelope.operationId,context.assertCurrent,
+    ()=>context.permit('source-publication',publicationDigest,resultPublication?{resultPublication}:undefined));
   return {imports:revisions,localRevision:revision};
   } finally {
     if (writePrivate && privateKey && privateToken && !publicationStarted)
@@ -835,18 +855,21 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
   const fs = new FilesystemV2(context.vfs);
   const actionContext=(index?:number):DevelopmentContext=>index===undefined?context:{...context,
     permit:(kind,digest,details)=>context.permit(kind,digest,{...details,index})};
-  const scopeFor=(action:DevelopmentContext,files:boolean):FilesystemCallScope=>({
+  const scopeFor=(action:DevelopmentContext,publication?:'file'|'result'):FilesystemCallScope=>({
     target:operation.target,grantId:operation.grantId,operationId:operation.operationId,
     operationKey:operation.operationKey,
     transferRecoveryOnly: operation.transferRecoveryOnly,
     assertCurrent:context.assertCurrent,
-    ...(files&&operation.filePublicationVersion===1?{filePublication:true}:{}),
+    ...(publication==='file'&&operation.filePublicationVersion===1||
+      publication==='result'&&operation.resultPublicationVersion===1?{filePublication:true}:{}),
     authorizePublication: input=>action.permit('source-publication',input.digest,
-      input.publication?{filePublication:input.publication}:undefined),
+      input.publication?(publication==='result'?{resultPublication:resultPublicationProof(input.publication.writes)}:
+        {filePublication:input.publication}):undefined),
   });
   const run = async (name: BrowserToolV2, args: Record<string,unknown>, stepIndex?:number) => {
     await context.assertCurrent();
-    const active=actionContext(stepIndex),scope=scopeFor(active,name==='write'||name==='delete'||name==='rename');
+    const active=actionContext(stepIndex),scope=scopeFor(active,name==='write'||name==='delete'||name==='rename'?'file':
+      name==='fetch_url'||name==='page_eval'?'result':undefined);
     if (name==='write'&&['start','chunk','abort'].includes(String(args.mode))&&context.vfs.store.stageTransfer){
       if(!context.vfs.scope)throw new BrowserError('INCOMPATIBLE_VERSION','Private staging requires an exact Binding.');
       const result=await context.vfs.store.stageTransfer(context.vfs.scope.epochPrefix+':operation:'+operation.operationId,operation.args);
@@ -864,7 +887,7 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     return active.additional(name,args,scope,stepIndex,active);
   };
   if (tool !== 'batch') return run(tool,args);
-  return executeBatch(args as unknown as BatchArgumentsV2, context, fs, index=>scopeFor(actionContext(index),true), run);
+  return executeBatch(args as unknown as BatchArgumentsV2, context, fs, index=>scopeFor(actionContext(index),'file'), run);
 }
 
 type BatchAction = BatchArgumentsV2['actions'][number];

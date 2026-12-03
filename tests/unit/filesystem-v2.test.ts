@@ -7,6 +7,7 @@ import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/na
 import { MemoryStore } from '../../apps/extension/src/storage.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import { retainSegmentPermit } from '../../apps/extension/src/segment-invocation.js';
+import type {ResultPublication} from '../../packages/contracts/src/operations-v2.js';
 
 async function fixture(n = 4, store = new MemoryStore()) {
   let pjs = 'output\n  line\n';
@@ -393,13 +394,15 @@ test('FETCH-002 native and scratch retrieval preflight and one guarded publicati
   const f=await fixture(1);
   await f.store.set('perch:fetch-approved-hosts',['example.com']);
   const calls:string[]=[],permits:string[]=[];
+  let publicationProof:ResultPublication|undefined;
   const context:DevelopmentContext={
     envelope:{version:2,operationId:'fetch-native',operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),
       target:'w2.fixture.1.1',workspaceId:'fixture',bindingRevision:1,tabInstanceId:'tab',assignmentGeneration:1,bindingGeneration:1,epoch:1,
       grantId:'grant',connectorId:'connector',policyRevision:1,permissionRevision:1,deadlineMs:Date.now()+30000,
-      tool:'fetch_url',args:{requests:[]},permissions:['FETCH_PUBLIC','READ_SOURCE','WRITE_SOURCE'],traceId:'trace'},
+      tool:'fetch_url',args:{requests:[]},permissions:['FETCH_PUBLIC','READ_SOURCE','WRITE_SOURCE'],traceId:'trace',resultPublicationVersion:1},
     vfs:f.vfs,signal:new AbortController().signal,assertCurrent:async()=>undefined,
-    permit:async kind=>{permits.push(kind);},recordStep:async()=>undefined,
+    permit:async (kind,_digest,action)=>{permits.push(kind);if(kind==='source-publication')publicationProof=action?.resultPublication;},
+    recordStep:async()=>undefined,
     additional:async()=>{throw Error('unexpected');},
   };
   const request=(path:string)=>({url:'https://example.com/data',path,ifAbsent:true});
@@ -424,6 +427,8 @@ test('FETCH-002 native and scratch retrieval preflight and one guarded publicati
   assert.deepEqual(f.files.get('fetched.bin'),Uint8Array.of(0,255,1));
   assert.deepEqual(await (await f.vfs.localView()).read('scratch/fetched.bin'),Uint8Array.of(0,255,1));
   assert.deepEqual(permits,['public-get','public-get','source-publication']);
+  const hash=await digest(Uint8Array.of(0,255,1));
+  assert.deepEqual(publicationProof,{writes:[['src/fetched.bin',hash],['scratch/fetched.bin',hash]]});
 });
 
 

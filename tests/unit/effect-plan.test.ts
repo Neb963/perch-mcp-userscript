@@ -2,11 +2,39 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
-import {deriveEffectPlan,effectPlanBoundary,effectPlanSteps,filePublicationTool} from '../../packages/contracts/src/effect-plan.js';
-import {stagedPublicationPayload,type SegmentAction} from '../../packages/contracts/src/operations-v2.js';
+import {deriveEffectPlan,effectPlanBoundary,effectPlanSteps,filePublicationTool,resultPublicationMatchesPlan} from '../../packages/contracts/src/effect-plan.js';
+import {compactImportPublication,expandImportPublication} from '../../packages/contracts/src/import-publication.js';
+import {segmentActionSchema,stagedPublicationPayload,type ResultPublication,type SegmentAction} from '../../packages/contracts/src/operations-v2.js';
 
 const target='w2.working.3.8';
 const fingerprint=(value:unknown)=>'v2:'+createHash('sha256').update(canonicalOperationJson(value)).digest('hex');
+
+test('REM-R07 compact import proofs fit the segment limit and reconstruct every admitted digest',()=>{
+  const slug='x'.repeat(120),generators=[{slug}],snapshot='a'.repeat(64),hash='c'.repeat(64);
+  const prefix='imports/'+slug+'/',archive=prefix+'perch-revisions/'+snapshot+'/';
+  const source=['main.pjs','index.html',...Array.from({length:1021},(_,i)=>{
+    const ancestor='src/'+i+'/';
+    return ancestor+'x'.repeat(512-archive.length-'files/'.length-ancestor.length);
+  })];
+  const pairs:ResultPublication['writes']=source.flatMap(path=>[[prefix+path,hash],[archive+'files/'+path,hash]]);
+  pairs.push([prefix+'perch-receipt.json',hash],[archive+'manifest.json',hash]);
+  assert.equal(pairs.length,2048);
+  assert.equal(Math.max(...pairs.map(([path])=>path.length)),512);
+  const resultPublication=compactImportPublication(generators,pairs);
+  assert.ok(resultPublication);
+  const action={index:0,resultPublication};
+  assert.deepEqual(expandImportPublication(resultPublication),pairs);
+  assert.equal(segmentActionSchema.safeParse(action).success,true);
+  const body={workspaceId:'w'.repeat(128),tabInstanceId:'t'.repeat(128),epoch:1,operationId:'o'.repeat(128),
+    segment:{sequence:1,kind:'source-publication',digest:hash},action};
+  assert.ok(Buffer.byteLength(JSON.stringify(body))<=512*1024);
+  const plan=deriveEffectPlan({tool:'fetch_generator',target,epoch:6,permissions:['FETCH_PUBLIC','WRITE_SOURCE'],
+    args:{generators}},fingerprint);
+  assert.equal(resultPublicationMatchesPlan(plan,action),true);
+  assert.equal(effectPlanSteps(plan).at(-1)?.resultPublication,undefined);
+  assert.equal(effectPlanSteps(plan,{resultPublicationVersion:1}).at(-1)?.resultPublication,true);
+  assert.equal(resultPublicationMatchesPlan(plan,{...action,index:1}),false);
+});
 
 test('REM-R07 admitted plans isolate preview, capture, network and staged destinations by action',()=>{
   const permissions=['PREVIEW_CONTROL','CAPTURE_PREVIEW','PREVIEW_EXECUTE','FETCH_PUBLIC','READ_SOURCE','WRITE_SOURCE','COMPUTE'];

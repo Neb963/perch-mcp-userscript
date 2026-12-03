@@ -249,6 +249,22 @@
       "description": "Reject foreign Slugs, extra source, missing metadata, split revisions and differing archive digests"
     },
     {
+      "id": "AUTH-003:result-publication-binding",
+      "clauses": ["AUTH-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 public import permits seal exact admitted results and retain the original privileged proof",
+      "description": "Verify that denied result claims leave the original sequence available and retain the exact privileged proof"
+    },
+    {
+      "id": "AUTH-003:compact-result-publication",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/effect-plan.test.ts",
+      "name": "REM-R07 compact import proofs fit the segment limit and reconstruct every admitted digest",
+      "description": "Reconstruct a full size import proof within the existing segment request limit"
+    },
+    {
       "id": "AUTH-003:revocation",
       "clauses": [
         "AUTH-003",

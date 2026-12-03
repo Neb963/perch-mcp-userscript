@@ -7,6 +7,9 @@ import {publishBoundPrivateFiles} from '../../apps/extension/src/vfs.js';
 import {BrowserError,bytesToBase64,digest} from '../../apps/extension/src/native-types.js';
 import {canonicalOperationValue} from '../../apps/extension/src/operation-journal-access.js';
 import type {VerifiedOperationJournal} from '../../apps/extension/src/storage-scope.js';
+import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
+import {encodeTarget} from '../../packages/contracts/src/target.js';
+import type {StagedPublicationSeal} from '../../packages/contracts/src/operations-v2.js';
 
 const allow=async()=>undefined;
 
@@ -84,6 +87,7 @@ test('RestrictedPrivateWrite checks fetch_url scratch preconditions and fetch_ge
 test('RestrictedPrivateWrite validates local bytes before a publication window and cannot replace that window',async()=>{
   const args={requests:[{method:'POST',url:'https://cdn.perchance.org/file',path:'scratch/posted.txt',body:'fixture',ifAbsent:true}]};
   const {broker,objects,baseProof}=await writeFixture('fetch_url',['FETCH_PUBLIC','FETCH_POST','WRITE_SOURCE'],args);
+  baseProof.writePublication!.resultPublication=true;
   const {token}=await broker.run(baseProof,{action:'preflight',tool:'fetch_url',args},allow) as {token:string};
   const bytes=new TextEncoder().encode('abc');
   const sha256=await digest(bytes);
@@ -94,12 +98,16 @@ test('RestrictedPrivateWrite validates local bytes before a publication window a
   await assert.rejects(broker.run(baseProof,{action:'abort',token:'aaaaaaaa-aaaa-1aaa-8aaa-aaaaaaaaaaaa'},allow),{code:'INVALID_INPUT'});
   const fetchSegment={sequence:1,kind:'public-post' as const,digest:await digest(JSON.stringify(args.requests))};
   const proofFor=(segment:NonNullable<NonNullable<VerifiedOperationJournal['writePublication']>['segment']>,
-    window?:{issuedAt:number;expiresAt:number}):VerifiedOperationJournal=>({...baseProof,writePublication:{
-    argsDigest:baseProof.writePublication!.argsDigest,segment,...(window?{window}:{}),
+    window?:{issuedAt:number;expiresAt:number},seal?:StagedPublicationSeal):VerifiedOperationJournal=>({...baseProof,writePublication:{
+    ...baseProof.writePublication!,segment,...(window?{window}:{}),...(seal?{seal}:{}),
   }});
   const network=proofFor(fetchSegment);
   const publication={sequence:2,kind:'source-publication' as const,
     digest:await digest(JSON.stringify(['fetch_url',null,token,[['scratch/posted.txt',sha256]]]))};
+  const planDigest='v2:'+'f'.repeat(64);
+  const payload=['result-publication-v1',planDigest,encodeTarget(baseProof.scope),baseProof.operationId,
+    2,publication.digest,0,[['scratch/posted.txt',sha256]],null];
+  const seal={actionIndex:0,planDigest,stageSeal:'v2:'+await digest(canonicalOperationJson(payload))};
   await assert.rejects(broker.run(proofFor({...fetchSegment,kind:'public-get'}),begin,allow),{code:'SCOPE_DENIED'});
   await assert.rejects(broker.run(proofFor({...fetchSegment,digest:'a'.repeat(64)}),begin,allow),{code:'SCOPE_DENIED'});
   assert.deepEqual(await broker.run(network,begin,allow),{staged:true});
@@ -111,10 +119,12 @@ test('RestrictedPrivateWrite validates local bytes before a publication window a
   await assert.rejects(broker.run(network,chunk,allow),{code:'SCOPE_DENIED'});
   await assert.rejects(broker.run(proofFor(publication),publish,allow),{code:'SCOPE_DENIED'});
   const now=Date.now(),current={issuedAt:now,expiresAt:now+5_000};
-  await assert.rejects(broker.run(proofFor({...publication,sequence:3},current),publish,allow),{code:'SCOPE_DENIED'});
-  await assert.rejects(broker.run(proofFor({...publication,digest:'b'.repeat(64)},current),publish,allow),{code:'SCOPE_DENIED'});
-  await assert.rejects(broker.run(proofFor(publication,{issuedAt:now-5_000,expiresAt:now-1}),publish,allow),{code:'TIMEOUT'});
+  await assert.rejects(broker.run(proofFor({...publication,sequence:3},current,seal),publish,allow),{code:'SCOPE_DENIED'});
+  await assert.rejects(broker.run(proofFor({...publication,digest:'b'.repeat(64)},current,seal),publish,allow),{code:'SCOPE_DENIED'});
   await assert.rejects(broker.run(proofFor(publication,current),publish,allow),{code:'SCOPE_DENIED'});
+  await assert.rejects(broker.run(proofFor(publication,current,{...seal,stageSeal:'v2:'+'1'.repeat(64)}),publish,allow),{code:'SCOPE_DENIED'});
+  await assert.rejects(broker.run(proofFor(publication,{issuedAt:now-5_000,expiresAt:now-1},seal),publish,allow),{code:'TIMEOUT'});
+  await assert.rejects(broker.run(proofFor(publication,current,seal),publish,allow),{code:'SCOPE_DENIED'});
   assert.deepEqual((await objects.localView()).files,[]);
 });
 

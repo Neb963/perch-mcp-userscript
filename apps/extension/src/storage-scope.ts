@@ -38,7 +38,7 @@ export interface VerifiedOperationJournal {
    * This does not itself authorize a storage effect or disclose source. */
   computePublication?: {argsDigest:string;segment:SegmentRequest;seal?:StagedPublicationSeal;window?:SegmentWindow;prestage?:true};
   /** Evidence of admitted write-only tool authority without source reads. */
-  writePublication?: {argsDigest:string;segment:SegmentRequest|null;window?:SegmentWindow};
+  writePublication?: {argsDigest:string;segment:SegmentRequest|null;window?:SegmentWindow;resultPublication?:true;seal?:StagedPublicationSeal};
 }
 export type ScopedDecision = "current" | "historical-read" | "global" | "deny";
 export type ScopeOperation = "get" | "set" | "delete" | "list";

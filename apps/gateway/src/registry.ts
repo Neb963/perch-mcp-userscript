@@ -1280,7 +1280,7 @@ export class Registry {
         const core=this.core();
         const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string;
           segments?:SegmentRequest[];segmentWindows?:(SegmentWindow|null)[];
-          transferRecoveryOnly?:true;segmentActions?:SegmentActionReceipt[]}>('permit/'+operationId);
+          transferRecoveryOnly?:true;segmentActions?:SegmentActionReceipt[];actionBoundary?:SegmentActionBoundary}>('permit/'+operationId);
         const active=['DISPATCHED','RUNNING'].includes(String(b.phase));
         const terminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL'].includes(String(b.phase));
         if(!w.binding||w.contractVersion!==2||core.credentialEpoch!==b.credentialEpoch||
@@ -1306,12 +1306,16 @@ export class Registry {
         const writeSegment=writeAuthority&&segment&&
           ['preview-effect','public-get','public-post','source-publication'].includes(segment.kind)?segment:undefined;
         const action=computeSegment?.kind==='source-publication'?parent.segmentActions?.[computeSegment.sequence]:undefined;
+        const writeAction=writeSegment?.kind==='source-publication'?parent.segmentActions?.[writeSegment.sequence]:undefined;
+        const writeSeal=writeAction?.stageSeal&&parent.actionBoundary?.steps.some(step=>step.index===writeAction.actionIndex&&
+          step.kind==='source-publication'&&step.resultPublication)?writeAction:undefined;
         const segmentWindow=segment?.kind==='source-publication'&&(computeSegment||writeSegment)
           ?parent.segmentWindows?.[segment.sequence]:undefined;
         return {operationId,grantId:grant.id,permissions,...(computeSegment?{computeSegment}:{}),
           ...(action?.stageSeal?{computeSeal:action}:{}),
           ...(segmentWindow?{segmentWindow}:{}),
           ...(writeAuthority?{writeAuthority:true}:{}),...(writeSegment?{writeSegment}:{}),
+          ...(writeSeal?{writeSeal}:{}),
           storageScope:{workspaceId:w.id,connectorId:agent.id,assignmentGeneration:w.assignmentGeneration,
             bindingGeneration:w.bindingGeneration,bindingRevision:w.bindingRevision,epoch:w.epoch,
             installationId:w.binding.browserInstallationId,generatorId:w.binding.generatorId,draftId:w.binding.draftId}};
@@ -1438,7 +1442,7 @@ export class Registry {
           }else if(b.previewIntent!==undefined)
             throw new ApiError('SCOPE_DENIED','The admitted action has no preview invocation.',403);
           const stageSeal=b.stageSeal;
-          if(expected.stagedCompute||expected.filePublication?
+          if(expected.stagedCompute||expected.filePublication||expected.resultPublication?
             (typeof stageSeal!=='string'||!versionedOperationDigest.test(stageSeal)):stageSeal!==undefined)
             throw new ApiError('SCOPE_DENIED','The segment has no exact staged publication seal.',403);
           actionCursor=++used===expected.invocations?{step:step+1,used:0}:{step,used};

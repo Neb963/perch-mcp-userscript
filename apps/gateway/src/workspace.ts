@@ -26,7 +26,7 @@ import {
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
-import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, filePublicationTool, publicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
+import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, filePublicationTool, publicationMatchesPlan, resultPublicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
@@ -62,6 +62,7 @@ interface Lease {
   captureFlightVersion?:1;
   previewIntentVersion?:1;
   filePublicationVersion?:1;
+  resultPublicationVersion?:1;
 }
 interface Operation {
   operationId: string;
@@ -80,6 +81,7 @@ interface Operation {
   captureFlightVersion?:1;
   previewIntentVersion?:1;
   filePublicationVersion?:1;
+  resultPublicationVersion?:1;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -1187,6 +1189,8 @@ export class Workspace {
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser preview intent contract.',409);
       if(b.filePublicationVersion!==undefined&&(b.filePublicationVersion!==1||b.segmentActionVersion!==2))
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser file publication contract.',409);
+      if(b.resultPublicationVersion!==undefined&&(b.resultPublicationVersion!==1||b.filePublicationVersion!==1))
+        throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser result publication contract.',409);
       let incomingKind:BrowserWriterKind;
       try { incomingKind=writerKind(b.clientKind); }
       catch { throw new ApiError("INVALID_INPUT","Unknown browser writer kind.",400); }
@@ -1242,6 +1246,7 @@ export class Workspace {
             ...(b.captureFlightVersion===1?{captureFlightVersion:1 as const}:{}),
             ...(b.previewIntentVersion===1?{previewIntentVersion:1 as const}:{}),
             ...(b.filePublicationVersion===1?{filePublicationVersion:1 as const}:{}),
+            ...(b.resultPublicationVersion===1?{resultPublicationVersion:1 as const}:{}),
           } : {}),
           epoch: fresh.epoch,
           bindingRevision: approved.workspace.bindingRevision,
@@ -1271,6 +1276,7 @@ export class Workspace {
             ...(l.captureFlightVersion===1?{captureFlightVersion:1}:{}),
             ...(l.previewIntentVersion===1?{previewIntentVersion:1}:{}),
             ...(l.filePublicationVersion===1?{filePublicationVersion:1}:{}),
+            ...(l.resultPublicationVersion===1?{resultPublicationVersion:1}:{}),
           } : {}),
           ...(this.push.enabled?{notifications:{version:1}}:{}),
           epoch: l.epoch,
@@ -1358,7 +1364,7 @@ export class Workspace {
           !o.cancelRequested&&!this.operationExpired(o);
         const phase=op.phase,terminalDigest=op.terminalResultDigest??null,progress=mayProgress(op);
         const proof=await rpc<{operationId:string;grantId:string;storageScope:unknown;permissions:string[];
-          computeSegment?:unknown;computeSeal?:unknown;segmentWindow?:unknown;writeAuthority?:boolean;writeSegment?:unknown}>(registry(this.env),
+          computeSegment?:unknown;computeSeal?:unknown;segmentWindow?:unknown;writeAuthority?:boolean;writeSegment?:unknown;writeSeal?:unknown}>(registry(this.env),
           '/internal/v2/operation-journal-proof',{props:op.props,agentId:op.agentId,target:op.target,
             operationId,phase,epoch:l.epoch,bindingRevision:l.bindingRevision,credentialEpoch:l.credentialEpoch,
             permissions:op.requiredPermissions,mutating:op.mutating,tool:op.tool});
@@ -1371,7 +1377,7 @@ export class Workspace {
           throw new ApiError('REVOKED','Operation journal authority changed.',403);
         const expiresAt=Math.min(active.expiresAt,Date.now()+5000,
           current.terminalAt===undefined?current.deadlineMs+(progress?0:600_000):current.terminalAt+600_000);
-        const {computeSegment,computeSeal,segmentWindow,writeAuthority,writeSegment,...journalProof}=proof;
+        const {computeSegment,computeSeal,segmentWindow,writeAuthority,writeSegment,writeSeal,...journalProof}=proof;
         const segment=segmentRequestSchema.safeParse(computeSegment);
         const seal=stagedPublicationSealSchema.safeParse(computeSeal);
         const window=segmentWindowSchema.safeParse(segmentWindow);
@@ -1387,6 +1393,7 @@ export class Workspace {
             ...(op.segmentActionVersion===2?{prestage:true}:{}),
             ...(segment.data.kind==='source-publication'&&publicationWindow?{window:publicationWindow}:{})}:undefined;
         const parsedWriteSeg=segmentRequestSchema.safeParse(writeSegment);
+        const resultSeal=stagedPublicationSealSchema.safeParse(writeSeal);
         const writePublication=progress&&phase==='RUNNING'&&['page_eval','fetch_url','fetch_generator','batch'].includes(op.tool)&&op.mutating&&
           !op.transferRecoveryOnly&&current.argsDigest===op.argsDigest&&writeAuthority===true&&
           op.requiredPermissions.includes('WRITE_SOURCE')&&proof.permissions.includes('WRITE_SOURCE')&&
@@ -1395,7 +1402,10 @@ export class Workspace {
             ['preview-effect','public-get','public-post','source-publication'].includes(parsedWriteSeg.data.kind)&&
             (parsedWriteSeg.data.kind!=='source-publication'||op.segmentActionVersion!==2||publicationWindow)))
           ?{argsDigest:op.argsDigest,segment:parsedWriteSeg.success?parsedWriteSeg.data:null,
-            ...(parsedWriteSeg.data?.kind==='source-publication'&&publicationWindow?{window:publicationWindow}:{})}:undefined;
+            ...(parsedWriteSeg.data?.kind==='source-publication'&&publicationWindow?{window:publicationWindow}:{}),
+            ...(op.resultPublicationVersion===1?{resultPublication:true,
+              ...(parsedWriteSeg.data?.kind==='source-publication'&&resultSeal.success&&resultSeal.data.planDigest===op.effectPlanDigest
+                ?{seal:resultSeal.data}:{})}:{})}:undefined;
         return json({...journalProof,phase,tool:op.tool,deadlineMs:op.deadlineMs,terminalDigest,mayProgress:progress,expiresAt,
           ...(op.argsCanonicalDigest?{argsCanonicalDigest:op.argsCanonicalDigest}:{}),
           ...(op.terminalCanonicalDigest?{terminalCanonicalDigest:op.terminalCanonicalDigest}:{}),
@@ -1580,7 +1590,8 @@ export class Workspace {
         attempt.intent=op.effectPlan.version===2?l.segmentActionVersion===2
           ?{...dispatch,version:4,steps:effectPlanSteps(op.effectPlan,{captureFlightVersion:l.captureFlightVersion,
             previewIntentVersion:op.effectPlan.previewIntentVersion===1?l.previewIntentVersion:undefined,
-            filePublicationVersion:op.effectPlan.filePublicationVersion===1?l.filePublicationVersion:undefined}),
+            filePublicationVersion:op.effectPlan.filePublicationVersion===1?l.filePublicationVersion:undefined,
+            resultPublicationVersion:l.resultPublicationVersion}),
             ...(l.captureFlightVersion===1?{captureFlightVersion:1 as const}:{})}
           :{...dispatch,version:3,boundary:effectPlanBoundary(op.effectPlan)}:
           {...dispatch,version:2,
@@ -1675,6 +1686,7 @@ export class Workspace {
           if(attempt.intent.captureFlightVersion===1)fresh.captureFlightVersion=1;
           if(attempt.intent.steps.some(step=>step.previewIntentDigest!==undefined))fresh.previewIntentVersion=1;
           if(attempt.intent.steps.some(step=>step.filePublication===true))fresh.filePublicationVersion=1;
+          if(attempt.intent.steps.some(step=>step.resultPublication===true))fresh.resultPublicationVersion=1;
         }
         delete fresh.dispatchAttempt;
         this.putOperation("operation/" + fresh.operationId, fresh);
@@ -1694,6 +1706,7 @@ export class Workspace {
               ...(dispatched.transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
               ...(dispatched.previewIntentVersion===1?{previewIntentVersion:1}:{}),
               ...(dispatched.filePublicationVersion===1?{filePublicationVersion:1}:{}),
+              ...(dispatched.resultPublicationVersion===1?{resultPublicationVersion:1}:{}),
             } : {version: 1}),
             operationId: dispatched.operationId,
             workspaceId: dispatched.workspaceId,
@@ -1744,6 +1757,11 @@ export class Workspace {
           const tool=segment.kind==='source-publication'&&op.filePublicationVersion===1?filePublicationTool(op.effectPlan,action.data):undefined;
           if(!tool||createHash('sha256').update(filePublicationPayload(tool,files)).digest('hex')!==segment.digest)
             throw new ApiError('SCOPE_DENIED','The file publication does not match the admitted paths and bytes.',403);
+          stageSeal=versionedReceiptDigest(stagedPublicationPayload({planDigest,target:op.target,operationId:op.operationId},segment,action.data));
+        }
+        if(action.data.resultPublication){
+          if(segment.kind!=='source-publication'||op.resultPublicationVersion!==1||!resultPublicationMatchesPlan(op.effectPlan,action.data))
+            throw new ApiError('SCOPE_DENIED','The result publication exceeds the admitted destinations.',403);
           stageSeal=versionedReceiptDigest(stagedPublicationPayload({planDigest,target:op.target,operationId:op.operationId},segment,action.data));
         }
         if(op.captureFlightVersion===1&&segment.kind==='capture'){

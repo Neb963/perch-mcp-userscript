@@ -46,6 +46,7 @@ export const browserEnvelopeV2 = z.strictObject({
   transferRecoveryOnly: z.literal(true).optional(),
   previewIntentVersion:z.literal(1).optional(),
   filePublicationVersion:z.literal(1).optional(),
+  resultPublicationVersion:z.literal(1).optional(),
   policyRevision: generation,
   permissionRevision: generation,
   deadlineMs: generation,
@@ -100,6 +101,11 @@ export function capturePermitPayload(s:Omit<CaptureScope,'deadlineMs'>,maxDimens
 }
 
 const stagedWriteSchema=z.tuple([z.string().min(1).max(512),z.string().regex(/^[a-f0-9]{64}$/).nullable()]);
+const resultPublicationSchema=z.strictObject({writes:z.array(z.tuple([
+  z.string().min(1).max(512),z.string().regex(/^[a-f0-9]{64}$/),
+])).min(1).max(1024),archives:z.array(z.tuple([
+  z.string().regex(/^[a-z0-9][a-z0-9-]{0,119}$/),z.string().regex(/^[a-f0-9]{64}$/),
+])).min(1).max(8).optional()});
 export const previewIntentSchema=z.strictObject({intentDigest:z.string().regex(/^[a-f0-9]{64}$/),
   invocationDigest:z.string().regex(/^[a-f0-9]{64}$/),sourceRevision:z.string().min(1).max(512),previewEpoch:generation});
 const filePublicationSchema=z.strictObject({writes:z.array(stagedWriteSchema).min(1).max(4096),
@@ -111,10 +117,12 @@ export const segmentActionSchema=z.strictObject({
   publication:z.strictObject({writes:z.array(stagedWriteSchema).min(1).max(64)}).optional(),
   preview:previewIntentSchema.optional(),
   filePublication:filePublicationSchema.optional(),
+  resultPublication:resultPublicationSchema.optional(),
 });
 export type SegmentAction=z.infer<typeof segmentActionSchema>;
 export type StagedPublication=NonNullable<SegmentAction['publication']>;
 export type FilePublication=z.infer<typeof filePublicationSchema>;
+export type ResultPublication=z.infer<typeof resultPublicationSchema>;
 export const stagedPublicationSealSchema=z.strictObject({actionIndex:z.number().int().min(0).max(31),
   planDigest:z.string().regex(/^v2:[a-f0-9]{64}$/),stageSeal:z.string().regex(/^v2:[a-f0-9]{64}$/)});
 export type StagedPublicationSeal=z.infer<typeof stagedPublicationSealSchema>;
@@ -129,6 +137,8 @@ export function previewEffectExecutionPayload(scope:{target:string;operationId:s
 /** Seal the operation's staged byte digests independently of its legacy intent digest. */
 export function stagedPublicationPayload(input:{planDigest:string;target:string;operationId:string},
   segment:SegmentRequest,action:SegmentAction):unknown {
+  if(action.resultPublication)return ['result-publication-v1',input.planDigest,input.target,input.operationId,
+    segment.sequence,segment.digest,action.index,action.resultPublication.writes,action.resultPublication.archives??null];
   if(action.filePublication)return ['file-publication-v1',input.planDigest,input.target,input.operationId,
     segment.sequence,segment.digest,action.index,action.filePublication.expectedSourceRevision??null,
     action.filePublication.expectedLocalRevision,action.filePublication.transferId??null,action.filePublication.writes];
