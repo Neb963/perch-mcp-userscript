@@ -72,6 +72,7 @@ const documentDigest=(sender:SenderIdentity)=>digest(JSON.stringify([sender.tabI
  * storage RPC can address this namespace or use its signing material. */
 export class CompletionOutbox {
   private draining?:Promise<number|null>;
+  private readonly delivery=new Map<string,Promise<number>>();
   constructor(private readonly store:KeyValueStore,
     private readonly send:FetchReceipt=(url,options)=>fetch(url,options),private readonly now=()=>Date.now()){}
 
@@ -109,9 +110,10 @@ export class CompletionOutbox {
     return {credentialDigest,documentDigest:original.documentDigest,intentDigest};
   }
 
-  async record(journal:string,sender:SenderIdentity,terminal:unknown):Promise<void> {
+  async record(journal:string,sender:SenderIdentity,terminal:unknown):Promise<string> {
     const {key,row}=await this.exactDocument(journal,sender);
     await this.append(key,row,terminal);
+    return key;
   }
 
   async confirmStart(proof:VerifiedOperationJournal,intentDigest:string,fence:TransactionFence):Promise<void> {
@@ -167,6 +169,26 @@ export class CompletionOutbox {
     return pending;
   }
 
+  async deliverRecorded(key:string):Promise<number|null> {
+    const raw=await this.store.get(key);
+    if(raw===undefined)return null;
+    const row=rowFrom(key,raw),now=this.now();
+    if(!row.terminal||row.dueAt===Number.MAX_SAFE_INTEGER||
+      !row.acceptance&&row.original.deadlineMs+completionLifetimeMs<=now)return null;
+    const due=row.dueAt<=now?await this.deliverOne(key,row):row.dueAt;
+    return due===Infinity?null:due;
+  }
+
+  private deliverOne(key:string,row:Row):Promise<number> {
+    const inFlight=this.delivery.get(key);
+    if(inFlight)return inFlight;
+    const pending=(row.acceptance?this.project(key,row):this.relay(key,row)).finally(()=>{
+      if(this.delivery.get(key)===pending)this.delivery.delete(key);
+    });
+    this.delivery.set(key,pending);
+    return pending;
+  }
+
   private async drainPending():Promise<number|null> {
     let earliest:number|null=null,remaining=8;
     const now=this.now();
@@ -184,8 +206,8 @@ export class CompletionOutbox {
       if(due<=now&&remaining>0){
         remaining--;
         try{
-          if(row.acceptance)due=row.terminal?await this.project(key,row):await this.retireSummary(key,row);
-          else if(row.terminal)due=await this.relay(key,row);
+          if(row.terminal)due=await this.deliverOne(key,row);
+          else if(row.acceptance)due=await this.retireSummary(key,row);
           else due=await this.recoverRetained(key,row);
         }catch{due=now+60_000;}
       }

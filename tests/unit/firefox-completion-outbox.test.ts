@@ -60,10 +60,12 @@ test('REM-R14 completion outbox persists before send, rejects foreign writers, a
   generation.invalidate();
   await assert.rejects(first.record(journal,{...proof.scope,documentId:'same-url-new-document'},terminal),{code:'SCOPE_DENIED'});
   await assert.rejects(first.record(journal,{...proof.scope,tabId:9},terminal),{code:'SCOPE_DENIED'});
-  await first.record(journal,proof.scope,terminal);
+  const queued=await first.record(journal,proof.scope,terminal);
+  assert.equal(queued,outboxKey);
   await assert.rejects(first.record(journal,proof.scope,{...terminal,result:{...result,data:{synthetic:false}}}),{code:'SCOPE_DENIED'});
   assert.equal(requests.length,0);
-  assert.equal(await first.drain(),2000);
+  assert.deepEqual(await Promise.all([first.deliverRecorded(queued),first.drain()]),[2000,2000]);
+  assert.equal(requests.length,1);
   assert.deepEqual(await store.get(journal),original);
   const restarted=new CompletionOutbox(store,send,()=>now);
   now=2000;shouldAccept=1;

@@ -123,6 +123,16 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
     const name='perch-operation-completion';
     const outbox=new CompletionOutbox(store,leaseFetcher?(url,init)=>leaseFetcher(url,init):undefined);
     let active=false,requested=false;
+    let armedAt:number|undefined;
+    const arm=(due:number|null)=>{
+      if(due===null)return;
+      const when=Math.max(Date.now()+1000,due);
+      if(armedAt!==undefined&&armedAt<=when)return;
+      armedAt=when;
+      void Promise.resolve().then(()=>alarms.create(name,{when})).catch(()=>{
+        if(armedAt===when)armedAt=undefined;
+      });
+    };
     const wake=()=>{
       requested=true;
       if(active)return;
@@ -131,13 +141,12 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
         while(requested){
           requested=false;
           const due=await outbox.drain();
-          if(due!==null&&!requested)await alarms.create(name,{when:Math.max(Date.now()+1000,due)});
+          if(!requested)arm(due);
         }
-      })().catch(async()=>{await alarms.create(name,{when:Date.now()+60_000});})
-        .catch(()=>{/* The durable record remains available on the next background start. */})
+      })().catch(()=>arm(Date.now()+60_000))
         .finally(()=>{active=false;if(requested)wake();});
     };
-    alarms.onAlarm.addListener(alarm=>{if(alarm.name===name)wake();});
+    alarms.onAlarm.addListener(alarm=>{if(alarm.name===name){armedAt=undefined;wake();}});
     api.runtime.onMessage.addListener((message,sender)=>{
       if(!message||typeof message!=='object'||Array.isArray(message)||
         (message as {type?:unknown}).type!==COMPLETION_CHANNEL)return undefined;
@@ -150,8 +159,9 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
           if(raw.action==='record'){
             if(Object.keys(raw).sort().join(',')!=='action,journalKey,requestId,terminal,type')
               return {ok:false,requestId,code:'INVALID_INPUT'};
-            await outbox.record(raw.journalKey,{tabId:sender.tab!.id!,documentId:sender.documentId!},raw.terminal);
-            wake();
+            const key=await outbox.record(raw.journalKey,{tabId:sender.tab!.id!,documentId:sender.documentId!},raw.terminal);
+            arm(Date.now()+1000);
+            void outbox.deliverRecorded(key).then(arm,()=>arm(Date.now()+60_000));
             return {ok:true,requestId};
           }
           const id=journalOperationId(raw.journalKey);
@@ -170,7 +180,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
           if(typeof raw.legacyIntentDigest!=='string'||!/^[a-f0-9]{64}$/.test(raw.legacyIntentDigest))
             return {ok:false,requestId,code:'INVALID_INPUT'};
           const registration=await outbox.reserve(ctx.proof,ctx.tabInstanceId,ctx.origin,raw.intentDigest,raw.legacyIntentDigest,ctx.fence);
-          wake();
+          arm(ctx.proof.deadlineMs);
           return {ok:true,requestId,registration};
         }catch(error){
           return {ok:false,requestId,code:error instanceof BrowserError?error.code:'STORAGE_EFFECT_UNKNOWN'};
