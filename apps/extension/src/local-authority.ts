@@ -48,8 +48,8 @@ export function withTransactionFence(store:KeyValueStore,
     },
     ...(store.setIfAbsent?{setIfAbsent:(key,value)=>store.setIfAbsent!(key,value,capture())}:{}),
     ...(store.compareAndSet?{compareAndSet:(key,expected,value,additional)=>store.compareAndSet!(key,expected,value,pin(additional))}:{}),
-    ...(store.publishBindingRoot?{publishBindingRoot:(prefix,epoch,name,stageId,digest,additional)=>
-      store.publishBindingRoot!(prefix,epoch,name,stageId,digest,pin(additional))}:{}),
+    ...(store.publishBindingRoot?{publishBindingRoot:(prefix,epoch,name,stageId,digest,additional,claim)=>
+      store.publishBindingRoot!(prefix,epoch,name,stageId,digest,pin(additional),claim)}:{}),
     ...(store.setBindingCheckpointPin?{setBindingCheckpointPin:(prefix,epoch,owner,id,pinned)=>
       store.setBindingCheckpointPin!(prefix,epoch,owner,id,pinned,capture())}:{}),
     ...(store.pruneBindingCheckpoints?{pruneBindingCheckpoints:(prefix,epoch)=>store.pruneBindingCheckpoints!(prefix,epoch,capture())}:{}),

@@ -67,6 +67,9 @@ export const MAX_SEGMENT_LIFETIME_MS=5000;
 export const segmentWindowSchema=z.strictObject({issuedAt:generation.min(1),expiresAt:generation.min(1)})
   .refine(({issuedAt,expiresAt})=>expiresAt>issuedAt&&expiresAt-issuedAt<=MAX_SEGMENT_LIFETIME_MS);
 export type SegmentWindow=z.infer<typeof segmentWindowSchema>;
+export const rootPublicationClaimSchema=z.strictObject({operationId:protocolUuid,
+  segment:segmentRequestSchema.extend({kind:z.literal('source-publication')}),window:segmentWindowSchema});
+export type RootPublicationClaim=z.infer<typeof rootPublicationClaimSchema>;
 
 /** Preserve the original wire encoding shared by admission and both browser authorities. */
 export function readViewPermitPayload(target:string,access:unknown,modules:readonly unknown[],stepIndex?:number):string {

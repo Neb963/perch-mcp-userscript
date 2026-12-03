@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import {MemoryStore} from "../../apps/extension/src/storage.js";
 import {BackgroundStateClient,installExtensionStateBroker,
  type ExtensionRuntime,type ExtensionSender} from "../../apps/extension/src/state-broker.js";
-import {digest} from "../../apps/extension/src/native-types.js";
+import {BrowserError,digest,utf8,type KeyValueStore} from "../../apps/extension/src/native-types.js";
 import {canonicalOperationValue} from "../../apps/extension/src/operation-journal-access.js";
 import type {VerifiedStorageScope} from "../../apps/extension/src/storage-scope.js";
+import {BoundObjectStore} from '../../apps/extension/src/binding-storage.js';
+import type {RootPublicationClaim} from '../../packages/contracts/src/operations-v2.js';
 const installation="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const sender:ExtensionSender={
  id:"perch-mcp@neb963.local",frameId:0,
@@ -37,6 +39,60 @@ function harness(store:MemoryStore,afterScope?:()=>Promise<void>) {
    rotate:()=>{current={...scope,bindingGeneration:4};},
    navigate:()=>{documentCurrent=false;}};
 }
+
+test('REM-R08 the ordinary root broker retains the original publication fence while storage is queued',async t=>{
+  let wall=Date.now(),elapsed=100;
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>elapsed);
+  const store=new MemoryStore({atomicBindingRoots:true});
+  await store.set('perch:installation-id',installation);
+  const epochPrefix=key().slice(0,-':root:local'.length),bindingPrefix=epochPrefix.split(':epoch:')[0]!;
+  const objects=new BoundObjectStore(store,{epochPrefix,bindingPrefix,epoch:scope.epoch,readOnly:false,assertCurrent:()=>undefined},64*1024*1024);
+  const payload=(content:string,generation:number)=>utf8.encode(JSON.stringify({version:1,files:{'scratch/a':content},lastHash:'',generation}));
+  await objects.put('local',payload('b2xk',1));
+  const before=await store.get(key());
+  const operationId=crypto.randomUUID();
+  await assert.rejects(objects.put('local',payload('bmV3',2),()=>undefined,()=>{
+    throw new BrowserError('TIMEOUT','Fixture retains the original staged root.');
+  },operationId),{code:'TIMEOUT'});
+  const candidates=(await store.list()).filter(candidate=>candidate.startsWith(epochPrefix+':stage:'));
+  const stage=(await Promise.all(candidates.map(async path=>({path,value:await store.get<{operationId?:string}>(path)}))))
+    .find(row=>row.value?.operationId===operationId)!;
+  assert.ok(stage);
+  const stageId=stage.path.slice(stage.path.lastIndexOf(':')+1),stageDigest=await digest(JSON.stringify(stage.value));
+  const claim:RootPublicationClaim={operationId,segment:{sequence:2,kind:'source-publication',digest:'a'.repeat(64)},
+    window:{issuedAt:wall,expiresAt:wall+5000}};
+  let observedAt=wall+1000,queued=0;
+  const atomic=store.publishBindingRoot!;
+  Object.assign(store,{publishBindingRoot:async(...args:Parameters<NonNullable<KeyValueStore['publishBindingRoot']>>)=>{
+    queued++;
+    await Promise.resolve();
+    wall-=3000;
+    elapsed+=4100;
+    return atomic(...args);
+  }});
+  const exactScope={...scope,rootPublicationFenceVersion:1 as const,expiresAt:wall+60_000};
+  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:handler=>listeners.push(handler)},
+    sendMessage:async message=>listeners[0]!(message,sender)};
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>exactScope,async()=>null,async (_sender,id)=>({
+    scope:exactScope,operationId:id,grantId:'grant',phase:'RUNNING',mayProgress:true,tool:'write',
+    deadlineMs:claim.window.expiresAt+20_000,terminalDigest:null,rootPublication:claim,rootPublicationObservedAt:observedAt,
+  }));
+  const send=(supplied?:RootPublicationClaim)=>runtime.sendMessage({type:'PERCH_EXTENSION_STORE_V1',op:'publish_root',
+    key:epochPrefix,requestId:crypto.randomUUID(),value:{name:'local',stageId,digest:stageDigest,...(supplied?{claim:supplied}:{})}}) as Promise<{ok:boolean;code?:string}>;
+  assert.equal((await send()).code,'SCOPE_DENIED');
+  assert.equal((await send({...claim,operationId:crypto.randomUUID()})).code,'SCOPE_DENIED');
+  assert.equal((await send({...claim,window:{issuedAt:claim.window.issuedAt+1,expiresAt:claim.window.expiresAt+1}})).code,'SCOPE_DENIED');
+  assert.equal(queued,0);
+  assert.equal((await send(claim)).code,'TIMEOUT');
+  assert.equal(queued,1);
+  observedAt=claim.window.expiresAt+1;
+  assert.equal((await send(claim)).code,'TIMEOUT');
+  assert.equal(queued,1);
+  assert.deepEqual(await store.get(key()),before);
+  assert.deepEqual(await store.get(stage.path),stage.value);
+});
 test("broker denies foreign get/set/delete/list and retains current functionality and old Epoch Holds",async()=>{
  const store=new MemoryStore();
  await store.set("perch:installation-id",installation);

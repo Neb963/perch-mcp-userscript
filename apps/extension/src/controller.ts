@@ -48,6 +48,7 @@ interface Lease {
   previewIntentVersion?:1;
   filePublicationVersion?:1;
   resultPublicationVersion?:1;
+  rootPublicationFenceVersion?:1;
   workspaceId: string;
   epoch: number;
   bindingRevision: number;
@@ -226,7 +227,7 @@ export class BrowserController {
         workspaceId, binding: claimBinding, tabInstanceId: this.tabInstanceId,
         adapterVersion: scoped ? "2" : "1",
         ...(scoped?{segmentActionVersion:2,captureFlightVersion:1,previewIntentVersion:1,filePublicationVersion:1,resultPublicationVersion:1}:{}),
-        ...(this.storageLease?{clientKind:"firefox-xpi"}:{}),
+        ...(this.storageLease?{clientKind:"firefox-xpi",...(scoped?{rootPublicationFenceVersion:1}:{})}:{}),
       })) as Lease;
       if (!claim || claim.workspaceId !== workspaceId ||
           claim.tabInstanceId !== this.tabInstanceId ||
@@ -237,6 +238,7 @@ export class BrowserController {
           (claim.previewIntentVersion!==undefined&&(claim.previewIntentVersion!==1||claim.segmentActionVersion!==2)) ||
           (claim.filePublicationVersion!==undefined&&(claim.filePublicationVersion!==1||claim.segmentActionVersion!==2)) ||
           (claim.resultPublicationVersion!==undefined&&(claim.resultPublicationVersion!==1||claim.filePublicationVersion!==1)) ||
+          (claim.rootPublicationFenceVersion!==undefined&&(claim.rootPublicationFenceVersion!==1||claim.segmentActionVersion!==2)) ||
           (this.storageLease && claim.xpiWriterExclusionVersion!==1) ||
           (scoped ? claim.contractVersion !== 2 || claim.installationId !== installationId ||
             claim.generatorId !== identity.generatorId || claim.draftId !== identity.draftId ||
@@ -1367,6 +1369,9 @@ export class BrowserController {
           throw new BrowserError('SCOPE_DENIED','The original capture flight was not granted.');
         const original=window.success?retainSegmentPermit(window.data,assertTimeAndLease,requestExpired,
           {...(captureFlight?{captureSequence:segment.sequence}:{}),
+            ...(kind==='source-publication'&&lease.rootPublicationFenceVersion===1&&envelope.permissions.includes('READ_SOURCE')
+              ?{rootPublication:Object.freeze({operationId,segment:Object.freeze({...segment,kind:'source-publication' as const}),
+                window:Object.freeze(window.data)})}:{}),
             ...(action&&kind==='read-view'&&permit.prestageCompute===true?{prestageCompute:true as const}:{})}):undefined;
         trace('SEGMENT_ISSUED',undefined,inputDigest);
         await assertCurrent();

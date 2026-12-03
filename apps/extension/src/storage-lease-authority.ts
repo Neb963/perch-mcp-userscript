@@ -3,7 +3,7 @@ import { captureElapsedBudget, versionedOperationDigest } from '../../../package
 import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 import { type ExtensionSender, authorizeStorageSender } from "./state-broker.js";
 import type { VerifiedStorageScope, VerifiedOperationJournal } from "./storage-scope.js";
-import { capturePermitPayload, captureProofSchema, operationKeySchema, segmentRequestSchema, segmentWindowSchema, stagedPublicationSealSchema, type CaptureProof } from "../../../packages/contracts/src/operations-v2.js";
+import { capturePermitPayload, captureProofSchema, operationKeySchema, rootPublicationClaimSchema, segmentRequestSchema, segmentWindowSchema, stagedPublicationSealSchema, type CaptureProof } from "../../../packages/contracts/src/operations-v2.js";
 
 import { SCOPE_CHANNEL, PAIRING_APPROVAL_CHANNEL } from "./protocol.js";
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
@@ -44,6 +44,7 @@ interface ServerScope {
 }
 interface Heartbeat {
   expiresAt:number;permissions:string[];storageScope:ServerScope;
+  rootPublicationFenceVersion?:1;
 }
 export type LeaseFetcher=(input:string,init:RequestInit)=>Promise<Response>;
 /** Only fixed, non-secret diagnostics cross the background message boundary. */
@@ -133,6 +134,7 @@ function sameEstablishedScope(a:VerifiedStorageScope,b:VerifiedStorageScope):boo
     a.bindingGeneration===b.bindingGeneration &&
     a.bindingRevision===b.bindingRevision &&
     a.nativeIdentityDigest===b.nativeIdentityDigest &&
+    a.rootPublicationFenceVersion===b.rootPublicationFenceVersion &&
     a.epoch===b.epoch &&
     a.tabId===b.tabId && a.documentId===b.documentId;
 }
@@ -411,6 +413,12 @@ export class FirefoxStorageLeaseAuthority {
         !Number.isSafeInteger(proof.expiresAt)||proof.expiresAt!<=Date.now()||
         !validServerScope(proof.storageScope)||!Array.isArray(proof.permissions)||
         !proof.permissions.every(p=>typeof p==="string")||proof.permissions.length>32)return null;
+      if(proof.rootPublicationFenceVersion!==undefined&&proof.rootPublicationFenceVersion!==1)return null;
+      const rootPublication=rootPublicationClaimSchema.safeParse(proof.rootPublication);
+      if(proof.rootPublication!==undefined&&(!rootPublication.success||proof.rootPublicationFenceVersion!==1||
+        rootPublication.data.operationId!==operationId||rootPublication.data.window.expiresAt>proof.deadlineMs!||
+        !Number.isSafeInteger(proof.rootPublicationObservedAt)||proof.rootPublicationObservedAt!<rootPublication.data.window.issuedAt||
+        proof.phase!=='RUNNING'||!proof.mayProgress||!['READ_SOURCE','WRITE_SOURCE'].every(p=>proof.permissions!.includes(p))))return null;
       const staging=proof.staging;
       if(staging!==undefined&&(!staging||proof.tool!=='write'||! /^[a-f0-9]{64}$/.test(staging.argsDigest)||
         !operationKeySchema.safeParse(staging.operationKey).success||typeof staging.recoveryOnly!=='boolean'))return null;
@@ -453,6 +461,7 @@ export class FirefoxStorageLeaseAuthority {
         bindingGeneration:s.bindingGeneration,bindingRevision:s.bindingRevision,epoch:s.epoch,
         nativeIdentityDigest:await digest(JSON.stringify([s.generatorId,s.draftId])),
         permissions:proof.permissions,expiresAt:Math.min(proof.expiresAt!,Date.now()+5000),
+        ...(proof.rootPublicationFenceVersion===1?{rootPublicationFenceVersion:1}:{}),
         tabId:sender.tab!.id!,documentId:sender.documentId!};
       if(!sameEstablishedScope(saved.established,scope)||!samePairing(saved.pairing,await this.pairing())||
         this.sessions.get(key)!==saved||abort.signal.aborted||scope.expiresAt<=Date.now())return null;
@@ -460,7 +469,8 @@ export class FirefoxStorageLeaseAuthority {
         deadlineMs:proof.deadlineMs!,terminalDigest:proof.terminalDigest!,...(staging?{staging}:{}),
         ...(proof.argsCanonicalDigest?{argsCanonicalDigest:proof.argsCanonicalDigest}:{}),
         ...(proof.terminalCanonicalDigest?{terminalCanonicalDigest:proof.terminalCanonicalDigest}:{}),
-        ...(computePublication?{computePublication}:{}),...(writePublication?{writePublication}:{})};
+        ...(computePublication?{computePublication}:{}),...(writePublication?{writePublication}:{}),
+        ...(rootPublication.success?{rootPublication:rootPublication.data,rootPublicationObservedAt:proof.rootPublicationObservedAt}:{})};
     }catch{return null;}finally{clearTimeout(timer);}
   }
   private async verify(claim:ClaimedLease,sender:ExtensionSender,pairing:VerifiedPairing):Promise<VerifiedStorageScope>{
@@ -494,7 +504,8 @@ export class FirefoxStorageLeaseAuthority {
       result=body as Heartbeat;
     }catch(error){if(error instanceof BrowserError)throw error;return fail(abort.signal.aborted?"SCOPE_FETCH_TIMEOUT":"SCOPE_FETCH_FAILED");}
     finally{clearTimeout(timeout);}
-    if(!result||!validServerScope(result.storageScope))return fail("SCOPE_RESPONSE_INVALID");
+    if(!result||!validServerScope(result.storageScope)||result.rootPublicationFenceVersion!==undefined&&result.rootPublicationFenceVersion!==1)
+      return fail("SCOPE_RESPONSE_INVALID");
     if(result.storageScope.workspaceId!==claim.workspaceId)return fail("SCOPE_WORKSPACE_MISMATCH");
     if(result.storageScope.epoch!==claim.epoch)return fail("STALE_EPOCH");
     if(result.storageScope.bindingRevision!==claim.bindingRevision)return fail("SCOPE_BINDING_MISMATCH");
@@ -510,6 +521,7 @@ export class FirefoxStorageLeaseAuthority {
       epoch:s.epoch,nativeIdentityDigest:await digest(JSON.stringify([
         s.generatorId,s.draftId])),
       permissions:result.permissions,
+      ...(result.rootPublicationFenceVersion===1?{rootPublicationFenceVersion:1}:{}),
       expiresAt:Math.min(result.expiresAt,Date.now()+10000),
       tabId:sender.tab!.id!,documentId:sender.documentId!,
     };

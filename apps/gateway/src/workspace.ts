@@ -63,6 +63,7 @@ interface Lease {
   previewIntentVersion?:1;
   filePublicationVersion?:1;
   resultPublicationVersion?:1;
+  rootPublicationFenceVersion?:1;
 }
 interface Operation {
   operationId: string;
@@ -1191,6 +1192,8 @@ export class Workspace {
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser file publication contract.',409);
       if(b.resultPublicationVersion!==undefined&&(b.resultPublicationVersion!==1||b.filePublicationVersion!==1))
         throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser result publication contract.',409);
+      if(b.rootPublicationFenceVersion!==undefined&&(b.rootPublicationFenceVersion!==1||b.segmentActionVersion!==2||b.clientKind!=='firefox-xpi'))
+        throw new ApiError('INCOMPATIBLE_VERSION','Unsupported browser root publication fence.',409);
       let incomingKind:BrowserWriterKind;
       try { incomingKind=writerKind(b.clientKind); }
       catch { throw new ApiError("INVALID_INPUT","Unknown browser writer kind.",400); }
@@ -1247,6 +1250,7 @@ export class Workspace {
             ...(b.previewIntentVersion===1?{previewIntentVersion:1 as const}:{}),
             ...(b.filePublicationVersion===1?{filePublicationVersion:1 as const}:{}),
             ...(b.resultPublicationVersion===1?{resultPublicationVersion:1 as const}:{}),
+            ...(b.rootPublicationFenceVersion===1?{rootPublicationFenceVersion:1 as const}:{}),
           } : {}),
           epoch: fresh.epoch,
           bindingRevision: approved.workspace.bindingRevision,
@@ -1277,6 +1281,7 @@ export class Workspace {
             ...(l.previewIntentVersion===1?{previewIntentVersion:1}:{}),
             ...(l.filePublicationVersion===1?{filePublicationVersion:1}:{}),
             ...(l.resultPublicationVersion===1?{resultPublicationVersion:1}:{}),
+            ...(l.rootPublicationFenceVersion===1?{rootPublicationFenceVersion:1}:{}),
           } : {}),
           ...(this.push.enabled?{notifications:{version:1}}:{}),
           epoch: l.epoch,
@@ -1364,7 +1369,7 @@ export class Workspace {
           !o.cancelRequested&&!this.operationExpired(o);
         const phase=op.phase,terminalDigest=op.terminalResultDigest??null,progress=mayProgress(op);
         const proof=await rpc<{operationId:string;grantId:string;storageScope:unknown;permissions:string[];
-          computeSegment?:unknown;computeSeal?:unknown;segmentWindow?:unknown;writeAuthority?:boolean;writeSegment?:unknown;writeSeal?:unknown}>(registry(this.env),
+          computeSegment?:unknown;computeSeal?:unknown;segmentWindow?:unknown;writeAuthority?:boolean;writeSegment?:unknown;writeSeal?:unknown;rootSegment?:unknown}>(registry(this.env),
           '/internal/v2/operation-journal-proof',{props:op.props,agentId:op.agentId,target:op.target,
             operationId,phase,epoch:l.epoch,bindingRevision:l.bindingRevision,credentialEpoch:l.credentialEpoch,
             permissions:op.requiredPermissions,mutating:op.mutating,tool:op.tool});
@@ -1377,7 +1382,7 @@ export class Workspace {
           throw new ApiError('REVOKED','Operation journal authority changed.',403);
         const expiresAt=Math.min(active.expiresAt,Date.now()+5000,
           current.terminalAt===undefined?current.deadlineMs+(progress?0:600_000):current.terminalAt+600_000);
-        const {computeSegment,computeSeal,segmentWindow,writeAuthority,writeSegment,writeSeal,...journalProof}=proof;
+        const {computeSegment,computeSeal,segmentWindow,writeAuthority,writeSegment,writeSeal,rootSegment,...journalProof}=proof;
         const segment=segmentRequestSchema.safeParse(computeSegment);
         const seal=stagedPublicationSealSchema.safeParse(computeSeal);
         const window=segmentWindowSchema.safeParse(segmentWindow);
@@ -1406,7 +1411,13 @@ export class Workspace {
             ...(op.resultPublicationVersion===1?{resultPublication:true,
               ...(parsedWriteSeg.data?.kind==='source-publication'&&resultSeal.success&&resultSeal.data.planDigest===op.effectPlanDigest
                 ?{seal:resultSeal.data}:{})}:{})}:undefined;
+        const root=segmentRequestSchema.safeParse(rootSegment);
+        const rootPublication=l.rootPublicationFenceVersion===1&&progress&&phase==='RUNNING'&&op.mutating&&
+          !op.transferRecoveryOnly&&root.success&&root.data.kind==='source-publication'&&publicationWindow
+          ?{operationId,segment:root.data,window:publicationWindow}:undefined;
         return json({...journalProof,phase,tool:op.tool,deadlineMs:op.deadlineMs,terminalDigest,mayProgress:progress,expiresAt,
+          ...(l.rootPublicationFenceVersion===1?{rootPublicationFenceVersion:1}:{}),
+          ...(rootPublication?{rootPublication,rootPublicationObservedAt:Date.now()}:{}),
           ...(op.argsCanonicalDigest?{argsCanonicalDigest:op.argsCanonicalDigest}:{}),
           ...(op.terminalCanonicalDigest?{terminalCanonicalDigest:op.terminalCanonicalDigest}:{}),
           ...(computePublication?{computePublication}:{}),
@@ -1473,7 +1484,8 @@ export class Workspace {
         throw new ApiError("REVOKED",
           "Current XPI writer or Registry Binding changed during storage authorization.",403);
       return json({expiresAt:Math.min(current.expiresAt,Date.now()+10000),
-        permissions:valid.permissions,storageScope:valid.storageScope});
+        permissions:valid.permissions,storageScope:valid.storageScope,
+        ...(current.rootPublicationFenceVersion===1?{rootPublicationFenceVersion:1}:{})});
     }
     if(path==="/api/v1/tab/ticket"){maintenance.settled=true;return json(await this.push.issue(l));}
     // V2 browser receipts are bound to exactly one operation. Global

@@ -1,7 +1,8 @@
 import { FirefoxIndexedDbStore } from '../../apps/extension/src/indexeddb-store.js';
 import { LocalAuthorityGeneration } from '../../apps/extension/src/local-authority.js';
 import { digest } from '../../apps/extension/src/native-types.js';
-import { pinRestrictedPublicationWindow } from '../../apps/extension/src/private-compute.js';
+import { installExtensionStateBroker, type ExtensionRuntime, type ExtensionSender } from '../../apps/extension/src/state-broker.js';
+import type { RootPublicationClaim } from '../../packages/contracts/src/operations-v2.js';
 
 const key = 'perch:test-fence';
 const prefix = 'perch:binding-v2:fixture:workspace:1:1:' + 'a'.repeat(64);
@@ -71,34 +72,49 @@ export async function runPublicationExpiry(databaseName:string){
     return request;
   }} as IDBFactory;
   const store=new FirefoxIndexedDbStore(factory);
-  const id=crypto.randomUUID();
-  const stage={objectName:'local',phase:'PUBLISHING',root:{version:3,sourceHash:'a'.repeat(64),
-    sourceBytes:2,fields:{generation:1},files:{},publication:{version:1,epoch:1,stageId:id}}};
-  await store.set(stageKey(id),stage);
+  const installationId=crypto.randomUUID(),stageId=crypto.randomUUID(),operationId=crypto.randomUUID();
+  const nativeIdentityDigest='a'.repeat(64),publicationPrefix=`perch:binding-v2:${installationId}:workspace:1:1:${nativeIdentityDigest}:epoch:1`;
+  const stagedKey=publicationPrefix+':stage:'+stageId;
+  const stage={objectName:'local',phase:'PUBLISHING',operationId,root:{version:3,sourceHash:'a'.repeat(64),
+    sourceBytes:2,fields:{generation:1},files:{},publication:{version:1,epoch:1,stageId}}};
+  await store.set('perch:installation-id',installationId);
+  await store.set(stagedKey,stage);
   const stageDigest=await digest(JSON.stringify(stage));
-  let blocker:IDBTransaction|undefined,released=false,registered=false;
   const issuedAt=Date.now();
-  const timer=pinRestrictedPublicationWindow({issuedAt,expiresAt:issuedAt+1500})!.fence;
+  const claim:RootPublicationClaim={operationId,segment:{kind:'source-publication',sequence:0,digest:'b'.repeat(64)},
+    window:{issuedAt,expiresAt:issuedAt+1500}};
+  const url='https://perchance.org/fixture#edit',sender:ExtensionSender={id:'fixture@extension',frameId:0,
+    documentId:crypto.randomUUID(),documentLifecycle:'active',url,origin:'https://perchance.org',tab:{id:1,url}};
+  const scope={installationId,nativeIdentityDigest,pairingInstanceId:'pair',workspaceId:'workspace',connectorId:'connector',
+    assignmentGeneration:1,bindingGeneration:1,bindingRevision:1,epoch:1,tabId:1,documentId:sender.documentId!,
+    permissions:['READ_SOURCE','WRITE_SOURCE'],expiresAt:issuedAt+10_000,rootPublicationFenceVersion:1 as const};
+  const listeners:Array<(message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:listener=>listeners.push(listener)},
+    sendMessage:message=>Promise.resolve(listeners[0]!(message,sender))};
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>scope,async()=>null,async (_sender,id)=>({scope,
+    operationId:id,grantId:'grant',phase:'RUNNING',tool:'write',deadlineMs:issuedAt+10_000,mayProgress:true,
+    terminalDigest:null,rootPublication:claim,rootPublicationObservedAt:Date.now(),
+  }));
+  let blocker:IDBTransaction|undefined,released=false,registered=false;
+  const transaction=database.transaction.bind(database);
+  database.transaction=(stores,mode,options)=>{
+    if(mode==='readwrite'&&!blocker){
+      blocker=transaction(stores,mode,options);
+      const meta=blocker.objectStore('meta');
+      const keepAlive=()=>{if(!released)meta.get('usage').onsuccess=keepAlive;};
+      keepAlive();
+      registered=true;
+    }
+    return transaction(stores,mode,options);
+  };
   try{
-    const outcome=await store.publishBindingRoot(prefix,1,'local',id,stageDigest,{
-      check(){
-        timer.check();
-        if(!blocker){
-          blocker=database.transaction(['entries','meta'],'readwrite',{durability:'strict'});
-          const meta=blocker.objectStore('meta');
-          const keepAlive=()=>{if(!released)meta.get('usage').onsuccess=keepAlive;};
-          keepAlive();
-        }
-      },
-      watch(abort){
-        registered=true;
-        return timer.watch(()=>{released=true;abort();});
-      },
-    }).then(()=> 'COMMITTED',error=>error.code);
+    const reply=await runtime.sendMessage({type:'PERCH_EXTENSION_STORE_V1',op:'publish_root',key:publicationPrefix,
+      requestId:crypto.randomUUID(),value:{name:'local',stageId,digest:stageDigest,claim}}) as {ok:boolean;code?:string};
+    const outcome=reply.ok?'COMMITTED':reply.code;
     released=true;
-    const root=await store.get(rootKey),retained=await store.get(stageKey(id));
+    const root=await store.get(publicationPrefix+':root:local'),retained=await store.get(stagedKey);
     return {outcome,registered,durability:blocker?.durability,check:{root:root??null,stage:retained}};
-  }finally{released=true;}
+  }finally{released=true;database.transaction=transaction;}
 }
 
 export async function runCapacity(databaseName:string) {

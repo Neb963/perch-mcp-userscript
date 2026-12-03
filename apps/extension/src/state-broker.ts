@@ -1,12 +1,12 @@
 import {backupSigningProof,type BackupProof} from './backup-signing.js';
 import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
-import { withTransactionFence, type LocalAuthorityGeneration } from "./local-authority.js";
+import { withTransactionFence, type LocalAuthorityGeneration, type TransactionFence } from "./local-authority.js";
 import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope, type VerifiedOperationJournal } from "./storage-scope.js";
 import { journalKey,journalOperationId,validateJournalRead,validateJournalWrite } from "./operation-journal-access.js";
 import { SCOPE_CHANNEL, LEASE_LIFECYCLE_CHANNEL } from "./protocol.js";
 import { executePrivateStaging } from "./private-staging.js";
-import { RestrictedPrivateCompute } from "./private-compute.js";
+import { pinPublicationWindow, RestrictedPrivateCompute } from "./private-compute.js";
 import { RestrictedPrivateWrite } from "./private-write.js";
 import { BoundObjectStore } from "./binding-storage.js";
 import {StorageQuotaError,type BindingPhysicalCapacity} from './binding-physical-usage.js';
@@ -15,6 +15,7 @@ import {physicalLocalKey,logicalLocalKey,
  type VerifiedAliasRoot} from "./storage-compat-keys.js";
 import type { WorkspaceTransitionReceipt } from './editor-manager.js';
 import {isCanonicalUuid,isRetainedUuidText} from '../../../packages/contracts/src/uuid.js';
+import {rootPublicationClaimSchema,type RootPublicationClaim} from '../../../packages/contracts/src/operations-v2.js';
 
 /** Narrow extension-internal storage message contract. No arbitrary browser
  * or page API dispatch, no code execution, no screenshot and no external RPC.
@@ -170,14 +171,15 @@ function validRoomRequest(value:unknown):value is RoomRequest{
     typeof row.additionalRecords==="number"&&Number.isSafeInteger(row.additionalRecords)&&row.additionalRecords>=0&&row.additionalRecords<=4096&&
     typeof row.maxBytes==="number"&&Number.isSafeInteger(row.maxBytes)&&row.maxBytes>0&&row.maxBytes<=64*1024*1024;
 }
-interface RootPublicationRequest {name:string;stageId:string;digest:string}
+interface RootPublicationRequest {name:string;stageId:string;digest:string;claim?:RootPublicationClaim}
 function validRootPublication(value:unknown):value is RootPublicationRequest{
   if(!value||typeof value!=="object"||Array.isArray(value))return false;
   const row=value as Record<string,unknown>;
-  return Object.keys(row).sort().join(",")==="digest,name,stageId"&&
+  return Object.keys(row).every(key=>['digest','name','stageId','claim'].includes(key))&&
     typeof row.name==="string"&&row.name.length>0&&row.name.length<=96&&
     isCanonicalUuid(row.stageId,4)&&
-    typeof row.digest==="string"&&/^[a-f0-9]{64}$/.test(row.digest);
+    typeof row.digest==="string"&&/^[a-f0-9]{64}$/.test(row.digest)&&
+    (row.claim===undefined||rootPublicationClaimSchema.safeParse(row.claim).success);
 }
 function validBackupRequest(value:unknown):value is {digest:string;signature?:string}{
   if(!value||typeof value!=='object'||Array.isArray(value))return false;
@@ -247,7 +249,7 @@ function sameStorageAuthority(a:VerifiedStorageScope|null,b:VerifiedStorageScope
   if(!a||!b)return a===b;
   const fields=(["installationId","pairingInstanceId","workspaceId","connectorId",
     "assignmentGeneration","bindingGeneration","bindingRevision","epoch",
-    "nativeIdentityDigest","tabId","documentId"] as const);
+    "nativeIdentityDigest","tabId","documentId","rootPublicationFenceVersion"] as const);
   return fields.every(key=>a[key]===b[key]) &&
     b.expiresAt>Date.now() &&
     [...a.permissions].sort().join(",")===[...b.permissions].sort().join(",");
@@ -553,8 +555,31 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           if(req.op==="publish_root"){
             if(!scopedStore.publishBindingRoot||!validRootPublication(req.value))
               throw new BrowserError("STORAGE_UNSUPPORTED","Atomic Binding root publication unavailable.");
-            const {name,stageId,digest}=req.value;
-            const committed=await scopedStore.publishBindingRoot(prefix,verified.epoch,name,stageId,digest);
+            const {name,stageId,digest,claim}=req.value;
+            let permitFence:TransactionFence|undefined;
+            if(verified.rootPublicationFenceVersion===1){
+              const stage=await store.get<{operationId?:unknown}>(key+':stage:'+stageId);
+              if(stage?.operationId!==undefined&&!isCanonicalUuid(stage.operationId))
+                throw new BrowserError('STORAGE_CORRUPT','The staged root has an invalid Operation identity.');
+              if(stage?.operationId!==claim?.operationId)
+                throw new BrowserError('SCOPE_DENIED','The original staged root Operation is required.');
+              if(claim){
+                if(name!=='local')throw new BrowserError('SCOPE_DENIED','The Operation permit authorizes only its local publication.');
+                const original=rootPublicationClaimSchema.parse(claim);
+                await postflight(false);
+                const started=performance.now();
+                const proof=await operationJournal(sender,original.operationId);
+                if(!proof||proof.operationId!==original.operationId||proof.phase!=='RUNNING'||!proof.mayProgress||
+                  !sameStorageAuthority({...verified,permissions:proof.scope.permissions},proof.scope)||
+                  !['READ_SOURCE','WRITE_SOURCE'].every(permission=>proof.scope.permissions.includes(permission))||
+                  JSON.stringify(proof.rootPublication)!==JSON.stringify(original)||!Number.isSafeInteger(proof.rootPublicationObservedAt))
+                  throw new BrowserError('SCOPE_DENIED','The original root publication permit is unavailable.');
+                const ceiling=original.window.expiresAt-proof.rootPublicationObservedAt!-(performance.now()-started);
+                permitFence=pinPublicationWindow(original.window,ceiling)?.fence;
+                permitFence?.check();
+              }
+            }else if(claim)throw new BrowserError('SCOPE_DENIED','Root publication permits were not negotiated.');
+            const committed=await scopedStore.publishBindingRoot(prefix,verified.epoch,name,stageId,digest,permitFence);
             if(!committed)throw new BrowserError("STALE_REVISION","Exact staged root changed before publication.");
             await postflight(true);
             return {ok:true,requestId};
@@ -823,11 +848,12 @@ export class BackgroundStateClient implements KeyValueStore {
       throw new BrowserError('STORAGE_CORRUPT','Verified Workspace transition records are unavailable.');
     return response.value;
   }
-  async publishBindingRoot(prefix:string,epoch:number,name:string,stageId:string,digest:string):Promise<boolean>{
+  async publishBindingRoot(prefix:string,epoch:number,name:string,stageId:string,digest:string,
+      _fence?:TransactionFence,claim?:RootPublicationClaim):Promise<boolean>{
     const key=prefix+":epoch:"+epoch;
     if(this.alias?.epochPrefix!==key)
       throw new BrowserError("BINDING_MISMATCH","Root publication requires the exact current Binding.");
-    await this.ask("publish_root",key,{name,stageId,digest});
+    await this.ask("publish_root",key,{name,stageId,digest,...(claim?{claim}:{})});
     return true;
   }
   async privateCompute(key:string,args:unknown):Promise<unknown>{

@@ -9,7 +9,7 @@ import {encodeTarget} from '../../../packages/contracts/src/target.js';
 import {BoundObjectStore} from './binding-storage.js';
 import {
   applyRestrictedChunk,createRestrictedBindingStore,isRestrictedNativePath,parseRestrictedNativeMeta,
-  pinRestrictedPublicationWindow,restrictedNativeSnapshotMetaSchema,runNativeRestrictedLifecycle,
+  pinPublicationWindow,restrictedNativeSnapshotMetaSchema,runNativeRestrictedLifecycle,
   sameRestrictedPublicationWindow,verifyRunningBatchStep,type RestrictedCasState,
   type RestrictedStage,
 } from './private-compute.js';
@@ -278,7 +278,7 @@ export class RestrictedPrivateWrite{
         files:req.native.files.map(file=>({...file,bytes:new Uint8Array(file.length),offset:0})),
         reserved:nativeBytes,
       }:undefined;
-      current.stage={files,digest:writeDigest,reserved:total,nativeBefore,segmentWindow:pinRestrictedPublicationWindow(p.window)};
+      current.stage={files,digest:writeDigest,reserved:total,nativeBefore,segmentWindow:pinPublicationWindow(p.window)};
       if(!publication)current.localPreparation={segment,validated:false,resultPublication};
       return {staged:true};
     }
@@ -302,7 +302,7 @@ export class RestrictedPrivateWrite{
             operationId:proof.operationId},segment,{index,resultPublication});
           if(seal.stageSeal!=='v2:'+await digest(canonicalOperationJson(payload)))throw denied();
         }
-        stage.segmentWindow??=pinRestrictedPublicationWindow(p.window);
+        stage.segmentWindow??=pinPublicationWindow(p.window);
         if(!sameRestrictedPublicationWindow(stage,p.window))throw denied();
       }else if(localPreparation.validated)throw denied();
     }else if(!publication||stage.digest!==segment.digest||!sameRestrictedPublicationWindow(stage,p.window))throw denied();

@@ -1309,13 +1309,17 @@ export class Registry {
         const writeAction=writeSegment?.kind==='source-publication'?parent.segmentActions?.[writeSegment.sequence]:undefined;
         const writeSeal=writeAction?.stageSeal&&parent.actionBoundary?.steps.some(step=>step.index===writeAction.actionIndex&&
           step.kind==='source-publication'&&step.resultPublication)?writeAction:undefined;
-        const segmentWindow=segment?.kind==='source-publication'&&(computeSegment||writeSegment)
+        const rootSegment=segment?.kind==='source-publication'&&b.phase==='RUNNING'&&parent.state==='consumed'&&
+          !parent.transferRecoveryOnly&&required.includes('WRITE_SOURCE')&&
+          ['READ_SOURCE','WRITE_SOURCE'].every(permission=>permissions.includes(permission))?segment:undefined;
+        const segmentWindow=segment?.kind==='source-publication'&&(computeSegment||writeSegment||rootSegment)
           ?parent.segmentWindows?.[segment.sequence]:undefined;
         return {operationId,grantId:grant.id,permissions,...(computeSegment?{computeSegment}:{}),
           ...(action?.stageSeal?{computeSeal:action}:{}),
           ...(segmentWindow?{segmentWindow}:{}),
           ...(writeAuthority?{writeAuthority:true}:{}),...(writeSegment?{writeSegment}:{}),
           ...(writeSeal?{writeSeal}:{}),
+          ...(rootSegment?{rootSegment}:{}),
           storageScope:{workspaceId:w.id,connectorId:agent.id,assignmentGeneration:w.assignmentGeneration,
             bindingGeneration:w.bindingGeneration,bindingRevision:w.bindingRevision,epoch:w.epoch,
             installationId:w.binding.browserInstallationId,generatorId:w.binding.generatorId,draftId:w.binding.draftId}};

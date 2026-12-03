@@ -403,7 +403,8 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
     },()=>{
       permit?.consume();
       started = true;
-    });
+      return permit?.rootPublication;
+    },authorizePublication?gatewayOperationId:undefined);
     const updated = await chunks.localView();
     if (updated.revision.value !== expectedResultRevision)
       throw new BrowserError('EFFECT_UNKNOWN', 'Binding local readback differs from the complete planned manifest.');
@@ -651,7 +652,8 @@ export class VirtualFileSystem {
           },()=>{
             permit?.assertCurrent();
             privatePublicationAttempted = true;
-          });
+            return permit?.rootPublication;
+          },authorizePublication?gatewayOperationId:undefined);
         } else {
           privatePublicationAttempted = true;
           await this.chunks.put('local', expectedLocal);

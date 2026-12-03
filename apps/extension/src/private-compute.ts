@@ -82,12 +82,12 @@ export type RestrictedCasState={
   rootKey:string;beforeRoot:unknown;attempted:boolean;allowNativeRecords:boolean;missingCompareAndSet:()=>void;
 };
 
-export function pinRestrictedPublicationWindow(window:SegmentWindow|undefined):RestrictedStage['segmentWindow'] {
+export function pinPublicationWindow(window:SegmentWindow|undefined,ceilingMs=Number.MAX_SAFE_INTEGER):RestrictedStage['segmentWindow'] {
   if(!window)return undefined;
   const {issuedAt,expiresAt}=window;
-  const now=Date.now(),remaining=captureElapsedBudget(Math.min(expiresAt,now+(expiresAt-issuedAt)),now);
+  const now=Date.now(),remaining=captureElapsedBudget(Math.min(expiresAt,now+Math.floor(Math.min(expiresAt-issuedAt,ceilingMs))),now);
   const check=()=>{
-    if(!remaining())throw new BrowserError('TIMEOUT','The original restricted publication permit expired.');
+    if(!remaining())throw new BrowserError('TIMEOUT','The original publication permit expired.');
   };
   return {issuedAt,expiresAt,fence:{check,watch(abort){
     check();
@@ -672,7 +672,7 @@ export class RestrictedPrivateCompute{
         reserved:nativeBytes,
       }:undefined;
       current.stage={files,digest:writeDigest,reserved:total,nativeBefore,computeSeal:p.seal?.stageSeal,
-        segmentWindow:pinRestrictedPublicationWindow(p.window),...(prestaging?{beforePublicationPermit:true}:{})};
+        segmentWindow:pinPublicationWindow(p.window),...(prestaging?{beforePublicationPermit:true}:{})};
       return {staged:true};
     }
     const stage=current.stage;
@@ -683,7 +683,7 @@ export class RestrictedPrivateCompute{
         if(p.prestage!==true||!p.seal||!p.window)throw denied();
         await verifySeal(stage.files.map(file=>[file.path,file.sha256]));
         await fence();assertIdle();
-        stage.segmentWindow=pinRestrictedPublicationWindow(p.window);
+        stage.segmentWindow=pinPublicationWindow(p.window);
         stage.computeSeal=p.seal?.stageSeal;
         delete stage.beforePublicationPermit;
       }

@@ -1,5 +1,5 @@
 import { BrowserError } from "./native-types.js";
-import type { SegmentRequest, SegmentWindow, StagedPublicationSeal } from "../../../packages/contracts/src/operations-v2.js";
+import type { RootPublicationClaim, SegmentRequest, SegmentWindow, StagedPublicationSeal } from "../../../packages/contracts/src/operations-v2.js";
 
 /** A verified capability originates in the privileged extension background
  * after independent gateway lease/Registry checks. Never construct it from
@@ -17,6 +17,7 @@ export interface VerifiedStorageScope {
   epoch: number;
   nativeIdentityDigest: string;
   permissions: readonly string[];
+  rootPublicationFenceVersion?:1;
   expiresAt: number;
   tabId: number;
   documentId: string;
@@ -39,6 +40,8 @@ export interface VerifiedOperationJournal {
   computePublication?: {argsDigest:string;segment:SegmentRequest;seal?:StagedPublicationSeal;window?:SegmentWindow;prestage?:true};
   /** Evidence of admitted write-only tool authority without source reads. */
   writePublication?: {argsDigest:string;segment:SegmentRequest|null;window?:SegmentWindow;resultPublication?:true;seal?:StagedPublicationSeal};
+  rootPublication?:RootPublicationClaim;
+  rootPublicationObservedAt?:number;
 }
 export type ScopedDecision = "current" | "historical-read" | "global" | "deny";
 export type ScopeOperation = "get" | "set" | "delete" | "list";

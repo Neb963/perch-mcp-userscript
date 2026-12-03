@@ -225,6 +225,14 @@
       "description": "Verify Firefox rejects a real queued strict transaction after the original permit expires"
     },
     {
+      "id": "AUTH-003:ordinary-root-publication-fence",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R08 the ordinary root broker retains the original publication fence while storage is queued",
+      "description": "Reject missing, substituted and expired root claims while retaining the prior pointer and original stage"
+    },
+    {
       "id": "AUTH-003:restricted-compute-prestage",
       "clauses": ["AUTH-003"],
       "tier": "Unit",

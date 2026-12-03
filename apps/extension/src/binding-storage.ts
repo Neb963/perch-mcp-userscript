@@ -1,4 +1,6 @@
 import { validGeneration } from '../../../packages/contracts/src/target.js';
+import type { RootPublicationClaim } from '../../../packages/contracts/src/operations-v2.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, utf8, type KeyValueStore } from './native-types.js';
 
 const hexDigest = /^[a-f0-9]{64}$/;
@@ -41,6 +43,7 @@ interface FileRef { sha256: string; bytes: number; chunks: ChunkRef[] }
 interface ObjectRoot { version: 2 | 3; sourceHash: string; sourceBytes: number; fields: Record<string, unknown>; files: Record<string, FileRef>; publication?: {version:1;stageId:string;epoch:number} }
 interface StagingRoot {
   objectName?: string; phase?: 'STAGING' | 'PUBLISHING' | 'PUBLISHED';
+  operationId?:string;
   root: ObjectRoot; previous?: ObjectRoot; previousEpoch?: number;
   adoption?: { before?: string[]; after: string[] };
 }
@@ -110,6 +113,8 @@ function parseStage(raw: unknown, epoch: number): StagingRoot {
     return failCorrupt('Invalid staged Binding publication phase.');
   if (stage.objectName !== undefined && !objectNamePattern.test(stage.objectName))
     return failCorrupt('Invalid staged Binding object name.');
+  if(stage.operationId!==undefined&&!isCanonicalUuid(stage.operationId))
+    return failCorrupt('Invalid staged Binding Operation identity.');
   const prior = stage.previousEpoch ?? epoch;
   if (!validGeneration(prior) || prior < 1 || prior > epoch || (stage.previousEpoch !== undefined && !stage.previous))
     return failCorrupt('Invalid staged Binding previous Epoch.');
@@ -415,7 +420,8 @@ export class BoundObjectStore {
   private async retainedAdoptable(): Promise<Set<string>> {
     return parseAdoptable(await this.store.get(this.adoptableKey));
   }
-  async put(name: string, input: Uint8Array, beforePublish?: () => void | Promise<void>, beforeInvoke?:()=>void): Promise<void> {
+  async put(name: string, input: Uint8Array, beforePublish?: () => void | Promise<void>,
+    beforeInvoke?:()=>RootPublicationClaim|void,operationId?:string): Promise<void> {
     await this.writable();
     const key = this.rootKey(name);
     if (input.length > this.maxBytes) throw new BrowserError('QUOTA_EXCEEDED', 'Binding object exceeds capacity.');
@@ -471,6 +477,7 @@ export class BoundObjectStore {
       ...(this.store.publishBindingRoot ? {publication:{version:1,stageId,epoch:this.scope.epoch}} : {}) };
     const pendingKey = this.prefix + 'stage:' + stageId;
     const stage: StagingRoot = {objectName:name, phase:'STAGING', root,
+      ...(this.store.publishBindingRoot&&isCanonicalUuid(operationId)?{operationId}:{}),
       ...(previous ? {previous: previous.root, previousEpoch: previous.epoch} : {})};
     const priorAdoptable=name==='local'?await this.store.get<string[]>(this.adoptableKey):undefined;
     const adoptable = name === 'local' ? parseAdoptable(priorAdoptable) : undefined;
@@ -511,14 +518,14 @@ export class BoundObjectStore {
       await this.writable();
       if (!samePointer(await this.store.get(key),previousPhysical))
         throw new BrowserError('STALE_REVISION','Binding manifest changed before publication.');
-      beforeInvoke?.();
+      const claim=beforeInvoke?.();
       rootAttempted = true;
       let failure: unknown;
       let writeFailed = false;
       try {
         if(this.store.publishBindingRoot) {
           const committed=await this.store.publishBindingRoot(this.scope.bindingPrefix,this.scope.epoch,
-            name,stageId,stageDigest!);
+            name,stageId,stageDigest!,undefined,claim||undefined);
           if(!committed)throw new BrowserError('STALE_REVISION','Binding manifest changed before atomic publication.');
         } else await this.store.set(key, root);
       }
@@ -552,7 +559,8 @@ export class BoundObjectStore {
           throw new BrowserError('EFFECT_UNKNOWN','Binding pointer changed during failed publication readback.');
         rootAttempted=false;
         const timedOut=failure instanceof BrowserError&&failure.code==='TIMEOUT';
-        preserveStage ||= timedOut;
+        preserveStage ||= timedOut||!!claim&&failure instanceof BrowserError&&
+          ['SCOPE_DENIED','REVOKED','CANCELLED'].includes(failure.code);
         throw new BindingPublicationRejected(failure instanceof BrowserError &&
           ['QUOTA_EXCEEDED','STORAGE_QUOTA'].includes(failure.code),timedOut);
       }
