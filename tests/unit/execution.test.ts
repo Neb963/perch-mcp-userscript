@@ -35,6 +35,31 @@ test('isolated async filesystem keeps immediate staged visibility and exact bina
   assert.equal(result.effects[0]?.kind, 'files');
 });
 
+test('REM-R49 the QuickJS bridge copies only the exact byte view and enforces the declared stage boundary',async()=>{
+  const f=fixture();
+  const ceiling=512*1024;
+  const input=new Uint8Array(ceiling);
+  for(let offset=0;offset<input.length;offset++)input[offset]=offset%251;
+  f.files.set('scratch/large',input);
+  const access={read:['scratch/large'],write:['scratch/copied'],maxReads:1,maxWrites:1};
+  const result=await executeCompute({js:`const input=await fs.readFile('scratch/large');
+    const view=input.subarray(11,input.length-9);
+    Object.defineProperty(view,'byteOffset',{value:0});
+    await fs.writeFile('scratch/copied',view);
+    input.fill(0);
+    return view.length;`,files:f.broker,fileAccess:access,maxStagedBytes:ceiling});
+  assert.equal(result.result,ceiling-20);
+  assert.deepEqual(f.files.get('scratch/copied'),input.slice(11,input.length-9));
+  const exact=await executeCompute({js:`await fs.writeFile('scratch/copied',new Uint8Array(${ceiling}).fill(129)); return 1;`,
+    files:f.broker,fileAccess:access,maxStagedBytes:ceiling});
+  assert.equal(exact.result,1);
+  const previous=f.files.get('scratch/copied')!;
+  assert.equal(previous.length,ceiling);
+  await assert.rejects(executeCompute({js:`await fs.writeFile('scratch/copied',new Uint8Array(${ceiling+1}));`,
+    files:f.broker,fileAccess:access,maxStagedBytes:ceiling}),{code:'LIMIT_EXCEEDED',effectState:'NONE'});
+  assert.deepEqual(f.files.get('scratch/copied'),previous);
+});
+
 test('failed compute discards staged writes and rejects traversal/import writes', async () => {
   const f = fixture();
   await assert.rejects(executeCompute({ js: 'await fs.writeTextFile("scratch/uncommitted","x");throw new Error("intentional");', files: f.broker }), (e: ExecutionError) => e.effectState === 'NONE');

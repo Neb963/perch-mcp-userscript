@@ -4,7 +4,7 @@ import { assertNoFilePathConflicts, assertNoPathCollisions, canonicalPath, pathM
 import { captureElapsedDeadline, isWellFormedUnicode } from '../../../packages/contracts/src/canonical-operation.js';
 import { isCanonicalUuid } from '../../../packages/contracts/src/uuid.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
-import { BrowserError } from './native-types.js';
+import { BrowserError, isUint8Array } from './native-types.js';
 import { newComputeContext, quickJSHeapExhausted, quickJSVariant } from './quickjs-engine.js';
 
 export interface ComputeWrite { path: string; bytes: Uint8Array | null }
@@ -101,10 +101,15 @@ const bootstrap = (scoped: boolean) => `
 (() => {
   const nativeBroker = __perchBroker, nativeLog = __perchLog;
   const parse=JSON.parse, stringify=JSON.stringify, toArray=Array.from, ByteArray=Uint8Array, GuestError=Error;
+  const apply=Reflect.apply, typedArray=Object.getPrototypeOf(ByteArray.prototype), descriptor=Object.getOwnPropertyDescriptor;
+  const tag=descriptor(typedArray,Symbol.toStringTag).get, buffer=descriptor(typedArray,'buffer').get;
+  const offset=descriptor(typedArray,'byteOffset').get, length=descriptor(typedArray,'byteLength').get;
   const hostFailures=new WeakMap();
   const reportFailure=hostFailures.set.bind(hostFailures), originalFailure=hostFailures.get.bind(hostFailures);
-  const invoke = async (kind, name, args) => {
-    const reply = parse(await nativeBroker(stringify({kind,name,args})));
+  const invoke = async (kind, name, args, data) => {
+    const raw = await nativeBroker(stringify({kind,name,args}),data);
+    if(typeof raw!=='string')return raw;
+    const reply = parse(raw);
     if (!reply.ok) {
       const error = new GuestError(reply.error.message);
       error.code=reply.error.code;
@@ -115,7 +120,10 @@ const bootstrap = (scoped: boolean) => `
   };
   globalThis.fs = Object.freeze({
     readTextFile: p => invoke('fs','readTextFile',[p]), readFile: async p => new ByteArray(await invoke('fs','readFile',[p])),
-    writeTextFile: (p,t) => invoke('fs','writeTextFile',[p,t]), writeFile: (p,b) => invoke('fs','writeFile',[p,toArray(b)]),
+    writeTextFile: (p,t) => invoke('fs','writeTextFile',[p,t]),
+    writeFile: (p,b) => apply(tag,b,[])==='Uint8Array'?
+      invoke('fs','writeFile',[p,apply(offset,b,[]),apply(length,b,[])],apply(buffer,b,[])):
+      invoke('fs','writeFile',[p,toArray(b)]),
     list: p => invoke('fs','list',[p]), deleteFile: p => invoke('fs','deleteFile',[p])${scoped?'':`,
     stat: p => invoke('fs','stat',[p]), rename: (a,b) => invoke('fs','rename',[a,b]), delete: p => invoke('fs','delete',[p])`}
   });
@@ -254,10 +262,11 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
       throw new ExecutionError('SCOPE_DENIED', 'Guest read is outside declared access.');
     if (staged.has(p)) { const b = staged.get(p); if (b === null) throw new ExecutionError('INVALID_INPUT', 'File does not exist.'); return b!.slice(); }
     const b = await options.files.read(p);
-    if (b.byteLength > MAX_MESSAGE_BYTES) throw new ExecutionError('LIMIT_EXCEEDED', 'Use paged file tools for files larger than 256 KiB.');
+    if(!isUint8Array(b))throw new ExecutionError('INVALID_INPUT','Host file bytes are malformed.');
+    if(b.byteLength>(access?maxStaged:MAX_MESSAGE_BYTES))failBudget('Guest read exceeds its view byte budget.');
     return b;
   }
-  async function broker(raw: string): Promise<string> {
+  async function broker(raw: string,input?:Uint8Array): Promise<string|Uint8Array> {
     assertActive();
     // The native callback enforces this bound before enqueueing host work.
     const request = parseComputeJson(raw, 'Compute broker request') as { kind?: unknown; name?: unknown; args?: unknown };
@@ -288,15 +297,15 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     let value: unknown;
     const p = request.name === 'list' && (args[0] === undefined || args[0] === null || args[0] === '') ? '' : request.name === 'list' && typeof args[0] === 'string' && ['src', 'scratch', 'imports'].includes(args[0]) ? args[0] : path(args[0], ['writeTextFile', 'writeFile', 'rename', 'delete', 'deleteFile'].includes(request.name));
     switch (request.name) {
-      case 'readTextFile': value = textDecoder.decode(await read(p)); break;
-      case 'readFile': value = Array.from(await read(p)); break;
+      case 'readTextFile': value=textDecoder.decode(await read(p));break;
+      case 'readFile': return read(p);
       case 'writeTextFile':
         if(typeof args[1]!=='string'||!isWellFormedUnicode(args[1]))
           throw new ExecutionError('INVALID_INPUT','Text file content must be a well-formed Unicode string.');
         stage(p,textEncoder.encode(args[1]));
         value={path:p,staged:true};
         break;
-      case 'writeFile': stage(p, bytes(args[1])); value = { path: p, staged: true }; break;
+      case 'writeFile': stage(p,isUint8Array(input)?input:bytes(args[1])); value = { path: p, staged: true }; break;
       case 'deleteFile': case 'delete': stage(p, null); value = { path: p, staged: true }; break;
       case 'rename': { const target = path(args[1], true); if (target === p) throw new ExecutionError('INVALID_INPUT', 'Rename requires two different paths.'); if ((staged.has(target) ? staged.get(target) !== null : (await options.files.list()).includes(target))) throw new ExecutionError('INVALID_INPUT', 'Rename target already exists.'); const content = await read(p); const prior = new Map(staged); try { stage(target, content); stage(p, null); } catch (error) { staged.clear(); for (const entry of prior) staged.set(...entry); throw error; } value = { path: target, staged: true }; break; }
       case 'stat': { const content = await read(p); value = { path: p, size: content.byteLength }; break; }
@@ -344,7 +353,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   let resultHandle: QuickJSHandle | undefined;
   let trustedFailureLookup:QuickJSHandle|undefined;
   try {
-    const hostBroker = vm.newFunction('__perchBroker', rawHandle => {
+    const hostBroker = vm.newFunction('__perchBroker', (rawHandle,dataHandle) => {
       if(fatal||++calls>MAX_BROKER_CALLS){
         fatal??=new ExecutionError('LIMIT_EXCEEDED','Compute broker call budget exceeded.');
         return {error:vm.undefined};
@@ -354,6 +363,28 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
         fatal=new ExecutionError('LIMIT_EXCEEDED','Compute broker message exceeds its byte budget.');
         return {error:vm.undefined};
       }
+      let payload:Uint8Array|undefined;
+      let invalidPayload:unknown;
+      try{
+        if(dataHandle&&vm.typeof(dataHandle)!=='undefined'){
+          const request=parseComputeJson(raw,'Compute file request') as {kind?:unknown;name?:unknown;args?:unknown};
+          const args=request.args;
+          if(request.kind!=='fs'||request.name!=='writeFile'||!Array.isArray(args)||vm.typeof(dataHandle)!=='object')
+            throw new ExecutionError('INVALID_INPUT','Unexpected compute byte payload.');
+          const start=args[1],size=args[2];
+          if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(size)||size<0)
+            throw new ExecutionError('INVALID_INPUT','Malformed compute byte view.');
+          if(size>maxStaged)failBudget('Compute byte staging exceeds its byte budget.');
+          const buffer=vm.getArrayBuffer(dataHandle);
+          try{
+            if(start>buffer.value.length||size>buffer.value.length-start)
+              throw new ExecutionError('INVALID_INPUT','Compute byte view exceeds its original buffer.');
+            payload=buffer.value.slice(start,start+size);
+          }finally{buffer.dispose();}
+        }
+      }catch(error){invalidPayload=error;}
+      observeHeap();
+      if(fatal)return {error:vm.undefined};
       const promise = vm.newPromise();
       observeHeap();
       if (fatal) {
@@ -365,8 +396,11 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
       serial = serial.then(async () => {
         try {
           if (closed) return;
-          let reply: string;
-          try { reply = await broker(raw); }
+          let reply: string|Uint8Array;
+          try {
+            if(invalidPayload)throw invalidPayload;
+            reply=await broker(raw,payload);
+          }
           catch (error) {
             if (closed) return;
             const failure=safeError(error);
@@ -376,7 +410,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
             reply=json({ok:false,error:failure,failureId:requestId});
           }
           if (closed) return;
-          const handle = vm.newString(reply);
+          const handle=typeof reply==='string'?vm.newString(reply):vm.newArrayBuffer(Uint8Array.from(reply).buffer);
           try {
             observeHeap();
             if (fatal) throw fatal;
