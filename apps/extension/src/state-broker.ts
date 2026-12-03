@@ -569,10 +569,14 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
                 await postflight(false);
                 const started=performance.now();
                 const proof=await operationJournal(sender,original.operationId);
+                const retained=proof?.rootPublication;
                 if(!proof||proof.operationId!==original.operationId||proof.phase!=='RUNNING'||!proof.mayProgress||
                   !sameStorageAuthority({...verified,permissions:proof.scope.permissions},proof.scope)||
                   !['READ_SOURCE','WRITE_SOURCE'].every(permission=>proof.scope.permissions.includes(permission))||
-                  JSON.stringify(proof.rootPublication)!==JSON.stringify(original)||!Number.isSafeInteger(proof.rootPublicationObservedAt))
+                  !retained||retained.operationId!==original.operationId||retained.segment.kind!==original.segment.kind||
+                  retained.segment.sequence!==original.segment.sequence||retained.segment.digest!==original.segment.digest||
+                  retained.window.issuedAt!==original.window.issuedAt||retained.window.expiresAt!==original.window.expiresAt||
+                  !Number.isSafeInteger(proof.rootPublicationObservedAt))
                   throw new BrowserError('SCOPE_DENIED','The original root publication permit is unavailable.');
                 const ceiling=original.window.expiresAt-proof.rootPublicationObservedAt!-(performance.now()-started);
                 permitFence=pinPublicationWindow(original.window,ceiling)?.fence;
