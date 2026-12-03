@@ -326,6 +326,10 @@ export class OperationStore<T extends StoredOperation> {
       // writing an extra argument row; migrate older external rows only when
       // necessary. No result, mutation or oversized argument is ever inline.
       const external=kind==='args'?next.hasArgs===1:next.hasResult===1;
+      // The guarded terminal digest check above already proved the exact
+      // logical receipt. A notification-only update preserves its stored bytes.
+      if(kind==='result'&&guard&&external&&previous?.hasResult===1&&previous.terminal!==null&&
+        typeof previous.receiptDigest==='string'&&next.receiptDigest===previous.receiptDigest)continue;
       if(external)this.db.query(`INSERT INTO operation_${kind}_v2 VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value`,key,JSON.stringify(value[kind]));
       else if(previous?.[kind==='args'?'hasArgs':'hasResult']===1)
         this.db.query(`DELETE FROM operation_${kind}_v2 WHERE key=?`,key);
@@ -492,6 +496,14 @@ export class OperationStore<T extends StoredOperation> {
   leaseBlockers():T[]{return this.native?this.load(this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND leaseBlock=1 ORDER BY created LIMIT 128`)):this.legacy().leaseBlockers();}
   due(now:number):T[]{return this.native?this.load(this.keys(`SELECT key FROM ${TABLE} WHERE active=1 AND due<=? ORDER BY sequence LIMIT 9`,now)).concat(this.load(this.keys(`SELECT key FROM ${TABLE} WHERE active=0 AND due IS NOT NULL AND due<=? ORDER BY due LIMIT 128`,now))):this.legacy().due(now);}
   nextDue():number|undefined{return this.native?this.db.query<{due:number}>(`SELECT due FROM ${TABLE} WHERE due IS NOT NULL ORDER BY due LIMIT 1`)[0]?.due:this.legacy().nextDue();}
+  maintenanceBacklog():{hasPending:boolean;excessRetention:boolean}{
+    if(!this.native)return {hasPending:this.legacy().pendingExists(),excessRetention:this.legacy().stats().eligible>1000};
+    const row=this.db.query<{pendingCount:number;eligible:number}>(
+      'SELECT pendingCount,eligible FROM operation_native_stats_v2 WHERE id=1')[0];
+    if(!row||!Number.isSafeInteger(row.pendingCount)||row.pendingCount<0||
+      !Number.isSafeInteger(row.eligible)||row.eligible<0)corrupt();
+    return {hasPending:row.pendingCount>0,excessRetention:row.eligible>1000};
+  }
   lastActivityAt():number{return this.native?this.db.query<{lastTerminal:number}>('SELECT lastTerminal FROM operation_native_stats_v2 WHERE id=1')[0]!.lastTerminal:this.legacy().lastActivityAt();}
   eligible():number {
     return this.native?this.db.query<{eligible:number}>('SELECT eligible FROM operation_native_stats_v2 WHERE id=1')[0]!.eligible:this.legacy().stats().eligible;

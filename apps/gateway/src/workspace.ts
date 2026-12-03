@@ -32,6 +32,7 @@ import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from ".
 import {writerKind,canSupersedeLiveBrowserLease,
   type BrowserWriterKind} from "./writer-exclusion.js";
 import { MaintenanceIndex } from "./maintenance-index.js";
+import { WorkspaceAlarmGeneration } from "./workspace-alarm-generation.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
 import { toolResultSchema } from "../../../packages/contracts/src/index.js";
@@ -132,7 +133,10 @@ export class Workspace {
   private images: ImageTransferHandler<Operation>;
   private terminalDrain?: Promise<void>;
   private alarmReconciliation:Promise<void>=Promise.resolve();
-  private keysV2?: OperationKeys;
+  private readonly alarmGeneration:WorkspaceAlarmGeneration;
+  private scheduledAlarm?:{at:number;generation:number;mediaPending:boolean};
+  private readonly keysV2: OperationKeys;
+  private hasRetainedOperationKeys:boolean;
   private readonly deliveryWaiters=new DeliveryWaiters();
   private readonly activeDeadlines=new Map<string,()=>boolean>();
   private operationExpired(op:Operation):boolean {
@@ -169,11 +173,6 @@ export class Workspace {
     if((op.terminalAt!==undefined||op.cancelRequested)&&this.deliveryWaiters.has(op.operationId))
       this.db.afterCommit(()=>this.deliveryWaiters.notify(op.operationId));
   }
-  private operationKeys(): OperationKeys {
-    // The constructor opens every existing table. First admission creates
-    // the current schema directly, without running a legacy migration probe.
-    return this.keysV2 ??= new OperationKeys(this.db,'create');
-  }
   constructor(
     private state: DurableObjectState,
     private env: Env,
@@ -191,17 +190,17 @@ export class Workspace {
     if (schema === undefined) this.db.put("schema", 1);
     this.operations = new OperationStore<Operation>(this.db, env.CANONICAL_STORAGE_MODE ?? "legacy");
     this.journal = this.operations;
-    // Existing operation-key retention survives cold starts and disabled v2 admission.
-    if(this.db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='operation_key_v2'").length)
-      this.keysV2=new OperationKeys(this.db);
+    // Key retention is an independent scheduling source, even on a cold
+    // Workspace that no longer admits scoped operations.
+    this.keysV2=new OperationKeys(this.db);
+    this.hasRetainedOperationKeys=this.keysV2.nextDue()!==undefined;
     this.push=new PushNotifications(this.db,this.state,{
       enabled:env.PUSH_NOTIFICATIONS_ENABLED==="true",getLease:()=>this.db.get<Lease|undefined>("lease"),
       allowedOrigins:["https://perchance.org",...(env.ALLOWED_ORIGINS??"").split(",").map(s=>s.trim()).filter(Boolean),...(env.ISSUER_URL?[env.ISSUER_URL]:[])],
     });
-    // Recover only an already-created media catalog. Ordinary reads never
-    // initialize unrelated media tables or enumerate retained music history.
     if(this.db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='media_prepare_v1'").length)
-      this.mediaPreparing=this.db.query("SELECT 1 AS pending WHERE EXISTS(SELECT 1 FROM media_prepare_v1 WHERE complete=0 LIMIT 1) OR EXISTS(SELECT 1 FROM media_dirty_v1 LIMIT 1)").length>0;
+      this.mediaPreparing=this.db.query(`SELECT 1 AS pending WHERE EXISTS(SELECT 1 FROM media_prepare_v1 WHERE complete=0 LIMIT 1)
+        OR EXISTS(SELECT 1 FROM media_dirty_v1 LIMIT 1)`).length>0;
     this.maintenance = new MaintenanceIndex(this.db,undefined,()=>this.operations.native);
     this.images = new ImageTransferHandler(this.db, {
       getLease: () => this.db.get<Lease>("lease"),
@@ -233,6 +232,7 @@ export class Workspace {
       },
     });
     this.music = new HistoricalMusicArchive(this.db);
+    this.alarmGeneration = new WorkspaceAlarmGeneration(this.db);
   }
   async fetch(request: Request): Promise<Response> {
     return withSqlUsage(this.env.SQL_TELEMETRY_ENABLED==="true","workspace",new URL(request.url).pathname,()=>this.fetchMetered(request),this.env.SQL_TELEMETRY_DETAIL_ENABLED==="true");
@@ -279,11 +279,13 @@ export class Workspace {
         try { this.operations.prepareAccounting(); }
         catch { console.error(JSON.stringify({kind:"workspace-byte-accounting-deferred"})); }
       }
-      if(this.mediaPreparing){const imagesReady=this.images.prepareStorage(),musicReady=this.music.prepareStorage();this.mediaPreparing=!(imagesReady&&musicReady);}
+      if(this.mediaPreparing){
+        const imagesReady=this.images.prepareStorage(),musicReady=this.music.prepareStorage();
+        this.mediaPreparing=!(imagesReady&&musicReady);
+      }
       if(!this.operations.journalReady){await this.scheduleAlarm();return;}
       this.expire();
-      const keys=this.keysV2;
-      if(keys)this.db.transaction(() => keys.maintain(Date.now(),
+      this.db.transaction(() => this.keysV2.maintain(Date.now(),
         operationId => this.operations.get('operation/' + operationId) !== undefined));
       await this.drainTerminalOutbox();
       // Failed alarm reconciliation must be retried by the Durable Object.
@@ -293,34 +295,60 @@ export class Workspace {
   webSocketMessage(socket:DurableSocket,message:string|ArrayBuffer):void {this.push.webSocketMessage(socket,message);}
   webSocketClose(socket:DurableSocket,code:number,_reason:string,_wasClean:boolean):void {this.push.webSocketClose(socket,code);}
   webSocketError(socket:DurableSocket,_error:unknown):void {this.push.webSocketError(socket);}
-  private scheduleAlarm(retryAt?:number):Promise<void>{
-    const pending=this.alarmReconciliation.then(()=>this.reconcileAlarm(retryAt));
+  private scheduleAlarm():Promise<void>{
+    const pending=this.alarmReconciliation.then(()=>this.reconcileAlarm());
     this.alarmReconciliation=pending.catch(()=>undefined);
     return pending;
   }
-  private async reconcileAlarm(retryAt?:number):Promise<void>{
-    const existing=await this.state.storage.getAlarm();
-    const now=Date.now();
-    // Read every durable index after the last await and invoke the alarm
-    // mutation without yielding. Later reconciliations observe this result.
+  private alarmDeadlines(now:number,mediaPending:boolean):number[]{
     const deadlines:number[]=[];
-    if(this.operations.migrating||!this.operations.accountingReady||this.mediaPreparing)deadlines.push(now+1000);
-    const keyDue=this.keysV2?.nextDue();
+    if(this.operations.migrating||!this.operations.accountingReady||mediaPending)deadlines.push(now+1000);
+    const keyDue=this.keysV2.nextDue();
+    this.hasRetainedOperationKeys=keyDue!==undefined;
     if(keyDue!==undefined)deadlines.push(keyDue);
     if(this.operations.journalReady){
       const due=this.journal.nextDue();
       if(due!==undefined)deadlines.push(due);
-      if(this.journal.pendingExists())deadlines.push(retryAt??this.db.get<number>('outbox-retry-at',now+1000));
-      if(this.journal.eligible()>1000)deadlines.push(now);
+      const {hasPending,excessRetention}=this.journal.maintenanceBacklog();
+      if(hasPending)deadlines.push(this.db.get<number>('outbox-retry-at',now+1000));
+      if(excessRetention)deadlines.push(now);
       const maintenanceDue=this.maintenance.nextDue();
       if(maintenanceDue!==undefined)deadlines.push(maintenanceDue);
     }
-    if(!deadlines.length){
-      if(existing!==null)await this.state.storage.deleteAlarm();
-      return;
+    return deadlines;
+  }
+  private async reconcileAlarm():Promise<void>{
+    for(let attempt=0;attempt<3;attempt++){
+      const existing=await this.state.storage.getAlarm();
+      const now=Date.now();
+      // Reconciliation schedules new work at least one second ahead. The
+      // imminent existing alarm already covers every possible earlier due.
+      if(this.operations.native&&existing!==null&&existing>now&&existing<=now+1000)return;
+      const mediaPending=this.mediaPreparing;
+      const observed=this.alarmGeneration.read();
+      const cached=this.scheduledAlarm;
+      // Reuse a verified alarm only while storage still reports it and no
+      // durable source has introduced earlier work since that observation.
+      if(existing!==null&&existing>now&&cached?.at===existing&&cached.generation===observed&&cached.mediaPending===mediaPending)
+        return;
+      const deadlines=this.alarmDeadlines(now,mediaPending);
+      const next=deadlines.length?Math.max(now+1000,Math.min(...deadlines)):undefined;
+      if(next===undefined?existing===null:existing!==null&&existing>now&&existing<=next){
+        this.scheduledAlarm=existing===null?undefined:{at:existing,generation:observed,mediaPending};
+        return;
+      }
+      if(next===undefined)await this.state.storage.deleteAlarm();
+      else await this.state.storage.setAlarm(next);
+      if(this.alarmGeneration.read()===observed&&this.mediaPreparing===mediaPending){
+        this.scheduledAlarm=next===undefined?undefined:{at:next,generation:observed,mediaPending};
+        return;
+      }
     }
-    const next=Math.max(now+1000,Math.min(...deadlines));
-    if(existing===null||existing<=now||next<existing)await this.state.storage.setAlarm(next);
+    // Keep an early alarm under sustained writes without making reconciliation
+    // itself unbounded. Never extend an already scheduled earlier alarm.
+    const existing=await this.state.storage.getAlarm(),now=Date.now(),retry=now+1000;
+    if(existing===null||existing<=now||existing>retry)await this.state.storage.setAlarm(retry);
+    this.scheduledAlarm=undefined;
   }
   private drainTerminalOutbox(): Promise<void> {
     // Requests may interleave at RPC awaits. Receipt dedup remains durable;
@@ -337,7 +365,7 @@ export class Workspace {
     const retryAt = pending.length ? this.db.get<number>("outbox-retry-at", 0) : 0;
     if (retryAt > Date.now()) {
       // Ordinary traffic must not bypass a durable outage backoff.
-      try { await this.scheduleAlarm(retryAt); } catch { /* Retain durable outbox. */ }
+      try { await this.scheduleAlarm(); } catch { /* Retain durable outbox. */ }
       return;
     }
     for (const {key} of pending) {
@@ -389,16 +417,13 @@ export class Workspace {
         break;
       }
     }
-    let nextRetry: number | undefined;
     if (failed) {
       this.db.transaction(() => {
         const delay = Math.min(60000, this.db.get<number>("outbox-backoff", 500) * 2);
-        nextRetry = Date.now() + delay;
         this.db.put("outbox-backoff", delay);
-        this.db.put("outbox-retry-at", nextRetry);
+        this.db.put("outbox-retry-at", Date.now() + delay);
       });
-    } else if (this.db.get<number>("outbox-backoff") !== undefined ||
-               this.db.get<number>("outbox-retry-at") !== undefined) {
+    } else if (this.db.query("SELECT 1 FROM records WHERE key>='outbox-' AND key<'outbox-\uffff' LIMIT 1").length) {
       // Clear historical backoff only once; idle polling never rewrites it.
       this.db.transaction(() => {
         this.db.delete("outbox-backoff");
@@ -406,7 +431,7 @@ export class Workspace {
       });
     }
     try {
-      await this.scheduleAlarm(nextRetry);
+      await this.scheduleAlarm();
     } catch {
       /* Persistent terminal rows remain the outbox for the next request/alarm. */
     }
@@ -681,10 +706,13 @@ export class Workspace {
    * Dirty records, active work, outbox, expired deadlines, missing alarm or
    * retention backlog fall through to the normal bounded maintenance path. */
   private async idlePollState(): Promise<{ lastActivityAt: number } | undefined> {
-    const row = this.db.query<{ operationDue: number | null; maintenanceDue: number | null; lastActivity: number | null }>(
+    if(this.mediaPreparing)return undefined;
+    const keyDue=this.hasRetainedOperationKeys?'(SELECT retainUntil FROM operation_key_v2 ORDER BY retainUntil LIMIT 1)':'NULL';
+    const row = this.db.query<{ operationDue: number | null; maintenanceDue: number | null; keyDue: number | null; lastActivity: number | null }>(
       this.operations.native ? `SELECT
         (SELECT due FROM operation_native_v2 WHERE due IS NOT NULL ORDER BY due LIMIT 1) AS operationDue,
         (SELECT due FROM workspace_maintenance_v2 WHERE due IS NOT NULL ORDER BY due LIMIT 1) AS maintenanceDue,
+        ${keyDue} AS keyDue,
         lastTerminal AS lastActivity FROM operation_native_stats_v2 WHERE id=1 AND eligible<=1000
         AND activeCount=0 AND pendingCount=0
         AND NOT EXISTS(SELECT 1 FROM workspace_maintenance_dirty_v2 LIMIT 1)
@@ -692,6 +720,7 @@ export class Workspace {
         AND NOT EXISTS(SELECT 1 FROM workspace_maintenance_prepare_v2 WHERE complete=0 LIMIT 1)` :
       `SELECT (SELECT due FROM operation_index_v1 WHERE due IS NOT NULL ORDER BY due LIMIT 1) AS operationDue,
         (SELECT due FROM workspace_maintenance_v2 WHERE due IS NOT NULL ORDER BY due LIMIT 1) AS maintenanceDue,
+        ${keyDue} AS keyDue,
         (SELECT terminal FROM operation_index_v1 ORDER BY terminal DESC LIMIT 1) AS lastActivity
        FROM operation_index_state_v1 WHERE id=1 AND eligible<=1000
         AND NOT EXISTS(SELECT 1 FROM operation_dirty_v1 LIMIT 1)
@@ -702,7 +731,7 @@ export class Workspace {
         AND NOT EXISTS(SELECT 1 FROM workspace_maintenance_prepare_v2 WHERE complete=0 LIMIT 1)`
     )[0];
     if(!row)return undefined;
-    const due=Math.min(row.operationDue??Infinity,row.maintenanceDue??Infinity);
+    const due=Math.min(row.operationDue??Infinity,row.maintenanceDue??Infinity,row.keyDue??Infinity);
     if(due<=Date.now())return undefined;
     if(Number.isFinite(due)){
       const alarm=await this.state.storage.getAlarm();
@@ -888,7 +917,7 @@ export class Workspace {
         if (!selected.success) throw new ApiError('INVALID_INPUT', 'Canonical v2 operationKey required.');
         operationKey = selected.data;
         scope = keyScope(String(b.agentId), props.grantId, target);
-        keys = this.operationKeys();
+        keys = this.keysV2;
         const existing = replay();
         if (existing) {
           if (await rpc(registry(this.env), '/internal/authorize', {
@@ -1009,9 +1038,11 @@ export class Workspace {
         if(budget)op.budgetReservation=budget.reservation;
         op.sequence = this.db.get<number>("sequence", 0) + 1;
         this.db.put("sequence", op.sequence);
-        if (keys && scope && operationKey && requestDigest)
-          keys.add(scope, operationKey, operationReceiptDigest([tool,args]), op.operationId, op.createdAt, requestDigest);
         this.putOperation("operation/" + op.operationId, op);
+        if (keys && scope && operationKey && requestDigest) {
+          keys.add(scope, operationKey, operationReceiptDigest([tool,args]), op.operationId, op.createdAt, requestDigest);
+          this.db.afterCommit(()=>{this.hasRetainedOperationKeys=true;});
+        }
         this.db.afterCommit(()=>{maintenance.operationEffect=true;this.traceOperation(op,'ADMITTED',undefined,maintenance);});
         return {committedLease: current} as const;
       });

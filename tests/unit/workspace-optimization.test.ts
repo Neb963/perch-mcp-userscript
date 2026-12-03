@@ -218,6 +218,55 @@ test('REM-R20 cold Workspace preserves operation-key and terminal obligations ac
   } finally { f.close(); }
 });
 
+test('REM-R20 persisted obligations win races with both alarm deletion and alarm replacement',async()=>{
+  for(const mutation of ['delete','set'] as const){
+    const f=fixture();
+    try {
+      const workspace=new Workspace(f.state,f.env);
+      for(let i=0;i<4;i++)await workspace.alarm();
+      const earlier=Date.now()+60_000,later=earlier+60_000;
+      const add=(keys:OperationKeys,due:number)=>{
+        const issued=due-7*86400000;
+        keys.add('fixture-scope','k2.'+issued+'.'+crypto.randomUUID(),'a'.repeat(64),'operation-fixture',issued);
+      };
+      let keys:OperationKeys|undefined;
+      if(mutation==='set'){
+        keys=new OperationKeys(f.records);
+        f.records.transaction(()=>add(keys!,later));
+        await f.state.storage.deleteAlarm();
+      }else await f.state.storage.setAlarm(later);
+      const reached=deferred(),release=deferred();
+      let first=true;
+      const beforeMutation=async()=>{
+        if(!first)return;
+        first=false;
+        reached.release();
+        await release.promise;
+      };
+      if(mutation==='delete'){
+        const remove=f.state.storage.deleteAlarm.bind(f.state.storage);
+        f.state.storage.deleteAlarm=async()=>{await beforeMutation();await remove();};
+      }else{
+        const set=f.state.storage.setAlarm.bind(f.state.storage);
+        f.state.storage.setAlarm=async due=>{await beforeMutation();await set(due);};
+      }
+      const wake=workspace.fetch(request('/internal/recovery',{workspaceId:'workspace-fixture'}));
+      await reached.promise;
+      keys??=new OperationKeys(f.records);
+      f.records.transaction(()=>add(keys!,earlier));
+      release.release();
+      assert.equal((await wake).status,200);
+      assert.equal(await f.state.storage.getAlarm(),earlier);
+      const generation=()=>f.records.query<{revision:number}>('SELECT revision FROM workspace_alarm_generation_v1 WHERE id=1')[0]!.revision;
+      const revision=generation();
+      assert.ok(revision>0);
+      assert.throws(()=>f.records.transaction(()=>{add(keys!,earlier-8_000);throw Error('fixture rollback');}),/fixture rollback/);
+      assert.equal(generation(),revision);
+      assert.equal(keys.nextDue(),earlier);
+    } finally {f.close();}
+  }
+});
+
 test('REM-R20 alarm storage failure leaves durable retry work and re-arms from the current obligations',async()=>{
   const f=fixture(async path=>path==='/internal/terminal'?Response.json({code:'FIXTURE_UNAVAILABLE'},{status:503}):Response.json({ok:true}));
   try {
