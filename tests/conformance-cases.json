@@ -209,6 +209,22 @@
       "description": "Verify a shared capture flight and refuse a late authorization before Firefox acquires pixels"
     },
     {
+      "id": "AUTH-003:privileged-publication-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/private-compute.test.ts",
+      "name": "REM-R08 the privileged root transaction rejects a queued publication after its original window",
+      "description": "Verify the privileged publication rejects a changed window and preserves evidence when its transaction expires"
+    },
+    {
+      "id": "AUTH-003:queued-firefox-publication",
+      "clauses": ["AUTH-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-transaction-fence.test.ts",
+      "name": "REM-R08 Firefox expires the original publication permit inside a queued strict transaction",
+      "description": "Verify Firefox rejects a real queued strict transaction after the original permit expires"
+    },
+    {
       "id": "AUTH-003:revocation",
       "clauses": [
         "AUTH-003",

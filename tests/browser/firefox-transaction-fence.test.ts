@@ -33,6 +33,25 @@ test('REM-R32 Firefox aborts a queued revoked transaction and retains the exact 
     }
   });
 
+test('REM-R08 Firefox expires the original publication permit inside a queued strict transaction',
+  {timeout:60_000},async()=>{
+    const bundle=await build({entryPoints:['tests/fixtures/firefox-transaction-fence.ts'],bundle:true,write:false,
+      format:'iife',globalName:'perchFenceFixture',target:'firefox153'});
+    const harness=await createBrowserFixture();
+    try{
+      await harness.openManager();
+      const database=JSON.stringify('perch-expiry-fixture-'+crypto.randomUUID());
+      const result=await harness.evalPage<{outcome:string;registered:boolean;durability:string;
+        check:{root?:unknown;stage:{phase:string}}}>(bundle.outputFiles[0]!.text+
+        '\nreturn perchFenceFixture.runPublicationExpiry('+database+');');
+      assert.equal(result.outcome,'TIMEOUT');
+      assert.equal(result.registered,true);
+      assert.equal(result.durability,'strict');
+      assert.equal(result.check.root,undefined);
+      assert.equal(result.check.stage.phase,'PUBLISHING');
+    }finally{await harness.close();}
+  });
+
 test('REM-R33 packaged Firefox records physical usage and completes another Binding at ordinary capacity',
   { timeout: 120_000 }, async () => {
     const bundle=await build({

@@ -99,7 +99,8 @@ function abortForInvalidation(tx:IDBTransaction, fence:TransactionFence|undefine
   return fence?.watch(()=>{
     try{
       tx.abort();
-      setFailure(new BrowserError("SCOPE_DENIED","Local storage authority was invalidated."));
+      try{fence.check();setFailure(new BrowserError("SCOPE_DENIED","Local storage authority was invalidated."));}
+      catch(error){setFailure(error);}
     }catch { /* A transaction that already committed retains its effect. */ }
   }) ?? (()=>undefined);
 }

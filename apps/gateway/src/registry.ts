@@ -1138,7 +1138,8 @@ export class Registry {
         const {workspace:w,grant,agent}=this.authorize(b);
         const core=this.core();
         const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string;
-          segments?:SegmentRequest[];transferRecoveryOnly?:true;segmentActions?:SegmentActionReceipt[]}>('permit/'+operationId);
+          segments?:SegmentRequest[];segmentWindows?:(SegmentWindow|null)[];
+          transferRecoveryOnly?:true;segmentActions?:SegmentActionReceipt[]}>('permit/'+operationId);
         const active=['DISPATCHED','RUNNING'].includes(String(b.phase));
         const terminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL'].includes(String(b.phase));
         if(!w.binding||w.contractVersion!==2||core.credentialEpoch!==b.credentialEpoch||
@@ -1164,8 +1165,11 @@ export class Registry {
         const writeSegment=writeAuthority&&segment&&
           ['preview-effect','public-get','public-post','source-publication'].includes(segment.kind)?segment:undefined;
         const action=computeSegment?.kind==='source-publication'?parent.segmentActions?.[computeSegment.sequence]:undefined;
+        const segmentWindow=segment?.kind==='source-publication'&&(computeSegment||writeSegment)
+          ?parent.segmentWindows?.[segment.sequence]:undefined;
         return {operationId,grantId:grant.id,permissions,...(computeSegment?{computeSegment}:{}),
           ...(action?.stageSeal?{computeSeal:action}:{}),
+          ...(segmentWindow?{segmentWindow}:{}),
           ...(writeAuthority?{writeAuthority:true}:{}),...(writeSegment?{writeSegment}:{}),
           storageScope:{workspaceId:w.id,connectorId:agent.id,assignmentGeneration:w.assignmentGeneration,
             bindingGeneration:w.bindingGeneration,bindingRevision:w.bindingRevision,epoch:w.epoch,

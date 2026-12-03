@@ -1,7 +1,7 @@
 import {z} from 'zod/v4';
 import {canonicalOperationJson,captureElapsedBudget} from '../../../packages/contracts/src/canonical-operation.js';
 import {browserToolSchemas,developmentToolArgs} from '../../../packages/contracts/src/development-v2.js';
-import {readViewPermitPayload,stagedPublicationPayload,type StagedPublication} from '../../../packages/contracts/src/operations-v2.js';
+import {readViewPermitPayload,stagedPublicationPayload,type SegmentWindow,type StagedPublication} from '../../../packages/contracts/src/operations-v2.js';
 import {assertNoFilePathConflicts,pathMatchesRules} from '../../../packages/contracts/src/paths.js';
 import {encodeTarget,nextGeneration} from '../../../packages/contracts/src/target.js';
 import {BoundObjectStore} from './binding-storage.js';
@@ -16,6 +16,7 @@ import {
   type FileWrite,type KeyValueStore,type NativeIdentity,
 } from './native-types.js';
 import type {VerifiedOperationJournal} from './storage-scope.js';
+import type {TransactionFence} from './local-authority.js';
 
 const MiB=1024*1024,MAX_FILE=16*MiB,MAX_CHUNK=192*1024,MAX_STAGED=64*MiB,MAX_SESSIONS=256;
 const tokenSchema=z.string().uuid(),hash=z.string().regex(/^[a-f0-9]{64}$/);
@@ -71,12 +72,37 @@ export type RestrictedNativePrepared={
 export type RestrictedStage={
   files:Array<RestrictedEntry&{bytes:Uint8Array|null;offset:number}>;digest:string;reserved:number;
   computeSeal?:string;
+  segmentWindow?:{issuedAt:number;expiresAt:number;fence:TransactionFence};
   nativeBefore?:RestrictedNativeSnapshotStage;nativePrepared?:RestrictedNativePrepared;
   nativeDispatched?:boolean;nativeAfter?:RestrictedNativeSnapshotStage;
 };
 export type RestrictedCasState={
   rootKey:string;beforeRoot:unknown;attempted:boolean;allowNativeRecords:boolean;missingCompareAndSet:()=>void;
 };
+
+export function pinRestrictedPublicationWindow(window:SegmentWindow|undefined):RestrictedStage['segmentWindow'] {
+  if(!window)return undefined;
+  const {issuedAt,expiresAt}=window;
+  const now=Date.now(),remaining=captureElapsedBudget(Math.min(expiresAt,now+(expiresAt-issuedAt)),now);
+  const check=()=>{
+    if(!remaining())throw new BrowserError('TIMEOUT','The original restricted publication permit expired.');
+  };
+  return {issuedAt,expiresAt,fence:{check,watch(abort){
+    check();
+    let timer:ReturnType<typeof setTimeout>;
+    const expire=()=>{
+      const left=remaining();
+      if(left)timer=setTimeout(expire,left);
+      else abort();
+    };
+    timer=setTimeout(expire,remaining());
+    return ()=>clearTimeout(timer);
+  }}};
+}
+
+export function sameRestrictedPublicationWindow(stage:RestrictedStage,window:SegmentWindow|undefined):boolean {
+  return stage.segmentWindow?.issuedAt===window?.issuedAt&&stage.segmentWindow?.expiresAt===window?.expiresAt;
+}
 export {nativeIdentitySchema as restrictedNativeIdentitySchema,nativeSnapshotMetaSchema as restrictedNativeSnapshotMetaSchema,nativePath as isRestrictedNativePath};
 interface Session{
   token:string;authority:string;operationId:string;remaining:()=>number;rules:string[];nativeRules:string[];
@@ -95,7 +121,7 @@ function authority(p:VerifiedOperationJournal):string{
 
 export function createRestrictedBindingStore(
   baseStore:KeyValueStore,bindingPrefix:string,epochPrefix:string,epoch:number,
-  guard:()=>Promise<void>,assertDeadline:()=>void,casState:RestrictedCasState,
+  guard:()=>Promise<void>,assertDeadline:()=>void,casState:RestrictedCasState,publicationFence?:TransactionFence,
 ):KeyValueStore{
   const within=(k:string)=>k.startsWith(bindingPrefix+':epoch:');
   const writable=(k:string)=>k===casState.rootKey||k===epochPrefix+':adoptable'||
@@ -109,8 +135,8 @@ export function createRestrictedBindingStore(
       if(!writable(k))throw denied();
       if(k===casState.rootKey){
         casState.missingCompareAndSet();
-        await guard();casState.attempted=true;
-        if(!await baseStore.compareAndSet!(k,casState.beforeRoot,v)){
+        await guard();publicationFence?.check();casState.attempted=true;
+        if(!await baseStore.compareAndSet!(k,casState.beforeRoot,v,publicationFence)){
           casState.attempted=false;throw stale();
         }
         await guard();
@@ -135,9 +161,10 @@ export function createRestrictedBindingStore(
         await guard();
         if(name==='local'){
           if(JSON.stringify(await baseStore.get(casState.rootKey))!==JSON.stringify(casState.beforeRoot))return false;
+          publicationFence?.check();
           casState.attempted=true;
         }
-        const committed=await baseStore.publishBindingRoot!(prefix,targetEpoch,name,stageId,digest);
+        const committed=await baseStore.publishBindingRoot!(prefix,targetEpoch,name,stageId,digest,name==='local'?publicationFence:undefined);
         if(!committed&&name==='local')casState.attempted=false;
         return committed;
       },
@@ -313,15 +340,17 @@ export async function runNativeRestrictedLifecycle(ctx:{
     const prepared=stage.nativePrepared;
     if(!prepared||stage.nativeDispatched||stage.nativeAfter||prepared.journal.state!=='INTENT')throw stale();
     await fence();assertIdle();
+    stage.segmentWindow?.fence.check();
     const dispatched:Journal={...prepared.journal,state:'DISPATCHED'};
     if(!baseStore.compareAndSet)throw new BrowserError('STORAGE_UNSUPPORTED','Atomic native dispatch journal unavailable.');
-    if(!await baseStore.compareAndSet(prepared.journalKey,prepared.journal,dispatched))throw stale();
+    if(!await baseStore.compareAndSet(prepared.journalKey,prepared.journal,dispatched,stage.segmentWindow?.fence))throw stale();
     prepared.journal=dispatched;
     stage.nativeDispatched=true;
     // The dispatched journal survives a failed proof. Only a current
     // postflight may release the native invocation to the caller.
     await fence(true);
     assertIdle();
+    stage.segmentWindow?.fence.check();
     return {dispatched:true};
   }
   if(req.action==='fail_native'){
@@ -390,7 +419,8 @@ export async function runNativeRestrictedLifecycle(ctx:{
     };
     const guard=()=>fence(casState.attempted||true);
     try{
-      const store=createRestrictedBindingStore(baseStore,bindingPrefix,epochPrefix,epoch,guard,()=>assertDeadline(true),casState);
+      const store=createRestrictedBindingStore(baseStore,bindingPrefix,epochPrefix,epoch,guard,()=>assertDeadline(true),casState,
+        stage.segmentWindow?.fence);
       const objects=new BoundObjectStore(store,{bindingPrefix,epochPrefix,epoch,readOnly:false,assertCurrent:guard},64*MiB);
       await adoptBoundLocal(objects);
       const scratchChanged=verifiedAfterNativeRevision===prepared.expectedNativeHash;
@@ -615,7 +645,7 @@ export class RestrictedPrivateCompute{
       }
       await fence();assertIdle();
       if(current.stage){
-        if(current.stage.digest!==writeDigest||current.stage.computeSeal!==p.seal?.stageSeal||
+        if(current.stage.digest!==writeDigest||current.stage.computeSeal!==p.seal?.stageSeal||!sameRestrictedPublicationWindow(current.stage,p.window)||
           JSON.stringify(current.stage.files.map(({path,length,sha256})=>({path,length,sha256})))!==JSON.stringify(req.files)||
           (!!current.stage.nativeBefore!==!!req.native)||
           (req.native&&current.stage.nativeBefore&&(current.stage.nativeBefore.revision!==req.native.revision||
@@ -631,11 +661,12 @@ export class RestrictedPrivateCompute{
         files:req.native.files.map(file=>({...file,bytes:new Uint8Array(file.length),offset:0})),
         reserved:nativeBytes,
       }:undefined;
-      current.stage={files,digest:writeDigest,reserved:total,nativeBefore,computeSeal:p.seal?.stageSeal};
+      current.stage={files,digest:writeDigest,reserved:total,nativeBefore,computeSeal:p.seal?.stageSeal,
+        segmentWindow:pinRestrictedPublicationWindow(p.window)};
       return {staged:true};
     }
     const stage=current.stage;
-    if(!stage||stage.digest!==p.segment.digest||stage.computeSeal!==p.seal?.stageSeal)throw denied();
+    if(!stage||stage.digest!==p.segment.digest||stage.computeSeal!==p.seal?.stageSeal||!sameRestrictedPublicationWindow(stage,p.window))throw denied();
     if(req.action==='chunk'){
       const target=req.phase==='native_before'?stage.nativeBefore?.files:req.phase==='native_after'?stage.nativeAfter?.files:stage.files;
       return applyRestrictedChunk(target,req.index,req.offset,req.data,async()=>{await fence();assertIdle();});
@@ -662,7 +693,8 @@ export class RestrictedPrivateCompute{
     const guard=()=>fence(casState.attempted);
     try{
       casState.missingCompareAndSet();
-      const store=createRestrictedBindingStore(baseStore,bindingPrefix,epochPrefix,epoch,guard,()=>assertDeadline(casState.attempted),casState);
+      const store=createRestrictedBindingStore(baseStore,bindingPrefix,epochPrefix,epoch,guard,()=>assertDeadline(casState.attempted),casState,
+        stage.segmentWindow?.fence);
       const objects=new BoundObjectStore(store,{bindingPrefix,epochPrefix,epoch,readOnly:false,assertCurrent:guard},64*MiB);
       await adoptBoundLocal(objects);
       if((await objects.localView()).revision.value!==current.baseRevision||

@@ -9,6 +9,8 @@ import {canonicalOperationValue} from '../../apps/extension/src/operation-journa
 import type {VerifiedOperationJournal} from '../../apps/extension/src/storage-scope.js';
 import {encodeTarget} from '../../packages/contracts/src/target.js';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
+import { LocalAuthorityGeneration, withTransactionFence } from '../../apps/extension/src/local-authority.js';
+import type { KeyValueStore } from '../../apps/extension/src/native-types.js';
 
 const bytes=new TextEncoder().encode('abc');
 const path='scratch/declared.txt';
@@ -99,6 +101,34 @@ test('REM-R07 restricted publication rechecks the independently sealed exact byt
     await broker.run(sealed,publish,allow);
     assert.deepEqual(await (await objects.localView()).read(path),bytes);
   }finally{await broker.run(sealed,{action:'abort',token},allow).catch(()=>undefined);}
+});
+
+test('REM-R08 the privileged root transaction rejects a queued publication after its original window',async t=>{
+  let monotonic=0,attempts=0;
+  t.mock.method(performance,'now',()=>monotonic);
+  const store=new MemoryStore({atomicBindingRoots:true});
+  const publish=store.publishBindingRoot!;
+  const queued:NonNullable<KeyValueStore['publishBindingRoot']>=async(...args)=>{
+    if(args[2]==='local'){attempts++;monotonic+=5000;}
+    return publish(...args);
+  };
+  Object.defineProperty(store,'publishBindingRoot',{value:queued});
+  const {broker,objects,prepare}=await fixture(store);
+  const {publication,begin,chunk,publish:commit}=await prepare();
+  const now=Date.now(),window={issuedAt:now,expiresAt:now+5000};
+  const authorized={...publication.computePublication!,window};
+  const fixed={...publication,computePublication:authorized};
+  const scoped=withTransactionFence(store,new LocalAuthorityGeneration().fence(now+60000));
+  await broker.run(fixed,begin,allow,scoped);
+  const extended={...fixed,computePublication:{...authorized,window:{...window,expiresAt:window.expiresAt+1}}};
+  await assert.rejects(broker.run(extended,chunk,allow,scoped),{code:'SCOPE_DENIED'});
+  await broker.run(fixed,chunk,allow,scoped);
+  const previous=(await objects.localView()).revision.value;
+  await assert.rejects(broker.run(fixed,commit,allow,scoped),{code:'TIMEOUT'});
+  assert.equal(attempts,1);
+  assert.equal((await objects.localView()).revision.value,previous);
+  assert.equal((await objects.localView()).files.length,0);
+  assert.ok((await store.list()).some(key=>key.includes(':stage:')));
 });
 
 test('REM-R22 restricted computation keeps its elapsed deadline across authorization and a wall-clock rollback',async t=>{

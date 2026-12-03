@@ -416,7 +416,7 @@ export class FirefoxStorageLeaseAuthority {
         !operationKeySchema.safeParse(staging.operationKey).success||typeof staging.recoveryOnly!=='boolean'))return null;
       const computePublication=proof.computePublication;
       if(computePublication!==undefined&&(!computePublication||
-        Object.keys(computePublication).some(key=>!['argsDigest','segment','seal'].includes(key))||
+        Object.keys(computePublication).some(key=>!['argsDigest','segment','seal','window'].includes(key))||
         !['execute_js','batch'].includes(proof.tool!)||proof.phase!=='RUNNING'||!proof.mayProgress||
         !['COMPUTE','WRITE_SOURCE'].every(p=>proof.permissions!.includes(p))||
         proof.permissions.includes('READ_SOURCE')||
@@ -424,15 +424,19 @@ export class FirefoxStorageLeaseAuthority {
         !segmentRequestSchema.safeParse(computePublication.segment).success||
         !['read-view','source-publication'].includes(computePublication.segment.kind)||
         (computePublication.seal!==undefined&&(computePublication.segment.kind!=='source-publication'||
-          !stagedPublicationSealSchema.safeParse(computePublication.seal).success))))return null;
+          !stagedPublicationSealSchema.safeParse(computePublication.seal).success))||
+        (computePublication.window!==undefined&&(computePublication.segment.kind!=='source-publication'||
+          !segmentWindowSchema.safeParse(computePublication.window).success||computePublication.window.expiresAt>proof.deadlineMs!))))return null;
       const writePublication=proof.writePublication;
       if(writePublication!==undefined&&(!writePublication||
-        Object.keys(writePublication).sort().join(',')!=='argsDigest,segment'||
+        Object.keys(writePublication).some(key=>!['argsDigest','segment','window'].includes(key))||
         !['page_eval','fetch_url','fetch_generator','batch'].includes(proof.tool!)||proof.phase!=='RUNNING'||!proof.mayProgress||
         !proof.permissions!.includes('WRITE_SOURCE')||proof.permissions.includes('READ_SOURCE')||
         !/^[a-f0-9]{64}$/.test(writePublication.argsDigest)||
         (writePublication.segment!==null&&(!segmentRequestSchema.safeParse(writePublication.segment).success||
-          !['preview-effect','public-get','public-post','source-publication'].includes(writePublication.segment.kind)))))return null;
+          !['preview-effect','public-get','public-post','source-publication'].includes(writePublication.segment.kind)))||
+        (writePublication.window!==undefined&&(writePublication.segment?.kind!=='source-publication'||
+          !segmentWindowSchema.safeParse(writePublication.window).success||writePublication.window.expiresAt>proof.deadlineMs!))))return null;
       const active=proof.phase==="DISPATCHED"||proof.phase==="RUNNING";
       if((proof.argsCanonicalDigest!==undefined&&!versionedOperationDigest.test(proof.argsCanonicalDigest))||
         (proof.terminalCanonicalDigest!==undefined&&(active||!versionedOperationDigest.test(proof.terminalCanonicalDigest))))return null;

@@ -12,6 +12,20 @@ export function withTransactionFence(store:KeyValueStore,
   fence:TransactionFence|(()=>TransactionFence)|undefined):KeyValueStore {
   if(!fence)return store;
   const capture=typeof fence==='function'?fence:()=>fence;
+  const pin=(additional?:TransactionFence):TransactionFence=>{
+    const current=capture();
+    if(!additional)return current;
+    return {
+      check(){current.check();additional.check();},
+      watch(abort){
+        const stopCurrent=current.watch(abort);
+        try{
+          const stopAdditional=additional.watch(abort);
+          return ()=>{stopAdditional();stopCurrent();};
+        }catch(error){stopCurrent();throw error;}
+      },
+    };
+  };
   return {
     get:store.get.bind(store),
     list:store.list.bind(store),
@@ -33,9 +47,9 @@ export function withTransactionFence(store:KeyValueStore,
         throw new BrowserError('STALE_REVISION','Storage record changed before removal.');
     },
     ...(store.setIfAbsent?{setIfAbsent:(key,value)=>store.setIfAbsent!(key,value,capture())}:{}),
-    ...(store.compareAndSet?{compareAndSet:(key,expected,value)=>store.compareAndSet!(key,expected,value,capture())}:{}),
-    ...(store.publishBindingRoot?{publishBindingRoot:(prefix,epoch,name,stageId,digest)=>
-      store.publishBindingRoot!(prefix,epoch,name,stageId,digest,capture())}:{}),
+    ...(store.compareAndSet?{compareAndSet:(key,expected,value,additional)=>store.compareAndSet!(key,expected,value,pin(additional))}:{}),
+    ...(store.publishBindingRoot?{publishBindingRoot:(prefix,epoch,name,stageId,digest,additional)=>
+      store.publishBindingRoot!(prefix,epoch,name,stageId,digest,pin(additional))}:{}),
     ...(store.setBindingCheckpointPin?{setBindingCheckpointPin:(prefix,epoch,owner,id,pinned)=>
       store.setBindingCheckpointPin!(prefix,epoch,owner,id,pinned,capture())}:{}),
     ...(store.pruneBindingCheckpoints?{pruneBindingCheckpoints:(prefix,epoch)=>store.pruneBindingCheckpoints!(prefix,epoch,capture())}:{}),

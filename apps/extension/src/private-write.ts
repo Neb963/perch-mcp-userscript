@@ -5,7 +5,8 @@ import {captureElapsedBudget} from '../../../packages/contracts/src/canonical-op
 import {BoundObjectStore} from './binding-storage.js';
 import {
   applyRestrictedChunk,createRestrictedBindingStore,isRestrictedNativePath,parseRestrictedNativeMeta,
-  restrictedNativeSnapshotMetaSchema,runNativeRestrictedLifecycle,verifyRunningBatchStep,type RestrictedCasState,
+  pinRestrictedPublicationWindow,restrictedNativeSnapshotMetaSchema,runNativeRestrictedLifecycle,
+  sameRestrictedPublicationWindow,verifyRunningBatchStep,type RestrictedCasState,
   type RestrictedStage,
 } from './private-compute.js';
 import {operationDigestMatches,journalKey} from './operation-journal-access.js';
@@ -229,7 +230,7 @@ export class RestrictedPrivateWrite{
       if(writeDigest!==p.segment.digest)throw denied();
       await fence();assertIdle();
       if(current.stage){
-        if(current.stage.digest!==writeDigest||
+        if(current.stage.digest!==writeDigest||!sameRestrictedPublicationWindow(current.stage,p.window)||
           JSON.stringify(current.stage.files.map(({path,length,sha256})=>({path,length,sha256})))!==JSON.stringify(req.files)||
           (!!current.stage.nativeBefore!==!!req.native))
           throw denied();
@@ -242,11 +243,11 @@ export class RestrictedPrivateWrite{
         files:req.native.files.map(file=>({...file,bytes:new Uint8Array(file.length),offset:0})),
         reserved:nativeBytes,
       }:undefined;
-      current.stage={files,digest:writeDigest,reserved:total,nativeBefore};
+      current.stage={files,digest:writeDigest,reserved:total,nativeBefore,segmentWindow:pinRestrictedPublicationWindow(p.window)};
       return {staged:true};
     }
     const stage=current.stage;
-    if(!stage||stage.digest!==p.segment.digest)throw denied();
+    if(!stage||stage.digest!==p.segment.digest||!sameRestrictedPublicationWindow(stage,p.window))throw denied();
     if(req.action==='chunk'){
       const target=req.phase==='native_before'?stage.nativeBefore?.files:req.phase==='native_after'?stage.nativeAfter?.files:stage.files;
       return applyRestrictedChunk(target,req.index,req.offset,req.data,async()=>{await fence();assertIdle();});
@@ -276,7 +277,8 @@ export class RestrictedPrivateWrite{
     const guard=()=>fence(casState.attempted);
     try{
       casState.missingCompareAndSet();
-      const store=createRestrictedBindingStore(baseStore,bindingPrefix,epochPrefix,epoch,guard,()=>assertDeadline(casState.attempted),casState);
+      const store=createRestrictedBindingStore(baseStore,bindingPrefix,epochPrefix,epoch,guard,()=>assertDeadline(casState.attempted),casState,
+        stage.segmentWindow?.fence);
       const objects=new BoundObjectStore(store,{bindingPrefix,epochPrefix,epoch,readOnly:false,assertCurrent:guard},64*MiB);
       await adoptBoundLocal(objects);
       if((await objects.localView()).revision.value!==current.baseRevision||

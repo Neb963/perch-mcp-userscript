@@ -46,8 +46,9 @@ interface StagingRoot {
 }
 /** The exact unchanged previous pointer and all retained bytes were independently read back. */
 export class BindingPublicationRejected extends BrowserError {
-  constructor(quota: boolean) {
-    super(quota ? 'QUOTA_EXCEEDED' : 'STORAGE_UNAVAILABLE', 'Binding manifest publication did not commit; the previous pointer and bytes are verified.');
+  constructor(quota: boolean,timedOut=false) {
+    super(timedOut?'TIMEOUT':quota?'QUOTA_EXCEEDED':'STORAGE_UNAVAILABLE',
+      'Binding manifest publication did not commit; the previous pointer and bytes are verified.');
   }
 }
 interface RootLocation { root: ObjectRoot; epoch: number }
@@ -550,8 +551,10 @@ export class BoundObjectStore {
         if (!samePointer(await this.store.get(key),previousPhysical))
           throw new BrowserError('EFFECT_UNKNOWN','Binding pointer changed during failed publication readback.');
         rootAttempted=false;
+        const timedOut=failure instanceof BrowserError&&failure.code==='TIMEOUT';
+        preserveStage ||= timedOut;
         throw new BindingPublicationRejected(failure instanceof BrowserError &&
-          ['QUOTA_EXCEEDED','STORAGE_QUOTA'].includes(failure.code));
+          ['QUOTA_EXCEEDED','STORAGE_QUOTA'].includes(failure.code),timedOut);
       }
       throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication could not be verified. Preserve its staged evidence.');
     } catch (error) {

@@ -1,6 +1,7 @@
 import { FirefoxIndexedDbStore } from '../../apps/extension/src/indexeddb-store.js';
 import { LocalAuthorityGeneration } from '../../apps/extension/src/local-authority.js';
 import { digest } from '../../apps/extension/src/native-types.js';
+import { pinRestrictedPublicationWindow } from '../../apps/extension/src/private-compute.js';
 
 const key = 'perch:test-fence';
 const prefix = 'perch:binding-v2:fixture:workspace:1:1:' + 'a'.repeat(64);
@@ -60,6 +61,41 @@ export async function run(databaseName: string, inspect?: string[]) {
   const commits = await Promise.all(ids.map((id, index) =>
     store.publishBindingRoot(prefix, 1, 'local', id, digests[index]!)));
   return { retained, outcome, ids, commits, durability: blocker.durability };
+}
+
+export async function runPublicationExpiry(databaseName:string){
+  let database!:IDBDatabase;
+  const factory={open(_name:string,version:number){
+    const request=indexedDB.open(databaseName,version);
+    request.addEventListener('success',()=>{database=request.result;});
+    return request;
+  }} as IDBFactory;
+  const store=new FirefoxIndexedDbStore(factory);
+  const id=crypto.randomUUID();
+  const stage={objectName:'local',phase:'PUBLISHING',root:{version:3,sourceHash:'a'.repeat(64),
+    sourceBytes:2,fields:{generation:1},files:{},publication:{version:1,epoch:1,stageId:id}}};
+  await store.set(stageKey(id),stage);
+  const stageDigest=await digest(JSON.stringify(stage));
+  let blocker:IDBTransaction|undefined,released=false,registered=false;
+  const issuedAt=Date.now();
+  const timer=pinRestrictedPublicationWindow({issuedAt,expiresAt:issuedAt+1500})!.fence;
+  try{
+    const outcome=await store.publishBindingRoot(prefix,1,'local',id,stageDigest,{
+      check(){
+        timer.check();
+        if(!blocker){
+          blocker=database.transaction(['entries','meta'],'readwrite',{durability:'strict'});
+          const meta=blocker.objectStore('meta');
+          const keepAlive=()=>{if(!released)meta.get('usage').onsuccess=keepAlive;};
+          keepAlive();
+        }
+      },
+      watch(abort){registered=true;return timer.watch(abort);},
+    }).then(()=> 'COMMITTED',error=>error.code);
+    released=true;
+    const root=await store.get(rootKey),retained=await store.get(stageKey(id));
+    return {outcome,registered,durability:blocker?.durability,check:{root,stage:retained}};
+  }finally{released=true;}
 }
 
 export async function runCapacity(databaseName:string) {
