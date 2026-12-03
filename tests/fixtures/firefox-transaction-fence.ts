@@ -97,7 +97,7 @@ export async function runPublicationExpiry(databaseName:string){
     }).then(()=> 'COMMITTED',error=>error.code);
     released=true;
     const root=await store.get(rootKey),retained=await store.get(stageKey(id));
-    return {outcome,registered,durability:blocker?.durability,check:{root,stage:retained}};
+    return {outcome,registered,durability:blocker?.durability,check:{root:root??null,stage:retained}};
   }finally{released=true;}
 }
 

@@ -42,12 +42,12 @@ test('REM-R08 Firefox expires the original publication permit inside a queued st
       await harness.openManager();
       const database=JSON.stringify('perch-expiry-fixture-'+crypto.randomUUID());
       const result=await harness.evalPage<{outcome:string;registered:boolean;durability:string;
-        check:{root?:unknown;stage:{phase:string}}}>(bundle.outputFiles[0]!.text+
+        check:{root:unknown;stage:{phase:string}}}>(bundle.outputFiles[0]!.text+
         '\nreturn perchFenceFixture.runPublicationExpiry('+database+');');
       assert.equal(result.outcome,'TIMEOUT');
       assert.equal(result.registered,true);
       assert.equal(result.durability,'strict');
-      assert.equal(result.check.root,undefined);
+      assert.equal(result.check.root,null);
       assert.equal(result.check.stage.phase,'PUBLISHING');
     }finally{await harness.close();}
   });
