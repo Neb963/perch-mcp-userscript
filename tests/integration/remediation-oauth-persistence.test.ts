@@ -16,8 +16,9 @@ async function lifecycleFixture(bindings:Record<string,string>={},legacyCount=0)
     const connector=await h.request(admin+'/connectors',{expectedRevision:(await h.get(admin+'/state')).revision,label:'SDK lifecycle fixture'});
     return {h,fixture:{agentId:String(connector.id),workspaceId:'',binding:{},lease:{},props:{},permissions:[]},
       grants:async()=>((await h.get(admin+'/grants')).items as Record<string,unknown>[]),
-      token:(parameters:Record<string,string>)=>h.mf.dispatchFetch(base+'/token',{method:'POST',
-        headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(parameters)})};
+      token:(parameters:Record<string,string>,persistenceFault?:string)=>h.mf.dispatchFetch(base+'/token',{method:'POST',
+        headers:{'Content-Type':'application/x-www-form-urlencoded',
+          ...(persistenceFault?{'X-Synthetic-Token-Persistence-Fault':persistenceFault}:{})},body:new URLSearchParams(parameters)})};
   }catch(error){await h.close();throw error;}
 }
 
@@ -173,6 +174,7 @@ test('REM-R24 historical recovery repairs only proven superseded metadata in res
     await h.internal(h.registry,'/__fixture_faults',{now:Date.now()});
     const oldRenewal=await token({grant_type:'refresh_token',client_id:old.clientId,refresh_token:old.refreshToken,resource:old.resource});
     assert.equal(oldRenewal.status,400);
+    assert.deepEqual(await sdkSnapshot(),sdkBefore);
     assert.ok((await refreshSyntheticSession(h,current)).refreshToken);
     const recovered=await h.request(admin+'/recover',{recoverySecret:secret,browserInstallationId:'synthetic-recovered-after-repair'},'');
     const next=await inspect();
@@ -198,7 +200,7 @@ test('REM-R23 pending codes do not consume consent and concurrent SDK exchanges 
       return {grant_type:'authorization_code',code,redirect_uri:'https://client.test/callback',client_id:approval.clientId,
         code_verifier:approval.verifier,resource:approval.resource};
     }));
-    const results=await Promise.all(parameters.map(token));
+    const results=await Promise.all(parameters.map(parameter=>token(parameter)));
     assert.deepEqual(results.map(result=>result.status).sort(),[200,503]);
     const issuedIndex=results.findIndex(result=>result.status===200),deferredIndex=1-issuedIndex;
     assert.equal((await results[deferredIndex]!.json() as {error:string}).error,'temporarily_unavailable');
@@ -308,6 +310,85 @@ test('REM-R23 the cold alarm seals a persisted SDK exchange after its first life
   }finally{await h.close();}
 });
 
+const sdkWriteBoundaries=['before-grant','after-grant','before-token','after-token'] as const;
+test('REM-R23 ambiguous initial SDK puts retain their authority fence and require positive reconciliation',async(t)=>{
+  for(const boundary of sdkWriteBoundaries)await t.test(boundary,async()=>{
+    const {h,fixture,grants,token}=await lifecycleFixture({REGISTRY_GRANT_BUDGET:'1'});
+    try{
+      const approval=await approveSyntheticOfflineAccess(h,fixture);
+      const completed=await approval.complete();
+      assert.equal(completed.status,302);
+      const code=new URL(completed.headers.get('location')!).searchParams.get('code');
+      assert.ok(code);
+      const request={grant_type:'authorization_code',code,redirect_uri:'https://client.test/callback',
+        client_id:approval.clientId,code_verifier:approval.verifier,resource:approval.resource};
+      await h.internal(h.registry,'/__fixture_faults',{failBeforePath:'/internal/oauth/token-authorize'});
+      assert.equal((await token(request)).status,503);
+      assert.equal((await grants())[0]?.authorizationCodeExchangeStarted,undefined);
+      const failed=await token(request,boundary);
+      assert.equal(failed.status,503);
+      const reply=await failed.json() as {error?:unknown;access_token?:unknown;refresh_token?:unknown};
+      assert.equal(reply.error,'temporarily_unavailable');
+      assert.equal(reply.access_token,undefined);
+      assert.equal(reply.refresh_token,undefined);
+      const kv=await h.mf.getKVNamespace('OAUTH_KV');
+      const grantKeys=(await kv.list({prefix:'grant:'})).keys;
+      assert.equal(grantKeys.length,1);
+      const stored=await kv.get(grantKeys[0]!.name,'json') as {authCodeWrappedKey?:unknown};
+      assert.equal(stored.authCodeWrappedKey!==undefined,boundary==='before-grant');
+      const complete=boundary==='after-token';
+      assert.equal((await kv.list({prefix:'token:'})).keys.length,complete?1:0);
+      const [original]=await grants();
+      assert.equal(original?.authorizationCodeExchangeStarted,true);
+      assert.equal(original?.sdkTokenSealedAt,undefined);
+      await h.internal(h.registry,'/__fixture_restart',{});
+      await h.internal(h.registry,'/__fixture_faults',{now:Date.now()+300_001});
+      await h.internal(h.registry,'/__fixture_alarm',{});
+      const [retained]=await grants();
+      assert.equal(retained?.id,original?.id);
+      assert.equal(retained?.state,'active');
+      assert.equal(retained?.authorizationCodeExchangeStarted,true);
+      assert.equal(typeof retained?.sdkTokenSealedAt,complete?'number':'undefined');
+      const another=await approveSyntheticOfflineAccess(h,fixture);
+      const cap=await another.complete();
+      assert.equal(cap.status,complete?429:302);
+      if(!complete){
+        const nextCode=new URL(cap.headers.get('location')!).searchParams.get('code');
+        assert.ok(nextCode);
+        const withheld=await token({grant_type:'authorization_code',code:nextCode,redirect_uri:request.redirect_uri,
+          client_id:another.clientId,code_verifier:another.verifier,resource:another.resource});
+        assert.equal(withheld.status,503);
+      }
+      assert.equal((await kv.list({prefix:'token:'})).keys.length,complete?1:0);
+    }finally{await h.close();}
+  });
+});
+
+test('REM-R23 refresh write interruption leaves the same consent recoverable through the pinned SDK',async(t)=>{
+  for(const boundary of sdkWriteBoundaries)await t.test(boundary,async()=>{
+    const {h,fixture,grants,token}=await lifecycleFixture();
+    try{
+      const original=await authorizeSyntheticOfflineAccess(h,fixture);
+      const [consent]=await grants();
+      const failed=await token({grant_type:'refresh_token',client_id:original.clientId,
+        refresh_token:original.refreshToken,resource:original.resource},boundary);
+      assert.equal(failed.status,503);
+      const reply=await failed.json() as {error?:unknown;access_token?:unknown;refresh_token?:unknown};
+      assert.equal(reply.error,'temporarily_unavailable');
+      assert.equal(reply.access_token,undefined);
+      assert.equal(reply.refresh_token,undefined);
+      assert.deepEqual(await grants(),[consent]);
+      const renewed=await refreshSyntheticSession(h,original);
+      assert.equal(renewed.clientId,original.clientId);
+      assert.equal(renewed.resource,original.resource);
+      const [same]=await grants();
+      assert.equal(same?.id,consent?.id);
+      assert.equal(same?.state,'active');
+      assert.equal(same?.expiresAt,consent?.expiresAt);
+    }finally{await h.close();}
+  });
+});
+
 test('REM-R23 verified refresh revocation commits the Registry fence before SDK cleanup',async()=>{
   const {h,fixture,grants,token}=await lifecycleFixture();
   try{
@@ -336,6 +417,56 @@ test('REM-R23 verified refresh revocation commits the Registry fence before SDK 
     await h.internal(h.registry,'/__fixture_faults',{now:Date.now()+61_001});
     assert.equal((await h.internal(h.registry,'/__fixture_alarm_if_due',{})).fired,true);
     assert.equal((await grants())[0]?.sdkCleanupPending,undefined);
+  }finally{await h.close();}
+});
+
+test('REM-R23 verified code replay fences the original Grant before SDK cleanup and recovers a lost acknowledgement',async()=>{
+  const {h,fixture,grants,token}=await lifecycleFixture();
+  try{
+    const approval=await approveSyntheticOfflineAccess(h,fixture);
+    const completed=await approval.complete();
+    assert.equal(completed.status,302);
+    const code=new URL(completed.headers.get('location')!).searchParams.get('code');
+    assert.ok(code);
+    const exchange=()=>token({grant_type:'authorization_code',code,redirect_uri:'https://client.test/callback',
+      client_id:approval.clientId,code_verifier:approval.verifier,resource:approval.resource});
+    const issued=await exchange();
+    assert.equal(issued.status,200);
+    const [active]=await grants();
+    assert.ok(active);
+    const kv=await h.mf.getKVNamespace('OAUTH_KV');
+    const snapshot=async()=>{
+      const {keys}=await kv.list({prefix:'grant:'});
+      return Promise.all(keys.map(async ({name})=>({name,body:await kv.get(name)})));
+    };
+    const retained=await snapshot();
+    assert.equal(retained.length,1);
+    await h.internal(h.registry,'/__fixture_faults',{failBeforePath:'/internal/oauth/revoke-before'});
+    const refused=await exchange();
+    assert.equal(refused.status,503);
+    assert.equal((await refused.json() as {error:string}).error,'temporarily_unavailable');
+    assert.deepEqual(await snapshot(),retained);
+    assert.deepEqual(await grants(),[active]);
+    await h.internal(h.registry,'/__fixture_faults',{failBeforePath:'/internal/oauth/revoke-after'});
+    const lost=await exchange();
+    assert.equal(lost.status,503);
+    assert.equal((await lost.json() as {error:string}).error,'temporarily_unavailable');
+    const [revoked]=await grants();
+    assert.equal(revoked?.id,active.id);
+    assert.equal(revoked?.state,'revoked');
+    assert.equal(revoked?.revocationCause,'SDK_AUTHORIZATION_CODE_REPLAY');
+    assert.equal(revoked?.sdkCleanupPending,true);
+    assert.deepEqual(await snapshot(),[]);
+    assert.equal((await kv.list({prefix:'token:'})).keys.length,0);
+    await h.internal(h.registry,'/__fixture_restart',{});
+    const now=Date.now();
+    for(const offset of [2_000,63_001]){
+      await h.internal(h.registry,'/__fixture_faults',{now:now+offset});
+      assert.equal((await h.internal(h.registry,'/__fixture_alarm_if_due',{})).fired,true);
+    }
+    assert.equal((await grants())[0]?.sdkCleanupPending,undefined);
+    assert.equal((await grants())[0]?.revocationCause,'SDK_AUTHORIZATION_CODE_REPLAY');
+    assert.equal((await exchange()).status,400);
   }finally{await h.close();}
 });
 

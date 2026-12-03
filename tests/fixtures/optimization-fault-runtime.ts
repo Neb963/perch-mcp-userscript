@@ -1,7 +1,7 @@
 // Test-only composition around the actual gateway. Never a release entrypoint.
 import {AsyncLocalStorage} from 'node:async_hooks';
 import measuredWorker, {Registry as MeasuredRegistry,Workspace as MeasuredWorkspace} from './optimization-runtime.js';
-import type {DurableObjectState,DurableObjectStorage} from '@cloudflare/workers-types';
+import type {DurableObjectState,DurableObjectStorage,ExecutionContext} from '@cloudflare/workers-types';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { OperationKeys } from '../../apps/gateway/src/operation-keys.js';
 import { ResourceLibrary, type ResourceInput } from '../../packages/resource-library/src/index.js';
@@ -223,4 +223,29 @@ export class Registry extends FixtureObject {
 export class Workspace extends FixtureObject {
   constructor(state:DurableObjectState,env:Env){super(state,env,'workspace');}
 }
-export default measuredWorker;
+export default {
+  async fetch(request:Request,env:Env,ctx:ExecutionContext):Promise<Response>{
+    const url=new URL(request.url),fault=request.headers.get('X-Synthetic-Token-Persistence-Fault');
+    if(url.pathname!=='/token'||!fault)return measuredWorker.fetch(request,env,ctx);
+    const boundary=/^(before|after)-(grant|token)$/.exec(fault);
+    if(!boundary)throw new Error('Unrecognized synthetic OAuth persistence boundary.');
+    const [_,when,kind]=boundary,kv=env.OAUTH_KV;
+    let injected=false;
+    const storage=new Proxy(kv,{get(target,key){
+      if(key==='put')return async (...args:Parameters<typeof kv.put>)=>{
+        const selected=!injected&&args[0].startsWith(kind+':');
+        if(selected){
+          injected=true;
+          if(when==='before')throw new Error('Synthetic OAuth KV put unavailable.');
+        }
+        await target.put(...args);
+        if(selected)throw new Error('Synthetic OAuth KV acknowledgement unavailable.');
+      };
+      const value=Reflect.get(target,key,target);
+      return typeof value==='function'?value.bind(target):value;
+    }});
+    const response=await measuredWorker.fetch(request,{...env,OAUTH_KV:storage},ctx);
+    if(!injected)throw new Error('The requested synthetic OAuth storage boundary was not reached.');
+    return response;
+  },
+};

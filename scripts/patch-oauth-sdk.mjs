@@ -17,8 +17,26 @@ const persistenceHook = grantType => `\n\t\tif (this.options.perchTokenPersisted
 const codeAnchor = '\t\tif (refreshToken) tokenResponse.refresh_token = refreshToken;';
 const refreshAnchor = '\t\t\trefresh_token: newRefreshToken,\n\t\t\tscope: tokenScopes.join(" "),\n\t\t\tresource: audience\n\t\t};';
 const revocationAnchor = '\t\tif (grantData.clientId !== clientInfo.clientId) return false;\n\t\tawait this.createOAuthHelpers(env).revokeGrant(grantId, userId);';
+const replayAnchor = `\t\tif (!grantData.authCodeWrappedKey) {
+			try {
+				await this.createOAuthHelpers(env).revokeGrant(grantId, userId);
+			} catch {}`;
+const denialAnchor = '\t\t\tif (error instanceof OAuthError && error.code === "invalid_grant") try {';
+const storageErrorAnchor = '\t\tif (!this.isKvRateLimitError(error)) return;';
 const revocationHandler = '\t\t\tif (parsed.isRevocationRequest) response = await this.revokeToken(parsed.body, parsed.clientInfo, env);';
 const callbackType = '  tokenExchangeCallback?: (options: TokenExchangeCallbackOptions<Env>) => Promise<TokenExchangeCallbackResult | void> | TokenExchangeCallbackResult | void;';
+const fencedRevocation = (cause, indent) => [
+  `const lifecycle = {env, userId, sdkGrantId: grantId, registryGrantId: grantData.metadata?.grantId,`,
+  `\tclientId: clientInfo.clientId, cause: "${cause}"};`,
+  'await this.options.perchBeforeGrantRevocation?.(lifecycle);',
+  'try {',
+  '\tawait this.createOAuthHelpers(env).revokeGrant(grantId, userId);',
+  '} catch (error) {',
+  '\tif (!this.options.perchBeforeGrantRevocation) throw error;',
+  '\tthrow new OAuthError("temporarily_unavailable", {statusCode: 503, description: "Grant cleanup will be retried."});',
+  '}',
+  'await this.options.perchAfterGrantRevocation?.(lifecycle);',
+].map(line => indent + line).join('\n');
 
 const patches = [
   {
@@ -27,12 +45,23 @@ const patches = [
     changes: [
       [codeAnchor, codeAnchor + persistenceHook('authorization_code')],
       [refreshAnchor, refreshAnchor + persistenceHook('refresh_token')],
-      [revocationAnchor, `\t\tif (grantData.clientId !== clientInfo.clientId) return false;
-		const lifecycle = {env, userId, sdkGrantId: grantId, registryGrantId: grantData.metadata?.grantId,
-			clientId: clientInfo.clientId};
-		await this.options.perchBeforeGrantRevocation?.(lifecycle);
-		await this.createOAuthHelpers(env).revokeGrant(grantId, userId);
-		await this.options.perchAfterGrantRevocation?.(lifecycle);`],
+      [revocationAnchor, '\t\tif (grantData.clientId !== clientInfo.clientId) return false;\n'+fencedRevocation('refresh_token','\t\t')],
+      [replayAnchor, `\t\tif (!grantData.authCodeWrappedKey) {
+			if (this.options.perchBeforeGrantRevocation) {
+				this.resolveTokenResource(body.resource, grantData);
+${fencedRevocation('authorization_code_replay','\t\t\t\t')}
+			} else {
+				try {
+					await this.createOAuthHelpers(env).revokeGrant(grantId, userId);
+				} catch {}
+			}`],
+      [denialAnchor, '\t\t\tif (!this.options.perchBeforeGrantRevocation && error instanceof OAuthError && error.code === "invalid_grant") try {'],
+      [storageErrorAnchor, `\t\tif (!this.isKvRateLimitError(error)) {
+			if (!this.options.perchTokenPersisted) return;
+			throw new OAuthError("temporarily_unavailable", {
+				description: "Token persistence is temporarily unavailable", statusCode: 503
+			});
+		}`],
       [revocationHandler, `\t\t\tif (parsed.isRevocationRequest) {
 				try {
 					response = await this.revokeToken(parsed.body, parsed.clientInfo, env);
@@ -42,7 +71,7 @@ const patches = [
 				}
 			}`],
     ],
-    marker: '\nexport const perchOAuthLifecyclePatchVersion = 1;\n',
+    marker: '\nexport const perchOAuthLifecyclePatchVersion = 2;\n',
   },
   {
     file: 'dist/oauth-provider.d.ts',
@@ -52,10 +81,11 @@ const patches = [
   perchTokenPersisted?: (event: PerchOAuthGrantEvent<Env> & {
     grantType: 'authorization_code' | 'refresh_token'; generation: string;
   }) => Promise<void>;
-  /** Only called after ownership of a whole-Grant refresh token was verified. */
-  perchBeforeGrantRevocation?: (event: PerchOAuthGrantEvent<Env>) => Promise<void>;
-  perchAfterGrantRevocation?: (event: PerchOAuthGrantEvent<Env>) => Promise<void>;`]],
-    marker: `\nexport declare const perchOAuthLifecyclePatchVersion: 1;
+  /** Fence verified refresh-token revocation or consumed code replay before deleting the SDK Grant.
+   * When configured, a token callback denial keeps its evidence until authoritative cleanup. */
+  perchBeforeGrantRevocation?: (event: PerchOAuthRevocationEvent<Env>) => Promise<void>;
+  perchAfterGrantRevocation?: (event: PerchOAuthRevocationEvent<Env>) => Promise<void>;`]],
+    marker: `\nexport declare const perchOAuthLifecyclePatchVersion: 2;
 export interface PerchOAuthGrantEvent<Env> {
   env: Env;
   userId: string;
@@ -63,6 +93,9 @@ export interface PerchOAuthGrantEvent<Env> {
   registryGrantId: unknown;
   clientId: string;
 }
+export type PerchOAuthRevocationEvent<Env> = PerchOAuthGrantEvent<Env> & {
+  cause: 'refresh_token' | 'authorization_code_replay';
+};
 `,
   },
 ];

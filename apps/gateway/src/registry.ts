@@ -98,7 +98,7 @@ export interface GrantRecord {
   sdkTokenSealedAt?:number;
   sdkCleanupPending?:true;
   sdkReconcileAt?:number;
-  revocationCause?:'SDK_REFRESH_TOKEN'|'CREDENTIAL_RECOVERY'|'SUPERSEDED_CREDENTIAL_EPOCH';
+  revocationCause?:'SDK_REFRESH_TOKEN'|'SDK_AUTHORIZATION_CODE_REPLAY'|'CREDENTIAL_RECOVERY'|'SUPERSEDED_CREDENTIAL_EPOCH';
   sdkCleanupCheckedAt?:number;
   contractVersion?: 2;
   audience?: string;
@@ -953,7 +953,8 @@ export class Registry {
     if(['/internal/oauth/exchange-seal','/internal/oauth/revoke-before','/internal/oauth/revoke-after'].includes(path)){
       const b=await parseBody(request,2048);
       fields(b,['userId','sdkGrantId','registryGrantId','clientId',
-        ...(path==='/internal/oauth/exchange-seal'?['generation','grantType']:[])]);
+        ...(path==='/internal/oauth/exchange-seal'?['generation','grantType']:
+          path==='/internal/oauth/revoke-before'?['cause']:[])]);
       const grantId=id(b.registryGrantId),sdkGrantId=id(b.sdkGrantId),key='grant/'+grantId;
       return json(this.db.transaction(()=>{
         const grant=this.db.get<GrantRecord|undefined>(key);
@@ -967,8 +968,11 @@ export class Registry {
             throw new ApiError('INVALID_INPUT','Verified SDK token generation is required.');
           this.storeSdkSeal(grant,sdkGrantId,b.generation);
         }else if(path==='/internal/oauth/revoke-before'){
+          if(b.cause!=='refresh_token'&&b.cause!=='authorization_code_replay')
+            throw new ApiError('INVALID_INPUT','Verified OAuth revocation cause required.');
+          const cause=b.cause==='refresh_token'?'SDK_REFRESH_TOKEN':'SDK_AUTHORIZATION_CODE_REPLAY';
           if(grant.state!=='revoked'||!grant.sdkGrantId||!grant.sdkCleanupPending)
-            this.putGrant(key,{...grant,state:'revoked',revokedAt:grant.revokedAt??Date.now(),revocationCause:grant.revocationCause??'SDK_REFRESH_TOKEN',
+            this.putGrant(key,{...grant,state:'revoked',revokedAt:grant.revokedAt??Date.now(),revocationCause:grant.revocationCause??cause,
               revision:grant.state==='revoked'?grant.revision:nextGeneration(grant.revision),sdkGrantId,sdkCleanupPending:true,
               sdkReconcileAt:Date.now()+1000});
         }else {

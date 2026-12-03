@@ -212,7 +212,7 @@ function callbackAlreadySubmitted(exchangeStarted:boolean): Response {
   return new Response(page.body,{status:page.status,headers});
 }
 function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string}) {
-  if(perchOAuthLifecyclePatchVersion!==1)
+  if(perchOAuthLifecyclePatchVersion!==2)
     throw new ApiError('INCOMPATIBLE_VERSION','The pinned OAuth lifecycle adapter is unavailable.',503);
   if(config.assignmentContractVersion!==1&&config.assignmentContractVersion!==2)
     throw new ApiError('INCOMPATIBLE_VERSION','Persisted OAuth contract is unavailable.',503);
@@ -230,7 +230,7 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
   const lifecycle=async(path:string,event:PerchOAuthGrantEvent<Env>,extra:Record<string,unknown>={})=>{
     try { await rpc(registry(event.env),path,{...lifecycleFields(event),...extra}); }
     catch(error){
-      if(error instanceof ApiError&&error.code==='REVOKED')
+      if(path==='/internal/oauth/exchange-seal'&&error instanceof ApiError&&error.code==='REVOKED')
         throw new OAuthError('invalid_grant',{description:'The original Grant was invalidated.'});
       throw new OAuthError('temporarily_unavailable',{statusCode:503,
         description:'The original Grant could not record the OAuth lifecycle transition.'});
@@ -253,7 +253,7 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
     perchTokenPersisted:event=>lifecycle('/internal/oauth/exchange-seal',event,{
       generation:event.generation,grantType:event.grantType,
     }),
-    perchBeforeGrantRevocation:event=>lifecycle('/internal/oauth/revoke-before',event),
+    perchBeforeGrantRevocation:event=>lifecycle('/internal/oauth/revoke-before',event,{cause:event.cause}),
     perchAfterGrantRevocation:event=>lifecycle('/internal/oauth/revoke-after',event),
     tokenExchangeCallback: async (options) => {
       try {

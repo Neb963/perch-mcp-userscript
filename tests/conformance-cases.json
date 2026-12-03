@@ -314,6 +314,14 @@
       "description": "Check access-only and unknown tokens, inject a failed revocation fence, and distinguish canonical revocation from SDK cleanup."
     },
     {
+      "id": "AUTH-006:sdk-code-replay-fence",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 verified code replay fences the original Grant before SDK cleanup and recovers a lost acknowledgement",
+      "description": "Inject failures before the Registry fence and after SDK deletion, then verify restart recovery for the original Grant"
+    },
+    {
       "id": "AUTH-006:grant-quota-race",
       "clauses": ["AUTH-006"],
       "tier": "Integration",
@@ -344,6 +352,22 @@
       "file": "tests/unit/oauth-lifetime.test.ts",
       "name": "REM-R23 quota separates provisional codes, in-flight exchange reservations and sealed consent",
       "description": "Verify Grant quota classification retains exact Epoch and distinguishes provisional and durable states"
+    },
+    {
+      "id": "AUTH-006:initial-sdk-put-boundaries",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 ambiguous initial SDK puts retain their authority fence and require positive reconciliation",
+      "description": "Inject Registry exchange-start and all four SDK Grant and token write failures with real restart reconciliation"
+    },
+    {
+      "id": "AUTH-006:refresh-sdk-put-boundaries",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 refresh write interruption leaves the same consent recoverable through the pinned SDK",
+      "description": "Inject failure before and after the pinned SDK writes the Grant and access token during refresh"
     },
     {
       "id": "AUTH-006:code-expiry",
