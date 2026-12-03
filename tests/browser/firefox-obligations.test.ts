@@ -36,9 +36,15 @@ test(
         assert.ok(meta.permissions.includes('storage'));
         assert.ok(meta.permissions.includes('tabs'));
 
-        const initial = await h.evalPage<{ state: string; disabled: boolean }>(
+        const activation = () => h.evalPage<{ state: string; disabled: boolean }>(
           'return { state: document.getElementById("state").textContent, disabled: document.getElementById("activate").disabled };',
         );
+        let initial=await activation();
+        const deadline=Date.now()+5000;
+        while(initial.state==='Unavailable — runtime not verified'&&Date.now()<deadline){
+          await new Promise(resolve=>setTimeout(resolve,100));
+          initial=await activation();
+        }
         assert.match(initial.state, /^Inactive/);
         assert.equal(initial.disabled, true);
 
