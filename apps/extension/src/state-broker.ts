@@ -680,11 +680,18 @@ export class BackgroundStateClient implements KeyValueStore {
   private lastLease?:ClaimedLease;
   private alias?:VerifiedAliasRoot;
   private leasePort?:LeaseLifecyclePort;
+  private scopeGeneration=0;
+  private brokerRevision=0;
+  private rebinding?:{generation:number;revision:number;lease:ClaimedLease;promise:Promise<void>};
   private readonly failures:Array<{at:number;operation:string;category:string;code:string;status?:number;elapsedMs?:number;traceId?:string}>=[];
   diagnostics(){return {failures:this.failures.map(row=>({...row}))};}
   constructor(private readonly runtime: ExtensionRuntime) {}
   async bindLease(lease:ClaimedLease):Promise<void>{
-    try{await this.bindLeaseInternal(lease);}
+    const generation=++this.scopeGeneration;
+    this.closeLeasePort(true);
+    this.lastLease=undefined;
+    this.alias=undefined;
+    try{await this.bindLeaseInternal(lease,generation);}
     catch(error){
       const raw=error instanceof BrowserError?error.code:"SCOPE_MESSAGE_FAILED";
       const code=/^[A-Z][A-Z0-9_]{1,47}$/.test(raw)?raw:"SCOPE_MESSAGE_FAILED";
@@ -704,10 +711,7 @@ export class BackgroundStateClient implements KeyValueStore {
     }
     try{port.disconnect();}catch{ /* Ignore. */ }
   }
-  private async bindLeaseInternal(lease:ClaimedLease):Promise<void>{
-    this.closeLeasePort(true);
-    this.lastLease=undefined;
-    this.alias=undefined;
+  private async bindLeaseInternal(lease:ClaimedLease,generation:number,originalAlias?:VerifiedAliasRoot):Promise<void>{
     const requestId=crypto.randomUUID();
     // A Gateway Lease carries unrelated response metadata. Project the
     // closed broker request schema instead of serializing the whole object.
@@ -718,6 +722,8 @@ export class BackgroundStateClient implements KeyValueStore {
       type:SCOPE_CHANNEL,action:"bind",requestId,lease:claim,
     }) as {ok?:unknown;requestId?:unknown;code?:unknown;
       epochPrefix?:unknown;epoch?:unknown;proof?:unknown;quotaScope?:unknown}|undefined;
+    if(generation!==this.scopeGeneration||originalAlias&&(this.lastLease!==lease||this.alias!==originalAlias))
+      throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
     if(!raw||raw.requestId!==requestId)
       throw new BrowserError("SCOPE_UNAVAILABLE","Browser lease response was missing or stale.");
     if(raw.ok!==true){
@@ -736,8 +742,12 @@ export class BackgroundStateClient implements KeyValueStore {
       throw new BrowserError("SCOPE_UNAVAILABLE","Verified Binding reference is missing.");
     const alias={epochPrefix:raw.epochPrefix,epoch:raw.epoch as number};
     physicalLocalKey("perch:lifecycle:proof",alias); // Validate fixed schema.
-    this.alias=alias;
-    this.lastLease=claim;
+    if(alias.epoch!==claim.epoch||originalAlias&&alias.epochPrefix!==originalAlias.epochPrefix)
+      throw new BrowserError('STALE_EPOCH','Background validation changed the exact Binding.');
+    if(originalAlias)this.closeLeasePort(true);
+    this.alias=originalAlias??alias;
+    this.lastLease=originalAlias?lease:claim;
+    this.brokerRevision++;
     if(typeof this.runtime.connect==="function"){
       const port=this.runtime.connect({name:LEASE_LIFECYCLE_CHANNEL});
       port.onDisconnect.addListener(()=>{if(this.leasePort===port)this.leasePort=undefined;});
@@ -745,6 +755,7 @@ export class BackgroundStateClient implements KeyValueStore {
     }
   }
   async unbindLease(releaseGateway=false):Promise<void>{
+    this.scopeGeneration++;
     const port=this.leasePort;
     this.leasePort=undefined;
     this.lastLease=undefined;
@@ -770,6 +781,16 @@ export class BackgroundStateClient implements KeyValueStore {
       try{port?.disconnect();}catch{ /* Ignore. */ }
     }
   }
+  private rebindExact(lease:ClaimedLease,alias:VerifiedAliasRoot,generation:number,revision:number):Promise<void>{
+    if(this.lastLease!==lease||this.alias!==alias||this.scopeGeneration!==generation)
+      throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
+    if(this.brokerRevision!==revision)return Promise.resolve();
+    const pending=this.rebinding;
+    if(pending?.generation===generation&&pending.revision===revision&&pending.lease===lease)return pending.promise;
+    const flight={generation,revision,lease,promise:this.bindLeaseInternal(lease,generation,alias)};
+    this.rebinding=flight;
+    return flight.promise.finally(()=>{if(this.rebinding===flight)this.rebinding=undefined;});
+  }
   private async ask(op:StorageOperation,key?:string,value?:unknown,cursor?:string):Promise<StateResponse>{
     try{return await this.askRaw(op,key,value,cursor);}
     catch(error){
@@ -788,26 +809,24 @@ export class BackgroundStateClient implements KeyValueStore {
   }
   private async askRaw(op: StorageOperation,key?:string,value?:unknown,cursor?:string): Promise<StateResponse> {
     const requestId=crypto.randomUUID();
-    const actualKey=key===undefined?undefined:physicalLocalKey(key,this.alias);
+    const lease=this.lastLease,alias=this.alias,generation=this.scopeGeneration,revision=this.brokerRevision;
+    const actualKey=key===undefined?undefined:physicalLocalKey(key,alias);
     const request={type:REQUEST_TYPE,requestId,op,
       ...(actualKey!==undefined?{key:actualKey}:{}), ...(VALUE_OPERATIONS.has(op)?{value}:{}),
-      ...(op==="list"&&this.lastLease?{scopeRequired:true}:{}),
+      ...(op==="list"&&lease?{scopeRequired:true}:{}),
       ...(op==="list"&&cursor!==undefined?{cursor}:{})} as StateRequest;
     parseStateRequest(request);
     let raw=await this.runtime.sendMessage(request);
     if(raw&&typeof raw==="object"&&!Array.isArray(raw) &&
        (raw as Partial<StateResponse>).requestId===requestId&&
        (raw as Partial<StateResponse>).ok===false&&
-       (raw as {code?:unknown}).code==="SCOPE_UNBOUND"&&this.lastLease) {
+       (raw as {code?:unknown}).code==="SCOPE_UNBOUND"&&lease&&alias) {
       // Exactly one fresh gateway validation after background restart.
       // Never retry an unacknowledged write or a revoked permit.
-      const original=this.lastLease,previousAlias=this.alias;
-      await this.bindLease(original);
-      if(!previousAlias||!this.alias||
-         previousAlias.epochPrefix!==this.alias.epochPrefix||
-         previousAlias.epoch!==this.alias.epoch)
+      await this.rebindExact(lease,alias,generation,revision);
+      if(this.lastLease!==lease||this.alias!==alias||this.scopeGeneration!==generation)
         throw new BrowserError("STALE_EPOCH",
-          "Background restart changed the Binding; old scope not adopted.");
+          "The original storage session was replaced.");
       raw=await this.runtime.sendMessage(request);
     }
     if (!raw || typeof raw!=="object" || Array.isArray(raw))
