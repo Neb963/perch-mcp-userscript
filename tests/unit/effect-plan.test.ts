@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
 import {deriveEffectPlan,effectPlanBoundary,effectPlanSteps,filePublicationTool} from '../../packages/contracts/src/effect-plan.js';
+import {stagedPublicationPayload,type SegmentAction} from '../../packages/contracts/src/operations-v2.js';
 
 const target='w2.working.3.8';
 const fingerprint=(value:unknown)=>'v2:'+createHash('sha256').update(canonicalOperationJson(value)).digest('hex');
@@ -102,4 +103,11 @@ test('REM-R07 grouped file publication preserves the final byte identity and the
   assert.equal(filePublicationTool(transfer,{index:0,filePublication:{expectedLocalRevision,writes:[[current,byteHash]],transferId}}),'write');
   assert.equal(filePublicationTool(transfer,{index:0,filePublication:{expectedLocalRevision,writes:[[current,byteHash]],transferId:crypto.randomUUID()}}),undefined);
   assert.equal(filePublicationTool(transfer,{index:0,filePublication:{expectedLocalRevision,writes:[[current,null]],transferId}}),undefined);
+  const action:SegmentAction={index:0,filePublication:{expectedLocalRevision,expectedSourceRevision:undefined,
+    transferId:undefined,writes:[[current,byteHash]]}};
+  const scope={planDigest:'v2:'+'a'.repeat(64),target,operationId:crypto.randomUUID()};
+  const segment={kind:'source-publication' as const,sequence:0,digest:'b'.repeat(64)};
+  const serialized=JSON.parse(JSON.stringify(action)) as SegmentAction;
+  const seal=(proof:SegmentAction)=>hash(canonicalOperationJson(stagedPublicationPayload(scope,segment,proof)));
+  assert.equal(seal(action),seal(serialized));
 });

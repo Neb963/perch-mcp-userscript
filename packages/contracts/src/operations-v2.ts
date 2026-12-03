@@ -130,7 +130,8 @@ export function previewEffectExecutionPayload(scope:{target:string;operationId:s
 export function stagedPublicationPayload(input:{planDigest:string;target:string;operationId:string},
   segment:SegmentRequest,action:SegmentAction):unknown {
   if(action.filePublication)return ['file-publication-v1',input.planDigest,input.target,input.operationId,
-    segment.sequence,segment.digest,action.index,action.filePublication];
+    segment.sequence,segment.digest,action.index,action.filePublication.expectedSourceRevision??null,
+    action.filePublication.expectedLocalRevision,action.filePublication.transferId??null,action.filePublication.writes];
   return ['staged-publication-v1',input.planDigest,input.target,input.operationId,segment.sequence,
     segment.digest,action.index,action.publication?.writes];
 }

@@ -322,7 +322,7 @@ export class FilesystemV2 {
     const native = writes.some(write=>nativePath(write.path));
     const writeDigests = await Promise.all(writes.map(async (write):Promise<FilePublication['writes'][number]> =>
       [write.path, write.bytes === null ? null : await digest(write.bytes)]));
-    const prepared:FilePublication={writes:writeDigests,expectedSourceRevision:before?.nativeRevision,
+    const prepared:FilePublication={writes:writeDigests,...(before?.nativeRevision?{expectedSourceRevision:before.nativeRevision}:{}),
       expectedLocalRevision:localRevisionValue,...(scope.transferId?{transferId:scope.transferId}:{})};
     const writeSetDigest = await digest(filePublicationPayload(name,prepared));
     const authorizePublication = async () => {

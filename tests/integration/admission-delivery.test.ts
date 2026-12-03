@@ -262,7 +262,7 @@ test('REM-R07 file publication rejects substituted paths and bytes without consu
     await assert.rejects(publish(proof,'f'.repeat(64)),/SCOPE_DENIED/);
     const granted=await publish(proof);
     assert.equal(granted.sequence,0);
-    const payload=['file-publication-v1',granted.planDigest,target,operationId,0,granted.digest,0,proof];
+    const payload=['file-publication-v1',granted.planDigest,target,operationId,0,granted.digest,0,null,expectedLocalRevision,null,proof.writes];
     assert.equal(granted.stageSeal,'v2:'+digest(canonicalOperationJson(payload)));
     await assert.rejects(publish(proof),/CONFLICT/);
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'VERIFIED'}});
