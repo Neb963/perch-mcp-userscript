@@ -1367,6 +1367,7 @@ export class Workspace {
           (segment.data.kind==='read-view'||segment.data.kind==='source-publication'&&
             (op.segmentActionVersion!==2||publicationWindow&&seal.success&&seal.data.planDigest===op.effectPlanDigest))
           ?{argsDigest:op.argsDigest,segment:segment.data,...(seal.success?{seal:seal.data}:{}),
+            ...(op.segmentActionVersion===2?{prestage:true}:{}),
             ...(segment.data.kind==='source-publication'&&publicationWindow?{window:publicationWindow}:{})}:undefined;
         const parsedWriteSeg=segmentRequestSchema.safeParse(writeSegment);
         const writePublication=progress&&phase==='RUNNING'&&['page_eval','fetch_url','fetch_generator','batch'].includes(op.tool)&&op.mutating&&
@@ -1750,7 +1751,11 @@ export class Workspace {
           active.expiresAt <= Date.now() || elapsedExpired() || this.operationExpired(latest)||window.data.expiresAt<=Date.now())
         throw new ApiError('CANCELLED', 'Operation authority changed before segment delivery.', 409);
       this.traceOperation(latest,'SEGMENT_ISSUED',undefined,maintenance);
-      return json({...granted,...(segment.kind==='capture'&&op.captureFlightVersion===1?{captureFlightVersion:1}:{})});
+      const prestage=segment.kind==='read-view'&&op.segmentActionVersion===2&&actionIndex!==undefined&&
+        op.effectPlan?.actions[actionIndex]?.tool==='execute_js'&&
+        op.effectPlan.actions[actionIndex]!.segments.some(entry=>entry.kind==='source-publication');
+      return json({...granted,...(segment.kind==='capture'&&op.captureFlightVersion===1?{captureFlightVersion:1}:{}),
+        ...(prestage?{prestageCompute:true}:{})});
     }
     if (path === "/api/v1/tab/reply") {
       const operationId = id(b.operationId),

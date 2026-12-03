@@ -73,6 +73,7 @@ export type RestrictedStage={
   files:Array<RestrictedEntry&{bytes:Uint8Array|null;offset:number}>;digest:string;reserved:number;
   computeSeal?:string;
   segmentWindow?:{issuedAt:number;expiresAt:number;fence:TransactionFence};
+  beforePublicationPermit?:true;
   nativeBefore?:RestrictedNativeSnapshotStage;nativePrepared?:RestrictedNativePrepared;
   nativeDispatched?:boolean;nativeAfter?:RestrictedNativeSnapshotStage;
 };
@@ -620,7 +621,19 @@ export class RestrictedPrivateCompute{
       }
       this.drop(key,current);return {aborted:true};
     }
-    if(p.segment.sequence!==current.readSequence+1||p.segment.kind!=='source-publication')throw denied();
+    const prestaging=p.prestage===true&&p.segment.kind==='read-view'&&p.segment.sequence===current.readSequence;
+    if(prestaging){
+      if(req.action!=='begin'&&req.action!=='prepare_native'&&
+        (req.action!=='chunk'||req.phase==='native_after'))throw denied();
+    }else if(p.segment.sequence!==current.readSequence+1||p.segment.kind!=='source-publication'||
+        p.prestage===true&&(!p.seal||!p.window))throw denied();
+    const verifySeal=async(writes:StagedPublication['writes'])=>{
+      if(!p.seal)return;
+      const index=current.stepIndex??0;
+      const payload=stagedPublicationPayload({planDigest:p.seal.planDigest,target:encodeTarget(proof.scope),
+        operationId:proof.operationId},p.segment,{index,publication:{writes}});
+      if(p.seal.actionIndex!==index||p.seal.stageSeal!=='v2:'+await digest(canonicalOperationJson(payload)))throw denied();
+    };
     if(req.action==='begin'){
       if(req.files.length>current.maxWrites)throw new BrowserError('LIMIT_EXCEEDED','Private write count exceeds the admitted limit.');
       try{assertNoFilePathConflicts(req.files.map(file=>file.path));}catch{throw new BrowserError('PATH_DENIED','Invalid private write set.');}
@@ -636,16 +649,12 @@ export class RestrictedPrivateCompute{
       const nativeBytes=req.native?await parseRestrictedNativeMeta(req.native,proof.scope.nativeIdentityDigest):0;
       const writeSet=req.files.map((file):StagedPublication['writes'][number]=>[file.path,file.sha256]);
       const writeDigest=await digest(JSON.stringify([current.version,req.native?.revision??null,current.token,writeSet]));
-      if(writeDigest!==p.segment.digest)throw denied();
-      if(p.seal){
-        const index=current.stepIndex??0;
-        const payload=stagedPublicationPayload({planDigest:p.seal.planDigest,target:encodeTarget(proof.scope),
-          operationId:proof.operationId},p.segment,{index,publication:{writes:writeSet}});
-        if(p.seal.actionIndex!==index||p.seal.stageSeal!=='v2:'+await digest(canonicalOperationJson(payload)))throw denied();
-      }
+      if(!prestaging&&writeDigest!==p.segment.digest)throw denied();
+      await verifySeal(writeSet);
       await fence();assertIdle();
       if(current.stage){
-        if(current.stage.digest!==writeDigest||current.stage.computeSeal!==p.seal?.stageSeal||!sameRestrictedPublicationWindow(current.stage,p.window)||
+        if(current.stage.digest!==writeDigest||!!current.stage.beforePublicationPermit!==prestaging||
+          current.stage.computeSeal!==p.seal?.stageSeal||!sameRestrictedPublicationWindow(current.stage,p.window)||
           JSON.stringify(current.stage.files.map(({path,length,sha256})=>({path,length,sha256})))!==JSON.stringify(req.files)||
           (!!current.stage.nativeBefore!==!!req.native)||
           (req.native&&current.stage.nativeBefore&&(current.stage.nativeBefore.revision!==req.native.revision||
@@ -662,11 +671,23 @@ export class RestrictedPrivateCompute{
         reserved:nativeBytes,
       }:undefined;
       current.stage={files,digest:writeDigest,reserved:total,nativeBefore,computeSeal:p.seal?.stageSeal,
-        segmentWindow:pinRestrictedPublicationWindow(p.window)};
+        segmentWindow:pinRestrictedPublicationWindow(p.window),...(prestaging?{beforePublicationPermit:true}:{})};
       return {staged:true};
     }
     const stage=current.stage;
-    if(!stage||stage.digest!==p.segment.digest||stage.computeSeal!==p.seal?.stageSeal||!sameRestrictedPublicationWindow(stage,p.window))throw denied();
+    if(!stage||prestaging&&!stage.beforePublicationPermit)throw denied();
+    if(!prestaging){
+      if(stage.digest!==p.segment.digest)throw denied();
+      if(stage.beforePublicationPermit){
+        if(p.prestage!==true||!p.seal||!p.window)throw denied();
+        await verifySeal(stage.files.map(file=>[file.path,file.sha256]));
+        await fence();assertIdle();
+        stage.segmentWindow=pinRestrictedPublicationWindow(p.window);
+        stage.computeSeal=p.seal?.stageSeal;
+        delete stage.beforePublicationPermit;
+      }
+      if(stage.computeSeal!==p.seal?.stageSeal||!sameRestrictedPublicationWindow(stage,p.window))throw denied();
+    }
     if(req.action==='chunk'){
       const target=req.phase==='native_before'?stage.nativeBefore?.files:req.phase==='native_after'?stage.nativeAfter?.files:stage.files;
       return applyRestrictedChunk(target,req.index,req.offset,req.data,async()=>{await fence();assertIdle();});

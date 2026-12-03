@@ -131,6 +131,28 @@ test('REM-R08 the privileged root transaction rejects a queued publication after
   assert.ok((await store.list()).some(key=>key.includes(':stage:')));
 });
 
+test('REM-R08 restricted compute stages under the admitted read-view and publishes only after its exact permit',async()=>{
+  const {broker,objects,proof,prepare}=await fixture();
+  const {publication,begin,chunk,publish,token}=await prepare();
+  const reading={...proof,computePublication:{...proof.computePublication!,prestage:true as const}};
+  const authorized=publication.computePublication!,planDigest='v2:'+'d'.repeat(64),now=Date.now();
+  const payload=['staged-publication-v1',planDigest,encodeTarget(publication.scope),publication.operationId,
+    authorized.segment.sequence,authorized.segment.digest,0,[[path,begin.files[0]!.sha256]]];
+  const seal={actionIndex:0,planDigest,stageSeal:'v2:'+await digest(canonicalOperationJson(payload))};
+  const source={...publication,computePublication:{...authorized,seal,prestage:true as const,window:{issuedAt:now,expiresAt:now+5000}}};
+  try{
+    await broker.run(reading,begin,allow);
+    await broker.run(reading,chunk,allow);
+    await assert.rejects(broker.run(reading,publish,allow),{code:'SCOPE_DENIED'});
+    await assert.rejects(broker.run(publication,publish,allow),{code:'SCOPE_DENIED'});
+    const changed={...source,computePublication:{...source.computePublication,seal:{...seal,actionIndex:1}}};
+    await assert.rejects(broker.run(changed,publish,allow),{code:'SCOPE_DENIED'});
+    assert.equal((await objects.localView()).files.length,0);
+    await broker.run(source,publish,allow);
+    assert.deepEqual(await (await objects.localView()).read(path),bytes);
+  }finally{await broker.run(source,{action:'abort',token},allow).catch(()=>undefined);}
+});
+
 test('REM-R22 restricted computation keeps its elapsed deadline across authorization and a wall-clock rollback',async t=>{
   let wall=1795000000000,elapsed=100;
   t.mock.method(Date,'now',()=>wall);

@@ -36,7 +36,7 @@ export interface VerifiedOperationJournal {
   staging?: {argsDigest:string;operationKey:string;recoveryOnly:boolean};
   /** Evidence of the latest consumed segment for restricted direct compute.
    * This does not itself authorize a storage effect or disclose source. */
-  computePublication?: {argsDigest:string;segment:SegmentRequest;seal?:StagedPublicationSeal;window?:SegmentWindow};
+  computePublication?: {argsDigest:string;segment:SegmentRequest;seal?:StagedPublicationSeal;window?:SegmentWindow;prestage?:true};
   /** Evidence of admitted write-only tool authority without source reads. */
   writePublication?: {argsDigest:string;segment:SegmentRequest|null;window?:SegmentWindow};
 }

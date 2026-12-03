@@ -1326,7 +1326,7 @@ export class BrowserController {
           ...this.ids(lease),operationId,segment,...(action?{action}:{}),
         },lease.leaseCredential,{signal}) as {operationId?:unknown;sequence?:unknown;digest?:unknown;expiresAt?:number;issuedAt?:unknown;
           kind?:unknown;target?:unknown;workspaceId?:unknown;connectorId?:unknown;grantId?:unknown;bindingRevision?:unknown;epoch?:unknown;
-          actionIndex?:unknown;stageSeal?:unknown;planDigest?:unknown;captureFlightVersion?:unknown};
+          actionIndex?:unknown;stageSeal?:unknown;planDigest?:unknown;captureFlightVersion?:unknown;prestageCompute?:unknown};
         if (permit.operationId!==operationId || permit.sequence!==segment.sequence ||
             permit.digest!==inputDigest || !Number.isSafeInteger(permit.expiresAt) || permit.expiresAt!<=Date.now())
           throw new BrowserError('REVOKED','Segment receipt is unavailable or stale.');
@@ -1348,7 +1348,8 @@ export class BrowserController {
         if(captureFlight&&permit.captureFlightVersion!==1)
           throw new BrowserError('SCOPE_DENIED','The original capture flight was not granted.');
         const original=window.success?retainSegmentPermit(window.data,assertTimeAndLease,requestExpired,
-          captureFlight?segment.sequence:undefined):undefined;
+          {...(captureFlight?{captureSequence:segment.sequence}:{}),
+            ...(action&&kind==='read-view'&&permit.prestageCompute===true?{prestageCompute:true as const}:{})}):undefined;
         trace('SEGMENT_ISSUED',undefined,inputDigest);
         await assertCurrent();
         original?.assertCurrent();

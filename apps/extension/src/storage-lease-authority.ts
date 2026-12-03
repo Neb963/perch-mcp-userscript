@@ -416,13 +416,14 @@ export class FirefoxStorageLeaseAuthority {
         !operationKeySchema.safeParse(staging.operationKey).success||typeof staging.recoveryOnly!=='boolean'))return null;
       const computePublication=proof.computePublication;
       if(computePublication!==undefined&&(!computePublication||
-        Object.keys(computePublication).some(key=>!['argsDigest','segment','seal','window'].includes(key))||
+        Object.keys(computePublication).some(key=>!['argsDigest','segment','seal','window','prestage'].includes(key))||
         !['execute_js','batch'].includes(proof.tool!)||proof.phase!=='RUNNING'||!proof.mayProgress||
         !['COMPUTE','WRITE_SOURCE'].every(p=>proof.permissions!.includes(p))||
         proof.permissions.includes('READ_SOURCE')||
         !/^[a-f0-9]{64}$/.test(computePublication.argsDigest)||
         !segmentRequestSchema.safeParse(computePublication.segment).success||
         !['read-view','source-publication'].includes(computePublication.segment.kind)||
+        (computePublication.prestage!==undefined&&computePublication.prestage!==true)||
         (computePublication.seal!==undefined&&(computePublication.segment.kind!=='source-publication'||
           !stagedPublicationSealSchema.safeParse(computePublication.seal).success))||
         (computePublication.window!==undefined&&(computePublication.segment.kind!=='source-publication'||

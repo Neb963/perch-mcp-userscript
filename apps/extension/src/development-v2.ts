@@ -42,20 +42,22 @@ export async function publishViaRestrictedChannel(opts: {
   allowUncertainReadback?: boolean;
   wrapPermitError?: boolean;
   sealStagedCompute?: true;
+  prestageCompute?: true;
 }): Promise<{ revision: string; nativeRevision?: string; committed: string[] }> {
   const { channel, key, token, context, versionOrTool, writes, beforeNative, assertCurrent, onStartPublication } = opts;
   const writeSet = await Promise.all(writes.map(async (entry):Promise<StagedPublication['writes'][number]> =>
     [entry.path, entry.bytes === null ? null : await digest(entry.bytes)]));
   const beforeNativeRevision = beforeNative?.revision ?? null;
   const publication = await digest(JSON.stringify([versionOrTool, beforeNativeRevision, token, writeSet]));
-  let permit:ActiveSegmentPermit|void;
-  try {
-    permit=await context.permit('source-publication', publication,opts.sealStagedCompute?{publication:{writes:writeSet}}:undefined);
-  } catch (error) {
-    if (!opts.wrapPermitError) throw error;
-    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'REVOKED';
-    throw new ExecutionError(code, 'Staged write publication was denied or unavailable.');
-  }
+  const acquire=async()=>{
+    try{return await context.permit('source-publication',publication,opts.sealStagedCompute?{publication:{writes:writeSet}}:undefined);}
+    catch(error){
+      if(!opts.wrapPermitError)throw error;
+      const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
+      throw new ExecutionError(code,'Staged write publication was denied or unavailable.');
+    }
+  };
+  let permit=opts.prestageCompute?undefined:await acquire();
   await assertCurrent();
   const uploadChunks = async (phase: 'write' | 'native_before' | 'native_after', entries: readonly { bytes: Uint8Array | null }[]) => {
     for (const [index, entry] of entries.entries()) {
@@ -85,6 +87,7 @@ export async function publishViaRestrictedChannel(opts: {
     const stage = await channel(key, { action: 'begin', token, files: fileHeaders }) as { staged?: unknown } | null;
     if (stage?.staged !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted staging acknowledgement is invalid.');
     await uploadChunks('write', writes);
+    if(opts.prestageCompute)permit=await acquire();
     await assertCurrent();
     permit?.consume();
     onStartPublication();
@@ -102,6 +105,7 @@ export async function publishViaRestrictedChannel(opts: {
   await assertCurrent();
   const prepared = await channel(key, { action: 'prepare_native', token }) as { prepared?: unknown } | null;
   if (prepared?.prepared !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted native checkpoint acknowledgement is invalid.');
+  if(opts.prestageCompute)permit=await acquire();
   const nativeWrites = writes.filter(w => native(w.path));
   let nativeResult: Awaited<ReturnType<typeof context.vfs.adapter.applyFiles>>;
   let dispatched = false;
@@ -482,7 +486,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
       beforeNative:before?{identity:before.identity,revision:beforeNativeRevision!,files:before.files}:null,
       assertCurrent:assertComputeCurrent,
       onStartPublication:()=>{publicationStarted=true;},
-      allowUncertainReadback:true,wrapPermitError:true,sealStagedCompute:true,
+      allowUncertainReadback:true,wrapPermitError:true,sealStagedCompute:true,prestageCompute:viewPermit?.prestageCompute,
     });
     revision=published.revision;
   }else{
