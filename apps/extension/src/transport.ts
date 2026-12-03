@@ -104,6 +104,7 @@ export class GatewayTransport {
       elapsedMs: 0, status: 0, code: stage + ':' + code });
   }
   private pairing?: Pairing;
+  private verifiedBackgroundOrigin?:string;
   private readonly legacyPairingInstanceId=crypto.randomUUID();
   private suggestedOrigin = "";
   private lastGatewayPolicy?: { providerWritesEnabled: boolean; nativeActionsEnabled: boolean | null; observedAt: number };
@@ -117,7 +118,7 @@ export class GatewayTransport {
     private readonly store: KeyValueStore,
     private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args),
     private readonly socketFactory?: (url: string, protocols: string[]) => NotificationSocket,
-    private readonly requireInstallationIdentity=false,
+    private readonly mode:'direct'|'firefox-background'='direct',
   ) {}
   async initialize(): Promise<void> {
     const suggestion = await this.store.get<string>("perch:suggested-origin");
@@ -148,7 +149,7 @@ export class GatewayTransport {
         gatewayOrigin(stored.origin) !== stored.origin ||
         !stored.adminCredential ||
         !stored.executionCredential ||
-        (this.requireInstallationIdentity&&stored.browserInstallationId!==await this.installationId())
+        (this.mode==='firefox-background'&&stored.browserInstallationId!==await this.installationId())
       )
         throw new TransportError(
           "INCOMPATIBLE_VERSION",
@@ -168,7 +169,7 @@ export class GatewayTransport {
   async installationId(): Promise<string> {
     let id = await this.store.get<string>("perch:installation-id");
     if (!id) {
-      if(this.requireInstallationIdentity)
+      if(this.mode==='firefox-background')
         throw new TransportError('ACTIVATION_IDENTITY_MISMATCH','Open Firefox Setup to recover the existing installation identity.');
       id = crypto.randomUUID();
       await this.store.set("perch:installation-id", id);
@@ -188,6 +189,18 @@ export class GatewayTransport {
        (raw as Record<string,unknown>).xpiStorageScopeVersion!==1)
       throw new TransportError("INCOMPATIBLE_VERSION",
         "Gateway lacks safe XPI writer fencing; no lease claim was attempted.");
+  }
+  private async requireBackgroundGateway(origin:string):Promise<void>{
+    if(this.mode!=='firefox-background'||this.verifiedBackgroundOrigin===origin)return;
+    let response:unknown;
+    try{response=await this.send(origin,'GET','/live');}
+    catch(error){
+      if(!(error instanceof TransportError)||error.code!=='SCOPE_DENIED')throw error;
+    }
+    if(!response||typeof response!=='object'||
+        (response as Record<string,unknown>).xpiBackgroundGatewayVersion!==1)
+      throw new TransportError('INCOMPATIBLE_VERSION','The Gateway needs the release that supports private Firefox background commands.');
+    this.verifiedBackgroundOrigin=origin;
   }
   async health(origin = this.pairing?.origin): Promise<unknown> {
     if (!origin)
@@ -219,6 +232,7 @@ export class GatewayTransport {
         "Disconnect the existing gateway before pairing another.",
       );
     const browserInstallationId = await this.installationId();
+    await this.requireBackgroundGateway(approvedOrigin);
     const result = (await this.send(
       approvedOrigin,
       "POST",
@@ -299,6 +313,8 @@ export class GatewayTransport {
         "AUTH_REQUIRED",
         "Pair this browser with the gateway.",
       );
+    await this.requireBackgroundGateway(paired.origin);
+    if(this.pairing!==paired)throw new TransportError('PAIRING_APPROVAL_REQUIRED','The Gateway pairing changed before the request.');
     return this.send(
       paired.origin,
       method,
@@ -315,12 +331,15 @@ export class GatewayTransport {
   async exportResources(): Promise<Uint8Array> {
     if (!this.pairing)
       throw new TransportError("AUTH_REQUIRED", "Pair this browser first.");
+    const pairing=this.pairing;
+    await this.requireBackgroundGateway(pairing.origin);
+    if(this.pairing!==pairing)throw new TransportError('PAIRING_APPROVAL_REQUIRED','The Gateway pairing changed before export.');
     return (await this.send(
-      this.pairing.origin,
+      pairing.origin,
       "GET",
       "/api/v1/admin/resources/export",
       undefined,
-      this.pairing.adminCredential,
+      pairing.adminCredential,
       true,
     )) as Uint8Array;
   }
@@ -332,6 +351,7 @@ export class GatewayTransport {
         "Use a fresh43–256character recovery secret.",
       );
     const browserInstallationId = await this.installationId();
+    await this.requireBackgroundGateway(approved);
     const value = (await this.send(approved, "POST", "/api/v1/admin/recover", {
       recoverySecret,
       browserInstallationId,
@@ -430,6 +450,7 @@ export class GatewayTransport {
     const headers = new Headers({
       Accept: binary ? "application/zip" : "application/json",
     });
+    if(this.mode==='firefox-background')headers.set('X-Perch-Firefox-Control','1');
     if (body !== undefined) headers.set("Content-Type", "application/json");
     if (credential) headers.set("Authorization", `Bearer ${credential}`);
     if (!["GET", "HEAD"].includes(method))

@@ -55,6 +55,12 @@ interface Configuration {
   resources: string[];
   assignmentContractVersion: 1|2;
 }
+function firefoxBackgroundIngress(request:Request,url:URL):boolean{
+  if(request.method==='OPTIONS'||request.headers.get('X-Perch-Firefox-Control')!=='1'||
+      !/^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.headers.get('origin')??''))return false;
+  if(request.method==='GET'&&(url.pathname==='/live'||url.pathname==='/health'))return true;
+  return url.pathname.startsWith('/api/v1/admin/')||url.pathname.startsWith('/api/v1/tab/');
+}
 /**
  * Privileged installation routes remain Perchance-origin-only.
  *
@@ -77,6 +83,9 @@ export function allowedOrigin(
     return (!o||o==='null')&&request.headers.get('sec-fetch-site')!=='cross-site';
   }
   if (!o) return true;
+  // The packaged background has Firefox host access. Gateway credentials,
+  // native lease proofs and bootstrap/recovery secrets still authorize each action.
+  if(firefoxBackgroundIngress(request,url))return true;
   if (
     o === "https://perchance.org" ||
     o === issuer ||
@@ -116,7 +125,8 @@ function cors(
   if(response.status===101)return response;
   const o = request.headers.get("origin");
   const headers = new Headers(response.headers);
-  if(new URL(request.url).pathname==='/authorize/complete'){
+  const url=new URL(request.url);
+  if(url.pathname==='/authorize/complete'||firefoxBackgroundIngress(request,url)){
     for(const name of [...headers.keys()])if(name.startsWith('access-control-'))headers.delete(name);
   }else if (o && o !== "null" && allowedOrigin(request, env, issuer)) {
     headers.set("Access-Control-Allow-Origin", o);
@@ -481,7 +491,7 @@ async function route(
   if (path === "/live")
     return json({ ok: true, version: VERSION, role: "worker-liveness",
       automaticRetirementSupported:true,
-      xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1,
+      xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1,xpiBackgroundGatewayVersion:1,
       xpiStorageDiagnosticsVersion:2,...gatewayBuildIdentity(env) });
   if (path === "/health") {
     const probe = await probeRegistryHealth(() => registry(env).fetch(

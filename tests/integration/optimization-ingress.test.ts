@@ -32,3 +32,31 @@ test('terminal receipt arriving before delayed dispatch cannot later consume a p
     assert.equal((await h.status(f,operationId)).status,'CANCELLED');
   } finally {await h.close();}
 });
+
+test('REM-R40 background Gateway ingress requires normal credentials and supplies no CORS access',async()=>{
+  const h=await createCapacityHarness(0);
+  try{
+    const base='https://capacity.test',origin='moz-extension://'+crypto.randomUUID();
+    const authorization='Bearer '+h.syntheticPairing().adminCredential;
+    const recognized={Origin:origin,'X-Perch-Firefox-Control':'1'};
+    const live=await h.mf.dispatchFetch(base+'/live',{headers:recognized});
+    assert.equal(live.status,200);
+    assert.equal((await live.json() as {xpiBackgroundGatewayVersion?:number}).xpiBackgroundGatewayVersion,1);
+    const get=(headers:Record<string,string>)=>h.mf.dispatchFetch(base+'/api/v1/admin/state',{headers});
+    const access=await get({...recognized,Authorization:authorization});
+    assert.equal(access.status,200);
+    assert.equal(access.headers.get('Access-Control-Allow-Origin'),null);
+    assert.equal((await get(recognized)).status,401);
+    assert.equal((await get({...recognized,Authorization:'Bearer '+'z'.repeat(43)})).status,401);
+    assert.equal((await get({Origin:origin,Authorization:authorization})).status,403);
+    assert.equal((await get({...recognized,Origin:'https://outside.test',Authorization:authorization})).status,403);
+    const preflight=await h.mf.dispatchFetch(base+'/api/v1/admin/state',{method:'OPTIONS',headers:{...recognized,
+      'Access-Control-Request-Method':'GET','Access-Control-Request-Headers':'authorization, x-perch-firefox-control'}});
+    assert.equal(preflight.status,403);
+    assert.equal(preflight.headers.get('Access-Control-Allow-Origin'),null);
+    const completion=await h.mf.dispatchFetch(base+'/authorize/complete',{method:'POST',headers:{...recognized,
+      'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({id:'ignored',handle:'ignored'})});
+    assert.equal(completion.status,403);
+    assert.equal(completion.headers.get('Access-Control-Allow-Origin'),null);
+  }finally{await h.close();}
+});

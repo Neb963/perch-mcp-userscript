@@ -25,11 +25,14 @@ test('REM-R40 background Gateway commands preserve paired credentials without re
   const observed:{path:string;authorization:string|null}[]=[];
   let settlePoll:(()=>void)|undefined;
   const pollStarted=new Promise<void>(resolve=>{settlePoll=resolve;});
+  let backgroundSupported=true;
   const fetcher:typeof fetch=async(input,init)=>{
     const address=new URL(String(input)),headers=new Headers(init?.headers);
     assert.equal(address.origin,origin);
     assert.equal(init?.redirect,'error');
+    assert.equal(headers.get('X-Perch-Firefox-Control'),'1');
     observed.push({path:address.pathname,authorization:headers.get('Authorization')});
+    if(address.pathname==='/live')return Response.json(backgroundSupported?{ok:true,xpiBackgroundGatewayVersion:1}:{ok:true});
     if(address.pathname==='/api/v1/admin/recover')return Response.json(next);
     if(address.pathname==='/api/v1/admin/resources/export')return new Response(new Uint8Array([0,5,255]));
     if(address.pathname==='/api/v1/tab/poll'){
@@ -72,6 +75,7 @@ test('REM-R40 background Gateway commands preserve paired credentials without re
   assert.deepEqual(persisted,{...prior,...next,pairingInstanceId:client.configuration().pairingInstanceId});
   assert.notEqual(persisted?.pairingInstanceId,prior.pairingInstanceId);
   assert.deepEqual(observed,[
+    {path:'/live',authorization:null},
     {path:'/api/v1/admin/state',authorization:'Bearer '+prior.adminCredential},
     {path:'/api/v1/tab/rebind-proof',authorization:'Bearer '+prior.executionCredential},
     {path:'/api/v1/admin/resources/export',authorization:'Bearer '+prior.adminCredential},
@@ -85,6 +89,11 @@ test('REM-R40 background Gateway commands preserve paired credentials without re
   installGatewayControl(runtime,store,verified,()=>{pairingChanges++;},fetcher);
   const restarted=new BackgroundGatewayClient(runtime);
   await restarted.initialize();
+  backgroundSupported=false;
+  const beforeUnsupported=observed.length;
+  await assert.rejects(restarted.request('GET','/api/v1/admin/state'),{code:'INCOMPATIBLE_VERSION'});
+  assert.deepEqual(observed.slice(beforeUnsupported),[{path:'/live',authorization:null}]);
+  backgroundSupported=true;
   assert.equal(restarted.configuration().pairingInstanceId,persisted?.pairingInstanceId);
   assert.deepEqual(await restarted.request('GET','/api/v1/admin/state'),{exact:true});
   assert.equal(observed.at(-1)?.authorization,'Bearer '+next.adminCredential);

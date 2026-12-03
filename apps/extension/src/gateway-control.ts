@@ -52,7 +52,7 @@ function safeFailure(error:unknown):{code:string;status:number;message:string;tr
 /** Fixed Gateway actions for verified isolated editors. Pairing credentials stay in the background. */
 export function installGatewayControl(runtime:ExtensionRuntime,store:KeyValueStore,verify:SenderCheck,
   onPairingChange:()=>void,fetcher?:typeof fetch):void {
-  const gateway=new GatewayTransport(store,fetcher,undefined,true);
+  const gateway=new GatewayTransport(store,fetcher,undefined,'firefox-background');
   const active=new Map<string,AbortController>();
   let initializing:Promise<void>|undefined,pairingBusy=false;
   runtime.onMessage.addListener((raw,sender)=>{

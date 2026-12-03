@@ -2825,6 +2825,14 @@
       "description": "Verify closed transition commands, namespace isolation and preservation of malformed retained records"
     },
     {
+      "id": "SCOPE-007:background-gateway-ingress",
+      "clauses": ["SCOPE-007"],
+      "tier": "Integration",
+      "file": "tests/integration/optimization-ingress.test.ts",
+      "name": "REM-R40 background Gateway ingress requires normal credentials and supplies no CORS access",
+      "description": "Verify negotiated Firefox ingress uses ordinary credential validation and preserves page CORS boundaries"
+    },
+    {
       "id": "SCOPE-007:background-gateway-control",
       "clauses": ["SCOPE-007"],
       "tier": "Unit",
