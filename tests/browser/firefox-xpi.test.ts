@@ -290,14 +290,22 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
       assert.equal(verifyWritten.isError, false, JSON.stringify(verifyWritten));
       assert.match(JSON.stringify(payloadOf(verifyWritten)), /animal.*otter.*:21/);
 
-      const computeTimeout = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+      // Give the parent time to deliver the QuickJS watchdog's own receipt.
+      // The parent Operation deadline independently fences delivery.
+      const computeTimeout = await h.mcpCall(dev.connectorId, dev.accessToken, 'batch', {
         target: dev.target,
         operationKey: `k2.${Date.now()}.${randomUUID()}`,
-        js: 'while (true) {}',
-        timeoutMs: 1500,
-        access: {},
+        timeoutMs: 15000,
+        actions: [{tool:'execute_js',args:{js:'while (true) {}',timeoutMs:1500,access:{}}}],
       });
-      assert.equal(errorCodeOf(computeTimeout), 'TIMEOUT');
+      assert.equal(computeTimeout.structuredContent.phase,'REJECTED');
+      assert.equal(computeTimeout.structuredContent.effectState,'NONE');
+      const steps=payloadOf(computeTimeout).steps as Array<{index:number;status:string;effectState:string;code:string}>;
+      assert.equal(steps.length,1);
+      assert.equal(steps[0]?.index,0);
+      assert.equal(steps[0]?.status,'REJECTED');
+      assert.equal(steps[0]?.effectState,'NONE');
+      assert.equal(steps[0]?.code,'TIMEOUT');
     });
   } finally {
     await h.close();
