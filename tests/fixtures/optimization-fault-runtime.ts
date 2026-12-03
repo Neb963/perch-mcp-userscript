@@ -82,7 +82,7 @@ class FixtureObject {
         grants:ids.map(id=>db.get('grant/'+id)),quota:quotaTable.length?db.query('SELECT key,phase,credential_epoch FROM registry_grant_quota_v2 ORDER BY key'):[]});
     }
     if(path==='/__fixture_grant_quota_history'&&this.kind==='registry'){
-      const {action}=await request.json() as {action:'seed'|'status'|'legacy-write'};
+      const {action,deadline}=await request.json() as {action:'seed'|'status'|'legacy-write'|'legacy-due-write';deadline?:number};
       const db=new SqlRecords(this.state.storage),prefix='grant/fixture-quota-history-';
       if(action==='seed')db.transaction(()=>{
         for(let i=0;i<130;i++){
@@ -100,12 +100,31 @@ class FixtureObject {
         db.query("INSERT INTO registry_entity_v1 VALUES(?,'grant',?,?,'history-only','active',0,NULL,NULL)",key,expiresAt,expiresAt);
         db.query('DELETE FROM registry_dirty_v1 WHERE key=?',key);
       });
+      if(action==='legacy-due-write'&&typeof deadline==='number'&&Number.isSafeInteger(deadline))db.transaction(()=>{
+        const consents=[['fixture-older-provisional',1],['fixture-epoch-unverified',2]] as const;
+        for(const [id,epoch] of consents){
+          const key='grant/'+id;
+          db.put(key,{id,agentId:'history-only',workspaceId:'',bindingRevision:0,contractVersion:2,credentialEpoch:epoch,
+            state:'active',clientId:'history-only',permissions:[],expiresAt:null,authorizationReservationExpiresAt:deadline,revision:1});
+          // Earlier compatible writers maintain their known projections and consume both their hints.
+          db.query("INSERT INTO registry_entity_v1 VALUES(?,'grant',?,?,'','active',0,NULL,NULL)",key,deadline,deadline);
+          db.query("INSERT INTO registry_grant_quota_v2 VALUES(?,'provisional',?,?)",key,deadline,epoch);
+          db.query('DELETE FROM registry_dirty_v1 WHERE key=?',key);
+          db.query('DELETE FROM registry_grant_quota_dirty_v2 WHERE key=?',key);
+        }
+      });
       const cursorTable=db.query("SELECT name FROM sqlite_master WHERE name='registry_grant_quota_progress_v2'");
       const progress=cursorTable.length?db.query<{cursor:string|null}>('SELECT cursor FROM registry_grant_quota_progress_v2 WHERE id=1')[0]:undefined;
+      const dueTable=db.query("SELECT name FROM sqlite_master WHERE name='registry_grant_due_progress_v3'");
+      const due=dueTable.length?{
+        cursor:db.query<{cursor:string|null}>('SELECT cursor FROM registry_grant_due_progress_v3 WHERE id=1')[0]!.cursor,
+        projected:db.query<{count:number}>('SELECT count(*) AS count FROM registry_grant_due_v3')[0]!.count,
+        dirty:db.query<{count:number}>('SELECT count(*) AS count FROM registry_grant_due_dirty_v3')[0]!.count,
+      }:null;
       const records=db.keys(prefix).map(key=>db.get(key));
       const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(records)));
       return Response.json({count:records.length,cursor:progress?.cursor??null,ready:progress?.cursor===null,
-        digest:Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('')});
+        due,digest:Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('')});
     }
     if(path==='/__fixture_finite_v2_grant'&&this.kind==='registry'){
       const {grantId,expiresAt}=await request.json() as {grantId:string;expiresAt:number};

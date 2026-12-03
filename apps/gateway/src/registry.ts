@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, LEGACY_ACCESS_TOKEN_TTL_SECONDS,
-  LEGACY_CONSENT_TTL_SECONDS, MAX_PENDING_AUTHORIZATION_CODES, grantCleanupDue, grantIsActive, grantLifetimeValid, grantSdkSealValid,
+  LEGACY_CONSENT_TTL_SECONDS, MAX_PENDING_AUTHORIZATION_CODES, grantCleanupDue, grantEpochStatus, grantIsActive, grantLifetimeValid, grantSdkSealValid,
   persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
@@ -126,13 +126,6 @@ function exactGrantScope(key:string,grant:GrantRecord):boolean {
       typeof grant.workspaceId==='string'&&grant.workspaceId.length>0&&
       Number.isSafeInteger(grant.bindingRevision)&&grant.bindingRevision>0);
 }
-function grantEpochStatus(grant:GrantRecord,currentEpoch:number):'SUPERSEDED'|'UNVERIFIED'|undefined {
-  if(grant.credentialEpochQuarantined===true)return 'UNVERIFIED';
-  const epoch=grant.credentialEpoch;
-  if(epoch===undefined&&grant.contractVersion===undefined)return undefined;
-  if(typeof epoch!=='number'||!Number.isSafeInteger(epoch)||epoch<1||epoch>currentEpoch)return 'UNVERIFIED';
-  return epoch<currentEpoch?'SUPERSEDED':undefined;
-}
 function projectGrant(grant:GrantRecord,currentEpoch:number) {
   const {sdkGrantId:_,sdkTokenGeneration:_generation,sdkReconcileAt:_next,sdkCleanupCheckedAt:_check,...visible}=grant;
   const credentialStatus=grant.state==='active'?grantEpochStatus(grant,currentEpoch):undefined;
@@ -227,14 +220,17 @@ export class Registry {
   }
   private cleanup(): void {
     const now = Date.now();
+    let epoch:number|undefined;
+    const currentEpoch=()=>epoch??=this.core().credentialEpoch;
     for (const key of this.catalog.due("approval",now))
       if (this.db.get<{ expiresAt: number }>(key).expiresAt < now)
         this.db.delete(key);
-    for (const key of this.catalog.due("grant",now)) {
+    for (const key of this.catalog.dueGrants(now,currentEpoch)) {
       const grant = this.db.get<GrantRecord>(key);
-      if(grant&&grantCleanupDue(grant,now)){
+      if(grant&&grantCleanupDue(grant,now)&&
+          (grant.state==='revoked'||grantEpochStatus(grant,currentEpoch())===undefined)){
         this.db.delete(key);
-        this.catalog.recordGrantQuotaChange(key);
+        this.catalog.recordGrantLifecycleChange(key);
       }
       else if(grant)this.catalog.refreshGrantProjection(key);
     }
@@ -292,6 +288,8 @@ export class Registry {
       this.db.transaction(()=>this.cleanup());
       try{if(this.catalog.grantQuotaProjectionPending())this.catalog.advanceGrantQuotaProjection();}
       catch{ /* OAuth allocation fails closed independently of receipt and storage maintenance. */ }
+      try{if(this.catalog.grantDueProjectionPending())this.catalog.advanceGrantDueProjection();}
+      catch{ /* Compatibility cleanup retains canonical authority while projection resumes. */ }
       await this.advanceOAuthLifecycle();
       this.advanceStorage();
       await this.scheduleCleanup();
@@ -303,18 +301,20 @@ export class Registry {
     const {sdkReconcileAt:_,...original}=grant;
     const key='grant/'+grant.id;
     this.db.put(key,{...original,sdkGrantId,sdkTokenGeneration:sealed,sdkTokenSealedAt:Date.now()});
-    if(!grantSdkSealValid(grant))this.catalog.recordGrantQuotaChange(key);
+    if(!grantSdkSealValid(grant))this.catalog.recordGrantLifecycleChange(key);
   }
   private async advanceOAuthLifecycle():Promise<void> {
     const now=Date.now();
-    const pending=this.catalog.due('grant',now).map(key=>this.db.get<GrantRecord|undefined>(key)).filter(
+    const currentEpoch=this.core().credentialEpoch;
+    const pending=this.catalog.dueGrants(now,()=>currentEpoch,true).map(key=>this.db.get<GrantRecord|undefined>(key)).filter(
       (grant):grant is GrantRecord&{sdkGrantId:string;sdkReconcileAt:number}=>!!grant?.sdkGrantId&&
-        Number.isSafeInteger(grant.sdkReconcileAt)&&grant.sdkReconcileAt!<=now).slice(0,4);
+        Number.isSafeInteger(grant.sdkReconcileAt)&&grant.sdkReconcileAt!<=now&&
+        (grant.state==='revoked'?grant.sdkCleanupPending===true:grantEpochStatus(grant,currentEpoch)===undefined&&
+          grant.authorizationCodeExchangeStarted===true&&!grantSdkSealValid(grant))).slice(0,4);
     for(const grant of pending){
       let generation:string|undefined, cleanup:{complete:boolean;removed:number}|undefined;
       try {
-        if(grant.state==='active'&&grant.authorizationCodeExchangeStarted&&!grantSdkSealValid(grant)&&
-            grantEpochStatus(grant,this.core().credentialEpoch)===undefined)
+        if(grant.state==='active')
           generation=await inspectSdkExchange(this.env,grant,now);
         if(grant.state==='revoked'&&grant.sdkCleanupPending)
           cleanup=await removeRevokedSdkRecords(this.env,grant);
@@ -323,16 +323,17 @@ export class Registry {
         const key='grant/'+grant.id,current=this.db.get<GrantRecord|undefined>(key);
         if(!current||current.revision!==grant.revision||current.sdkGrantId!==grant.sdkGrantId||
            current.sdkReconcileAt!==grant.sdkReconcileAt||current.state!==grant.state)return;
+        if(current.state==='active'&&grantEpochStatus(current,this.core().credentialEpoch)!==undefined)return;
         if(generation){this.storeSdkSeal(current,grant.sdkGrantId,generation);return;}
         if(cleanup?.complete&&cleanup.removed===0&&current.sdkCleanupCheckedAt!==undefined&&
            now>=current.sdkCleanupCheckedAt+60_000){
           const {sdkCleanupPending:_,sdkCleanupCheckedAt:_checked,sdkReconcileAt:_next,...retained}=current;
-          this.db.put(key,retained);
+          this.putGrant(key,retained);
           return;
         }
         const {sdkCleanupCheckedAt:_old,...retained}=current;
         const checkedAt=cleanup?.complete?now:undefined;
-        this.db.put(key,{...retained,sdkReconcileAt:now+(cleanup?.complete?60_000:5000),
+        this.putGrant(key,{...retained,sdkReconcileAt:now+(cleanup?.complete?60_000:5000),
           ...(checkedAt===undefined?{}:{sdkCleanupCheckedAt:checkedAt})});
       });
     }
@@ -345,8 +346,8 @@ export class Registry {
   private async reconcileCleanupAlarm():Promise<void> {
     const existing=await this.state.storage.getAlarm();
     const now=Date.now();
-    const due=Math.min(this.catalog.nextDue()??Infinity,
-      this.storagePending()||this.catalog.grantQuotaProjectionPending()?now+1000:Infinity);
+    const due=Math.min(this.catalog.nextDue(()=>this.core().credentialEpoch)??Infinity,
+      this.storagePending()||this.catalog.grantQuotaProjectionPending()||this.catalog.grantDueProjectionPending()?now+1000:Infinity);
     if(!Number.isFinite(due)){if(existing!==null)await this.state.storage.deleteAlarm();return;}
     const next=Math.max(now+1000,due+1);
     if(existing===null||existing<=now||next<existing)await this.state.storage.setAlarm(next);
@@ -383,8 +384,10 @@ export class Registry {
     return a;
   }
   private putGrant(key:string,grant:GrantRecord):void {
-    this.db.put(key,grant);
-    this.catalog.recordGrantQuotaChange(key);
+    this.db.transaction(()=>{
+      this.db.put(key,grant);
+      this.catalog.recordGrantLifecycleChange(key);
+    });
   }
   private revokeRecoveredGrant(key:string,grant:GrantRecord,cause:'CREDENTIAL_RECOVERY'|'SUPERSEDED_CREDENTIAL_EPOCH',now:number):void {
     this.putGrant(key,{...grant,state:'revoked',revokedAt:now,revocationCause:cause,revision:nextGeneration(grant.revision),
@@ -963,7 +966,8 @@ export class Registry {
         if(!grant||b.userId!=='operator'||grant.clientId!==b.clientId||grant.sdkGrantId&&grant.sdkGrantId!==sdkGrantId)
           throw new ApiError('REVOKED','The original SDK Grant identity is unavailable.',403);
         if(path==='/internal/oauth/exchange-seal'){
-          if(!grantIsActive(grant)||b.grantType==='authorization_code'&&!grant.authorizationCodeExchangeStarted)
+          if(!grantIsActive(grant)||grantEpochStatus(grant,this.core().credentialEpoch)!==undefined||
+              b.grantType==='authorization_code'&&!grant.authorizationCodeExchangeStarted)
             throw new ApiError('REVOKED','The original Grant cannot accept a token seal.',403);
           if(typeof b.generation!=='string'||!/^[a-f0-9]{64}$/.test(b.generation)||
              !['authorization_code','refresh_token'].includes(String(b.grantType)))
@@ -982,7 +986,7 @@ export class Registry {
             throw new ApiError('CONFLICT','SDK cleanup requires a committed revocation fence.',409);
           if(grant.sdkCleanupPending){
             const now=Date.now();
-            this.db.put(key,{...grant,sdkCleanupCheckedAt:now,sdkReconcileAt:now+60_000});
+            this.putGrant(key,{...grant,sdkCleanupCheckedAt:now,sdkReconcileAt:now+60_000});
           }
         }
         return {ok:true};

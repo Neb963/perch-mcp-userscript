@@ -279,6 +279,43 @@ test('REM-R23 the cold alarm reclaims one hundred abandoned code reservations wi
     }finally{await h.close();}
   });
 
+test('REM-R23 the due projection survives cold replay and independently discovers reservations from older writers',async()=>{
+  const {h,fixture,grants}=await lifecycleFixture();
+  try{
+    const snapshot=async(action:'seed'|'status'|'legacy-due-write',deadline?:number)=>
+      await h.internal(h.registry,'/__fixture_grant_quota_history',{action,deadline}) as {
+        count:number;digest:string;due:{cursor:string|null;projected:number;dirty:number};
+      };
+    const approval=await approveSyntheticOfflineAccess(h,fixture);
+    assert.equal((await approval.complete()).status,302);
+    const now=Date.now()+3_600_000;
+    await h.internal(h.registry,'/__fixture_faults',{now,clearAlarm:true});
+    const original=await snapshot('seed');
+    assert.equal(original.count,130);
+    assert.equal((await h.internal(h.registry,'/__fixture_alarm',{})).ok,true);
+    assert.equal((await snapshot('status')).due.projected,64);
+    await h.internal(h.registry,'/__fixture_restart',{});
+    assert.equal((await h.internal(h.registry,'/__fixture_alarm',{})).ok,true);
+    assert.equal((await snapshot('status')).due.projected,128);
+    assert.equal((await h.internal(h.registry,'/__fixture_alarm',{})).ok,true);
+    assert.deepEqual((await snapshot('status')).due,{cursor:null,projected:130,dirty:0});
+    assert.equal((await snapshot('status')).digest,original.digest);
+
+    const deadline=now+120_000;
+    assert.deepEqual((await snapshot('legacy-due-write',deadline)).due,{cursor:null,projected:130,dirty:2});
+    assert.equal((await h.internal(h.registry,'/__fixture_alarm',{})).ok,true);
+    assert.deepEqual((await snapshot('status')).due,{cursor:null,projected:132,dirty:0});
+    await h.internal(h.registry,'/__fixture_restart',{});
+    await h.internal(h.registry,'/__fixture_faults',{now:deadline+1});
+    assert.equal((await h.internal(h.registry,'/__fixture_alarm_if_due',{})).fired,true);
+    const retained=await grants();
+    assert.ok(!retained.some(grant=>grant.id==='fixture-older-provisional'));
+    assert.ok(retained.some(grant=>grant.id==='fixture-epoch-unverified'&&grant.credentialStatus==='UNVERIFIED'));
+    assert.deepEqual((await snapshot('status')).due,{cursor:null,projected:131,dirty:0});
+    assert.equal((await snapshot('status')).digest,original.digest);
+  }finally{await h.close();}
+});
+
 test('REM-R23 the cold alarm seals a persisted SDK exchange after its first lifecycle callback failed',async()=>{
   const {h,fixture,grants,token}=await lifecycleFixture();
   try{

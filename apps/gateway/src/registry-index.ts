@@ -1,6 +1,6 @@
 import { SqlRecords } from "./sql.js";
 import { ApiError } from "./common.js";
-import { grantLifetimeValid, grantQuotaProjection, grantReservationDeadline, grantRetainedAfterRecovery } from './oauth-lifetime.js';
+import { grantDueDates, grantEpochStatus, grantLifetimeValid, grantQuotaProjection, grantReservationDeadline } from './oauth-lifetime.js';
 import { CanonicalActivity, type ActivityStorageMode, type ActivityMigrationStatus, type ActivityPage } from "./activity-storage.js";
 type Event = Record<string,unknown>;
 type Key = { key: string };
@@ -21,12 +21,15 @@ export class RegistryIndex {
   private readonly activityMode: ActivityStorageMode;
   private grantQuotaTables:number;
   private grantQuotaReady=false;
+  private grantDueTables:number;
+  private grantDueReady=false;
   constructor(private db:SqlRecords, options: {activityStorageMode?: string} = {}) {
     const mode = options.activityStorageMode ?? "legacy";
     if (!["legacy", "prepare", "native"].includes(mode)) throw new ApiError("INCOMPATIBLE_VERSION", "Unrecognized canonical storage mode.", 409);
     this.activityMode = mode as ActivityStorageMode;
-    const tables = db.query<{name:string}>("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('registry_index_version_v1','canonical_activity_meta_v2','canonical_activity_source_v2','canonical_activity_v2','registry_grant_quota_v2','registry_grant_quota_progress_v2','registry_grant_quota_dirty_v2')");
+    const tables = db.query<{name:string}>("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('registry_index_version_v1','canonical_activity_meta_v2','canonical_activity_source_v2','canonical_activity_v2','registry_grant_quota_v2','registry_grant_quota_progress_v2','registry_grant_quota_dirty_v2','registry_grant_due_v3','registry_grant_due_progress_v3','registry_grant_due_dirty_v3')");
     this.grantQuotaTables=tables.filter(row=>row.name.startsWith('registry_grant_quota_')).length;
+    this.grantDueTables=tables.filter(row=>row.name.startsWith('registry_grant_due_')).length;
     const canonicalTables=tables.filter(row=>row.name.startsWith("canonical_activity_"));
     if(canonicalTables.length!==0&&canonicalTables.length!==3)throw new Error("SQLITE_RECORD_CORRUPT");
     if (mode !== "legacy" || tables.some(row => row.name === "canonical_activity_meta_v2")) this.canonicalActivity = new CanonicalActivity(db);
@@ -71,8 +74,11 @@ export class RegistryIndex {
       key,quota.state,quota.expiresAt,quota.credentialEpoch);
     this.db.query('DELETE FROM registry_grant_quota_dirty_v2 WHERE key=?',key);
   }
-  recordGrantQuotaChange(key:string):void {
-    if(this.grantQuotaTables===3)this.projectGrantQuota(key,this.db.get<Event>(key));
+  recordGrantLifecycleChange(key:string):void {
+    if(this.grantQuotaTables!==3&&this.grantDueTables!==3)return;
+    const record=this.db.get<Event>(key);
+    if(this.grantQuotaTables===3)this.projectGrantQuota(key,record);
+    if(this.grantDueTables===3)this.projectGrantDue(key,record);
   }
   private refreshGrantQuotaChanges():boolean {
     const changes=this.db.query<Key>('SELECT key FROM registry_grant_quota_dirty_v2 ORDER BY key LIMIT 65');
@@ -113,6 +119,67 @@ export class RegistryIndex {
   grantQuotaProjectionPending():boolean {
     if(this.grantQuotaReady||this.grantQuotaTables!==3)return false;
     return this.db.query('SELECT id FROM registry_grant_quota_progress_v2 WHERE id=1 AND (cursor IS NOT NULL OR EXISTS (SELECT 1 FROM registry_grant_quota_dirty_v2))').length>0;
+  }
+  private projectGrantDue(key:string,record:Event|undefined):void {
+    this.db.query('DELETE FROM registry_grant_due_v3 WHERE key=?',key);
+    if(record&&(record.state==='revoked'||grantEpochStatus(record,Number.MAX_SAFE_INTEGER)!=='UNVERIFIED')){
+      const epoch=record.state==='active'&&typeof record.credentialEpoch==='number'?record.credentialEpoch:0;
+      for(const [dimension,due] of grantDueDates(record))
+        this.db.query('INSERT INTO registry_grant_due_v3 VALUES(?,?,?,?)',key,dimension,epoch,due);
+    }
+    this.db.query('DELETE FROM registry_grant_due_dirty_v3 WHERE key=?',key);
+  }
+  advanceGrantDueProjection():void {
+    if(!this.grantDueTables){
+      this.db.transaction(()=>{
+        this.db.query('CREATE TABLE registry_grant_due_v3 (key TEXT NOT NULL, dimension TEXT NOT NULL, credential_epoch INTEGER NOT NULL, due INTEGER NOT NULL, PRIMARY KEY(key,dimension)) WITHOUT ROWID');
+        this.db.query('CREATE INDEX registry_grant_due_time_v3 ON registry_grant_due_v3(credential_epoch,due,key)');
+        this.db.query('CREATE INDEX registry_grant_due_dimension_v3 ON registry_grant_due_v3(dimension,credential_epoch,due,key)');
+        this.db.query('CREATE TABLE registry_grant_due_progress_v3 (id INTEGER PRIMARY KEY, cursor TEXT)');
+        this.db.query("INSERT INTO registry_grant_due_progress_v3 VALUES(1,'grant/')");
+        this.db.query('CREATE TABLE registry_grant_due_dirty_v3 (key TEXT PRIMARY KEY) WITHOUT ROWID');
+        // Earlier writers can consume both historical dirty queues. Keep the
+        // new lifecycle cursor and invalidation independent of those readers.
+        for(const [event,row] of [['INSERT','NEW'],['DELETE','OLD']] as const)
+          this.db.query(`CREATE TRIGGER registry_grant_due_${event.toLowerCase()}_v3 AFTER ${event} ON records WHEN ${row}.key LIKE 'grant/%' BEGIN INSERT INTO registry_grant_due_dirty_v3 VALUES(${row}.key) ON CONFLICT(key) DO NOTHING; END`);
+        this.db.query("CREATE TRIGGER registry_grant_due_update_v3 AFTER UPDATE ON records BEGIN INSERT INTO registry_grant_due_dirty_v3 SELECT OLD.key WHERE OLD.key LIKE 'grant/%' ON CONFLICT(key) DO NOTHING; INSERT INTO registry_grant_due_dirty_v3 SELECT NEW.key WHERE NEW.key LIKE 'grant/%' ON CONFLICT(key) DO NOTHING; END");
+      });
+      this.grantDueTables=3;
+    }
+    if(this.grantDueTables!==3)throw new ApiError('GATEWAY_DEGRADED','The OAuth lifecycle index cannot be verified.',503);
+    this.grantDueReady=this.db.transaction(()=>{
+      const progress=this.db.query<{cursor:string|null}>('SELECT cursor FROM registry_grant_due_progress_v3 WHERE id=1')[0];
+      if(!progress)throw new ApiError('GATEWAY_DEGRADED','The OAuth lifecycle index cursor is unavailable.',503);
+      if(progress.cursor!==null){
+        const rows=this.db.query<Key>('SELECT DISTINCT key FROM records WHERE key>? AND key<? ORDER BY key LIMIT 65',progress.cursor,'grant/\uffff');
+        for(const {key} of rows.slice(0,64))this.projectGrantDue(key,this.db.get<Event>(key));
+        const cursor=rows.length>64?rows[63]!.key:null;
+        this.db.query('UPDATE registry_grant_due_progress_v3 SET cursor=? WHERE id=1',cursor);
+        // Never allow an index backfill and a second full dirty batch to
+        // amplify a single alarm pass.
+        return cursor===null&&!this.grantDueDirty();
+      }
+      const rows=this.db.query<Key>('SELECT key FROM registry_grant_due_dirty_v3 ORDER BY key LIMIT 65');
+      for(const {key} of rows.slice(0,64))this.projectGrantDue(key,this.db.get<Event>(key));
+      return rows.length<=64;
+    });
+  }
+  private grantDueDirty():boolean {
+    return this.db.query<Key>('SELECT key FROM registry_grant_due_dirty_v3 LIMIT 1').length!==0;
+  }
+  grantDueProjectionPending():boolean {
+    if(this.grantDueTables!==0)return !this.grantDueReady||this.grantDueDirty();
+    return this.grantQuotaTables===3||this.db.query<Key>('SELECT key FROM records WHERE key>? AND key<? LIMIT 1','grant/','grant/\uffff').length!==0;
+  }
+  dueGrants(now:number,credentialEpoch:()=>number,sdk=false):string[]{
+    if(!this.grantDueReady)return this.due('grant',now);
+    const dimensions=sdk?['sdk']:['reservation','consent','revoked-retention'];
+    const limit=sdk?4:128;
+    const rows=[0,credentialEpoch()].flatMap(epoch=>dimensions.flatMap(dimension=>
+      this.db.query<{key:string;due:number}>('SELECT key,due FROM registry_grant_due_v3 WHERE dimension=? AND credential_epoch=? AND due<? ORDER BY due,key LIMIT ?',
+        dimension,epoch,now,limit)));
+    rows.sort((a,b)=>a.due-b.due);
+    return [...new Set(rows.map(row=>row.key))].slice(0,limit);
   }
   private setActivity(key:string, side:"base"|"notice", value:Event|null):void {
     if (this.canonicalActivity?.isNative()) {
@@ -164,10 +231,8 @@ export class RegistryIndex {
                   expires=expires===null?reservation:Math.min(expires,reservation);
                   due=reservation>0?expires:null;
                 }
-                if(v.state==='revoked'&&num(v.revokedAt)!==null)due=Number(v.revokedAt)+RETENTION;
-                if(grantRetainedAfterRecovery(v)||v.credentialEpochQuarantined===true)due=null;
-                const reconcile=(grantRetainedAfterRecovery(v)||v.credentialEpochQuarantined===true)&&v.sdkCleanupPending!==true?null:num(v.sdkReconcileAt);
-                if(reconcile!==null)due=due===null||v.sdkCleanupPending===true?reconcile:Math.min(due,reconcile);
+                const dates=grantDueDates(v);
+                due=dates.length?Math.min(...dates.map(([,date])=>date)):null;
               }
             }
             else if(kind==="idempotency")due=num(v.expires);
@@ -261,7 +326,19 @@ export class RegistryIndex {
   refreshGrantProjection(key:string):void {
     this.db.query('INSERT OR IGNORE INTO registry_dirty_v1(key) VALUES(?)',key);
   }
-  nextDue():number|undefined {this.sync();const times=(["approval","grant","permit","terminal-notice","idempotency"] as const).map(kind=>this.db.query<{due:number}>("SELECT due FROM registry_entity_v1 WHERE kind=? AND due IS NOT NULL ORDER BY due LIMIT 1",kind)[0]?.due).filter((n):n is number=>n!==undefined);return times.length?Math.min(...times):undefined;}
+  nextDue(credentialEpoch:()=>number=()=>1):number|undefined {
+    this.sync();
+    const kinds:Kind[]=['approval','permit','terminal-notice','idempotency'];
+    if(!this.grantDueReady)kinds.push('grant');
+    const times=kinds.map(kind=>this.db.query<{due:number}>(
+      'SELECT due FROM registry_entity_v1 WHERE kind=? AND due IS NOT NULL ORDER BY due LIMIT 1',kind)[0]?.due)
+      .filter((n):n is number=>n!==undefined);
+    if(this.grantDueReady)for(const epoch of [0,credentialEpoch()]){
+      const first=this.db.query<{due:number}>('SELECT due FROM registry_grant_due_v3 WHERE credential_epoch=? ORDER BY due LIMIT 1',epoch)[0];
+      if(first)times.push(first.due);
+    }
+    return times.length?Math.min(...times):undefined;
+  }
   count(kind:Kind):number {
     this.sync();
     if(COUNTED_KINDS.has(kind))

@@ -11,6 +11,7 @@ export const AUTHORIZATION_CODE_TTL_MS = 60_000;
 export const LEGACY_ACCESS_TOKEN_TTL_SECONDS = 900;
 export const LEGACY_CONSENT_TTL_SECONDS = 30 * 86400;
 export const MAX_PENDING_AUTHORIZATION_CODES=100;
+export const GRANT_REVOCATION_RETENTION_MS=7*86_400_000;
 export function persistentAccessTokenTTL(raw: string | undefined): number {
   // The pinned SDK accepted ten-year tokens, but Chromium clamps timers beyond
   // 2^31-1 milliseconds to near-zero. A client that schedules its refresh by
@@ -27,9 +28,18 @@ export function persistentAccessTokenTTL(raw: string | undefined): number {
 
 type GrantLifetime = { contractVersion?: number; state: string; expiresAt: number | null; revokedAt?: number;
   authorizationCodeExpiresAt?:number; authorizationReservationExpiresAt?:number; authorizationCodeExchangeStarted?:boolean;
-  sdkCleanupPending?:true; revocationCause?:unknown; credentialEpochQuarantined?:true };
+  sdkCleanupPending?:true; revocationCause?:unknown; credentialEpochQuarantined?:true;
+  sdkGrantId?:unknown;sdkTokenGeneration?:unknown;sdkReconcileAt?:number };
 export function grantRetainedAfterRecovery(grant:{revocationCause?:unknown}):boolean {
   return grant.revocationCause==='CREDENTIAL_RECOVERY'||grant.revocationCause==='SUPERSEDED_CREDENTIAL_EPOCH';
+}
+export function grantEpochStatus(grant:{credentialEpochQuarantined?:unknown;credentialEpoch?:unknown;contractVersion?:unknown},
+  currentEpoch:number):'SUPERSEDED'|'UNVERIFIED'|undefined {
+  if(grant.credentialEpochQuarantined===true)return 'UNVERIFIED';
+  const epoch=grant.credentialEpoch;
+  if(epoch===undefined&&grant.contractVersion===undefined)return undefined;
+  if(typeof epoch!=='number'||!Number.isSafeInteger(epoch)||epoch<1||epoch>currentEpoch)return 'UNVERIFIED';
+  return epoch<currentEpoch?'SUPERSEDED':undefined;
 }
 export function grantLifetimeValid(grant:{contractVersion?:unknown;expiresAt?:unknown}):boolean {
   if(grant.contractVersion===2)return grant.expiresAt===null;
@@ -80,11 +90,27 @@ export function grantIsActive(grant: GrantLifetime | null | undefined, now = Dat
   if(reservation!==undefined&&reservation<=now)return false;
   return grant.expiresAt===null||grant.expiresAt>now;
 }
-export function grantCleanupDue(grant: GrantLifetime, now: number): boolean {
-  if(!grantLifetimeValid(grant)||grant.sdkCleanupPending||grantRetainedAfterRecovery(grant)||grant.credentialEpochQuarantined===true)return false;
-  if (grant.state === 'revoked' && Number.isSafeInteger(grant.revokedAt))
-    return grant.revokedAt! + 7 * 86400000 < now;
+export type GrantDueDimension='reservation'|'consent'|'revoked-retention'|'sdk';
+export function grantDueDates(grant:GrantLifetime|Record<string,unknown>):Array<[GrantDueDimension,number]> {
+  const dates:Array<[GrantDueDimension,number]>=[];
+  if(!grantLifetimeValid(grant))return dates;
+  const unresolved=grant.state==='active'&&grant.authorizationCodeExchangeStarted===true&&
+    (grant.authorizationReservationExpiresAt!==undefined||grant.sdkGrantId!==undefined)&&!grantSdkSealValid(grant);
+  const sdkPending=grant.state==='revoked'?grant.sdkCleanupPending===true:unresolved&&grant.credentialEpochQuarantined!==true;
+  if(sdkPending&&typeof grant.sdkGrantId==='string'&&typeof grant.sdkReconcileAt==='number'&&
+    Number.isSafeInteger(grant.sdkReconcileAt)&&grant.sdkReconcileAt>0)
+    dates.push(['sdk',grant.sdkReconcileAt]);
+  if(grant.sdkCleanupPending||grantRetainedAfterRecovery(grant)||grant.credentialEpochQuarantined===true)return dates;
+  if(grant.state==='revoked'&&typeof grant.revokedAt==='number'&&grant.revokedAt>0&&
+    Number.isSafeInteger(grant.revokedAt)&&Number.isSafeInteger(grant.revokedAt+GRANT_REVOCATION_RETENTION_MS))
+    dates.push(['revoked-retention',grant.revokedAt+GRANT_REVOCATION_RETENTION_MS]);
+  if(grant.state!=='active')return dates;
   const reservation=grantReservationDeadline(grant);
-  return (reservation!==undefined&&reservation>0&&reservation<=now)||
-    typeof grant.expiresAt === 'number' && Number.isSafeInteger(grant.expiresAt) && grant.expiresAt < now;
+  if(reservation!==undefined){
+    if(reservation>0)dates.push(['reservation',Math.min(reservation,typeof grant.expiresAt==='number'?grant.expiresAt:Infinity)]);
+  }else if(!unresolved&&typeof grant.expiresAt==='number')dates.push(['consent',grant.expiresAt]);
+  return dates;
+}
+export function grantCleanupDue(grant:GrantLifetime,now:number):boolean {
+  return grantDueDates(grant).some(([kind,due])=>kind==='reservation'?due<=now:kind!=='sdk'&&due<now);
 }

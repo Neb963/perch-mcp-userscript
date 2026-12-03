@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, MAX_ACCESS_TOKEN_TTL_SECONDS, MAX_SINGLE_TIMER_MS, grantIsActive, grantCleanupDue,
-  grantQuotaProjection, persistentAccessTokenTTL } from '../../apps/gateway/src/oauth-lifetime.js';
+import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, GRANT_REVOCATION_RETENTION_MS, MAX_ACCESS_TOKEN_TTL_SECONDS, MAX_SINGLE_TIMER_MS,
+  grantIsActive, grantCleanupDue, grantDueDates, grantEpochStatus, grantQuotaProjection, persistentAccessTokenTTL } from '../../apps/gateway/src/oauth-lifetime.js';
 
 test('REM-R23 finite v2 Grant lifetimes fail closed and remain available for inspection',()=>{
   const now=1795000000000;
@@ -52,4 +52,25 @@ test('F16 finite access lifetime candidates are explicit and bounded', () => {
   assert.equal(persistentAccessTokenTTL(String(MAX_ACCESS_TOKEN_TTL_SECONDS)),MAX_ACCESS_TOKEN_TTL_SECONDS);
   for(const raw of ['0','-1','Infinity','NaN','1.5','315360001',' 900'])
     assert.throws(()=>persistentAccessTokenTTL(raw));
+});
+test('REM-R23 Grant lifecycle deadlines keep pending authority, retention and SDK repair separate',()=>{
+  const now=1795000000000;
+  const v2={contractVersion:2,state:'active',expiresAt:null,credentialEpoch:2};
+  const provisional={...v2,authorizationReservationExpiresAt:now,authorizationCodeExpiresAt:now+1000};
+  assert.deepEqual(grantDueDates(provisional),[['reservation',now]]);
+  assert.equal(grantCleanupDue(provisional,now),true);
+  assert.equal(grantEpochStatus(provisional,3),'SUPERSEDED');
+  assert.equal(grantEpochStatus(provisional,1),'UNVERIFIED');
+  assert.equal(grantEpochStatus(provisional,2),undefined);
+  assert.deepEqual(grantDueDates({...v2,expiresAt:now}),[]);
+  const historical={state:'active',expiresAt:now,authorizationCodeExchangeStarted:true};
+  assert.deepEqual(grantDueDates(historical),[['consent',now]]);
+  const ambiguous={...historical,authorizationReservationExpiresAt:now-1000,sdkGrantId:'fixture',sdkReconcileAt:now+1000};
+  assert.deepEqual(grantDueDates(ambiguous),[['sdk',now+1000]]);
+  assert.equal(grantCleanupDue(ambiguous,now+2000),false);
+  assert.deepEqual(grantDueDates({...ambiguous,sdkTokenGeneration:'v2:'+'a'.repeat(64)}),[['consent',now]]);
+  const revoked={...v2,state:'revoked',revokedAt:now};
+  assert.deepEqual(grantDueDates(revoked),[['revoked-retention',now+GRANT_REVOCATION_RETENTION_MS]]);
+  assert.deepEqual(grantDueDates({...revoked,revocationCause:'CREDENTIAL_RECOVERY'}),[]);
+  assert.deepEqual(grantDueDates({...revoked,sdkCleanupPending:true,sdkGrantId:'fixture',sdkReconcileAt:now+5000}),[['sdk',now+5000]]);
 });

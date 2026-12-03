@@ -402,6 +402,22 @@
       "description": "Inject failure before and after the pinned SDK writes the Grant and access token during refresh"
     },
     {
+      "id": "AUTH-006:grant-lifecycle-deadlines",
+      "clauses": ["AUTH-006"],
+      "tier": "Unit",
+      "file": "tests/unit/oauth-lifetime.test.ts",
+      "name": "REM-R23 Grant lifecycle deadlines keep pending authority, retention and SDK repair separate",
+      "description": "Derive independent deadlines while retaining unresolved Grant and recovery metadata"
+    },
+    {
+      "id": "AUTH-006:grant-lifecycle-schedule",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 the due projection survives cold replay and independently discovers reservations from older writers",
+      "description": "Advance a bounded lifecycle cursor across restart and reclaim only the eligible reservation from an older writer"
+    },
+    {
       "id": "AUTH-006:code-expiry",
       "clauses": [
         "AUTH-006"

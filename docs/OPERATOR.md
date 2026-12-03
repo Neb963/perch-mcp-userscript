@@ -39,6 +39,8 @@ Normal v2 setup does not require storage migration. Preserve namespace/version m
 
 The persisted installation contract selects OAuth registration policy. Each Grant keeps its original consent lifetime and audience across Worker restarts, execution rollout switches and execution pause. Legacy consent stays finite. V2 consent stays active until revoked and issues finite access tokens. If the gateway reports `INCOMPATIBLE_VERSION`, restore a Worker that supports the persisted contract and keep the existing Registry and OAuth KV namespaces.
 
+Registry alarms rebuild the OAuth lifecycle schedule from retained Grant records in batches of at most 64. The schedule tracks code reservations, finite consent, revoked retention and SDK repair separately. The current credential epoch gates active Grant maintenance. Previously revoked Grants with pending SDK cleanup and Grants retained after recovery stay available for reconciliation. The schedule is derived and can coexist with compatible earlier Workers that update the canonical Grant records.
+
 ## Acceptance checklist (explicitly authorized operator work)
 
 - Verify exact release hashes and compatible deployed Worker/flags, stable extension ID and activation. Demonstrate real Firefox isolation, restart, storage/recovery, writer exclusion, revocation and stale scope rejection.
