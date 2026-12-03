@@ -129,8 +129,12 @@ export function requiredPermissionsV2(name: keyof typeof developmentToolArgs, ar
       return ['COMPUTE', ...(access.read?.length || (args.modules as unknown[])?.length ? ['READ_SOURCE'] : []),
         ...(access.write?.length ? ['WRITE_SOURCE'] : [])];
     }
-    case 'fetch_url': return ['FETCH_PUBLIC','WRITE_SOURCE',
-      ...((args.requests as {method?: string}[]).some(request => request.method === 'POST') ? ['FETCH_POST'] : [])];
+    case 'fetch_url': {
+      const {requests}=args as BrowserToolArgs<'fetch_url'>;
+      return ['FETCH_PUBLIC','WRITE_SOURCE',
+        ...(requests.some(request=>request.path.startsWith('src/'))?['READ_SOURCE']:[]),
+        ...(requests.some(request=>request.method==='POST')?['FETCH_POST']:[])];
+    }
     case 'fetch_generator': return ['FETCH_PUBLIC','WRITE_SOURCE'];
     case 'save_generator': return ['READ_SOURCE','SAVE'];
     case 'generator_info': return ['READ_SOURCE'];

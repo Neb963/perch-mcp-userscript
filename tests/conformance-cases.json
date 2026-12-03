@@ -1407,6 +1407,22 @@
       "description": "Integration conformance obligation for FETCH-001:gateway-policy"
     },
     {
+      "id": "FETCH-001:governed-permissions",
+      "clauses": ["FETCH-001"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R28 governed retrieval checks all permission intersections before storage or network access",
+      "description": "Verify GET and POST consent by destination and that denied requests have no read or network capability"
+    },
+    {
+      "id": "FETCH-001:private-scratch-authorization",
+      "clauses": ["FETCH-001"],
+      "tier": "Integration",
+      "file": "tests/integration/restricted-controller-gateway.test.ts",
+      "name": "restricted controller publishes native/mixed execute_js and write-only page_eval/fetch_url/fetch_generator without READ_SOURCE",
+      "description": "Verify rejection before admission, source inspection or network for governed destinations and successful private scratch retrieval"
+    },
+    {
       "id": "FETCH-001:network-denial",
       "clauses": [
         "FETCH-001"

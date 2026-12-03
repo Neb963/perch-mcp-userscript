@@ -725,7 +725,9 @@ test('fetch_url tuple and homogeneous singleton preserve the canonical JSON cont
       assert.equal(JSON.stringify(parsed.args),JSON.stringify(before.data),label);
       const requestedPost = Array.isArray(raw.requests) && raw.requests.some((request:unknown)=>
         typeof request==='object' && request!==null && 'method' in request && request.method==='POST');
-      const expected = ['FETCH_PUBLIC','WRITE_SOURCE',...(requestedPost?['FETCH_POST']:[])];
+      const governed=Array.isArray(raw.requests)&&raw.requests.some((request:unknown)=>
+        !!request&&typeof request==='object'&&'path' in request&&typeof request.path==='string'&&request.path.startsWith('src/'));
+      const expected=['FETCH_PUBLIC','WRITE_SOURCE',...(governed?['READ_SOURCE']:[]),...(requestedPost?['FETCH_POST']:[])];
       assert.deepEqual(requiredPermissionsV2('fetch_url',before.data),expected,label);
       assert.deepEqual(requiredPermissionsV2('fetch_url',after.data),expected,label);
       assert.deepEqual(requiredPermissionsV2('fetch_url',parsed.args),expected,label);
@@ -827,6 +829,35 @@ test('fetch_url invalid requests and missing POST authorization cannot reach net
   assert.deepEqual(partial.permits,['public-post','source-publication']);
   assert.deepEqual(calls,[{method:'GET',body:undefined},{method:'POST',body:''},{method:'POST',body:''}]);
   assert.equal((await partial.vfs.localView()).revision.value,partialBefore);
+});
+
+test('REM-R28 governed retrieval checks all permission intersections before storage or network access',async()=>{
+  const permissions=['READ_SOURCE','WRITE_SOURCE','FETCH_PUBLIC','FETCH_POST'] as const;
+  const native={url:'https://fixture.example.org/data',path:'src/fetched',ifAbsent:true as const};
+  const f=await fixture('fetch_url',{requests:[native]});
+  let observed=0;
+  f.vfs.adapter.probe=async()=>{observed++;throw Error('Native source must not be inspected.');};
+  f.vfs.localView=async()=>{observed++;throw Error('Private source must not be inspected.');};
+  const fetcher:typeof fetch=async()=>{observed++;throw Error('Denied fixture reached the network.');};
+  for(const method of ['GET','POST'] as const){
+    for(const prefix of ['src/','scratch/'] as const){
+      const args={requests:[{...native,path:prefix+'fetched',method,...(method==='POST'?{body:'synthetic'}:{})}]};
+      const expected=['FETCH_PUBLIC','WRITE_SOURCE',...(prefix==='src/'?['READ_SOURCE']:[]),...(method==='POST'?['FETCH_POST']:[])];
+      assert.deepEqual(requiredPermissionsV2('fetch_url',args),expected);
+      f.context.envelope.args=args;
+      for(let bits=0;bits<16;bits++){
+        const present=permissions.filter((_,index)=>Boolean(bits&(1<<index)));
+        f.context.envelope.permissions=present;
+        if(!expected.every(permission=>present.some(value=>value===permission)))
+          await assert.rejects(executeDevelopment(f.context,undefined,fetcher),{code:'SCOPE_DENIED'});
+      }
+    }
+    f.context.envelope.args={requests:[{...native,path:'imports/fixture/file',method,...(method==='POST'?{body:'synthetic'}:{})}]};
+    f.context.envelope.permissions=[...permissions];
+    await assert.rejects(executeDevelopment(f.context,undefined,fetcher),{code:'INVALID_INPUT'});
+  }
+  assert.equal(observed,0);
+  assert.deepEqual(f.permits,[]);
 });
 
 test('fetch_url generated and projected discovery schema uses homogeneous arrays',()=>{

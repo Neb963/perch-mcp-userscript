@@ -267,17 +267,17 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
  const {JSDOM}=await import('jsdom');
  const dom=new JSDOM(`<iframe id="outputIframeEl" src="https://${publicId}.perchance.org/restricted-write"></iframe>`,{url:'https://perchance.org/restricted-write#edit'});
  const frame=dom.window.document.querySelector('#outputIframeEl')! as unknown as HTMLIFrameElement;
- let modelText='initial main',templateText='<p>initial</p>',throwNativeSetter=false,generation:string|null=null,epoch=0;
+ let modelText='initial main',templateText='<p>initial</p>',throwNativeSetter=false,generation:string|null=null,epoch=0,sourceReads=0;
  const srcMap=new Map<string,Uint8Array>();
  const page:Record<string,unknown>={
    generatorPublicId:publicId,
    app:{data:{generator:{id:'restricted-write',name:'restricted-write'}}},
-   modelTextEditor:{state:{readOnly:false},getValue:()=>modelText,setValue:(v:string)=>{if(throwNativeSetter)throw Error('native setter fault');modelText=v;}},
+   modelTextEditor:{state:{readOnly:false},getValue:()=>{sourceReads++;return modelText;},setValue:(v:string)=>{if(throwNativeSetter)throw Error('native setter fault');modelText=v;}},
    outputTemplateEditor:{state:{readOnly:false},getValue:()=>templateText,setValue:(v:string)=>{templateText=v;}},
    hardReloadOutputIframe:async()=>{generation=/generation:"([^"]+)"/.exec(String(page.__aiAgentPreambleJs))?.[1]??null;epoch++;},
    srcState:{ready:async()=>undefined,idle:async()=>undefined,getDraftId:()=>'',
-     list:()=>[...srcMap.keys()].sort(),
-     readFile:(k:string)=>srcMap.get(k)?.slice(),
+     list:()=>{sourceReads++;return [...srcMap.keys()].sort();},
+     readFile:(k:string)=>{sourceReads++;return srcMap.get(k)?.slice();},
      writeFile:(k:string,b:Uint8Array)=>{srcMap.set(k,b.slice());},
      deleteFile:(k:string)=>{srcMap.delete(k);},
      manifestForIframe:()=>Object.fromEntries([...srcMap.entries()].map(([k,v])=>[k,{key:k,size:v.length}])),
@@ -300,8 +300,10 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    });
  }) as Window['postMessage'];
  let preview:InstanceType<typeof DevelopmentPreview>|undefined;
+ const toolRequests:string[]=[];
  const toolFetch=(async(urlInput:Parameters<typeof fetch>[0],init?:Parameters<typeof fetch>[1])=>{
    const raw=String(urlInput);
+   toolRequests.push(raw);
    if(raw==='https://cdn.perchance.org/data.txt')
      return new Response(init?.method==='POST'?'posted:'+(init.body??''):'fetched-scratch',{status:200,headers:{'Content-Type':'text/plain'}});
    if(raw==='https://cdn.perchance.org/src.txt')
@@ -356,12 +358,26 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    const evalRes=await callTool('page_eval',{js:'return "data:text/plain;base64,ZXZhbC1vayE=";',resultPath:'scratch/eval.txt'});
    assert.equal(evalRes.phase,'SUCCEEDED',JSON.stringify(evalRes));
 
-   const fetchGet=await callTool('fetch_url',{requests:[
+   const beforeDeniedReads=sourceReads,beforeDeniedRequests=toolRequests.length;
+   for(const requests of [[
      {url:'https://cdn.perchance.org/data.txt',path:'scratch/fetched.txt',ifAbsent:true},
      {url:'https://cdn.perchance.org/src.txt',path:'src/fetched.txt',ifAbsent:true},
+   ],[{method:'POST',url:'https://cdn.perchance.org/src.txt',path:'src/fetched.txt',body:'synthetic',ifAbsent:true}]]){
+     const denied=await syntheticMcp(h,f,token,'fetch_url',{
+       target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),requests,
+     },true);
+     assert.equal(denied.admissionOutcome,'REJECTED');
+     assert.equal(denied.operationId,null);
+     assert.equal((denied.error as {code:string}).code,'SCOPE_DENIED');
+     assert.equal(JSON.stringify(denied).includes('fetched.txt'),false);
+   }
+   assert.equal(sourceReads,beforeDeniedReads);
+   assert.equal(toolRequests.length,beforeDeniedRequests);
+   assert.equal(srcMap.has('fetched.txt'),false);
+   const fetchGet=await callTool('fetch_url',{requests:[
+     {url:'https://cdn.perchance.org/data.txt',path:'scratch/fetched.txt',ifAbsent:true},
    ],timeoutMs:5000});
    assert.equal(fetchGet.phase,'SUCCEEDED',JSON.stringify(fetchGet));
-   assert.equal(new TextDecoder().decode(srcMap.get('fetched.txt')),'fetched-src');
 
    const fetchPost=await callTool('fetch_url',{requests:[
      {method:'POST',url:'https://cdn.perchance.org/data.txt',body:'hi',path:'scratch/posted.txt',ifAbsent:true},

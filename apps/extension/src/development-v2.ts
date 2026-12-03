@@ -524,15 +524,17 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
   scope: FilesystemCallScope, fetchImpl?: typeof fetch, stepIndex?: number) {
   const operationRemaining = captureElapsedBudget(context.envelope.deadlineMs);
   await context.assertCurrent();
-  const writePrivate = !context.envelope.permissions.includes('READ_SOURCE')
-    ? context.vfs.store.writePrivate?.bind(context.vfs.store) : undefined;
+  const destinations=args.requests.map(request=>request.path);
+  const nativeDestinations=destinations.filter(path=>path.startsWith('src/'));
+  const canReadSource=context.envelope.permissions.includes('READ_SOURCE');
+  if(nativeDestinations.length&&!canReadSource)
+    throw new BrowserError('SCOPE_DENIED','Retrieval into src requires READ_SOURCE.');
+  const writePrivate=canReadSource?undefined:context.vfs.store.writePrivate?.bind(context.vfs.store);
   const privateKey = writePrivate && context.vfs.scope
     ? context.vfs.scope.epochPrefix + ':operation:' + context.envelope.operationId : null;
-  if (writePrivate && !privateKey) throw new BrowserError('SCOPE_DENIED', 'Exact Binding required for restricted retrieval.');
+  if(!canReadSource&&(!writePrivate||!privateKey))throw new BrowserError('SCOPE_DENIED','Exact private Binding writer required for retrieval.');
   const local = writePrivate ? null : await context.vfs.localView();
   const hosts = await context.vfs.store.get<string[]>('perch:fetch-approved-hosts') ?? [];
-  const destinations = args.requests.map(request=>request.path);
-  const nativeDestinations = destinations.filter(path=>path.startsWith('src/'));
   const post = args.requests[0]?.method === 'POST';
   // Validate the entire destination plan before acquiring a network effect
   // permit. Neither a directory collision nor a known blocked native writer
@@ -551,15 +553,13 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
       throw new BrowserError('LIMIT_EXCEEDED','Fetch body exceeds 256 KiB.');
   }
   let beforeSnapshot: Awaited<ReturnType<VirtualFileSystem['snapshot']>>|null = null;
-  let beforeNative: NativeSnapshot|null = null;
   if(nativeDestinations.length) {
     const probe=await context.vfs.adapter.probe();
     if(!probe.ready||!probe.sourceRead||!probe.sourceWrite||probe.sourceWriteBlocked.length)
       throw new BrowserError('NATIVE_CONFLICT','Native source is not currently writable.');
-    if(writePrivate) beforeNative = await context.vfs.adapter.snapshot();
-    else beforeSnapshot = await context.vfs.snapshot();
+    beforeSnapshot=await context.vfs.snapshot();
   }
-  const beforeFiles = beforeSnapshot?.files ?? beforeNative?.files ?? {};
+  const beforeFiles=beforeSnapshot?.files??{};
   const existing = new Set([...Object.keys(beforeFiles),...(local?.files.map(file=>file.path)??[])]);
   checkPaths([...new Set([...existing,...destinations])]);
   for (const request of args.requests) {
@@ -622,12 +622,11 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
     if (writePrivate && privateKey && privateToken) {
       const published = await publishViaRestrictedChannel({
         channel: writePrivate, key: privateKey, token: privateToken, context, versionOrTool: 'fetch_url',
-        writes: rawWrites, beforeNative: beforeNative ? { identity: beforeNative.identity, revision: beforeNative.revision, files: beforeNative.files } : null,
+        writes: rawWrites, beforeNative:null,
         assertCurrent: context.assertCurrent, onStartPublication: () => { publicationStarted = true; },
       });
       const publication = {
         status: 'SUCCEEDED' as const, committed: published.committed,
-        ...(published.nativeRevision ? { nativeRevision: published.nativeRevision, sourceRevision: { value: published.nativeRevision, verified: true } } : {}),
         localRevision: { value: published.revision, verified: true },
       };
       return { status: 'SUCCEEDED' as const, publication, receipts };

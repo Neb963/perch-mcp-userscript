@@ -327,6 +327,8 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 **FETCH-001 — Network policy.** [Unit, Integration]
 - **FETCH-001.01** [Unit] Enforce FETCH_PUBLIC + WRITE_SOURCE (+FETCH_POST standalone POST), URL <=2048 chars, POST body <=262,144 UTF-8B, HTTPS approved allowlist, 0 creds/userinfo/IPs/private/meta/ports/fragments/redirects (5-hop cap if on) & deadline/cancel propagation (`public-fetch.ts`, I3,I5). Cases: `FETCH-001:network-denial`.
 - **FETCH-001.02** [Integration] Ban open proxy; block unlisted hosts pre-network (I5). Cases: `FETCH-001:gateway-policy`.
+- **FETCH-001.03** [Unit] Governed `src/` retrieval requires `READ_SOURCE` as well as `FETCH_PUBLIC` and `WRITE_SOURCE`. POST requires `FETCH_POST`. Private `scratch/` retrieval can use the scoped writer without `READ_SOURCE`. Check those permissions before source inspection, network invocation or publication. Cases: `FETCH-001:governed-permissions`.
+- **FETCH-001.04** [Integration] Reject a Connector missing `READ_SOURCE` before admitting a governed retrieval. Exercise source-free `scratch/` GET and POST through the same authenticated browser. Cases: `FETCH-001:private-scratch-authorization`.
 
 **FETCH-002 — Exact publication and POST recovery.** [Unit, Integration, Browser]
 - **FETCH-002.01** [Integration] Default scratch/; allow governed src/ with src/perm/preconds (no panels/imports/); cap stream inside remaining <=16 MiB Op budget, preflight pre-net, stage GET group 1x & save POST intent pre-dispatch (UNKNOWN/PARTIAL on uncertainty, 0 replay) (I2,I4). Cases: `FETCH-002:governed-src`.
