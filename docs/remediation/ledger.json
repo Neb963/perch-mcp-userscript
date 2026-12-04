@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "3e368f70bbef25a1a77d905a45d2401d5dac046c",
-    "tree": "d986ca125ea00799977f299ec2985ec9a91bf974"
+    "commit": "ea735915c233834bdc9813584170a42673e8aede",
+    "tree": "a10bbf066a7d586828b423fa8fbfee330063d681"
   },
   "release": {
     "merged": false,
@@ -9503,7 +9503,8 @@
       ],
       "status": "partial_local_implementation_verified",
       "commits": [
-        "9c1f78689c509427544523de1e6841ee3a7307f7"
+        "9c1f78689c509427544523de1e6841ee3a7307f7",
+        "ea735915c233834bdc9813584170a42673e8aede"
       ],
       "regression_namespace": "REM-R10",
       "acceptance": "Admit A and B, make A uncertain, then poll B: no mutation envelope or segment may escape. Resolve A and verify B either dispatches under current authority or reaches a truthful pre-effect deadline. Race permission reduction/rebind against dispatch and verify fresh stamps or rejection. Test independent Workspaces remain live. Suspend the Registry RPC, create a Hold, request cancellation or expire/rebind the lease, then resume the RPC. Assert zero newly exposed mutation envelopes and exact reservation handling. Lose the poll response after exposure; a replacement attempt must not execute the same intent.",
@@ -9512,7 +9513,7 @@
         "R09"
       ],
       "external_blocker": null,
-      "next_step": "Complete bounded writer contention retry, fresh authority stamp reconciliation and the full exact policy-reduction, rebind, mixed and response-loss matrix. Preserve original narrow recovery-only permissions and reservation identity.",
+      "next_step": "Complete final current policy and Grant verification after parent permit consumption, verify response-loss/rebind and full packaged acceptance.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/workspace.ts",
@@ -9529,7 +9530,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Both Workerd authorities reproduced premature rejection of the already queued mutation when a prior Operation became uncertain. When an exact parent permit was already consumed, each preceding authority returned a mutation envelope after a synthetic canonical Hold appeared. The current actor chooses and records a dispatch attempt with the current Hold predicate in one transaction. The post-RPC transaction rechecks the exact lease, current local permissions, transition fence, step deadline, cancellation, attempt and Hold. Both running controls retain the original Operation as ADMITTED/NONE, expose no envelope, survive restart and permit exact cancellation without releasing the other Operation reservation. All 147 focused checks, typecheck, clean package and local dry run passed. A separate exact budget suite passed 27 of 28 cases. The original boundary fixture used 265 and now reaches the independent recovery headroom check under the larger valid bound.",
+        "observed": "Both Workerd authorities reproduced premature rejection of the already queued mutation when a prior Operation became uncertain. When an exact parent permit was already consumed, each preceding authority returned a mutation envelope after a synthetic canonical Hold appeared. The current actor chooses and records a dispatch attempt with the current Hold predicate in one transaction. The post-RPC transaction rechecks the exact lease, current local permissions, transition fence, step deadline, cancellation, attempt and Hold. Both running controls retain the original Operation as ADMITTED/NONE, expose no envelope, survive restart and permit exact cancellation without releasing the other Operation reservation. All 147 focused checks, typecheck, clean package and local dry run passed. A separate exact budget suite passed 27 of 28 cases. The original boundary fixture used 265 and now reaches the independent recovery headroom check under the larger valid bound. Both preceding Workerd modes terminalized admitted intent on confirmed writer contention. The current Workspace keeps the original queue identity after the exact Registry attempt returns TAB_BUSY and its parent permit has rolled back. Both modes held the competing reservation, survived restart, dispatched only the original Operation after release, and retained its immutable key. A second operation expired truthfully before exposure while the other writer reservation remained intact. All 153 exact focused cases, typecheck, clean packaging, static mapping and Worker dry run passed.",
         "runs": [
           {
             "file": "admission-budget.log",
@@ -9633,6 +9634,83 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1576,
+            "sha256": "781e8fbbfff04e7747b6e17dde11a4b690651779359b3a19612773b61978e561",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "500a7b5a6b9efe13a19bb3c3034f0ce41b80af4faf3651c6a67586dbbf4b8395"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "ababbcaa43089681d59af8a5c99ff1fbcbf1044baee2bcea4eb1ed9f7cb3da87"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 34225,
+            "sha256": "78feed56974e511b1fa139099c8159e7c6f0f1c7def5b145b14a98086af0531b",
+            "counts": {
+              "tests": 153,
+              "pass": 153,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "b004e9ad472f6ce9adad612f83a136beeaee747cd0dc3ef11f8d15bd688f7f2c"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "0659f7b2038985bdc1371d1a31d7143031f66810613799ce30b6cfe0be3bed20"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r10-writer-contention-baseline.log",
+            "bytes": 2456,
+            "sha256": "74506f6dad9c57f29ec7dee6feaeae9a60326f63f8b26399dbfe13012859261a",
+            "counts": {
+              "tests": 2,
+              "pass": 0,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r10-writer-contention-with-deadline.log",
+            "bytes": 1545,
+            "sha256": "4fb93c5ea887a44bff4216d2e46b89375d110f5bcf75b717543d9bb56a7d6d54",
+            "counts": {
+              "tests": 6,
+              "pass": 6,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -9695,23 +9773,23 @@
         {
           "id": "R10.06",
           "requirement": "When generator writer contention is temporary, retain bounded queue intent until its deadline and retry dispatch identity only.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R09",
+          "status": "implemented",
+          "commit_refs": "R10.commits",
+          "implementation_evidence": "A definitive Registry writer conflict leaves the original queue intent and deadline intact. Retry begins only after the parent transaction rolls back and the bounded cooling interval expires.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R10.verification",
+          "blocker": "Exact complete policy-drift and packaged qualification remain open.",
           "next_step": "R10.next_step"
         },
         {
           "id": "R10.07",
           "requirement": "Do not use retries to take over another active writer.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R09",
+          "status": "implemented",
+          "commit_refs": "R10.commits",
+          "implementation_evidence": "Competing exact writer reservations remain unchanged through the rejection, expiry and restart. After competing release, only the original caller may acquire its own reservation.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R10.verification",
+          "blocker": "Exact complete policy-drift and packaged qualification remain open.",
           "next_step": "R10.next_step"
         },
         {
@@ -9739,12 +9817,12 @@
         {
           "id": "R10.10",
           "requirement": "Retry temporary contention only if the previous attempt is proven not to have consumed/exposed execution or an exact idempotent attempt acknowledgement is sufficient to reconcile it; never create a second executable envelope for an ambiguous attempt.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R09",
+          "status": "implemented",
+          "commit_refs": "R10.commits",
+          "implementation_evidence": "Only authenticated TAB_BUSY from the Registry rollback permits discarding a proven unexposed attempt. Ambiguous lost permit acknowledgements keep their existing conservative outcome.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R10.verification",
+          "blocker": "Exact complete policy-drift and packaged qualification remain open.",
           "next_step": "R10.next_step"
         },
         {
@@ -29545,6 +29623,104 @@
         "xpi_sha256": "cbdf2f712464e45f7e105fc223015a2167559ec4c7162c28a8edb7b6f0d4e345",
         "worker_zip_sha256": "44c8091782aa7b6e68da929285c2bc0eb1c69a51d8ffb6c468f211c37b5c759a",
         "knowledge_zip_sha256": "cd437676ac4e485e1ae5e262778891b18b42c424902b6b44475b23cb75a94608"
+      }
+    },
+    {
+      "commit": "ea735915c233834bdc9813584170a42673e8aede",
+      "tree": "a10bbf066a7d586828b423fa8fbfee330063d681",
+      "name": "retain_original_queued_writer_after_confirmed_parent_rollback",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Both preceding Workerd modes terminalized admitted intent on confirmed writer contention. The current Workspace keeps the original queue identity after the exact Registry attempt returns TAB_BUSY and its parent permit has rolled back. Both modes held the competing reservation, survived restart, dispatched only the original Operation after release, and retained its immutable key. A second operation expired truthfully before exposure while the other writer reservation remained intact. All 153 exact focused cases, typecheck, clean packaging, static mapping and Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged acceptance remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1576,
+          "sha256": "781e8fbbfff04e7747b6e17dde11a4b690651779359b3a19612773b61978e561",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "500a7b5a6b9efe13a19bb3c3034f0ce41b80af4faf3651c6a67586dbbf4b8395"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "ababbcaa43089681d59af8a5c99ff1fbcbf1044baee2bcea4eb1ed9f7cb3da87"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 34225,
+          "sha256": "78feed56974e511b1fa139099c8159e7c6f0f1c7def5b145b14a98086af0531b",
+          "counts": {
+            "tests": 153,
+            "pass": 153,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "b004e9ad472f6ce9adad612f83a136beeaee747cd0dc3ef11f8d15bd688f7f2c"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "0659f7b2038985bdc1371d1a31d7143031f66810613799ce30b6cfe0be3bed20"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "r10-writer-contention-baseline.log",
+          "bytes": 2456,
+          "sha256": "74506f6dad9c57f29ec7dee6feaeae9a60326f63f8b26399dbfe13012859261a",
+          "counts": {
+            "tests": 2,
+            "pass": 0,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r10-writer-contention-with-deadline.log",
+          "bytes": 1545,
+          "sha256": "4fb93c5ea887a44bff4216d2e46b89375d110f5bcf75b717543d9bb56a7d6d54",
+          "counts": {
+            "tests": 6,
+            "pass": 6,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "092c73bbfbc6cc762596ac3fbe3cb376222bf18dafcfa9f877190cc0f84bac89",
+        "worker_zip_sha256": "a7991e7a32b62d2e60f5ea49fbf6c08f8ba64a496862dac29a04a53ef702cc5e",
+        "knowledge_zip_sha256": "249382053b50fc6f4a9d8f42992f8558e88fb0da33df9ab8129aef74da8f87c2"
       }
     }
   ],

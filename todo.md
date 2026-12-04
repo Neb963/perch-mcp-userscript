@@ -1,6 +1,6 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `3e368f70bbef25a1a77d905a45d2401d5dac046c`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `ea735915c233834bdc9813584170a42673e8aede`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
@@ -21,7 +21,7 @@
 - [ ] Qualify the targeted dependency updates and remaining G09 parser bounds. The audited full lockfile has zero advisories. All 19 packaged tool descriptors match the pinned fixture. Exact packaged JSON and dedicated compute boundary checks passed. Stale identifiers, allocation and CPU matrices remain open.
 - [ ] Complete exact qualification and all remaining package and Owner gates. Keep failed evidence and the E0.02 amendment visible.
 - [ ] Qualify R18 at each native boundary. Both Workerd modes return exact RUNNING cancellation control and persist known undispatched cancellation receipts. Scoped predecessors without a durable exposure marker retain UNKNOWN after a lost permit acknowledgement.
-- [ ] Complete R10 current authority and bounded writer-contention retry. Both Workerd modes fenced a Hold before authorization and after exact Registry permit consumption.
+- [ ] Complete R10 final authority fencing. Both Workerd modes retry the original admitted intent after affirmative Registry rollback on writer contention. Both Workerd modes fenced a Hold before authorization and after exact Registry permit consumption.
 - [ ] Complete R19 Gateway-correlated journal acknowledgement and retention. Firefox Setup now compares the inspected local root and journal in one privileged write. Both Workerd stores retain the original intent and pending Registry notices across ordinary expiry. Firefox reuses the exact intent key after a lost response. Both Workerd modes passed atomic resolution and exact retry across restarts. Firefox performs exact per-Operation lookup and continues after an unrelated stale journal.
 - [ ] Qualify the R17 separate active and queued limits across the exact combined byte, Hold and rollback matrix. Both Workerd modes passed the real in-flight permit refusal, cancellation and FIFO restart.
 
