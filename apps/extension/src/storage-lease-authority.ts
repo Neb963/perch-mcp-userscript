@@ -36,6 +36,7 @@ interface ApprovedPairing {
 export interface ClaimedLease {
   workspaceId:string;epoch:number;tabInstanceId:string;
   leaseCredential:string;bindingRevision:number;
+  pairingInstanceId?:string;
 }
 interface ServerScope {
   workspaceId:string;connectorId:string;assignmentGeneration:number;
@@ -91,7 +92,10 @@ function validClaim(raw:unknown):raw is ClaimedLease {
   if(!raw||typeof raw!=="object"||Array.isArray(raw))return false;
   const a=raw as Record<string,unknown>;
   return Object.keys(a).sort().join(",")===
-    ["workspaceId","epoch","tabInstanceId","leaseCredential","bindingRevision"].sort().join(",") &&
+    (a.pairingInstanceId===undefined
+      ?"bindingRevision,epoch,leaseCredential,tabInstanceId,workspaceId"
+      :"bindingRevision,epoch,leaseCredential,pairingInstanceId,tabInstanceId,workspaceId") &&
+    (a.pairingInstanceId===undefined||isCanonicalUuid(a.pairingInstanceId,4)) &&
     typeof a.workspaceId==="string"&&opaque.test(a.workspaceId) &&
     typeof a.tabInstanceId==="string"&&opaque.test(a.tabInstanceId) &&
     Number.isSafeInteger(a.epoch)&&(a.epoch as number)>0 &&
@@ -247,11 +251,17 @@ export class FirefoxStorageLeaseAuthority {
     if(!authorizeStorageSender(sender,this.extensionId)||!validClaim(raw))
       denied();
     const key=sessionKey(sender);
+    const saved=this.sessions.get(key);
+    if(saved&&raw.pairingInstanceId!==undefined&&raw.pairingInstanceId!==saved.pairing.pairingInstanceId)
+      denied('STALE_EPOCH');
     const intent=++this.bindSequence;
     this.bindIntents.set(key,intent);
-    this.invalidate(key);
     const installation=this.installationGeneration;
     const pairing=await this.pairing();
+    if((raw.pairingInstanceId!==undefined&&raw.pairingInstanceId!==pairing.pairingInstanceId)||
+      this.installationGeneration!==installation||this.bindIntents.get(key)!==intent)
+      denied('STALE_EPOCH');
+    this.invalidate(key);
     const scope=await this.verify(raw,sender,pairing);
     if(!samePairing(pairing,await this.pairing()))denied("STALE_EPOCH");
     if(this.bindIntents.get(key)!==intent||

@@ -25,6 +25,7 @@ import {
 } from './historical-recovery.js';
 import { NativeLifecycle } from "./lifecycle.js";
 import { requireLeaseReleaseAcknowledgement, TransportError,type GatewaySessionTransport } from "./transport.js";
+import type { ClaimedLease } from "./storage-lease-authority.js";
 import { ArtifactStore } from "./artifacts.js";
 import {
   BrowserError,
@@ -120,7 +121,7 @@ export interface AdditionalTools {
   developmentCapabilities?(vfs:VirtualFileSystem):Pick<CapabilityObservation,'preview'|'capture'|'compute'>;
 }
 export interface BrowserStorageLease {
-  bindLease(lease:{workspaceId:string;epoch:number;tabInstanceId:string;leaseCredential:string;bindingRevision:number}):Promise<void>;
+  bindLease(lease:ClaimedLease):Promise<void>;
   unbindLease(releaseGateway?:boolean):Promise<void>;
   supportsCompletion?:boolean;
   reserveCompletion?(journalKey:string,intentDigest:string,legacyIntentDigest:string):Promise<CompletionRegistration>;
@@ -342,11 +343,13 @@ export class BrowserController {
           workspaceId:claim.workspaceId,epoch:claim.epoch,
           tabInstanceId:claim.tabInstanceId,leaseCredential:claim.leaseCredential,
           bindingRevision:claim.bindingRevision,
+          ...(claimPairing.pairingInstanceId===undefined?{}:{pairingInstanceId:claimPairing.pairingInstanceId}),
         });
         if(!currentAttempt()){
           await this.releaseProvisionalLease(claim);
           return;
         }
+        this.requireLeasePairing(claim);
       }
       this.adapter.bind(identity);
       if (scoped) {
@@ -360,7 +363,7 @@ export class BrowserController {
           if(!currentAttempt())throw new BrowserError('STALE_EPOCH','The attach attempt was replaced.');
           const canRead=claim.permissions.includes('READ_SOURCE');
           const canWrite=canRead&&claim.permissions.includes('WRITE_SOURCE');
-          const ownsStorage=()=>claimGeneration===this.connectionGeneration&&claim.expiresAt>Date.now()&&
+          const ownsStorage=()=>claimGeneration===this.connectionGeneration&&claim.expiresAt>Date.now()&&this.matchesLeasePairing(claim)&&
             (published?this.lease===claim&&!this.stopped:this.provisionalLease===claim&&currentAttempt());
           candidateVfs = await VirtualFileSystem.openBound(this.adapter, this.store, storageIdentity, {
             readOnly:!canWrite,attachReadOnly:canRead&&!canWrite,assertCurrent: async () => {

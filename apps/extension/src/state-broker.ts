@@ -935,7 +935,8 @@ export class BackgroundStateClient implements KeyValueStore {
     // closed broker request schema instead of serializing the whole object.
     const claim:ClaimedLease={workspaceId:lease.workspaceId,epoch:lease.epoch,
       tabInstanceId:lease.tabInstanceId,leaseCredential:lease.leaseCredential,
-      bindingRevision:lease.bindingRevision};
+      bindingRevision:lease.bindingRevision,
+      ...(lease.pairingInstanceId===undefined?{}:{pairingInstanceId:lease.pairingInstanceId})};
     const raw=await this.runtime.sendMessage({
       type:SCOPE_CHANNEL,action:"bind",requestId,lease:claim,
     }) as {ok?:unknown;requestId?:unknown;code?:unknown;

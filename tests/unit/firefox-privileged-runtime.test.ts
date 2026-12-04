@@ -77,7 +77,7 @@ function harness(){
     },
   };
   const store=new MemoryStore();
-  let releaseCalls=0;
+  let releaseCalls=0,storageProofCalls=0;
   let releaseReply=()=>Response.json({ok:true});
   let canAcknowledgeSuppression=true;
   const activation=installPrivilegedExtensionServices(api,store,
@@ -88,6 +88,7 @@ function harness(){
       assert.equal(body.workspaceId,"ws1");assert.equal(body.epoch,1);assert.equal(body.tabInstanceId,"tab");
       assert.equal((init.headers as Record<string,string>).Authorization,"Bearer "+"q".repeat(64));
       if(url.endsWith("/api/v1/tab/release")){releaseCalls++;return releaseReply();}
+      storageProofCalls++;
       if(body.capture){
         captureProofs++;
         if(captureProofs>revokeCaptureAfter)return new Response("{}",{status:403});
@@ -148,6 +149,7 @@ function harness(){
     setReleaseReply:(reply:typeof releaseReply)=>{releaseReply=reply;},
     refuseSuppressionAcknowledgement:()=>{canAcknowledgeSuppression=false;},
     releaseCalls:()=>releaseCalls,
+    storageProofCalls:()=>storageProofCalls,
     metrics:()=>({captureCalls,pingCalls,pauses})};
 }
 test("privileged broker denies before owner activation, reserved key writes and wrong navigation",async()=>{
@@ -336,6 +338,36 @@ test("SCOPE_CHANNEL unbind validates release flag and releases only the bound ac
   assert.equal((await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:true,leaseToken:bound.leaseToken})).ok,true);
   // Session is already removed; repeat unbind sends zero duplicate release requests.
   assert.equal((await h.send({type:SCOPE_CHANNEL,action:"unbind",requestId:crypto.randomUUID(),release:true,leaseToken:bound.leaseToken})).ok,true);
+});
+
+test('REM-R01 a stale pairing cannot fetch a storage proof or invalidate the current lifecycle binding',async()=>{
+  const h=harness();
+  await h.activation.transition('activate',0,id,ack);
+  const installation=await h.store.get<string>('perch:installation-id');
+  const original=crypto.randomUUID(),current=crypto.randomUUID(),origin='https://gateway.example';
+  const pairing=(pairingInstanceId:string,executionCredential:string)=>({
+    schemaVersion:1,origin,browserInstallationId:installation,pairingInstanceId,
+    adminCredential:'a'.repeat(64),executionCredential,
+  });
+  const approve=(pairingInstanceId:string)=>h.send({
+    type:PAIRING_APPROVAL_CHANNEL,action:'approve',requestId:crypto.randomUUID(),
+    expectedOrigin:origin,expectedInstanceId:pairingInstanceId,
+  },manager);
+  await h.store.set('perch:pairing',pairing(original,'e'.repeat(64)));
+  assert.equal((await approve(original)).ok,true);
+  await h.store.set('perch:pairing',pairing(current,'f'.repeat(64)));
+  assert.equal((await approve(current)).ok,true);
+  const lease={workspaceId:'ws1',epoch:1,tabInstanceId:'tab',bindingRevision:1,leaseCredential:'q'.repeat(64)};
+  const bound=await h.send({type:SCOPE_CHANNEL,action:'bind',requestId:crypto.randomUUID(),lease});
+  assert.equal(bound.ok,true);
+  const proofCalls=h.storageProofCalls();
+  const client=new BackgroundStateClient({...h.api.runtime,sendMessage:message=>h.send(message)});
+  await assert.rejects(client.bindLease({...lease,pairingInstanceId:original}),{code:'STALE_EPOCH'});
+  assert.equal(h.storageProofCalls(),proofCalls);
+  const released=await h.send({type:SCOPE_CHANNEL,action:'unbind',requestId:crypto.randomUUID(),release:true,
+    leaseToken:bound.leaseToken});
+  assert.equal(released.ok,true);
+  assert.equal(h.releaseCalls(),1);
 });
 
 test("LEASE_LIFECYCLE_CHANNEL releases active gateway lease on unexpected port disconnect but stays silent after suppressed disconnect",async()=>{
