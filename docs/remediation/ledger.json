@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "dc92143a0b13c964d822bbad34e0bb136d352092",
-    "tree": "e610d89fb4410018dce9053cbbb02644d3f1299a"
+    "commit": "d75baafb8d9618a1d3850d732077dd3e4c56e594",
+    "tree": "d0b6ca03161515f19b996b015cc87720acf7517a"
   },
   "release": {
     "merged": false,
@@ -13411,7 +13411,8 @@
       "commits": [
         "db36ee602ee20e05602be26693f81a7c32a7a594",
         "c63e99c284b5b9a0e4392d5e5610367689efe71c",
-        "4d31c9a344ede852f8a15cf784893d8262e662a8"
+        "4d31c9a344ede852f8a15cf784893d8262e662a8",
+        "d75baafb8d9618a1d3850d732077dd3e4c56e594"
       ],
       "regression_namespace": "REM-R31",
       "acceptance": "Instrument proof calls, IDB requests, bytes decoded and peak memory for 0/1/100/1000 files and 192 KiB/16 MiB files. A range command reads only intersecting chunks plus bounded metadata; adding unrelated file bytes cannot increase decoded payload. One logical broker command uses at most one preflight and one postflight remote proof. Compute with 100 reads performs no per-guest remote proof. Revoke at each boundary and verify no unauthorized bytes escape.",
@@ -13439,7 +13440,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Current private Base64 ranges read only intersecting chunks and verify the versioned manifest. The test on a 16 MiB file and a 1,000-row manifest reads only two exact chunks and retains the original format. The original Operation proof runs before and after the read. The six packaged Firefox cases verified the earlier exact cross-chunk result. A bounded manifest snapshot supplies list pages and preserves legacy cursors. The test uses 0, 1, 100 and 1,000 files, including a root larger than the transport cap, and observes two root metadata reads, zero chunk bytes and two fresh proofs. All 86 final focused checks passed. The earlier failed test used a glob that omitted its directory and the clean-source gate correctly withheld audit. Current private Base64 requests also keep the full manifest in the background. The first verified manifest and local revision pin all requested ranges, including missing-file receipts. Root change or original Grant revocation prevents disclosure. All 87 focused checks and three clean conformance tests passed. Staging quota uses byte/key deltas. Publication deltas, the complete measurement matrix and compute read views remain open.",
+        "observed": "Current private Base64 ranges read only intersecting chunks and verify the versioned manifest. The test on a 16 MiB file and a 1,000-row manifest reads only two exact chunks and retains the original format. The original Operation proof runs before and after the read. The six packaged Firefox cases verified the earlier exact cross-chunk result. A bounded manifest snapshot supplies list pages and preserves legacy cursors. The test uses 0, 1, 100 and 1,000 files, including a root larger than the transport cap, and observes two root metadata reads, zero chunk bytes and two fresh proofs. All 86 final focused checks passed. The earlier failed test used a glob that omitted its directory and the clean-source gate correctly withheld audit. Current private Base64 requests also keep the full manifest in the background. The first verified manifest and local revision pin all requested ranges, including missing-file receipts. Root change or original Grant revocation prevents disclosure. All 87 focused checks and three clean conformance tests passed. Staging quota uses byte/key deltas. Publication deltas, the complete measurement matrix and compute read views remain open. The baseline allowed a manifest page to escape after its canonical pointer changed with the old digest field still retained. Range and manifest commands now compare the exact pointer bytes after the second original-operation authorization. The 1,000-file control retained two proofs, two bounded manifest reads and the expected page size. All 91 focused checks and typecheck passed.",
         "runs": [
           {
             "file": "r31-binding-range-focused.tap",
@@ -13613,6 +13614,32 @@
             "file": "github-remediation-remote-head-4d31c9a.log",
             "bytes": 117,
             "sha256": "c062d87c5bf8256b9008ada490bd97666080c0ea95973cb3bb8c75c832a29e33"
+          },
+          {
+            "file": "r31-retained-manifest-baseline.log",
+            "bytes": 990,
+            "sha256": "d9e69a99245e685c924b198752ff18e5793ab31e9f04e0dd01c75f4d934148b1",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r31-retained-manifest-final.log",
+            "bytes": 23606,
+            "sha256": "0a82ff3f7d686ef46c10ac56f576284825665e578d2073435fecb64a9d11a5a5",
+            "counts": {
+              "tests": 91,
+              "pass": 91,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -13655,7 +13682,7 @@
           "requirement": "Verify chunk hashes and the immutable root digest.",
           "status": "partial",
           "commit_refs": "R31.commits",
-          "implementation_evidence": "apps/extension/src/binding-storage.ts",
+          "implementation_evidence": "apps/extension/src/binding-storage.ts The final scoped proof checks the entire retained manifest pointer before releasing any response.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R31.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -22327,6 +22354,48 @@
           "counts": {
             "tests": 74,
             "pass": 74,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
+    },
+    {
+      "commit": "d75baafb8d9618a1d3850d732077dd3e4c56e594",
+      "tree": "d0b6ca03161515f19b996b015cc87720acf7517a",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "91 focused storage broker, Binding storage and IndexedDB module tests passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact package checks pending"
+      },
+      "release_eligible": false,
+      "name": "exact_binding_pointer_recheck_for_broker_reads",
+      "evidence": [
+        {
+          "file": "r31-retained-manifest-baseline.log",
+          "bytes": 990,
+          "sha256": "d9e69a99245e685c924b198752ff18e5793ab31e9f04e0dd01c75f4d934148b1",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r31-retained-manifest-final.log",
+          "bytes": 23606,
+          "sha256": "0a82ff3f7d686ef46c10ac56f576284825665e578d2073435fecb64a9d11a5a5",
+          "counts": {
+            "tests": 91,
+            "pass": 91,
             "fail": 0,
             "cancelled": 0,
             "skipped": 0,
