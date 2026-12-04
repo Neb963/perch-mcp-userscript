@@ -2781,6 +2781,14 @@
       "description": "Integration conformance obligation for SAVE-001:admission-context"
     },
     {
+      "id": "SAVE-001:packaged-native-recovery",
+      "clauses": ["SAVE-001", "SAVE-002"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-native-save.test.ts",
+      "name": "REM-R70 packaged Firefox verifies native Save and retains recoverable evidence after a lost native reply",
+      "description": "Verify a successful native Save using the isolated provider fixture and verify a retained UNKNOWN receipt, journal and checkpoint after restart."
+    },
+    {
       "id": "SAVE-002:independent-readback",
       "clauses": [
         "SAVE-002"

@@ -370,12 +370,12 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 
 **SAVE-001 — Admission and native dispatch.** [Integration, Browser, Owner]
 - **SAVE-001.01** [Integration] Standalone only with READ_SOURCE + SAVE + external-write opt-in, operationKey, intendedSourceRevision & verified expectedSavedRevision; check ID/owner/reserve/lease/permit/readiness & intended-vs-saved snapshots pre-dispatch; ban /api/save, markClean, implicit Save or Helper control (I1,I2). Cases: `SYS-004:source-save`, `SAVE-001:admission-context`.
-- **SAVE-001.02** [Browser] app.saveGenerator guard, stale denial & 0 implicit Save. Cases: `SYS-002:controller-editor`.
+- **SAVE-001.02** [Browser] app.saveGenerator guard, stale denial & 0 implicit Save. Cases: `SYS-002:controller-editor`, `SAVE-001:packaged-native-recovery`.
 - **SAVE-001.03** [Owner] real app.saveGenerator dispatch & native challenge handling. Cases: `SYS-004:deployment-identity`.
 
 **SAVE-002 — Independent persisted verification.** [Integration, Browser, Owner]
 - **SAVE-002.01** [Integration] Confirm Save solely via readback of saved ID, panels & src/ manifest bytes/SHA-256 (`ALREADY_MATCHES` only post-match); keep Holds on conflict/timeout/lost ACK with R/O reconcile; route CAPTCHA/challenges to operator UI; release Save pin only on verified success (I4,I8). Cases: `SAVE-002:independent-readback`, `STORE-003:save-pin-release`.
-- **SAVE-002.02** [Browser] Save hold retention & checkpoint unpin. Cases: `SYS-002:controller-editor`.
+- **SAVE-002.02** [Browser] Save hold retention & checkpoint unpin. Cases: `SYS-002:controller-editor`, `SAVE-001:packaged-native-recovery`.
 - **SAVE-002.03** [Owner] persisted bytes via independent readback. Cases: `SYS-004:deployment-identity`.
 
 
