@@ -7,10 +7,10 @@
     "gates": 14
   },
   "status_counts": {
-    "implemented_and_locally_verified": 20,
+    "implemented_and_locally_verified": 21,
     "implemented_local_controls_external_ci_open": 1,
     "implemented_local_structure_verified": 1,
-    "partial_local_implementation_verified": 13,
+    "partial_local_implementation_verified": 12,
     "waiting_for_prerequisites": 42
   },
   "baseline": {
@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "f31dd9916a600f08997c85cae4e7497d545313a3",
-    "tree": "af12698ddedd0047fae3412fbd6ec30f0bd01eab"
+    "commit": "ca28b12d846f0f1269d8fbad138d2f1e01b7cad3",
+    "tree": "f1bf961d6b860e99c39d46cc0802d4fd53316102"
   },
   "release": {
     "merged": false,
@@ -4392,13 +4392,14 @@
       "order": 15,
       "title": "Distinguish request rejection, delivery uncertainty and execution outcome",
       "prerequisites": [],
-      "status": "partial_local_implementation_verified",
+      "status": "implemented_and_locally_verified",
       "commits": [
         "cb7534d663ea898f0462ec4bcec40d04c570a70e",
         "3e805407fdca0ba6cebf5d09c9a81ff0d529357d",
         "7f92e5ecc812f107ac77567e92cb25b1de1d594d",
         "45dd004c8983210ce891bee4b261c24c855aae75",
-        "d59060587ecc6920353c4d36c6a15d60fd07a037"
+        "d59060587ecc6920353c4d36c6a15d60fd07a037",
+        "ca28b12d846f0f1269d8fbad138d2f1e01b7cad3"
       ],
       "regression_namespace": "REM-R11",
       "acceptance": "Cover all 400/403/404/409/413 rejection classes, revocation between authorization/admission, lost admission response, status lookup denial, failed terminal execution, oversized result and ordinary expiry. A fresh rejected call must not acquire an Operation ID, unknown effect or retryable mutation instruction. Race revocation against an admitted waiter and image hydration. Denied result/cancel access must not create new state, expose an image or consume a permit; a detached waiter cannot cancel the original execution.",
@@ -4421,8 +4422,8 @@
         }
       ],
       "verification": {
-        "status": "partial_local_implementation_verified",
-        "observed": "Earlier runs verified distinct pre-admission and post-admission revocation, exact original authorization before payload reads and constant wait work. Fifty additional checks passed across both storage authorities, with classified validation, forbidden scope, unknown and stale Target, and oversize rejections. Denied lookups could not advance unrelated pending Activity delivery. Verified Workspace status reports admission uncertainty independently of discovery. The ordinary retained terminal phase remains available across result omission or expiry. An original key whose summary has already been retired still needs the coordinated retention treatment in R15.",
+        "status": "implemented_and_locally_verified",
+        "observed": "Earlier runs verified distinct pre-admission and post-admission revocation, exact original authorization before payload reads and constant wait work. Fifty additional checks passed across both storage authorities, with classified validation, forbidden scope, unknown and stale Target, and oversize rejections. Denied lookups could not advance unrelated pending Activity delivery. Verified Workspace status reports admission uncertainty independently of discovery. The retired-key oracle reproduced a fabricated UNKNOWN phase in both baseline storage modes. Four exact retirement and key migration checks and a 98-check broader run passed on the repair. A retained key keeps its exact verified phase and effect after summary retirement. An older key without terminal metadata identifies the original admission and leaves the phase unspecified.",
         "runs": [
           {
             "file": "r11-delivery-qualified-focused.tap",
@@ -4565,6 +4566,73 @@
             "file": "github-remediation-remote-head-d590605.log",
             "bytes": 117,
             "sha256": "f0e33187b6161a3083e2d370dfc2819719a91d195ce0f368e1ecab564d16d5d7"
+          },
+          {
+            "file": "r11-retired-key-first.tap",
+            "bytes": 4178,
+            "sha256": "0b60563f27bb34d6b939d8a8965d5d78d88d6b130814abb8899e634d966459a1",
+            "counts": {
+              "tests": 4,
+              "pass": 1,
+              "fail": 3,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r11-retired-key-baseline.tap",
+            "bytes": 2862,
+            "sha256": "ada6871efc1f35b58c3415319b1fd100c9dc560d2d5d2045a50ff00be1a8fc5b",
+            "counts": {
+              "tests": 3,
+              "pass": 0,
+              "fail": 3,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r11-retired-key-final.tap",
+            "bytes": 1038,
+            "sha256": "04609f724066534cfcb9ed9b306f218cf55d4ce0de04aac05cd992223acbb965",
+            "counts": {
+              "tests": 4,
+              "pass": 4,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r11-retired-key-verified.tap",
+            "bytes": 19283,
+            "sha256": "8112b1e479d0b07a5d7971de0d8d6292d5dc8a69860dd129d1d9956b2de31ade",
+            "counts": {
+              "tests": 98,
+              "pass": 98,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r11-retired-key-typecheck.log",
+            "bytes": 45,
+            "sha256": "83cce5ceba200154fba879893ac7ad645b524f510122303bd632d6250a4933f8"
+          },
+          {
+            "file": "r11-retired-key-static.log",
+            "bytes": 366,
+            "sha256": "7d7acf13631b6fea08bc1fe8cf3bb7c9546f3df3610e460f5b04a173c67c3ea6"
+          },
+          {
+            "file": "github-remediation-remote-head-ca28b12.log",
+            "bytes": 117,
+            "sha256": "9b7e740b9742d42b818e096f7f7e7c00c272428194f2265cfda715b7201063f5"
           }
         ]
       },
@@ -4627,13 +4695,13 @@
         {
           "id": "R11.06",
           "requirement": "Preserve canonical terminal phase and effectState when a result is too large, expired, unavailable or inaccessible.",
-          "status": "partial",
+          "status": "implemented",
           "commit_refs": "R11.commits",
-          "implementation_evidence": "apps/gateway/src/common.ts",
-          "verification_status": "pending_independent_acceptance",
+          "implementation_evidence": "apps/gateway/src/common.ts and operation-keys.ts",
+          "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R11.verification",
-          "blocker": "Clause implementation or independent acceptance pending.",
-          "next_step": "R11.next_step"
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R11.07",
@@ -20402,8 +20470,8 @@
         },
         {
           "file": "current-cb7bbfc-offline.tap",
-          "bytes": 39832,
-          "sha256": "5ed0a8ef8775fa8a507ac68b715df425842d7ad73dd8f185c68a0bac27d6f126"
+          "bytes": 40197,
+          "sha256": "4595af3d9e01426c0ba64e39d065e3c35005c5fbedbbe780260e0e2b0b653e47"
         },
         {
           "file": "current-cb7bbfc-browser.tap",
@@ -20604,8 +20672,8 @@
         },
         {
           "file": "current-67c9a43-browser.tap",
-          "bytes": 856,
-          "sha256": "883938548938c0ee3da7a7e696608894c513a7aecb7719bd09de5b2befa21793"
+          "bytes": 5443,
+          "sha256": "b157fa0a1af89ab0bd1f13470d5fb883acd15e910e8fce6a0d36ea2a05e02b58"
         }
       ]
     },
