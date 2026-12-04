@@ -31,7 +31,8 @@ import {OperationEvidence,operationEvidenceCapacity} from './operation-evidence.
 import { MAX_ACTIVE_WORKSPACE_OPERATIONS } from './operation-limits.js';
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
 import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, effectRiskForPlan,
-  filePublicationTool, publicationMatchesPlan, resultPublicationMatchesPlan, type DispatchIntent, type EffectPlan, type EffectRisk } from '../../../packages/contracts/src/effect-plan.js';
+  filePublicationTool, publicationMatchesPlan, resultPublicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
+import {blocksNewMutation,type EffectRisk} from '../../../packages/contracts/src/effect-policy.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
@@ -120,7 +121,7 @@ interface Operation {
   lateEvidenceTracked?:true;
   terminalCanonicalDigest?: string;
   terminalCanonicalizationFailed?: true;
-  resultUnavailableReason?: 'RETENTION_CAPACITY'|'ADAPTER_LIMIT'|'EXPIRED';
+  resultUnavailableReason?: 'RETENTION_CAPACITY'|'ADAPTER_LIMIT'|'EXPIRED'|'EXECUTION_TIMEOUT';
   terminalResultDigest?: string;
   completion?:{credentialDigest:string;documentDigest:string;intentDigest:string;expiresAt:number};
   dispatchAttempt?: {id:string;reconcileAt:number;intent?:DispatchIntent};
@@ -136,6 +137,10 @@ interface WorkspaceRequest {
 function definitelyUnexposed(op:Operation):boolean {
   return op.phase==='ADMITTED'&&
     (op.dispatchExposure===undefined?op.dispatchAttempt===undefined:op.dispatchExposure==='UNEXPOSED');
+}
+function exposedReadTimeout(op:Operation):boolean {
+  return !op.mutating&&op.effectRisk==='READ_ONLY'&&op.dispatchExposure==='POSSIBLY_EXPOSED'&&
+    op.resultUnavailableReason==='EXECUTION_TIMEOUT';
 }
 export class Workspace {
   private readonly operationTrace=new OperationTrace();
@@ -179,7 +184,7 @@ export class Workspace {
     } catch { /* Optional trace work cannot affect committed state. */ }
   }
   private putOperation(key:string,op:Operation):void {
-    if(op.evidenceReserved&&op.terminalAt&&!['UNKNOWN','PARTIAL'].includes(op.phase)){
+    if(op.evidenceReserved&&op.terminalAt&&!['UNKNOWN','PARTIAL'].includes(op.phase)&&!op.lateEvidenceTracked){
       this.db.transaction(()=>{
         this.operationEvidence.releaseUnused(op.operationId);
         delete op.evidenceReserved;
@@ -430,6 +435,7 @@ export class Workspace {
           traceId: op.traceId,
           timestamp: op.terminalAt,
           durationMs: Math.max(0, op.terminalAt! - op.createdAt),
+          ...(op.effectRisk?{effectRisk:op.effectRisk}:{}),
           ...(errorCode ? { errorCode } : {}),
           ...(op.resolution ? { resolution: op.resolution } : {}),
         });
@@ -536,7 +542,9 @@ export class Workspace {
       ].includes(op.phase) &&
       (elapsedExpired || this.operationExpired(op) || (op.dispatchAttempt && op.dispatchAttempt.reconcileAt <= now))
     ) {
-      op.phase = definitelyUnexposed(op)?'REJECTED':'UNKNOWN';
+      const readTimeout=!op.mutating&&op.effectRisk==='READ_ONLY'&&op.dispatchExposure==='POSSIBLY_EXPOSED';
+      op.phase=definitelyUnexposed(op)||readTimeout?'REJECTED':'UNKNOWN';
+      if(readTimeout)op.resultUnavailableReason='EXECUTION_TIMEOUT';
       op.result = {
         operationId: op.operationId,
         status: op.phase,
@@ -546,12 +554,13 @@ export class Workspace {
           recovery:
             op.phase === "UNKNOWN"
               ? "Inspect native source and reconcile the exact operation; do not replay."
-              : "No dispatch occurred; inspect current status before retry.",
+              :readTimeout?'Inspect the original result availability before starting a new read.':
+                'No dispatch occurred; inspect current status before retry.',
           code: op.phase === "UNKNOWN" ? "EFFECT_UNKNOWN" : "TIMEOUT",
           message:
             op.phase === "UNKNOWN"
               ? "Dispatched effect requires reconciliation."
-              : "Deadline expired before dispatch.",
+              :readTimeout?'The read-only execution exceeded its deadline.':'Deadline expired before dispatch.',
         },
       };
       op.terminalAt = Math.max(op.createdAt, now);
@@ -715,7 +724,7 @@ export class Workspace {
     const now = Date.now();
     const retentionStart=operationRetentionStart(op);
     const expiredResult=retentionStart!==null&&retentionStart+operationResultMs<=now;
-    const result = op.result as {data?: {resultAvailability?: unknown}} | undefined;
+    const result = op.result as {data?:{resultAvailability?:unknown};error?:unknown}|undefined;
     const inFlightEffect = op.mutating && op.terminalAt === undefined && !definitelyUnexposed(op) &&
       (op.phase==='DISPATCHED'||op.phase==='RUNNING'||op.dispatchAttempt!==undefined||op.dispatchExposure==='POSSIBLY_EXPOSED');
     const resultUnavailableReason=op.resultUnavailableReason??
@@ -733,6 +742,7 @@ export class Workspace {
         effectState: op.phase === 'UNKNOWN' || inFlightEffect ? 'UNKNOWN' : op.phase === 'PARTIAL' ? 'PARTIAL' :
           op.phase === 'SUCCEEDED' ? this.successfulEffect(op) : 'NONE',
         ...(resultAvailability ? {resultAvailability,resultUnavailableReason} : {}),
+        ...(op.effectRisk?{effectRisk:op.effectRisk}:{}),
         ...(op.cancelRequested ? {cancelRequested: true} : {}),
         ...(op.terminalAt===undefined ? {recommendedPollMs:1000} : {})} : {}),
       status: op.phase,
@@ -742,6 +752,7 @@ export class Workspace {
       argsDigest: op.argsDigest,
       epoch: op.epoch,
       bindingRevision: op.bindingRevision,
+      ...(exposedReadTimeout(op)&&result?.error?{executionError:result.error}:{}),
       ...(op.resolution ? { resolution: op.resolution } : {}),
       ...(lateObservation!==undefined?{lateObservation}:{}),
       ...(evidence?{lateEvidence:{observations:evidence.observations,
@@ -1290,7 +1301,7 @@ export class Workspace {
           epoch:op.epoch,bindingRevision:op.bindingRevision,
           createdAt:op.createdAt,deadlineMs:op.deadlineMs,
           terminalAt:op.terminalAt??null,
-          resolvable: ['UNKNOWN','PARTIAL'].includes(op.phase) && !op.resolution,
+          resolvable:blocksNewMutation(op),
           ...(op.lateEvidenceTracked?{lateEvidence:this.operationEvidence.read(op.operationId).observations.length}:{}),
         }));
       let budget:ReturnType<typeof admissionBudgetSnapshot>;
@@ -1785,6 +1796,7 @@ export class Workspace {
           epoch: l.epoch,
           operationId: op.operationId,
           tool: op.tool,
+          ...(op.effectRisk?{effectRisk:op.effectRisk}:{}),
           ...(attempt.intent ? {dispatchIntent:attempt.intent} : {}),
           ...(op.transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
         });
@@ -2067,7 +2079,7 @@ export class Workspace {
           acceptedReceiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest??receiptDigest;
           return;
         }
-        if (['UNKNOWN','PARTIAL'].includes(op.phase) && phase !== 'RUNNING') {
+        if ((['UNKNOWN','PARTIAL'].includes(op.phase)||exposedReadTimeout(op))&&phase!=='RUNNING') {
           const scopeDigest=versionedReceiptDigest([op.workspaceId,op.operationId,op.target??null,op.agentId,
             op.props.grantId,op.bindingRevision,op.epoch,op.tabInstanceId,op.completion?.documentDigest??null,
             op.completion?.intentDigest??null]);

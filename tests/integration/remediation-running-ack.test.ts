@@ -63,9 +63,11 @@ test('R04 native v2 RUNNING acknowledgment avoids unrelated maintenance yet expi
     assert.equal((await forced.json() as {changed:number}).changed,1);
     await assert.rejects(h.browser(f,'reply',{operationId:expired.operationId,phase:'RUNNING'}),
       /CONFLICT|CANCELLED|EFFECT_UNKNOWN/);
-    const status=await syntheticMcp(h,f,token,'operation_status',{target,operationKey:expired.operationKey});
-    assert.equal(status.phase,'UNKNOWN');
-    assert.equal(status.effectState,'UNKNOWN');
+    const status=await syntheticMcp(h,f,token,'operation_status',{target,operationKey:expired.operationKey},true);
+    assert.equal(status.phase,'REJECTED');
+    assert.equal(status.effectState,'NONE');
+    assert.equal(status.resultUnavailableReason,'EXECUTION_TIMEOUT');
+    assert.equal((status.executionError as {code:string}).code,'TIMEOUT');
     const late=await invoke();
     const second=h.wns.get(h.wns.idFromName(f.workspaceId));
     const forcedTerminal=await second.fetch('https://internal/__fixture_expire_operation',{
@@ -77,11 +79,12 @@ test('R04 native v2 RUNNING acknowledgment avoids unrelated maintenance yet expi
     const observation={operationId:late.operationId,status:'SUCCEEDED',effectState:'NONE',
       data:{fixture:'confirmed-after-deadline'}};
     await h.browser(f,'reply',{operationId:late.operationId,phase:'SUCCEEDED',result:observation});
-    const lateStatus=await syntheticMcp(h,f,token,'operation_status',{target,operationKey:late.operationKey});
-    assert.equal(lateStatus.phase,'UNKNOWN');
-    assert.equal(lateStatus.effectState,'UNKNOWN');
-    assert.deepEqual(lateStatus.lateObservation,observation,
-      'Terminal acknowledgment after deadline is retained as an observation, not promoted to verified success.');
+    const lateStatus=await syntheticMcp(h,f,token,'operation_status',{target,operationKey:late.operationKey},true);
+    assert.equal(lateStatus.phase,'REJECTED');
+    assert.equal(lateStatus.effectState,'NONE');
+    const evidence=lateStatus.lateEvidence as {observations:Array<{digest:string}>};
+    assert.deepEqual(evidence.observations.map(row=>row.digest),[versionedReceiptDigest(observation)],
+      'The original timeout remains canonical and the late body has independent retained evidence.');
   }finally{await h.close();}
 });
 

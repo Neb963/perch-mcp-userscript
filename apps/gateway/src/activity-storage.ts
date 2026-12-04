@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { ApiError } from "./common.js";
 import { SqlRecords } from "./sql.js";
 import { ActivitySourceCapture, CorruptActivity, type BaseChange } from './activity-source-capture.js';
+import {activityBlocksMutation} from '../../../packages/contracts/src/effect-policy.js';
 
 export type ActivityEvent = Record<string, unknown>;
 export type ActivityStorageMode = "legacy" | "prepare" | "native";
@@ -65,7 +66,7 @@ function sortFields(event: ActivityEvent) {
   const resolution = event.resolution as { timestamp?: unknown } | null | undefined;
   return {
     workspace: String(event.workspaceId), phase: String(event.phase),
-    rank: Number(!(isUncertain(event.phase) && !event.resolution)),
+    rank:Number(!activityBlocksMutation(event)),
     sortTime: -Math.max(number(event.timestamp), number(resolution?.timestamp)),
   };
 }
@@ -332,7 +333,12 @@ export class CanonicalActivity {
     try {value=JSON.parse((row.notice??row.base)!);}catch{throw new CorruptActivity();}
     const effective=validateEvent(value),fields=sortFields(effective);
     if(eventKey(effective)!==row.key||row.workspace!==fields.workspace||row.phase!==fields.phase||
-      row.rank!==fields.rank||row.sort_time!==fields.sortTime)throw new CorruptActivity();
+      row.sort_time!==fields.sortTime)throw new CorruptActivity();
+    if(row.rank!==fields.rank){
+      const historicalRank=Number(!(isUncertain(effective.phase)&&!effective.resolution));
+      if(row.rank!==historicalRank)throw new CorruptActivity();
+      this.db.query('UPDATE canonical_activity_v2 SET rank=? WHERE key=?',fields.rank,row.key);
+    }
   }
   private applyChanges(meta:Meta,round:number,limit:number):void {
     let remaining=limit,usedBytes=0,applied=0;

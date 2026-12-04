@@ -197,3 +197,37 @@ test('REM-R09 a possibly exposed mutation retains its original hold after a cold
     assert.equal((proof.notice as {phase:string}).phase,'UNKNOWN');
   }finally{await h.close();}
 });
+
+test('REM-R09 read-only uncertainty remains available while the original Hold policy permits a replacement writer',{timeout:30000},async()=>{
+  const h=await faultHarness(1,true);
+  try{
+    const f=h.fixtures[0]!,stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+    const target=await upgradeSyntheticDevelopment(h,f),token=await issueSyntheticToken(h,f);
+    const read=await syntheticMcp(h,f,token,'read',{target,operationKey:`k2.${Date.now()}.${crypto.randomUUID()}`,files:[{path:'main.pjs'}]});
+    const operationId=String(read.operationId),poll=await h.browser(f,'poll',{waitMs:0});
+    assert.equal((poll.operations as Array<{operationId:string}>)[0]?.operationId,operationId);
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const result={operationId,status:'UNKNOWN',effectState:'POSSIBLE',error:{code:'EFFECT_UNKNOWN',
+      message:'Synthetic uncertain read outcome.',retryable:false,recovery:'Inspect the original receipt.'}};
+    await h.browser(f,'reply',{operationId,phase:'UNKNOWN',result});
+    const status=await syntheticMcp(h,f,token,'operation_status',{target,operationId});
+    assert.equal(status.phase,'UNKNOWN');
+    assert.equal(status.effectRisk,'READ_ONLY');
+    assert.deepEqual(status.data,result);
+    const activity=await h.get('/api/v1/admin/activity');
+    const observed=(activity.items as Array<Record<string,unknown>>).find(row=>row.operationId===operationId);
+    assert.equal(observed?.phase,'UNKNOWN');
+    assert.equal(observed?.effectRisk,'READ_ONLY');
+    const recovery=await h.internal(stub,'/internal/recovery',{workspaceId:f.workspaceId});
+    assert.deepEqual(recovery.blockingOperations,[]);
+    const firstEpoch=Number(f.lease.epoch);
+    await h.browser(f,'release');
+    f.lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:f.workspaceId,binding:f.binding,
+      adapterVersion:'2',tabInstanceId:'read-only-replacement'});
+    assert.ok(Number(f.lease.epoch)>firstEpoch);
+    const write=await syntheticMcp(h,f,token,'write',{target,operationKey:`k2.${Date.now()}.${crypto.randomUUID()}`,
+      files:[{path:'scratch/after-read.txt',encoding:'utf8',content:'synthetic',ifAbsent:true}]});
+    assert.equal(write.phase,'ADMITTED');
+    assert.equal((await syntheticMcp(h,f,token,'operation_status',{target,operationId})).phase,'UNKNOWN');
+  }finally{await h.close();}
+});

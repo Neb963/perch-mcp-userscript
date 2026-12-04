@@ -1,6 +1,7 @@
 import { z } from 'zod/v4';
 import { browserToolSchemas, developmentToolArgs, requiredPermissionsV2, type BrowserToolV2 } from './development-v2.js';
 import { readViewPermitPayload, segmentKindSchema, type SegmentAction, type SegmentRequest } from './operations-v2.js';
+import type {EffectRisk} from './effect-policy.js';
 import { ToolError } from './errors.js';
 import { assertNoPathCollisions, canonicalPath, pathMatchesRules } from './paths.js';
 import { v2Permissions } from './target.js';
@@ -40,8 +41,6 @@ export type EffectPlan = {
   previewIntentVersion?:1;
   filePublicationVersion?:1;
 };
-
-export type EffectRisk='READ_ONLY'|'TRANSIENT_VIEWPORT'|'MUTATION';
 
 /** Derive generator effect risk from the sealed executable steps. Capture
  * retains its own independent privacy and acquisition authorization. */

@@ -40,7 +40,7 @@ import {
 import { SqlRecords } from "./sql.js";
 import { RegistryIndex } from "./registry-index.js";
 import { incident, incidentSummary, persistIncident, registryFailureReason, registryQuotaDimension, registryFailureSignal } from "./incident.js";
-import { requiresGeneratorReservation } from "../../../packages/contracts/src/effect-policy.js";
+import {activityBlocksMutation,isEffectRisk,requiresGeneratorReservation,type EffectRisk} from '../../../packages/contracts/src/effect-policy.js';
 import { resourceAdmin } from "./resources.js";
 import {
   assignmentCount, changeAssignmentIndex, discoverAssignments, initializeAssignments, permissionCeiling,
@@ -253,13 +253,11 @@ export class Registry {
         phase: string;
         event?: { resolution?: unknown; tool?: unknown;
           workspaceId?: unknown; operationId?: unknown; bindingRevision?: unknown;
-          phase?: unknown; epoch?: unknown };
+          phase?: unknown; epoch?: unknown;effectRisk?:unknown;timestamp?:unknown };
       }>(key);
       if (
         notice.expires < now &&
-        (!["UNKNOWN", "PARTIAL"].includes(notice.phase) ||
-          notice.event?.resolution ||
-          notice.event?.tool === "set_viewport_size")
+        !activityBlocksMutation({...notice.event,phase:notice.phase})
       ) {
         // Retention must not erase the only evidence needed to release a
         // v0.1.4 legacy viewport reservation. Reap by exact identity first.
@@ -1493,6 +1491,9 @@ export class Registry {
           if (b.epoch !== w.epoch)
             throw new ApiError("STALE_EPOCH", "Workspace epoch changed.", 409);
           const operationId = id(b.operationId);
+          const effectRisk=isEffectRisk(b.effectRisk)?b.effectRisk:undefined;
+          if(b.effectRisk!==undefined&&(!effectRisk||b.dispatchIntent===undefined))
+            throw new ApiError('INVALID_INPUT','Effect risk requires the exact sealed dispatch plan.');
           let dispatchIdentity:string|undefined;
           let allowedKinds:SegmentRequest['kind'][]|undefined;
           let intentBoundary:SegmentBoundary|undefined;
@@ -1505,6 +1506,11 @@ export class Registry {
             if(!parsed.success||result.grant.contractVersion!==2||typeof b.target!=='string')
               throw new ApiError('INVALID_INPUT','Exact versioned dispatch attempt required.');
             const intent=parsed.data,now=Date.now();
+            const kinds=intent.version===2?intent.allowedKinds:intent.version===3?Object.keys(intent.boundary.limits):
+              intent.version===4?intent.steps.map(step=>step.kind):undefined;
+            if(effectRisk&&effectRisk!=='MUTATION'&&(!kinds||kinds.some(kind=>kind!=='read-view'&&kind!=='capture'&&
+              (effectRisk!=='TRANSIENT_VIEWPORT'||kind!=='preview-effect'))))
+              throw new ApiError('SCOPE_DENIED','The sealed dispatch kinds exceed the declared effect risk.',403);
             deadlineMs=intent.deadlineMs;
             planDigest=intent.planDigest;
             if(intent.version===2)allowedKinds=intent.allowedKinds;
@@ -1535,6 +1541,7 @@ export class Registry {
             dispatchScope?:typeof dispatchScope;
             target?:string;
             grantId?:string;
+            effectRisk?:EffectRisk;
           }>("permit/" + operationId);
           if (prior) {
             if (
@@ -1542,6 +1549,7 @@ export class Registry {
               prior.epoch !== w.epoch ||
               prior.state !== "consumed" ||
               prior.dispatchIdentity!==dispatchIdentity||
+              prior.effectRisk!==effectRisk||
               (prior.dispatchScope!==undefined&&JSON.stringify(prior.dispatchScope)!==JSON.stringify(dispatchScope))||
               (result.grant.contractVersion===2&&(prior.target!==b.target||prior.grantId!==result.grant.id))
             )
@@ -1560,6 +1568,7 @@ export class Registry {
             state: "consumed",
             ...(result.grant.contractVersion === 2 ? {target: b.target, grantId: result.grant.id} : {}),
             ...(dispatchIdentity ? {dispatchIdentity,dispatchScope} : {}),
+            ...(effectRisk?{effectRisk}:{}),
             ...(allowedKinds ? {dispatchPlanVersion:2,allowedKinds} : {}),
             ...(intentBoundary ? {dispatchPlanVersion:3,intentBoundary} : {}),
             ...(actionBoundary ? {dispatchPlanVersion:4,actionBoundary} : {}),
@@ -1636,15 +1645,17 @@ export class Registry {
             );
           return;
         }
-        const terminalBinding = w.binding ?? w.recoveryBinding?.binding;
-        if (
-          terminalBinding &&
-          (!["UNKNOWN", "PARTIAL"].includes(String(b.status)) ||
-            b.tool === "set_viewport_size")
-        ) {
+        const terminalBinding=w.binding??w.recoveryBinding?.binding;
+        const proposedRisk=isEffectRisk(b.effectRisk)?b.effectRisk:undefined;
+        const uncertain=['UNKNOWN','PARTIAL'].includes(String(b.status));
+        const parent=uncertain&&proposedRisk?this.db.get<{workspaceId:string;epoch:number;effectRisk?:EffectRisk;
+          dispatchScope?:{bindingRevision:number}}>('permit/'+operationId):undefined;
+        const effectRisk=uncertain&&(!parent||parent.workspaceId!==w.id||parent.epoch!==b.epoch||
+          parent.dispatchScope?.bindingRevision!==b.bindingRevision||parent.effectRisk!==proposedRisk)?undefined:proposedRisk;
+        if(terminalBinding&&!activityBlocksMutation({phase:b.status,tool:b.tool,effectRisk,timestamp:b.timestamp??Date.now()})){
           const reservedKey = "reservation/" + terminalBinding.generatorId,
-            existing = this.db.get<{ operationId: string }>(reservedKey);
-          if (existing?.operationId === operationId)
+            existing=this.db.get<{operationId:string;workspaceId:string;epoch:number}>(reservedKey);
+          if(existing?.operationId===operationId&&existing.workspaceId===w.id&&existing.epoch===b.epoch)
             this.db.delete(reservedKey);
         }
         this.db.put("permit/" + operationId, {
@@ -1663,6 +1674,7 @@ export class Registry {
           traceId: b.traceId,
           timestamp: b.timestamp ?? Date.now(),
           durationMs: b.durationMs ?? 0,
+          ...(effectRisk?{effectRisk}:{}),
           ...(b.errorCode ? { errorCode: b.errorCode } : {}),
           ...((this.db.get("resolution/" + w.id + "/" + operationId) ??
           b.resolution)

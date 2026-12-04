@@ -1,4 +1,5 @@
 import { SqlRecords } from "./sql.js";
+import {activityBlocksMutation} from '../../../packages/contracts/src/effect-policy.js';
 import { ApiError } from "./common.js";
 import { grantDueDates, grantEpochStatus, grantLifetimeValid, grantQuotaProjection, grantReservationDeadline } from './oauth-lifetime.js';
 import { CanonicalActivity, type ActivityStorageMode, type ActivityMigrationStatus, type ActivityPage } from "./activity-storage.js";
@@ -196,7 +197,7 @@ export class RegistryIndex {
     if(effective===null){this.db.query("DELETE FROM registry_activity_v1 WHERE key=?",key);return;}
     const e=JSON.parse(effective) as Event;
     const updated=Math.max(num(e.timestamp)??0,num((e.resolution as {timestamp?:unknown}|undefined)?.timestamp)??0);
-    this.db.query("INSERT INTO registry_activity_v1 VALUES(?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET base=excluded.base,notice=excluded.notice,workspace=excluded.workspace,phase=excluded.phase,held=excluded.held,updated=excluded.updated",key,base,notice,String(e.workspaceId),String(e.phase),Number(UNCERTAIN.includes(String(e.phase))&&!e.resolution),updated);
+    this.db.query("INSERT INTO registry_activity_v1 VALUES(?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET base=excluded.base,notice=excluded.notice,workspace=excluded.workspace,phase=excluded.phase,held=excluded.held,updated=excluded.updated",key,base,notice,String(e.workspaceId),String(e.phase),Number(activityBlocksMutation(e)),updated);
   }
   private rebuildActivity():void {
     const events=eventsByKey(this.db.get<Event[]>("activity",[]));
@@ -241,7 +242,7 @@ export class RegistryIndex {
             else if(kind==="permit"&&v.state==="terminal"&&num(v.createdAt)!==null)due=Number(v.createdAt)+RETENTION;
             else if(kind==="terminal-notice"){
               const uncertain=UNCERTAIN.includes(String(v.phase));
-              hold=Number(uncertain&&!event?.resolution&&event?.tool!=="set_viewport_size");
+              hold=Number(activityBlocksMutation({...event,phase:v.phase}));
               if(!hold)due=num(v.expires);
               // A known-terminal immutable receipt never had an uncertain
               // overlay. Setting a null notice would re-read canonical Activity

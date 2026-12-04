@@ -2,6 +2,14 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-003:sealed-plan-hold-policy",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/optimization-faults.test.ts",
+      "name": "REM-R09 read-only uncertainty remains available while the original Hold policy permits a replacement writer",
+      "description": "Preserve the exact read receipt and Activity while the Workspace and Registry permit a replacement lease and a new authorized write"
+    },
+    {
       "id": "OP-001:sealed-plan-effect-risk",
       "clauses": ["OP-001"],
       "tier": "Unit",
@@ -11,7 +19,7 @@
     },
     {
       "id": "OP-006:exposed-hold-restart",
-      "clauses": ["OP-006"],
+      "clauses": ["OP-003", "OP-006"],
       "tier": "Integration",
       "file": "tests/integration/optimization-faults.test.ts",
       "name": "REM-R09 a possibly exposed mutation retains its original hold after a cold deadline",
@@ -2964,12 +2972,13 @@
     {
       "id": "PERF-003:lifecycle-budget",
       "clauses": [
+        "OP-003",
         "PERF-003"
       ],
       "tier": "Integration",
       "file": "tests/integration/remediation-running-ack.test.ts",
       "name": "R04 native v2 RUNNING acknowledgment avoids unrelated maintenance yet expires its exact operation fail-closed",
-      "description": "Integration conformance verification for PERF-003:lifecycle-budget"
+      "description": "Measure exact RUNNING acknowledgement work and verify the no-effect read timeout, unavailable result, and independent late observation"
     },
     {
       "id": "PERF-003:production-capacity",
