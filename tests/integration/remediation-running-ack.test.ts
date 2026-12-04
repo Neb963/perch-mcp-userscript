@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createCapacityHarness} from './gateway-capacity-harness.js';
 import {activateSyntheticNative,issueSyntheticToken,syntheticMcp,fixtureSnapshot,metricDelta}
   from '../fixtures/optimization-client.js';
+import {versionedReceiptDigest} from '../../apps/gateway/src/operation-store.js';
 
 test('R04 native v2 RUNNING acknowledgment avoids unrelated maintenance yet expires its exact operation fail-closed', {timeout:45_000}, async()=>{
   const h=await createCapacityHarness(1,{
@@ -78,5 +82,83 @@ test('R04 native v2 RUNNING acknowledgment avoids unrelated maintenance yet expi
     assert.equal(lateStatus.effectState,'UNKNOWN');
     assert.deepEqual(lateStatus.lateObservation,observation,
       'Terminal acknowledgment after deadline is retained as an observation, not promoted to verified success.');
+  }finally{await h.close();}
+});
+
+test('REM-R15 late contradictions survive exact retries, restart and UTF-8 evidence exhaustion',{timeout:45_000},async t=>{
+  const persistDirectory=await mkdtemp(join(tmpdir(),'perch-r15-evidence-'));
+  t.after(()=>rm(persistDirectory,{recursive:true,force:true}));
+  const h=await createCapacityHarness(1,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true',
+    CANONICAL_STORAGE_MODE:'native',BINARY_PAYLOADS_ENABLED:'true'},{entryPoint:'tests/fixtures/optimization-runtime.ts',persistDirectory});
+  try{
+    const f=h.fixtures[0]!;
+    await activateSyntheticNative(h,f);
+    const route='/api/v1/admin/workspaces/'+f.workspaceId;
+    const before=await h.get(route),connector=await h.get('/api/v1/admin/agents/'+f.agentId);
+    const upgrade=await h.request('/api/v1/admin/connectors/'+f.agentId+'/upgrade',{expectedRevision:connector.revision,
+      expectedWorkspaceRevision:before.revision,acknowledgeReauthorization:true});
+    const binding=upgrade.workspace as Record<string,unknown>;
+    const target=`w2.${f.workspaceId}.${binding.assignmentGeneration}.${binding.bindingGeneration}`;
+    f.lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:f.workspaceId,binding:f.binding,
+      adapterVersion:'2',tabInstanceId:'r15-late-evidence'});
+    const token=await issueSyntheticToken(h,f);
+    for(const order of ['success-first','failure-first'] as const){
+      const operationKey=`k2.${Date.now()}.${crypto.randomUUID()}`;
+      const admitted=await syntheticMcp(h,f,token,'read',{target,operationKey,files:[{path:'main.pjs'}]});
+      assert.equal(admitted.phase,'ADMITTED');
+      const operationId=String(admitted.operationId);
+      const dispatched=await h.browser(f,'poll',{waitMs:0});
+      assert.equal((dispatched.operations as Array<{operationId:string}>)[0]?.operationId,operationId);
+      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+      const original={operationId,status:'UNKNOWN',effectState:'POSSIBLE',error:{code:'EFFECT_UNKNOWN',
+        message:'Synthetic lost execution acknowledgement.',retryable:false,recovery:'Inspect the original receipt.'}};
+      const send=(result:{status:string}&Record<string,unknown>)=>h.browser(f,'reply',{operationId,phase:result.status,result});
+      const status=()=>syntheticMcp(h,f,token,'operation_status',{target,operationKey});
+      const error={code:'PROVIDER_REJECTED',message:'Synthetic failed observation.',retryable:false,recovery:'Inspect the original receipt.'};
+      const verified={operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{fixture:1}};
+      const failed={operationId,status:'REJECTED',effectState:'NONE',error};
+      const first=order==='success-first'?verified:failed,second=order==='success-first'?failed:verified;
+      assert.equal((await send(original)).terminalAccepted,true);
+      assert.equal((await send(original)).terminalAccepted,true);
+      assert.equal((await status()).lateEvidence,undefined);
+      const ordered:Array<{status:string}&Record<string,unknown>>=[first,second];
+      await send(first);
+      const repeated=await Promise.all([send(second),send(first),send(second)]);
+      assert.equal(repeated.every(reply=>reply.terminalAccepted===false),true);
+      const nearCapacity={...verified,data:{fixture:'😀'.repeat(125_000)}};
+      const omitted={...verified,data:{fixture:'😀'.repeat(6_400)}};
+      assert.ok(JSON.stringify(nearCapacity).length+JSON.stringify(omitted).length<512*1024);
+      assert.ok(Buffer.byteLength(JSON.stringify(nearCapacity))+Buffer.byteLength(JSON.stringify(omitted))>512*1024);
+      await send(nearCapacity);
+      await assert.rejects(send(omitted),/EVIDENCE_CAPACITY/);
+      await assert.rejects(send({...omitted,data:{fixture:'😀'.repeat(7_000)}}),/EVIDENCE_CAPACITY/);
+      ordered.push(nearCapacity);
+      await h.restart();
+      const retained=await status();
+      assert.equal(retained.phase,'UNKNOWN');
+      assert.equal(retained.effectState,'UNKNOWN');
+      assert.equal((retained.data as {error:{message:string}}).error.message,original.error.message);
+      const evidence=retained.lateEvidence as {observations:Array<{digest:string;scopeDigest:string}>;
+        rejected:{digest:string};verifiedOutcome:boolean;verifiedEffect:boolean;contradictory:boolean};
+      assert.deepEqual(evidence.observations.map(row=>row.digest),ordered.map(versionedReceiptDigest));
+      assert.equal(new Set(evidence.observations.map(row=>row.scopeDigest)).size,1);
+      assert.equal(evidence.rejected.digest,versionedReceiptDigest(omitted));
+      assert.equal(evidence.verifiedOutcome,true);
+      assert.equal(evidence.verifiedEffect,false);
+      assert.equal(evidence.contradictory,true);
+      assert.equal((await send(original)).terminalAccepted,true);
+      const receiptUrl=(digest:string)=>`${route}/recovery?operationId=${operationId}&receiptDigest=${encodeURIComponent(digest)}`;
+      const exported=await h.get(receiptUrl(versionedReceiptDigest(nearCapacity)));
+      assert.deepEqual(exported.result,nearCapacity);
+      assert.equal(exported.operationId,operationId);
+      const {origin,adminCredential}=h.syntheticPairing();
+      const marker=await h.mf.dispatchFetch(origin+receiptUrl(evidence.rejected.digest),{
+        headers:{Authorization:'Bearer '+adminCredential}});
+      assert.equal(marker.status,404);
+      assert.equal((await marker.json() as {code:string}).code,'NOT_FOUND');
+      const foreign=await h.mf.dispatchFetch(origin+receiptUrl(versionedReceiptDigest(nearCapacity)),{
+        headers:{Authorization:'Bearer '+token}});
+      assert.equal(foreign.status,401);
+    }
   }finally{await h.close();}
 });

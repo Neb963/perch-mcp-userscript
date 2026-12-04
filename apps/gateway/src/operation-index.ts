@@ -7,6 +7,7 @@ interface IndexedOperation {
   phase: string; tool: string; sequence: number; createdAt: number; deadlineMs: number;
   terminalAt?: number; terminalNotified?: boolean; resolution?: unknown; result?: unknown;
   terminalErrorCode?: string; dispatchAttempt?:{id:string;reconcileAt:number}; args?: unknown;
+  lateEvidenceTracked?:true;
 }
 type Key = { key: string };
 type ProjectionStats = { eligible: number; resultSize: number };
@@ -60,7 +61,7 @@ export class OperationIndex<T extends IndexedOperation> {
           const active = terminal ? 0 : 1;
           const pending = terminal && !o.terminalNotified ? 1 : 0;
           const retention = terminal && o.terminalNotified &&
-            (!["UNKNOWN","PARTIAL"].includes(o.phase) || o.resolution || isTerminalViewportEffect(o))
+            (!["UNKNOWN","PARTIAL"].includes(o.phase) || o.resolution || isTerminalViewportEffect(o)&&!o.lateEvidenceTracked)
             ? o.createdAt + RETENTION_MS : null;
           const error = (o.result as { error?: { code?: unknown } } | undefined)?.error?.code;
           const normalize = terminal && !o.terminalErrorCode && typeof error === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(error);

@@ -2,6 +2,22 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-002:append-only-late-evidence",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-running-ack.test.ts",
+      "name": "REM-R15 late contradictions survive exact retries, restart and UTF-8 evidence exhaustion",
+      "description": "Retain success and rejection in both orders across restart with a stable canonical UNKNOWN and recovery restricted to the administrator"
+    },
+    {
+      "id": "OP-002:late-evidence-capacity",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R15 reservations isolate late bodies and preserve legacy evidence with recovery backpressure",
+      "description": "Reserve independent Workspace capacity and prove that only exact resolution releases effect backpressure without removing retained evidence"
+    },
+    {
       "id": "OP-002:exact-private-import-recovery",
       "clauses": ["OP-002"],
       "tier": "Unit",

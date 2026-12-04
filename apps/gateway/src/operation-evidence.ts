@@ -1,0 +1,146 @@
+import {ApiError} from './common.js';
+import {operationReceiptDigest,versionedReceiptDigest} from './operation-store.js';
+import {MAX_ACTIVE_WORKSPACE_OPERATIONS,MAX_PENDING_WORKSPACE_TERMINALS} from './operation-limits.js';
+import {serializedBytes} from './serialized-bytes.js';
+import type {SqlRecords} from './sql.js';
+
+const maxWorkspaceReservations=MAX_ACTIVE_WORKSPACE_OPERATIONS+2*MAX_PENDING_WORKSPACE_TERMINALS;
+export const lateEvidenceBodyBytes=512*1024;
+const maxObservations=8;
+type SenderKind='LEASE'|'COMPLETION'|'LEGACY';
+type Metadata=Record<string,string|number|null>&{
+  digest:string;scopeDigest:string;source:SenderKind;phase:string;effectState:string|null;recordedAt:number|null;
+};
+type Entry=Metadata&{ordinal:number;body:string|null};
+
+export function evidenceDigest(value:unknown):string {
+  try{return versionedReceiptDigest(value);}
+  catch(error){
+    if(!(error instanceof TypeError))throw error;
+    return operationReceiptDigest(value);
+  }
+}
+
+/** Protected bodies and the first rejected digest have dedicated capacity in
+ * the original Workspace. Earlier binaries cannot update this collection. */
+export class OperationEvidence {
+  constructor(private readonly db:SqlRecords){}
+
+  private ensure():void {
+    if(this.db.query("SELECT 1 FROM sqlite_master WHERE name='operation_evidence_usage_v1'").length)return;
+    this.db.query(`CREATE TABLE operation_evidence_usage_v1 (
+      id INTEGER PRIMARY KEY CHECK(id=1), reservations INTEGER NOT NULL CHECK(reservations>=0))`);
+    this.db.query('INSERT INTO operation_evidence_usage_v1 VALUES (1,0)');
+    this.db.query(`CREATE TABLE operation_evidence_scope_v1 (
+      operationId TEXT PRIMARY KEY, bodyBytes INTEGER NOT NULL DEFAULT 0 CHECK(bodyBytes>=0),
+      observations INTEGER NOT NULL DEFAULT 0 CHECK(observations>=0),
+      blocked INTEGER NOT NULL DEFAULT 0 CHECK(blocked IN (0,1))) WITHOUT ROWID`);
+    this.db.query('CREATE INDEX operation_evidence_blocked_v1 ON operation_evidence_scope_v1(blocked) WHERE blocked=1');
+    this.db.query(`CREATE TRIGGER operation_evidence_reserve_v1 AFTER INSERT ON operation_evidence_scope_v1
+      BEGIN UPDATE operation_evidence_usage_v1 SET reservations=reservations+1 WHERE id=1; END`);
+    this.db.query(`CREATE TRIGGER operation_evidence_release_v1 AFTER DELETE ON operation_evidence_scope_v1
+      BEGIN UPDATE operation_evidence_usage_v1 SET reservations=reservations-1 WHERE id=1; END`);
+    this.db.query(`CREATE TABLE operation_evidence_entry_v1 (
+      operationId TEXT NOT NULL, digest TEXT NOT NULL, ordinal INTEGER NOT NULL,
+      scopeDigest TEXT NOT NULL, source TEXT NOT NULL, phase TEXT NOT NULL,
+      effectState TEXT, recordedAt INTEGER, body TEXT,
+      PRIMARY KEY(operationId,digest), UNIQUE(operationId,ordinal)) WITHOUT ROWID`);
+  }
+
+  reserve(operationId:string,newEffect=false):boolean {
+    if(!this.db.inTransaction)throw new Error('OPERATION_EVIDENCE_TRANSACTION_REQUIRED');
+    this.ensure();
+    if(newEffect&&this.db.query('SELECT 1 FROM operation_evidence_scope_v1 WHERE blocked=1 LIMIT 1').length)return false;
+    const added=this.db.query<{operationId:string}>(`INSERT INTO operation_evidence_scope_v1(operationId)
+      SELECT ? FROM operation_evidence_usage_v1 WHERE id=1 AND reservations<?
+      ON CONFLICT(operationId) DO NOTHING RETURNING operationId`,operationId,maxWorkspaceReservations);
+    return added.length===1||this.db.query('SELECT 1 FROM operation_evidence_scope_v1 WHERE operationId=?',operationId).length===1;
+  }
+
+  releaseUnused(operationId:string):void {
+    this.db.query(`DELETE FROM operation_evidence_scope_v1 WHERE operationId=? AND observations=0
+      AND NOT EXISTS(SELECT 1 FROM operation_evidence_entry_v1 WHERE operationId=?)`,operationId,operationId);
+  }
+
+  retire(operationId:string):void {
+    this.db.query('DELETE FROM operation_evidence_entry_v1 WHERE operationId=?',operationId);
+    this.db.query('DELETE FROM operation_evidence_scope_v1 WHERE operationId=?',operationId);
+  }
+
+  resolve(operationId:string):void {
+    this.db.query('UPDATE operation_evidence_scope_v1 SET blocked=0 WHERE operationId=? AND blocked=1',operationId);
+  }
+
+  append(operationId:string,scopeDigest:string,source:Exclude<SenderKind,'LEGACY'>,
+      result:unknown,now:number,legacy?:unknown,closed=false):'ACCEPTED'|'CAPACITY'|'UNRESERVED'|'CLOSED' {
+    if(!this.db.inTransaction)throw new Error('OPERATION_EVIDENCE_TRANSACTION_REQUIRED');
+    if(!this.reserve(operationId))return 'UNRESERVED';
+    let write=this.db.query<{bodyBytes:number;observations:number}>(`SELECT bodyBytes,observations
+      FROM operation_evidence_scope_v1 WHERE operationId=?`,operationId)[0];
+    if(!write)throw new Error('SQLITE_RECORD_CORRUPT');
+    const digest=evidenceDigest(result);
+    const legacyDigest=legacy===undefined?undefined:evidenceDigest(legacy);
+    if(legacyDigest&&this.insert(operationId,legacyDigest,write.observations+1,scopeDigest,'LEGACY',legacy,null,null)){
+      write={bodyBytes:write.bodyBytes,observations:write.observations+1};
+      this.db.query('UPDATE operation_evidence_scope_v1 SET observations=? WHERE operationId=?',write.observations,operationId);
+    }
+    const prior=this.db.query<{ordinal:number}>('SELECT ordinal FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=?',operationId,digest)[0];
+    if(prior&&prior.ordinal>0)return 'ACCEPTED';
+    if(closed)return 'CLOSED';
+    const body=JSON.stringify(result);
+    const bytes=serializedBytes(body);
+    // Ordinal zero is a permanent marker. Its digest never shares the slot
+    // for an accepted observation, even if a later request repeats it.
+    if(prior||write.observations>=maxObservations||write.bodyBytes+bytes>lateEvidenceBodyBytes){
+      this.insert(operationId,digest,0,scopeDigest,source,result,now,null);
+      this.db.query('UPDATE operation_evidence_scope_v1 SET blocked=1 WHERE operationId=? AND blocked=0',operationId);
+      return 'CAPACITY';
+    }
+    if(!this.insert(operationId,digest,write.observations+1,scopeDigest,source,result,now,body))
+      throw new Error('SQLITE_OPERATION_CONFLICT');
+    this.db.query('UPDATE operation_evidence_scope_v1 SET bodyBytes=bodyBytes+?,observations=observations+1 WHERE operationId=?',bytes,operationId);
+    return 'ACCEPTED';
+  }
+
+  private insert(operationId:string,digest:string,ordinal:number,scopeDigest:string,source:SenderKind,
+      result:unknown,recordedAt:number|null,body:string|null):boolean {
+    const row=result as {status?:unknown;effectState?:unknown}|null;
+    const phase=typeof row?.status==='string'&&['SUCCEEDED','REJECTED','PARTIAL','UNKNOWN','CANCELLED'].includes(row.status)
+      ?row.status:'UNKNOWN';
+    const effect=typeof row?.effectState==='string'&&['NONE','VERIFIED','PARTIAL','POSSIBLE'].includes(row.effectState)
+      ?row.effectState:null;
+    return this.db.query<{ordinal:number}>(`INSERT INTO operation_evidence_entry_v1
+      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING ordinal`,
+      operationId,digest,ordinal,scopeDigest,source,phase,effect,recordedAt,body).length===1;
+  }
+
+  read(operationId:string,includeFirst=false):{observations:Metadata[];rejected?:Metadata;first?:unknown} {
+    const rows=this.db.query<Entry>(`SELECT digest,ordinal,scopeDigest,source,phase,effectState,recordedAt,
+      CASE WHEN ? AND ordinal=1 THEN body ELSE NULL END AS body
+      FROM operation_evidence_entry_v1 WHERE operationId=? ORDER BY ordinal LIMIT ?`,Number(includeFirst),operationId,maxObservations+3);
+    if(rows.length>maxObservations+2)throw new Error('SQLITE_RECORD_CORRUPT');
+    const observations:Metadata[]=[];
+    let rejected:Metadata|undefined,first:unknown;
+    for(const {ordinal,body,...metadata} of rows){
+      if(!ordinal)rejected=metadata;
+      else observations.push(metadata);
+      if(ordinal===1&&body!==null)first=JSON.parse(body);
+    }
+    return {observations,...(rejected?{rejected}:{}),...(first!==undefined?{first}:{})};
+  }
+
+  readEntry(operationId:string,digest:string,legacy?:unknown):{observation:Metadata;result:unknown}|undefined {
+    const row=this.db.query<Metadata&{body:string|null}>(`SELECT digest,scopeDigest,source,phase,effectState,recordedAt,body
+      FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=? AND ordinal>0`,operationId,digest)[0];
+    if(!row)return undefined;
+    const {body,...observation}=row;
+    const result=body===null?legacy:JSON.parse(body);
+    if(result===undefined||evidenceDigest(result)!==digest)throw new Error('SQLITE_RECORD_CORRUPT');
+    return {observation,result};
+  }
+}
+
+export function operationEvidenceCapacity():ApiError {
+  return new ApiError('EVIDENCE_CAPACITY','Capacity for the original Operation evidence is exhausted.',429,
+    'Retain the unacknowledged receipt for authorized recovery. Reconcile retained Operations before starting another effect.');
+}

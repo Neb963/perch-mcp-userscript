@@ -561,8 +561,13 @@ async function route(
         {method:"GET",headers:request.headers}) as never,
     )) as unknown as Response;
     if (!authenticated.ok) return authenticated;
+    const query=new URL(request.url).searchParams;
+    const operationId=query.get('operationId'),receiptDigest=query.get('receiptDigest');
+    if((operationId!==null||receiptDigest!==null)&&
+      (!operationId||!receiptDigest||query.getAll('operationId').length!==1||query.getAll('receiptDigest').length!==1))
+      throw new ApiError('INVALID_INPUT','Select one Operation and one exact late receipt digest.');
     return json(await rpc(workspace(env,recoveryMatch[1]!),
-      "/internal/recovery",{workspaceId:recoveryMatch[1]}));
+      "/internal/recovery",{workspaceId:recoveryMatch[1],...(operationId?{operationId,receiptDigest}:{})}));
   }
   if (path.startsWith("/api/v1/admin/")) {
     if (/^\/api\/v1\/admin\/workspaces\/[^/]+\/resolve$/.test(path)) {

@@ -4,11 +4,53 @@ import { DatabaseSync } from 'node:sqlite';
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { OperationStore, type StoredOperation } from '../../apps/gateway/src/operation-store.js';
-function fixture(){const sqlite=new DatabaseSync(':memory:');const storage={sql:{exec(sql:string,...args:(string|number|null)[]){const q=sqlite.prepare(sql);const rows=/^\s*(SELECT|EXPLAIN)/i.test(sql)?q.all(...args):(q.run(...args),[]);return{toArray:()=>rows,rowsRead:rows.length,rowsWritten:0};}},transactionSync<T>(fn:()=>T){sqlite.exec('BEGIN');try{const result=fn();sqlite.exec('COMMIT');return result;}catch(error){sqlite.exec('ROLLBACK');throw error;}}}as unknown as DurableObjectStorage;return{sqlite,db:new SqlRecords(storage),close:()=>sqlite.close()};}
+import {evidenceDigest,OperationEvidence} from '../../apps/gateway/src/operation-evidence.js';
+import {MAX_ACTIVE_WORKSPACE_OPERATIONS,MAX_PENDING_WORKSPACE_TERMINALS} from '../../apps/gateway/src/operation-limits.js';
+function fixture(){const sqlite=new DatabaseSync(':memory:');const storage={sql:{exec(sql:string,...args:(string|number|null)[]){const q=sqlite.prepare(sql);const rows=/^\s*(SELECT|EXPLAIN)|\bRETURNING\b/i.test(sql)?q.all(...args):(q.run(...args),[]);return{toArray:()=>rows,rowsRead:rows.length,rowsWritten:0};}},transactionSync<T>(fn:()=>T){sqlite.exec('BEGIN');try{const result=fn();sqlite.exec('COMMIT');return result;}catch(error){sqlite.exec('ROLLBACK');throw error;}}}as unknown as DurableObjectStorage;return{sqlite,db:new SqlRecords(storage),close:()=>sqlite.close()};}
 function op(id:string,n=1){return{operationId:id,sequence:n,phase:'SUCCEEDED',tool:'read',createdAt:Date.now()-1000,deadlineMs:Date.now()+30000,terminalAt:Date.now(),terminalNotified:true,argsDigest:'a'.repeat(64),workspaceId:'workspace',epoch:1,bindingRevision:1,tabInstanceId:'tab',permissions:['READ_SOURCE'],requiredPermissions:['READ_SOURCE'],mutating:false,props:{grantId:'grant',agentId:'agent',workspaceId:'workspace',bindingRevision:1},agentId:'agent',traceId:'trace',result:{operationId:id,status:'SUCCEEDED',effectState:'VERIFIED',data:{text:'😀'.repeat(40000)}},custom:{explicitNull:null,empty:''}};}
 function finish<T extends StoredOperation>(store:OperationStore<T>,max=500){for(let i=0;i<max&&!store.native;i++)store.prepareStep();assert.equal(store.native,true);}
 test('typed canonical migration preserves chunked Unicode, missing/null extensions and restart progress',()=>{const f=fixture();try{for(let n=0;n<35;n++)f.db.put('operation/op-'+n,op('op-'+n,n));let store=new OperationStore<ReturnType<typeof op>>(f.db,'prepare');for(let n=0;n<5;n++)store.prepareStep(2);const progress=store.progress();store=new OperationStore(f.db,'prepare');assert.deepEqual(store.progress(),progress);for(let n=0;n<200&&store.progress().stage!=='READY';n++)store.prepareStep();assert.equal(store.progress().stage,'READY');assert.equal(store.native,false);const original=f.db.get('operation/op-2');assert.deepEqual(store.get('operation/op-2'),original);const next=new OperationStore<ReturnType<typeof op>>(f.db,'native');finish(next);assert.equal(f.db.get('schema'),3);for(let n=0;n<35;n++)assert.deepEqual(next.get('operation/op-'+n),opSnapshot(f.db,'operation/op-'+n));const disabled=new OperationStore<ReturnType<typeof op>>(f.db,'legacy');assert.equal(disabled.native,true);const changed=disabled.get('operation/op-2')!;changed.custom.explicitNull=null;(changed as ReturnType<typeof op>&{resolution?:unknown}).resolution={observed:'latest'};disabled.put('operation/op-2',changed);assert.deepEqual((new OperationStore<ReturnType<typeof op>>(f.db,'legacy').get('operation/op-2')as ReturnType<typeof op>&{resolution?:unknown}).resolution,{observed:'latest'});assert.throws(()=>f.db.put('operation/op-2',original),/INCOMPATIBLE_OPERATION_WRITER/);}finally{f.close();}});
 function opSnapshot(db:SqlRecords,key:string){return db.get(key);}
+
+test('REM-R15 reservations isolate late bodies and preserve legacy evidence with recovery backpressure',()=>{
+  const left=fixture(),right=fixture();
+  try{
+    const evidence=new OperationEvidence(left.db),independent=new OperationEvidence(right.db);
+    const max=MAX_ACTIVE_WORKSPACE_OPERATIONS+2*MAX_PENDING_WORKSPACE_TERMINALS;
+    left.db.transaction(()=>{
+      for(let index=0;index<max;index++)assert.equal(evidence.reserve('operation-'+index),true);
+      assert.equal(evidence.reserve('operation-extra'),false);
+      assert.equal(evidence.reserve('operation-0'),true);
+    });
+    assert.equal(right.db.transaction(()=>independent.reserve('operation-extra')),true);
+    const id='operation-0',key='operation/'+id,scope=evidenceDigest([id,'fixture-workspace','fixture-document']);
+    const legacy={operationId:id,status:'REJECTED',effectState:'NONE',data:{message:'補足\u0000'}};
+    const original={...op(id),phase:'UNKNOWN',lateObservation:legacy};
+    left.db.put(key,original);
+    const append=(result:unknown)=>left.db.transaction(()=>evidence.append(id,scope,'COMPLETION',result,1234,legacy));
+    assert.equal(append(legacy),'ACCEPTED');
+    const observed={operationId:id,status:'SUCCEEDED',effectState:'VERIFIED',data:'😀'.repeat(65_540)};
+    assert.equal(append(observed),'ACCEPTED');
+    const over={...observed,data:'😀'.repeat(65_542)};
+    assert.equal(append(over),'CAPACITY');
+    assert.equal(append(over),'CAPACITY');
+    left.db.transaction(()=>evidence.releaseUnused('operation-1'));
+    assert.equal(left.db.transaction(()=>evidence.reserve('operation-extra',true)),false);
+    const restarted=new OperationEvidence(left.db);
+    const legacyEntry=restarted.readEntry(id,evidenceDigest(legacy),legacy);
+    assert.equal(legacyEntry?.observation.source,'LEGACY');
+    assert.equal(legacyEntry?.observation.recordedAt,null);
+    assert.deepEqual(legacyEntry?.result,legacy);
+    assert.deepEqual(restarted.readEntry(id,evidenceDigest(observed))?.result,observed);
+    assert.equal(restarted.readEntry(id,evidenceDigest(over)),undefined);
+    assert.equal(restarted.read(id).rejected?.digest,evidenceDigest(over));
+    assert.deepEqual(left.db.get(key),original);
+    left.db.transaction(()=>restarted.resolve(id));
+    assert.equal(left.db.transaction(()=>restarted.reserve('operation-extra',true)),true);
+    assert.equal(restarted.read(id).rejected?.digest,evidenceDigest(over));
+  }finally{left.close();right.close();}
+});
+
 test('REM-R21 bounded byte backfill preserves canonical payloads, receipts and concurrent changes',()=>{
   const f=fixture();
   try {

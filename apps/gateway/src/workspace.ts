@@ -27,6 +27,7 @@ import {
 } from "./common.js";
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
+import {evidenceDigest,OperationEvidence,operationEvidenceCapacity} from './operation-evidence.js';
 import { MAX_ACTIVE_WORKSPACE_OPERATIONS } from './operation-limits.js';
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
 import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, filePublicationTool, publicationMatchesPlan, resultPublicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
@@ -112,6 +113,8 @@ interface Operation {
   terminalEffectState?: 'NONE' | 'KNOWN';
   resolution?: unknown;
   lateObservation?: unknown;
+  evidenceReserved?:true;
+  lateEvidenceTracked?:true;
   terminalCanonicalDigest?: string;
   terminalCanonicalizationFailed?: true;
   resultUnavailableReason?: 'RETENTION_CAPACITY'|'ADAPTER_LIMIT'|'EXPIRED';
@@ -131,6 +134,7 @@ export class Workspace {
   private readonly operationTrace=new OperationTrace();
   private db: SqlRecords;
   private operations: OperationStore<Operation>;
+  private readonly operationEvidence:OperationEvidence;
   private journal: OperationStore<Operation>;
   private maintenance: MaintenanceIndex;
   private music: HistoricalMusicArchive;
@@ -168,7 +172,13 @@ export class Workspace {
     } catch { /* Optional trace work cannot affect committed state. */ }
   }
   private putOperation(key:string,op:Operation):void {
-    this.operations.put(key,op);
+    if(op.evidenceReserved&&op.terminalAt&&!['UNKNOWN','PARTIAL'].includes(op.phase)){
+      this.db.transaction(()=>{
+        this.operationEvidence.releaseUnused(op.operationId);
+        delete op.evidenceReserved;
+        this.operations.put(key,op);
+      });
+    }else this.operations.put(key,op);
     // Admission and Operator restore bound the live rows. Track the original
     // deadline until their authoritative terminal transition commits.
     if(op.terminalAt!==undefined||!this.activeDeadlines.has(op.operationId))
@@ -199,6 +209,7 @@ export class Workspace {
     // Key retention is an independent scheduling source, even on a cold
     // Workspace that no longer admits scoped operations.
     this.keysV2=new OperationKeys(this.db);
+    this.operationEvidence=new OperationEvidence(this.db);
     this.hasRetainedOperationKeys=this.keysV2.nextDue()!==undefined;
     this.push=new PushNotifications(this.db,this.state,{
       enabled:env.PUSH_NOTIFICATIONS_ENABLED==="true",getLease:()=>this.db.get<Lease|undefined>("lease"),
@@ -465,8 +476,12 @@ export class Workspace {
       if(imageKeys.length)this.images.expire(imageKeys);
       if(musicKeys.length)this.music.expire(musicKeys);
       for (const op of this.journal.due(now)) this.expireOperation(op, now);
-      for (const {key} of this.journal.excessRetention()) this.operations.delete(key);
+      for (const {key} of this.journal.excessRetention()) this.retireOperation(key);
     });
+  }
+  private retireOperation(key:string,op=this.operations.get(key)):void {
+    if(op?.evidenceReserved)this.operationEvidence.retire(op.operationId);
+    this.operations.delete(key);
   }
   /** Expire exactly one canonical record. Returns true only when retention deleted it. */
   private expireOperation(op: Operation, now: number, elapsedExpired=false): boolean {
@@ -518,7 +533,7 @@ export class Workspace {
     } else if (
       op.terminalAt &&
       op.terminalNotified &&
-      (!["UNKNOWN","PARTIAL"].includes(op.phase) || op.resolution || isTerminalViewportEffect(op)) &&
+      (!["UNKNOWN","PARTIAL"].includes(op.phase) || op.resolution || isTerminalViewportEffect(op)&&!op.lateEvidenceTracked) &&
       op.terminalAt + 600000 <= now &&
       op.result !== undefined
     ) {
@@ -530,9 +545,9 @@ export class Workspace {
       this.putOperation("operation/" + op.operationId, op);
     }
     if (op.terminalAt && op.terminalNotified &&
-        (!["UNKNOWN","PARTIAL"].includes(op.phase) || op.resolution || isTerminalViewportEffect(op)) &&
+        (!["UNKNOWN","PARTIAL"].includes(op.phase) || op.resolution || isTerminalViewportEffect(op)&&!op.lateEvidenceTracked) &&
         op.createdAt + 7 * 86400000 <= now)
-      { this.operations.delete("operation/" + op.operationId); return true; }
+      { this.retireOperation('operation/'+op.operationId,op); return true; }
     return false;
   }
   private stampTerminalDigest(op:Operation,result:unknown):void {
@@ -607,6 +622,7 @@ export class Workspace {
             this.journal.activeStats().length || this.journal.leaseBlocked() || this.journal.pendingExists())
           throw new ApiError('TAB_BUSY', 'Settle pending or unresolved operations before native restore.', 409);
         const sequence = this.db.get<number>('sequence', 0) + 1, now = Date.now();
+        if(!this.operationEvidence.reserve(operationId,true))throw operationEvidenceCapacity();
         this.db.put('sequence', sequence);
         this.db.put(operatorRestoreKey, operationId);
         this.putOperation(operationKey, {
@@ -614,7 +630,7 @@ export class Workspace {
           bindingRevision:lease.bindingRevision, tabInstanceId:lease.tabInstanceId, deadlineMs: now + 120_000,
           tool:operatorRestoreTool, permissions:['WRITE_SOURCE'], requiredPermissions:['WRITE_SOURCE'], mutating:true,
           props:{grantId:'operator',agentId:'operator',workspaceId:lease.workspaceId,bindingRevision:lease.bindingRevision},
-          agentId:'operator', traceId:crypto.randomUUID(), phase:'RUNNING', createdAt:now,
+          agentId:'operator', traceId:crypto.randomUUID(), phase:'RUNNING', createdAt:now,evidenceReserved:true,
         });
         newlyCreated = true;
       });
@@ -686,6 +702,8 @@ export class Workspace {
     const resultAvailability=resultUnavailableReason==='EXPIRED'?'EXPIRED':
       resultUnavailableReason==='RETENTION_CAPACITY'||resultUnavailableReason==='ADAPTER_LIMIT'?'TOO_LARGE':
       resultUnavailableReason?'UNAVAILABLE':undefined;
+    const evidence=op.lateEvidenceTracked?this.operationEvidence.read(op.operationId,true):undefined;
+    const lateObservation=op.lateObservation??evidence?.first;
     const receipt = {
       operationId: op.operationId,
       ...(op.target ? {contractVersion: 2, target: op.target, operationKey: op.operationKey,
@@ -703,7 +721,12 @@ export class Workspace {
       epoch: op.epoch,
       bindingRevision: op.bindingRevision,
       ...(op.resolution ? { resolution: op.resolution } : {}),
-      ...(op.lateObservation ? { lateObservation: op.lateObservation } : {}),
+      ...(lateObservation!==undefined?{lateObservation}:{}),
+      ...(evidence?{lateEvidence:{observations:evidence.observations,
+        verifiedOutcome:evidence.observations.some(observation=>observation.phase==='SUCCEEDED'),
+        verifiedEffect:op.mutating&&evidence.observations.some(observation=>observation.effectState==='VERIFIED'),
+        contradictory:new Set(evidence.observations.map(observation=>observation.phase+':'+observation.effectState)).size>1,
+        ...(evidence.rejected?{rejected:evidence.rejected}:{})}}:{}),
       ...(op.target&&resultAvailability?{result:null}:
         op.result === undefined || expiredResult
         ? op.terminalAt
@@ -1063,6 +1086,8 @@ export class Workspace {
         if (!retained) throw new ApiError("GATEWAY_DEGRADED", "Workspace payload accounting is being verified.", 503);
         if (retained.resultBytes + retained.lateBytes > RETAINED_RESULT_BYTES)
           throw new ApiError("QUOTA_EXCEEDED", "Workspace retained payloads exceed the byte budget. Await ordinary expiry or reconcile protected results.", 429);
+        if(!this.operationEvidence.reserve(op.operationId,op.mutating))throw operationEvidenceCapacity();
+        op.evidenceReserved=true;
         const budget=reserveAdmission(this.db,admissionBudgetPolicy(this.env),op,()=>this.operations.budgetObligations(),Date.now(),()=>this.retainedCleanupSummary());
         if(budget)op.budgetReservation=budget.reservation;
         op.sequence = this.db.get<number>("sequence", 0) + 1;
@@ -1214,6 +1239,16 @@ export class Workspace {
     // disclose lease secrets, request arguments, provider content or tokens.
     if (path === "/internal/recovery") {
       const workspaceId = id(b.workspaceId);
+      if(b.operationId!==undefined||b.receiptDigest!==undefined){
+        const operationId=id(b.operationId),receiptDigest=b.receiptDigest;
+        if(typeof receiptDigest!=='string'||!/^(v2:)?[a-f0-9]{64}$/.test(receiptDigest))
+          throw new ApiError('INVALID_INPUT','An exact late receipt digest is required.');
+        const op=this.operations.get('operation/'+operationId);
+        const entry=op?.workspaceId===workspaceId&&op.lateEvidenceTracked
+          ?this.operationEvidence.readEntry(operationId,receiptDigest,op.lateObservation):undefined;
+        if(!entry)throw new ApiError('NOT_FOUND','Late receipt is unavailable in this Workspace.',404);
+        return json({workspaceId,operationId,epoch:op!.epoch,bindingRevision:op!.bindingRevision,...entry});
+      }
       const current = this.db.get<Lease>("lease");
       const now = Date.now();
       const active = current && current.workspaceId === workspaceId && current.expiresAt > now
@@ -1231,6 +1266,7 @@ export class Workspace {
           createdAt:op.createdAt,deadlineMs:op.deadlineMs,
           terminalAt:op.terminalAt??null,
           resolvable: ['UNKNOWN','PARTIAL'].includes(op.phase) && !op.resolution,
+          ...(op.lateEvidenceTracked?{lateEvidence:this.operationEvidence.read(op.operationId).observations.length}:{}),
         }));
       let budget:ReturnType<typeof admissionBudgetSnapshot>;
       try{budget=admissionBudgetSnapshot(this.db,admissionBudgetPolicy(this.env));}
@@ -1393,6 +1429,7 @@ export class Workspace {
         );
       if (!op.resolution) {
         op.resolution = b.resolution;
+        if(op.evidenceReserved)this.operationEvidence.resolve(op.operationId);
         this.putOperation("operation/" + op.operationId, op);
         if (op.tool === operatorRestoreTool && this.db.get(operatorRestoreKey) === op.operationId)
           this.db.delete(operatorRestoreKey);
@@ -1933,7 +1970,7 @@ export class Workspace {
       throw new ApiError('INVALID_INPUT','Malformed completion registration.');
     if(phase==='RUNNING'&&lease?.completionReceiptVersion===1&&!registration?.success)
       throw new ApiError('INVALID_INPUT','An exact completion registration is required before execution.');
-    let refusedLateRunningAck=false, refusedExpiredTerminalReply=false;
+    let refusedLateRunningAck=false, refusedExpiredTerminalReply=false, refusedEvidenceCapacity=false;
     let exactTerminalAccepted=false;
     let acceptedReceiptDigest:string|undefined;
     let acceptedObservationDigest:string|undefined;
@@ -2003,16 +2040,19 @@ export class Workspace {
           return;
         }
         if (op.phase === "UNKNOWN" && phase !== "RUNNING") {
-          if (op.lateObservation !== undefined) {
-            if (operationReceiptDigest(op.lateObservation) !== receiptDigest)
-              throw new ApiError("CONFLICT", "A different unresolved observation is retained.", 409,
-                "Retain the new observation and reconcile the original operation.");
-            acceptedObservationDigest=receiptDigest;
-            return;
+          const scopeDigest=versionedReceiptDigest([op.workspaceId,op.operationId,op.target??null,op.agentId,
+            op.props.grantId,op.bindingRevision,op.epoch,op.tabInstanceId,op.completion?.documentDigest??null,
+            op.completion?.intentDigest??null]);
+          const stored=this.operationEvidence.append(operationId,scopeDigest,completionHash===undefined?'LEASE':'COMPLETION',
+            b.result,Date.now(),op.lateObservation,op.resolution!==undefined);
+          if(stored==='CLOSED')throw new ApiError('CONFLICT','The exact Operation has already been resolved.',409);
+          if(!op.lateEvidenceTracked&&stored!=='UNRESERVED'){
+            op.lateEvidenceTracked=true;
+            op.evidenceReserved=true;
+            this.putOperation('operation/'+operationId,op);
           }
-          op.lateObservation = b.result;
-          this.putOperation("operation/" + operationId, op);
-          acceptedObservationDigest=receiptDigest;
+          if(stored==='CAPACITY'||stored==='UNRESERVED')refusedEvidenceCapacity=true;
+          else acceptedObservationDigest=evidenceDigest(b.result);
           return;
         }
         throw new ApiError(
@@ -2070,6 +2110,7 @@ export class Workspace {
     if(refusedExpiredTerminalReply)
       throw new ApiError("NOT_FOUND","Retained operation expired.",404,
         "The original retained receipt exceeded its retention window.");
+    if(refusedEvidenceCapacity)throw operationEvidenceCapacity();
     // A late observation of an UNKNOWN operation is not acceptance of
     // the submitted terminal phase. Only an exact canonical commit (or
     // identical repeat) permits browser-side ordinary retention cleanup.

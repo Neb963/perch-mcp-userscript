@@ -14,6 +14,7 @@ export interface StoredOperation {
   terminalAt?: number; terminalNotified?: boolean; resolution?: unknown; result?: unknown;
   terminalErrorCode?: string; terminalResultDigest?: string; dispatchAttempt?: {id:string;reconcileAt:number}; args?: unknown;
   lateObservation?: unknown;
+  lateEvidenceTracked?:true;
 }
 export type CanonicalMode = 'legacy' | 'prepare' | 'native';
 type Stage = 'BACKFILL' | 'VERIFY' | 'VERIFY_NATIVE' | 'READY' | 'NATIVE' | 'BLOCKED';
@@ -88,7 +89,7 @@ function shape(value:StoredOperation): Record<string,string|number|null> {
   const active=terminal?0:1;
   const pending=terminal&&!value.terminalNotified?1:0;
   const retention=terminal&&value.terminalNotified&&
-    (!['UNKNOWN','PARTIAL'].includes(value.phase)||value.resolution||isTerminalViewportEffect(value))?value.createdAt+WEEK:null;
+    (!['UNKNOWN','PARTIAL'].includes(value.phase)||value.resolution||isTerminalViewportEffect(value)&&!value.lateEvidenceTracked)?value.createdAt+WEEK:null;
   const error=(value.result as {error?:{code?:unknown}}|undefined)?.error?.code;
   const normalize=terminal&&!value.terminalErrorCode&&typeof error==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(error);
   const deadlines:number[]=[];
