@@ -1063,12 +1063,22 @@ export class Registry {
     }
     if (path === "/internal/authorize") {
       const b = await parseBody(request);
+      if(b.admitting!==undefined&&(b.admitting!==true||b.resultAccess===true))
+        throw new ApiError('INVALID_INPUT','New admission and result access require distinct authorization purposes.');
       if ((b.props as AuthProps | undefined)?.contractVersion === 2 && b.target === undefined)
         return json(this.db.transaction(() => {
           const { agent, grant } = this.authenticateConnector(b);
           return { agent, grant };
         }));
-      return json(this.db.transaction(() => this.authorize(b)));
+      const admission=this.db.transaction(()=>{
+        const authority=this.authorize(b);
+        return {authority,allowed:b.admitting!==true||this.catalog.allowActivityAdmission()};
+      });
+      if(!admission.allowed){
+        try{await this.scheduleCleanup();}catch{ /* Existing alarms and the next admission retry the bounded migration. */ }
+        throw new ApiError('GATEWAY_DEGRADED','New operations are temporarily paused while Activity drains admitted completions.',503);
+      }
+      return json(admission.authority);
     }
     if (path === "/internal/v2/discover") {
       const b = await parseBody(request);

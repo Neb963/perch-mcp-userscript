@@ -26,6 +26,7 @@ import {
 } from "./common.js";
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
+import { MAX_ACTIVE_WORKSPACE_OPERATIONS } from './operation-limits.js';
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
 import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, filePublicationTool, publicationMatchesPlan, resultPublicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
@@ -901,6 +902,7 @@ export class Workspace {
       if (!args || typeof args !== "object" || Array.isArray(args))
         throw new ApiError("INVALID_INPUT", "Tool arguments required.");
       const props = b.props as AuthProps;
+      const activityAdmission=this.env.CANONICAL_STORAGE_MODE==='prepare'||this.env.CANONICAL_STORAGE_MODE==='native';
       let target: string | undefined, operationKey: string | undefined, scope: string | undefined;
       let requestDigest: string | undefined;
       let keys: OperationKeys | undefined;
@@ -942,6 +944,7 @@ export class Workspace {
         }
         const currentAuthority=await rpc<{workspace:WorkspaceRecord;grant:{permissions:string[]};policyRevision:number}>(registry(this.env), '/internal/authorize', {
           props, agentId: b.agentId, target, permissions: b.requiredPermissions, mutating:b.mutating, tool,
+          ...(activityAdmission?{admitting:true}:{}),
         });
         const current=currentAuthority.workspace;
         if(!current?.binding||current.id!==w.id||current.assignmentGeneration!==w.assignmentGeneration||
@@ -959,6 +962,9 @@ export class Workspace {
       }
       if (!l || l.expiresAt <= Date.now() || l.epoch !== w.epoch || l.bindingRevision !== w.bindingRevision)
         throw new ApiError("TAB_OFFLINE", "Assigned editor is offline.", 503);
+      if(activityAdmission&&w.contractVersion!==2)
+        await rpc(registry(this.env),'/internal/authorize',{props,agentId:b.agentId,permissions:b.requiredPermissions,
+          mutating:b.mutating,tool,admitting:true});
       if(operationKey)canonicalRequestDigest();
       const argsDigest=await digest(canonical(args));
       const createdAt=Date.now();
@@ -1030,7 +1036,7 @@ export class Workspace {
             throw new ApiError('INVALID_INPUT','Canonical effect planning failed before admission.');
           }
         }
-        if (all.length >= 8)
+        if (all.length >= MAX_ACTIVE_WORKSPACE_OPERATIONS)
           throw new ApiError(
             "QUEUE_FULL",
             "Workspace queue has eight operations.",

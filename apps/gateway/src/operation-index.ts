@@ -1,4 +1,5 @@
 import { SqlRecords } from "./sql.js";
+import { MAX_PENDING_WORKSPACE_TERMINALS } from './operation-limits.js';
 import { blocksNewLease, blocksNewMutation, isTerminalViewportEffect } from "../../../packages/contracts/src/effect-policy.js";
 
 /** Canonical operation JSON is unchanged. This index is a rebuildable projection, never authorization. */
@@ -96,7 +97,7 @@ export class OperationIndex<T extends IndexedOperation> {
   nextAdmitted():T|undefined {return this.load(this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1"))[0];}
   pendingKeys():Key[] {return this.select("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 32");}
   pendingExists(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 1").length>0; }
-  pendingFull(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 1 OFFSET 127").length>0; }
+  pendingFull(): boolean { return this.select(`SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 1 OFFSET ${MAX_PENDING_WORKSPACE_TERMINALS-1}`).length>0; }
   holds(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT 1").length>0; }
   holdsFull(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT 1 OFFSET 127").length>0; }
   leaseBlocked(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE leaseBlock=1 ORDER BY created LIMIT 1").length>0; }

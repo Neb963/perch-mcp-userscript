@@ -2,6 +2,38 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "STORE-002:activity-high-watermark",
+      "clauses": ["STORE-002"],
+      "tier": "Unit",
+      "file": "tests/unit/activity-storage.test.ts",
+      "name": "REM-R56 Activity backfill keeps its original high-watermark while terminal appends and resolutions continue",
+      "description": "Compare exact effective Activity across a bounded migration with continuing writes and 0 to 100,000 retained rows"
+    },
+    {
+      "id": "STORE-002:activity-capture-restart",
+      "clauses": ["STORE-002"],
+      "tier": "Unit",
+      "file": "tests/unit/activity-storage.test.ts",
+      "name": "REM-R56 every migration stage rolls back on interruption and valid-looking delta corruption blocks cutover",
+      "description": "Verify durable progress after simulated interrupted transactions and reject a same-length retained delta change"
+    },
+    {
+      "id": "STORE-002:activity-untracked-writer",
+      "clauses": ["STORE-002"],
+      "tier": "Unit",
+      "file": "tests/unit/activity-storage.test.ts",
+      "name": "an untracked legacy write blocks cutover while preserving original and current bytes",
+      "description": "Preserve both raw source versions and require explicit restart after an untracked legacy mutation"
+    },
+    {
+      "id": "STORE-002:activity-admission-drain",
+      "clauses": ["STORE-002"],
+      "tier": "Unit",
+      "file": "tests/unit/activity-storage.test.ts",
+      "name": "REM-R56 Registry admission drains while previously admitted terminal notices stay writable",
+      "description": "Verify the persisted admission gate, terminal delivery, result authorization and exact cutover"
+    },
+    {
       "id": "AUTH-001:access-lifetime",
       "clauses": [
         "AUTH-001"

@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import { ApiError } from "./common.js";
 import { SqlRecords } from "./sql.js";
+import { ActivitySourceCapture, CorruptActivity, type BaseChange } from './activity-source-capture.js';
 
 export type ActivityEvent = Record<string, unknown>;
 export type ActivityStorageMode = "legacy" | "prepare" | "native";
@@ -8,9 +10,9 @@ type Stage = "LEGACY" | "PREPARE" | "BACKFILL" | "BACKFILL_NOTICES" |
 type Parser = {
   part: number; offset: number; sequence: number;
   phase: "start" | "valueOrEnd" | "value" | "separator" | "finished";
-  token: string; depth: number; quoted: boolean; escaped: boolean;
+  token: string; depth: number; quoted: boolean; escaped: boolean; digest:string;
 };
-type Progress = { parser?: Parser; cursor?: string; reason?: string };
+type Progress = {parser?:Parser;cursor?:string;reason?:string;round?:number;baseDigest?:string;noticeDigest?:string;scanDigest?:string};
 type Meta = {
   version: number; stage: Stage; generation: number; sequence: number;
   revision: number; progress: string;
@@ -25,6 +27,8 @@ export interface ActivityMigrationStatus {
   sequence: number; revision: number; part?: number;
   rollback: "legacy-compatible" | "compatible-binary-required";
   reason?: string;
+  pendingChanges?:number;
+  draining?:true;
 }
 export interface ActivityPage {
   items: ActivityEvent[]; revision: number; cursor: string | null;
@@ -35,13 +39,13 @@ const HISTORY = 1000;
 const MAX_EVENT_BYTES = 512 * 1024;
 const MAX_BATCH = 32;
 const NOTICE_PREFIX = "terminal-notice/";
+const emptyDigest='0'.repeat(64);
+const validDigest=/^[0-9a-f]{64}$/;
+const extendDigest=(prior:string,fragment:string)=>createHash('sha256').update(prior).update('\0').update(fragment).digest('hex');
 const isUncertain = (phase: unknown) => phase === "UNKNOWN" || phase === "PARTIAL";
-class CorruptActivity extends Error {
-  constructor() { super("SQLITE_RECORD_CORRUPT"); }
-}
 function parser(): Parser {
   return { part: 0, offset: 0, sequence: 0, phase: "start", token: "", depth: 0,
-    quoted: false, escaped: false };
+    quoted: false, escaped: false,digest:emptyDigest };
 }
 function validateEvent(value: unknown): ActivityEvent {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new CorruptActivity();
@@ -83,10 +87,10 @@ function decodeCursor(raw: string): Record<string, unknown> {
 
 /** Individual canonical Activity entries. Legacy snapshots are retained, never used after cutover. */
 export class CanonicalActivity {
+  private readonly capture:ActivitySourceCapture;
   constructor(private readonly db: SqlRecords) {
-    if (db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='canonical_activity_meta_v2'").length)
-      return;
-    db.transaction(() => {
+    if (!db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='canonical_activity_meta_v2'").length)
+      db.transaction(() => {
       db.query("CREATE TABLE canonical_activity_meta_v2 (singleton INTEGER PRIMARY KEY CHECK(singleton=1),version INTEGER NOT NULL,stage TEXT NOT NULL,generation INTEGER NOT NULL,sequence INTEGER NOT NULL,revision INTEGER NOT NULL,progress TEXT NOT NULL)");
       db.query("INSERT INTO canonical_activity_meta_v2 VALUES(1,2,'LEGACY',0,0,0,'{}')");
       db.query("CREATE TABLE canonical_activity_source_v2 (singleton INTEGER PRIMARY KEY CHECK(singleton=1),generation INTEGER NOT NULL)");
@@ -109,7 +113,8 @@ export class CanonicalActivity {
         const activity = `${row}.key='activity'` + (event === "UPDATE" ? " OR OLD.key='activity'" : "");
         db.query(`CREATE TRIGGER canonical_activity_guard_${event.toLowerCase()}_v2 BEFORE ${event} ON records WHEN (${activity}) AND (SELECT stage FROM canonical_activity_meta_v2 WHERE singleton=1)='NATIVE' BEGIN SELECT RAISE(ABORT,'ACTIVITY_NATIVE_REQUIRES_COMPATIBLE_BINARY'); END`);
       }
-    });
+      });
+    this.capture=new ActivitySourceCapture(db);
   }
   private meta(): Meta {
     const meta = this.db.query<Meta & Record<string, string | number | null>>("SELECT version,stage,generation,sequence,revision,progress FROM canonical_activity_meta_v2 WHERE singleton=1")[0];
@@ -135,11 +140,23 @@ export class CanonicalActivity {
     return Number(value);
   }
   isNative(): boolean { return this.meta().stage === "NATIVE"; }
+  writeLegacyBase(change:BaseChange,write:()=>void):void {
+    const before=this.capture.state();
+    write();
+    this.capture.recordBase(before,change);
+  }
+  capturePending():boolean {
+    const capture=this.capture.state();
+    return !!(capture.active&&(capture.entries||capture.overflow||capture.untracked||capture.draining));
+  }
+  allowAdmission(outstanding:()=>number):boolean {return this.capture.reserveForAdmittedCompletions(outstanding);}
   status(): ActivityMigrationStatus {
     const meta = this.meta(), progress = this.progress(meta), native = meta.stage === "NATIVE";
+    const capture=!native&&progress.round!==undefined?this.capture.state():null;
     return { version: 2, stage: meta.stage, authority: native ? "native" : "legacy", sequence: meta.sequence,
       revision: meta.revision, rollback: native ? "compatible-binary-required" : "legacy-compatible",
       ...(progress.parser ? { part: progress.parser.part } : {}),
+      ...(capture?.active?{pendingChanges:capture.entries,...(capture.draining?{draining:true as const}:{})}:{}),
       ...(progress.reason ? { reason: progress.reason } : {}) };
   }
   private entry(key: string): Entry | undefined {
@@ -231,20 +248,22 @@ export class CanonicalActivity {
         workspace, status, rank: last.rank, sortTime: last.sort_time, key: last.key }) : null };
   }
   /** Scan at most one legacy 32k-character chunk and `limit` events; never materialize the whole array. */
-  private scanArray(state: Parser, visit: (event: ActivityEvent, serial: number) => void, limit: number): boolean {
+  private scanArray(round:number,state: Parser, visit: (event: ActivityEvent, serial: number) => void, limit: number): boolean {
     if (!Number.isSafeInteger(state.part) || state.part < 0 || !Number.isSafeInteger(state.offset) || state.offset < 0 ||
       !Number.isSafeInteger(state.sequence) || state.sequence < 0 || typeof state.token !== "string" || state.token.length > MAX_EVENT_BYTES ||
       !["start", "valueOrEnd", "value", "separator", "finished"].includes(state.phase) ||
       !Number.isSafeInteger(state.depth) || state.depth < 0 || state.depth > MAX_EVENT_BYTES ||
+      typeof state.digest!=='string'||!validDigest.test(state.digest)||
       typeof state.quoted !== "boolean" || typeof state.escaped !== "boolean" ||
       (!state.token && (state.depth !== 0 || state.quoted || state.escaped)))
       throw new CorruptActivity();
-    const row = this.db.query<{ part: number; value: string }>("SELECT part,value FROM records WHERE key='activity' AND part>=? ORDER BY part LIMIT 1", state.part)[0];
+    const row = this.capture.sourceParts(round,'activity',state.part,1)[0];
     if (!row) {
       if (state.phase === "finished" || (state.phase === "start" && state.part === 0)) return true;
       throw new CorruptActivity();
     }
-    if (row.part !== state.part || state.offset > row.value.length || row.value.length > 32000) throw new CorruptActivity();
+    if(row.part!==state.part||typeof row.value!=='string'||state.offset>row.value.length||row.value.length>32000)
+      throw new CorruptActivity();
     let emitted = 0;
     for (; state.offset < row.value.length;) {
       const char = row.value[state.offset++]!;
@@ -262,6 +281,7 @@ export class CanonicalActivity {
           let value: unknown;
           try { value = JSON.parse(state.token); } catch { throw new CorruptActivity(); }
           visit(validateEvent(value), ++state.sequence);
+          state.digest=extendDigest(state.digest,state.token);
           state.token = ""; state.phase = "separator";
           if (++emitted >= limit) break;
         }
@@ -285,26 +305,84 @@ export class CanonicalActivity {
     if (state.offset === row.value.length) { state.part++; state.offset = 0; }
     return false;
   }
-  private noticeKeys(cursor: string, limit: number): string[] {
-    return this.db.query<{ key: string }>("SELECT DISTINCT key FROM records WHERE key>=? AND key<? AND key>? ORDER BY key LIMIT ?", NOTICE_PREFIX, NOTICE_PREFIX + "\uffff", cursor, limit).map(row => row.key);
-  }
-  private noticeEvent(key: string): { event: ActivityEvent | null; bytes: number } {
+  private noticeEvent(key:string,round?:number): { event: ActivityEvent | null; bytes: number; digest:string } {
     // A terminal notice is request-bounded. Reject malformed/unbounded legacy values before allocating them.
-    const parts = this.db.query<{ part: number; value: string }>("SELECT part,value FROM records WHERE key=? ORDER BY part LIMIT 18", key);
+    const parts=round===undefined?this.db.query<{part:number;value:string}>("SELECT part,value FROM records WHERE key=? ORDER BY part LIMIT 18",key):
+      this.capture.sourceParts(round,key,0,18);
     let bytes = 0;
     for (let i = 0; i < parts.length; i++) {
-      if (parts[i]!.part !== i || parts[i]!.value.length > 32000) throw new CorruptActivity();
+      if(parts[i]!.part!==i||typeof parts[i]!.value!=='string'||parts[i]!.value.length>32000)throw new CorruptActivity();
       bytes += new TextEncoder().encode(parts[i]!.value).byteLength;
     }
+    if(!parts.length&&round===undefined)return {event:null,bytes,digest:emptyDigest};
     if (!parts.length || bytes > MAX_EVENT_BYTES || parts.length === 18) throw new CorruptActivity();
     let notice: Record<string, unknown>;
-    try { notice = JSON.parse(parts.map(row => row.value).join("")) as Record<string, unknown>; }
+    const raw=parts.map(row=>row.value).join('');
+    const digest=createHash('sha256').update(raw).digest('hex');
+    try { notice = JSON.parse(raw) as Record<string, unknown>; }
     catch { throw new CorruptActivity(); }
     if (!notice || typeof notice !== "object" || Array.isArray(notice)) throw new CorruptActivity();
-    if (!isUncertain(notice.phase) || !notice.event) return { event: null, bytes };
+    if (!isUncertain(notice.phase) || !notice.event) return {event:null,bytes,digest};
     const event = validateEvent(notice.event);
     if (eventKey(event) !== key.slice(NOTICE_PREFIX.length)) throw new CorruptActivity();
-    return { event, bytes };
+    return {event,bytes,digest};
+  }
+  private verifyRow(row:Entry):void {
+    let value:unknown;
+    try {value=JSON.parse((row.notice??row.base)!);}catch{throw new CorruptActivity();}
+    const effective=validateEvent(value),fields=sortFields(effective);
+    if(eventKey(effective)!==row.key||row.workspace!==fields.workspace||row.phase!==fields.phase||
+      row.rank!==fields.rank||row.sort_time!==fields.sortTime)throw new CorruptActivity();
+  }
+  private applyChanges(meta:Meta,round:number,limit:number):void {
+    let remaining=limit,usedBytes=0,applied=0;
+    for(const {sequence,bytes} of this.capture.baseDeltas(round,remaining)){
+      if(usedBytes>=MAX_EVENT_BYTES)break;
+      if(!Number.isSafeInteger(sequence)||sequence<1||!Number.isSafeInteger(bytes)||bytes<1||bytes>MAX_EVENT_BYTES)
+        throw new CorruptActivity();
+      const delta=this.capture.baseDelta(round,sequence);
+      if(!delta||typeof delta.value!=='string'||bytes!==new TextEncoder().encode(delta.value).length||
+        createHash('sha256').update(delta.value).digest('hex')!==delta.digest)throw new CorruptActivity();
+      let value:unknown;
+      try{value=JSON.parse(delta.value);}catch{throw new CorruptActivity();}
+      let expectedBase:string|undefined;
+      if(delta.kind==='append'){
+        const event=validateEvent(value);
+        if(eventKey(event)!==delta.key||!Number.isSafeInteger(++meta.sequence))throw new CorruptActivity();
+        this.putSide(delta.key,'base',event,meta.sequence);
+        this.trim(meta.sequence,1);
+        expectedBase=JSON.stringify(event);
+      }else if(delta.kind==='resolve'){
+        const previous=this.entry(delta.key);
+        if(previous?.base!==null&&previous?.base!==undefined){
+          let old:unknown;
+          try {old=JSON.parse(previous.base);}catch{throw new CorruptActivity();}
+          const next={...validateEvent(old),resolution:value};
+          this.putSide(delta.key,'base',next,previous.serial??undefined);
+          expectedBase=JSON.stringify(next);
+        }
+      }else throw new CorruptActivity();
+      const observed=this.entry(delta.key);
+      if(expectedBase!==undefined&&observed?.base!==expectedBase)throw new CorruptActivity();
+      if(observed)this.verifyRow(observed);
+      this.capture.finishBase(round,sequence,bytes);
+      remaining--;
+      usedBytes+=bytes;
+      applied++;
+    }
+    for(const delta of this.capture.noticeDeltas(round,remaining)){
+      if(usedBytes>=MAX_EVENT_BYTES)break;
+      if(!delta.key.startsWith(NOTICE_PREFIX)||!Number.isSafeInteger(delta.version)||delta.version<1)throw new CorruptActivity();
+      const {event,bytes}=this.noticeEvent(delta.key),key=delta.key.slice(NOTICE_PREFIX.length);
+      this.putSide(key,'notice',event);
+      const observed=this.entry(key);
+      if((observed?.notice??null)!==(event?JSON.stringify(event):null))throw new CorruptActivity();
+      if(observed)this.verifyRow(observed);
+      this.capture.finishNotice(round,delta.key,delta.version);
+      usedBytes+=bytes;
+      applied++;
+    }
+    if(!applied)throw new CorruptActivity();
   }
   /** Durable, restartable bounded work. `prepare` never cuts over; `native` requires complete verification. */
   advance(mode: ActivityStorageMode, limit = MAX_BATCH): ActivityMigrationStatus {
@@ -313,31 +391,44 @@ export class CanonicalActivity {
       this.db.transaction(() => {
         const meta = this.meta();
         if (meta.stage === "NATIVE" || mode === "legacy" || meta.stage === "BLOCKED") return;
-        let progress = this.progress(meta), generation = this.generation();
-        if (meta.stage === "LEGACY" || meta.generation !== generation) {
-          meta.stage = "PREPARE"; meta.generation = generation; meta.sequence = 0;
-          progress = { cursor: "" };
+        let progress = this.progress(meta);
+        if (meta.stage === "LEGACY" || progress.round===undefined) {
+          if(this.capture.state().active)throw new CorruptActivity();
+          meta.stage = "PREPARE"; meta.generation = this.generation(); meta.sequence = 0;
+          progress = {cursor:"",round:this.capture.begin()};
+        }
+        const round=progress.round!;
+        if(!Number.isSafeInteger(round)||round<1)throw new CorruptActivity();
+        const capture=this.capture.state();
+        if(!capture.active||capture.round!==round)throw new CorruptActivity();
+        if(capture.untracked||capture.overflow){
+          meta.stage='BLOCKED';
+          this.capture.close();
+          this.save(meta,{round,reason:capture.untracked?'UNTRACKED_LEGACY_ACTIVITY':'ACTIVITY_DELTA_CAPACITY'});
+          return;
         }
         if (meta.stage === "PREPARE") {
           const rows = this.db.query<{ key: string }>("SELECT key FROM canonical_activity_v2 ORDER BY key LIMIT ?", limit);
           for (const { key } of rows) this.db.query("DELETE FROM canonical_activity_v2 WHERE key=?", key);
-          if (rows.length < limit) { meta.stage = "BACKFILL"; progress = { parser: parser() }; }
+          if (rows.length < limit) { meta.stage = "BACKFILL"; progress = {round,parser:parser()}; }
         } else if (meta.stage === "BACKFILL") {
           if (!progress.parser) throw new CorruptActivity();
-          const done = this.scanArray(progress.parser, (event, serial) => {
+          const done = this.scanArray(round,progress.parser, (event, serial) => {
             this.putSide(eventKey(event), "base", event, serial);
             this.trim(serial, 1);
           }, limit);
           meta.sequence = progress.parser.sequence;
-          if (done) { meta.stage = "BACKFILL_NOTICES"; progress = { cursor: "" }; }
+          if (done) {meta.stage="BACKFILL_NOTICES";progress={round,cursor:"",baseDigest:progress.parser.digest,scanDigest:emptyDigest};}
         } else if (meta.stage === "BACKFILL_NOTICES" || meta.stage === "VERIFY_NOTICES") {
           // At most 32 request-bounded notices and 1 MiB decoded input per step.
-          const keys = this.noticeKeys(progress.cursor ?? "", limit), verifying = meta.stage === "VERIFY_NOTICES";
+          const keys = this.capture.noticeKeys(round,progress.cursor ?? "", limit), verifying = meta.stage === "VERIFY_NOTICES";
+          if(!progress.scanDigest||!validDigest.test(progress.scanDigest))throw new CorruptActivity();
           let sourceBytes = 0;
           for (const key of keys) {
             if (sourceBytes >= MAX_EVENT_BYTES) break;
-            const parsed = this.noticeEvent(key), { event } = parsed, nativeKey = key.slice(NOTICE_PREFIX.length);
+            const parsed = this.noticeEvent(key,round), { event } = parsed, nativeKey = key.slice(NOTICE_PREFIX.length);
             sourceBytes += parsed.bytes;
+            progress.scanDigest=extendDigest(progress.scanDigest,JSON.stringify([key,parsed.digest]));
             if (verifying) {
               const actual = this.entry(nativeKey);
               if ((actual?.notice ?? null) !== (event ? JSON.stringify(event) : null)) throw new CorruptActivity();
@@ -346,12 +437,13 @@ export class CanonicalActivity {
             progress.cursor = key;
           }
           if (!keys.length) {
+            if(verifying&&progress.scanDigest!==progress.noticeDigest)throw new CorruptActivity();
             meta.stage = verifying ? "VERIFY_ROWS" : "VERIFY";
-            progress = verifying ? { cursor: "" } : { parser: parser() };
+            progress=verifying?{round,cursor:""}:{round,parser:parser(),baseDigest:progress.baseDigest,noticeDigest:progress.scanDigest};
           }
         } else if (meta.stage === "VERIFY") {
           if (!progress.parser) throw new CorruptActivity();
-          const done = this.scanArray(progress.parser, (event, serial) => {
+          const done = this.scanArray(round,progress.parser, (event, serial) => {
             if (serial <= meta.sequence - HISTORY) return;
             const row = this.entry(eventKey(event));
             if (row?.serial !== null && row?.serial !== undefined && row.serial > serial) return; // Later duplicate wins, as in the legacy Map projection.
@@ -359,31 +451,36 @@ export class CanonicalActivity {
             this.db.query("UPDATE canonical_activity_v2 SET verified_base=1 WHERE key=?", row.key);
           }, limit);
           if (done) {
-            if (progress.parser.sequence !== meta.sequence) throw new CorruptActivity();
-            meta.stage = "VERIFY_NOTICES"; progress = { cursor: "" };
+            if(progress.parser.sequence!==meta.sequence||progress.parser.digest!==progress.baseDigest)throw new CorruptActivity();
+            meta.stage="VERIFY_NOTICES";progress={round,cursor:"",noticeDigest:progress.noticeDigest,scanDigest:emptyDigest};
           }
         } else if (meta.stage === "VERIFY_ROWS") {
           const rows = this.db.query<Entry & Record<string, string | number | null>>("SELECT * FROM canonical_activity_v2 WHERE key>? ORDER BY key LIMIT ?", progress.cursor ?? "", limit);
           for (const row of rows) {
             if ((row.base !== null && row.verified_base !== 1) || (row.notice !== null && row.verified_notice !== 1)) throw new CorruptActivity();
-            const effective = validateEvent(JSON.parse((row.notice ?? row.base)!)), fields = sortFields(effective);
-            if (eventKey(effective) !== row.key || row.workspace !== fields.workspace || row.phase !== fields.phase || row.rank !== fields.rank || row.sort_time !== fields.sortTime) throw new CorruptActivity();
+            this.verifyRow(row);
             progress.cursor = row.key;
           }
-          if (rows.length < limit) { meta.stage = "VERIFIED"; progress = {}; }
-        } else if (meta.stage === "VERIFIED" && mode === "native") {
-          // All source mutations (including old raw chunk writes/deletes) increment generation.
-          if (this.generation() !== meta.generation) throw new CorruptActivity();
-          const core = this.db.get<Record<string, unknown>>("core");
-          if (core !== undefined) {
-            if (!core || typeof core !== "object" || Array.isArray(core) || (core.schemaVersion !== 1 && core.schemaVersion !== 2 &&
-              !(core.schemaVersion === 3 && core.assignmentContractVersion === 2)))
-              throw new CorruptActivity();
-            if (core.schemaVersion === 1) this.db.put("core", { ...core, schemaVersion: 2 });
+          if (rows.length < limit) { meta.stage = "VERIFIED"; progress = {round}; }
+        } else if(meta.stage==='VERIFIED'&&capture.entries){
+          this.applyChanges(meta,round,limit);
+        } else if (meta.stage === "VERIFIED") {
+          if(this.capture.baseDeltas(round,1).length||this.capture.noticeDeltas(round,1).length)throw new CorruptActivity();
+          if(mode==='native'){
+            // Both writers are serialized in this SQLite transaction. Seal the exact caught-up generation.
+            meta.generation=this.generation();
+            const core=this.db.get<Record<string,unknown>>('core');
+            if(core!==undefined){
+              if(!core||typeof core!=='object'||Array.isArray(core)||(core.schemaVersion!==1&&core.schemaVersion!==2&&
+                !(core.schemaVersion===3&&core.assignmentContractVersion===2)))throw new CorruptActivity();
+              if(core.schemaVersion===1)this.db.put('core',{...core,schemaVersion:2});
+            }
+            meta.stage='NATIVE';meta.revision++;
+            this.capture.close();
+            for(const event of ['insert','update','delete'])this.db.query(`DROP TRIGGER canonical_activity_source_${event}_v2`);
+          }else if(capture.draining){
+            this.capture.reopenPrepared();
           }
-          meta.stage = "NATIVE"; meta.revision++;
-          for (const event of ["insert", "update", "delete"])
-            this.db.query(`DROP TRIGGER canonical_activity_source_${event}_v2`);
         }
         this.save(meta, progress);
       });
@@ -391,7 +488,7 @@ export class CanonicalActivity {
       if (error instanceof CorruptActivity) {
         this.db.transaction(() => {
           const meta = this.meta();
-          if (meta.stage !== "NATIVE") { meta.stage = "BLOCKED"; this.save(meta, { reason: "INVALID_LEGACY_ACTIVITY" }); }
+          if (meta.stage !== "NATIVE") { meta.stage = "BLOCKED"; this.capture.close(); this.save(meta, {reason:"INVALID_LEGACY_ACTIVITY"}); }
         });
       }
       throw error;
@@ -404,7 +501,7 @@ export class CanonicalActivity {
       const meta = this.meta();
       if (meta.stage === "NATIVE") throw new ApiError("CONFLICT", "Native Activity requires a compatible rollback binary.", 409);
       meta.stage = "PREPARE"; meta.generation = this.generation(); meta.sequence = 0;
-      this.save(meta, { cursor: "" });
+      this.save(meta, {cursor:"",round:this.capture.begin()});
     });
     return this.status();
   }

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { SqlRecords } from './sql.js';
 import { OperationIndex } from './operation-index.js';
+import { MAX_PENDING_WORKSPACE_TERMINALS } from './operation-limits.js';
 import type { BudgetOperation, BudgetVector } from './admission-budget.js';
 import { ApiError, canonical } from './common.js';
 import { OperationAccounting } from './operation-accounting.js';
@@ -482,7 +483,7 @@ export class OperationStore<T extends StoredOperation> {
   pendingKeys():Key[] {return this.native?this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND pending=1 ORDER BY created LIMIT 32`):this.legacy().pendingKeys();}
   private count(column:'pendingCount'|'holdCount'|'leaseCount'):number {const row=this.db.query<{count:number}>(`SELECT ${column} AS count FROM operation_native_stats_v2 WHERE id=1`)[0];if(!row||!Number.isSafeInteger(row.count)||row.count<0)corrupt();return row.count;}
   pendingExists():boolean{return this.native?this.count('pendingCount')>0:this.legacy().pendingExists();}
-  pendingFull():boolean{return this.native?this.count('pendingCount')>=128:this.legacy().pendingFull();}
+  pendingFull():boolean{return this.native?this.count('pendingCount')>=MAX_PENDING_WORKSPACE_TERMINALS:this.legacy().pendingFull();}
   holds():boolean{return this.native?this.count('holdCount')>0:this.legacy().holds();}
   holdsFull():boolean{return this.native?this.count('holdCount')>=128:this.legacy().holdsFull();}
   /** One canonical capacity snapshot for synchronous admission. Native counts
@@ -497,7 +498,7 @@ export class OperationStore<T extends StoredOperation> {
       'SELECT pendingCount,holdCount FROM operation_native_stats_v2 WHERE id=1')[0];
     if(!row || !Number.isSafeInteger(row.pendingCount) || row.pendingCount<0 ||
         !Number.isSafeInteger(row.holdCount) || row.holdCount<0)corrupt();
-    return {pendingFull:row.pendingCount>=128,holdsFull:row.holdCount>=128,holds:row.holdCount>0};
+    return {pendingFull:row.pendingCount>=MAX_PENDING_WORKSPACE_TERMINALS,holdsFull:row.holdCount>=128,holds:row.holdCount>0};
   }
   leaseBlocked():boolean{return this.native?this.count('leaseCount')>0:this.legacy().leaseBlocked();}
   leaseBlockers():T[]{return this.native?this.load(this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND leaseBlock=1 ORDER BY created LIMIT 128`)):this.legacy().leaseBlockers();}

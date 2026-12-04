@@ -196,21 +196,71 @@ test("native keyset cursors bind revision and filters and use indexed tuple seek
   } finally { f.close(); }
 });
 
-test("legacy raw writes, updates and deletes invalidate interrupted backfill before cutover", () => {
+test("an untracked legacy write blocks cutover while preserving original and current bytes", () => {
   const f = fixture();
   try {
-    f.db.put("activity", Array.from({ length: 150 }, (_, n) => event(n)));
+    const original=Array.from({ length: 150 }, (_, n) => event(n));
+    f.db.put("activity", original);
     const store = new CanonicalActivity(f.db);
     store.advance("prepare", 8); store.advance("prepare", 8);
     f.db.put("activity", [event(501)]);
+    assert.equal(store.advance("native",8).stage,"BLOCKED");
+    assert.equal(store.status().reason,"UNTRACKED_LEGACY_ACTIVITY");
+    assert.deepEqual(f.db.get("activity"),[event(501)]);
+    const snapshot=f.db.query<{value:string}>("SELECT value FROM activity_capture_snapshot_v3 WHERE round=1 AND key='activity' ORDER BY part");
+    assert.deepEqual(JSON.parse(snapshot.map(row=>row.value).join('')),original);
+    store.restart();
     complete(store, "prepare", 8);
-    // A late old-binary mutation after VERIFY must also invalidate verification.
     f.db.delete("activity");
-    store.advance("native", 8);
-    assert.notEqual(store.status().stage, "NATIVE");
+    assert.equal(store.advance("native",8).stage,"BLOCKED");
+    assert.equal(f.db.get("activity"),undefined);
+    store.restart();
     complete(store, "native", 8);
     assert.deepEqual(all(store), []);
   } finally { f.close(); }
+});
+
+test('REM-R56 Activity backfill keeps its original high-watermark while terminal appends and resolutions continue',async t=>{
+  for(const size of [0,150,1000,100000])await t.test(`${size} retained rows`,()=>{
+    const f=fixture();
+    try{
+      const historical=Array.from({length:size},(_,n)=>event(n));
+      f.db.put('activity',historical);
+      const held=event(size+10000,{phase:'UNKNOWN',tool:'write'});
+      const heldKey=`terminal-notice/${held.workspaceId}/${held.operationId}`;
+      f.db.put(heldKey,{phase:held.phase,event:held,expires:0});
+      let registry=new RegistryIndex(f.db,{activityStorageMode:'native'});
+      assert.equal(registry.advanceActivityMigration().stage,'BACKFILL');
+      registry.advanceActivityMigration(8);
+      const first=event(size+1),second=event(size+2),resolution={timestamp:size+700000,observedRevision:'exact-fixture'};
+      registry.appendActivity(first);
+      registry.appendActivity(second);
+      registry.resolveActivity(String(first.workspaceId),String(first.operationId),resolution);
+      f.db.put(heldKey,{phase:held.phase,event:{...held,resolution},expires:2000});
+      const nextHeld=event(size+10001,{phase:'PARTIAL',tool:'write'});
+      const nextHeldKey=`terminal-notice/${nextHeld.workspaceId}/${nextHeld.operationId}`;
+      f.db.put(nextHeldKey,{phase:nextHeld.phase,event:nextHeld,expires:3000});
+      let steps=0,next=size+3;
+      const stages=new Set<string>();
+      while(registry.activityMigrationStatus().stage!=='NATIVE'){
+        const stage=registry.activityMigrationStatus().stage;
+        stages.add(stage);
+        assert.notEqual(stage,'BLOCKED');
+        if(steps%97===0&&stage!=='VERIFIED')registry.appendActivity(event(next++));
+        if(steps%37===0)registry=new RegistryIndex(new SqlRecords(f.storage),{activityStorageMode:'native'});
+        registry.advanceActivityMigration();
+        assert.ok(++steps<Math.ceil(size/8)+500,'bounded initial and catch-up work must converge');
+      }
+      for(const stage of ['BACKFILL','BACKFILL_NOTICES','VERIFY','VERIFY_NOTICES','VERIFY_ROWS','VERIFIED'])assert.ok(stages.has(stage));
+      const retained=f.db.get<ActivityEvent[]>('activity');
+      assert.ok(retained.length<=1000);
+      const canonical=all(new CanonicalActivity(f.db));
+      assert.deepEqual(canonical.map(row=>row.operationId).sort(),[...retained,held,nextHeld].map(row=>row.operationId).sort());
+      const exact=new Map([...retained,{...held,resolution},nextHeld].map(row=>[row.operationId,row]));
+      for(const row of canonical)assert.deepEqual(row,exact.get(row.operationId));
+      assert.equal(f.db.query<{n:number}>('SELECT count(*) AS n FROM activity_capture_base_v3')[0]!.n,0);
+    }finally{f.close();}
+  });
 });
 
 test("migration write failure rolls back its cursor and retries without duplicate entries", () => {
@@ -229,6 +279,64 @@ test("migration write failure rolls back its cursor and retries without duplicat
     complete(store, "native", 4);
     assert.deepEqual(all(store), [...source].reverse());
   } finally { f.close(); }
+});
+
+test('REM-R56 every migration stage rolls back on interruption and valid-looking delta corruption blocks cutover',()=>{
+  const f=fixture();
+  try{
+    f.db.put('activity',[event(1),event(2)]);
+    const notice=event(7,{phase:'UNKNOWN'});
+    f.db.put(`terminal-notice/${notice.workspaceId}/${notice.operationId}`,{phase:notice.phase,event:notice,expires:0});
+    let activity=new CanonicalActivity(f.db);
+    const failed=new Set<string>();
+    let added=false,restarted=false;
+    while(activity.status().stage!=='NATIVE'){
+      const before=activity.status();
+      const stage=before.stage==='VERIFIED'&&before.pendingChanges?'catch-up':before.stage;
+      if(!restarted&&before.stage==='BACKFILL'&&failed.has('BACKFILL')){
+        activity.advance('prepare',1);
+        assert.ok(f.db.query('SELECT key FROM canonical_activity_v2 LIMIT 1').length);
+        activity.restart();
+        restarted=true;
+        continue;
+      }
+      if(restarted&&!added&&before.stage==='BACKFILL'){
+        new RegistryIndex(f.db,{activityStorageMode:'native'}).appendActivity(event(3));
+        added=true;
+        continue;
+      }
+      if(!failed.has(stage)){
+        f.fail(query=>query.startsWith('UPDATE canonical_activity_meta_v2'));
+        assert.throws(()=>activity.advance('native',1),/synthetic SQL write unavailable/);
+        f.fail();
+        activity=new CanonicalActivity(new SqlRecords(f.storage));
+        assert.deepEqual(activity.status(),before);
+        failed.add(stage);
+      }
+      if(stage==='catch-up'){
+        const row=f.db.query<{value:string}>('SELECT value FROM activity_capture_base_v3 ORDER BY sequence LIMIT 1')[0]!;
+        f.db.query('UPDATE activity_capture_base_v3 SET value=?',row.value.replace('"timestamp":3','"timestamp":4'));
+        assert.throws(()=>activity.advance('native',1),/SQLITE_RECORD_CORRUPT/);
+        assert.equal(activity.status().stage,'BLOCKED');
+        assert.deepEqual(f.db.get('activity'),[event(1),event(2),event(3)]);
+        assert.ok(f.db.query('SELECT sequence FROM activity_capture_base_v3').length);
+        break;
+      }
+      activity.advance('native',1);
+    }
+    for(const stage of ['LEGACY','PREPARE','BACKFILL','BACKFILL_NOTICES','VERIFY','VERIFY_NOTICES','VERIFY_ROWS','catch-up'])
+      assert.ok(failed.has(stage),stage);
+    activity.restart();
+    complete(activity,'prepare',1);
+    const ready=activity.status();
+    f.fail(query=>query.startsWith('UPDATE canonical_activity_meta_v2'));
+    assert.throws(()=>activity.advance('native',1),/synthetic SQL write unavailable/);
+    f.fail();
+    activity=new CanonicalActivity(new SqlRecords(f.storage));
+    assert.deepEqual(activity.status(),ready);
+    assert.equal(activity.advance('native',1).stage,'NATIVE');
+    assert.deepEqual(all(activity),[notice,event(3),event(2),event(1)]);
+  }finally{f.close();}
 });
 
 test("corrupt legacy arrays fail closed and permit explicit repair before native authority", () => {
@@ -333,6 +441,55 @@ test("actual Registry terminal, migration, old-client paging and exact receipt d
     assert.equal((await call("/api/v1/admin/activity")).revision, revision);
     assert.equal(f.db.get<unknown[]>("activity").length, 1, "native terminal never rewrites retained legacy array");
   } finally { f.close(); }
+});
+test('REM-R56 Registry admission drains while previously admitted terminal notices stay writable',async()=>{
+  const f=fixture();
+  try{
+    const credential='synthetic-activity-admin'.padEnd(64,'x');
+    f.db.put('core',{schemaVersion:1,revision:1,policyRevision:1,paused:false,issuer:'https://activity.test',paired:true,
+      adminHash:await digest(credential),executionHash:'f'.repeat(64),browserInstallationId:'synthetic-browser',credentialEpoch:1});
+    const workspace={id:'primary',label:'Synthetic',revision:1,bindingRevision:1,permissions:['READ_SOURCE'],paused:false,
+      binding:{generatorId:'fixture',draftId:''},epoch:1};
+    f.db.put('workspace/primary',workspace);
+    for(let i=1;i<60;i++)f.db.put('workspace/fixture-'+i,{...workspace,id:'fixture-'+i});
+    f.db.put('agent/connector',{id:'connector',label:'Fixture',workspaceId:'primary',revision:1,suspended:false,endpoint:'https://activity.test/mcp/connector'});
+    f.db.put('grant/grant',{id:'grant',agentId:'connector',workspaceId:'primary',bindingRevision:1,permissions:['READ_SOURCE'],
+      state:'active',clientId:'fixture',expiresAt:Date.now()+60_000,revision:1});
+    const start=()=>new Registry({storage:f.storage} as DurableObjectState,{CANONICAL_STORAGE_MODE:'native'} as Env);
+    let registry=start();
+    const call=(path:string,body?:unknown)=>registry.fetch(new Request('https://internal'+path,{
+      method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential,'Idempotency-Key':crypto.randomUUID()},
+      ...(body===undefined?{}:{body:JSON.stringify(body)}),
+    }));
+    const step=async()=>{
+      const state=await (await call('/api/v1/admin/storage')).json() as {revision:number};
+      const stepped=await call('/api/v1/admin/storage/step',{expectedRevision:state.revision});
+      assert.equal(stepped.status,200,await stepped.clone().text());
+      return (await stepped.json() as {activity:{stage:string}}).activity.stage;
+    };
+    const request={props:{grantId:'grant',agentId:'connector',workspaceId:'primary',bindingRevision:1},agentId:'connector',permissions:['READ_SOURCE'],tool:'read'};
+    const admit=()=>call('/internal/authorize',{...request,admitting:true});
+    const terminal=async(n:number)=>{
+      const response=await call('/internal/terminal',{workspaceId:'primary',operationId:'operation-'+n,status:'SUCCEEDED',tool:'read',
+        epoch:1,bindingRevision:1,traceId:'fixture',timestamp:n,durationMs:1});
+      assert.equal(response.status,200,await response.clone().text());
+    };
+    assert.equal(await step(),'BACKFILL');
+    assert.equal((await admit()).status,200);
+    for(let n=1;n<=32;n++)await terminal(n);
+    assert.equal((await admit()).status,503);
+    registry=start();
+    assert.equal((await admit()).status,503);
+    assert.equal((await call('/internal/authorize',request)).status,200);
+    await terminal(33);
+    const retained=f.db.get<ActivityEvent[]>('activity');
+    assert.equal(retained.length,33);
+    for(let n=0;(await step())!=='NATIVE';n++)assert.ok(n<30);
+    assert.equal((await admit()).status,200);
+    const page=await (await call('/api/v1/admin/activity')).json() as {items:ActivityEvent[]};
+    assert.deepEqual(page.items,[...retained].reverse());
+    assert.deepEqual(f.db.get('activity'),retained);
+  }finally{f.close();}
 });
 test('missing native Activity metadata cannot select the retained legacy snapshot after restart',()=>{
   for(const mutation of [

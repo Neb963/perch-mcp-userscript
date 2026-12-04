@@ -2,6 +2,8 @@ import { SqlRecords } from "./sql.js";
 import { ApiError } from "./common.js";
 import { grantDueDates, grantEpochStatus, grantLifetimeValid, grantQuotaProjection, grantReservationDeadline } from './oauth-lifetime.js';
 import { CanonicalActivity, type ActivityStorageMode, type ActivityMigrationStatus, type ActivityPage } from "./activity-storage.js";
+import type {BaseChange} from './activity-source-capture.js';
+import {MAX_ACTIVE_WORKSPACE_OPERATIONS,MAX_PENDING_WORKSPACE_TERMINALS} from './operation-limits.js';
 type Event = Record<string,unknown>;
 type Key = { key: string };
 type Kind = "approval"|"grant"|"permit"|"terminal-notice"|"idempotency"|"workspace"|"agent"|"library";
@@ -260,14 +262,16 @@ export class RegistryIndex {
     });
   }
   /** Current binary writes known Activity changes atomically; only legacy writes rebuild. */
-  putActivity(previous:Event[],next:Event[]):void {
+  putActivity(previous:Event[],next:Event[],change?:BaseChange):void {
     if (this.canonicalActivity?.isNative()) throw new ApiError("CONFLICT", "Native Activity requires individual canonical writes.",409);
     this.db.transaction(()=>{
       this.sync(true);
       const old=eventsByKey(previous), upcoming=eventsByKey(next);
       for(const key of old.keys())if(!upcoming.has(key))this.setActivity(key,"base",null);
       for(const [key,event] of upcoming)if(old.get(key)!==event)this.setActivity(key,"base",event);
-      this.db.put("activity",next);
+      const write=()=>this.db.put("activity",next);
+      if(change&&this.canonicalActivity)this.canonicalActivity.writeLegacyBase(change,write);
+      else write();
       this.db.query("DELETE FROM registry_dirty_v1 WHERE key='activity'");
     });
   }
@@ -278,7 +282,7 @@ export class RegistryIndex {
         this.canonicalActivity.append(event);
       } else {
         const previous=this.db.get<Event[]>("activity",[]);
-        this.putActivity(previous,[...previous,event].slice(-1000));
+        this.putActivity(previous,[...previous,event].slice(-1000),{kind:'append',key:keyOf(event),value:event});
       }
     });
   }
@@ -289,7 +293,9 @@ export class RegistryIndex {
         this.canonicalActivity.resolve(workspaceId,operationId,resolution);
       } else {
         const previous=this.db.get<Event[]>("activity",[]);
-        this.putActivity(previous,previous.map(event=>event.workspaceId===workspaceId&&event.operationId===operationId?{...event,resolution}:event));
+        const key=workspaceId+'/'+operationId;
+        if(previous.some(event=>keyOf(event)===key))
+          this.putActivity(previous,previous.map(event=>keyOf(event)===key?{...event,resolution}:event),{kind:'resolve',key,value:resolution});
       }
     });
   }
@@ -320,7 +326,12 @@ export class RegistryIndex {
   activityMigrationPending():boolean {
     if (!this.canonicalActivity || this.activityMode==="legacy") return false;
     const stage=this.canonicalActivity.status().stage;
-    return stage!=="NATIVE"&&stage!=="BLOCKED"&&(stage!=="VERIFIED"||this.activityMode==="native");
+    return stage!=="NATIVE"&&stage!=="BLOCKED"&&(stage!=="VERIFIED"||this.activityMode==="native"||this.canonicalActivity.capturePending());
+  }
+  allowActivityAdmission():boolean {
+    if(!this.canonicalActivity||this.activityMode==='legacy')return true;
+    return this.canonicalActivity.allowAdmission(()=>this.count('workspace')*
+      (MAX_ACTIVE_WORKSPACE_OPERATIONS+MAX_PENDING_WORKSPACE_TERMINALS));
   }
   due(kind:Kind,now:number):string[]{this.sync();return this.db.query<Key>("SELECT key FROM registry_entity_v1 WHERE kind=? AND due IS NOT NULL AND due<? ORDER BY due LIMIT 128",kind,now).map(r=>r.key);}
   refreshGrantProjection(key:string):void {
