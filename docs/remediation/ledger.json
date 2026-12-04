@@ -4,7 +4,8 @@
   "inventory": {
     "packages": 77,
     "requirements": 687,
-    "gates": 14
+    "gates": 14,
+    "findings": 296
   },
   "status_counts": {
     "implemented_and_locally_verified": 21,
@@ -28,7 +29,7 @@
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Exact candidate qualification remains open. Local 99edffd full qualification is running. The clean 6525549 build and package checks passed. Its focused Firefox R01 and R15 cases failed at content startup. GitHub run 47397230240 is collecting earlier packaged evidence."
+    "qualification_scope": "Exact candidate qualification remains open. Local 99edffd full qualification is running. The clean 6525549 build and package checks passed. Its focused Firefox R01 and R15 cases failed at content startup. GitHub run 47397230240 is collecting earlier packaged evidence. Exact run 47405778518 is queued at a32659b."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -101,7 +102,8 @@
       "status": "open",
       "evidence": {
         "indexed": 296,
-        "closed_with_counterevidence": 12
+        "closed_with_counterevidence": 12,
+        "source": "Section 9 of the preserved specification supplies the namespaced dispositions and references. The 12 historical counterevidence records remain available. Outstanding findings require independent closure."
       },
       "blocker": "Independent closure is incomplete. Evidence-dependent A01 questions remain unresolved.",
       "next_step": "Complete independent review and record closure only for witnessed findings."
@@ -22536,5 +22538,2235 @@
         "worker_zip_sha256": "f7c422e3446aa41344170efe1d4a81578ddfc15e73b3645fa39558f43b33a4f0"
       }
     }
-  ]
+  ],
+  "finding_inventory": {
+    "specification_sha256": "1ec7800cc101886cc4ada96536f19d28598d4a1d5c8c18a9e80bc1f11afa6fb9",
+    "default_closure": "pending_independent_disposition",
+    "audit_counts": {
+      "C": 171,
+      "N": 70,
+      "R": 12,
+      "Q": 18,
+      "H": 25
+    },
+    "entries": [
+      {
+        "id": "A01/A01-F01",
+        "audit_disposition": "C",
+        "references": [
+          "R09"
+        ]
+      },
+      {
+        "id": "A01/A01-F02",
+        "audit_disposition": "C",
+        "references": [
+          "R04"
+        ]
+      },
+      {
+        "id": "A01/A01-F03",
+        "audit_disposition": "C",
+        "references": [
+          "R05"
+        ]
+      },
+      {
+        "id": "A01/A01-F04",
+        "audit_disposition": "C",
+        "references": [
+          "R04",
+          "R05"
+        ]
+      },
+      {
+        "id": "A01/A01-F05",
+        "audit_disposition": "N",
+        "references": [
+          "R06",
+          "R09"
+        ]
+      },
+      {
+        "id": "A01/A01-F06",
+        "audit_disposition": "C",
+        "references": [
+          "R14"
+        ]
+      },
+      {
+        "id": "A01/A01-F07",
+        "audit_disposition": "N",
+        "references": [
+          "R31",
+          "R66"
+        ]
+      },
+      {
+        "id": "A01/A01-F08",
+        "audit_disposition": "C",
+        "references": [
+          "R14",
+          "R15"
+        ]
+      },
+      {
+        "id": "A01/A01-F09",
+        "audit_disposition": "C",
+        "references": [
+          "R01",
+          "R03"
+        ]
+      },
+      {
+        "id": "A01/A01-F10",
+        "audit_disposition": "C",
+        "references": [
+          "R11"
+        ]
+      },
+      {
+        "id": "A01/A01-F11",
+        "audit_disposition": "C",
+        "references": [
+          "R61"
+        ]
+      },
+      {
+        "id": "A01/A01-F12",
+        "audit_disposition": "N",
+        "references": [
+          "R60",
+          "R61",
+          "R63",
+          "R65"
+        ]
+      },
+      {
+        "id": "A01/A01-F13",
+        "audit_disposition": "C",
+        "references": [
+          "R66"
+        ]
+      },
+      {
+        "id": "A01/A01-F14",
+        "audit_disposition": "Q",
+        "references": [
+          "R68",
+          "R69",
+          "R70",
+          "R76"
+        ]
+      },
+      {
+        "id": "P-A02/A02-001",
+        "audit_disposition": "C",
+        "references": [
+          "R08"
+        ]
+      },
+      {
+        "id": "P-A02/A02-002",
+        "audit_disposition": "C",
+        "references": [
+          "R07"
+        ]
+      },
+      {
+        "id": "P-A02/A02-003",
+        "audit_disposition": "C",
+        "references": [
+          "R15"
+        ]
+      },
+      {
+        "id": "P-A02/A02-004",
+        "audit_disposition": "C",
+        "references": [
+          "R10"
+        ]
+      },
+      {
+        "id": "P-A02/A02-005",
+        "audit_disposition": "C",
+        "references": [
+          "R12"
+        ]
+      },
+      {
+        "id": "P-A02/A02-006",
+        "audit_disposition": "C",
+        "references": [
+          "R17"
+        ]
+      },
+      {
+        "id": "P-A02/A02-007",
+        "audit_disposition": "C",
+        "references": [
+          "R06"
+        ]
+      },
+      {
+        "id": "P-A02/A02-008",
+        "audit_disposition": "C",
+        "references": [
+          "R11"
+        ]
+      },
+      {
+        "id": "P-A02/A02-009",
+        "audit_disposition": "C",
+        "references": [
+          "R21"
+        ]
+      },
+      {
+        "id": "P-A02/A02-H01",
+        "audit_disposition": "N",
+        "references": [
+          "R14"
+        ]
+      },
+      {
+        "id": "P-A02/A02-H02",
+        "audit_disposition": "N",
+        "references": [
+          "R14"
+        ]
+      },
+      {
+        "id": "P-A03/A03-001",
+        "audit_disposition": "C",
+        "references": [
+          "R01"
+        ]
+      },
+      {
+        "id": "P-A03/A03-002",
+        "audit_disposition": "C",
+        "references": [
+          "R03"
+        ]
+      },
+      {
+        "id": "P-A03/A03-003",
+        "audit_disposition": "C",
+        "references": [
+          "R04"
+        ]
+      },
+      {
+        "id": "P-A03/A03-004",
+        "audit_disposition": "C",
+        "references": [
+          "R02"
+        ]
+      },
+      {
+        "id": "P-A03/A03-005",
+        "audit_disposition": "N",
+        "references": [
+          "R01",
+          "G01"
+        ]
+      },
+      {
+        "id": "P-A03/A03-006",
+        "audit_disposition": "C",
+        "references": [
+          "R01"
+        ]
+      },
+      {
+        "id": "P-A03/A03-007",
+        "audit_disposition": "C",
+        "references": [
+          "R03",
+          "R05"
+        ]
+      },
+      {
+        "id": "P-A03/A03-008",
+        "audit_disposition": "C",
+        "references": [
+          "R03"
+        ]
+      },
+      {
+        "id": "P-A03/A03-009",
+        "audit_disposition": "N",
+        "references": [
+          "R06",
+          "G02"
+        ]
+      },
+      {
+        "id": "P-A03/A03-010",
+        "audit_disposition": "C",
+        "references": [
+          "R04"
+        ]
+      },
+      {
+        "id": "P-A03/A03-011",
+        "audit_disposition": "C",
+        "references": [
+          "R70"
+        ]
+      },
+      {
+        "id": "P-A03/A03-012",
+        "audit_disposition": "C",
+        "references": [
+          "R01"
+        ]
+      },
+      {
+        "id": "P-A03/A03-013",
+        "audit_disposition": "C",
+        "references": [
+          "R01",
+          "R03"
+        ]
+      },
+      {
+        "id": "P-A03/A03-014",
+        "audit_disposition": "C",
+        "references": [
+          "R03"
+        ]
+      },
+      {
+        "id": "P-A04/A04-001",
+        "audit_disposition": "C",
+        "references": [
+          "R31"
+        ]
+      },
+      {
+        "id": "P-A04/A04-002",
+        "audit_disposition": "C",
+        "references": [
+          "R30"
+        ]
+      },
+      {
+        "id": "P-A04/A04-003",
+        "audit_disposition": "C",
+        "references": [
+          "R14"
+        ]
+      },
+      {
+        "id": "P-A04/A04-004",
+        "audit_disposition": "N",
+        "references": [
+          "R32",
+          "G01"
+        ]
+      },
+      {
+        "id": "P-A04/A04-005",
+        "audit_disposition": "C",
+        "references": [
+          "R33"
+        ]
+      },
+      {
+        "id": "P-A04/A04-006",
+        "audit_disposition": "C",
+        "references": [
+          "R31",
+          "R36"
+        ]
+      },
+      {
+        "id": "P-A04/A04-007",
+        "audit_disposition": "C",
+        "references": [
+          "R01"
+        ]
+      },
+      {
+        "id": "P-A04/A04-008",
+        "audit_disposition": "C",
+        "references": [
+          "R36"
+        ]
+      },
+      {
+        "id": "P-A04/A04-009",
+        "audit_disposition": "C",
+        "references": [
+          "R38"
+        ]
+      },
+      {
+        "id": "P-A04/A04-010",
+        "audit_disposition": "C",
+        "references": [
+          "R31"
+        ]
+      },
+      {
+        "id": "P-A04/A04-011",
+        "audit_disposition": "H",
+        "references": [
+          "R32",
+          "G01"
+        ]
+      },
+      {
+        "id": "P-A04/A04-012",
+        "audit_disposition": "H",
+        "references": [
+          "R38",
+          "G01"
+        ]
+      },
+      {
+        "id": "P-A04/A04-013",
+        "audit_disposition": "C",
+        "references": [
+          "R66"
+        ]
+      },
+      {
+        "id": "P-A04/A04-014",
+        "audit_disposition": "C",
+        "references": [
+          "R35"
+        ]
+      },
+      {
+        "id": "P-A04/A04-015",
+        "audit_disposition": "H",
+        "references": [
+          "R38",
+          "G01"
+        ]
+      },
+      {
+        "id": "P-A05/A05-001",
+        "audit_disposition": "C",
+        "references": [
+          "R23"
+        ]
+      },
+      {
+        "id": "P-A05/A05-002",
+        "audit_disposition": "N",
+        "references": [
+          "R24"
+        ]
+      },
+      {
+        "id": "P-A05/A05-003",
+        "audit_disposition": "C",
+        "references": [
+          "R23"
+        ]
+      },
+      {
+        "id": "P-A05/A05-004",
+        "audit_disposition": "C",
+        "references": [
+          "R25"
+        ]
+      },
+      {
+        "id": "P-A05/A05-005",
+        "audit_disposition": "C",
+        "references": [
+          "R26"
+        ]
+      },
+      {
+        "id": "P-A05/A05-006",
+        "audit_disposition": "C",
+        "references": [
+          "R04",
+          "R05"
+        ]
+      },
+      {
+        "id": "P-A05/A05-007",
+        "audit_disposition": "C",
+        "references": [
+          "R05"
+        ]
+      },
+      {
+        "id": "P-A05/A05-008",
+        "audit_disposition": "C",
+        "references": [
+          "R11"
+        ]
+      },
+      {
+        "id": "P-A05/A05-009",
+        "audit_disposition": "C",
+        "references": [
+          "R27"
+        ]
+      },
+      {
+        "id": "P-A05/A05-010",
+        "audit_disposition": "N",
+        "references": [
+          "R29"
+        ]
+      },
+      {
+        "id": "P-A05/A05-H01",
+        "audit_disposition": "N",
+        "references": [
+          "R23",
+          "G03"
+        ]
+      },
+      {
+        "id": "P-A05/A05-H02",
+        "audit_disposition": "C",
+        "references": [
+          "R23"
+        ]
+      },
+      {
+        "id": "P-A05/A05-H03",
+        "audit_disposition": "C",
+        "references": [
+          "R10"
+        ]
+      },
+      {
+        "id": "P-A05/A05-H04",
+        "audit_disposition": "Q",
+        "references": [
+          "R07",
+          "R14",
+          "R32",
+          "R70"
+        ]
+      },
+      {
+        "id": "P-A06/A06-001",
+        "audit_disposition": "C",
+        "references": [
+          "R02"
+        ]
+      },
+      {
+        "id": "P-A06/A06-002",
+        "audit_disposition": "C",
+        "references": [
+          "R60"
+        ]
+      },
+      {
+        "id": "P-A06/A06-003",
+        "audit_disposition": "C",
+        "references": [
+          "R61"
+        ]
+      },
+      {
+        "id": "P-A06/A06-004",
+        "audit_disposition": "C",
+        "references": [
+          "R02"
+        ]
+      },
+      {
+        "id": "P-A06/A06-005",
+        "audit_disposition": "C",
+        "references": [
+          "R61"
+        ]
+      },
+      {
+        "id": "P-A06/A06-006",
+        "audit_disposition": "C",
+        "references": [
+          "R60"
+        ]
+      },
+      {
+        "id": "P-A06/A06-007",
+        "audit_disposition": "C",
+        "references": [
+          "R62"
+        ]
+      },
+      {
+        "id": "P-A06/A06-008",
+        "audit_disposition": "Q",
+        "references": [
+          "R70"
+        ]
+      },
+      {
+        "id": "P-A06/A06-009",
+        "audit_disposition": "C",
+        "references": [
+          "R61"
+        ]
+      },
+      {
+        "id": "P-A06/A06-010",
+        "audit_disposition": "C",
+        "references": [
+          "R03",
+          "R62"
+        ]
+      },
+      {
+        "id": "P-A06/A06-011",
+        "audit_disposition": "C",
+        "references": [
+          "R63"
+        ]
+      },
+      {
+        "id": "P-A06/A06-012",
+        "audit_disposition": "C",
+        "references": [
+          "R64"
+        ]
+      },
+      {
+        "id": "P-A06/A06-013",
+        "audit_disposition": "Q",
+        "references": [
+          "R65"
+        ]
+      },
+      {
+        "id": "P-A06/A06-014",
+        "audit_disposition": "C",
+        "references": [
+          "R64",
+          "R65"
+        ]
+      },
+      {
+        "id": "P-A06/A06-015",
+        "audit_disposition": "N",
+        "references": [
+          "R63",
+          "G05"
+        ]
+      },
+      {
+        "id": "P-A06/A06-016",
+        "audit_disposition": "C",
+        "references": [
+          "R61"
+        ]
+      },
+      {
+        "id": "P-A06/A06-017",
+        "audit_disposition": "C",
+        "references": [
+          "R61"
+        ]
+      },
+      {
+        "id": "P-A06/A06-018",
+        "audit_disposition": "C",
+        "references": [
+          "R05",
+          "R61"
+        ]
+      },
+      {
+        "id": "P-A06/A06-019",
+        "audit_disposition": "C",
+        "references": [
+          "R65"
+        ]
+      },
+      {
+        "id": "P-A06/A06-020",
+        "audit_disposition": "C",
+        "references": [
+          "R61"
+        ]
+      },
+      {
+        "id": "P-A06/A06-H01",
+        "audit_disposition": "H",
+        "references": [
+          "G05",
+          "R65"
+        ]
+      },
+      {
+        "id": "P-A06/A06-H02",
+        "audit_disposition": "H",
+        "references": [
+          "G05",
+          "R65"
+        ]
+      },
+      {
+        "id": "P-A06/A06-H03",
+        "audit_disposition": "H",
+        "references": [
+          "G05",
+          "R63"
+        ]
+      },
+      {
+        "id": "P-A06/A06-H04",
+        "audit_disposition": "N",
+        "references": [
+          "R65",
+          "G05"
+        ]
+      },
+      {
+        "id": "P-A06/A06-H05",
+        "audit_disposition": "H",
+        "references": [
+          "G01",
+          "R64"
+        ]
+      },
+      {
+        "id": "P-A06/A06-H06",
+        "audit_disposition": "N",
+        "references": [
+          "R02",
+          "G01"
+        ]
+      },
+      {
+        "id": "P-A06/A06-H07",
+        "audit_disposition": "H",
+        "references": [
+          "G05",
+          "R76"
+        ]
+      },
+      {
+        "id": "P-A07/A07-001",
+        "audit_disposition": "C",
+        "references": [
+          "R44"
+        ]
+      },
+      {
+        "id": "P-A07/A07-002",
+        "audit_disposition": "C",
+        "references": [
+          "R42"
+        ]
+      },
+      {
+        "id": "P-A07/A07-003",
+        "audit_disposition": "C",
+        "references": [
+          "R42",
+          "R43"
+        ]
+      },
+      {
+        "id": "P-A07/A07-004",
+        "audit_disposition": "N",
+        "references": [
+          "R44",
+          "G02"
+        ]
+      },
+      {
+        "id": "P-A07/A07-005",
+        "audit_disposition": "C",
+        "references": [
+          "R43"
+        ]
+      },
+      {
+        "id": "P-A07/A07-006",
+        "audit_disposition": "C",
+        "references": [
+          "R50"
+        ]
+      },
+      {
+        "id": "P-A07/A07-007",
+        "audit_disposition": "C",
+        "references": [
+          "R44",
+          "R46"
+        ]
+      },
+      {
+        "id": "P-A07/A07-008",
+        "audit_disposition": "C",
+        "references": [
+          "R46"
+        ]
+      },
+      {
+        "id": "P-A07/A07-009",
+        "audit_disposition": "C",
+        "references": [
+          "R46"
+        ]
+      },
+      {
+        "id": "P-A07/A07-010",
+        "audit_disposition": "C",
+        "references": [
+          "R51"
+        ]
+      },
+      {
+        "id": "P-A07/A07-011",
+        "audit_disposition": "Q",
+        "references": [
+          "R70"
+        ]
+      },
+      {
+        "id": "P-A07/A07-012",
+        "audit_disposition": "H",
+        "references": [
+          "G04",
+          "R71"
+        ]
+      },
+      {
+        "id": "P-A07/A07-013",
+        "audit_disposition": "H",
+        "references": [
+          "G02",
+          "R53"
+        ]
+      },
+      {
+        "id": "P-A07/A07-014",
+        "audit_disposition": "C",
+        "references": [
+          "R47"
+        ]
+      },
+      {
+        "id": "P-A07/A07-015",
+        "audit_disposition": "C",
+        "references": [
+          "R12"
+        ]
+      },
+      {
+        "id": "P-A07/A07-016",
+        "audit_disposition": "C",
+        "references": [
+          "R06"
+        ]
+      },
+      {
+        "id": "P-A07/A07-017",
+        "audit_disposition": "N",
+        "references": [
+          "R06",
+          "G02"
+        ]
+      },
+      {
+        "id": "P-A07/A07-018",
+        "audit_disposition": "H",
+        "references": [
+          "G02",
+          "R06"
+        ]
+      },
+      {
+        "id": "P-A07/A07-019",
+        "audit_disposition": "C",
+        "references": [
+          "R52"
+        ]
+      },
+      {
+        "id": "P-A07/A07-020",
+        "audit_disposition": "C",
+        "references": [
+          "R43"
+        ]
+      },
+      {
+        "id": "P-A07/A07-021",
+        "audit_disposition": "N",
+        "references": [
+          "R53"
+        ]
+      },
+      {
+        "id": "P-A07/A07-022",
+        "audit_disposition": "C",
+        "references": [
+          "R48"
+        ]
+      },
+      {
+        "id": "P-A08/A08-001",
+        "audit_disposition": "C",
+        "references": [
+          "R21"
+        ]
+      },
+      {
+        "id": "P-A08/A08-002",
+        "audit_disposition": "C",
+        "references": [
+          "R56"
+        ]
+      },
+      {
+        "id": "P-A08/A08-003",
+        "audit_disposition": "C",
+        "references": [
+          "R20"
+        ]
+      },
+      {
+        "id": "P-A08/A08-004",
+        "audit_disposition": "C",
+        "references": [
+          "R16"
+        ]
+      },
+      {
+        "id": "P-A08/A08-005",
+        "audit_disposition": "C",
+        "references": [
+          "R16"
+        ]
+      },
+      {
+        "id": "P-A08/A08-006",
+        "audit_disposition": "C",
+        "references": [
+          "R58"
+        ]
+      },
+      {
+        "id": "P-A08/A08-007",
+        "audit_disposition": "N",
+        "references": [
+          "R57"
+        ]
+      },
+      {
+        "id": "P-A08/A08-008",
+        "audit_disposition": "C",
+        "references": [
+          "R57"
+        ]
+      },
+      {
+        "id": "P-A08/A08-009",
+        "audit_disposition": "C",
+        "references": [
+          "R59"
+        ]
+      },
+      {
+        "id": "P-A08/A08-010",
+        "audit_disposition": "N",
+        "references": [
+          "R59",
+          "R76"
+        ]
+      },
+      {
+        "id": "P-A08/A08-011",
+        "audit_disposition": "C",
+        "references": [
+          "R37"
+        ]
+      },
+      {
+        "id": "P-A08/A08-012",
+        "audit_disposition": "Q",
+        "references": [
+          "R59"
+        ]
+      },
+      {
+        "id": "P-A08/H-A08-01",
+        "audit_disposition": "H",
+        "references": [
+          "G06",
+          "R20"
+        ]
+      },
+      {
+        "id": "P-A08/H-A08-02",
+        "audit_disposition": "H",
+        "references": [
+          "G06"
+        ]
+      },
+      {
+        "id": "P-A08/H-A08-03",
+        "audit_disposition": "N",
+        "references": [
+          "R37",
+          "R56",
+          "G06"
+        ]
+      },
+      {
+        "id": "P-A08/H-A08-04",
+        "audit_disposition": "H",
+        "references": [
+          "R33",
+          "G01"
+        ]
+      },
+      {
+        "id": "P-A08/H-A08-05",
+        "audit_disposition": "N",
+        "references": [
+          "R23",
+          "G03",
+          "G07"
+        ]
+      },
+      {
+        "id": "P-A08/H-A08-06",
+        "audit_disposition": "H",
+        "references": [
+          "G06",
+          "R59"
+        ]
+      },
+      {
+        "id": "P-A08/H-A08-07",
+        "audit_disposition": "H",
+        "references": [
+          "G06"
+        ]
+      },
+      {
+        "id": "P-A08/H-A08-08",
+        "audit_disposition": "H",
+        "references": [
+          "G07"
+        ]
+      },
+      {
+        "id": "P-A09/A09-001",
+        "audit_disposition": "C",
+        "references": [
+          "R68"
+        ]
+      },
+      {
+        "id": "P-A09/A09-002",
+        "audit_disposition": "C",
+        "references": [
+          "R69"
+        ]
+      },
+      {
+        "id": "P-A09/A09-003",
+        "audit_disposition": "C",
+        "references": [
+          "R71"
+        ]
+      },
+      {
+        "id": "P-A09/A09-004",
+        "audit_disposition": "Q",
+        "references": [
+          "R70"
+        ]
+      },
+      {
+        "id": "P-A09/A09-005",
+        "audit_disposition": "N",
+        "references": [
+          "R27"
+        ]
+      },
+      {
+        "id": "P-A09/A09-006",
+        "audit_disposition": "C",
+        "references": [
+          "R72"
+        ]
+      },
+      {
+        "id": "P-A09/A09-007",
+        "audit_disposition": "Q",
+        "references": [
+          "R70"
+        ]
+      },
+      {
+        "id": "P-A09/A09-008",
+        "audit_disposition": "Q",
+        "references": [
+          "R76"
+        ]
+      },
+      {
+        "id": "P-A09/A09-009",
+        "audit_disposition": "C",
+        "references": [
+          "R73"
+        ]
+      },
+      {
+        "id": "P-A09/A09-010",
+        "audit_disposition": "Q",
+        "references": [
+          "R70"
+        ]
+      },
+      {
+        "id": "P-A09/A09-011",
+        "audit_disposition": "Q",
+        "references": [
+          "R74"
+        ]
+      },
+      {
+        "id": "P-A09/A09-012",
+        "audit_disposition": "Q",
+        "references": [
+          "R76"
+        ]
+      },
+      {
+        "id": "P-A09/A09-013",
+        "audit_disposition": "Q",
+        "references": [
+          "R74"
+        ]
+      },
+      {
+        "id": "P-A09/A09-014",
+        "audit_disposition": "N",
+        "references": [
+          "R75"
+        ]
+      },
+      {
+        "id": "P-A09/A09-015",
+        "audit_disposition": "Q",
+        "references": [
+          "R77"
+        ]
+      },
+      {
+        "id": "G-A02/A02-F01",
+        "audit_disposition": "N",
+        "references": [
+          "R16"
+        ]
+      },
+      {
+        "id": "G-A02/A02-F02",
+        "audit_disposition": "N",
+        "references": [
+          "R09"
+        ]
+      },
+      {
+        "id": "G-A02/A02-F03",
+        "audit_disposition": "C",
+        "references": [
+          "R07",
+          "R08"
+        ]
+      },
+      {
+        "id": "G-A02/A02-F04",
+        "audit_disposition": "C",
+        "references": [
+          "R12",
+          "R14"
+        ]
+      },
+      {
+        "id": "G-A02/A02-F05",
+        "audit_disposition": "C",
+        "references": [
+          "R09"
+        ]
+      },
+      {
+        "id": "G-A02/A02-F06",
+        "audit_disposition": "C",
+        "references": [
+          "R15"
+        ]
+      },
+      {
+        "id": "G-A02/A02-F07",
+        "audit_disposition": "N",
+        "references": [
+          "R10"
+        ]
+      },
+      {
+        "id": "G-A02/A02-F08",
+        "audit_disposition": "C",
+        "references": [
+          "R09"
+        ]
+      },
+      {
+        "id": "G-A02/A02-F09",
+        "audit_disposition": "N",
+        "references": [
+          "R22"
+        ]
+      },
+      {
+        "id": "G-A02/A02-F10",
+        "audit_disposition": "N",
+        "references": [
+          "R18"
+        ]
+      },
+      {
+        "id": "G-A02/A02-F11",
+        "audit_disposition": "N",
+        "references": [
+          "R18",
+          "R19",
+          "R21"
+        ]
+      },
+      {
+        "id": "G-A02/A02-H01",
+        "audit_disposition": "N",
+        "references": [
+          "R14"
+        ]
+      },
+      {
+        "id": "G-A02/A02-H02",
+        "audit_disposition": "R",
+        "references": [
+          "R11"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A02/A02-H03",
+        "audit_disposition": "C",
+        "references": [
+          "R11"
+        ]
+      },
+      {
+        "id": "G-A02/A02-H04",
+        "audit_disposition": "C",
+        "references": [
+          "R22"
+        ]
+      },
+      {
+        "id": "G-A02/A02-H05",
+        "audit_disposition": "N",
+        "references": [
+          "R16",
+          "R19"
+        ]
+      },
+      {
+        "id": "G-A02/A02-H06",
+        "audit_disposition": "N",
+        "references": [
+          "R07",
+          "R09",
+          "R12",
+          "R14"
+        ]
+      },
+      {
+        "id": "G-A03/A03-001",
+        "audit_disposition": "C",
+        "references": [
+          "R04"
+        ]
+      },
+      {
+        "id": "G-A03/A03-002",
+        "audit_disposition": "C",
+        "references": [
+          "R04"
+        ]
+      },
+      {
+        "id": "G-A03/A03-003",
+        "audit_disposition": "C",
+        "references": [
+          "R01"
+        ]
+      },
+      {
+        "id": "G-A03/A03-004",
+        "audit_disposition": "C",
+        "references": [
+          "R14"
+        ]
+      },
+      {
+        "id": "G-A03/A03-005",
+        "audit_disposition": "C",
+        "references": [
+          "R01",
+          "R03",
+          "R04"
+        ]
+      },
+      {
+        "id": "G-A03/A03-006",
+        "audit_disposition": "C",
+        "references": [
+          "R02"
+        ]
+      },
+      {
+        "id": "G-A03/A03-007",
+        "audit_disposition": "N",
+        "references": [
+          "R01",
+          "G01"
+        ]
+      },
+      {
+        "id": "G-A03/A03-008",
+        "audit_disposition": "R",
+        "references": [
+          "R01"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A03/A03-009",
+        "audit_disposition": "N",
+        "references": [
+          "R01",
+          "R03"
+        ]
+      },
+      {
+        "id": "G-A03/A03-010",
+        "audit_disposition": "C",
+        "references": [
+          "R03",
+          "R05"
+        ]
+      },
+      {
+        "id": "G-A03/A03-011",
+        "audit_disposition": "C",
+        "references": [
+          "R02",
+          "R03",
+          "R61"
+        ]
+      },
+      {
+        "id": "G-A03/H-A03-01",
+        "audit_disposition": "C",
+        "references": [
+          "R05"
+        ]
+      },
+      {
+        "id": "G-A03/H-A03-02",
+        "audit_disposition": "C",
+        "references": [
+          "R01"
+        ]
+      },
+      {
+        "id": "G-A03/H-A03-03",
+        "audit_disposition": "H",
+        "references": [
+          "G06",
+          "R01"
+        ]
+      },
+      {
+        "id": "G-A03/H-A03-04",
+        "audit_disposition": "N",
+        "references": [
+          "R03",
+          "R76"
+        ]
+      },
+      {
+        "id": "G-A03/H-A03-05",
+        "audit_disposition": "N",
+        "references": [
+          "R01",
+          "R02"
+        ]
+      },
+      {
+        "id": "G-A03/H-A03-06",
+        "audit_disposition": "C",
+        "references": [
+          "R01",
+          "R03"
+        ]
+      },
+      {
+        "id": "G-A04/A04-01",
+        "audit_disposition": "N",
+        "references": [
+          "R31"
+        ]
+      },
+      {
+        "id": "G-A04/A04-02",
+        "audit_disposition": "C",
+        "references": [
+          "R30"
+        ]
+      },
+      {
+        "id": "G-A04/A04-03",
+        "audit_disposition": "C",
+        "references": [
+          "R39"
+        ]
+      },
+      {
+        "id": "G-A04/A04-04",
+        "audit_disposition": "N",
+        "references": [
+          "R40"
+        ]
+      },
+      {
+        "id": "G-A04/A04-05",
+        "audit_disposition": "N",
+        "references": [
+          "R33"
+        ]
+      },
+      {
+        "id": "G-A04/A04-06",
+        "audit_disposition": "C",
+        "references": [
+          "R34",
+          "R36"
+        ]
+      },
+      {
+        "id": "G-A04/A04-07",
+        "audit_disposition": "C",
+        "references": [
+          "R34"
+        ]
+      },
+      {
+        "id": "G-A04/A04-08",
+        "audit_disposition": "C",
+        "references": [
+          "R01",
+          "R12",
+          "R14"
+        ]
+      },
+      {
+        "id": "G-A04/A04-09",
+        "audit_disposition": "N",
+        "references": [
+          "R40"
+        ]
+      },
+      {
+        "id": "G-A04/A04-10",
+        "audit_disposition": "C",
+        "references": [
+          "R01"
+        ]
+      },
+      {
+        "id": "G-A04/A04-11",
+        "audit_disposition": "N",
+        "references": [
+          "R22",
+          "R14",
+          "R32",
+          "R36"
+        ]
+      },
+      {
+        "id": "G-A04/A04-12",
+        "audit_disposition": "C",
+        "references": [
+          "R38",
+          "R37",
+          "R31"
+        ]
+      },
+      {
+        "id": "G-A04/A04-13",
+        "audit_disposition": "C",
+        "references": [
+          "R41",
+          "R66"
+        ]
+      },
+      {
+        "id": "G-A04/A04-H01",
+        "audit_disposition": "N",
+        "references": [
+          "R12",
+          "R14",
+          "R49"
+        ]
+      },
+      {
+        "id": "G-A04/A04-H02",
+        "audit_disposition": "H",
+        "references": [
+          "R31",
+          "R76",
+          "G07"
+        ]
+      },
+      {
+        "id": "G-A04/A04-H03",
+        "audit_disposition": "H",
+        "references": [
+          "R33",
+          "R38",
+          "G01"
+        ]
+      },
+      {
+        "id": "G-A04/A04-H04",
+        "audit_disposition": "C",
+        "references": [
+          "R39"
+        ]
+      },
+      {
+        "id": "G-A05/A05-01",
+        "audit_disposition": "N",
+        "references": [
+          "R24"
+        ]
+      },
+      {
+        "id": "G-A05/A05-02",
+        "audit_disposition": "N",
+        "references": [
+          "R27"
+        ]
+      },
+      {
+        "id": "G-A05/A05-03",
+        "audit_disposition": "N",
+        "references": [
+          "R28"
+        ]
+      },
+      {
+        "id": "G-A05/A05-04",
+        "audit_disposition": "N",
+        "references": [
+          "R29"
+        ]
+      },
+      {
+        "id": "G-A05/A05-05",
+        "audit_disposition": "C",
+        "references": [
+          "R25"
+        ]
+      },
+      {
+        "id": "G-A05/A05-06",
+        "audit_disposition": "C",
+        "references": [
+          "R11"
+        ]
+      },
+      {
+        "id": "G-A05/A05-07",
+        "audit_disposition": "C",
+        "references": [
+          "R04",
+          "R05"
+        ]
+      },
+      {
+        "id": "G-A05/A05-08",
+        "audit_disposition": "R",
+        "references": [
+          "R23"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A05/A05-09",
+        "audit_disposition": "C",
+        "references": [
+          "R29"
+        ]
+      },
+      {
+        "id": "G-A05/A05-10",
+        "audit_disposition": "C",
+        "references": [
+          "R66"
+        ]
+      },
+      {
+        "id": "G-A05/A05-11",
+        "audit_disposition": "N",
+        "references": [
+          "R19"
+        ]
+      },
+      {
+        "id": "G-A05/A05-12",
+        "audit_disposition": "C",
+        "references": [
+          "R27",
+          "R06"
+        ]
+      },
+      {
+        "id": "G-A05/A05-H01",
+        "audit_disposition": "R",
+        "references": [
+          "R10"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A05/A05-H02",
+        "audit_disposition": "R",
+        "references": [
+          "R11",
+          "R70"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A05/A05-H03",
+        "audit_disposition": "R",
+        "references": [
+          "R23"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A05/A05-H04",
+        "audit_disposition": "R",
+        "references": [
+          "R23"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A05/A05-H05",
+        "audit_disposition": "Q",
+        "references": [
+          "R07",
+          "R14",
+          "R19",
+          "R23",
+          "R70"
+        ]
+      },
+      {
+        "id": "G-A06/A06-01",
+        "audit_disposition": "C",
+        "references": [
+          "R63"
+        ]
+      },
+      {
+        "id": "G-A06/A06-02",
+        "audit_disposition": "C",
+        "references": [
+          "R64"
+        ]
+      },
+      {
+        "id": "G-A06/A06-03",
+        "audit_disposition": "C",
+        "references": [
+          "R61"
+        ]
+      },
+      {
+        "id": "G-A06/A06-04",
+        "audit_disposition": "C",
+        "references": [
+          "R61"
+        ]
+      },
+      {
+        "id": "G-A06/A06-05",
+        "audit_disposition": "C",
+        "references": [
+          "R61"
+        ]
+      },
+      {
+        "id": "G-A06/A06-06",
+        "audit_disposition": "Q",
+        "references": [
+          "R65"
+        ]
+      },
+      {
+        "id": "G-A06/A06-07",
+        "audit_disposition": "N",
+        "references": [
+          "R65",
+          "G05"
+        ]
+      },
+      {
+        "id": "G-A06/A06-08",
+        "audit_disposition": "C",
+        "references": [
+          "R63"
+        ]
+      },
+      {
+        "id": "G-A06/A06-09",
+        "audit_disposition": "C",
+        "references": [
+          "R62"
+        ]
+      },
+      {
+        "id": "G-A06/A06-10",
+        "audit_disposition": "C",
+        "references": [
+          "R65",
+          "R66"
+        ]
+      },
+      {
+        "id": "G-A06/A06-11",
+        "audit_disposition": "C",
+        "references": [
+          "R05",
+          "R61"
+        ]
+      },
+      {
+        "id": "G-A06/A06-12",
+        "audit_disposition": "C",
+        "references": [
+          "R60",
+          "R61"
+        ]
+      },
+      {
+        "id": "G-A06/A06-13",
+        "audit_disposition": "N",
+        "references": [
+          "R64"
+        ]
+      },
+      {
+        "id": "G-A06/A06-14",
+        "audit_disposition": "Q",
+        "references": [
+          "R70"
+        ]
+      },
+      {
+        "id": "G-A06/A06-H01",
+        "audit_disposition": "H",
+        "references": [
+          "G05"
+        ]
+      },
+      {
+        "id": "G-A06/A06-H02",
+        "audit_disposition": "H",
+        "references": [
+          "G05"
+        ]
+      },
+      {
+        "id": "G-A06/A06-H03",
+        "audit_disposition": "N",
+        "references": [
+          "R66",
+          "R70"
+        ]
+      },
+      {
+        "id": "G-A07/A07-001",
+        "audit_disposition": "C",
+        "references": [
+          "R42"
+        ]
+      },
+      {
+        "id": "G-A07/A07-002",
+        "audit_disposition": "C",
+        "references": [
+          "R45",
+          "R13"
+        ]
+      },
+      {
+        "id": "G-A07/A07-003",
+        "audit_disposition": "N",
+        "references": [
+          "R42",
+          "R06"
+        ]
+      },
+      {
+        "id": "G-A07/A07-004",
+        "audit_disposition": "C",
+        "references": [
+          "R43"
+        ]
+      },
+      {
+        "id": "G-A07/A07-005",
+        "audit_disposition": "C",
+        "references": [
+          "R01"
+        ]
+      },
+      {
+        "id": "G-A07/A07-006",
+        "audit_disposition": "C",
+        "references": [
+          "R05"
+        ]
+      },
+      {
+        "id": "G-A07/A07-007",
+        "audit_disposition": "C",
+        "references": [
+          "R44",
+          "R46"
+        ]
+      },
+      {
+        "id": "G-A07/A07-008",
+        "audit_disposition": "C",
+        "references": [
+          "R54"
+        ]
+      },
+      {
+        "id": "G-A07/A07-009",
+        "audit_disposition": "C",
+        "references": [
+          "R55"
+        ]
+      },
+      {
+        "id": "G-A07/A07-010",
+        "audit_disposition": "H",
+        "references": [
+          "G04",
+          "R71"
+        ]
+      },
+      {
+        "id": "G-A07/A07-011",
+        "audit_disposition": "C",
+        "references": [
+          "R47"
+        ]
+      },
+      {
+        "id": "G-A07/A07-012",
+        "audit_disposition": "N",
+        "references": [
+          "R49"
+        ]
+      },
+      {
+        "id": "G-A07/A07-013",
+        "audit_disposition": "C",
+        "references": [
+          "R49"
+        ]
+      },
+      {
+        "id": "G-A07/A07-014",
+        "audit_disposition": "N",
+        "references": [
+          "R48",
+          "R43"
+        ]
+      },
+      {
+        "id": "G-A07/A07-015",
+        "audit_disposition": "C",
+        "references": [
+          "R34"
+        ]
+      },
+      {
+        "id": "G-A07/A07-016",
+        "audit_disposition": "C",
+        "references": [
+          "R01"
+        ]
+      },
+      {
+        "id": "G-A07/A07-017",
+        "audit_disposition": "C",
+        "references": [
+          "R13"
+        ]
+      },
+      {
+        "id": "G-A07/A07-018",
+        "audit_disposition": "C",
+        "references": [
+          "R35"
+        ]
+      },
+      {
+        "id": "G-A07/A07-H01",
+        "audit_disposition": "H",
+        "references": [
+          "G02",
+          "R42",
+          "R43"
+        ]
+      },
+      {
+        "id": "G-A07/A07-H02",
+        "audit_disposition": "H",
+        "references": [
+          "G04"
+        ]
+      },
+      {
+        "id": "G-A07/A07-H03",
+        "audit_disposition": "N",
+        "references": [
+          "R08",
+          "R31"
+        ]
+      },
+      {
+        "id": "G-A08/A08-01",
+        "audit_disposition": "C",
+        "references": [
+          "R34"
+        ]
+      },
+      {
+        "id": "G-A08/A08-02",
+        "audit_disposition": "C",
+        "references": [
+          "R45"
+        ]
+      },
+      {
+        "id": "G-A08/A08-03",
+        "audit_disposition": "C",
+        "references": [
+          "R31"
+        ]
+      },
+      {
+        "id": "G-A08/A08-04",
+        "audit_disposition": "C",
+        "references": [
+          "R35"
+        ]
+      },
+      {
+        "id": "G-A08/A08-05",
+        "audit_disposition": "C",
+        "references": [
+          "R41"
+        ]
+      },
+      {
+        "id": "G-A08/A08-06",
+        "audit_disposition": "N",
+        "references": [
+          "R34",
+          "R37"
+        ]
+      },
+      {
+        "id": "G-A08/A08-07",
+        "audit_disposition": "C",
+        "references": [
+          "R47"
+        ]
+      },
+      {
+        "id": "G-A08/A08-08",
+        "audit_disposition": "C",
+        "references": [
+          "R19",
+          "R05"
+        ]
+      },
+      {
+        "id": "G-A08/A08-09",
+        "audit_disposition": "N",
+        "references": [
+          "R49",
+          "R54"
+        ]
+      },
+      {
+        "id": "G-A08/A08-H01",
+        "audit_disposition": "N",
+        "references": [
+          "R56",
+          "R57",
+          "G06"
+        ]
+      },
+      {
+        "id": "G-A08/A08-H02",
+        "audit_disposition": "N",
+        "references": [
+          "R59",
+          "R76",
+          "G07"
+        ]
+      },
+      {
+        "id": "G-A08/A08-H03",
+        "audit_disposition": "N",
+        "references": [
+          "R23",
+          "R25",
+          "G03",
+          "G07"
+        ]
+      },
+      {
+        "id": "G-A08/A08-H04",
+        "audit_disposition": "N",
+        "references": [
+          "R59",
+          "G06"
+        ]
+      },
+      {
+        "id": "G-A08/A08-H05",
+        "audit_disposition": "N",
+        "references": [
+          "R04",
+          "R16",
+          "R20",
+          "R21",
+          "R76"
+        ]
+      },
+      {
+        "id": "G-A08/A08-H06",
+        "audit_disposition": "N",
+        "references": [
+          "R58",
+          "G06"
+        ]
+      },
+      {
+        "id": "G-A08/A08-H07",
+        "audit_disposition": "N",
+        "references": [
+          "R32",
+          "R34",
+          "R37"
+        ]
+      },
+      {
+        "id": "G-A09/A09-01",
+        "audit_disposition": "C",
+        "references": [
+          "R73"
+        ]
+      },
+      {
+        "id": "G-A09/A09-02",
+        "audit_disposition": "N",
+        "references": [
+          "R73"
+        ]
+      },
+      {
+        "id": "G-A09/A09-03",
+        "audit_disposition": "C",
+        "references": [
+          "R48"
+        ]
+      },
+      {
+        "id": "G-A09/A09-04",
+        "audit_disposition": "N",
+        "references": [
+          "R48"
+        ]
+      },
+      {
+        "id": "G-A09/A09-05",
+        "audit_disposition": "C",
+        "references": [
+          "R05"
+        ]
+      },
+      {
+        "id": "G-A09/A09-06",
+        "audit_disposition": "C",
+        "references": [
+          "R13"
+        ]
+      },
+      {
+        "id": "G-A09/A09-07",
+        "audit_disposition": "N",
+        "references": [
+          "R70"
+        ]
+      },
+      {
+        "id": "G-A09/A09-08",
+        "audit_disposition": "C",
+        "references": [
+          "R01"
+        ]
+      },
+      {
+        "id": "G-A09/A09-09",
+        "audit_disposition": "R",
+        "references": [
+          "R76"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A09/A09-10",
+        "audit_disposition": "N",
+        "references": [
+          "R75"
+        ]
+      },
+      {
+        "id": "G-A09/A09-11",
+        "audit_disposition": "C",
+        "references": [
+          "R73"
+        ]
+      },
+      {
+        "id": "G-A09/A09-12",
+        "audit_disposition": "C",
+        "references": [
+          "R05"
+        ]
+      },
+      {
+        "id": "G-A09/A09-13",
+        "audit_disposition": "N",
+        "references": [
+          "R06",
+          "R48",
+          "R49"
+        ]
+      },
+      {
+        "id": "G-A09/A09-14",
+        "audit_disposition": "C",
+        "references": [
+          "R42",
+          "R43"
+        ]
+      },
+      {
+        "id": "G-A09/A09-15",
+        "audit_disposition": "N",
+        "references": [
+          "R41"
+        ]
+      },
+      {
+        "id": "G-A09/A09-16",
+        "audit_disposition": "C",
+        "references": [
+          "R67",
+          "R35",
+          "R77"
+        ]
+      },
+      {
+        "id": "G-A09/A09-H01",
+        "audit_disposition": "R",
+        "references": [
+          "R75"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A09/A09-H02",
+        "audit_disposition": "R",
+        "references": [
+          "R58",
+          "R75"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A09/A09-H03",
+        "audit_disposition": "R",
+        "references": [
+          "R08"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A09/A09-H04",
+        "audit_disposition": "N",
+        "references": [
+          "R46"
+        ]
+      },
+      {
+        "id": "G-A09/A09-H05",
+        "audit_disposition": "R",
+        "references": [
+          "R40"
+        ],
+        "closure": "historical_counterevidence_recorded"
+      },
+      {
+        "id": "G-A09/A09-H06",
+        "audit_disposition": "Q",
+        "references": [
+          "R68",
+          "R69",
+          "R70",
+          "R74",
+          "R76"
+        ]
+      }
+    ]
+  }
 }
