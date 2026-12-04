@@ -8,7 +8,7 @@ import {OperationKeys} from '../../apps/gateway/src/operation-keys.js';
 import {versionedReceiptDigest} from '../../apps/gateway/src/operation-store.js';
 import { digest, type Env } from '../../apps/gateway/src/common.js';
 
-function fixture(onRpc: (path: string) => Promise<Response> = async () => Response.json({ ok: true })) {
+function fixture(onRpc: (path: string, request: Request) => Promise<Response> = async () => Response.json({ ok: true })) {
   const sqlite = new DatabaseSync(':memory:');
   let alarm: number | null = null;
   const queries: string[] = [];
@@ -29,7 +29,9 @@ function fixture(onRpc: (path: string) => Promise<Response> = async () => Respon
     deleteAlarm: async () => { alarm = null; },
   } as unknown as DurableObjectStorage;
   const state = { storage } as DurableObjectState;
-  const env = { REGISTRY: { idFromName: () => 'installation', get: () => ({ fetch: (request: Request) => onRpc(new URL(request.url).pathname) }) } } as unknown as Env;
+  const env = { REGISTRY: { idFromName: () => 'installation', get: () => ({
+    fetch: (request: Request) => onRpc(new URL(request.url).pathname,request),
+  }) } } as unknown as Env;
   const records = new SqlRecords(storage);
   return { sqlite, records, queries, env, state, close: () => sqlite.close() };
 }
@@ -291,14 +293,15 @@ test('REM-R16 Workspace retains the original receipt until Registry acknowledges
   const result={operationId:'terminal',status:'SUCCEEDED',effectState:'NONE',data:{fixture:true}};
   const originalDigest=versionedReceiptDigest(result);
   let acceptance={ok:false,receiptDigest:originalDigest},notices=0;
-  const f=fixture(async path=>{
+  const f=fixture(async (path,request)=>{
     assert.equal(path,'/internal/terminal');
+    assert.equal(request.headers.get('X-Perch-Workspace-Terminal-Notice'),'1');
     notices++;
     return Response.json(acceptance);
   });
   try{
     const record={...operation('terminal','SUCCEEDED'),terminalAt:Date.now(),terminalNotified:false,
-      terminalCanonicalDigest:originalDigest,result,args:undefined};
+      terminalCanonicalDigest:originalDigest,result,args:undefined,terminalNoticeVersion:1};
     f.records.put('operation/terminal',record);
     const load=()=>f.records.get<typeof record>('operation/terminal');
     await new Workspace(f.state,f.env).alarm();

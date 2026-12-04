@@ -176,16 +176,17 @@ class FixtureObject {
     if(path==='/__fixture_terminal_backlog'&&this.kind==='workspace'){
       const {seedFrom}=await request.json() as {seedFrom?:string};
       const db=new SqlRecords(this.state.storage);
-      const journal=new OperationStore<StoredOperation&{operationId:string;terminalCanonicalDigest?:string}>(db,'legacy');
+      const journal=new OperationStore<StoredOperation&{operationId:string;terminalCanonicalDigest?:string;terminalNoticeVersion?:1}>(db,'legacy');
       if(seedFrom!==undefined)db.transaction(()=>{
         const source=journal.get('operation/'+seedFrom);
         if(source?.tool!=='read'||source.phase!=='SUCCEEDED'||!source.terminalNotified)
           throw new Error('Fixture requires an acknowledged read terminal.');
+        const {terminalNoticeVersion:_,...historical}=source;
         let sequence=db.get<number>('sequence',0);
         for(let index=0;index<=MAX_PENDING_WORKSPACE_TERMINALS;index++){
           const operationId=crypto.randomUUID();
           const result={operationId,status:'SUCCEEDED',effectState:'NONE'};
-          journal.put('operation/'+operationId,{...source,operationId,result,sequence:++sequence,terminalNotified:false,
+          journal.put('operation/'+operationId,{...historical,operationId,result,sequence:++sequence,terminalNotified:false,
             terminalResultDigest:operationReceiptDigest(result),terminalCanonicalDigest:versionedReceiptDigest(result)});
         }
         db.put('sequence',sequence);

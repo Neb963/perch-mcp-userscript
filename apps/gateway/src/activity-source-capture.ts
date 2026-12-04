@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { SqlRecords } from './sql.js';
+import { TERMINAL_NOTICE_BYTES } from './operation-limits.js';
 
 const NOTICE_PREFIX='terminal-notice/';
 const maxDeltas=16_384;
 const maxDeltaBytes=64*1024*1024;
 // Each admitted terminal may create one base delta and one notice key. The
 // receipt projection stores bounded identifiers, stamps and a reconciliation summary.
-const bytesReservedPerTerminal=8192;
 const stateTable='activity_capture_state_v3';
 const snapshotTable='activity_capture_snapshot_v3';
 const baseTable='activity_capture_base_v3';
@@ -89,7 +89,7 @@ export class ActivitySourceCapture {
     if(!state.active||state.untracked||state.overflow)return true;
     if(state.draining)return false;
     const maximum=Math.min(Math.floor((maxDeltas-state.entries)/2),
-      Math.floor((maxDeltaBytes-state.bytes)/bytesReservedPerTerminal))-1;
+      Math.floor((maxDeltaBytes-state.bytes)/TERMINAL_NOTICE_BYTES))-1;
     if(maximum>=0&&outstanding(maximum)<=maximum)return true;
     this.db.query(`UPDATE ${stateTable} SET draining=1 WHERE singleton=1`);
     return false;

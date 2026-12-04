@@ -1,3 +1,5 @@
 export const MAX_ACTIVE_WORKSPACE_OPERATIONS=8;
 export const MAX_PENDING_WORKSPACE_TERMINALS=128;
 export const MAX_WORKSPACE_HOLDS=128;
+export const TERMINAL_NOTICE_BYTES=8*1024;
+export const TERMINAL_NOTICE_VERSION_HEADER='X-Perch-Workspace-Terminal-Notice';

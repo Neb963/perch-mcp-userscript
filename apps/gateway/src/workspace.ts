@@ -28,7 +28,7 @@ import {
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
 import {OperationEvidence,operationEvidenceCapacity} from './operation-evidence.js';
-import { MAX_ACTIVE_WORKSPACE_OPERATIONS } from './operation-limits.js';
+import { MAX_ACTIVE_WORKSPACE_OPERATIONS, TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
 import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, effectRiskForPlan,
   filePublicationTool, publicationMatchesPlan, resultPublicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
@@ -123,6 +123,7 @@ interface Operation {
   createdAt: number;
   terminalAt?: number;
   terminalNotified?: boolean;
+  terminalNoticeVersion?: 1;
   terminalErrorCode?: string;
   terminalEffectState?: 'NONE' | 'KNOWN';
   resolution?: unknown;
@@ -452,7 +453,7 @@ export class Workspace {
           ...(op.effectRisk?{effectRisk:op.effectRisk}:{}),
           ...(errorCode ? { errorCode } : {}),
           ...(op.resolution ? { resolution: op.resolution } : {}),
-        });
+        }, op.terminalNoticeVersion===1?{[TERMINAL_NOTICE_VERSION_HEADER]:'1'}:{});
         if(acceptance?.ok!==true||acceptance.receiptDigest!==undefined&&acceptance.receiptDigest!==receiptDigest)
           throw new ApiError('CONFLICT','Registry did not acknowledge the original terminal receipt.',409);
         this.db.transaction(() => {
@@ -682,6 +683,7 @@ export class Workspace {
           tool:operatorRestoreTool, permissions:['WRITE_SOURCE'], requiredPermissions:['WRITE_SOURCE'], mutating:true,
           props:{grantId:'operator',agentId:'operator',workspaceId:lease.workspaceId,bindingRevision:lease.bindingRevision},
           agentId:'operator', traceId:crypto.randomUUID(), phase:'RUNNING', createdAt:now,evidenceReserved:true,
+          terminalNoticeVersion:1,
         });
         newlyCreated = true;
       });
@@ -1172,6 +1174,7 @@ export class Workspace {
         traceId: crypto.randomUUID(),
         phase: "ADMITTED",
         createdAt,
+        terminalNoticeVersion: 1,
       };
       const admission = this.db.transaction(() => {
         const existing = replay();
@@ -1189,8 +1192,8 @@ export class Workspace {
         const all = this.journal.activeStats();
         if (this.db.get(operatorRestoreKey))
           throw new ApiError('TRANSITION_BLOCKED', 'An Operator restore owns the Workspace writer reservation.', 409);
-        // Each live canonical Operation owns one future terminal slot. Its
-        // terminal commit converts that slot to a pending delivery atomically.
+        // Each committed slot includes the versioned notice byte allowance.
+        // Terminal commit converts that same reservation into pending delivery.
         const admissionCaps=this.journal.admissionCaps(all.length);
         if (admissionCaps.pendingFull)
           throw new ApiError(

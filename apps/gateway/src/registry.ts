@@ -52,6 +52,7 @@ import { capturePermitPayload, captureProofSchema, MAX_SEGMENT_LIFETIME_MS, prev
   type SegmentRequest, type SegmentWindow } from '../../../packages/contracts/src/operations-v2.js';
 import { carriesAdmittedIntent, dispatchIdentityPayload, dispatchIntentSchema, type DispatchIntent } from '../../../packages/contracts/src/effect-plan.js';
 import { versionedReceiptDigest } from './operation-store.js';
+import { TERMINAL_NOTICE_BYTES, TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
 import { capabilityObservationSchema, type CapabilityObservation, nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
 
 import {
@@ -1667,7 +1668,12 @@ export class Registry {
       );
     }
     if (path === "/internal/terminal") {
-      const b = await parseBody(request);
+      // Earlier Workspace writers may still need to deliver their original
+      // unversioned notices. The byte allowance applies to new reservations.
+      const noticeVersion = request.headers.get(TERMINAL_NOTICE_VERSION_HEADER);
+      if(noticeVersion!==null&&noticeVersion!=='1')
+        throw new ApiError('INVALID_INPUT','Terminal notice version is unsupported.');
+      const b = await parseBody(request,noticeVersion==='1'?TERMINAL_NOTICE_BYTES:undefined);
       const digest=b.receiptDigest;
       if(digest!==undefined&&(typeof digest!=='string'||!/^(v2:)?[a-f0-9]{64}$/.test(digest)))
         throw new ApiError('INVALID_INPUT','Terminal notice receipt digest is malformed.');

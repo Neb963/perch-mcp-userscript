@@ -189,6 +189,39 @@ for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} Regis
     }finally{await h.close();}
   });
 
+for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} reserved terminal bytes cap current notices and preserve older deliveries`,async()=>{
+  const {h,f}=await scopedFixture(false,native);
+  try{
+    const send=(operationId:string,size:number,current:boolean)=>{
+      const notice={workspaceId:f.workspaceId,operationId,status:'SUCCEEDED',tool:'read',
+        epoch:f.lease.epoch,bindingRevision:f.lease.bindingRevision,traceId:crypto.randomUUID(),
+        receiptDigest:'v2:'+'a'.repeat(64),resolution:{evidence:''}};
+      const bodySize=new TextEncoder().encode(JSON.stringify(notice)).length;
+      const spare=size-bodySize;
+      notice.resolution.evidence='文'.repeat(Math.floor(spare/3))+'x'.repeat(spare%3);
+      const body=JSON.stringify(notice);
+      assert.equal(new TextEncoder().encode(body).length,size);
+      return h.registry.fetch('https://internal/internal/terminal',{
+        method:'POST',headers:{'Content-Type':'application/json',
+          ...(current?{'X-Perch-Workspace-Terminal-Notice':'1'}:{})},body,
+      });
+    };
+    const atLimit=8*1024;
+    for(const [operationId,size,current,status]of [
+      ['notice-below-cap',atLimit-1,true,200],
+      ['notice-at-cap',atLimit,true,200],
+      ['notice-over-cap',atLimit+1,true,413],
+      ['historical-over-cap',atLimit+1,false,200],
+    ] as const){
+      const reply=await send(operationId,size,current);
+      assert.equal(reply.status,status,JSON.stringify(await reply.json()));
+    }
+    const items=(await h.get(admin+'/activity?workspaceId='+f.workspaceId)).items as {operationId:string}[];
+    assert.deepEqual(items.map(item=>item.operationId).sort(),
+      ['historical-over-cap','notice-at-cap','notice-below-cap']);
+  }finally{await h.close();}
+});
+
 test('REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold',async()=>{
   const {h,f,call:invoke}=await scopedFixture(false,false,1);
   try{
