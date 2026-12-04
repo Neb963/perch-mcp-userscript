@@ -80,6 +80,8 @@ function rowFrom(key:string,raw:unknown):Row {
 }
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const documentDigest=(sender:SenderIdentity)=>digest(JSON.stringify([sender.tabId,sender.documentId]));
+const matchesReceipt=(result:unknown,receiptDigest:string)=>versionedOperationDigest.test(receiptDigest)
+  ?operationDigestMatches(result,null,receiptDigest):operationDigestMatches(result,receiptDigest);
 
 /** Durable receipt delivery owned by the extension background. No generic
  * storage RPC can address this namespace or use its signing material. */
@@ -343,8 +345,7 @@ export class CompletionOutbox {
     if(ack?.ok!==true||ack.phase!==phase||ack.operationId!==operationId||typeof ack.receiptDigest!=='string'||
       ack.terminalAccepted!==true&&(ack.terminalAccepted!==false||ack.observationAccepted!==true))
       throw invalid();
-    const versioned=versionedOperationDigest.test(ack.receiptDigest);
-    if(!await operationDigestMatches(result,versioned?null:ack.receiptDigest,versioned?ack.receiptDigest:undefined))
+    if(!await matchesReceipt(result,ack.receiptDigest))
       throw invalid();
     this.observe(original,'ACK_RECEIVED',{started,receiptId:ack.receiptDigest});
     return {phase,receiptDigest:ack.receiptDigest,terminalAccepted:ack.terminalAccepted===true,acceptedAt:this.now()};
@@ -357,6 +358,10 @@ export class CompletionOutbox {
     const ordinary=acceptance.terminalAccepted&&['SUCCEEDED','REJECTED','CANCELLED'].includes(acceptance.phase);
     const updated=ordinary?{...terminal,gatewayAcceptedAt:Math.max(Number(terminal.createdAt),acceptance.acceptedAt)}:terminal;
     try{
+      if(terminal.status!==acceptance.phase||terminal.digest!==row.original.legacyIntentDigest||
+        row.terminalDigest!==undefined&&await digest(JSON.stringify(terminal))!==row.terminalDigest||
+        !await matchesReceipt(terminal.result,acceptance.receiptDigest))
+        throw new BrowserError('STORAGE_CORRUPT','The retained body no longer matches the original acknowledgement.');
       const current=await this.store.get<Terminal>(journalKey);
       if(!current||current.digest!==row.original.legacyIntentDigest){
         this.observe(row.original,'FAILURE',{causeCode:current?'STORAGE_CORRUPT':'STORAGE_UNAVAILABLE',receiptId:acceptance.receiptDigest});
@@ -380,7 +385,13 @@ export class CompletionOutbox {
       }else if(!await this.store.compareAndSet(key,row,{...row,dueAt:Number.MAX_SAFE_INTEGER}))
         return this.now();
       return Infinity;
-    }catch{return this.defer(key,row);}
+    }catch(error){
+      if(error instanceof BrowserError&&['STORAGE_CORRUPT','SCOPE_DENIED'].includes(error.code)){
+        this.observe(row.original,'FAILURE',{causeCode:error.code,receiptId:acceptance.receiptDigest});
+        return this.holdForOwner(key,row);
+      }
+      return this.defer(key,row);
+    }
   }
 
   private async deliverObservation(key:string,row:Row):Promise<number> {

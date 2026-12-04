@@ -35,20 +35,19 @@ class TestStore extends MemoryStore {
 const initial=(proof:VerifiedOperationJournal)=>({operationId:proof.operationId,tool:proof.tool,epoch:proof.scope.epoch,
   deadlineMs:proof.deadlineMs,digest:legacy,createdAt:100,status:'RUNNING',segments:[],steps:[]});
 
-test('REM-R14 acknowledged receipts with missing journals do not starve independent delivery after restart',async()=>{
+test('REM-R14 acknowledged receipts with missing or contradictory journals do not starve independent delivery after restart',async()=>{
   const store=new TestStore(),generation=new LocalAuthorityGeneration(),initialProof=verified();
-  const missing=new Map<string,string>(),submitted:string[]=[];
+  const faults=new Map<string,()=>Promise<void>>(),submitted:string[]=[];
   const send=async(_:string,init:RequestInit)=>{
     const body=JSON.parse(String(init.body)) as {operationId:string;phase:string;result:unknown};
     submitted.push(body.operationId);
-    const removed=missing.get(body.operationId);
-    if(removed)await store.delete(removed);
+    await faults.get(body.operationId)?.();
     return Response.json({ok:true,operationId:body.operationId,phase:body.phase,terminalAccepted:true,
       receiptDigest:'v2:'+await digest(canonicalOperationJson(body.result))});
   };
   const outbox=new CompletionOutbox(store,send,()=>1000);
-  const retained:{key:string;terminal:unknown;receiptDigest:string}[]=[];
-  const queue=async(removesJournal:boolean)=>{
+  const retained:{key:string;journal:string;journalAfter:unknown;terminal:unknown;receiptDigest:string}[]=[];
+  const queue=async(fault?:'missing'|'contradictory'|'malformed'|'other-intent')=>{
     const proof={...initialProof,operationId:crypto.randomUUID()},journal=journalKey(proof),original=initial(proof);
     await store.set(journal,original);
     await outbox.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
@@ -56,25 +55,69 @@ test('REM-R14 acknowledged receipts with missing journals do not starve independ
     const result={operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED'};
     const terminal={...original,status:'SUCCEEDED',result,resultExpiresAt:700_000};
     const key=await outbox.record(journal,proof.scope,terminal);
-    if(removesJournal){
-      missing.set(proof.operationId,journal);
+    if(fault){
+      const journalAfter=fault==='contradictory'?{...terminal,result:{...result,data:'different-result'}}:
+        fault==='malformed'?{...original,segments:null}:
+        fault==='other-intent'?{...original,digest:'c'.repeat(64)}:undefined;
+      faults.set(proof.operationId,()=>journalAfter===undefined?store.delete(journal):store.set(journal,journalAfter));
       await outbox.deliverRecorded(key);
-      retained.push({key,terminal,receiptDigest:'v2:'+await digest(canonicalOperationJson(result))});
+      retained.push({key,journal,journalAfter,terminal,receiptDigest:'v2:'+await digest(canonicalOperationJson(result))});
     }
     return {operationId:proof.operationId,journal};
   };
-  for(let i=0;i<8;i++)await queue(true);
-  const independent=await queue(false);
-  const restarted=new CompletionOutbox(store,send,()=>1000);
+  for(let i=0;i<4;i++)await queue('contradictory');
+  for(let i=0;i<4;i++)await queue('malformed');
+  await queue('missing');
+  await queue('other-intent');
+  const independent=await queue();
+  const restarted=new CompletionOutbox(store,send,()=>2000);
   await restarted.drain();
-  assert.deepEqual(submitted,[...missing.keys(),independent.operationId]);
-  assert.equal((await store.get<{gatewayAcceptedAt?:number}>(independent.journal))?.gatewayAcceptedAt,1000);
+  assert.deepEqual(submitted,[...faults.keys(),independent.operationId]);
+  assert.equal((await store.get<{gatewayAcceptedAt?:number}>(independent.journal))?.gatewayAcceptedAt,2000);
   for(const entry of retained){
     const row=await store.get<{terminal:unknown;dueAt:number;acceptance:{receiptDigest:string}}>(entry.key);
     assert.deepEqual(row?.terminal,entry.terminal);
     assert.equal(row?.acceptance.receiptDigest,entry.receiptDigest);
     assert.equal(row?.dueAt,Number.MAX_SAFE_INTEGER);
+    assert.deepEqual(await store.get(entry.journal),entry.journalAfter);
   }
+});
+
+test('REM-R14 restart does not project an acknowledged body that changed while retained',async t=>{
+  const store=new TestStore(),proof=verified(),generation=new LocalAuthorityGeneration();
+  const journal=journalKey(proof),original=initial(proof);
+  const compareAndSet=store.compareAndSet.bind(store);
+  let interrupted=true,requests=0;
+  t.mock.method(store,'compareAndSet',async(key:string,expected:unknown,value:unknown)=>{
+    if(key===journal&&interrupted)throw new Error('Synthetic local storage interruption.');
+    return compareAndSet(key,expected,value);
+  });
+  await store.set(journal,original);
+  const send=async(_:string,init:RequestInit)=>{
+    requests++;
+    const body=JSON.parse(String(init.body)) as {operationId:string;phase:string;result:unknown};
+    return Response.json({ok:true,operationId:body.operationId,phase:body.phase,terminalAccepted:true,
+      receiptDigest:'v2:'+await digest(canonicalOperationJson(body.result))});
+  };
+  const outbox=new CompletionOutbox(store,send,()=>1000);
+  await outbox.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+  await outbox.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+  const terminal={...original,status:'SUCCEEDED',resultExpiresAt:700_000,
+    result:{operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:'original-result'}};
+  const key=await outbox.record(journal,proof.scope,terminal);
+  assert.equal(await outbox.deliverRecorded(key),2000);
+  const accepted=(await store.get<{terminal:typeof terminal;acceptance:{receiptDigest:string};dueAt:number}>(key))!;
+  assert.deepEqual(accepted.terminal,terminal);
+  const altered={...accepted,terminal:{...terminal,result:{...terminal.result,data:'altered-result!'}}};
+  await store.set(key,altered);
+  interrupted=false;
+  const restarted=new CompletionOutbox(store,send,()=>2000);
+  assert.equal(await restarted.drain(),null);
+  assert.equal(requests,1);
+  assert.deepEqual(await store.get(journal),original);
+  assert.deepEqual(await store.get(key),{...altered,dueAt:Number.MAX_SAFE_INTEGER});
+  assert.ok(restarted.diagnostics().events.some(event=>event.causeCode==='STORAGE_CORRUPT'&&
+    event.receiptId===accepted.acceptance.receiptDigest));
 });
 
 test('REM-R14 background serializes earlier alarm replacements and retries a lost registration once',async t=>{
