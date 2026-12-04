@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "8e429444d90cf009d536370017de17e049041e02",
-    "tree": "8bee79ac0d26d03ee45793fe72b5246c332644df"
+    "commit": "bfbd1a957a06271138db550be49dd06a4ca400cf",
+    "tree": "1174237202f1e715d8ada518c8df19921154ddda"
   },
   "release": {
     "merged": false,
@@ -176,9 +176,46 @@
       "id": "G09",
       "title": "Dependency and hostile-input resource qualification",
       "status": "open",
-      "evidence": null,
+      "evidence": {
+        "commit": "bfbd1a957a06271138db550be49dd06a4ca400cf",
+        "lockfile_sha256": "657bfa4c9fa6de6828c41c29c42642cb2e895c3b7ec118e6bc5f03969f4d8fbd",
+        "advisories": [
+          "https://github.com/advisories/GHSA-px8p-9vwx-vf98",
+          "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5"
+        ],
+        "runs": [
+          {
+            "file": "perch-current-runtime-audit.json",
+            "sha256": "8d8d1e9b909418239fb9afc17f39c01b971be67697c30fa257b40731582a4a1d",
+            "bytes": 1912
+          },
+          {
+            "file": "g09-runtime-audit-after.json",
+            "sha256": "82feeff1b0b855def09fbfad2d852cd11b678a45f566216a73fcd483b257d81b",
+            "bytes": 365
+          },
+          {
+            "file": "g09-runtime-sbom.json",
+            "sha256": "9f79678c42c356f3d893d4b66185c87e5fff07755c34d67d3fb47424304d2269",
+            "bytes": 28454
+          },
+          {
+            "file": "g09-runtime-pinned-tests.log",
+            "sha256": "b77a58149c65f99d86fd05ed6f2da1adb3c83b91f831dffb85b2323324503f1e",
+            "bytes": 59734,
+            "counts": {
+              "tests": 238,
+              "pass": 238,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          }
+        ]
+      },
       "blocker": "Required exact-gate evidence or separate acceptance is outstanding.",
-      "next_step": "Exercise the dependency and hostile-input resource bounds on the exact package pair and preserve failed threshold samples."
+      "next_step": "Verify the remaining development dependency advisories and packaged parser resource bounds on the exact candidate. Keep the bounded archive and guest parser acceptance open."
     }
   ],
   "packages": [
@@ -23865,6 +23902,50 @@
           "counts": {
             "tests": 24,
             "pass": 24,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
+    },
+    {
+      "commit": "bfbd1a957a06271138db550be49dd06a4ca400cf",
+      "tree": "1174237202f1e715d8ada518c8df19921154ddda",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The runtime dependency graph reported one moderate fflate advisory and one high Zod advisory. The primary advisories identify 0.8.3 and 4.6.6 as patched releases. Runtime now pins fflate 0.8.3 and Zod 4.6.7, the version already pinned by the SDK. Legacy schemas moved to the patched supported API. All 238 focused wire, archive, receipt, OAuth and storage tests and typecheck passed. The updated production dependency audit reported zero advisories. This does not close G09 or package acceptance."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged qualification remains open."
+      },
+      "release_eligible": false,
+      "name": "pin_patched_runtime_archive_and_validation_dependencies",
+      "evidence": [
+        {
+          "file": "perch-current-runtime-audit.json",
+          "sha256": "8d8d1e9b909418239fb9afc17f39c01b971be67697c30fa257b40731582a4a1d",
+          "bytes": 1912
+        },
+        {
+          "file": "g09-runtime-audit-after.json",
+          "sha256": "82feeff1b0b855def09fbfad2d852cd11b678a45f566216a73fcd483b257d81b",
+          "bytes": 365
+        },
+        {
+          "file": "g09-runtime-sbom.json",
+          "sha256": "9f79678c42c356f3d893d4b66185c87e5fff07755c34d67d3fb47424304d2269",
+          "bytes": 28454
+        },
+        {
+          "file": "g09-runtime-pinned-tests.log",
+          "sha256": "b77a58149c65f99d86fd05ed6f2da1adb3c83b91f831dffb85b2323324503f1e",
+          "bytes": 59734,
+          "counts": {
+            "tests": 238,
+            "pass": 238,
             "fail": 0,
             "cancelled": 0,
             "skipped": 0,
