@@ -11,8 +11,8 @@
     "implemented_and_locally_verified": 21,
     "implemented_local_structure_verified": 1,
     "implemented_local_controls_external_ci_open": 1,
-    "partial_local_implementation_verified": 18,
-    "waiting_for_prerequisites": 36
+    "partial_local_implementation_verified": 19,
+    "waiting_for_prerequisites": 35
   },
   "baseline": {
     "remediation_input_sha256": "1ec7800cc101886cc4ada96536f19d28598d4a1d5c8c18a9e80bc1f11afa6fb9",
@@ -21,15 +21,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "91f02bbdbe2e96f96b37e7ecae6884926a231184",
-    "tree": "97ee4ba05a3a9e7f6c8324db297a51f03727d772"
+    "commit": "26f21e261bf054b52bf9e1d361a2e00f31df629e",
+    "tree": "99551eb1911a0f9a5d3d2c6d208f4e9e4e22fbfd"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Local 8f526c1 passed all 1,355 offline cases and failed 29 Browser cases during Firefox startup and content crashes. Exact current package verification passed at c9add5c. Remaining package acceptance and all 27 Owner obligations remain open. Run 47418613150 is queued at the dependency and wire checkpoint 08e5ac8. The next code checkpoint d5a2529 includes Hold capacity and exact conformance mappings. Exact build and package verification passed at ae2bb93. Full exact offline qualification for that checkpoint is running locally. Exact build and package verification passed at db7b2e7. Its real Firefox proof-count schedule is unrun. Exact bundle verification and reproducible builds passed at 91f02bb. Full exact Browser verification of that source remains open."
+    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Local 8f526c1 passed all 1,355 offline cases and failed 29 Browser cases during Firefox startup and content crashes. Exact current package verification passed at c9add5c. Remaining package acceptance and all 27 Owner obligations remain open. Run 47418613150 is queued at the dependency and wire checkpoint 08e5ac8. The next code checkpoint d5a2529 includes Hold capacity and exact conformance mappings. Exact build and package verification passed at ae2bb93. Full exact offline qualification for that checkpoint is running locally. Exact build and package verification passed at db7b2e7. Its real Firefox proof-count schedule is unrun. Exact bundle verification and reproducible builds passed at 91f02bb. Full exact Browser verification of that source remains open. Exact hosted diagnostic run 47421819406 is queued at the corrected ledger checkpoint d60558b, including the archive and compute changes. Ref 26f21e2 adds offline-only readiness verification."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -17601,8 +17601,10 @@
         "R73",
         "R74"
       ],
-      "status": "waiting_for_prerequisites",
-      "commits": [],
+      "status": "partial_local_implementation_verified",
+      "commits": [
+        "26f21e261bf054b52bf9e1d361a2e00f31df629e"
+      ],
       "regression_namespace": "REM-R75",
       "acceptance": "Fixture-test health.ok=false with HTTP200, invalid/oversized JSON, null and mismatched sourceCommit, correct/wrong Version ID, failed provider build and package-name mismatch. No fixture passes by treating unknown identity as success. Deployment tests remain offline until explicit owner authorization.",
       "migration_and_rollback": "M0/M6. Never rename an existing deployed service, DO class or issuer to match a template. No deployment is authorized by this specification.",
@@ -17611,7 +17613,7 @@
         "R74"
       ],
       "external_blocker": "No authorization for a deployment. Local identity parsing, dry-run and negative controls are executable.",
-      "next_step": "Complete dependent portions after R73, R74. Inspect the listed authority and test boundaries. Implement the outstanding clauses and execute the package acceptance and negative controls.",
+      "next_step": "Complete the Worker/service, DO/KV, issuer and migration-tag preflight on an offline fixture. Keep actual deployment identity and Owner evidence pending authorization.",
       "baseline_source_locations": [
         {
           "path": ".github/workflows/verify-deployed-gateway.yml",
@@ -17627,75 +17629,99 @@
         }
       ],
       "verification": {
-        "status": "baseline_witness_not_run",
-        "observed": null,
-        "runs": []
+        "status": "partial_local_implementation_verified",
+        "observed": "The independent baseline evaluated the exact former readiness predicate and found it accepted synthetic HTTP 200 with health.ok false. The verifier now requires both positive health flags, a typed health schema, configured and paired state, and an independently matching provider Version ID for both endpoints. It accepts explicit null sourceCommit only with that correlation. The bounded reader requests at most 8,193 bytes and emits fixed classifications. The latest exact failed or cancelled Cloudflare build stops before any probe or sleep. The workflow adds root TypeScript configuration and build scripts to its main-branch triggers. Four offline fixture tests, workflow parsing and static conformance mapping passed. No provider or deployment endpoints were contacted.",
+        "runs": [
+          {
+            "file": "r75-old-health-predicate.log",
+            "bytes": 118,
+            "sha256": "777aa8676559733147e102568b7f76260031838baeedf910762daf33c6c00da5"
+          },
+          {
+            "file": "r75-deployment-offline-fixture.log",
+            "bytes": 268,
+            "sha256": "cef9bcc777238c252f6928f496732ac644f92812ec34237f700f7ddc3bd3d609",
+            "counts": {
+              "tests": 4,
+              "pass": 4,
+              "fail": 0,
+              "skipped": 0,
+              "cancelled": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r75-readiness-static.json",
+            "bytes": 264431,
+            "sha256": "6624d68d0ef101d832742869e815605c49d915dd991ba49aeeeb17be388df07b"
+          }
+        ]
       },
       "requirements": [
         {
           "id": "R75.01",
           "requirement": "Require both live.ok and health.ok, validated response schema, configured/paired state and independently correlated exact deployment Version ID.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "No authorization for a deployment. Local identity parsing, dry-run and negative controls are executable.",
+          "status": "implemented",
+          "commit_refs": "R75.commits",
+          "implementation_evidence": "Both liveness and health must return positive typed readiness and correlate to the same independent version.",
+          "verification_status": "verified",
+          "verification_refs": "R75.verification",
+          "blocker": null,
           "next_step": "R75.next_step"
         },
         {
           "id": "R75.02",
           "requirement": "A supplied sourceCommit must match; null is acceptable only with the independent exact-commit provider correlation recorded.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "No authorization for a deployment. Local identity parsing, dry-run and negative controls are executable.",
+          "status": "implemented",
+          "commit_refs": "R75.commits",
+          "implementation_evidence": "The offline fixtures verify explicit null, absent, wrong and matching source commit against the exact Version ID.",
+          "verification_status": "verified",
+          "verification_refs": "R75.verification",
+          "blocker": null,
           "next_step": "R75.next_step"
         },
         {
           "id": "R75.03",
           "requirement": "Distinguish HTTP status, response-too-large, invalid JSON/schema, timeout and transport failure using fixed safe diagnostics.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "No authorization for a deployment. Local identity parsing, dry-run and negative controls are executable.",
+          "status": "implemented",
+          "commit_refs": "R75.commits",
+          "implementation_evidence": "The verifier distinguishes HTTP status, oversized response, malformed JSON, invalid schema, timeout and transport in bounded fixture requests.",
+          "verification_status": "verified",
+          "verification_refs": "R75.verification",
+          "blocker": null,
           "next_step": "R75.next_step"
         },
         {
           "id": "R75.04",
           "requirement": "Read at most the bound plus one byte to detect truncation without logging arbitrary response bodies.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "No authorization for a deployment. Local identity parsing, dry-run and negative controls are executable.",
+          "status": "implemented",
+          "commit_refs": "R75.commits",
+          "implementation_evidence": "The fixture observes exactly one read of the bound plus one byte and verifies that untrusted diagnostic text does not enter evidence.",
+          "verification_status": "verified",
+          "verification_refs": "R75.verification",
+          "blocker": null,
           "next_step": "R75.next_step"
         },
         {
           "id": "R75.05",
           "requirement": "Fail promptly on a completed failed/cancelled provider build; keep bounded waiting only for genuinely pending/unavailable evidence.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "No authorization for a deployment. Local identity parsing, dry-run and negative controls are executable.",
+          "status": "implemented",
+          "commit_refs": "R75.commits",
+          "implementation_evidence": "The latest failed or cancelled exact-commit build stops before probing or sleeping. Older success cannot override it.",
+          "verification_status": "verified",
+          "verification_refs": "R75.verification",
+          "blocker": null,
           "next_step": "R75.next_step"
         },
         {
           "id": "R75.06",
           "requirement": "Include all build-affecting paths such as tsconfig in verification triggers.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "No authorization for a deployment. Local identity parsing, dry-run and negative controls are executable.",
+          "status": "partial",
+          "commit_refs": "R75.commits",
+          "implementation_evidence": "Main workflow triggers include the root TypeScript configuration, packaging and pinned SDK patch scripts.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R75.verification",
+          "blocker": "Confirm the complete Cloudflare Git build-input inventory under the existing installation settings.",
           "next_step": "R75.next_step"
         },
         {
@@ -17723,12 +17749,12 @@
         {
           "id": "R75.09",
           "requirement": "Keep health wire schemaVersion separate from durable Registry/Workspace schema versions.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "No authorization for a deployment. Local identity parsing, dry-run and negative controls are executable.",
+          "status": "implemented",
+          "commit_refs": "R75.commits",
+          "implementation_evidence": "Readiness checks the health wire version as an integer, independent of stored Registry and Workspace schema versions.",
+          "verification_status": "verified",
+          "verification_refs": "R75.verification",
+          "blocker": null,
           "next_step": "R75.next_step"
         },
         {
@@ -24604,6 +24630,45 @@
         "worker_zip_sha256": "342ed2d221c5efecb78dcf9f064f3ed005e7a128ed41447366fe01bfa6211b19",
         "knowledge_zip_sha256": "cbeb427889ad9e6684d309caa869f53ad8b2a66e9396575e54d59fadbc2aa2ca"
       }
+    },
+    {
+      "commit": "26f21e261bf054b52bf9e1d361a2e00f31df629e",
+      "tree": "99551eb1911a0f9a5d3d2c6d208f4e9e4e22fbfd",
+      "name": "require_exact_positive_deployment_readiness_in_offline_fixtures",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The independent baseline evaluated the exact former readiness predicate and found it accepted synthetic HTTP 200 with health.ok false. The verifier now requires both positive health flags, a typed health schema, configured and paired state, and an independently matching provider Version ID for both endpoints. It accepts explicit null sourceCommit only with that correlation. The bounded reader requests at most 8,193 bytes and emits fixed classifications. The latest exact failed or cancelled Cloudflare build stops before any probe or sleep. The workflow adds root TypeScript configuration and build scripts to its main-branch triggers. Four offline fixture tests, workflow parsing and static conformance mapping passed. No provider or deployment endpoints were contacted."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged Firefox qualification remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "r75-old-health-predicate.log",
+          "bytes": 118,
+          "sha256": "777aa8676559733147e102568b7f76260031838baeedf910762daf33c6c00da5"
+        },
+        {
+          "file": "r75-deployment-offline-fixture.log",
+          "bytes": 268,
+          "sha256": "cef9bcc777238c252f6928f496732ac644f92812ec34237f700f7ddc3bd3d609",
+          "counts": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0,
+            "skipped": 0,
+            "cancelled": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r75-readiness-static.json",
+          "bytes": 264431,
+          "sha256": "6624d68d0ef101d832742869e815605c49d915dd991ba49aeeeb17be388df07b"
+        }
+      ]
     }
   ],
   "finding_inventory": {
