@@ -21,15 +21,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "bfbd1a957a06271138db550be49dd06a4ca400cf",
-    "tree": "1174237202f1e715d8ada518c8df19921154ddda"
+    "commit": "c9add5c280975b662724a7066f38a43969dd18ee",
+    "tree": "7918ee5146002fcec2d0e6caf5ada34865ad9340"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Full local verification continues at 8f526c1. The latest source, remaining package acceptance and all 27 Owner obligations remain open. Run 47415539904 was queued at 70d0b51 after 47414049770 began."
+    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Local 8f526c1 passed all 1,355 offline cases and failed 29 Browser cases during Firefox startup and content crashes. Exact current package verification passed at c9add5c. Remaining package acceptance and all 27 Owner obligations remain open."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -212,10 +212,31 @@
               "todo": 0
             }
           }
-        ]
+        ],
+        "full_lockfile": {
+          "commit": "c129830ae7d1356b614c96cd96cc87f8b7bd7972",
+          "lockfile_sha256": "52f46b7a58e8252ab1269f15faea56d9be4d3658cea40fd4b8526f655396c240",
+          "advisories": [
+            "https://github.com/advisories/GHSA-37g9-w4hg-h9qr",
+            "https://github.com/advisories/GHSA-wq5f-xc86-pv6w",
+            "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+            "https://github.com/advisories/GHSA-g7r4-m6w7-qqqr"
+          ],
+          "audit": {
+            "file": "g09-dev-audit-after.json",
+            "sha256": "e9253ca8264b6d17d3168e57a01b4e8220eca2f9bb104a53b3e870339f86fc58",
+            "bytes": 364
+          },
+          "sbom": {
+            "file": "g09-full-sbom.json",
+            "sha256": "d430618e976108f920e068d45522f4d6fb179379c92499957d2284644e151ccc",
+            "bytes": 218024
+          }
+        },
+        "exact_wire_checkpoint": "c9add5c280975b662724a7066f38a43969dd18ee"
       },
       "blocker": "Required exact-gate evidence or separate acceptance is outstanding.",
-      "next_step": "Verify the remaining development dependency advisories and packaged parser resource bounds on the exact candidate. Keep the bounded archive and guest parser acceptance open."
+      "next_step": "Complete the budgeted parser fuzz and stale-ID matrix through the exact packaged binaries, with allocation and CPU observations. The lock and full advisory audit identify the zero-advisory dependency graph."
     }
   ],
   "packages": [
@@ -23405,12 +23426,18 @@
       "commit": "8f526c1ac26d5d1b824bb46b779f2b509364363b",
       "tree": "4d9e403f3e2d5bee47ae90356c3991c9965a24b2",
       "offline": {
-        "status": "unfinalized",
-        "evidence": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Clean build and artifact verification, isolated Worker dry run and all three exact packaged Worker rollback cases passed."
+        "status": "passed",
+        "evidence": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Clean build and artifact verification, isolated Worker dry run and all three exact packaged Worker rollback cases passed. The exact local offline tier passed all 1,355 cases across 145 files. The strict offline audit accepted the inventory. The soak completed 6,560 Operations across 20 sessions in 30 minutes with zero failures, read p95 905.0 ms and queue rejection 83.9 ms.",
+        "tests": 1355,
+        "passed": 1355,
+        "failed": 0
       },
       "browser": {
-        "status": "unfinalized",
-        "evidence": "Full exact packaged qualification remains open."
+        "status": "failed",
+        "tests": 30,
+        "passed": 1,
+        "failed": 29,
+        "evidence": "Pinned Firefox spawned Marionette and then content tabs crashed before Setup and extension storage. The separately authored audit matched ten source test files, exact source identities and case results. The official strict combined report rejected browser qualification."
       },
       "release_eligible": false,
       "name": "reserve_terminal_capacity_before_canonical_admission",
@@ -23468,6 +23495,41 @@
             "cancelled": 0,
             "todo": 0
           }
+        },
+        {
+          "file": "offline.json",
+          "sha256": "b800213a327e8b096f0b650b6edb5da100b72ff6205494b240f171ecebc1afef",
+          "bytes": 436323
+        },
+        {
+          "file": "offline-manifest.json",
+          "sha256": "b183fc39b15890e288e289c7c72c600f5afc28ec2b1559f8bd492a1694cf504b",
+          "bytes": 472285
+        },
+        {
+          "file": "offline-strict.json",
+          "sha256": "eb5cf6e6f4d5267fd9289c1763c61bf465bc35ad441374f71fc0c1ce57b8129e",
+          "bytes": 248850
+        },
+        {
+          "file": "browser.json",
+          "sha256": "ebcfd0c7807e614746210fd4edeb6bfe0349a1ca3356882db05317aaa169a851",
+          "bytes": 11862
+        },
+        {
+          "file": "browser-manifest.json",
+          "sha256": "62f3c14077d401c14639f111fc93776b805220e9bbec5861455f5dde54211ebc",
+          "bytes": 14228
+        },
+        {
+          "file": "conformance.json",
+          "sha256": "bd847d6a482524fa5db9268461387b6778cb559d5e2a7f03af08a91f89917e67",
+          "bytes": 247058
+        },
+        {
+          "file": "independent-inventory.json",
+          "sha256": "e313389cc4e3fa471203034d93270c7900275ebfe6d95265aebdc91900ee51ce",
+          "bytes": 887
         }
       ],
       "artifacts": {
@@ -23953,6 +24015,125 @@
           }
         }
       ]
+    },
+    {
+      "commit": "c129830ae7d1356b614c96cd96cc87f8b7bd7972",
+      "tree": "0446bcba16deb2602c199f7748415ac686397908",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Scoped pins patch ws 8.23.0, sharp 0.35.5 and undici 7.30.2 and use tsx 4.22.0 with esbuild 0.28.2. Existing Miniflare and Workerd pins remain in place. Clean locked install and full audit passed with zero advisories. All 191 focused checks passed in a clean tree and 32 bounded parser and compute checks passed. The first dirty checkout run had one expected strict worktree rejection. Exact artifact verification caught two changes in the generated v2 wire schema and blocked this checkpoint."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged Firefox qualification remains open."
+      },
+      "release_eligible": false,
+      "name": "pin_patched_test_and_build_dependencies",
+      "evidence": [
+        {
+          "file": "g09-dev-audit-after.json",
+          "sha256": "e9253ca8264b6d17d3168e57a01b4e8220eca2f9bb104a53b3e870339f86fc58",
+          "bytes": 364
+        },
+        {
+          "file": "g09-full-sbom.json",
+          "sha256": "d430618e976108f920e068d45522f4d6fb179379c92499957d2284644e151ccc",
+          "bytes": 218024
+        },
+        {
+          "file": "g09-dev-pinned-verified.log",
+          "sha256": "1ee297f7d996b6e2d154b7043132737af1bc695d08c82c481f5503cfc495decc",
+          "bytes": 48284,
+          "counts": {
+            "tests": 191,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 191
+          }
+        },
+        {
+          "file": "g09-bounded-parser-tests.log",
+          "sha256": "b055361a213e847847bcf5f7e0ec38536b6d2d9e725fa469a818cd04febbbce9",
+          "bytes": 7497,
+          "counts": {
+            "tests": 32,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 32
+          }
+        },
+        {
+          "file": "c129-wire-incompatibility.log",
+          "sha256": "0e0a1c96af3103de3f8bbca5556e7cafc993dfad6e5fcfbb3b8f466efd731b7c",
+          "bytes": 52355
+        }
+      ]
+    },
+    {
+      "commit": "c9add5c280975b662724a7066f38a43969dd18ee",
+      "tree": "7918ee5146002fcec2d0e6caf5ada34865ad9340",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The public Draft-7 projection preserves anyOf for disjoint discriminated branches and the original advertised UUID pattern. The runtime keeps its canonical UUID checks, including explicit coverage for the all-ones value. All 19 exact pinned descriptors matched without editing the fixture. All 76 focused tests, the clean build, artifact verification, packaged compute Worker check, local Worker dry run and three packaged Worker compatibility cases passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged Firefox qualification remains open."
+      },
+      "release_eligible": false,
+      "name": "preserve_pinned_v2_wire_with_patched_zod",
+      "evidence": [
+        {
+          "file": "g09-wire-focused.log",
+          "sha256": "47700892e73694c2ebfba782e981ac1f9c93de0156c32e3b1fcfde5cc621bf4d",
+          "bytes": 22037,
+          "counts": {
+            "tests": 76,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 76
+          }
+        },
+        {
+          "file": "release.json",
+          "sha256": "bd90661e991b1e5f89ddb00f7754a5d44814a5fd320121ab14d6745a85826d72",
+          "bytes": 2251
+        },
+        {
+          "file": "artifacts.log",
+          "sha256": "0ed277a165057f2381644912b782a5b097f0247f573a2b569636d13890588feb",
+          "bytes": 1498
+        },
+        {
+          "file": "dry-run.log",
+          "sha256": "009235e06bae5d1f24696d9c228a820ae98fea9f9b77e52daa6916ab1a51d9d0",
+          "bytes": 2324
+        },
+        {
+          "file": "worker-rollback.log",
+          "sha256": "15a17a6ec1c9924c05291f969609d86538af49dc1e487dae4f445a2afc882212",
+          "bytes": 829,
+          "counts": {
+            "tests": 3,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 3
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "f3ddb6a66c816afcd90b2c7e10b0daae277626169932f2484a9abb0ac1182347",
+        "worker_zip_sha256": "49b8e762a5a07a49f0ceab32dcacbd86de9007602b3afd74e2af95026b1c4b9c",
+        "knowledge_zip_sha256": "cf4dc2ee41c42fe71a2eac461224c523bf2d48bbd3348a7f5e05cafbac71b739"
+      }
     }
   ],
   "finding_inventory": {
