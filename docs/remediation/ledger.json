@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "ee20da5aeeaa04c9872eb699adcecaf89e6bafd4",
-    "tree": "b4e0cdfa9c8e9e4edf6ab1e68c7a1c7f1fd525ac"
+    "commit": "f31dd9916a600f08997c85cae4e7497d545313a3",
+    "tree": "af12698ddedd0047fae3412fbd6ec30f0bd01eab"
   },
   "release": {
     "merged": false,
@@ -6800,14 +6800,15 @@
         "50afaf39db32a0d5a4126cf2c8dbf59653a3693d",
         "37b77c717dca7776f9e12e106393e1df65afe508",
         "255b97603fd21ca4c664ddd31afdb05b79dfbf7e",
-        "9270bee93d082351f020bad2f2dd9e684c210110"
+        "9270bee93d082351f020bad2f2dd9e684c210110",
+        "f31dd9916a600f08997c85cae4e7497d545313a3"
       ],
       "regression_namespace": "REM-R14",
       "acceptance": "Fault each journal write, revoke/pause immediately after each effect, lose terminal request/response/ACK, restart content and background, then replay the exact receipt. Assert at most one effect, durable original phase/progress, exact acknowledgement, continued independent work and no unauthorized payload disclosure. Forged completion capabilities and widened fields must fail. Inject malformed envelopes, a failed initial RUNNING ACK and completion-only attempts to read source, renew a lease, obtain a segment or append another Grant's evidence.",
       "migration_and_rollback": "M1/M2. Expand readers and add completion-only support before activating new writers/teardown. Existing records without a completion capability remain recoverable via the exact historical operator path; do not mint new effect authority from them.",
       "implementation_dependencies_open": [],
       "external_blocker": null,
-      "next_step": "Permit a stronger same-document observation after the outbox has synthesized a fallback. Retain the canonical receipt and queue the bounded late receipt under its original authority. Run the full transition and restart matrix.",
+      "next_step": "Run the exact packaged two-receipt Firefox and Worker schedule at a deadline, including revocation, capacity refusal, restart and version-1 compatibility. Add authorized owner export for the unacknowledged local body.",
       "baseline_source_locations": [
         {
           "path": "apps/extension/src/controller.ts",
@@ -6832,7 +6833,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. Exact latest package qualification, the complete transition fault matrix and limited recovery for a stronger observation arriving after a synthesized receipt remain open.",
+        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. The 162-case checkpoint verifies preallocated browser observation capacity, exact original-document append, immutable recovery receipts, capacity rejection across restart, and actual signed Gateway retries after UNKNOWN and PARTIAL. Version 1 receipts remain readable. The new dual-receipt record requires a compatible XPI while protected evidence remains pending. The complete packaged fault and rollback matrix remains open.",
         "runs": [
           {
             "file": "r14-supervision-typecheck.log",
@@ -7180,6 +7181,73 @@
             "file": "github-remediation-remote-head-9270bee.log",
             "bytes": 117,
             "sha256": "316f5196f39c9fc0e7b72fa32336d1e47c805c6d18368650b6704a84924c143d"
+          },
+          {
+            "file": "r14-late-outbox-first.tap",
+            "bytes": 27324,
+            "sha256": "42b7f5afa694a8bdcacde73f440116b240b6391c4204d640aff9c68aaaeed52b",
+            "counts": {
+              "tests": 125,
+              "pass": 120,
+              "fail": 5,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r14-late-outbox-focused.tap",
+            "bytes": 2568,
+            "sha256": "9d2bab86e983e6ab7f3283e39bb7ecf5244e3478f704f38a86b36224f76ff7fe",
+            "counts": {
+              "tests": 12,
+              "pass": 12,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r14-late-outbox-verified.tap",
+            "bytes": 24880,
+            "sha256": "878ccc9168893aed552e4d9d08bb5b133fd4d90397221324668efab173796c80",
+            "counts": {
+              "tests": 127,
+              "pass": 127,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r14-late-outbox-full.tap",
+            "bytes": 31703,
+            "sha256": "b6e1ab9737a4d7d31e668c00c69bad377e98f5f18cf50d8b25e7f3185f131cf9",
+            "counts": {
+              "tests": 162,
+              "pass": 162,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r14-late-outbox-full-typecheck.log",
+            "bytes": 45,
+            "sha256": "83cce5ceba200154fba879893ac7ad645b524f510122303bd632d6250a4933f8"
+          },
+          {
+            "file": "r14-late-outbox-static.log",
+            "bytes": 366,
+            "sha256": "6f8bd42393ae20dda71a6dea2e5f9f47450a10f3b88482e859c2ef76df4064d6"
+          },
+          {
+            "file": "github-remediation-remote-head-f31dd99.log",
+            "bytes": 117,
+            "sha256": "1c5af086195466e8019fa1338cf183b903dbcf6c72fc520611331caef9ef01b4"
           }
         ]
       },
@@ -7574,7 +7642,8 @@
       ],
       "status": "partial_local_implementation_verified",
       "commits": [
-        "ee20da5aeeaa04c9872eb699adcecaf89e6bafd4"
+        "ee20da5aeeaa04c9872eb699adcecaf89e6bafd4",
+        "f31dd9916a600f08997c85cae4e7497d545313a3"
       ],
       "regression_namespace": "REM-R15",
       "acceptance": "Send success, failure and contradictory late receipts in every order after UNKNOWN, including duplicate requests and concurrent delivery. All distinct retained evidence survives restart/export; original phase never changes. Exercise byte/key quota boundaries and verify completion cannot consume another Binding's reserved capacity. Exhaust the late-observation body budget and verify that the original and prior observations survive, an explicit conflict marker is recorded, and the sender keeps its unacknowledged body. Verify canonical-time retention boundaries.",
@@ -7600,7 +7669,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 72 focused Workerd and SQLite checks passed, with two independently targeted late-evidence regressions. UNKNOWN accepts exact repeats before considering late evidence. Contradictory verified receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. UTF-8 exhaustion retains the original effect and blocks new effects until exact resolution. Owner recovery can export one accepted body by digest. Legacy observations migrate on the first additional observation and keep their original raw field and unavailable original time. The exhaustive predecessor backfill, browser late delivery after synthetic settlement, retained-key summary and canonical terminal/resolution clocks remain open.",
+        "observed": "All 72 initial focused Workerd and SQLite checks passed, with two independently targeted late-evidence regressions. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. UTF-8 exhaustion retains the original effect and blocks new effects until exact resolution. Owner recovery can export one accepted body by digest. Legacy observations migrate on the first additional observation and keep their original raw field and unavailable original time. The following 162-case run verifies signed late delivery and preservation of an unacknowledged body after browser recovery synthesizes uncertainty. The exhaustive predecessor backfill, packaged owner export for unacknowledged local observations, retained-key summary, and canonical terminal and resolution clocks remain open.",
         "runs": [
           {
             "file": "r15-append-first.tap",
@@ -7694,6 +7763,24 @@
             "file": "github-remediation-remote-head-ee20da5.log",
             "bytes": 117,
             "sha256": "c3bc966b306ddf647b8c2b936ad7d9d81dc9e6d974c6699515e877a780e2a31a"
+          },
+          {
+            "file": "r14-late-outbox-full.tap",
+            "bytes": 31703,
+            "sha256": "b6e1ab9737a4d7d31e668c00c69bad377e98f5f18cf50d8b25e7f3185f131cf9",
+            "counts": {
+              "tests": 162,
+              "pass": 162,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "github-remediation-remote-head-f31dd99.log",
+            "bytes": 117,
+            "sha256": "1c5af086195466e8019fa1338cf183b903dbcf6c72fc520611331caef9ef01b4"
           }
         ]
       },
@@ -20315,8 +20402,8 @@
         },
         {
           "file": "current-cb7bbfc-offline.tap",
-          "bytes": 39252,
-          "sha256": "fa1c841507cfa167bbe64f5d836066de54dcc01103601cf3671e1c87430ed45d"
+          "bytes": 39832,
+          "sha256": "5ed0a8ef8775fa8a507ac68b715df425842d7ad73dd8f185c68a0bac27d6f126"
         },
         {
           "file": "current-cb7bbfc-browser.tap",
@@ -20421,8 +20508,21 @@
         "evidence": "current-26cb71e-offline.tap"
       },
       "browser": {
-        "status": "unfinalized",
-        "evidence": "current-26cb71e-browser.tap"
+        "status": "runner_passed",
+        "summary": {
+          "success": true,
+          "counts": {
+            "tests": 33,
+            "failed": 0,
+            "passed": 33,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "topLevel": 15,
+            "suites": 0
+          },
+          "duration_ms": 721930.89163
+        }
       },
       "release_eligible": false,
       "name": "oauth_lifecycle_authority_exact_checkpoint",
@@ -20447,8 +20547,26 @@
         },
         {
           "file": "current-26cb71e-browser.tap",
-          "bytes": 5147,
-          "sha256": "77eaf5cfed0a5438fc5d1dc4f3f157bed53558994b11192ad7450bc0086a0631"
+          "bytes": 10418,
+          "sha256": "76eaa243b6f611235778b2276cbb4001c39e55e1ee9b7e656fe5199e8b16eca6",
+          "counts": {
+            "tests": 33,
+            "pass": 33,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "current-26cb71e-browser-evidence.json",
+          "bytes": 13287,
+          "sha256": "23ced069f40cbd4020fc92ab32ac3597437bf9a8ee3fc04eac2f10d6ec6e03d3"
+        },
+        {
+          "file": "current-26cb71e-browser-manifest.json",
+          "bytes": 15702,
+          "sha256": "185fa510162c4ce40204ca1075685245628a3c951fcf28d4744b94ae7b267ddd"
         }
       ]
     },
@@ -20483,6 +20601,11 @@
           "file": "current-67c9a43-static-conformance.log",
           "bytes": 366,
           "sha256": "acc315ebec84033f95971229eec4374d2b62c8bb7eeb9b9ec4ad52e1021bc156"
+        },
+        {
+          "file": "current-67c9a43-browser.tap",
+          "bytes": 856,
+          "sha256": "883938548938c0ee3da7a7e696608894c513a7aecb7719bd09de5b2befa21793"
         }
       ]
     },
