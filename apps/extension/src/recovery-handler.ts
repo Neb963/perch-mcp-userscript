@@ -10,6 +10,7 @@ import type { OperatorRuntime } from "./activation-handler.js";
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import {exportLegacyArtifactInventory,listLegacyArtifactInventory} from './legacy-artifact-recovery.js';
 import {exportBindingReachability} from './binding-reachability.js';
+import type {CompletionOutbox,HistoricalOperationJournalWitness} from './completion-outbox.js';
 
 export const RECOVERY_CHANNEL="PERCH_EXTENSION_RECOVERY_V1" as const;
 const sha=/^[a-f0-9]{64}$/;
@@ -26,7 +27,8 @@ function journalObservation(row:HistoricalJournal,proof:NativeRecoveryObservatio
  * a verified historical observation; it cannot rewrite a root, stage or journal.
  */
 export function installExtensionRecoveryReader(runtime:OperatorRuntime,
-  store:KeyValueStore,activation=new ExtensionActivation(store),readNative?:NativeRecoveryReader):void {
+  store:KeyValueStore,activation=new ExtensionActivation(store),readNative?:NativeRecoveryReader,
+  completion?:Pick<CompletionOutbox,'inspectHistoricalReceipt'>):void {
   runtime.onMessage.addListener((message,sender:ExtensionSender)=>{
     if(!message||typeof message!=="object"||Array.isArray(message)||
       (message as {type?:unknown}).type!==RECOVERY_CHANNEL)return undefined;
@@ -54,11 +56,14 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
 
         const acknowledging=raw.action==="acknowledge-stage"||raw.action==="acknowledge-journal";
         const journalAck=raw.action==="acknowledge-journal";
+        const exactOperation=raw.action==='inspect'&&raw.operationId!==undefined;
         const fields=["type","requestId","action",...(raw.action==="list"?[]:["scopeId"]),
+          ...(exactOperation?['operationId']:[]),
           ...(acknowledging?[journalAck?"journalId":"stageId","inspection","activationRevision","evidence"]:[])];
         if(!requestId||!["list","inspect","export","export-reachability","acknowledge-stage","acknowledge-journal"].includes(String(raw.action))||
            Object.keys(raw).length!==fields.length||Object.keys(raw).some(k=>!fields.includes(k))||
            (raw.action!=="list"&&(typeof raw.scopeId!=="string"||!sha.test(raw.scopeId)))||
+           exactOperation&&!isCanonicalUuid(raw.operationId)||
            (acknowledging&&((journalAck?(typeof raw.journalId!=="string"||!journalIdPattern.test(raw.journalId)):
              !isCanonicalUuid(raw.stageId,4))||
              typeof raw.inspection!=="string"||!sha.test(raw.inspection)||
@@ -170,9 +175,24 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
               expectedDigest:null,observedDigest:null,inspection:null});
           }
         }
+        const completionPrefix=selected.prefix+':compat:completion:';
+        const completionKeys=exactOperation?[completionPrefix+raw.operationId]:
+          selected.keys.filter(key=>key.startsWith(completionPrefix));
+        const operationJournalWitnesses:HistoricalOperationJournalWitness[]=[];
+        if(completion){
+          for(const key of completionKeys.slice(0,16)){
+            try{
+              const verified=await completion.inspectHistoricalReceipt(key);
+              if(verified)operationJournalWitnesses.push(verified);
+            }catch{/* Corrupt or incomplete records stay available through exact recovery export. */}
+          }
+        }
+        if(await store.get('perch:installation-id')!==selected.scope.installationId)
+          throw new BrowserError('SCOPE_DENIED','Installation identity changed during historical inspection.');
         return {ok:true,requestId,scope:selected.scope,journals,
           stages:selected.stageKeys.length,stageEvidence,journalEvidence,activationRevision:view.revision,
-          checkpoints:selected.scope.checkpointCount,readOnly:true};
+          checkpoints:selected.scope.checkpointCount,readOnly:true,operationJournalWitnesses,
+          operationJournalWitnessesTruncated:completionKeys.length>16};
       }catch(error){return {ok:false,requestId,
         code:error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE"};}
     })();

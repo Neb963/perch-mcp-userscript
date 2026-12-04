@@ -3,6 +3,7 @@ import { MANAGER_CHANNEL } from "./activation-handler.js";
 import type {ActivationView} from './activation.js';
 import { PAIRING_APPROVAL_CHANNEL } from "./storage-lease-authority.js";
 import { RECOVERY_CHANNEL } from "./recovery-handler.js";
+import type { HistoricalOperationJournalWitness } from "./completion-outbox.js";
 import {serializeExtensionDebugReport} from "./diagnostic-report.js";
 
 declare const browser: {
@@ -37,6 +38,7 @@ const recoveryScope=element<HTMLSelectElement>("recovery-scope");
 const recoveryExport=element<HTMLButtonElement>("recovery-export");
 const recoveryReachability=element<HTMLButtonElement>("recovery-reachability");
 const recoveryScopeInspect=element<HTMLButtonElement>("recovery-scope-inspect");
+const recoveryOperationId=element<HTMLInputElement>("recovery-operation-id");
 const recoveryStageDetails=element<HTMLElement>("recovery-stage-details");
 const recoveryStage=element<HTMLSelectElement>("recovery-stage");
 const recoveryEvidence=element<HTMLTextAreaElement>("recovery-evidence");
@@ -184,6 +186,7 @@ pairingApprove.addEventListener("click",()=>{void pairingAction("approve");});
 async function inspectRecovery():Promise<void>{
   if(recoveryBusy)return;
   recoveryBusy=true;recoveryInspect.disabled=true;recoveryExport.disabled=recoveryReachability.disabled=true;
+  recoveryOperationId.disabled=true;recoveryOperationId.value="";
   recoveryScope.disabled=true;recoveryScopeInspect.disabled=true;resetStageInspection();recoveryScope.replaceChildren();recoveryScopeIds.clear();
   recoveryError.textContent="";
   try{
@@ -238,18 +241,24 @@ recoveryInspect.addEventListener("click",event=>{if(event.isTrusted)void inspect
 
 recoveryScope.addEventListener("change",()=>{
   resetStageInspection();
-  recoveryExport.disabled=recoveryReachability.disabled=recoveryScopeInspect.disabled=recoveryBusy||!recoveryScopeIds.has(recoveryScope.value);
+  recoveryOperationId.value="";
+  recoveryOperationId.disabled=recoveryExport.disabled=recoveryReachability.disabled=recoveryScopeInspect.disabled=
+    recoveryBusy||!recoveryScopeIds.has(recoveryScope.value);
 });
 recoveryScopeInspect.addEventListener("click",event=>{
   if(!event.isTrusted||recoveryBusy||!recoveryScopeIds.has(recoveryScope.value))return;
-  const scopeId=recoveryScope.value;resetStageInspection();recoveryBusy=true;
-  recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryReachability.disabled=recoveryScope.disabled=true;
+  const scopeId=recoveryScope.value,operationId=recoveryOperationId.value.trim();
+  resetStageInspection();recoveryBusy=true;
+  recoveryOperationId.disabled=recoveryScopeInspect.disabled=recoveryInspect.disabled=
+    recoveryExport.disabled=recoveryReachability.disabled=recoveryScope.disabled=true;
   void (async()=>{
     try{
       const requestId=crypto.randomUUID();
-      const reply=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,action:"inspect",scopeId,requestId}) as
+      const reply=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,action:"inspect",scopeId,requestId,
+        ...(operationId?{operationId}:{})}) as
         {ok?:boolean;requestId?:string;code?:string;scope?:{id:string};stageEvidence?:StageEvidence[];journalEvidence?:StageEvidence[];activationRevision?:number;
-          journals?:Array<{id:string;state:string;kind:string|null}>}|undefined;
+          journals?:Array<{id:string;state:string;kind:string|null}>;operationJournalWitnesses?:HistoricalOperationJournalWitness[];
+          operationJournalWitnessesTruncated?:boolean}|undefined;
       if(reply?.ok!==true||reply.requestId!==requestId||reply.scope?.id!==scopeId||
          !Number.isSafeInteger(reply.activationRevision)||!Array.isArray(reply.stageEvidence)||reply.stageEvidence.length>128||
          !Array.isArray(reply.journalEvidence)||reply.journalEvidence.length>128)
@@ -268,6 +277,16 @@ recoveryScopeInspect.addEventListener("click",event=>{
       const lines=[...stages.values()].map(row=>(row.kind==="journal"?"Journal ":"Stage ")+row.id+" | "+row.state+" | "+(row.pending?"pending":"acknowledged")+
           "\nStored: "+(row.expectedDigest??"unavailable")+"\nObserved: "+(row.observedDigest??"unavailable")+
           (row.reason?"\n"+row.reason:"")+(row.paths??[]).map(path=>"\n"+path.path+": stored "+(path.expectedDigest??"unavailable")+" / observed "+(path.observedDigest??"missing")).join(""));
+      const operations=reply.operationJournalWitnesses??[];
+      if(!Array.isArray(operations)||operations.length>16||operations.some(row=>!row||
+        typeof row.operationId!=='string'||!['UNKNOWN','PARTIAL'].includes(row.phase)||
+        !/^(v2:)?[a-f0-9]{64}$/.test(row.receiptDigest)||!/^v2:[a-f0-9]{64}$/.test(row.browserIntentDigest)||
+        !/^[a-f0-9]{64}$/.test(row.browserDocumentDigest)||!/^v2:[a-f0-9]{64}$/.test(row.segmentDigest)||
+        !Number.isSafeInteger(row.segmentCount)||row.segmentCount<0||row.segmentCount>128))
+        throw new BrowserError("INVALID_RESPONSE","Invalid historical Operation journal evidence.");
+      for(const row of operations)lines.push(`Operation journal ${row.operationId} | ${row.phase}\nReceipt ${row.receiptDigest}\nIntent ${row.browserIntentDigest}\nDocument ${row.browserDocumentDigest}\nSegments (${row.segmentCount}) ${row.segmentDigest}`);
+      if(reply.operationJournalWitnessesTruncated===true)lines.push("Enter an Operation ID to inspect an exact retained journal.");
+      if(operationId&&!operations.length)lines.push("Verified original journal evidence is unavailable for this Operation.");
       recoveryStageDetails.textContent=lines.join("\n");
       const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Select verified retained evidence";recoveryStage.append(placeholder);
       for(const [key,row] of stages)if(row.inspection){
@@ -277,7 +296,8 @@ recoveryScopeInspect.addEventListener("click",event=>{
       recoveryEvidence.disabled=recoveryStage.disabled;
       recoveryError.textContent=recoveryStage.disabled?"No eligible acknowledgement. Retain the evidence; native journals require exact idle readback or original Gateway recovery.":"Inspect the stored and observed digests before acknowledgement. Original effect remains unchanged.";
     }catch(error){resetStageInspection();recoveryError.textContent="Historical scope inspection failed ("+(error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE")+").";}
-    finally{recoveryBusy=false;recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryReachability.disabled=recoveryScope.disabled=false;stageEligibility();}
+    finally{recoveryBusy=false;recoveryOperationId.disabled=recoveryScopeInspect.disabled=recoveryInspect.disabled=
+      recoveryExport.disabled=recoveryReachability.disabled=recoveryScope.disabled=false;stageEligibility();}
   })();
 });
 recoveryStage.addEventListener("change",stageEligibility);

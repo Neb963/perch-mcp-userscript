@@ -523,7 +523,24 @@ test('REM-R09 the dry run verifies immutable arguments without releasing a read-
     await h.internal(stub,'/__fixture_hold_proof',{operationId,restoreArgs:{files:[{path:'scratch/changed'}]}});
     assert.equal((await review())?.reason,'ARGS_DIGEST_MISMATCH');
     await h.internal(stub,'/__fixture_hold_proof',{operationId,restoreArgs:args});
-    assert.deepEqual(await review(),{operationId,phase:'UNKNOWN',reason:'ORIGINAL_BROWSER_JOURNAL_REQUIRED'});
+    const challenge=await review();
+    assert.equal(challenge?.operationId,operationId);
+    assert.equal(challenge?.phase,'UNKNOWN');
+    assert.equal(challenge?.reason,'ORIGINAL_BROWSER_JOURNAL_REQUIRED');
+    const {notice}=await h.internal(h.registry,'/__fixture_reservation',{
+      generatorId:f.binding.generatorId,workspaceId:f.workspaceId,operationId,
+    });
+    const retained=notice as {dispatchWitness:{receiptDigest:string;permit:{planDigest:string;dispatchIdentity:string}}};
+    const [envelope]=(polled.operations as Record<string,unknown>[]);
+    assert.deepEqual(challenge?.journalWitness,{
+      operationId,phase:'UNKNOWN',tool:'read',epoch:envelope?.epoch,bindingRevision:envelope?.bindingRevision,
+      target:envelope?.target,connectorId:envelope?.connectorId,grantId:envelope?.grantId,deadlineMs:envelope?.deadlineMs,
+      planDigest:retained.dispatchWitness.permit.planDigest,receiptDigest:retained.dispatchWitness.receiptDigest,
+      dispatchIdentity:retained.dispatchWitness.permit.dispatchIdentity,
+      segmentCount:0,segmentDigest:'v2:'+createHash('sha256').update('[]').digest('hex'),
+      browserIntentDigest:null,browserDocumentDigest:null,
+    });
+    assert.doesNotMatch(JSON.stringify(challenge),/main\.pjs|synthetic-held-read|leaseCredential|executionCredential/);
     const seedProof=(scenario:string)=>h.internal(h.registry,'/__fixture_hold_proof',{operationId,workspaceId:f.workspaceId,scenario});
     await seedProof('conflicting-segment');
     assert.deepEqual(await review(),{operationId,phase:'UNKNOWN',reason:'REGISTRY_PROOF_CONTRADICTORY'});

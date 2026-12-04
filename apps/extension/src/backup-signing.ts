@@ -4,10 +4,10 @@ export interface BackupProof {
   signature?:string;
   valid?:boolean;
 }
-export async function backupSigningProof(store:KeyValueStore, key:string, checksum:string, signature?:string):Promise<BackupProof> {
+export async function backupSigningProof(store:KeyValueStore, key:string, checksum:string, signature?:string,create=true):Promise<BackupProof> {
   if(!/^[a-f0-9]{64}$/.test(checksum))throw new BrowserError('INVALID_INPUT','Invalid source archive digest.');
   let encoded=await store.get<string>(key);
-  if(encoded===undefined&&signature===undefined){
+  if(encoded===undefined&&signature===undefined&&create){
     if(!store.setIfAbsent)throw new BrowserError('STORAGE_UNSUPPORTED','Atomic backup key creation is unavailable.');
     const candidate=bytesToBase64(crypto.getRandomValues(new Uint8Array(32)));
     await store.setIfAbsent(key,candidate);

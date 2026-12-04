@@ -45,6 +45,10 @@ type Row=z.infer<typeof rowSchema>;
 type Terminal=Record<string,unknown>;
 type FetchReceipt=(url:string,options:RequestInit)=>Promise<Response>;
 type SenderIdentity={tabId:number;documentId:string};
+export type HistoricalOperationJournalWitness={
+  operationId:string;phase:'UNKNOWN'|'PARTIAL';tool:string;deadlineMs:number;receiptDigest:string;
+  browserIntentDigest:string;browserDocumentDigest:string;segmentDigest:string;segmentCount:number;
+};
 
 function exactKey(key:string):{scope:string;workspaceId:string;epoch:number;operationId:string}|null {
   const parsed=entryKey.exec(key);
@@ -107,7 +111,7 @@ export class CompletionOutbox {
     if(await this.store.get(signingKey)===undefined&&
       (!create||(await this.store.list()).some(candidate=>exactKey(candidate)!==null)))return denied();
     const seed=await digest(canonicalOperationJson([key,original]));
-    const proof=await backupSigningProof(this.store,signingKey,seed);
+    const proof=await backupSigningProof(this.store,signingKey,seed,undefined,create);
     if(!proof.signature)return denied();
     return proof.signature.replaceAll('+','-').replaceAll('/','_').replace(/=$/,'');
   }
@@ -145,6 +149,35 @@ export class CompletionOutbox {
     await this.append(key,row,terminal);
     this.observe(row.original,'TERMINAL_PERSISTED',{requestId,started});
     return key;
+  }
+
+  async inspectHistoricalReceipt(key:string):Promise<HistoricalOperationJournalWitness|undefined> {
+    const identity=exactKey(key);
+    if(!identity)return;
+    const stored=await this.store.get(key);
+    if(stored===undefined)return;
+    const row=rowFrom(key,stored),phase=row.acceptance?.phase,terminal=row.terminal;
+    if(!terminal||row.startedAt===undefined||row.recovered||row.late||row.acceptance?.terminalAccepted!==true||
+      phase!=='UNKNOWN'&&phase!=='PARTIAL'||terminal.status!==phase)return;
+    const receiptDigest=row.acceptance.receiptDigest;
+    if(await digest(JSON.stringify(terminal))!==row.terminalDigest||
+      terminal.digest!==row.original.legacyIntentDigest||!await matchesReceipt(terminal.result,receiptDigest)||
+      await digest(await this.credential(key,row.original))!==row.credentialDigest)return;
+    const journalKey=originalJournalKey(key);
+    const journal=await this.store.get<Terminal>(journalKey);
+    const proof=authority(row.original);
+    validateJournalRead(terminal,proof);
+    validateJournalRead(journal,proof);
+    if(!journal||journal.digest!==row.original.legacyIntentDigest||
+      journal.status!=='RUNNING'&&!same(journal,terminal))return;
+    const segments=terminal.segments as Array<{kind:string}>;
+    if(segments.some(segment=>segment.kind!=='read-view'&&segment.kind!=='capture')||
+      terminal.postResponse!==undefined||terminal.batchPublications!==undefined)return;
+    const segmentDigest='v2:'+await digest(canonicalOperationJson(segments));
+    if(!same(stored,await this.store.get(key))||!same(journal,await this.store.get(journalKey)))return;
+    return {operationId:identity.operationId,phase,tool:row.original.tool,deadlineMs:row.original.deadlineMs,receiptDigest,
+      browserIntentDigest:row.original.intentDigest,browserDocumentDigest:row.original.documentDigest,
+      segmentDigest,segmentCount:segments.length};
   }
 
   async confirmStart(proof:VerifiedOperationJournal,intentDigest:string,fence:TransactionFence):Promise<void> {

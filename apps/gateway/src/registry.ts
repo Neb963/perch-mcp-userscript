@@ -184,7 +184,8 @@ export type HistoricalHoldDispatchCheck = {
   operationId:string; phase:string; tool:string; epoch:number; bindingRevision:number;
   target:string; connectorId:string; grantId:string; planDigest:string; receiptDigest:string;
 };
-export type HistoricalHoldDispatchVerdict = 'UNAVAILABLE'|'CONTRADICTORY'|'MATCHED';
+export type HistoricalHoldDispatchReview={verdict:'UNAVAILABLE'|'CONTRADICTORY'}|
+  {verdict:'MATCHED';dispatchIdentity:string;segmentDigest:string;segmentCount:number};
 export interface AuthProps {
   contractVersion?: 2;
   audience?: string;
@@ -455,7 +456,7 @@ export class Registry {
       );
     return c;
   }
-  private historicalHoldDispatchVerdict(workspaceId:string,check:HistoricalHoldDispatchCheck):HistoricalHoldDispatchVerdict {
+  private historicalHoldDispatchReview(workspaceId:string,check:HistoricalHoldDispatchCheck):HistoricalHoldDispatchReview {
     const notice=this.db.get<{phase:string;event:Record<string,unknown>;dispatchWitness?:{
       version:number;receiptDigest:string;permit?:{workspaceId:string;epoch:number;state:string;target?:string;
         grantId?:string;planDigest?:string;dispatchIdentity?:string;effectRisk?:EffectRisk;
@@ -464,7 +465,7 @@ export class Registry {
         segments?:SegmentRequest[]};
     }}>('terminal-notice/'+workspaceId+'/'+check.operationId);
     const witness=notice?.dispatchWitness;
-    if(!witness)return 'UNAVAILABLE';
+    if(!witness)return {verdict:'UNAVAILABLE'};
     const {permit}=witness,event=notice?.event;
     if(witness.version!==1||witness.receiptDigest!==check.receiptDigest||!event||notice?.phase!==check.phase||
       event.operationId!==check.operationId||event.workspaceId!==workspaceId||event.tool!==check.tool||
@@ -473,17 +474,19 @@ export class Registry {
       permit.grantId!==check.grantId||permit.planDigest!==check.planDigest||
       !versionedOperationDigest.test(permit.dispatchIdentity??'')||
       permit.dispatchScope?.connectorId!==check.connectorId||permit.dispatchScope.bindingRevision!==check.bindingRevision||
-      permit.effectRisk!==undefined&&permit.effectRisk!=='READ_ONLY')return 'CONTRADICTORY';
+      permit.effectRisk!==undefined&&permit.effectRisk!=='READ_ONLY')return {verdict:'CONTRADICTORY'};
     const limits=permit.intentBoundary?.boundary?.limits;
     const kinds=permit.dispatchPlanVersion===2?permit.allowedKinds:
       permit.dispatchPlanVersion===3&&limits&&typeof limits==='object'&&!Array.isArray(limits)?Object.keys(limits):
       permit.dispatchPlanVersion===4&&Array.isArray(permit.actionBoundary?.steps)&&permit.actionBoundary.planDigest===check.planDigest?
         permit.actionBoundary.steps.map(step=>step?.kind):undefined;
-    if(!Array.isArray(kinds)||kinds.some(kind=>kind!=='read-view'&&kind!=='capture'))return 'CONTRADICTORY';
+    if(!Array.isArray(kinds)||kinds.some(kind=>kind!=='read-view'&&kind!=='capture'))return {verdict:'CONTRADICTORY'};
     const segments=permit.segments===undefined?[]:permit.segments;
     if(!Array.isArray(segments)||segments.length>128||segments.some((segment,index)=>
-      !segmentRequestSchema.safeParse(segment).success||segment.sequence!==index||!kinds.includes(segment.kind)))return 'CONTRADICTORY';
-    return 'MATCHED';
+      !segmentRequestSchema.safeParse(segment).success||segment.sequence!==index||!kinds.includes(segment.kind)))
+      return {verdict:'CONTRADICTORY'};
+    return {verdict:'MATCHED',dispatchIdentity:permit.dispatchIdentity!,
+      segmentCount:segments.length,segmentDigest:versionedReceiptDigest(segments)};
   }
   async fetch(request: Request): Promise<Response> {
     return withSqlUsage(this.env.SQL_TELEMETRY_ENABLED==="true","registry",new URL(request.url).pathname,()=>this.fetchMetered(request),this.env.SQL_TELEMETRY_DETAIL_ENABLED==="true");
@@ -550,7 +553,7 @@ export class Registry {
         throw new ApiError('INVALID_INPUT','An exact bounded historical Hold review is required.');
       const checks=b.checks as HistoricalHoldDispatchCheck[];
       const reviews=this.db.transaction(()=>checks.map(check=>({
-        operationId:id(check.operationId,'operationId'), verdict:this.historicalHoldDispatchVerdict(workspaceId,check),
+        operationId:id(check.operationId,'operationId'),...this.historicalHoldDispatchReview(workspaceId,check),
       })));
       return json({reviews});
     }

@@ -30,7 +30,7 @@ function fixture(readNative?:import("../../apps/extension/src/native-recovery-pr
     onMessage:{addListener:handler=>{listeners.push(handler);}},
   };
   const activation=new ExtensionActivation(store);
-  installExtensionRecoveryReader(runtime,store,activation,readNative);
+  installExtensionRecoveryReader(runtime,store,activation,readNative,new CompletionOutbox(store));
   const send=async(message:unknown,by:ExtensionSender=sender)=>{
     for(const listener of listeners){
       const result=listener(message,by);
@@ -169,6 +169,61 @@ test('REM-R15 only the operator can export the original unacknowledged late body
   assert.equal(credential.startsWith('Bearer '),true);
   assert.equal(exported.archive.includes(credential.slice('Bearer '.length)),false);
   assert.equal(exported.archive.includes('perch:extension:completion-signing-v1'),false);
+});
+
+test('REM-R09 Setup compares the exact original terminal journal without exposing or altering it',async()=>{
+  const h=fixture(),authority=new LocalAuthorityGeneration();
+  await h.store.set('perch:installation-id',installation);
+  const proof:VerifiedOperationJournal={operationId:crypto.randomUUID(),grantId:'original-grant',deadlineMs:60_000,
+    tool:'read',phase:'DISPATCHED',mayProgress:true,terminalDigest:null,
+    scope:{installationId:installation,pairingInstanceId:crypto.randomUUID(),workspaceId:'workspaceA',
+      connectorId:'connector',assignmentGeneration:3,bindingGeneration:5,bindingRevision:1,epoch:7,
+      nativeIdentityDigest:'b'.repeat(64),permissions:['READ_SOURCE'],tabId:8,documentId:'original-document',
+      expiresAt:Number.MAX_SAFE_INTEGER}};
+  const journal=journalKey(proof),legacy='c'.repeat(64),intent='v2:'+'d'.repeat(64);
+  const initial={operationId:proof.operationId,tool:proof.tool,epoch:proof.scope.epoch,deadlineMs:proof.deadlineMs,
+    digest:legacy,createdAt:100,status:'RUNNING',segments:[],steps:[]};
+  await h.store.set(journal,initial);
+  const result={operationId:proof.operationId,status:'UNKNOWN',effectState:'POSSIBLE',
+    error:{code:'EFFECT_UNKNOWN',message:'PRIVATE SYNTHETIC READ BODY',retryable:false,recovery:'Inspect the receipt.'}};
+  const receiptDigest='v2:'+await digest(canonicalOperationJson(result));
+  const outbox=new CompletionOutbox(h.store,async()=>Response.json({
+    ok:true,operationId:proof.operationId,phase:'UNKNOWN',terminalAccepted:true,receiptDigest,
+  }),()=>1000);
+  const registration=await outbox.reserve(proof,'tab-instance','https://gateway.test',intent,legacy,authority.fence());
+  await outbox.confirmStart({...proof,phase:'RUNNING'},intent,authority.fence());
+  const segments=[{kind:'read-view',sequence:0,digest:'a'.repeat(64)}];
+  await h.store.set(journal,{...initial,segments});
+  const terminal={...initial,status:'UNKNOWN',result,resultExpiresAt:601_000,segments};
+  const key=await outbox.record(journal,proof.scope,terminal);
+  await outbox.drain();
+  const command={type:RECOVERY_CHANNEL,action:'inspect',requestId,scopeId:await digest(scopePrefix)};
+  const stored=await h.store.get<Record<string,unknown>>(key);
+  assert.ok(stored);
+  const observed=await h.send(command);
+  assert.deepEqual(observed.operationJournalWitnesses,[{
+    operationId:proof.operationId,tool:'read',phase:'UNKNOWN',deadlineMs:proof.deadlineMs,receiptDigest,
+    browserIntentDigest:intent,browserDocumentDigest:registration.documentDigest,
+    segmentCount:1,segmentDigest:'v2:'+await digest(canonicalOperationJson(segments)),
+  }]);
+  assert.doesNotMatch(JSON.stringify(observed),/PRIVATE SYNTHETIC READ BODY|gateway\.test|credentialDigest|legacyIntentDigest/);
+  assert.deepEqual(await h.store.get(key),stored);
+  assert.equal((await h.send(command,{...sender,url:'https://perchance.org/fixture'})).code,'SENDER_DENIED');
+  for(let n=0;n<17;n++)await h.store.set(scopePrefix+':compat:completion:'+crypto.randomUUID(),{unverified:true});
+  assert.equal((await h.send(command)).operationJournalWitnessesTruncated,true);
+  const exact={...command,operationId:proof.operationId};
+  assert.deepEqual((await h.send(exact)).operationJournalWitnesses,observed.operationJournalWitnesses);
+  assert.equal((await h.send({...exact,operationId:'invalid'})).code,'INVALID_INPUT');
+
+  const mutation={...terminal,segments:[{...segments[0],kind:'source-publication'}]};
+  await h.store.set(key,{...stored,terminal:mutation,terminalDigest:await digest(JSON.stringify(mutation))});
+  assert.deepEqual((await h.send(exact)).operationJournalWitnesses,[]);
+  await h.store.set(key,stored);
+  const signer='perch:extension:completion-signing-v1';
+  await h.store.delete(signer);
+  assert.deepEqual((await h.send(exact)).operationJournalWitnesses,[]);
+  assert.equal(await h.store.get(signer),undefined);
+  assert.deepEqual(await h.store.get(key),stored);
 });
 
 test("only the operator manager can export exact quarantined legacy attachments including crash-stage chunks",async()=>{

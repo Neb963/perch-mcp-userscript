@@ -49,7 +49,7 @@ import { capturePermitPayload, captureProofSchema, completionLifetimeMs, complet
   stagedPublicationPayload, stagedPublicationSealSchema, type PreviewIntent } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope,OperationKeys,type RetiredReceipt } from './operation-keys.js';
 import { encodeTarget, parseTarget } from '../../../packages/contracts/src/target.js';
-import type { AuthProps, HistoricalHoldDispatchCheck, HistoricalHoldDispatchVerdict, WorkspaceRecord } from "./registry.js";
+import type { AuthProps, HistoricalHoldDispatchCheck, HistoricalHoldDispatchReview, WorkspaceRecord } from "./registry.js";
 import {operationResultMs,operationRetentionStart,operationSummaryMs} from './operation-retention.js';
 interface TransitionFence { id: string; bindingRevision: number; epoch: number; serial: number; aborted?: true }
 const operatorRestoreTool = 'operator_source_restore';
@@ -997,7 +997,9 @@ export class Workspace {
   private async historicalHoldReview(b:Record<string,unknown>):Promise<Record<string,unknown>> {
     const workspaceId=id(b.workspaceId,'workspaceId');
     const after=b.after===undefined?'':'operation/'+id(b.after,'after');
-    const holds:{operationId:string;phase:'UNKNOWN'|'PARTIAL';reason:string}[]=[];
+    type JournalWitness=HistoricalHoldDispatchCheck&{deadlineMs:number;dispatchIdentity:string;
+      segmentCount:number;segmentDigest:string;browserIntentDigest:string|null;browserDocumentDigest:string|null};
+    const holds:{operationId:string;phase:'UNKNOWN'|'PARTIAL';reason:string;journalWitness?:JournalWitness}[]=[];
     const checks:HistoricalHoldDispatchCheck[]=[];
     const page=this.db.transaction(()=>this.operations.visitRetainedPage(after,(key,op)=>{
       if(!['UNKNOWN','PARTIAL'].includes(op.phase)||!blocksNewMutation(op))return;
@@ -1012,15 +1014,36 @@ export class Workspace {
       }
     }));
     if(checks.length){
-      const {reviews}=await rpc<{reviews:{operationId:string;verdict:HistoricalHoldDispatchVerdict}[]}>(
+      const {reviews}=await rpc<{reviews:({operationId:string}&HistoricalHoldDispatchReview)[]}>(
         registry(this.env),'/internal/historical-hold-proof',{workspaceId,checks});
       if(!Array.isArray(reviews)||reviews.length!==checks.length||reviews.some((review,index)=>
-        review.operationId!==checks[index]!.operationId||!['MATCHED','UNAVAILABLE','CONTRADICTORY'].includes(review.verdict)))
+        review.operationId!==checks[index]!.operationId||!['MATCHED','UNAVAILABLE','CONTRADICTORY'].includes(review.verdict)||
+        review.verdict==='MATCHED'&&(!Number.isSafeInteger(review.segmentCount)||review.segmentCount<0||review.segmentCount>128||
+          !/^v2:[a-f0-9]{64}$/.test(review.segmentDigest)||!/^v2:[a-f0-9]{64}$/.test(review.dispatchIdentity))))
         throw new ApiError('GATEWAY_DEGRADED','The Registry review could not be verified.',503);
-      for(const row of holds){
-        const review=reviews.find(item=>item.operationId===row.operationId);
-        if(review)row.reason=review.verdict==='MATCHED'?'ORIGINAL_BROWSER_JOURNAL_REQUIRED':`REGISTRY_PROOF_${review.verdict}`;
-      }
+      this.db.transaction(()=>{
+        for(const [index,review]of reviews.entries()){
+          const row=holds.find(item=>item.operationId===review.operationId)!;
+          if(review.verdict!=='MATCHED'){
+            row.reason=`REGISTRY_PROOF_${review.verdict}`;
+            continue;
+          }
+          const original=this.operations.get('operation/'+review.operationId),check=checks[index]!;
+          if(!original||original.operationId!==check.operationId||original.workspaceId!==workspaceId||
+            original.phase!==check.phase||original.epoch!==check.epoch||original.bindingRevision!==check.bindingRevision||
+            original.tool!==check.tool||original.target!==check.target||original.agentId!==check.connectorId||
+            original.props.grantId!==check.grantId||original.effectPlanDigest!==check.planDigest||
+            (original.terminalCanonicalDigest??original.terminalResultDigest)!==check.receiptDigest||
+            !blocksNewMutation(original)||this.historicalHoldReason(original)!=='DISPATCH_AND_JOURNAL_PROOF_REQUIRED'){
+            row.reason='LOCAL_HOLD_PROOF_CHANGED';
+            continue;
+          }
+          row.reason='ORIGINAL_BROWSER_JOURNAL_REQUIRED';
+          row.journalWitness={...check,deadlineMs:original.deadlineMs,dispatchIdentity:review.dispatchIdentity,
+            segmentCount:review.segmentCount,segmentDigest:review.segmentDigest,
+            browserIntentDigest:original.completion?.intentDigest??null,browserDocumentDigest:original.completion?.documentDigest??null};
+        }
+      });
     }
     return {version:1,dryRun:true,examinedRows:page.rows,examinedBytes:page.bytes,
       nextAfter:page.done?null:page.cursor.slice('operation/'.length),holds};

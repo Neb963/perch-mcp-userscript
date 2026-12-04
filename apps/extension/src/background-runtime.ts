@@ -248,7 +248,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       }),
     );
   });
-  installExtensionRecoveryReader(api.runtime,store,activation,nativeRecoveryReader(api));
+  installExtensionRecoveryReader(api.runtime,store,activation,nativeRecoveryReader(api),outbox);
   installExtensionActivationHandler(api.runtime,activation,async()=>{
     leaseAuthority.clearAll();
     let pages:Array<{id?:number;url?:string}>;
