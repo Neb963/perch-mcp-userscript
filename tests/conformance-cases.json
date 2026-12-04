@@ -4295,9 +4295,9 @@
         "UI-004"
       ],
       "tier": "Browser",
-      "file": "tests/browser/firefox-obligations.test.ts",
-      "name": "UI-004/STORE-004 packaged manager layout keeps zero overflow across viewports without Library panes",
-      "description": "Packaged Firefox verification for UI-004:packaged-layout"
+      "file": "tests/browser/firefox-console-layout.test.ts",
+      "name": "UI-004/STORE-004 packaged in-editor console fits 30 and 50 real Workspaces at three viewport sizes",
+      "description": "Packaged Firefox and Worker verification of in-editor Workspace layout, keyboard focus, scroll boundaries and a deliberately overflowing control."
     }
   ]
 }

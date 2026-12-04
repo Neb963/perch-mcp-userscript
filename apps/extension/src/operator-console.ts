@@ -836,7 +836,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       body.replaceChildren();
       if(!visible.length){const tr=node("tr"),td=node("td","No matching "+name.toLowerCase()+".");td.colSpan=3;tr.append(td);body.append(tr);return;}
       for(const row of visible.slice(state.page*state.size,(state.page+1)*state.size)){
-        const id=str(row.id),tr=node("tr"),label=node("td"),scope=node("td"),primary=node("td");
+        const id=str(row.id),tr=node("tr"),label=node("td",undefined,"compact-label"),scope=node("td"),
+          primary=node("td",undefined,"compact-actions");
         const more=node("tr"),detail=node("td");detail.colSpan=3;more.append(detail);
         more.hidden=!state.expanded.has(id);detail.id="details-"+name.toLowerCase()+"-"+encodeURIComponent(id);
         const toggle=button("More",()=>{
@@ -861,10 +862,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(operatorGate(s.state,true)==="DEPLOY_V2"){
       renderGate();return;
     }
-    createWorkspace(main);
+    const ws=s.workspaces.filter(isV2),connectors=s.connectors.filter(isV2);
+    if(ws.length){
+      const create=node("details",undefined,"workspace-create");
+      create.append(node("summary","Add a Workspace"));
+      createWorkspace(create);
+      main.append(create);
+    }else createWorkspace(main);
     if(!s.identity)text(main,
       "Open a generator in Edit mode before linking a Workspace to it.","small muted");
-    const ws=s.workspaces.filter(isV2),connectors=s.connectors.filter(isV2);
     if(!ws.length){main.append(node("p","No Workspaces yet. Create one above.","empty"));return;}
     compactTable("Workspaces",ws,(w,label,scope,primary,detail)=>{
       const connector=connectors.find(c=>c.id===w.connectorId),hasBinding=!!w.binding;
