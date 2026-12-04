@@ -21,15 +21,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "f22d602701647657c85d367c8f947dca2a193c44",
-    "tree": "66f20e28f2923af550b6454e028af5657901ea88"
+    "commit": "8e429444d90cf009d536370017de17e049041e02",
+    "tree": "8bee79ac0d26d03ee45793fe72b5246c332644df"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Full local verification continues at 8f526c1. The latest source, remaining package acceptance and all 27 Owner obligations remain open."
+    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Full local verification continues at 8f526c1. The latest source, remaining package acceptance and all 27 Owner obligations remain open. Run 47415539904 was queued at 70d0b51 after 47414049770 began."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -9042,7 +9042,8 @@
         "8f526c1ac26d5d1b824bb46b779f2b509364363b",
         "0399881ff97093a441e9b8617df2bf2062cd6459",
         "2216cc58c257664d9497d406d64dfa04dd0c036a",
-        "6bec9734b450fe46403ad637473809269b069b56"
+        "6bec9734b450fe46403ad637473809269b069b56",
+        "8e429444d90cf009d536370017de17e049041e02"
       ],
       "regression_namespace": "REM-R16",
       "acceptance": "Start with an admitted cohort whose pending-plus-reserved total is 128, finish all, and verify the hard bound cannot be exceeded. Separately seed a pre-migration backlog with 127 pending receipts and additional active/queued obligations; migration must preserve and drain it without accepting new work. Drop every ACK, run beyond seven days, restart both DOs and deliver out of order: each terminal event has one Registry effect. Repeated obsolete notices below the settled watermark acknowledge or reject without reapplying effects. No payload is deleted to satisfy the cap. At 127 pending receipts with zero outstanding reservations, admit at most one more Operation; at 127 Holds with zero reserved Holds, admit at most one further Hold-capable Operation, subject to other bounds. Seed a historical over-cap fixture separately and verify drain-only behavior. Check reservation conservation on admission rejection, pre-exposure cancellation, ordinary completion and uncertain completion.",
@@ -9078,7 +9079,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test.",
+        "observed": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test. Workspace previously marked delivery accepted after an HTTP 200 response that explicitly denied acceptance. It now requires ok:true and, if supplied, a matching receipt digest. The case retains the identical receipt and digest across rejection and mismatched digest, then accepts the exact affirmative response across fresh Workspace instances. The baseline regression failed and all 24 focused tests and typecheck passed.",
         "runs": [
           {
             "file": "r16-terminal-reserve-baseline.log",
@@ -9178,6 +9179,32 @@
             "counts": {
               "tests": 3,
               "pass": 3,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r16-positive-ack-baseline.log",
+            "bytes": 1111,
+            "sha256": "cf7beabe32f77a5c1ef3441b98f89972c17093a0883332d805d6479edd56b2ba",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r16-positive-ack-final.log",
+            "bytes": 7597,
+            "sha256": "53c570351c0a17f4076a24d15d4551cd984962662bc602051a0ff019035e8ac8",
+            "counts": {
+              "tests": 24,
+              "pass": 24,
               "fail": 0,
               "cancelled": 0,
               "skipped": 0,
@@ -9346,7 +9373,7 @@
           "requirement": "Deduplicate Registry terminal effects by original Workspace, Operation, receipt identity and canonical digest, not phase alone. Conflicting unresolved evidence follows R15.",
           "status": "partial",
           "commit_refs": "R16.commits",
-          "implementation_evidence": "Workspace and Registry original terminal scope and digest verification; both Workerd authorities and wrong-acknowledgement restart test.",
+          "implementation_evidence": "Workspace and Registry original terminal scope and digest verification; both Workerd authorities and wrong-acknowledgement restart test. The Workspace acknowledgement also requires an explicit positive response.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R16.verification",
           "blocker": "Historical receipt identity, durable source acknowledgement frontier and exact packaged acceptance remain open.",
@@ -23743,7 +23770,7 @@
       "tree": "66f20e28f2923af550b6454e028af5657901ea88",
       "offline": {
         "status": "unfinalized",
-        "evidence": "The verified native Activity endpoint previously ignored an explicit offset. The exact Workerd route now rejects offset queries, rejects legacy numeric cursors, and continues serving the identical filtered projection. SQLite and Workerd exercised the keyset bounds, including deep pages, and all 26 Activity checks and typecheck passed."
+        "evidence": "The verified native Activity endpoint previously ignored an explicit offset. The exact Workerd route now rejects offset queries, rejects legacy numeric cursors, and continues serving the identical filtered projection. SQLite and Workerd exercised the keyset bounds, including deep pages, and all 26 Activity checks and typecheck passed. Clean build, artifacts, static conformance mapping and isolated Worker dry run passed."
       },
       "browser": {
         "status": "unfinalized",
@@ -23772,6 +23799,72 @@
           "counts": {
             "tests": 26,
             "pass": 26,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2253,
+          "sha256": "8b8f0df5fbd15910c12445d90bad747e6bfe57caf423d964c0f9c862c6b0a381"
+        },
+        {
+          "file": "artifacts.log",
+          "bytes": 1498,
+          "sha256": "579876905776efa1bddf171222a1299deffcf5b2ed9d4a08ed77b7e95eacf82c"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2324,
+          "sha256": "9ff845a9beaa96c9577237b115611cf32e30e09d7b48a0dec5bc7bc3795f619a"
+        },
+        {
+          "file": "static-conformance.json",
+          "bytes": 260659,
+          "sha256": "7fe2dbf9c5fa23382eeaca60678e8d88dfc1f2549ad777856bb9478b2843f2c8"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "6ffcd4a313920dce97a0613e3c5613e37e444eea75b3b4ffedc9b20e1eef7f80",
+        "worker_zip_sha256": "8c419a45625e75cb64aa7016e20f2fe6a68d13a9ed35868e49bf5316c88e1e13"
+      }
+    },
+    {
+      "commit": "8e429444d90cf009d536370017de17e049041e02",
+      "tree": "8bee79ac0d26d03ee45793fe72b5246c332644df",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Workspace previously marked delivery accepted after an HTTP 200 response that explicitly denied acceptance. It now requires ok:true and, if supplied, a matching receipt digest. The case retains the identical receipt and digest across rejection and mismatched digest, then accepts the exact affirmative response across fresh Workspace instances. The baseline regression failed and all 24 focused tests and typecheck passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged qualification remains open."
+      },
+      "release_eligible": false,
+      "name": "require_positive_registry_receipt_acknowledgement",
+      "evidence": [
+        {
+          "file": "r16-positive-ack-baseline.log",
+          "bytes": 1111,
+          "sha256": "cf7beabe32f77a5c1ef3441b98f89972c17093a0883332d805d6479edd56b2ba",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r16-positive-ack-final.log",
+          "bytes": 7597,
+          "sha256": "53c570351c0a17f4076a24d15d4551cd984962662bc602051a0ff019035e8ac8",
+          "counts": {
+            "tests": 24,
+            "pass": 24,
             "fail": 0,
             "cancelled": 0,
             "skipped": 0,
