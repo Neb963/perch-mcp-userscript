@@ -2570,6 +2570,14 @@
       "description": "Lose the original background reply after delivery and compaction. Check the exact duplicate succeeds and widened evidence is denied."
     },
     {
+      "id": "OP-003:completion-alarm-retry",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 background serializes earlier alarm replacements and retries a lost registration once",
+      "description": "Delay an older alarm write and lose acknowledgement of the replacement. Check the original receipt is delivered verbatim at the earlier wake."
+    },
+    {
       "id": "OP-003:restart-outbox",
       "clauses": [
         "OP-003",

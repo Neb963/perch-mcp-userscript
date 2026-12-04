@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {setImmediate as nextTurn} from 'node:timers/promises';
+import {installPrivilegedExtensionServices,type PrivilegedBrowser} from '../../apps/extension/src/background-runtime.js';
 import {CompletionOutbox} from '../../apps/extension/src/completion-outbox.js';
 import {MemoryStore} from '../../apps/extension/src/storage.js';
 import {LocalAuthorityGeneration} from '../../apps/extension/src/local-authority.js';
@@ -7,7 +9,7 @@ import {classifyScopedKey,type VerifiedOperationJournal} from '../../apps/extens
 import {journalKey,journalOperationId} from '../../apps/extension/src/operation-journal-access.js';
 import {digest} from '../../apps/extension/src/native-types.js';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
-import {BackgroundStateClient,type ExtensionRuntime} from '../../apps/extension/src/state-broker.js';
+import {BackgroundStateClient,type ExtensionRuntime,type ExtensionSender} from '../../apps/extension/src/state-broker.js';
 
 const origin='https://gateway.test';
 const intent='v2:'+'a'.repeat(64),legacy='b'.repeat(64);
@@ -29,6 +31,67 @@ class TestStore extends MemoryStore {
 }
 const initial=(proof:VerifiedOperationJournal)=>({operationId:proof.operationId,tool:proof.tool,epoch:proof.scope.epoch,
   deadlineMs:proof.deadlineMs,digest:legacy,createdAt:100,status:'RUNNING',segments:[],steps:[]});
+
+test('REM-R14 background serializes earlier alarm replacements and retries a lost registration once',async t=>{
+  let now=1000;
+  t.mock.method(Date,'now',()=>now);
+  const store=new TestStore(),proof=verified(),generation=new LocalAuthorityGeneration();
+  const journal=journalKey(proof),original=initial(proof);
+  await store.set(journal,original);
+  const bootstrap=new CompletionOutbox(store,undefined,()=>now);
+  await bootstrap.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+  await bootstrap.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+  generation.invalidate();
+  const alarms:{name:string;when:number}[]=[];
+  const submissions:unknown[]=[];
+  let releaseFirstWrite!:()=>void;
+  const firstWrite=new Promise<void>(resolve=>{releaseFirstWrite=resolve;});
+  const handlers:Parameters<ExtensionRuntime['onMessage']['addListener']>[0][]=[];
+  let trigger:((alarm:{name:string})=>void)|undefined;
+  const api:PrivilegedBrowser={
+    runtime:{id:'fixture',sendMessage:async()=>undefined,getURL:path=>'moz-extension://fixture/'+path,
+      onMessage:{addListener:handler=>{handlers.push(handler);}}},
+    tabs:{get:async()=>({}),sendMessage:async()=>undefined,query:async()=>[],captureTab:async()=>''},
+    alarms:{onAlarm:{addListener:listener=>{trigger=listener;}},create:async(name,options)=>{
+      alarms.push({name,when:options.when});
+      if(alarms.length===1)await firstWrite;
+      else if(alarms.length===2)throw new Error('Synthetic loss of the replacement alarm acknowledgement.');
+    }},
+  };
+  installPrivilegedExtensionServices(api,store,undefined,async(_,init)=>{
+    const body=JSON.parse(String(init.body));
+    submissions.push(body);
+    if(submissions.length===1)return new Response(null,{status:503});
+    return Response.json({ok:true,operationId:proof.operationId,phase:'SUCCEEDED',terminalAccepted:true,
+      receiptDigest:'v2:'+await digest(canonicalOperationJson(body.result))});
+  });
+  const wait=async(check:()=>boolean|Promise<boolean>)=>{
+    const timeout=performance.now()+2000;
+    while(!await check()){
+      assert.ok(performance.now()<timeout,'The background did not settle the expected alarm or receipt.');
+      await nextTurn();
+    }
+  };
+  await wait(()=>alarms.length===1);
+  const sender:ExtensionSender={id:api.runtime.id,frameId:0,tab:{id:proof.scope.tabId,url:'https://perchance.org/fixture#edit'},
+    documentId:proof.scope.documentId,url:'https://perchance.org/fixture#edit',origin:'https://perchance.org',documentLifecycle:'active'};
+  const client=new BackgroundStateClient({...api.runtime,sendMessage:async message=>{
+    for(const handler of handlers){const response=handler(message,sender);if(response)return response;}
+  }},true);
+  const result={operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{synthetic:true}};
+  await client.recordCompletion(journal,{...original,status:'SUCCEEDED',result,resultExpiresAt:700_000});
+  const outboxKey=(await store.list()).find(key=>key.includes(':compat:completion:'))!;
+  await wait(async()=>submissions.length===1&&(await store.get<{dueAt:number}>(outboxKey))?.dueAt===2000);
+  assert.deepEqual(alarms,[{name:'perch-operation-completion',when:proof.deadlineMs}]);
+  releaseFirstWrite();
+  await wait(()=>alarms.length===3);
+  assert.deepEqual(alarms.slice(1),[2000,2000].map(when=>({name:'perch-operation-completion',when})));
+  now=2000;
+  assert.ok(trigger);
+  trigger({name:'perch-operation-completion'});
+  await wait(async()=>(await store.get<{gatewayAcceptedAt?:number}>(journal))?.gatewayAcceptedAt===now);
+  assert.deepEqual(submissions,[submissions[0],submissions[0]]);
+});
 
 test('REM-R14 completion outbox persists before send, rejects foreign writers, and replays only the original receipt on restart',async()=>{
   const store=new TestStore(),proof=verified(),generation=new LocalAuthorityGeneration();

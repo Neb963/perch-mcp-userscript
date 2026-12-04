@@ -124,13 +124,20 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
     const outbox=new CompletionOutbox(store,leaseFetcher?(url,init)=>leaseFetcher(url,init):undefined);
     let active=false,requested=false;
     let armedAt:number|undefined;
-    const arm=(due:number|null)=>{
+    let alarmWrite=Promise.resolve();
+    const arm=(due:number|null,retry=true)=>{
       if(due===null)return;
       const when=Math.max(Date.now()+1000,due);
       if(armedAt!==undefined&&armedAt<=when)return;
       armedAt=when;
-      void Promise.resolve().then(()=>alarms.create(name,{when})).catch(()=>{
-        if(armedAt===when)armedAt=undefined;
+      // Older writes must finish before an earlier replacement is installed.
+      // A lost alarm acknowledgement can repeat this name and deadline once.
+      alarmWrite=alarmWrite.then(async()=>{
+        if(armedAt===when)await alarms.create(name,{when});
+      }).catch(()=>{
+        if(armedAt!==when)return;
+        armedAt=undefined;
+        if(retry)arm(when,false);
       });
     };
     const wake=()=>{
