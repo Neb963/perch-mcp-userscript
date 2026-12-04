@@ -41,6 +41,7 @@ Local branch `codex/perch-remediation` began at `25c035e895cf04173199be1a6a4e02d
 - Exact checkpoints `c63e99c`, `4d31c9a`, `625a759` and `aa70c10` passed both local tiers and the independent audit. `aa70c10` passed 1,252 offline and 33 Firefox checks. `9309776` passed 1,257 offline checks. Its Firefox run failed while loading the operator host policy before the governed retrieval test began. Exact packaged requalification stays open.
 - R56 captures a stable Activity source and journals terminal changes during bounded backfill. The migration verifies source digests and applies changes before native cutover. Its durable drain reserves capacity for admitted completions and pauses new admissions. The tests cover 100,000 retained rows, interruption, corruption, continuing receipts and native cutover.
 - The packaged retrieval suite now holds a GET response in flight, revokes the original Grant and verifies that the response cannot publish to native source. The original Operation settles without a native file write, and the revoked key produces no second server request.
+- The packaged preview and capture fixture now follows active receipts by their original Operation IDs through terminal settlement. It checks stale capture rejection and viewport reset explicitly. All eight targeted Firefox checks passed with the packaged Worker at `26cb71e`.
 
 ## Previous consolidation checkpoint
 
