@@ -8,6 +8,10 @@ on:
       - "packages/resource-library/**"
       - "package.json"
       - "package-lock.json"
+      - "tsconfig.json"
+      - "scripts/build.ts"
+      - "scripts/patch-oauth-sdk.mjs"
+      - "scripts/verify_deployed_gateway.py"
       - ".github/workflows/verify-deployed-gateway.yml"
   workflow_dispatch:
 
@@ -21,6 +25,7 @@ concurrency:
 
 jobs:
   readiness:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -29,123 +34,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
-        run: |
-          python3 -u - <<'PY'
-          import json, os, re, subprocess, sys, time
-          from pathlib import Path
-          from urllib.request import Request, urlopen
-          from urllib.error import HTTPError, URLError
-
-          # This installation uses Cloudflare Git integration. Do not deploy,
-          # send credentials, pair, alter Registry state, or call provider tools.
-          origin = "https://perch-mcp-userscript.peterconemannn.workers.dev"
-          expected = re.search(r'export const VERSION = "([0-9.]+)"', Path("apps/gateway/src/common.ts").read_text()).group(1)
-          expected_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-          uuid_pattern = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-          if not re.fullmatch(r"[0-9a-f]{40}", expected_sha):
-              sys.exit("Invalid checkout identity")
-
-          def expected_deployment():
-              # The Cloudflare GitHub App records Version ID on the exact production
-              # commit check. A Worker-reported ID must match this independent source.
-              try:
-                  result = subprocess.run(
-                      ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/commits/{expected_sha}/check-runs?per_page=100"],
-                      capture_output=True, text=True, timeout=8, check=True)
-                  checks = json.loads(result.stdout).get("check_runs", [])
-              except (subprocess.SubprocessError, ValueError, OSError):
-                  return None
-              matching = []
-              for check in checks:
-                  if (check.get("head_sha") != expected_sha
-                      or check.get("app", {}).get("slug") != "cloudflare-workers-and-pages"
-                      or check.get("name") != "Workers Builds: perch-mcp-userscript"
-                      or "/production/builds/" not in (check.get("details_url") or "")
-                      or check.get("status") != "completed"
-                      or check.get("conclusion") != "success"):
-                      continue
-                  versions = re.findall(r"Version ID:\s*(" + uuid_pattern + r")\b",
-                                        (check.get("output") or {}).get("summary") or "")
-                  if len(versions) == 1:
-                      matching.append(versions[0].lower())
-              return matching[0] if matching and len(set(matching)) == 1 else None
-
-          def matches_deployment(data, version_id):
-              reported = data.get("deploymentVersionId")
-              source = data.get("sourceCommit")
-              return (isinstance(reported, str) and reported.lower() == version_id
-                      and (source is None or source == expected_sha))
-
-          reasons = {
-              "REGISTRY_QUOTA", "REGISTRY_OVERLOADED", "REGISTRY_STORAGE_FULL",
-              "REGISTRY_STORAGE_CORRUPT", "REGISTRY_STORAGE_UNAVAILABLE",
-              "REGISTRY_SCHEMA_INCOMPATIBLE", "REGISTRY_CONFIGURATION_INVALID",
-              "REGISTRY_TIMEOUT", "REGISTRY_HTTP_ERROR", "REGISTRY_UNCLASSIFIED",
-              "REGISTRY_RUNTIME_LIMIT", "REGISTRY_LIMIT_UNSPECIFIED",
-          }
-
-          def probe(path):
-              req = Request(origin + path, headers={"Accept": "application/json", "Cache-Control": "no-cache", "User-Agent": "perch-mcp-deployment-smoke/1"})
-              try:
-                  try:
-                      response = urlopen(req, timeout=8)
-                  except HTTPError as exc:
-                      response = exc
-                  with response:
-                      status = response.code
-                      data = json.loads(response.read(8192))
-                  return status, data if isinstance(data, dict) else {}
-              except (URLError, OSError, ValueError):
-                  return 0, {}
-
-          def evidence(status, data):
-              # Fixed public fields only; never print arbitrary response text.
-              version = data.get("version")
-              trace = data.get("traceId")
-              reason = data.get("reason")
-              return {"status": status,
-                      "version": version if isinstance(version, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) else None,
-                      "deploymentVersionId": data.get("deploymentVersionId") if isinstance(data.get("deploymentVersionId"), str) and re.fullmatch(uuid_pattern, data["deploymentVersionId"]) else None,
-                      "sourceCommit": data.get("sourceCommit") if isinstance(data.get("sourceCommit"), str) and re.fullmatch(r"[0-9a-f]{40}", data["sourceCommit"]) else None,
-                      "traceId": trace if isinstance(trace, str) and re.fullmatch(r"[0-9a-fA-F-]{36}", trace) else None,
-                      "reason": reason if isinstance(reason, str) and reason in reasons else None,
-                      "quotaDimension": data.get("quotaDimension") if data.get("quotaDimension") in ["DURATION", "ROWS_READ", "ROWS_WRITTEN", "REQUESTS", "SPENDING", "STORAGE", "UNKNOWN"] else None,
-                      "stage": data.get("stage") if data.get("stage") in ["DO_STUB", "SQL_INIT", "CORE_READ", "CORE_VALIDATE", "REGISTRY_RESPONSE"] else None,
-                      "signal": data.get("signal") if isinstance(data.get("signal"), str) and re.fullmatch(r"[a-z_ ]{1,320}", data["signal"]) else None,
-                      "paired": data.get("paired") is True,
-                      "configured": data.get("configured") is True,
-                      "automaticRetirementSupported": data.get("automaticRetirementSupported") is True}
-
-          print("Expected Worker version and commit:", expected, expected_sha, flush=True)
-          for attempt in range(1, 31):
-              deployment = expected_deployment()
-              if deployment is None:
-                  print(json.dumps({"attempt": attempt, "cloudflareBuild": "PENDING_OR_UNVERIFIED"}), flush=True)
-                  if attempt != 30:
-                      time.sleep(10)
-                  continue
-              live_status, live = probe("/live")
-              health_status, health = probe("/health")
-              print(json.dumps({"attempt": attempt, "expectedDeploymentVersionId": deployment, "live": evidence(live_status, live),
-                                "health": evidence(health_status, health)}), flush=True)
-              if (live_status == health_status == 200 and live.get("ok") is True
-                  and live.get("version") == health.get("version") == expected
-                  and matches_deployment(live, deployment) and matches_deployment(health, deployment)
-                  and health.get("schemaVersion") == 1
-                  and live.get("automaticRetirementSupported") is True
-                  and health.get("automaticRetirementSupported") is True
-                  and health.get("paired") is True and health.get("configured") is True):
-                  metadata_status, metadata = probe("/.well-known/oauth-authorization-server")
-                  print(json.dumps({"oauthMetadataStatus": metadata_status,
-                                    "issuerMatches": metadata.get("issuer") == origin}), flush=True)
-                  if metadata_status == 200 and metadata.get("issuer") == origin:
-                      print("Production readiness, OAuth metadata and exact Cloudflare deployment verified.", flush=True)
-                      sys.exit(0)
-              if (live.get("version") == health.get("version") == expected
-                  and matches_deployment(live, deployment) and matches_deployment(health, deployment)
-                  and health_status == 503 and health.get("stage") in {"DO_STUB", "SQL_INIT", "CORE_READ", "CORE_VALIDATE", "REGISTRY_RESPONSE"}):
-                  sys.exit("Deployed version is blocked by a classified Registry fault; see evidence above.")
-              if attempt != 30:
-                  time.sleep(10)
-          sys.exit("Production readiness was not verified within the bounded deployment window.")
-          PY
+        run: python3 -u scripts/verify_deployed_gateway.py

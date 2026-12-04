@@ -94,6 +94,9 @@ jobs:
       - name: Static typecheck
         if: steps.scope.outputs.scope == 'full' || steps.scope.outputs.scope == 'artifact'
         run: npm run typecheck
+      - name: Verify deployment identity and response bounds with offline fixtures
+        if: steps.scope.outputs.scope == 'full'
+        run: PYTHONPATH=scripts python3 -B tests/fixtures/deployment-readiness.py
       - name: Unit and integration tests
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' && (success() || inputs.qualification == true) }}
         run: timeout --signal=TERM --kill-after=10s 2400s node scripts/run-test-qualification.mjs offline "$RUNNER_TEMP/test-evidence.json" "$RUNNER_TEMP/test-run-manifest.json"
