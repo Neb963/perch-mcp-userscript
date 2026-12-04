@@ -485,9 +485,14 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
     );
     firefox.stdout?.on('data', pushFfLog);
     firefox.stderr?.on('data', pushFfLog);
+    let launchError:Error|undefined;
+    firefox.once('error',error=>{launchError=error;});
     firefox.once('exit', (code, signal) => { ffLogs.push(`FF_EXIT code=${code} signal=${signal}`); });
     sock = await (async () => {
       for (let i = 0; i < 60; i++) {
+        if(launchError)throw launchError;
+        if(firefox.exitCode!==null||firefox.signalCode!==null)
+          throw new Error(`Firefox exited before Marionette was ready (code=${firefox.exitCode}, signal=${firefox.signalCode}).`);
         try {
           const s = net.connect(activeMarionettePort, '127.0.0.1');
           await new Promise<void>((res, rej) => { s.once('connect', res); s.once('error', rej); });
@@ -523,7 +528,6 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
     }
     await marionette('WebDriver:SwitchToWindow', { handle: managerHandle });
   };
-  await startFirefoxSession();
 
   const clickById = async (elementId: string) => {
     const el = await marionette('WebDriver:FindElement', { using: 'id', value: elementId });
@@ -627,7 +631,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
     mf,
     bootstrap,
     recoverySecret,
-    extHost,
+    get extHost(){return extHost;},
     gatewayOrigin,
     editorUrl: 'https://perchance.org/fixture-gen#edit',
     getPairing: () => pairing,
@@ -933,7 +937,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
     async close() {
       sockClosed = true;
       try { sock.destroy(); } catch { /* ignore */ }
-      firefox.kill('SIGKILL');
+      firefox?.kill('SIGKILL');
       proxy.closeAllConnections?.();
       proxy.close();
       httpsSrv.closeAllConnections?.();
@@ -942,5 +946,10 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
       await rm(tmp, { recursive: true, force: true });
     },
   };
+  try{await startFirefoxSession();}
+  catch(error){
+    await fixture.close().catch(()=>undefined);
+    throw error;
+  }
   return fixture;
 }
