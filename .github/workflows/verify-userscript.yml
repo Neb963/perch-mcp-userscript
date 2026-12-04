@@ -167,11 +167,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sha256sum dist/perch-mcp-firefox.xpi | tee "$RUNNER_TEMP/browser-xpi.sha256"
+          sha256sum dist/perch-mcp-firefox.xpi dist/perch-mcp-cloudflare.zip dist/perch-agent-knowledge.zip | tee "$RUNNER_TEMP/browser-packages.sha256"
           # Firefox files run serially. Allow the sum of their individual
           # test deadlines plus browser startup and teardown to complete.
           timeout --signal=TERM --kill-after=10s 2400s node scripts/run-test-qualification.mjs browser "$RUNNER_TEMP/browser-evidence.json" "$RUNNER_TEMP/browser-run-manifest.json"
-          sha256sum --check "$RUNNER_TEMP/browser-xpi.sha256"
+          sha256sum --check "$RUNNER_TEMP/browser-packages.sha256"
       - name: Require strict offline and packaged Firefox conformance
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.dependencies.outcome == 'success' }}
         shell: bash
@@ -192,7 +192,7 @@ jobs:
             ${{ runner.temp }}/browser-run-manifest.json
             ${{ runner.temp }}/conformance.json
             ${{ runner.temp }}/firefox-runtime.txt
-            ${{ runner.temp }}/browser-xpi.sha256
+            ${{ runner.temp }}/browser-packages.sha256
           if-no-files-found: error
           retention-days: 30
       - name: Record successful full release qualification

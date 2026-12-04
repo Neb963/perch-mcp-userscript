@@ -8,7 +8,7 @@ Use Node.js 22+ and `npm ci --no-fund`. Run `npm run typecheck`, `npm test`, `np
 
 Pull requests, merge-queue candidates and main pushes run full verification on their exact checkout. A manual run can use `targeted_base` when the given commit is an ancestor on main, its main-push workflow has a successful **Full release qualification** job and the downloaded marker verifies the exact source tree. The complete diff must fit the documentation, knowledge or artifact scope. Missing evidence or an ineligible diff runs full verification.
 
-Use Node 22 and the locked dependencies to generate the offline and browser evidence with `scripts/run-test-qualification.mjs`. Keep each report with its separate launcher manifest. Pass both manifests to the strict auditor as `--offline-run-manifest` and `--browser-run-manifest`. The browser invocation runs after the clean release build and binds the exact XPI digest.
+Use Node 22 and the locked dependencies to generate the offline and browser evidence with `scripts/run-test-qualification.mjs`. Keep each report with its separate launcher manifest. Pass both manifests to the strict auditor as `--offline-run-manifest` and `--browser-run-manifest`. The browser invocation runs after the clean release build and verifies the exact XPI, Worker ZIP and knowledge ZIP against the release manifest. It records all four digests before and after the browser tests.
 
 The install script applies the OAuth lifecycle hooks to the exact Workers OAuth Provider 1.4.0 distribution. It checks both upstream files by SHA-256. The build re-verifies that the installed files match the pinned transformation. Review and requalify the patch before changing the SDK pin.
 

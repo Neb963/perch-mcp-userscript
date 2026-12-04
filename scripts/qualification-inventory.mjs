@@ -19,18 +19,26 @@ export function qualificationContext(tier) {
   if (!files.length) throw Error('Empty qualification test inventory');
   const source = sourceIdentity();
   const packageFiles = ['package.json', 'package-lock.json'];
-  const artifacts = tier === 'browser' ? ['dist/RELEASE.json', 'dist/perch-mcp-firefox.xpi'] : [];
+  const artifactDigests = {};
   if (tier === 'browser') {
-    const release = JSON.parse(readFileSync(artifacts[0], 'utf8'));
-    const xpi = release.artifacts.find(bundle => bundle.path === 'perch-mcp-firefox.xpi');
+    const releasePath = 'dist/RELEASE.json', manifest = readFileSync(releasePath);
+    const release = JSON.parse(manifest.toString('utf8'));
     if (release.sourceDirty !== false || release.sourceCommit !== source.sourceCommit ||
-        release.sourceTree !== source.sourceTree || xpi?.sha256 !== hash(readFileSync(artifacts[1])))
-      throw Error('Firefox artifact does not identify the exact qualification source');
+        release.sourceTree !== source.sourceTree || !Array.isArray(release.artifacts))
+      throw Error('Browser release manifest does not identify the exact qualification source');
+    artifactDigests[releasePath] = hash(manifest);
+    for (const name of ['perch-mcp-firefox.xpi', 'perch-mcp-cloudflare.zip', 'perch-agent-knowledge.zip']) {
+      const path = 'dist/' + name, bundle = readFileSync(path), digest = hash(bundle);
+      const matches = release.artifacts.filter(entry => entry?.path === name);
+      if (matches.length !== 1 || matches[0].sha256 !== digest || matches[0].bytes !== bundle.length)
+        throw Error(name + ' differs from the exact browser qualification release');
+      artifactDigests[path] = digest;
+    }
   }
   const digests = paths => Object.fromEntries(paths.map(path => [path, hash(readFileSync(path))]));
   return {source, files, runtime:process.version, platform:process.platform, arch:process.arch,
     browser:tier === 'browser' ? execFileSync('firefox-devedition', ['--version'], {encoding:'utf8'}).trim() : null,
-    packageDigests:digests(packageFiles), artifactDigests:digests(artifacts), argv:runnerArguments(tier, files), filters:[]};
+    packageDigests:digests(packageFiles), artifactDigests, argv:runnerArguments(tier, files), filters:[]};
 }
 
 export function testId(row) {
