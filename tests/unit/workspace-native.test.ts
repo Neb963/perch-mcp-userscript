@@ -28,12 +28,12 @@ test('REM-R15 reservations isolate late bodies and preserve legacy evidence with
     const original={...op(id),phase:'UNKNOWN',lateObservation:legacy};
     left.db.put(key,original);
     const append=(result:unknown)=>left.db.transaction(()=>evidence.append(id,scope,'COMPLETION',result,1234,legacy));
-    assert.equal(append(legacy),'ACCEPTED');
+    assert.deepEqual(append(legacy),{status:'ACCEPTED',digest:evidenceDigest(legacy)});
     const observed={operationId:id,status:'SUCCEEDED',effectState:'VERIFIED',data:'😀'.repeat(65_540)};
-    assert.equal(append(observed),'ACCEPTED');
+    assert.deepEqual(append(observed),{status:'ACCEPTED',digest:evidenceDigest(observed)});
     const over={...observed,data:'😀'.repeat(65_542)};
-    assert.equal(append(over),'CAPACITY');
-    assert.equal(append(over),'CAPACITY');
+    assert.deepEqual(append(over),{status:'CAPACITY'});
+    assert.deepEqual(append(over),{status:'CAPACITY'});
     left.db.transaction(()=>evidence.releaseUnused('operation-1'));
     assert.equal(left.db.transaction(()=>evidence.reserve('operation-extra',true)),false);
     const restarted=new OperationEvidence(left.db);
@@ -42,6 +42,8 @@ test('REM-R15 reservations isolate late bodies and preserve legacy evidence with
     assert.equal(legacyEntry?.observation.recordedAt,null);
     assert.deepEqual(legacyEntry?.result,legacy);
     assert.deepEqual(restarted.readEntry(id,evidenceDigest(observed))?.result,observed);
+    assert.throws(()=>restarted.readAcknowledgedEntry(id,evidenceDigest(observed),'b'.repeat(64)),/OPERATION_EVIDENCE_SCOPE_UNVERIFIED/);
+    assert.throws(()=>left.db.transaction(()=>restarted.append(id,'b'.repeat(64),'COMPLETION',observed,1234)),/OPERATION_EVIDENCE_SCOPE_UNVERIFIED/);
     assert.equal(restarted.readEntry(id,evidenceDigest(over)),undefined);
     assert.equal(restarted.read(id).rejected?.digest,evidenceDigest(over));
     assert.deepEqual(left.db.get(key),original);
@@ -99,7 +101,9 @@ test('REM-R15 a full evidence allocation preserves the predecessor body and its 
     const evidence=new OperationEvidence(f.db);
     assert.ok(Buffer.byteLength(JSON.stringify(stored))<512*1024);
     assert.ok(Buffer.byteLength(JSON.stringify(stored))+Buffer.byteLength(JSON.stringify(original))>512*1024);
-    assert.equal(f.db.transaction(()=>evidence.append(operationId,scope,'LEASE',stored,10,original)),'ACCEPTED');
+    assert.deepEqual(f.db.transaction(()=>evidence.append(operationId,scope,'LEASE',stored,10,original)),{
+      status:'ACCEPTED',digest:evidenceDigest(stored),
+    });
     const snapshot=evidence.read(operationId);
     assert.equal(f.db.transaction(()=>evidence.retainLegacy(operationId,scope,original,true)),undefined);
     const reopened=new OperationEvidence(f.db);

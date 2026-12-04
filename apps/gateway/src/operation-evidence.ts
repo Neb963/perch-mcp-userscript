@@ -12,6 +12,8 @@ type Metadata=Record<string,string|number|null>&{
   digest:string;scopeDigest:string;source:SenderKind;phase:string;effectState:string|null;recordedAt:number|null;
 };
 type Entry=Metadata&{ordinal:number};
+type AppendResult={status:'ACCEPTED';digest:string}|{status:'CAPACITY'|'UNRESERVED'|'CLOSED'};
+type RetainedObservation={observation:Metadata;result:unknown};
 
 export function evidenceDigest(value:unknown):string {
   try{return versionedReceiptDigest(value);}
@@ -99,17 +101,19 @@ export class OperationEvidence {
   }
 
   append(operationId:string,scopeDigest:string,source:Exclude<SenderKind,'LEGACY'>,
-      result:unknown,now:number,legacy?:unknown,closed=false):'ACCEPTED'|'CAPACITY'|'UNRESERVED'|'CLOSED' {
+      result:unknown,now:number,legacy?:unknown,closed=false):AppendResult {
     if(!this.db.inTransaction)throw new Error('OPERATION_EVIDENCE_TRANSACTION_REQUIRED');
     if(legacy===undefined?!this.reserve(operationId):!this.retainLegacy(operationId,scopeDigest,legacy))
-      return 'UNRESERVED';
+      return {status:'UNRESERVED'};
     const write=this.db.query<{bodyBytes:number;observations:number}>(`SELECT bodyBytes,observations
       FROM operation_evidence_scope_v1 WHERE operationId=?`,operationId)[0];
     if(!write)throw new Error('SQLITE_RECORD_CORRUPT');
     const digest=evidenceDigest(result);
-    const prior=this.db.query<{ordinal:number}>('SELECT ordinal FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=?',operationId,digest)[0];
-    if(prior&&prior.ordinal>0)return 'ACCEPTED';
-    if(closed)return 'CLOSED';
+    const prior=this.db.query<{ordinal:number;scopeDigest:string}>(`SELECT ordinal,scopeDigest
+      FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=?`,operationId,digest)[0];
+    if(prior&&prior.scopeDigest!==scopeDigest)throw new Error('OPERATION_EVIDENCE_SCOPE_UNVERIFIED');
+    if(prior&&prior.ordinal>0)return {status:'ACCEPTED',digest};
+    if(closed)return {status:'CLOSED'};
     const body=JSON.stringify(result);
     const bytes=serializedBytes(body);
     // Ordinal zero is a permanent marker. Its digest never shares the slot
@@ -117,12 +121,12 @@ export class OperationEvidence {
     if(prior||write.observations>=maxObservations||write.bodyBytes+bytes>lateEvidenceBodyBytes){
       this.insert(operationId,digest,0,scopeDigest,source,result,now,null);
       this.db.query('UPDATE operation_evidence_scope_v1 SET blocked=1 WHERE operationId=? AND blocked=0',operationId);
-      return 'CAPACITY';
+      return {status:'CAPACITY'};
     }
     if(!this.insert(operationId,digest,write.observations+1,scopeDigest,source,result,now,body))
       throw new Error('SQLITE_OPERATION_CONFLICT');
     this.db.query('UPDATE operation_evidence_scope_v1 SET bodyBytes=bodyBytes+?,observations=observations+1 WHERE operationId=?',bytes,operationId);
-    return 'ACCEPTED';
+    return {status:'ACCEPTED',digest};
   }
 
   private insert(operationId:string,digest:string,ordinal:number,scopeDigest:string,source:SenderKind,
@@ -150,7 +154,7 @@ export class OperationEvidence {
     return {observations,...(rejected?{rejected}:{})};
   }
 
-  readEntry(operationId:string,digest:string,legacy?:unknown):{observation:Metadata;result:unknown}|undefined {
+  readEntry(operationId:string,digest:string,legacy?:unknown):RetainedObservation|undefined {
     const row=this.db.query<Metadata&{body:string|null}>(`SELECT digest,scopeDigest,source,phase,effectState,recordedAt,body
       FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=? AND ordinal>0`,operationId,digest)[0];
     if(!row)return undefined;
@@ -158,6 +162,28 @@ export class OperationEvidence {
     const result=body===null?legacy:JSON.parse(body);
     if(result===undefined||evidenceDigest(result)!==digest)throw new Error('SQLITE_RECORD_CORRUPT');
     return {observation,result};
+  }
+
+  /** Older completion acknowledgements used the v1 digest for v2 entries. */
+  readAcknowledgedEntry(operationId:string,receiptDigest:string,scopeDigest:string,legacy?:unknown) {
+    const exact=this.readEntry(operationId,receiptDigest,legacy);
+    if(exact){
+      if(exact.observation.scopeDigest!==scopeDigest)throw new Error('OPERATION_EVIDENCE_SCOPE_UNVERIFIED');
+      return exact;
+    }
+    if(!/^[a-f0-9]{64}$/.test(receiptDigest))return undefined;
+    let matched:RetainedObservation|undefined;
+    // At most eight accepted bodies under their protected byte allocation,
+    // plus a retained predecessor fallback. Never return an ambiguous alias.
+    for(const observation of this.read(operationId).observations){
+      if(observation.scopeDigest!==scopeDigest)throw new Error('OPERATION_EVIDENCE_SCOPE_UNVERIFIED');
+      const entry=this.readEntry(operationId,observation.digest,legacy);
+      if(!entry)throw new Error('SQLITE_RECORD_CORRUPT');
+      if(operationReceiptDigest(entry.result)!==receiptDigest)continue;
+      if(matched)throw new ApiError('CONFLICT','Use the exact observation digest from Operation status.',409);
+      matched=entry;
+    }
+    return matched;
   }
 }
 

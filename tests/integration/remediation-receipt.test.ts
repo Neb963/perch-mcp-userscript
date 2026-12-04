@@ -5,7 +5,7 @@ import { captureFixtures } from '../fixtures/capture-images.js';
 import { uploadCaptureImageResult } from '../../apps/extension/src/image-transfer.js';
 import { activateSyntheticNative, issueSyntheticToken, type Harness } from '../fixtures/optimization-client.js';
 import { createCapacityHarness, type CapacityFixture } from './gateway-capacity-harness.js';
-import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
+import {canonicalOperationJson,legacyOperationJson} from '../../packages/contracts/src/canonical-operation.js';
 
 const admin = '/api/v1/admin';
 const writeArgs = {
@@ -779,10 +779,11 @@ test('gateway terminal acknowledgement distinguishes exact committed receipts fr
 });
 
 test('REM-R14 gateway completion capability is sealed to one original intent and appends after lease release', {timeout:30000},async t=>{
+ for(const native of [false,true])
  for(const recovery of ['released active lease','revoked Grant and expired operation','retained partial receipt'] as const)
- await t.test(recovery,async()=>{
+ await t.test(`${native?'native':'legacy'} ${recovery}`,async()=>{
   const expired=recovery==='revoked Grant and expired operation',partial=recovery==='retained partial receipt';
-  const {h,f,call,fault}=await scopedFixture(false,false,1,true);
+  const {h,f,call,fault}=await scopedFixture(false,native,1,true);
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
   const credential=randomBytes(32).toString('base64url');
   const post=async(path:string,token:string,body:Record<string,unknown>)=>{
@@ -802,7 +803,7 @@ test('REM-R14 gateway completion capability is sealed to one original intent and
     const proof={documentDigest:hash('original-synthetic-firefox-document'),
       intentDigest:'v2:'+hash(canonicalOperationJson(envelope))};
     const completion={...proof,credentialDigest:hash(credential)};
-    const result={operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{synthetic:true}};
+    const result={operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{synthetic:true,Z:1,a:2}};
     const receipt={...proof,operationId,phase:'SUCCEEDED',result};
     const leaseCredential=String(f.lease.leaseCredential);
     const register=(value:unknown)=>post('reply',leaseCredential,{operationId,phase:'RUNNING',
@@ -842,13 +843,22 @@ test('REM-R14 gateway completion capability is sealed to one original intent and
     }
     const observed=expired||partial;
     const accepted={ok:true,terminalAccepted:!observed,operationId,phase:'SUCCEEDED',
-      ...(observed?{observationAccepted:true,receiptDigest:hash(canonicalOperationJson(result))}:
-        {receiptDigest:'v2:'+hash(canonicalOperationJson(result))})};
-    assert.deepEqual(await post('completion',credential,receipt),{status:200,body:accepted});
+      ...(observed?{observationAccepted:true}:{}),receiptDigest:'v2:'+hash(canonicalOperationJson(result))};
+    const first=await post('completion',credential,receipt);
+    if(observed){
+      const ownerRead=async(digest:string)=>h.get(`${admin}/workspaces/${f.workspaceId}/recovery?operationId=${operationId}&receiptDigest=${encodeURIComponent(digest)}`);
+      const recovered=await ownerRead(String(first.body.receiptDigest));
+      assert.equal((recovered.observation as {digest:string}).digest,accepted.receiptDigest);
+      assert.deepEqual(recovered.result,result);
+      const legacyDigest=hash(legacyOperationJson(result));
+      assert.notEqual(legacyDigest,accepted.receiptDigest.slice('v2:'.length));
+      assert.deepEqual(await ownerRead(legacyDigest),recovered,'The owner can still recover an earlier acknowledgement.');
+    }
+    assert.deepEqual(first,{status:200,body:accepted});
     assert.deepEqual(await post('completion',credential,receipt),{status:200,body:accepted});
     const alternate={...result,data:{synthetic:false}};
     const second=await post('completion',credential,{...receipt,result:alternate});
-    if(observed)assert.deepEqual(second,{status:200,body:{...accepted,receiptDigest:hash(canonicalOperationJson(alternate))}});
+    if(observed)assert.deepEqual(second,{status:200,body:{...accepted,receiptDigest:'v2:'+hash(canonicalOperationJson(alternate))}});
     else assert.equal(second.status,409);
     assert.equal((await h.status(f,operationId)).phase,expired?'UNKNOWN':partial?'PARTIAL':'SUCCEEDED');
   }finally{await h.close();}

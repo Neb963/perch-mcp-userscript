@@ -1391,7 +1391,7 @@ export class Workspace {
           throw new ApiError('INVALID_INPUT','An exact late receipt digest is required.');
         const op=this.operations.get('operation/'+operationId);
         const entry=op?.workspaceId===workspaceId&&op.lateEvidenceTracked
-          ?this.operationEvidence.readEntry(operationId,receiptDigest,op.lateObservation):undefined;
+          ?this.operationEvidence.readAcknowledgedEntry(operationId,receiptDigest,this.lateEvidenceScope(op),op.lateObservation):undefined;
         if(!entry)throw new ApiError('NOT_FOUND','Late receipt is unavailable in this Workspace.',404);
         return json({workspaceId,operationId,epoch:op!.epoch,bindingRevision:op!.bindingRevision,...entry});
       }
@@ -2193,14 +2193,14 @@ export class Workspace {
           const scopeDigest=this.lateEvidenceScope(op);
           const stored=this.operationEvidence.append(operationId,scopeDigest,completionHash===undefined?'LEASE':'COMPLETION',
             b.result,Date.now(),op.lateObservation,op.resolution!==undefined);
-          if(stored==='CLOSED')throw new ApiError('CONFLICT','The exact Operation has already been resolved.',409);
-          if(!op.lateEvidenceTracked&&stored!=='UNRESERVED'){
+          if(stored.status==='CLOSED')throw new ApiError('CONFLICT','The exact Operation has already been resolved.',409);
+          if(!op.lateEvidenceTracked&&stored.status!=='UNRESERVED'){
             op.lateEvidenceTracked=true;
             op.evidenceReserved=true;
             this.putOperation('operation/'+operationId,op);
           }
-          if(stored==='CAPACITY'||stored==='UNRESERVED')refusedEvidenceCapacity=true;
-          else acceptedObservationDigest=receiptDigest;
+          if(stored.status==='ACCEPTED')acceptedObservationDigest=stored.digest;
+          else refusedEvidenceCapacity=true;
           return;
         }
         throw new ApiError(

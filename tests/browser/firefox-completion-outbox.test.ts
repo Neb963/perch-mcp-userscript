@@ -132,6 +132,7 @@ async function retryCompletionAfterRestart(late:boolean) {
       assert.deepEqual(retry,lost);
       assert.equal((retry as {observationAccepted:boolean}).observationAccepted,true);
       assert.equal((retry as {terminalAccepted:boolean}).terminalAccepted,false);
+      assert.equal((retry as {receiptDigest:string}).receiptDigest,entry!.digest);
       const recovery=await h.adminRequest('GET','/api/v1/admin/workspaces/'+assignment.workspaceId+
         '/recovery?operationId='+operationId+'&receiptDigest='+encodeURIComponent(entry!.digest));
       assert.equal(recovery.operationId,operationId);
