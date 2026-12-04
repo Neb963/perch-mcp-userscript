@@ -87,6 +87,52 @@ for(const native of [false,true]) {
       assert.equal((await h.status(f,String(first.operationId))).status,'ADMITTED');
     } finally {await h.close();}
   });
+  test(`REM-R16 ${mode}: historical overflow across UTC rollover preserves completion, cancellation and recovery`,
+    {timeout:30000},async()=>{
+      const h=await harness(native,true);
+      try{
+        const f=h.fixtures[0]!,stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+        const midnight=(Math.floor(Date.now()/86_400_000)+1)*86_400_000;
+        const beforeMidnight=midnight-3000;
+        await clock(h,beforeMidnight);
+        await h.cycle(f);
+        const activity=async()=>(await h.get('/api/v1/admin/activity?workspaceId='+f.workspaceId)).items as
+          Array<{operationId:string;phase:string}>;
+        const prior=(await activity())[0]!.operationId;
+        const running=String((await h.admit(f)).operationId);
+        const queued=String((await h.admit(f)).operationId);
+        const poll=await h.browser(f,'poll',{waitMs:0});
+        assert.deepEqual((poll.operations as Array<{operationId:string}>).map(row=>row.operationId),[running]);
+        await h.browser(f,'reply',{operationId:running,phase:'RUNNING'});
+        await h.internal(h.registry,'/__fixture_faults',{dropAckPath:'/internal/terminal',dropAcks:1000,now:beforeMidnight});
+        const saturated=await budget(h,{action:'saturate',ratio:1});
+        assert.ok(saturated);
+        assert.deepEqual(await h.internal(stub,'/__fixture_terminal_backlog',{seedFrom:prior}),{pending:true,full:true});
+        await clock(h,midnight,false);
+        await h.internal(h.registry,'/__fixture_faults',{dropAckPath:'/internal/terminal',dropAcks:1000,now:midnight});
+        await h.internal(stub,'/__fixture_restart',{});
+        await h.internal(h.registry,'/__fixture_restart',{});
+        await assert.rejects(h.admit(f),{status:429,message:/Terminal notice outbox is full/});
+        const cancelled=await h.internal(stub,'/internal/cancel',{workspaceId:f.workspaceId,operationId:queued});
+        assert.equal(cancelled.status,'CANCELLED');
+        await h.browser(f,'reply',{operationId:running,phase:'SUCCEEDED',result:result(running)});
+        assert.equal((await h.status(f,running)).status,'SUCCEEDED');
+        const recovery=await h.get('/api/v1/admin/workspaces/'+f.workspaceId+'/recovery');
+        assert.equal((recovery.admissionBudget as {staleDay:boolean}).staleDay,true);
+        assert.deepEqual(await budget(h),saturated);
+        await h.internal(h.registry,'/__fixture_faults',{dropAcks:0,now:midnight+65_000});
+        await clock(h,midnight+65_000,false);
+        for(let page=0;page<6;page++)await h.internal(stub,'/__fixture_alarm',{});
+        assert.deepEqual(await h.internal(stub,'/__fixture_terminal_backlog',{}),{pending:false,full:false});
+        // The retained terminal history still requires cleanup headroom.
+        // Rollover now evaluates that budget instead of the outbox cap.
+        await assert.rejects(h.admit(f),{status:429,message:/Local Workspace .* estimate would reach/});
+        assert.deepEqual(await budget(h),saturated);
+        const delivered=await activity();
+        for(const [operationId,phase]of [[queued,'CANCELLED'],[running,'SUCCEEDED']])
+          assert.deepEqual(delivered.filter(row=>row.operationId===operationId).map(row=>row.phase),[phase]);
+      }finally{await h.close();}
+    });
   test(`${mode}: rollover reserves already-notified retained results beyond active-operation carry`,{timeout:30000},async()=>{
     const h=await harness(native,true);
     try {
