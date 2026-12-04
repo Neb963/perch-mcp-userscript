@@ -11,8 +11,8 @@
     "implemented_and_locally_verified": 21,
     "implemented_local_controls_external_ci_open": 1,
     "implemented_local_structure_verified": 1,
-    "partial_local_implementation_verified": 15,
-    "waiting_for_prerequisites": 39
+    "partial_local_implementation_verified": 16,
+    "waiting_for_prerequisites": 38
   },
   "baseline": {
     "remediation_input_sha256": "1ec7800cc101886cc4ada96536f19d28598d4a1d5c8c18a9e80bc1f11afa6fb9",
@@ -21,15 +21,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "042dedb16277df6a719781dd2190d8cc2d74f065",
-    "tree": "d37d062f3a3ab0d74cff424705848b3f578dfb8e"
+    "commit": "8f526c1ac26d5d1b824bb46b779f2b509364363b",
+    "tree": "4d9e403f3e2d5bee47ae90356c3991c9965a24b2"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Exact local 99edffd passed strict offline qualification with 1,344 tests. Its Browser tier finalized one pass and 27 failures in this environment, and strict combined qualification remains unmet. The hosted a32659b qualification uses the extended Browser deadline. Execute exact qualification for the newer source and retain all Owner obligations. Hosted run 47409887951 was queued on exact 2c9fcf6 with the new two-receipt fixture. The clean source 13d7002 package passed artifact checks."
+    "qualification_scope": "Exact local 99edffd passed strict offline qualification with 1,344 tests. Its Browser tier finalized one pass and 27 failures in this environment, and strict combined qualification remains unmet. The hosted a32659b qualification uses the extended Browser deadline. Execute exact qualification for the newer source and retain all Owner obligations. Hosted run 47409887951 was queued on exact 2c9fcf6 with the new two-receipt fixture. The clean source 13d7002 package passed artifact checks. Full local offline and Browser verification was started for exact code 8f526c1."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -8969,8 +8969,10 @@
         "R21",
         "R09"
       ],
-      "status": "waiting_for_prerequisites",
-      "commits": [],
+      "status": "partial_local_implementation_verified",
+      "commits": [
+        "8f526c1ac26d5d1b824bb46b779f2b509364363b"
+      ],
       "regression_namespace": "REM-R16",
       "acceptance": "Start with an admitted cohort whose pending-plus-reserved total is 128, finish all, and verify the hard bound cannot be exceeded. Separately seed a pre-migration backlog with 127 pending receipts and additional active/queued obligations; migration must preserve and drain it without accepting new work. Drop every ACK, run beyond seven days, restart both DOs and deliver out of order: each terminal event has one Registry effect. Repeated obsolete notices below the settled watermark acknowledge or reject without reapplying effects. No payload is deleted to satisfy the cap. At 127 pending receipts with zero outstanding reservations, admit at most one more Operation; at 127 Holds with zero reserved Holds, admit at most one further Hold-capable Operation, subject to other bounds. Seed a historical over-cap fixture separately and verify drain-only behavior. Check reservation conservation on admission rejection, pre-exposure cancellation, ordinary completion and uncertain completion.",
       "migration_and_rollback": "M1. Backfill reservations from active/queued Operations before enforcing admission. Existing over-cap states enter drain-only mode, not STORAGE_CORRUPT or destructive reset. Preserve all unacknowledged receipts until reconciled.",
@@ -8980,7 +8982,7 @@
         "R09"
       ],
       "external_blocker": null,
-      "next_step": "Complete dependent portions after R14, R15, R09. Inspect the listed authority and test boundaries. Implement the outstanding clauses and execute the package acceptance and negative controls.",
+      "next_step": "Retain the terminal-slot invariant while adding byte and potential Hold reservations. Implement exact acknowledgement and a bounded deduplication frontier only from durable source evidence. Keep historical over-cap state drainable and preserve reservation evidence under rollback. Complete R14, R15 and R09 dependent acceptance.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/workspace.ts",
@@ -9004,42 +9006,69 @@
         }
       ],
       "verification": {
-        "status": "baseline_witness_not_run",
-        "observed": null,
-        "runs": []
+        "status": "partial_local_implementation_verified",
+        "observed": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed.",
+        "runs": [
+          {
+            "file": "r16-terminal-reserve-baseline.log",
+            "bytes": 3110,
+            "sha256": "68ff9eb6f6f4baa1755d89cf71a941539a7c7fbcdff3788f289ee943d453027d",
+            "counts": {
+              "tests": 2,
+              "pass": 0,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r16-terminal-reserve-final.log",
+            "bytes": 20961,
+            "sha256": "6462579ef349201af10cb3229c60bce514ebb02f88a4e0d251bf0b97aaa70b20",
+            "counts": {
+              "tests": 87,
+              "pass": 87,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          }
+        ]
       },
       "requirements": [
         {
           "id": "R16.01",
           "requirement": "Atomically reserve one minimal terminal-outbox slot and its byte allowance for every admitted Operation; reserve one potential Hold slot for each admitted Operation whose EffectPlan can create a Hold.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R14, R15, R09",
+          "status": "partial",
+          "commit_refs": "R16.commits",
+          "implementation_evidence": "Workspace canonical admission plus legacy and native operation projections; 128 terminal promises and dropped Registry acknowledgement acceptance",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R16.verification",
+          "blocker": "Hold slots, byte allowance, rollover and exact packaged qualification remain open.",
           "next_step": "R16.next_step"
         },
         {
           "id": "R16.02",
           "requirement": "Admission uses pending terminal delivery plus unconverted terminal reservations and unresolved Holds plus unconverted potential-Hold reservations. Enforce each existing 128-entry bound independently.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R14, R15, R09",
+          "status": "partial",
+          "commit_refs": "R16.commits",
+          "implementation_evidence": "Workspace canonical admission plus legacy and native operation projections; 128 terminal promises and dropped Registry acknowledgement acceptance",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R16.verification",
+          "blocker": "Hold slots, byte allowance, rollover and exact packaged qualification remain open.",
           "next_step": "R16.next_step"
         },
         {
           "id": "R16.03",
           "requirement": "Terminal completion converts its own reservation to a pending receipt and, if required, an unresolved Hold; release the unused potential-Hold reservation only on durable proof that it is no longer needed.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R14, R15, R09",
+          "status": "partial",
+          "commit_refs": "R16.commits",
+          "implementation_evidence": "Workspace canonical admission plus legacy and native operation projections; 128 terminal promises and dropped Registry acknowledgement acceptance",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R16.verification",
+          "blocker": "Hold slots, byte allowance, rollover and exact packaged qualification remain open.",
           "next_step": "R16.next_step"
         },
         {
@@ -9177,12 +9206,12 @@
         {
           "id": "R16.16",
           "requirement": "Maintain the same reserved-capacity invariants in native and legacy indexes, admission accounting and rollover. A valid historical over-cap state blocks new admission but never disables its own drain or recovery.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R14, R15, R09",
+          "status": "partial",
+          "commit_refs": "R16.commits",
+          "implementation_evidence": "Workspace canonical admission plus legacy and native operation projections; 128 terminal promises and dropped Registry acknowledgement acceptance",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R16.verification",
+          "blocker": "Hold slots, byte allowance, rollover and exact packaged qualification remain open.",
           "next_step": "R16.next_step"
         }
       ]
@@ -23104,6 +23133,48 @@
       },
       "release_eligible": false,
       "name": "packaged_registered_port_release_on_original_document_navigation"
+    },
+    {
+      "commit": "8f526c1ac26d5d1b824bb46b779f2b509364363b",
+      "tree": "4d9e403f3e2d5bee47ae90356c3991c9965a24b2",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged qualification remains open."
+      },
+      "release_eligible": false,
+      "name": "reserve_terminal_capacity_before_canonical_admission",
+      "evidence": [
+        {
+          "file": "r16-terminal-reserve-baseline.log",
+          "bytes": 3110,
+          "sha256": "68ff9eb6f6f4baa1755d89cf71a941539a7c7fbcdff3788f289ee943d453027d",
+          "counts": {
+            "tests": 2,
+            "pass": 0,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r16-terminal-reserve-final.log",
+          "bytes": 20961,
+          "sha256": "6462579ef349201af10cb3229c60bce514ebb02f88a4e0d251bf0b97aaa70b20",
+          "counts": {
+            "tests": 87,
+            "pass": 87,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
     }
   ],
   "finding_inventory": {
