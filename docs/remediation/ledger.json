@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "c4586c15353a9142e603206937c9a77eb7e6e900",
-    "tree": "5d60e5d10c7191a9f6e5af89d842164c7087b040"
+    "commit": "58f562a251ed3051fc792d37236c1d6a4f311688",
+    "tree": "759578a3782bd5720abe15aa1541da205111d6bc"
   },
   "release": {
     "merged": false,
@@ -9770,7 +9770,8 @@
         "01c9f3ab69e9d8bd8a0146e74430cda9268a3965",
         "7a638dd87a472978655d1bd3fe0cdf715ad82f05",
         "919b682e992a1ef8eaed21c97be59e641fe5e99e",
-        "ac32c2973f855c8920ededf76d97a8fcd9c41846"
+        "ac32c2973f855c8920ededf76d97a8fcd9c41846",
+        "58f562a251ed3051fc792d37236c1d6a4f311688"
       ],
       "regression_namespace": "REM-R01",
       "acceptance": "Barrier tests must suspend every await, then Stop, replace the lease, navigate to the same URL with a new documentId, or change Binding. Assert one poll owner, zero stale status writes, zero new claims/effects from the old generation, and no release of the replacement lease. Failed preflight must leave an otherwise valid existing VFS usable. Malformed expiry must fail closed. Run Port/restart cases in packaged Firefox. Start 2-20 concurrent broker rebind requests, suspend the first, replace the session, then settle each request and Port callback; exactly one eligible session binds, and the replacement lease is never released.",
@@ -9812,7 +9813,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open. The new controller barriers reproduced a post-retirement claim and a false connecting status across failed overlapping preflights. The repair fences the captured connection generation before the first await and preserves the working status during preflight. All 102 focused controller, background, Port and outbox controls passed.",
+        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open. The new controller barriers reproduced a post-retirement claim and a false connecting status across failed overlapping preflights. The repair fences the captured connection generation before the first await and preserves the working status during preflight. All 102 focused controller, background, Port and outbox controls passed. The new controls reproduced missing warnings on a late claim release and a lost unpublished claim when the privileged message sender or pairing changed. The controller now records the original Epoch and leaves replacement status alone. The background sends only the exact old lease credential to its already verified original origin, using a fixed route with redirects rejected. A mismatched receipt causes no release. All 36 combined and seven final focused checks passed, as did typecheck.",
         "runs": [
           {
             "file": "r01-current-focused.tap",
@@ -10097,6 +10098,58 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r01-stale-release-baseline.log",
+            "bytes": 2605,
+            "sha256": "dbb7cfb7bb8e0e94d0dc1d4c04ca2344f48c7df4644221500e945e95fbc35593",
+            "counts": {
+              "tests": 3,
+              "pass": 0,
+              "fail": 3,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r01-background-claim-baseline.log",
+            "bytes": 3818,
+            "sha256": "6e838570b444102063b1a8c9c057659f10e14c3ebe7f078e21cb4a2c115cea90",
+            "counts": {
+              "tests": 4,
+              "pass": 1,
+              "fail": 3,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r01-exact-release-combined.log",
+            "bytes": 8615,
+            "sha256": "e4be661711b858b196f3908ba5219cfec518ac8c54ee4fc1a45e814c758bfc8b",
+            "counts": {
+              "tests": 36,
+              "pass": 36,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r01-exact-release-focused.log",
+            "bytes": 1316,
+            "sha256": "3f6925f05fc29738a9cbd9496dcac43e284183cbfaf636b92a91cbaf5d56cb4e",
+            "counts": {
+              "tests": 7,
+              "pass": 7,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -10216,7 +10269,7 @@
           "requirement": "Release only the captured lease.",
           "status": "implemented",
           "commit_refs": "R01.commits",
-          "implementation_evidence": "apps/extension/src/controller.ts original release identity",
+          "implementation_evidence": "apps/extension/src/controller.ts original release identity The background retires a validated unpublished claim only against its captured origin, and the controller reports unconfirmed stale release under the captured Epoch.",
           "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R01.verification",
           "blocker": null,
@@ -10304,7 +10357,7 @@
           "requirement": "A stale operation may settle only its original completion evidence. A terminal release/unbind failure remains an explicit recovery warning and cannot publish a connected state.",
           "status": "partial",
           "commit_refs": "R01.commits",
-          "implementation_evidence": "apps/extension/src/controller.ts release diagnostics and apps/extension/src/completion-outbox.ts",
+          "implementation_evidence": "apps/extension/src/controller.ts release diagnostics and apps/extension/src/completion-outbox.ts The background retires a validated unpublished claim only against its captured origin, and the controller reports unconfirmed stale release under the captured Epoch.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R01.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -21941,6 +21994,74 @@
           "counts": {
             "tests": 4,
             "pass": 4,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
+    },
+    {
+      "commit": "58f562a251ed3051fc792d37236c1d6a4f311688",
+      "tree": "759578a3782bd5720abe15aa1541da205111d6bc",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "r01-exact-release-combined.log and r01-exact-release-focused.log"
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact package checks pending"
+      },
+      "release_eligible": false,
+      "name": "exact_retirement_of_unpublished_firefox_claims",
+      "evidence": [
+        {
+          "file": "r01-stale-release-baseline.log",
+          "bytes": 2605,
+          "sha256": "dbb7cfb7bb8e0e94d0dc1d4c04ca2344f48c7df4644221500e945e95fbc35593",
+          "counts": {
+            "tests": 3,
+            "pass": 0,
+            "fail": 3,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r01-background-claim-baseline.log",
+          "bytes": 3818,
+          "sha256": "6e838570b444102063b1a8c9c057659f10e14c3ebe7f078e21cb4a2c115cea90",
+          "counts": {
+            "tests": 4,
+            "pass": 1,
+            "fail": 3,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r01-exact-release-combined.log",
+          "bytes": 8615,
+          "sha256": "e4be661711b858b196f3908ba5219cfec518ac8c54ee4fc1a45e814c758bfc8b",
+          "counts": {
+            "tests": 36,
+            "pass": 36,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r01-exact-release-focused.log",
+          "bytes": 1316,
+          "sha256": "3f6925f05fc29738a9cbd9496dcac43e284183cbfaf636b92a91cbaf5d56cb4e",
+          "counts": {
+            "tests": 7,
+            "pass": 7,
             "fail": 0,
             "cancelled": 0,
             "skipped": 0,
