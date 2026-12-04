@@ -1477,7 +1477,7 @@ export class Workspace {
       if (this.db.transaction(() => this.expireOperation(authorizedOperation, Date.now(), false, maintenance)))
         throw new ApiError("NOT_FOUND", "Operation retention expired.", 404);
       if (path === "/internal/cancel") {
-        if (definitelyUnexposed(op) && !op.dispatchAttempt) {
+        if (definitelyUnexposed(op) && (!op.dispatchAttempt || !scoped)) {
           this.db.transaction(() => this.cancelUndispatched(authorizedOperation, 'Queued operation cancelled before dispatch.'));
           maintenance.operationEffect=true;
         } else if (!op.terminalAt && scoped) {
@@ -2036,8 +2036,9 @@ export class Workspace {
       const dispatchExpired=captureElapsedDeadline(Math.min(op.deadlineMs,attempt.reconcileAt,l.expiresAt));
       this.db.transaction(()=>{
         const fresh=this.operations.get("operation/"+op.operationId);
-        if(!fresh||fresh.phase!=="ADMITTED"||fresh.dispatchAttempt)
+        if(!fresh||!definitelyUnexposed(fresh)||fresh.dispatchAttempt)
           throw new ApiError("CONFLICT","Operation dispatch is already in progress.",409);
+        fresh.dispatchExposure='UNEXPOSED';
         fresh.dispatchAttempt=attempt;
         this.putOperation("operation/"+fresh.operationId,fresh);
       });
