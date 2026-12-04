@@ -84,13 +84,13 @@ export class ActivitySourceCapture {
     this.db.query(`UPDATE ${stateTable} SET active=0,draining=0 WHERE singleton=1`);
   }
 
-  reserveForAdmittedCompletions(outstanding:()=>number):boolean {
+  reserveForAdmittedCompletions(outstanding:(maximum:number)=>number):boolean {
     const state=this.state();
     if(!state.active||state.untracked||state.overflow)return true;
     if(state.draining)return false;
-    const terminals=outstanding();
-    if(state.entries+2*terminals+2<=maxDeltas&&state.bytes+bytesReservedPerTerminal*(terminals+1)<=maxDeltaBytes)
-      return true;
+    const maximum=Math.min(Math.floor((maxDeltas-state.entries)/2),
+      Math.floor((maxDeltaBytes-state.bytes)/bytesReservedPerTerminal))-1;
+    if(maximum>=0&&outstanding(maximum)<=maximum)return true;
     this.db.query(`UPDATE ${stateTable} SET draining=1 WHERE singleton=1`);
     return false;
   }

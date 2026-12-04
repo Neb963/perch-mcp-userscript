@@ -218,6 +218,14 @@
       "description": "Verify the persisted admission gate, terminal delivery, result authorization and exact cutover"
     },
     {
+      "id": "STORE-002:prepared-activity-pristine-workspaces",
+      "clauses": ["STORE-002"],
+      "tier": "Unit",
+      "file": "tests/unit/activity-storage.test.ts",
+      "name": "REM-R56 prepared Activity drains once when populated Workspaces include verified never-bound records",
+      "description": "Use a bounded canonical check for never-bound Workspaces and verify that detached or previously bound Workspaces still reserve completion capacity."
+    },
+    {
       "id": "AUTH-001:access-lifetime",
       "clauses": [
         "AUTH-001"

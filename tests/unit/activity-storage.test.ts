@@ -442,7 +442,7 @@ test("actual Registry terminal, migration, old-client paging and exact receipt d
     assert.equal(f.db.get<unknown[]>("activity").length, 1, "native terminal never rewrites retained legacy array");
   } finally { f.close(); }
 });
-test('REM-R56 Registry admission drains while previously admitted terminal notices stay writable',async()=>{
+async function exerciseRegistryActivityDrain(mode:'prepare'|'native',unbound:number){
   const f=fixture();
   try{
     const credential='synthetic-activity-admin'.padEnd(64,'x');
@@ -451,11 +451,16 @@ test('REM-R56 Registry admission drains while previously admitted terminal notic
     const workspace={id:'primary',label:'Synthetic',revision:1,bindingRevision:1,permissions:['READ_SOURCE'],paused:false,
       binding:{generatorId:'fixture',draftId:''},epoch:1};
     f.db.put('workspace/primary',workspace);
-    for(let i=1;i<60;i++)f.db.put('workspace/fixture-'+i,{...workspace,id:'fixture-'+i});
+    for(let i=1;i<60;i++)f.db.put('workspace/fixture-'+i,{
+      ...workspace,id:'fixture-'+i,...(i===1?{binding:null,epoch:2,bindingRevision:2}:{}),
+    });
+    for(let i=0;i<unbound;i++)f.db.put('workspace/unbound-'+i,{
+      ...workspace,id:'unbound-'+i,binding:null,bindingRevision:0,epoch:0,
+    });
     f.db.put('agent/connector',{id:'connector',label:'Fixture',workspaceId:'primary',revision:1,suspended:false,endpoint:'https://activity.test/mcp/connector'});
     f.db.put('grant/grant',{id:'grant',agentId:'connector',workspaceId:'primary',bindingRevision:1,permissions:['READ_SOURCE'],
       state:'active',clientId:'fixture',expiresAt:Date.now()+60_000,revision:1});
-    const start=()=>new Registry({storage:f.storage} as DurableObjectState,{CANONICAL_STORAGE_MODE:'native'} as Env);
+    const start=()=>new Registry({storage:f.storage} as DurableObjectState,{CANONICAL_STORAGE_MODE:mode} as Env);
     let registry=start();
     const call=(path:string,body?:unknown)=>registry.fetch(new Request('https://internal'+path,{
       method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential,'Idempotency-Key':crypto.randomUUID()},
@@ -465,7 +470,7 @@ test('REM-R56 Registry admission drains while previously admitted terminal notic
       const state=await (await call('/api/v1/admin/storage')).json() as {revision:number};
       const stepped=await call('/api/v1/admin/storage/step',{expectedRevision:state.revision});
       assert.equal(stepped.status,200,await stepped.clone().text());
-      return (await stepped.json() as {activity:{stage:string}}).activity.stage;
+      return (await stepped.json() as {activity:{stage:string;pendingChanges?:number;draining?:boolean}}).activity;
     };
     const request={props:{grantId:'grant',agentId:'connector',workspaceId:'primary',bindingRevision:1},agentId:'connector',permissions:['READ_SOURCE'],tool:'read'};
     const admit=()=>call('/internal/authorize',{...request,admitting:true});
@@ -474,7 +479,7 @@ test('REM-R56 Registry admission drains while previously admitted terminal notic
         epoch:1,bindingRevision:1,traceId:'fixture',timestamp:n,durationMs:1});
       assert.equal(response.status,200,await response.clone().text());
     };
-    assert.equal(await step(),'BACKFILL');
+    assert.equal((await step()).stage,'BACKFILL');
     assert.equal((await admit()).status,200);
     for(let n=1;n<=32;n++)await terminal(n);
     assert.equal((await admit()).status,503);
@@ -484,12 +489,23 @@ test('REM-R56 Registry admission drains while previously admitted terminal notic
     await terminal(33);
     const retained=f.db.get<ActivityEvent[]>('activity');
     assert.equal(retained.length,33);
-    for(let n=0;(await step())!=='NATIVE';n++)assert.ok(n<30);
-    assert.equal((await admit()).status,200);
+    const ready=mode==='native'?'NATIVE':'VERIFIED';
+    for(let n=0;;n++){
+      assert.ok(n<30);
+      const progress=await step();
+      if(progress.stage===ready&&!progress.draining&&!progress.pendingChanges)break;
+    }
+    for(let n=0;n<3;n++)assert.equal((await admit()).status,200);
     const page=await (await call('/api/v1/admin/activity')).json() as {items:ActivityEvent[]};
     assert.deepEqual(page.items,[...retained].reverse());
     assert.deepEqual(f.db.get('activity'),retained);
   }finally{f.close();}
+}
+test('REM-R56 Registry admission drains while previously admitted terminal notices stay writable',async()=>{
+  await exerciseRegistryActivityDrain('native',0);
+});
+test('REM-R56 prepared Activity drains once when populated Workspaces include verified never-bound records',async()=>{
+  await exerciseRegistryActivityDrain('prepare',95);
 });
 test('missing native Activity metadata cannot select the retained legacy snapshot after restart',()=>{
   for(const mutation of [

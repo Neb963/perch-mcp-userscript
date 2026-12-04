@@ -331,8 +331,27 @@ export class RegistryIndex {
   }
   allowActivityAdmission():boolean {
     if(!this.canonicalActivity||this.activityMode==='legacy')return true;
-    return this.canonicalActivity.allowAdmission(()=>this.count('workspace')*
-      (MAX_ACTIVE_WORKSPACE_OPERATIONS+MAX_PENDING_WORKSPACE_TERMINALS));
+    return this.canonicalActivity.allowAdmission(maximum=>{
+      const total=this.count('workspace');
+      const perWorkspace=MAX_ACTIVE_WORKSPACE_OPERATIONS+MAX_PENDING_WORKSPACE_TERMINALS;
+      const examined=256;
+      const excess=total-Math.floor(maximum/perWorkspace);
+      if(excess<=0||excess>examined)return total*perWorkspace;
+      // Only a pristine identity can prove there were no terminal promises.
+      // Previously bound, partially readable and unchecked rows stay reserved.
+      const neverBound=this.db.query<{count:number}>(`SELECT COUNT(*) AS count FROM (
+        SELECT key FROM registry_entity_v1 WHERE key>=? AND key<? ORDER BY key LIMIT ?
+      ) AS candidates JOIN records AS source ON source.key=candidates.key AND source.part=0
+      WHERE CASE WHEN json_valid(source.value) THEN
+        candidates.key='workspace/'||json_extract(source.value,'$.id') AND
+        json_type(source.value,'$.binding')='null' AND
+        json_type(source.value,'$.epoch')='integer' AND json_extract(source.value,'$.epoch')=0 AND
+        json_type(source.value,'$.bindingRevision')='integer' AND json_extract(source.value,'$.bindingRevision')=0 AND
+        COALESCE(json_type(source.value,'$.recoveryBinding'),'null')='null'
+      ELSE 0 END AND NOT EXISTS (SELECT 1 FROM records WHERE key=candidates.key AND part>0)`,
+      'workspace/','workspace/\uffff',examined)[0]!.count;
+      return (neverBound<=total?total-neverBound:total)*perWorkspace;
+    });
   }
   due(kind:Kind,now:number):string[]{this.sync();return this.db.query<Key>("SELECT key FROM registry_entity_v1 WHERE kind=? AND due IS NOT NULL AND due<? ORDER BY due LIMIT 128",kind,now).map(r=>r.key);}
   refreshGrantProjection(key:string):void {

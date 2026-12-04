@@ -150,7 +150,7 @@ export class CanonicalActivity {
     const capture=this.capture.state();
     return !!(capture.active&&(capture.entries||capture.overflow||capture.untracked||capture.draining));
   }
-  allowAdmission(outstanding:()=>number):boolean {return this.capture.reserveForAdmittedCompletions(outstanding);}
+  allowAdmission(outstanding:(maximum:number)=>number):boolean {return this.capture.reserveForAdmittedCompletions(outstanding);}
   status(): ActivityMigrationStatus {
     const meta = this.meta(), progress = this.progress(meta), native = meta.stage === "NATIVE";
     const capture=!native&&progress.round!==undefined?this.capture.state():null;
