@@ -305,6 +305,24 @@ class FixtureObject {
         terminalFrontier:db.get('terminal-frontier/v1/'+workspaceId)??null,
         permit:db.get('permit/'+operationId)??null});
     }
+    if(path==='/__fixture_competing_writer'&&this.kind==='registry'){
+      const {generatorId,operationId,action}=await request.json() as {generatorId:string;operationId:string;action:string};
+      if(![generatorId,operationId].every(value=>/^[A-Za-z0-9_-]{1,128}$/.test(value))||!['hold','release'].includes(action))
+        throw Error('Fixture needs an exact synthetic competing reservation.');
+      const db=new SqlRecords(this.state.storage),key='reservation/'+generatorId;
+      db.transaction(()=>{
+        const existing=db.get<{operationId:string;workspaceId:string}>(key);
+        if(action==='hold'){
+          if(existing)throw Error('The competing fixture may not replace an existing reservation.');
+          db.put(key,{workspaceId:'fixture-competing-workspace',operationId,epoch:1});
+        }else{
+          if(existing?.workspaceId!=='fixture-competing-workspace'||existing.operationId!==operationId)
+            throw Error('The competing fixture may only release its original reservation.');
+          db.delete(key);
+        }
+      });
+      return Response.json({ok:true});
+    }
     if(path==='/__fixture_resolution_record'&&this.kind==='registry'){
       const {workspaceId,operationId}=await request.json() as {workspaceId:string;operationId:string};
       if(![workspaceId,operationId].every(value=>/^[A-Za-z0-9_-]{1,128}$/.test(value)))

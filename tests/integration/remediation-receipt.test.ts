@@ -489,6 +489,57 @@ test(`REM-R10 ${native?'native':'legacy'} leaves an admitted mutation blocked by
     }
   });
 
+for(const native of [false,true])test(`REM-R10 ${native?'native':'legacy'} retries writer contention only after the parent permit rolls back`,
+  {timeout:30000},async()=>{
+    const {h,f,call:invoke,fault}=await scopedFixture(false,native,1);
+    try {
+      const syntheticOwner=crypto.randomUUID(),key=operationKey();
+      const competing=(action:string)=>h.internal(h.registry,'/__fixture_competing_writer',{
+        generatorId:f.binding.generatorId,operationId:syntheticOwner,action,
+      });
+      await competing('hold');
+      const admitted=(await invoke('write',{operationKey:key,...writeArgs})).structuredContent;
+      const operationId=String(admitted.operationId);
+      assert.equal(admitted.phase,'ADMITTED');
+      assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+      const witness=()=>h.internal(h.registry,'/__fixture_reservation',{
+        workspaceId:f.workspaceId,generatorId:f.binding.generatorId,operationId,
+      });
+      const first=await witness();
+      assert.equal(first.permit,null);
+      assert.equal((first.reservation as {operationId:string}).operationId,syntheticOwner);
+      const held=(await invoke('operation_status',{operationId})).structuredContent;
+      assert.equal(held.phase,'ADMITTED');
+      assert.equal(held.effectState,'NONE');
+      assert.equal(held.dispatchBlockedReason,'WRITER_BUSY');
+      const ws=h.wns.get(h.wns.idFromName(f.workspaceId));
+      await h.internal(ws,'/__fixture_restart',{});
+      await competing('release');
+      await fault({now:Date.now()+1500});
+      const response=await h.browser(f,'poll',{waitMs:0});
+      assert.deepEqual((response.operations as Array<{operationId:string}>).map(row=>row.operationId),[operationId]);
+      assert.equal(((await witness()).reservation as {operationId:string}).operationId,operationId);
+      assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+      const duplicate=(await invoke('write',{operationKey:key,...writeArgs})).structuredContent;
+      assert.equal(duplicate.operationId,operationId);
+      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+      await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',
+        result:{operationId,status:'SUCCEEDED',effectState:'VERIFIED'}});
+      assert.equal((await witness()).reservation,null);
+
+      await competing('hold');
+      const deadlineId=String((await invoke('write',{operationKey:operationKey(),...writeArgs})).structuredContent.operationId);
+      assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+      await fault({now:Date.now()+33_000});
+      const expired=(await invoke('operation_status',{operationId:deadlineId})).structuredContent;
+      assert.equal(expired.phase,'REJECTED');
+      assert.equal(expired.effectState,'NONE');
+      const terminal=(await h.status(f,deadlineId)).data as {error:{code:string}};
+      assert.equal(terminal.error.code,'TIMEOUT');
+      assert.equal(((await witness()).reservation as {operationId:string}).operationId,syntheticOwner);
+    } finally {await h.close();}
+  });
+
 for(const native of [false,true])test(`REM-R17 ${native?'native':'legacy'} reserves eight queue slots beside one executing Operation`,
   {timeout:30000},async()=>{
     const {h,f,call:invoke}=await scopedFixture(false,native);

@@ -108,7 +108,8 @@ interface Operation {
   effectPlanDigest?: string;
   effectRisk?:EffectRisk;
   dispatchExposure?:'UNEXPOSED'|'POSSIBLY_EXPOSED';
-  dispatchBlockedReason?: 'UNRESOLVED_EFFECT';
+  dispatchBlockedReason?: 'UNRESOLVED_EFFECT'|'WRITER_BUSY';
+  dispatchBackoffUntil?: number;
   segmentActionVersion?: 2;
   captureFlightVersion?:1;
   previewIntentVersion?:1;
@@ -2022,12 +2023,13 @@ export class Workspace {
         if(!op)return undefined;
         if(op.dispatchAttempt||transitionBlocked())return null;
         if(op.mutating&&!op.transferRecoveryOnly&&this.journal.holds()){
-          if(!op.dispatchBlockedReason){
+          if(op.dispatchBlockedReason!=='UNRESOLVED_EFFECT'){
             op.dispatchBlockedReason='UNRESOLVED_EFFECT';
             this.putOperation('operation/'+op.operationId,op);
           }
           return null;
         }
+        if(op.dispatchBackoffUntil!==undefined&&op.dispatchBackoffUntil>Date.now())return null;
         const attempt:NonNullable<Operation['dispatchAttempt']>={id:crypto.randomUUID(),reconcileAt:Date.now()+5000};
         let dispatchIdentity:string|undefined;
         if(op.effectPlan||op.effectPlanDigest){
@@ -2055,6 +2057,7 @@ export class Workspace {
         if(!definitelyUnexposed(op))
           throw new ApiError('CONFLICT','A prior dispatch exposure needs reconciliation.',409);
         delete op.dispatchBlockedReason;
+        delete op.dispatchBackoffUntil;
         // A retained scoped predecessor must keep its missing exposure stamp
         // until this exact attempt has a positive local boundary observation.
         // Unscoped writers still need a stamp for pre-permit cancellation.
@@ -2116,6 +2119,23 @@ export class Workspace {
           // while Registry authorization was in flight. Never overwrite it.
           if (!current || current.phase !== "ADMITTED" || current.epoch !== op.epoch ||
               current.tabInstanceId !== op.tabInstanceId || current.bindingRevision !== op.bindingRevision || current.dispatchAttempt?.id!==attempt.id) return;
+          if(error instanceof ApiError&&error.code==='TAB_BUSY'&&error.status===409&&definitelyUnexposed(current)){
+            // Registry reports contention only after its transaction has
+            // rolled back, so this exact attempt has no parent permit.
+            if(current.cancelRequested){
+              this.cancelUndispatched(current,'Operation was cancelled before the browser received dispatch.');
+              return;
+            }
+            if(this.operationExpired(current)){
+              this.expireOperation(current,Date.now(),true,maintenance);
+              return;
+            }
+            delete current.dispatchAttempt;
+            current.dispatchBlockedReason='WRITER_BUSY';
+            current.dispatchBackoffUntil=Math.min(current.deadlineMs,Date.now()+1000);
+            this.putOperation('operation/'+current.operationId,current);
+            return;
+          }
           const knownRejection=definitelyUnexposed(current)||
             current.dispatchExposure===undefined&&error instanceof ApiError&&error.status>=400&&error.status<500;
           current.phase = knownRejection ? "REJECTED" : "UNKNOWN";
