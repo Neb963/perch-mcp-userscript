@@ -59,5 +59,45 @@ test('REM-R49 packaged Firefox carries bounded startup, read and write frames th
           sha256:createHash('sha256').update(module).digest('hex')})),access:{maxReads:2,maxWrites:0}});
       assert.equal(compiled.phase,'SUCCEEDED',JSON.stringify(compiled));
       assert.equal((compiled.data as {data:{result:number}}).data.result,42);
+
+      const output=(receipt:Record<string,unknown>)=>(receipt.data as {data:{result:unknown;consoleOutput:string[]}}).data;
+      const exceeded=(receipt:Record<string,unknown>)=>{
+        assert.equal(receipt.phase,'REJECTED',JSON.stringify(receipt));
+        assert.equal(receipt.effectState,'NONE');
+        assert.equal((receipt.data as {error:{code:string}}).error.code,'LIMIT_EXCEEDED');
+      };
+      const consoleLimit=64*1024;
+      const outputLimit=192*1024;
+      const lineOverhead=Buffer.byteLength(JSON.stringify({level:'log',args:['']}));
+      for(const delta of [-1,0,1]){
+        const total=consoleLimit+delta;
+        const base=Math.floor(total/9);
+        const perLine=Array.from({length:9},(_,i)=>base+Number(i<total%9)-lineOverhead);
+        const receipt=await run({js:`try { for (const n of ${JSON.stringify(perLine)}) {
+          console.log('x'.repeat(n)); } } catch {} return 42;`,access:{}});
+        if(delta>0)exceeded(receipt);
+        else{
+          assert.equal(receipt.phase,'SUCCEEDED',JSON.stringify(receipt));
+          const observed=output(receipt);
+          assert.equal(observed.result,42);
+          assert.equal(observed.consoleOutput.length,9);
+          assert.equal(observed.consoleOutput.reduce((bytes,line)=>bytes+Buffer.byteLength(line),0),total);
+        }
+      }
+      const outputOverhead=Buffer.byteLength(JSON.stringify({result:'',consoleOutput:[]}));
+      for(const delta of [-1,0,1]){
+        const size=outputLimit+delta-outputOverhead;
+        const receipt=await run({js:`return 'y'.repeat(${size});`,access:{}});
+        if(delta>0)exceeded(receipt);
+        else{
+          assert.equal(receipt.phase,'SUCCEEDED',JSON.stringify(receipt));
+          const {result,consoleOutput}=output(receipt);
+          assert.equal(Buffer.byteLength(JSON.stringify({result,consoleOutput})),outputLimit+delta);
+          assert.equal(result,'y'.repeat(size));
+        }
+      }
+      const subsequent=await run({js:'return 7;',access:{}});
+      assert.equal(subsequent.phase,'SUCCEEDED',JSON.stringify(subsequent));
+      assert.equal(output(subsequent).result,7);
     }finally{await h.close();}
   });
