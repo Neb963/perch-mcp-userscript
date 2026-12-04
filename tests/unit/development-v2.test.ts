@@ -494,6 +494,37 @@ test('F09 lazy native read invalidates the view after a same-size edit to a prev
   assert.deepEqual(f.permits,['read-view']);
 });
 
+test('REM-R31 exact native compute paths share one immutable byte view and keep list metadata-only',async()=>{
+  const files=new Map([['src/a.txt',new Uint8Array([65])],['src/b.txt',new Uint8Array([66])]]);
+  const paths=[...files.keys()];
+  async function run(js:string){
+    const f=await fixture('execute_js',{js,access:{read:paths,maxReads:10}});
+    const reads:string[][]=[];
+    let remoteProofs=0;
+    f.context.assertCurrent=async()=>{remoteProofs++;};
+    f.context.assertLocalCurrent=()=>{};
+    const adapter=f.vfs.adapter as unknown as Record<string,unknown>;
+    adapter.listSourceMetadata=async()=>paths.map(path=>({path,bytes:1,sha256:null}));
+    adapter.readSourceView=async(paths:string[],prefixes:string[])=>{
+      assert.deepEqual(prefixes,[]);
+      reads.push(paths.slice());
+      return new Map(paths.map(path=>[path,files.get(path)?.slice()??null]));
+    };
+    const outcome=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
+    return {result:outcome.result,reads,remoteProofs};
+  }
+  const listing=await run('return await fs.list("src");');
+  assert.deepEqual(listing.result,paths);
+  assert.deepEqual(listing.reads,[]);
+  const one=await run('return await fs.readTextFile("src/a.txt");');
+  const two=await run('return (await fs.readTextFile("src/a.txt"))+(await fs.readTextFile("src/b.txt"));');
+  assert.equal(one.result,'A');
+  assert.equal(two.result,'AB');
+  assert.deepEqual(one.reads,[paths,paths]);
+  assert.deepEqual(two.reads,[paths,paths]);
+  assert.equal(two.remoteProofs,one.remoteProofs);
+});
+
 test('Invalid batch tail has zero effects. Valid batch reports partial on a failing subsequent action.', async () => {
   const first={tool:'write',args:{files:[{path:'scratch/new',encoding:'utf8',content:'safe',ifAbsent:true}]}};
   const f=await fixture('batch',{actions:[first,{tool:'read',args:{files:[{path:'../../outside'}]}}]});

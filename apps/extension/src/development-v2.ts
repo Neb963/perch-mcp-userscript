@@ -303,6 +303,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   if (selectedReads.length > maxReads || nativePaths.length + selectedLocal.length > 256)
     throw new ExecutionError('LIMIT_EXCEEDED', 'Selected source view exceeds its selected file limit.');
   const nativePathSet = new Set(nativePaths);
+  const exactNativeReads = new Set(readOrModuleRules.filter(path=>nativePathSet.has(path)));
   const nativeView = new Map<string, Uint8Array | null>();
   const readablePaths = nativePaths.filter(path => pathMatchesRules(path, readRules))
     .concat((localView?.files ?? []).map(file => file.path)).filter(path => pathMatchesRules(path, readRules)).sort();
@@ -336,24 +337,32 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
       const cached = nativeView.get(path);
       if (cached) return cached.slice();
       await context.assertCurrent();
-      // Re-read earlier selected files inside the same bracketed native view.
-      // A new read cannot silently combine bytes from two known revisions.
-      const current = await context.vfs.adapter.readSourceView(
-        [...nativeView.keys(), path], [], nativeView.size + 1, nativeByteBudget);
+      // Exact declarations share one bracketed byte view. Directory access
+      // still lists metadata and hydrates only files the guest selects.
+      const requested=exactNativeReads.has(path)?[...exactNativeReads]:[path];
+      const viewPaths=[...new Set([...nativeView.keys(),...requested])];
+      const current=await context.vfs.adapter.readSourceView(viewPaths,[],viewPaths.length,nativeByteBudget);
       for (const [prior, expected] of nativeView) {
         const observed = current.get(prior);
         if (!expected || !observed || !equalBytes(expected, observed))
           throw new ExecutionError('STALE_REVISION', 'Selected native source changed during guest computation.');
       }
-      const bytes = current.get(path);
-      if (!bytes) throw new ExecutionError('STALE_REVISION', 'Native source disappeared during guest computation.');
-      if (loadedBytes + bytes.length > maxBytes)
-        throw new ExecutionError('LIMIT_EXCEEDED', 'Guest read-view byte budget exceeded.');
+      const added=new Map<string,Uint8Array>();
+      let addedBytes=0;
+      for(const name of requested){
+        if(nativeView.has(name))continue;
+        const bytes=current.get(name);
+        if(!bytes)throw new ExecutionError('STALE_REVISION','Native source disappeared during guest computation.');
+        added.set(name,bytes);
+        addedBytes+=bytes.length;
+      }
       await assertNativeManifestUnchanged();
       await context.assertCurrent();
-      loadedBytes += bytes.length;
-      nativeView.set(path, bytes.slice());
-      return bytes.slice();
+      if(loadedBytes+addedBytes>maxBytes)
+        throw new ExecutionError('LIMIT_EXCEEDED','Guest read-view byte budget exceeded.');
+      loadedBytes+=addedBytes;
+      for(const [name,bytes] of added)nativeView.set(name,bytes.slice());
+      return nativeView.get(path)!.slice();
     }
     const existing = localCache.get(path);
     if (existing) return existing.slice();
