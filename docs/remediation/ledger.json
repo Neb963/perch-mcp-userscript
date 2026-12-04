@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "d75baafb8d9618a1d3850d732077dd3e4c56e594",
-    "tree": "d0b6ca03161515f19b996b015cc87720acf7517a"
+    "commit": "65255491aedb13a3819e2ebfa585c3425eca926b",
+    "tree": "005597a4549cd2acf40579975f24dd4b5f86c097"
   },
   "release": {
     "merged": false,
@@ -142,7 +142,7 @@
       "id": "G05",
       "title": "Rendered operator interaction and historical comparison",
       "status": "open",
-      "evidence": null,
+      "evidence": "GitHub run 47391696219 logged the packaged 30/50 Workspace case passing at the three requested viewport sizes at e04a9f9. The incomplete Browser manifest, current candidate, comparative historical task measurements and remaining owner acceptance are open.",
       "blocker": "Required exact-gate evidence or separate acceptance is outstanding.",
       "next_step": "Execute visible operator UI, keyboard and layout witnesses. Record any unavailable historical comparison separately."
     },
@@ -6991,7 +6991,8 @@
         "9270bee93d082351f020bad2f2dd9e684c210110",
         "f31dd9916a600f08997c85cae4e7497d545313a3",
         "22c891f5a63d2f47a7e6440b6aaaaef0bb952dec",
-        "a48727bfe406d8a7393294e1a0c53b353d2cabdc"
+        "a48727bfe406d8a7393294e1a0c53b353d2cabdc",
+        "65255491aedb13a3819e2ebfa585c3425eca926b"
       ],
       "regression_namespace": "REM-R14",
       "acceptance": "Fault each journal write, revoke/pause immediately after each effect, lose terminal request/response/ACK, restart content and background, then replay the exact receipt. Assert at most one effect, durable original phase/progress, exact acknowledgement, continued independent work and no unauthorized payload disclosure. Forged completion capabilities and widened fields must fail. Inject malformed envelopes, a failed initial RUNNING ACK and completion-only attempts to read source, renew a lease, obtain a segment or append another Grant's evidence.",
@@ -7023,7 +7024,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. The 162-case checkpoint verifies preallocated browser observation capacity, exact original-document append, immutable recovery receipts, capacity rejection across restart, and actual signed Gateway retries after UNKNOWN and PARTIAL. Version 1 receipts remain readable. The new dual-receipt record requires a compatible XPI while protected evidence remains pending. The complete packaged fault and rollback matrix remains open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The exact e04a9f9 GitHub log for run 47391696219 recorded a passing packaged Pause, Grant revocation and restart receipt test. The browser tier exceeded its old outer time limit without producing a full manifest. The two-receipt schedule and all final gates remain open. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending.",
+        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. The 162-case checkpoint verifies preallocated browser observation capacity, exact original-document append, immutable recovery receipts, capacity rejection across restart, and actual signed Gateway retries after UNKNOWN and PARTIAL. Version 1 receipts remain readable. The new dual-receipt record requires a compatible XPI while protected evidence remains pending. The complete packaged fault and rollback matrix remains open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The exact e04a9f9 GitHub log for run 47391696219 recorded a passing packaged Pause, Grant revocation and restart receipt test. The browser tier exceeded its old outer time limit without producing a full manifest. The two-receipt schedule and all final gates remain open. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The baseline exhausted all eight wake delivery slots on already acknowledged records with missing journals after restart, preventing an independent receipt from being sent. The repaired outbox retains those exact bodies and acknowledgement digests for owner recovery and parks their retry schedule. The ninth receipt was delivered and projected independently. All 41 focused tests passed. Typecheck, clean build, artifact verification, Worker dry run and static specification mapping passed.",
         "runs": [
           {
             "file": "r14-supervision-typecheck.log",
@@ -7456,6 +7457,32 @@
             "file": "r15-packaged-owner-typecheck.log",
             "bytes": 253,
             "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r14-unprojectable-outbox-baseline.log",
+            "bytes": 2079,
+            "sha256": "ab93d1e307790be2b1502d7e2fd58edd93831558c9174507d05079693f80a42d",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r14-unprojectable-outbox-final.log",
+            "bytes": 10016,
+            "sha256": "56483d63cf884f660aa4d0ec50fe3708a14a7deb41da05822d24728365e4f54c",
+            "counts": {
+              "tests": 41,
+              "pass": 41,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -7553,7 +7580,7 @@
           "requirement": "Retry only that receipt through a bounded durable outbox with backoff, independently of the live execution lease.",
           "status": "implemented",
           "commit_refs": "R14.commits",
-          "implementation_evidence": "apps/extension/src/completion-outbox.ts and background-runtime.ts",
+          "implementation_evidence": "apps/extension/src/completion-outbox.ts and background-runtime.ts Already acknowledged receipts that cannot project into their original journal retain their exact bodies and acknowledgements in the owner recovery archive and cannot starve independent delivery.",
           "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R14.verification",
           "blocker": null,
@@ -7597,7 +7624,7 @@
           "requirement": "On restart enumerate pending receipt delivery without re-executing native/provider work.",
           "status": "partial",
           "commit_refs": "R14.commits",
-          "implementation_evidence": "apps/extension/src/completion-outbox.ts retained enumeration and recovery",
+          "implementation_evidence": "apps/extension/src/completion-outbox.ts retained enumeration and recovery Already acknowledged receipts that cannot project into their original journal retain their exact bodies and acknowledgements in the owner recovery archive and cannot starve independent delivery.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R14.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -7641,7 +7668,7 @@
           "requirement": "A completion-only capability authorizes only the original bounded receipt or observation and exact acknowledgement, not source/result reads, lease renewal, segment issuance, new execution or scope expansion. If original provenance cannot be established, keep owner-only recovery evidence instead of weakening the boundary.",
           "status": "partial",
           "commit_refs": "R14.commits",
-          "implementation_evidence": "apps/gateway/src/workspace.ts and apps/extension/src/completion-outbox.ts exact credential, provenance and acknowledgement",
+          "implementation_evidence": "apps/gateway/src/workspace.ts and apps/extension/src/completion-outbox.ts exact credential, provenance and acknowledgement Already acknowledged receipts that cannot project into their original journal retain their exact bodies and acknowledgements in the owner recovery archive and cannot starve independent delivery.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R14.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -22403,6 +22430,72 @@
           }
         }
       ]
+    },
+    {
+      "commit": "65255491aedb13a3819e2ebfa585c3425eca926b",
+      "tree": "005597a4549cd2acf40579975f24dd4b5f86c097",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "41 focused tests, static mapping, clean package checks and isolated Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact package checks pending."
+      },
+      "release_eligible": false,
+      "name": "protected_unprojectable_acknowledgements_without_outbox_starvation",
+      "evidence": [
+        {
+          "file": "r14-unprojectable-outbox-baseline.log",
+          "bytes": 2079,
+          "sha256": "ab93d1e307790be2b1502d7e2fd58edd93831558c9174507d05079693f80a42d",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r14-unprojectable-outbox-final.log",
+          "bytes": 10016,
+          "sha256": "56483d63cf884f660aa4d0ec50fe3708a14a7deb41da05822d24728365e4f54c",
+          "counts": {
+            "tests": 41,
+            "pass": 41,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2253,
+          "sha256": "d853df44346189344fefea059cdace8470121255e63538d2b3d9e898714aad03"
+        },
+        {
+          "file": "artifacts.log",
+          "bytes": 1498,
+          "sha256": "acbbfd95d2f7ebd404f9a7a1ec5431f943ad1e67ab8a2510859b742f32be6bf3"
+        },
+        {
+          "file": "worker-dry-run.log",
+          "bytes": 2156,
+          "sha256": "e394c69188fb7d8760a57f4b5996f871afc29f3a75ae3ff6a0305b27978582da"
+        },
+        {
+          "file": "static-conformance.json",
+          "bytes": 260659,
+          "sha256": "0191b39e3c3fa10bfede95e318f316556dbd9060e883ba9c27b174a6d6630863"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "83006c9e3852782e0060ef55936810545cafb037ca05cba4ac3a9e6edff89688",
+        "worker_zip_sha256": "f7c422e3446aa41344170efe1d4a81578ddfc15e73b3645fa39558f43b33a4f0"
+      }
     }
   ]
 }
