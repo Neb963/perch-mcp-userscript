@@ -1,5 +1,4 @@
-import { z } from 'zod';
-import { z as z4 } from 'zod/v4';
+import { z } from 'zod/v4';
 import { ToolError } from './errors.js';
 
 export const v2Permissions = [
@@ -63,11 +62,11 @@ export function nextGeneration(current: number): number {
   return current + 1;
 }
 
-export const targetV2Schema=z4.string().max(180).refine(value=>{
+export const targetV2Schema=z.string().max(180).refine(value=>{
   try {return encodeTarget(parseTarget(value))===value;}catch{return false;}
 });
 
-export const workspaceStatusV2Schema=z4.union([
-  z4.strictObject({limit:z4.number().int().min(1).max(100).optional(),cursor:z4.string().min(1).max(300).optional()}),
-  z4.strictObject({target:targetV2Schema.regex(targetPattern),detail:z4.boolean().optional(),verifySource:z4.boolean().optional()}),
+export const workspaceStatusV2Schema=z.union([
+  z.strictObject({limit:z.number().int().min(1).max(100).optional(),cursor:z.string().min(1).max(300).optional()}),
+  z.strictObject({target:targetV2Schema.regex(targetPattern),detail:z.boolean().optional(),verifySource:z.boolean().optional()}),
 ]);
