@@ -1,3 +1,4 @@
+import {acceptFixtureComputeStartup} from '../fixtures/compute-startup.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -252,8 +253,9 @@ test('COMPUTE-004:malformed-guest rejects duplicate modules, prototype pollution
       onmessage: null as ((event: MessageEvent) => void) | null,
       onerror: null as ((event: ErrorEvent) => void) | null,
       postMessage(message: unknown) {
+        if(acceptFixtureComputeStartup(message,worker.onmessage))return;
         const {type,runId}=message as {type:string;runId:string};
-        if (type === 'start') {
+        if (type === 'start-end') {
           worker.onmessage?.({ data: { type: 'broker', runId, id: 1, kind: 'fs', name: 'list', args: [] } } as MessageEvent);
           worker.onmessage?.({ data: { type: 'broker', runId, id: 1, kind: 'fs', name: 'list', args: [] } } as MessageEvent);
         }

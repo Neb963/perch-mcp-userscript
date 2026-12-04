@@ -1,3 +1,4 @@
+import {acceptFixtureComputeStartup} from '../fixtures/compute-startup.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -332,12 +333,30 @@ function fixtureWrite(runId:string,send:(message:Record<string,unknown>)=>void):
   send({type:'write-end',runId,id:1});
 }
 
+test('REM-R49 incomplete startup does not create a guest or ask for file authority',()=>{
+  const sent:Array<Record<string,unknown>>=[];
+  const endpoint={onmessage:null as ((event:MessageEvent)=>void)|null,postMessage(data:unknown){
+    sent.push(data as Record<string,unknown>);
+  }};
+  const runId=crypto.randomUUID();
+  runComputeWorker(endpoint);
+  endpoint.onmessage?.({data:{type:'start',runId,resources:[{name:null,size:2}]}} as MessageEvent);
+  assert.equal(sent.length,1);
+  assert.deepEqual(sent[0],{type:'ready',runId});
+  endpoint.onmessage?.({data:{type:'start-end',runId}} as MessageEvent);
+  assert.equal(sent.length,2);
+  assert.equal(sent[1]?.type,'error');
+  assert.equal(sent[1]?.code,'INVALID_INPUT');
+  assert.equal(endpoint.onmessage,null);
+});
+
 test('REM-R49 incomplete and mismatched write frames never invoke their host publication',async()=>{
   for(const mode of ['partial','wrong-offset','wrong-run','terminal-before-end'] as const){
     const f=fixture();
     f.broker.writeBatch=async()=>assert.fail('Unverified staged bytes reached the broker.');
     const client=createComputeWorkerClient('fixed',()=>{
       const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null,terminate(){},postMessage(raw:unknown){
+        if(acceptFixtureComputeStartup(raw,worker.onmessage))return;
         const {runId}=raw as {runId:string};
         const send=(data:Record<string,unknown>)=>worker.onmessage?.({data} as MessageEvent);
         send({type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',size:1}],'1']});
@@ -359,8 +378,9 @@ test('COMPUTE-001 cancellation before queued broker dispatch prevents invocation
   const client=createComputeWorkerClient('fixed',()=>{
     const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
       postMessage(message:unknown){
+        if(acceptFixtureComputeStartup(message,worker.onmessage))return;
         const {type,runId}=message as {type:string;runId:string};
-        if(type==='start'){
+        if(type==='start-end'){
           fixtureWrite(runId,message=>worker.onmessage?.({data:message} as MessageEvent));
           abort.abort();
         }
@@ -381,8 +401,9 @@ test('COMPUTE-001 failed broker reply terminates once without retry or unhandled
     const client=createComputeWorkerClient('fixed',()=>{
       const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
         postMessage(message:unknown){
+          if(acceptFixtureComputeStartup(message,worker.onmessage))return;
           const {type,runId}=message as {type:string;runId:string};
-          if(type==='start')
+          if(type==='start-end')
             worker.onmessage?.({data:{type:'broker',runId,id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
           else {replies++;throw new Error('synthetic reply failure');}
         },terminate(){terminated++;}};
@@ -403,8 +424,9 @@ test('COMPUTE-001 deadline before queued broker dispatch prevents invocation and
     const client=createComputeWorkerClient('fixed',()=>{
       const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
         postMessage(message:unknown){
+          if(acceptFixtureComputeStartup(message,worker.onmessage))return;
           const {type,runId}=message as {type:string;runId:string};
-          if(type==='start'){
+          if(type==='start-end'){
             fixtureWrite(runId,message=>worker.onmessage?.({data:message} as MessageEvent));
             clock+=1000;
           }
@@ -431,8 +453,9 @@ test('COMPUTE-001 terminal success cannot bypass deadline or unsettled broker wo
       const client=createComputeWorkerClient('fixed',()=>{
         const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
           postMessage(message:unknown){
+            if(acceptFixtureComputeStartup(message,worker.onmessage))return;
             const {type,runId}=message as {type:string;runId:string};
-            if(type!=='start'){replies++;return;}
+            if(type!=='start-end'){replies++;return;}
             const success=()=>worker.onmessage?.({data:{type:'result',runId,result:1,consoleOutput:[]}} as MessageEvent);
             if(mode==='deadline'){clock+=1000;success();return;}
             fixtureWrite(runId,message=>worker.onmessage?.({data:message} as MessageEvent));
@@ -459,9 +482,10 @@ test('REM-R49 stale Worker messages and a duplicate terminal cannot replace the 
   const client=createComputeWorkerClient('fixed',()=>{
     const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
       postMessage(message:unknown){
+        if(acceptFixtureComputeStartup(message,worker.onmessage))return;
         const {type,runId}=message as {type:string;runId:string};
         const deliver=worker.onmessage!;
-        if(type==='start'){
+        if(type==='start-end'){
           deliver({data:{type:'result',runId:stale,result:'stale',consoleOutput:[]}} as MessageEvent);
           deliver({data:{type:'broker',runId:stale,id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
           deliver({data:{type:'broker',runId,id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
@@ -490,8 +514,9 @@ test('REM-R49 the host independently checks the Worker result and console byte c
     const client=createComputeWorkerClient('fixed',()=>{
       const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
         postMessage(message:unknown){
+          if(acceptFixtureComputeStartup(message,worker.onmessage))return;
           const {type,runId}=message as {type:string;runId:string};
-          if(type==='start')worker.onmessage?.({data:{type:'result',runId,result,consoleOutput}} as MessageEvent);
+          if(type==='start-end')worker.onmessage?.({data:{type:'result',runId,result,consoleOutput}} as MessageEvent);
         },terminate(){}};
       return worker;
     });
@@ -516,6 +541,7 @@ test('REM-R49 a Worker error cannot erase queued, invoked or committed host publ
     const client=createComputeWorkerClient('fixed',()=>{
       const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
         postMessage(message:unknown){
+          if(acceptFixtureComputeStartup(message,worker.onmessage))return;
           const {type,runId}=message as {type:string;runId:string};
           const failure=()=>worker.onmessage?.({data:{type:'error',runId,code:'LIMIT_EXCEEDED',message:'Synthetic terminal.',
             effectState:'NONE',effects:[]}} as MessageEvent);

@@ -26,11 +26,13 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
   }
   const broker: ComputeFileBroker = { revision:async()=>'r1',read:async()=>new Uint8Array([0,255]),list:async()=>['scratch/binary'],writeBatch:async()=>({revision:'r2'}) };
   const readFrames:number[]=[];
+  const startupFrames:number[]=[];
   const client = createComputeWorkerClient(source, code => {
     const thread=new Worker(`const {parentPort}=require('node:worker_threads'); globalThis.fetch=()=>{throw new Error('Runtime network is forbidden')};globalThis.self={postMessage:m=>parentPort.postMessage(m),onmessage:null};parentPort.on('message',data=>self.onmessage?.({data}));\n${code}`,{eval:true});
     const adapter={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,postMessage:(message:unknown)=>{
       const frame=message as {type?:string;bytes?:Uint8Array};
       if(frame.type==='read-frame')readFrames.push(frame.bytes!.byteLength);
+      if(frame.type==='startup-frame')startupFrames.push(frame.bytes!.byteLength);
       thread.postMessage(message);
     },terminate:()=>{void thread.terminate();}};
     thread.on('message',data=>adapter.onmessage?.({data} as MessageEvent));thread.on('error',()=>adapter.onerror?.({} as ErrorEvent));
@@ -69,6 +71,15 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
   const pinned=await client.execute({js:'const m=await import("fixture@1.0.0");return m.value;',files:broker,
     modules:{'fixture@1.0.0':'export const value=23;'},fileAccess:access});
   assert.equal(pinned.result,23);
+  startupFrames.length=0;
+  const expanded=await client.execute({js:'/*'+'€'.repeat(80_000)+
+    '*/return (await import("first@1.0.0")).value+(await import("second@1.0.0")).value;',files:broker,fileAccess:access,
+    modules:{'first@1.0.0':'/*'+'x'.repeat(215_000)+'*/export const value=19;',
+      'second@1.0.0':'/*'+'x'.repeat(215_000)+'*/export const value=23;'}});
+  assert.equal(expanded.result,42);
+  assert.equal(startupFrames.length,6);
+  assert.ok(startupFrames.every(size=>size>0&&size<=192*1024));
+  assert.ok(startupFrames.reduce((total,size)=>total+size,0)>512*1024);
   await assert.rejects(client.execute({js:'return (await import("missing@1.0.0")).value;',files:broker,
     modules:{'fixture@1.0.0':'export const value=23;'},fileAccess:access}));
   let staged=0;

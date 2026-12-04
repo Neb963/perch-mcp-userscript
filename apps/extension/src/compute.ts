@@ -57,6 +57,17 @@ function validComputeSource(source: unknown, scoped: boolean): source is string 
     (!scoped || source.length > 0 && source.length <= MAX_SCOPED_SCRIPT_CODE_UNITS) &&
     isWellFormedUnicode(source) && textEncoder.encode(source).byteLength <= (scoped ? MAX_SCOPED_SCRIPT_UTF8_BYTES : MAX_MESSAGE_BYTES);
 }
+function computeSources(js:string,modules:Readonly<Record<string,string>>,scoped:boolean){
+  const entries=Object.entries(modules);
+  if(entries.length>(scoped?16:32)||entries.some(([name,source])=>!moduleSpecifierPattern.test(name)||
+    typeof source!=='string'||source.length>MAX_MESSAGE_BYTES||!isWellFormedUnicode(source)))
+    throw new ExecutionError('INVALID_INPUT','Compute modules must be explicit, version-pinned, and bounded.');
+  const pins=entries.map(([name,source])=>({name,bytes:textEncoder.encode(source)}));
+  if(pins.some(pin=>pin.bytes.byteLength>MAX_MESSAGE_BYTES)||
+    scoped&&pins.reduce((total,pin)=>total+pin.bytes.byteLength,0)>512*1024)
+    throw new ExecutionError('INVALID_INPUT','Compute modules exceed their pinned byte budget.');
+  return [{name:null,bytes:textEncoder.encode(js)},...pins];
+}
 function path(value: unknown, write = false): string {
   if(typeof value!=='string')throw new ExecutionError('PATH_DENIED','Use a canonical Workspace path.');
   try{return canonicalPath(value,{write});}
@@ -141,7 +152,7 @@ class ComputeByteStream {
 function sendComputeFrames(value:Uint8Array,send:(offset:number,part:Uint8Array,last:boolean)=>void):void {
   for(let offset=0;offset<value.byteLength;offset+=COMPUTE_FRAME_BYTES){
     const end=Math.min(offset+COMPUTE_FRAME_BYTES,value.byteLength);
-    send(offset,value.slice(offset,end),end===value.byteLength);
+    send(offset,Uint8Array.from(value.subarray(offset,end)),end===value.byteLength);
   }
 }
 function stagedByteLimit(options:Pick<ComputeOptions,'maxStagedBytes'>):number {
@@ -232,11 +243,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   if (access && options.tools)
     throw new ExecutionError('SCOPE_DENIED','Declared computation cannot receive a child-tool broker.');
   let reads = 0,writesAttempted=0;
-  const moduleEntries=Object.entries(modules);
-  if (moduleEntries.length > (access?16:32) || moduleEntries.some(([id, source]) => !moduleSpecifierPattern.test(id) ||
-      typeof source !== 'string' || !isWellFormedUnicode(source) || textEncoder.encode(source).byteLength > MAX_MESSAGE_BYTES) ||
-    (access&&moduleEntries.reduce((total,[,source])=>total+textEncoder.encode(source).byteLength,0)>512*1024))
-    throw new ExecutionError('INVALID_INPUT', 'Compute modules must be explicit, version-pinned, and bounded.');
+  computeSources('',modules,!!access);
   const controller = new AbortController();
   const deadline = Date.now() + timeout;
   const expired = captureElapsedDeadline(deadline);
@@ -601,12 +608,27 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
   let runId: string | undefined;
   let nextId = 0;
   let maxRead=0;
+  let startup:{settings:Record<string,unknown>;sources:{name:string|null;stream:ComputeByteStream}[]}|undefined;
+  let closed=false;
   const pending = new Map<number, WorkerPending>();
+  const finish = (terminal:Record<string,unknown>) => {
+    if(closed)return;
+    closed=true;
+    startup=undefined;
+    endpoint.onmessage=null;
+    const cancelled=new ExecutionError('CANCELLED','The original compute run closed.');
+    for(const entry of pending.values())entry.reject(cancelled);
+    pending.clear();
+    try {endpoint.postMessage({runId,...terminal});}
+    catch { /* The controller deadline still settles a disconnected Worker. */ }
+  };
   const request = (kind: string, name: string, args: unknown[],writes?:ComputeWrite[]): Promise<unknown> => new Promise((resolve, reject) => {
     const id = ++nextId;
     pending.set(id,{resolve,reject,read:kind==='fs'&&name==='read'});
     try {
-      endpoint.postMessage({type:'broker',runId,id,kind,name,args});
+      const request={type:'broker',runId,id,kind,name,args};
+      json(request);
+      endpoint.postMessage(request);
       if(writes){
         for(const [index,write] of writes.entries()){
           if(write.bytes)sendComputeFrames(write.bytes,(offset,part)=>
@@ -615,14 +637,62 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
         endpoint.postMessage({type:'write-end',runId,id});
       }
     }
-    catch {
+    catch(error) {
       pending.delete(id);
-      reject(new ExecutionError('UNSUPPORTED_INTERFACE','The compute controller could not receive its broker request.'));
+      reject(error instanceof ExecutionError?error:
+        new ExecutionError('UNSUPPORTED_INTERFACE','The compute controller could not receive its broker request.'));
     }
   });
   endpoint.onmessage = event => {
     const message = event.data as Record<string, unknown>;
-    if(!message||typeof message!=='object'||Array.isArray(message))return;
+    if(!message||typeof message!=='object'||Array.isArray(message)||!isCanonicalUuid(message.runId,4))return;
+    if(runId&&message.runId!==runId)return;
+    if(!runId||startup){
+      try{
+        if(!runId){
+          if(message.type!=='start')return;
+          runId=message.runId;
+          json(message);
+          const scoped=!!message.fileAccess;
+          if(!Array.isArray(message.resources)||message.resources.length<1||message.resources.length>(scoped?17:33))
+            throw new ExecutionError('INVALID_INPUT','Malformed compute startup resources.');
+          const names=new Set<string>();
+          let moduleBytes=0;
+          const sources=message.resources.map((resource:{name?:unknown;size?:unknown},index:number)=>{
+            const name=resource?.name,size=resource?.size;
+            if(!resource||Object.keys(resource).sort().join(',')!=='name,size'||
+              (index===0?name!==null:typeof name!=='string'||!moduleSpecifierPattern.test(name)||names.has(name))||
+              typeof size!=='number'||!Number.isSafeInteger(size)||size<0||size>MAX_MESSAGE_BYTES)
+              throw new ExecutionError('INVALID_INPUT','Compute startup resource is malformed.');
+            if(typeof name==='string'){
+              names.add(name);moduleBytes+=size;
+              if(scoped&&moduleBytes>512*1024)throw new ExecutionError('LIMIT_EXCEEDED','Compute startup modules exceed their byte budget.');
+            }
+            return {name:name as string|null,stream:new ComputeByteStream(size,MAX_MESSAGE_BYTES)};
+          });
+          startup={settings:message,sources};
+          endpoint.postMessage({type:'ready',runId});
+          return;
+        }
+        const {settings,sources}=startup!;
+        if(message.type==='startup-frame'){
+          const index=message.index,first=sources.findIndex(resource=>!resource.stream.complete);
+          if(typeof index!=='number'||index<0||index!==first||Object.keys(message).sort().join(',')!=='bytes,index,offset,runId,type')
+            throw new ExecutionError('INVALID_INPUT','Compute startup byte frame is out of order.');
+          sources[index]!.stream.append(message.offset,message.bytes);
+          return;
+        }
+        if(message.type!=='start-end'||sources.some(resource=>!resource.stream.complete))
+          throw new ExecutionError('INVALID_INPUT','Compute startup ended before all resources arrived.');
+        startup=undefined;
+        const js=textDecoder.decode(sources[0]!.stream.value);
+        const modules=Object.fromEntries(sources.slice(1).map(resource=>[resource.name!,textDecoder.decode(resource.stream.value)]));
+        launch(settings,js,modules);
+      }catch(error){
+        finish({type:'error',code:error instanceof ExecutionError?error.code:'INVALID_INPUT',message:'Compute startup validation failed.'});
+      }
+      return;
+    }
     if (message.type === 'reply'||message.type==='read-frame') {
       if(!runId||message.runId!==runId||typeof message.id!=='number')return;
       const entry = pending.get(message.id);
@@ -633,7 +703,8 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
             if(entry.stream||Object.hasOwn(message,'value'))throw new ExecutionError('INVALID_INPUT','Duplicate compute read header.');
             entry.stream=new ComputeByteStream(message.byteLength,maxRead);
           }else{
-            if(!entry.stream)throw new ExecutionError('INVALID_INPUT','Compute read frame arrived before its header.');
+            if(!entry.stream||Object.keys(message).sort().join(',')!=='bytes,id,offset,runId,type')
+              throw new ExecutionError('INVALID_INPUT','Compute read frame does not match its header.');
             entry.stream.append(message.offset,message.bytes);
           }
           if(entry.stream.complete){pending.delete(message.id);entry.resolve(entry.stream.value);}
@@ -644,12 +715,15 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
       if(message.type!=='reply'||typeof message.ok!=='boolean'||entry.stream){
         entry.reject(new ExecutionError('INVALID_INPUT','Malformed compute broker reply.'));return;
       }
+      try { json(message); }
+      catch(error){ entry.reject(error);return; }
       message.ok ? entry.resolve(message.value) : entry.reject(new ExecutionError(String(message.code ?? 'PROVIDER_REJECTED'), String(message.message ?? 'Broker rejected.'),
         message.effectState as ExecutionError['effectState'] | undefined));
       return;
     }
-    if (message.type!=='start'||runId||!isCanonicalUuid(message.runId,4))return;
-    runId = message.runId;
+    finish({type:'error',code:'INVALID_INPUT',message:'Unexpected compute controller message.'});
+  };
+  function launch(message:Record<string,unknown>,js:string,modules:Record<string,string>):void {
     const files: ComputeFileBroker = {
       revision: () => request('fs', 'revision', []) as Promise<string>,
       read: p => request('fs', 'read', [p]) as Promise<Uint8Array>,
@@ -658,27 +732,19 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
         [writes.map(w=>({path:w.path,size:w.bytes?.byteLength??null})),revision],writes) as Promise<{revision:string}>,
     };
     const tools: ComputeToolBroker = { call: (name, args) => request('tool', name, [args]) };
-    const finish = (terminal:Record<string,unknown>) => {
-      endpoint.onmessage=null;
-      const cancelled=new ExecutionError('CANCELLED','The original compute run closed.');
-      for(const entry of pending.values())entry.reject(cancelled);
-      pending.clear();
-      try {endpoint.postMessage({runId,...terminal});}
-      catch { /* The controller deadline still settles a disconnected Worker. */ }
-    };
     const numberField=(value:unknown)=>typeof value==='number'?value:NaN;
     maxRead=numberField(message.maxReadBytes);
     if(!Number.isSafeInteger(maxRead)||maxRead<1||maxRead>(message.fileAccess?MAX_FILE_BYTES:MAX_MESSAGE_BYTES)){
       finish({type:'error',code:'INVALID_INPUT',message:'Malformed compute read budget.'});return;
     }
-    void executeCompute({ js: message.js as string, timeoutMs: numberField(message.timeoutMs), files,
+    void executeCompute({js,timeoutMs:numberField(message.timeoutMs),files,
       ...(message.allowTools === true ? {tools} : {}),
-      fileAccess: message.fileAccess as ComputeFileAccess | undefined, modules: message.modules as Record<string, string> | undefined,
+      fileAccess:message.fileAccess as ComputeFileAccess|undefined,modules,
       memoryLimitBytes: numberField(message.memoryLimitBytes), maxReadBytes:maxRead,maxStagedBytes: numberField(message.maxStagedBytes) })
       .then(({result,consoleOutput})=>finish({type:'result',result,consoleOutput}),
         error=>finish({type:'error',code:error instanceof ExecutionError?error.code:'PROVIDER_REJECTED',
           message:error instanceof ExecutionError?error.message.slice(0,500):'Compute failed.'}));
-  };
+  }
 }
 
 export interface ComputeWorkerLike extends ComputeWorkerEndpoint { terminate(): void; onerror: ((event: ErrorEvent) => void) | null }
@@ -704,6 +770,8 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
     const expired = captureElapsedDeadline(deadline);
     const maxRead=readByteLimit(options),readView=new ComputeReadView(maxRead,!!options.fileAccess);
     const maxStaged=stagedByteLimit(options);
+    const sources=computeSources(options.js,options.modules??{},!!options.fileAccess);
+    let startupPhase:'waiting'|'sending'|'started'='waiting';
     let hostReads=0;
     let writeSeen=false;
     let stagedTransfer:ReturnType<typeof declaredWriteTransfer>|undefined;
@@ -741,6 +809,24 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
         stop('INVALID_INPUT','Compute Worker sent a malformed message.');return;
       }
       if(message.runId!==runId)return;
+      if(message.type==='ready'){
+        if(startupPhase!=='waiting'||Object.keys(message).sort().join(',')!=='runId,type'){
+          stop('INVALID_INPUT','Compute Worker sent a repeated or malformed startup acknowledgement.');return;
+        }
+        startupPhase='sending';
+        try{
+          for(const [index,resource] of sources.entries())sendComputeFrames(resource.bytes,(offset,part)=>{
+            if(!done)worker.postMessage({type:'startup-frame',runId,index,offset,bytes:part});
+          });
+          if(done)return;
+          startupPhase='started';
+          worker.postMessage({type:'start-end',runId});
+        }catch{stop('UNSUPPORTED_INTERFACE','The compute Worker could not receive its original startup resources.');}
+        return;
+      }
+      if(startupPhase!=='started'&&message.type!=='error'){
+        stop('INVALID_INPUT','Compute Worker replied before startup was complete.');return;
+      }
       if(message.type==='write-frame'||message.type==='write-end'){
         const transfer=stagedTransfer;
         try{
@@ -749,18 +835,21 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
           if(message.type==='write-frame'){
             const index=message.index;
             const first=transfer.files.findIndex(file=>file.stream!==null&&!file.stream.complete);
-            if(typeof index!=='number'||index<0||index!==first)
+            if(typeof index!=='number'||index<0||index!==first||Object.keys(message).sort().join(',')!=='bytes,id,index,offset,runId,type')
               throw new ExecutionError('INVALID_INPUT','Compute write frame is out of file order.');
             transfer.files[index]!.stream!.append(message.offset,message.bytes);
             return;
           }
-          if(transfer.files.some(file=>file.stream!==null&&!file.stream.complete))
+          if(Object.keys(message).sort().join(',')!=='id,runId,type'||transfer.files.some(file=>file.stream!==null&&!file.stream.complete))
             throw new ExecutionError('INVALID_INPUT','Compute write transfer ended before every declared byte arrived.');
           stagedTransfer=undefined;
           queueBroker(transfer.id,'fs','writeBatch',
             [transfer.files.map(file=>({path:file.path,bytes:file.stream?.value??null})),transfer.revision]);
         }catch(error){const failure=safeError(error);stop(failure.code,failure.message);}
         return;
+      }
+      try{json(message);}catch(error){
+        const failure=safeError(error);stop(failure.code,failure.message);return;
       }
       if((message.type==='result'||message.type==='error')&&pending.size){
         stop('INVALID_INPUT','Compute Worker returned before its broker requests settled.');return;
@@ -873,10 +962,15 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
               });
             }else{
               pending.delete(id);
-              worker.postMessage({ type: 'reply', runId, id, ok: true, value });
+              const reply={type:'reply',runId,id,ok:true,value};
+              json(reply);
+              worker.postMessage(reply);
             }
           }
-          catch { stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its broker reply.'); }
+          catch(error) {
+            if(error instanceof ExecutionError)stop(error.code,error.message);
+            else stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its broker reply.');
+          }
         }
       }).catch(error => {
         pending.delete(id);
@@ -891,8 +985,11 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
       });
     }
     try{
-      worker.postMessage({ type: 'start', runId, js: options.js, timeoutMs: timeout, modules: options.modules ?? {}, allowTools: !!options.tools, fileAccess: options.fileAccess, memoryLimitBytes: options.memoryLimitBytes ?? 32 * 1024 * 1024,
-        maxReadBytes:maxRead,maxStagedBytes:maxStaged });
+      const start={type:'start',runId,timeoutMs:timeout,allowTools:!!options.tools,fileAccess:options.fileAccess,
+        resources:sources.map(resource=>({name:resource.name,size:resource.bytes.byteLength})),memoryLimitBytes:options.memoryLimitBytes??32*1024*1024,
+        maxReadBytes:maxRead,maxStagedBytes:maxStaged};
+      json(start);
+      worker.postMessage(start);
     }catch{stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its startup message.');}
   }) };
 }
