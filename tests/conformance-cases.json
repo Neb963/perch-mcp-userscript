@@ -225,6 +225,14 @@
       "description": "Verify exact continuation across both cursor formats and reject a replaced manifest"
     },
     {
+      "id": "FS-001:private-range-original-manifest",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R31 a private Base64 read pins one manifest without loading it into the editor",
+      "description": "Check that private ranges and missing file receipts share one verified manifest without an editor manifest read"
+    },
+    {
       "id": "AUTH-003:save-window",
       "clauses": ["AUTH-003"],
       "tier": "Unit",

@@ -1,6 +1,6 @@
 import {backupSigningProof,type BackupProof} from './backup-signing.js';
-import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, utf8, type BindingManifestPage, type BindingManifestRequest,
-  type BindingRangeRequest, type BindingRangeResult, type KeyValueStore } from "./native-types.js";
+import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, utf8, type BindingCurrentRange, type BindingCurrentRangeRequest,
+  type BindingManifestPage, type BindingManifestRequest, type BindingRangeRequest, type BindingRangeResult, type KeyValueStore } from "./native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
 import { combineTransactionFences,withTransactionFence, type LocalAuthorityGeneration, type TransactionFence } from "./local-authority.js";
 import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope, type VerifiedOperationJournal } from "./storage-scope.js";
@@ -192,17 +192,40 @@ function bindingLocalPath(value:unknown):value is string{
   if(typeof value!=='string'||value.length>512||!['scratch/','imports/'].some(prefix=>value.startsWith(prefix)))return false;
   try{return canonicalPath(value)===value;}catch{return false;}
 }
-function validReadRange(value:unknown):value is BindingRangeRequest{
+const manifestDigestPattern=/^v1:[a-f0-9]{64}$/;
+const localRevisionPattern=/^(?:0|[1-9][0-9]{0,15}):[a-f0-9]{64}$/;
+const rangeFileErrors=new Set(['FILE_NOT_FOUND','INVALID_INPUT','STALE_REVISION']);
+function validReadRange(value:unknown):value is BindingRangeRequest|BindingCurrentRangeRequest{
   if(!value||typeof value!=='object'||Array.isArray(value))return false;
   const row=value as Record<string,unknown>;
-  if(Object.keys(row).some(key=>!['operationId','path','offset','length','manifestDigest','ifSha256'].includes(key))||
+  if(Object.keys(row).some(key=>!['operationId','path','offset','length','manifestDigest','ifSha256','direct','expectedLocalRevision'].includes(key))||
     !isCanonicalUuid(row.operationId)||
     !bindingLocalPath(row.path)||
     typeof row.offset!=='number'||!Number.isSafeInteger(row.offset)||row.offset<0||row.offset>maxFileBytes||
     typeof row.length!=='number'||!Number.isSafeInteger(row.length)||row.length<1||row.length>chunkBytes||
-    typeof row.manifestDigest!=='string'||!/^v1:[a-f0-9]{64}$/.test(row.manifestDigest)||
+    (row.manifestDigest!==undefined||row.direct!==true)&&
+      (typeof row.manifestDigest!=='string'||!manifestDigestPattern.test(row.manifestDigest))||
+    row.direct!==undefined&&row.direct!==true||
+    row.expectedLocalRevision!==undefined&&(row.direct!==true||typeof row.expectedLocalRevision!=='string'||
+      !localRevisionPattern.test(row.expectedLocalRevision))||
     row.ifSha256!==undefined&&(typeof row.ifSha256!=='string'||!(/^[a-f0-9]{64}$/.test(row.ifSha256))))return false;
   return true;
+}
+function verifiedLocalRevision(value:unknown):value is BindingCurrentRange['revision']{
+  if(!value||typeof value!=='object')return false;
+  const row=value as Record<string,unknown>;
+  return row.verified===true&&typeof row.value==='string'&&localRevisionPattern.test(row.value);
+}
+function decodeBindingPage(value:unknown,request:Pick<BindingRangeRequest,'offset'|'length'|'ifSha256'>):BindingRangeResult{
+  const row=value as {data?:unknown;sha256?:unknown;totalBytes?:unknown}|null;
+  if(!row||typeof row.data!=='string'||row.data.length>4*Math.ceil(request.length/3)||
+    typeof row.sha256!=='string'||!/^[a-f0-9]{64}$/.test(row.sha256)||request.ifSha256&&row.sha256!==request.ifSha256||
+    typeof row.totalBytes!=='number'||!Number.isSafeInteger(row.totalBytes)||row.totalBytes<request.offset||row.totalBytes>maxFileBytes)
+    throw new BrowserError('STORAGE_CORRUPT','The Binding range acknowledgement is invalid.');
+  const bytes=base64ToBytes(row.data);
+  if(bytes.length!==Math.min(request.length,row.totalBytes-request.offset)||bytesToBase64(bytes)!==row.data)
+    throw new BrowserError('STORAGE_CORRUPT','The Binding range bytes differ from the original acknowledgement.');
+  return {bytes,sha256:row.sha256,totalBytes:row.totalBytes};
 }
 const manifestQuery=filesystemV2Schemas.list_files.omit({cursor:true});
 function validManifestRequest(value:unknown):value is BindingManifestRequest{
@@ -343,10 +366,23 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           const view=await objects.localView();
           let value:unknown=null;
           if(range){
-            if(view.manifestDigest!==range.manifestDigest)
+            const direct='direct' in range;
+            if((!direct||range.manifestDigest!==undefined)&&view.manifestDigest!==range.manifestDigest)
               throw new BrowserError('STALE_REVISION','The original range manifest is unavailable.');
-            const page=await view.readRange(range.path,range.offset,range.length,range.ifSha256);
-            value={data:bytesToBase64(page.bytes),sha256:page.sha256,totalBytes:page.totalBytes};
+            if(direct&&range.expectedLocalRevision&&range.expectedLocalRevision!==view.revision.value)
+              throw new BrowserError('STALE_REVISION','Private file revision changed.');
+            if(view.manifestDigest){
+              await view.verifyManifest();
+              let file:unknown;
+              try{
+                const page=await view.readRange(range.path,range.offset,range.length,range.ifSha256);
+                file={data:bytesToBase64(page.bytes),sha256:page.sha256,totalBytes:page.totalBytes};
+              }catch(error){
+                if(!direct||!(error instanceof BrowserError)||!rangeFileErrors.has(error.code))throw error;
+                file={error:{code:error.code,message:error.message}};
+              }
+              value=direct?{manifestDigest:view.manifestDigest,revision:view.revision,file}:file;
+            }
           }else if(listing&&view.manifestDigest){
             await view.verifyManifest();
             const matches=fileListingSelector(listing.query,listing.after);
@@ -1045,15 +1081,23 @@ export class BackgroundStateClient implements KeyValueStore {
     if(this.alias?.epochPrefix!==epochPrefix)
       throw new BrowserError('BINDING_MISMATCH','Byte ranges require the exact current Binding.');
     const reply=await this.ask('read_range',epochPrefix,request);
-    const row=reply.ok?reply.value as {data?:unknown;sha256?:unknown;totalBytes?:unknown}|null:undefined;
-    if(!row||typeof row.data!=='string'||row.data.length>4*Math.ceil(request.length/3)||
-      typeof row.sha256!=='string'||!/^[a-f0-9]{64}$/.test(row.sha256)||request.ifSha256&&row.sha256!==request.ifSha256||
-      typeof row.totalBytes!=='number'||!Number.isSafeInteger(row.totalBytes)||row.totalBytes<request.offset||row.totalBytes>maxFileBytes)
-      throw new BrowserError('STORAGE_CORRUPT','The Binding range acknowledgement is invalid.');
-    const bytes=base64ToBytes(row.data);
-    if(bytes.length!==Math.min(request.length,row.totalBytes-request.offset)||bytesToBase64(bytes)!==row.data)
-      throw new BrowserError('STORAGE_CORRUPT','The Binding range bytes differ from the original acknowledgement.');
-    return {bytes,sha256:row.sha256,totalBytes:row.totalBytes};
+    return decodeBindingPage(reply.ok?reply.value:undefined,request);
+  }
+  async readCurrentBindingRange(epochPrefix:string,request:BindingCurrentRangeRequest):Promise<BindingCurrentRange|null>{
+    if(this.alias?.epochPrefix!==epochPrefix)
+      throw new BrowserError('BINDING_MISMATCH','Byte ranges require the exact current Binding.');
+    const reply=await this.ask('read_range',epochPrefix,request);
+    if(reply.ok&&reply.value===null&&!request.manifestDigest)return null;
+    const page=reply.ok?reply.value as {manifestDigest?:unknown;revision?:unknown;file?:unknown}|null:undefined;
+    if(!page||typeof page.manifestDigest!=='string'||!manifestDigestPattern.test(page.manifestDigest)||
+      request.manifestDigest&&page.manifestDigest!==request.manifestDigest||!verifiedLocalRevision(page.revision)||
+      request.expectedLocalRevision&&request.expectedLocalRevision!==page.revision.value)
+      throw new BrowserError('STORAGE_CORRUPT','The original Binding range manifest is unavailable.');
+    const file=page.file as {error?:{code?:unknown;message?:unknown}}|null;
+    const error=file?.error;
+    if(typeof error?.code==='string'&&rangeFileErrors.has(error.code)&&typeof error.message==='string'&&error.message.length<=256)
+      return {manifestDigest:page.manifestDigest,revision:page.revision,file:{error:{code:error.code,message:error.message}}};
+    return {manifestDigest:page.manifestDigest,revision:page.revision,file:decodeBindingPage(page.file,request)};
   }
   async snapshotBindingManifest(epochPrefix:string,request:BindingManifestRequest):Promise<BindingManifestPage|null>{
     if(this.alias?.epochPrefix!==epochPrefix)
@@ -1062,8 +1106,8 @@ export class BackgroundStateClient implements KeyValueStore {
     if(reply.ok&&reply.value===null)return null;
     const page=reply.ok?reply.value as Partial<BindingManifestPage>|undefined:undefined;
     const matches=fileListingSelector(request.query,request.after);
-    if(!page||typeof page.manifestDigest!=='string'||!/^v1:[a-f0-9]{64}$/.test(page.manifestDigest)||
-      page.revision?.verified!==true||typeof page.revision.value!=='string'||!/^\d{1,16}:[a-f0-9]{64}$/.test(page.revision.value)||
+    if(!page||typeof page.manifestDigest!=='string'||!manifestDigestPattern.test(page.manifestDigest)||
+      !verifiedLocalRevision(page.revision)||
       typeof page.afterExists!=='boolean'||(!request.after&&!page.afterExists)||!Array.isArray(page.files)||
       page.files.length>(request.query.limit??100)+1||page.files.some((file,i)=>!file||!bindingLocalPath(file.path)||!matches(file.path)||
         (i>0&&page.files![i-1]!.path>=file.path)||typeof file.sha256!=='string'||!/^[a-f0-9]{64}$/.test(file.sha256)||

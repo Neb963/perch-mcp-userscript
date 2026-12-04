@@ -181,7 +181,7 @@ test('REM-R31 the range broker verifies exactly two fresh proofs and discloses n
   const epochPrefix=key().slice(0,-':root:local'.length),bindingPrefix=epochPrefix.split(':epoch:')[0]!;
   const objects=new BoundObjectStore(store,{epochPrefix,bindingPrefix,epoch:scope.epoch,readOnly:false,assertCurrent:()=>undefined},64*1024*1024);
   await objects.put('local',utf8.encode(JSON.stringify({version:1,files:{'scratch/target':'AAEC','scratch/unrelated':'Mw=='},generation:1})));
-  const {manifestDigest}=await objects.localView();
+  const {manifestDigest,revision}=await objects.localView();
   assert.ok(manifestDigest);
   let proofs=0,revokeAt=0;
   const operationId=crypto.randomUUID(),grantId=crypto.randomUUID(),deadlineMs=Date.now()+60_000;
@@ -220,6 +220,33 @@ test('REM-R31 the range broker verifies exactly two fresh proofs and discloses n
   assert.equal((await send({...request,path:'main.pjs'})).code,'INVALID_INPUT');
   assert.equal((await send({...request,manifestDigest:'v1:'+'0'.repeat(64)})).code,'STALE_REVISION');
   assert.deepEqual(store.chunks,[]);
+
+  const {manifestDigest:_,...unpinned}=request;
+  const direct={...unpinned,direct:true,expectedLocalRevision:revision.value};
+  proofs=0;
+  assert.deepEqual((await send(direct)).value,{manifestDigest,revision,file:{data:'AQI=',sha256:hash,totalBytes:3}});
+  assert.equal(proofs,2);
+  assert.deepEqual(store.chunks,[chunk]);
+  store.chunks=[];proofs=0;
+  const absent=await send({...direct,path:'scratch/missing'});
+  assert.deepEqual(absent.value,{manifestDigest,revision,file:{error:{code:'FILE_NOT_FOUND',message:'Binding-local file does not exist.'}}});
+  assert.equal(proofs,2);
+  assert.deepEqual(store.chunks,[]);
+  assert.equal((await send({...direct,expectedLocalRevision:'1:'+'0'.repeat(64)})).code,'STALE_REVISION');
+  proofs=0;revokeAt=2;
+  const revoked=await send(direct);
+  assert.equal(revoked.code,'SCOPE_DENIED');
+  assert.equal(revoked.value,undefined);
+  assert.equal(proofs,2);
+  const original=await store.get<{manifestDigest:string}>(key());
+  assert.ok(original);
+  const {manifestDigest:__,...legacy}=original;
+  await store.set(key(),legacy);
+  proofs=0;revokeAt=0;store.chunks=[];
+  assert.equal((await send(direct)).value,null);
+  assert.equal(proofs,2);
+  assert.deepEqual(store.chunks,[]);
+  assert.deepEqual(await store.get(key()),legacy);
 });
 
 test('REM-R31 manifest snapshots bound metadata and require the current original Operation twice',async()=>{

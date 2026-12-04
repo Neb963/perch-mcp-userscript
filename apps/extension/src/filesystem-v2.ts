@@ -5,7 +5,7 @@ import { filePublicationPayload, type FilePublication } from '../../../packages/
 import { assertNoFilePathConflicts, assertNoPathCollisions } from '../../../packages/contracts/src/paths.js';
 import { isCanonicalUuid } from '../../../packages/contracts/src/uuid.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, encodeSourceText, equalBytes, utf8,
-  type FileWrite, type PublicationProgress } from './native-types.js';
+  type FileWrite, type KeyValueStore, type PublicationProgress } from './native-types.js';
 import {checkTransfer,assertOpenTransferPrefix,transferDeadlineFence,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation,type TransferPublication} from './transfer-state.js';
 import type { VirtualFileSystem, WorkspaceSnapshot } from './vfs.js';
 import type { ActiveSegmentPermit } from './segment-invocation.js';
@@ -104,6 +104,10 @@ function filePage(item:ReadItem,selected:Uint8Array,sha256:string,totalBytes:num
     content:encoding==='base64'?bytesToBase64(selected):text(selected),
     next:end<totalBytes?{unit:'bytes' as const,offset:end,length:Math.min(chunkBytes,totalBytes-end),ifSha256:sha256}:null};
 }
+function binaryPage(item:ReadItem,available:number){
+  const range=item.range?.unit==='bytes'?item.range:undefined;
+  return {offset:range?.offset??0,length:Math.min(range?.length??chunkBytes,Math.max(1,Math.floor(available/2)))};
+}
 async function fileResult(item: ReadItem, bytes: Uint8Array, available: number) {
   const sha256 = await digest(bytes);
   if (item.ifSha256 && item.ifSha256 !== sha256) throw new BrowserError('STALE_REVISION', 'Selected file digest changed.');
@@ -142,6 +146,14 @@ export class FilesystemV2 {
   }
   async read(args: FilesystemArgs<'read'>, scope: FilesystemCallScope) {
     requireDistinctPaths(args.files.map(file => file.path));
+    const available=Math.floor(inlineBudget/args.files.length);
+    const epochPrefix=this.vfs.scope?.epochPrefix;
+    const readCurrent=this.vfs.store.readCurrentBindingRange?.bind(this.vfs.store);
+    if(epochPrefix&&isCanonicalUuid(scope.operationId)&&readCurrent&&
+      !args.expectedSourceRevision&&args.files.every(item=>!nativePath(item.path)&&item.encoding==='base64'&&(!item.range||item.range.unit==='bytes'))){
+      const selected=await this.readPrivateRanges(args,scope,epochPrefix,available,readCurrent);
+      if(selected)return selected;
+    }
     const nativePaths = args.files.filter(file => nativePath(file.path)).map(file => file.path);
     const local = await this.vfs.localView();
     if (args.expectedLocalRevision && local.revision.value !== args.expectedLocalRevision)
@@ -151,13 +163,11 @@ export class FilesystemV2 {
       throw new BrowserError('STALE_REVISION', 'Native source revision changed.');
     const native = full ? new Map(Object.entries(full.files)) :
       nativePaths.length ? await this.vfs.adapter.readSelectedSource(nativePaths) : new Map();
-    const available=Math.floor(inlineBudget/args.files.length);
     const files = [];
     for (const item of args.files) {
       try {
         if(!nativePath(item.path)&&item.encoding==='base64'&&(!item.range||item.range.unit==='bytes')){
-          const offset=item.range?.offset??0;
-          const length=Math.min(item.range?.length??chunkBytes,Math.max(1,Math.floor(available/2)));
+          const {offset,length}=binaryPage(item,available);
           const page=await local.readRange(item.path,offset,length,item.ifSha256,scope.operationId);
           files.push(filePage(item,page.bytes,page.sha256,page.totalBytes,offset));
           continue;
@@ -173,6 +183,30 @@ export class FilesystemV2 {
     await scope.assertCurrent();
     return {files, sourceRevision: {value: full?.revision ?? null, verified: !!full},
       localRevision: local.revision};
+  }
+  private async readPrivateRanges(args:FilesystemArgs<'read'>,scope:FilesystemCallScope,epochPrefix:string,available:number,
+      readCurrent:NonNullable<KeyValueStore['readCurrentBindingRange']>){
+    const files=[];
+    let manifestDigest:string|undefined,revision:{value:string;verified:true}|undefined;
+    for(const item of args.files){
+      const {offset,length}=binaryPage(item,available);
+      const page=await readCurrent(epochPrefix,{direct:true,operationId:scope.operationId,
+        path:item.path,offset,length,...(manifestDigest?{manifestDigest}:{}),...(item.ifSha256?{ifSha256:item.ifSha256}:{}),
+        ...(args.expectedLocalRevision?{expectedLocalRevision:args.expectedLocalRevision}:{})});
+      if(!page){
+        if(manifestDigest)throw new BrowserError('STALE_REVISION','The private manifest changed during the read.');
+        return null;
+      }
+      if(manifestDigest&&(page.manifestDigest!==manifestDigest||page.revision.value!==revision?.value))
+        throw new BrowserError('STALE_REVISION','The private manifest changed during the read.');
+      manifestDigest=page.manifestDigest;
+      revision=page.revision;
+      const file=page.file;
+      files.push('error' in file?{path:item.path,error:file.error}:filePage(item,file.bytes,file.sha256,file.totalBytes,offset));
+    }
+    if(!revision)return null;
+    await scope.assertCurrent();
+    return {files,sourceRevision:{value:null,verified:false},localRevision:revision};
   }
   async list(args: FilesystemArgs<'list_files'>, scope: FilesystemCallScope) {
     const {cursor, ...query} = args;

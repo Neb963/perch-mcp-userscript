@@ -97,6 +97,42 @@ test('REM-R31 listing pins the verified snapshot cursor and preserves an existin
   await assert.rejects(f.filesystem.list({...query,cursor:current.nextCursor!},scope),{code:'STALE_REVISION'});
 });
 
+test('REM-R31 a private Base64 read pins one manifest without loading it into the editor',async t=>{
+  const f=await fixture(0);
+  const path='scratch/target';
+  await f.filesystem.run('write',{files:[{path,encoding:'base64',content:'AQID',ifAbsent:true}]},f.scope);
+  const local=await f.vfs.localView();
+  const {manifestDigest,revision}=local;
+  assert.ok(manifestDigest);
+  t.mock.method(f.vfs,'localView',async()=>{throw new Error('Editor loaded a complete manifest.');});
+  const scope={...f.scope,operationId:crypto.randomUUID()};
+  let observed:string[]=[];
+  let replace=false;
+  (f.store as KeyValueStore).readCurrentBindingRange=async(prefix,request)=>{
+    assert.equal(prefix,f.vfs.scope?.epochPrefix);
+    assert.equal(request.operationId,scope.operationId);
+    assert.equal(request.expectedLocalRevision,revision.value);
+    observed.push(request.path);
+    if(request.path==='scratch/missing'){
+      assert.equal(request.manifestDigest,undefined);
+      return {manifestDigest,revision,file:{error:{code:'FILE_NOT_FOUND',message:'Binding-local file does not exist.'}}};
+    }
+    assert.equal(request.manifestDigest,manifestDigest);
+    const file=await local.readRange(path,request.offset,request.length);
+    return {manifestDigest:replace?'v1:'+'0'.repeat(64):manifestDigest,revision,file};
+  };
+  const args={expectedLocalRevision:revision.value,files:[{path:'scratch/missing',encoding:'base64' as const},
+    {path,encoding:'base64' as const,range:{unit:'bytes' as const,offset:1,length:2}}]};
+  const actual=await f.filesystem.read(args,scope);
+  assert.deepEqual(actual.files,[{path:'scratch/missing',error:{code:'FILE_NOT_FOUND',message:'Binding-local file does not exist.'}},
+    {path,encoding:'base64',content:'AgM=',totalBytes:3,returnedBytes:2,offset:1,sha256:await digest(Uint8Array.of(1,2,3)),next:null}]);
+  assert.deepEqual(actual.localRevision,revision);
+  assert.deepEqual(observed,['scratch/missing',path]);
+  replace=true;observed=[];
+  await assert.rejects(f.filesystem.read(args,scope),{code:'STALE_REVISION'});
+  assert.deepEqual(observed,['scratch/missing',path]);
+});
+
 test('long minified lines continue with digest and same-size edits invalidate the requested range', async () => {
   const f = await fixture();
   f.edit('λ'.repeat(90_000));

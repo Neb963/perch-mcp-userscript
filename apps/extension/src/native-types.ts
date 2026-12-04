@@ -21,6 +21,14 @@ export interface MutationResult { status: 'SUCCEEDED' | 'PARTIAL' | 'UNKNOWN'; r
 export interface CapabilityReport { adapterVersion: 1; ready: boolean; identity?: NativeIdentity; sourceRead: boolean; sourceWrite: boolean; sourceWriteBlocked: string[]; nativeSave: boolean; preview: boolean; dirty: boolean; blocked: string[]; liveExternalWritesEnabled: boolean }
 export interface BindingRangeRequest {operationId:string;path:string;offset:number;length:number;manifestDigest:string;ifSha256?:string}
 export interface BindingRangeResult {bytes:Uint8Array;sha256:string;totalBytes:number}
+export type BindingCurrentRangeRequest = Omit<BindingRangeRequest,'manifestDigest'> & {
+  direct:true;manifestDigest?:string;expectedLocalRevision?:string;
+};
+export interface BindingCurrentRange {
+  manifestDigest:string;
+  revision:{value:string;verified:true};
+  file:BindingRangeResult|{error:{code:string;message:string}};
+}
 export interface BindingManifestRequest {operationId:string;query:FileListingQuery;after:string}
 export interface BindingManifestPage {
   manifestDigest:string;
@@ -39,6 +47,7 @@ export interface KeyValueStore {
   publishBindingRoot?(prefix:string,epoch:number,name:string,stageId:string,digest:string,
     fence?:TransactionFence,claim?:RootPublicationClaim,transfer?:{id:string;stage?:Transfer}):Promise<boolean>;
   readBindingRange?(epochPrefix:string,request:BindingRangeRequest):Promise<BindingRangeResult>;
+  readCurrentBindingRange?(epochPrefix:string,request:BindingCurrentRangeRequest):Promise<BindingCurrentRange|null>;
   snapshotBindingManifest?(epochPrefix:string,request:BindingManifestRequest):Promise<BindingManifestPage|null>;
   stageTransfer?(journalKey:string,args:unknown):Promise<unknown>;
   privateCompute?(journalKey:string,args:unknown):Promise<unknown>;
