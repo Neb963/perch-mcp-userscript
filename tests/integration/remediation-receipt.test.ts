@@ -347,6 +347,80 @@ for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} Regis
     }finally{await h.close();}
   });
 
+for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} retired Workspace accepts only its exact retained terminal receipt`,
+  {timeout:30000},async()=>{
+    const h=await createCapacityHarness(1,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',
+      ...(native?{CANONICAL_STORAGE_MODE:'native',BINARY_PAYLOADS_ENABLED:'true'}:{})},
+      {entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
+    try{
+      const f=h.fixtures[0]!,workspace=h.wns.get(h.wns.idFromName(f.workspaceId));
+      if(native)await activateSyntheticNative(h,f);
+      const registryFault=(body:Record<string,unknown>)=>h.internal(h.registry,'/__fixture_faults',body);
+      const operationId=String((await h.admit(f)).operationId);
+      const {operations}=await h.browser(f,'poll',{waitMs:0});
+      const [envelope]=operations as Record<string,unknown>[];
+      assert.equal(envelope?.operationId,operationId);
+      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+      const original={operationId,status:'SUCCEEDED',effectState:'NONE',data:{sample:'retained'}};
+      await registryFault({dropAckPath:'/internal/terminal',dropAcks:1000});
+      await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:original});
+      const backlog=()=>h.internal(workspace,'/__fixture_terminal_backlog',{});
+      assert.deepEqual(await backlog(),{pending:true,full:false});
+      const originalNotice=(await h.internal(h.registry,'/__fixture_reservation',{
+        workspaceId:f.workspaceId,generatorId:f.binding.generatorId,operationId,
+      })).notice as {receiptDigest:string};
+      assert.match(originalNotice.receiptDigest,/^[a-f0-9]{64}$/);
+      const missingId=String((await h.admit(f)).operationId);
+      const missingPoll=await h.browser(f,'poll',{waitMs:0});
+      assert.equal((missingPoll.operations as Record<string,unknown>[])[0]?.operationId,missingId);
+      await h.browser(f,'reply',{operationId:missingId,phase:'RUNNING'});
+      const missing={...original,operationId:missingId,data:{sample:'unacknowledged'}};
+      await h.browser(f,'reply',{operationId:missingId,phase:'SUCCEEDED',result:missing});
+      const legacy=await h.get(admin+'/legacy');
+      const removed=await h.request(admin+'/legacy/reset',{expectedRevision:legacy.expectedRevision});
+      assert.equal(removed.deletedWorkspaces,1);
+      await registryFault({dropAcks:0});
+      const priorActivity=(await h.get(admin+'/activity?workspaceId='+f.workspaceId)).items;
+      const preserved={workspaceId:f.workspaceId,operationId,status:'SUCCEEDED',tool:'read',
+        epoch:envelope.epoch,bindingRevision:envelope.bindingRevision,traceId:envelope.traceId,
+        receiptDigest:originalNotice.receiptDigest};
+      await assert.rejects(h.internal(h.registry,'/internal/terminal',preserved),
+        {status:409,message:/TERMINAL_SCOPE_RETIRED/});
+      await assert.rejects(h.internal(h.registry,'/internal/terminal',{...preserved,operationId:missingId}),
+        {status:409,message:/TERMINAL_RECONCILIATION_REQUIRED/});
+      await assert.rejects(h.internal(h.registry,'/internal/terminal/retired',{...preserved,receiptDigest:'f'.repeat(64)}),
+        {status:409,message:/TERMINAL_RECONCILIATION_REQUIRED/});
+      await assert.rejects(h.internal(h.registry,'/internal/terminal/retired',{...preserved,epoch:Number(preserved.epoch)+1}),
+        {status:409,message:/TERMINAL_RECONCILIATION_REQUIRED/});
+      await h.internal(workspace,'/__fixture_faults',{now:Date.now()+65_000});
+      await h.internal(workspace,'/__fixture_restart',{});
+      await h.internal(workspace,'/__fixture_alarm',{});
+      assert.deepEqual(await backlog(),{pending:true,full:false});
+      const route=admin+'/workspaces/'+f.workspaceId+'/terminal-reconciliation';
+      assert.equal((await h.mf.dispatchFetch('https://capacity.test'+route)).status,401);
+      const unknown=await h.mf.dispatchFetch('https://capacity.test'+admin+'/workspaces/unknown-synthetic-id/terminal-reconciliation',
+        {headers:{Authorization:'Bearer '+h.syntheticPairing().adminCredential}});
+      assert.equal(unknown.status,404);
+      const recovery=await h.get(route);
+      assert.equal(recovery.drainOnly,false);
+      const rows=recovery.records as Array<Record<string,unknown>>;
+      assert.equal(rows.length,1);
+      assert.equal(rows[0]?.operationId,missingId);
+      assert.equal(rows[0]?.reason,'TERMINAL_RECONCILIATION_REQUIRED');
+      assert.match(String(rows[0]?.receiptDigest),/^[a-f0-9]{64}$/);
+      assert.doesNotMatch(JSON.stringify(recovery),/unacknowledged|leaseCredential|executionCredential/);
+      await h.internal(workspace,'/__fixture_restart',{});
+      await registryFault({failBeforePath:'/internal/terminal'});
+      await h.internal(workspace,'/__fixture_alarm',{});
+      const faultPlan=await h.registry.fetch('https://internal/__fixture_faults');
+      assert.equal((await faultPlan.json() as {failBeforePath?:string}).failBeforePath,'/internal/terminal');
+      assert.deepEqual(await h.get(route),recovery);
+      assert.deepEqual((await h.status(f,operationId)).data,original);
+      assert.deepEqual((await h.status(f,missingId)).data,missing);
+      assert.deepEqual((await h.get(admin+'/activity?workspaceId='+f.workspaceId)).items,priorActivity);
+    }finally{await h.close();}
+  });
+
 test('REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold',async()=>{
   const {h,f,call:invoke}=await scopedFixture(false,false,1);
   try{

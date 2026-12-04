@@ -549,6 +549,18 @@ async function route(
     }));
   }
   const recoveryMatch = /^\/api\/v1\/admin\/workspaces\/([a-zA-Z0-9_-]+)\/recovery$/.exec(path);
+  const terminalReconciliation = /^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/terminal-reconciliation$/.exec(path);
+  if(terminalReconciliation){
+    if(request.method!=='GET')throw new ApiError('INVALID_INPUT','Terminal reconciliation is read-only.',405);
+    // The original Workspace may already be retired. Authenticate against
+    // the installation owner before opening its retained journal identity.
+    const authenticated=await registry(env).fetch(new Request(new URL(path,request.url),
+      {method:'GET',headers:request.headers}) as never) as unknown as Response;
+    if(!authenticated.ok)return authenticated;
+    try { await authenticated.body?.cancel(); } catch { /* The authority was already checked. */ }
+    const workspaceId=terminalReconciliation[1]!;
+    return json(await rpc(workspace(env,workspaceId),'/internal/terminal-reconciliation',{workspaceId}));
+  }
   const operationTrace = /^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/operation-diagnostics$/.exec(path);
   if(operationTrace){
     if(request.method!=='GET')throw new ApiError('INVALID_INPUT','Operation diagnostics are read-only.',405);

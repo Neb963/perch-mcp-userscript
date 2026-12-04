@@ -82,7 +82,7 @@ export class OperationIndex<T extends IndexedOperation> {
       }
     });
   }
-  private select(sql: string, ...args: number[]): Key[] { this.sync(); return this.db.query<Key>(sql,...args); }
+  private select(sql: string, ...args: (number|string)[]): Key[] { this.sync(); return this.db.query<Key>(sql,...args); }
   private load(rows: Key[]): T[] { return rows.map(({key}) => { const o=this.db.get<T>(key); if(!o)throw new Error("SQLITE_RECORD_CORRUPT"); return o; }); }
   obligationKeys():Key[] {
     this.sync();
@@ -97,7 +97,10 @@ export class OperationIndex<T extends IndexedOperation> {
   running():boolean {return this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase IN ('DISPATCHED','RUNNING') ORDER BY sequence LIMIT 1").length>0;}
   admittedExists():boolean {return this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1").length>0;}
   nextAdmitted():T|undefined {return this.load(this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1"))[0];}
-  pendingKeys():Key[] {return this.select("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 32");}
+  pendingKeys(excluded:readonly string[]=[]):Key[] {
+    const filter=excluded.length?` AND key NOT IN (${excluded.map(()=>'?').join(',')})`:'';
+    return this.select(`SELECT key FROM operation_index_v1 WHERE pending=1${filter} ORDER BY created LIMIT 32`,...excluded);
+  }
   pendingExists(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 1").length>0; }
   pendingFull(reserved=0): boolean {
     const remaining=MAX_PENDING_WORKSPACE_TERMINALS-reserved;

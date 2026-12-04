@@ -28,7 +28,7 @@ import {
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
 import {OperationEvidence,operationEvidenceCapacity} from './operation-evidence.js';
-import { MAX_ACTIVE_WORKSPACE_OPERATIONS, TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
+import { MAX_ACTIVE_WORKSPACE_OPERATIONS, MAX_PENDING_WORKSPACE_TERMINALS, TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
 import { terminalAcceptanceMatches, terminalDeliveryDigest, terminalDeliverySequence,
   type TerminalDeliveryAcceptance } from './terminal-delivery.js';
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
@@ -55,6 +55,11 @@ interface TransitionFence { id: string; bindingRevision: number; epoch: number; 
 const operatorRestoreTool = 'operator_source_restore';
 const operatorRestoreKey = 'operator-restore/v1';
 const legacyEvidenceMigrationKey='late-evidence-migration/v1';
+const terminalReconciliationKey='terminal-reconciliation/v1';
+type TerminalReconciliationReason='TERMINAL_RECONCILIATION_REQUIRED'|'TERMINAL_SEQUENCE_SETTLED';
+type TerminalReconciliationRecord={workspaceId:string;operationId:string;phase:string;observedAt:number;
+  reason:TerminalReconciliationReason;receiptDigest?:string};
+type TerminalReconciliation={records:TerminalReconciliationRecord[];drainOnly:boolean};
 type LegacyEvidenceProgress={
   version:1;
   stage:'BACKFILL'|'READY';
@@ -169,6 +174,7 @@ export class Workspace {
   private mediaPreparing=false;
   private images: ImageTransferHandler<Operation>;
   private terminalDrain?: Promise<void>;
+  private terminalReconciliation?: TerminalReconciliation;
   private alarmReconciliation:Promise<void>=Promise.resolve();
   private readonly alarmGeneration:WorkspaceAlarmGeneration;
   private scheduledAlarm?:{at:number;generation:number;mediaPending:boolean};
@@ -305,7 +311,7 @@ export class Workspace {
     }
     // Invalid public requests must not amplify maintenance work. An alarm or
     // next authorized request drains any pending canonical terminal state.
-    if(path==='/internal/operation-diagnostics')return response;
+    if(path==='/internal/operation-diagnostics'||path==='/internal/terminal-reconciliation')return response;
     if (response.ok && this.operations.migrating && path !== "/internal/sql-usage" && path !== "/internal/migration") {
       try { this.operations.prepareStep(); await this.scheduleAlarm(); }
       catch { console.error(JSON.stringify({kind:"workspace-migration-deferred"})); }
@@ -369,7 +375,12 @@ export class Workspace {
       const due=this.journal.nextDue();
       if(due!==undefined)deadlines.push(due);
       const {hasPending,excessRetention}=this.journal.maintenanceBacklog();
-      if(hasPending)deadlines.push(this.db.get<number>('outbox-retry-at',now+1000));
+      if(hasPending){
+        const reconciliation=this.terminalReconciliationStatus();
+        if(!reconciliation.drainOnly&&(!reconciliation.records.length||
+          this.journal.pendingKeys(reconciliation.records.map(row=>'operation/'+row.operationId)).length))
+          deadlines.push(this.db.get<number>('outbox-retry-at',now+1000));
+      }
       if(excessRetention)deadlines.push(now);
       const maintenanceDue=this.maintenance.nextDue();
       if(maintenanceDue!==undefined)deadlines.push(maintenanceDue);
@@ -418,9 +429,42 @@ export class Workspace {
     void pending.finally(() => { if (this.terminalDrain === pending) this.terminalDrain = undefined; }).catch(() => {});
     return pending;
   }
+  private terminalReconciliationStatus():TerminalReconciliation {
+    if(this.terminalReconciliation)return this.terminalReconciliation;
+    const saved=this.db.get<TerminalReconciliation>(terminalReconciliationKey,{records:[],drainOnly:false});
+    if(!saved||!Array.isArray(saved.records)||saved.records.length>MAX_PENDING_WORKSPACE_TERMINALS||
+      typeof saved.drainOnly!=='boolean'||saved.records.some(row=>!row||
+        typeof row.workspaceId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(row.workspaceId)||
+        typeof row.operationId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(row.operationId)||
+        !Number.isSafeInteger(row.observedAt)||
+        !['TERMINAL_RECONCILIATION_REQUIRED','TERMINAL_SEQUENCE_SETTLED'].includes(row.reason)||
+        !['SUCCEEDED','REJECTED','UNKNOWN','PARTIAL','CANCELLED'].includes(row.phase)||
+        row.receiptDigest!==undefined&&(typeof row.receiptDigest!=='string'||!/^(v2:)?[a-f0-9]{64}$/.test(row.receiptDigest))))
+      throw new Error('SQLITE_RECORD_CORRUPT');
+    return this.terminalReconciliation=saved;
+  }
+  private retainTerminalForReconciliation(op:Operation,reason:TerminalReconciliationReason,receiptDigest?:string):void {
+    const {records,drainOnly}=this.terminalReconciliationStatus();
+    if(drainOnly||records.some(row=>row.operationId===op.operationId))return;
+    const atCapacity=records.length>=MAX_PENDING_WORKSPACE_TERMINALS;
+    const next={drainOnly:atCapacity,records:atCapacity?records:[...records,{
+      workspaceId:op.workspaceId,operationId:op.operationId,phase:op.phase,observedAt:Date.now(),reason,
+      ...(receiptDigest?{receiptDigest}:{}),
+    }]};
+    this.db.transaction(()=>{
+      this.db.put(terminalReconciliationKey,next);
+      this.db.afterCommit(()=>{this.terminalReconciliation=next;});
+    });
+  }
   private async drainTerminalOutboxOnce(): Promise<void> {
     let failed = false;
-    const pending = this.journal.pendingKeys();
+    let pending = this.journal.pendingKeys();
+    if(pending.length){
+      const reconciliation=this.terminalReconciliationStatus();
+      if(reconciliation.drainOnly)pending=[];
+      else if(reconciliation.records.length)
+        pending=this.journal.pendingKeys(reconciliation.records.map(row=>'operation/'+row.operationId));
+    }
     const retryAt = pending.length ? this.db.get<number>("outbox-retry-at", 0) : 0;
     if (retryAt > Date.now()) {
       // Ordinary traffic must not bypass a durable outage backoff.
@@ -469,8 +513,12 @@ export class Workspace {
         const delivery=op.terminalDeliverySequence===undefined?undefined:
           {sequence:op.terminalDeliverySequence,digest:terminalDeliveryDigest(notice)};
         if(!op.terminalDeliveryAccepted){
-          const acceptance=await rpc<{ok?:unknown;receiptDigest?:unknown;delivery?:unknown}>(originalScope,
-            "/internal/terminal",notice,op.terminalNoticeVersion===1?{[TERMINAL_NOTICE_VERSION_HEADER]:'1'}:{});
+          const headers:HeadersInit=op.terminalNoticeVersion===1?{[TERMINAL_NOTICE_VERSION_HEADER]:'1'}:{};
+          type NoticeReply={ok?:unknown;receiptDigest?:unknown;delivery?:unknown};
+          const acceptance=await rpc<NoticeReply>(originalScope,'/internal/terminal',notice,headers).catch(error=>{
+            if(!(error instanceof ApiError)||error.code!=='TERMINAL_SCOPE_RETIRED')throw error;
+            return rpc<NoticeReply>(originalScope,'/internal/terminal/retired',notice,headers);
+          });
           if(acceptance?.ok!==true||acceptance.receiptDigest!==undefined&&acceptance.receiptDigest!==receiptDigest||
             delivery&&!terminalAcceptanceMatches(acceptance.delivery,delivery))
             throw new ApiError('CONFLICT','Registry did not acknowledge the original terminal receipt.',409);
@@ -511,7 +559,12 @@ export class Workspace {
           }
         });
       } catch(error) {
-        this.traceOperation(op,'FAILURE',error instanceof ApiError?error.code:'GATEWAY_DEGRADED',requestTrace);
+        const cause=error instanceof ApiError?error.code:'GATEWAY_DEGRADED';
+        this.traceOperation(op,'FAILURE',cause,requestTrace);
+        if(cause==='TERMINAL_RECONCILIATION_REQUIRED'||cause==='TERMINAL_SEQUENCE_SETTLED'){
+          this.retainTerminalForReconciliation(op,cause,receiptDigest);
+          continue;
+        }
         failed = true;
         break;
       }
@@ -1057,6 +1110,11 @@ export class Workspace {
       return this.tabReply(b,maintenance,{completionHash:await digest(credential)});
     }
     if(path==='/internal/operation-diagnostics')return json(this.operationTrace.snapshot());
+    if(path==='/internal/terminal-reconciliation'){
+      const workspaceId=id(b.workspaceId);
+      const {records,drainOnly}=this.terminalReconciliationStatus();
+      return json({workspaceId,drainOnly,records:records.filter(row=>row.workspaceId===workspaceId)});
+    }
     if (path === "/internal/sql-usage") return json(this.db.snapshotUsage());
     if (path === "/internal/migration") {
       maintenance.settled=true;

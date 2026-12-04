@@ -498,7 +498,9 @@ export class Registry {
       }
       const response = await this.route(request);
       const path = new URL(request.url).pathname;
-      if(path==='/internal/historical-hold-proof')return response;
+      if(path==='/internal/historical-hold-proof'||
+        request.method==='GET'&&path.startsWith('/api/v1/admin/workspaces/')&&path.endsWith('/terminal-reconciliation'))
+        return response;
       if(response.ok && ((path.startsWith("/api/v1/admin/")&&request.method!=="GET") ||
          (path==='/internal/oauth/pending'&&!response.headers.has('X-Perch-Approval-Reused')) ||
          ["/internal/oauth/consume","/internal/oauth/redirect-commit","/internal/oauth/abort-completion",
@@ -1698,7 +1700,7 @@ export class Registry {
         return {ok:true,delivery};
       }));
     }
-    if (path === "/internal/terminal") {
+    if (path === "/internal/terminal"||path==='/internal/terminal/retired') {
       // Earlier Workspace writers may still need to deliver their original
       // unversioned notices. The byte allowance applies to new reservations.
       const noticeVersion = request.headers.get(TERMINAL_NOTICE_VERSION_HEADER);
@@ -1712,9 +1714,8 @@ export class Registry {
         {sequence:terminalDeliverySequence(b.deliverySequence),digest:terminalDeliveryDigest(b)};
       if(delivery&&noticeVersion!=='1')
         throw new ApiError('INVALID_INPUT','Sequenced terminal delivery requires the bounded notice contract.');
+      const workspaceId=id(b.workspaceId),operationId=id(b.operationId);
       const acceptedDigest=this.db.transaction(() => {
-        const w = this.getWorkspace(id(b.workspaceId)),
-          operationId = id(b.operationId);
         if (
           ![
             "SUCCEEDED",
@@ -1728,16 +1729,30 @@ export class Registry {
             "INVALID_INPUT",
             "Terminal notice status required.",
           );
-        const key = "terminal-notice/" + w.id + "/" + operationId,
+        const key = "terminal-notice/" + workspaceId + "/" + operationId,
           prior = this.db.get<{phase:string;receiptDigest?:string;dispatchWitness?:{receiptDigest:string};delivery?:TerminalDeliveryAcceptance;
             event?:{epoch?:unknown;bindingRevision?:unknown;tool?:unknown;traceId?:unknown}}>(key);
+        const w=this.db.get<WorkspaceRecord>('workspace/'+workspaceId);
+        const matchingScope=prior?.event!==undefined&&prior.event.epoch===b.epoch&&
+          prior.event.bindingRevision===b.bindingRevision&&prior.event.tool===b.tool&&prior.event.traceId===b.traceId;
+        if(path==='/internal/terminal/retired'){
+          const retainedDigest=prior?.receiptDigest??prior?.dispatchWitness?.receiptDigest;
+          if(w||!prior||!matchingScope||prior.phase!==b.status||retainedDigest===undefined||retainedDigest!==digest||
+            (delivery?!terminalAcceptanceMatches(prior.delivery,delivery):prior.delivery!==undefined))
+            throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','Retired Workspace has no verified exact terminal delivery.',409);
+          return retainedDigest;
+        }
+        if(!w){
+          if(prior)throw new ApiError('TERMINAL_SCOPE_RETIRED','The original Workspace is retired.',409);
+          throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','The original Workspace requires terminal reconciliation.',409);
+        }
+        if(w.id!==workspaceId)throw new Error('SQLITE_RECORD_CORRUPT');
         if (prior) {
           const retainedDigest=prior.receiptDigest??prior.dispatchWitness?.receiptDigest;
           // A predecessor may have stored only the terminal projection. It
           // cannot attest a new digest; retain its original representations.
           if (prior.phase !== b.status||retainedDigest!==undefined&&retainedDigest!==digest||
-              prior.event&&(prior.event.epoch!==b.epoch||prior.event.bindingRevision!==b.bindingRevision||
-                prior.event.tool!==b.tool||prior.event.traceId!==b.traceId))
+              prior.event&&!matchingScope)
             throw new ApiError(
               "CONFLICT",
               "Terminal notice differs from the original receipt.",
@@ -2470,6 +2485,15 @@ export class Registry {
       const row = this.db.get<{result: unknown; expires: number} | undefined>('idempotency/' + receipt[1]);
       if (!row || row.expires <= Date.now()) throw new ApiError('NOT_FOUND', 'Management receipt unavailable.', 404);
       return json({ result: row.result });
+    }
+    const terminalRecovery=/^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/terminal-reconciliation$/.exec(path);
+    if(terminalRecovery){
+      const workspaceId=terminalRecovery[1]!,notice='terminal-notice/'+workspaceId+'/';
+      if(this.db.get('workspace/'+workspaceId)===undefined&&this.db.get('legacy-retired/'+workspaceId)===undefined&&
+        this.db.get('terminal-frontier/v1/'+workspaceId)===undefined&&
+        !this.db.query("SELECT 1 FROM records WHERE key>=? AND key<? LIMIT 1",notice,notice+'\uffff').length)
+        throw new ApiError('NOT_FOUND','The original Workspace identity could not be verified.',404);
+      return json({workspaceId});
     }
     const entity =
       /^\/api\/v1\/admin\/(workspaces|agents)\/([a-zA-Z0-9_-]+)$/.exec(path);

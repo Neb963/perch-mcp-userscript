@@ -488,7 +488,7 @@ export class OperationStore<T extends StoredOperation> {
     this.refreshMigrationState();
     return this.progress();
   }
-  private keys(sql:string,...args:number[]):Key[] {return this.db.query<Key>(sql,...args);}
+  private keys(sql:string,...args:(number|string)[]):Key[] {return this.db.query<Key>(sql,...args);}
   private load(rows:Key[]):T[] {return rows.map(({key})=>{const op=this.get(key);if(!op)corrupt();return op;});}
   retainedOperationSummary():{retainedOperations:number;retainedResultBytes:number} {
     const usage=this.accounting.usage();
@@ -540,7 +540,11 @@ export class OperationStore<T extends StoredOperation> {
   running():boolean {return this.native?this.keys(`SELECT key FROM ${TABLE} WHERE active=1 AND phase IN ('DISPATCHED','RUNNING') ORDER BY sequence LIMIT 1`).length>0:this.legacy().running();}
   workAvailable():boolean{return this.native?this.keys(`SELECT key FROM ${TABLE} WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1`).length>0:this.legacy().admittedExists();}
   nextAdmitted():T|undefined {return this.native?this.load(this.keys(`SELECT key FROM ${TABLE} WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1`))[0]:this.legacy().nextAdmitted();}
-  pendingKeys():Key[] {return this.native?this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND pending=1 ORDER BY created LIMIT 32`):this.legacy().pendingKeys();}
+  pendingKeys(excluded:readonly string[]=[]):Key[] {
+    if(!this.native)return this.legacy().pendingKeys(excluded);
+    const filter=excluded.length?` AND key NOT IN (${excluded.map(()=>'?').join(',')})`:'';
+    return this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND pending=1${filter} ORDER BY created LIMIT 32`,...excluded);
+  }
   private count(column:'pendingCount'|'holdCount'|'leaseCount'):number {const row=this.db.query<{count:number}>(`SELECT ${column} AS count FROM operation_native_stats_v2 WHERE id=1`)[0];if(!row||!Number.isSafeInteger(row.count)||row.count<0)corrupt();return row.count;}
   pendingExists():boolean{return this.native?this.count('pendingCount')>0:this.legacy().pendingExists();}
   pendingFull():boolean{return this.native?this.count('pendingCount')>=MAX_PENDING_WORKSPACE_TERMINALS:this.legacy().pendingFull();}
