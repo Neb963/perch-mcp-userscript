@@ -495,3 +495,46 @@ test('REM-R01 a failed suppression acknowledgement leaves exact Port release act
   await new Promise<void>(resolve=>setImmediate(resolve));
   assert.equal(h.releaseCalls(),1);
 });
+
+test('REM-R01 a lost suppression acknowledgement retires the captured original lease',async()=>{
+  const h=harness();
+  await h.activation.transition('activate',0,id,ack);
+  const install=await h.store.get<string>('perch:installation-id');
+  const instance=crypto.randomUUID(),origin='https://gateway.example';
+  await h.store.set('perch:pairing',{schemaVersion:1,origin,browserInstallationId:install,
+    pairingInstanceId:instance,adminCredential:'a'.repeat(64),executionCredential:'e'.repeat(64)});
+  assert.equal((await h.send({type:PAIRING_APPROVAL_CHANNEL,action:'approve',requestId:id,
+    expectedOrigin:origin,expectedInstanceId:instance},manager)).ok,true);
+  const claim={workspaceId:'ws1',epoch:1,tabInstanceId:'tab',bindingRevision:1,leaseCredential:'q'.repeat(64)};
+  const connection=h.connect(LEASE_LIFECYCLE_CHANNEL,editor);
+  const disconnectListeners:Array<()=>void>=[];
+  let bound=0,originalToken:unknown;
+  const unbinds:Record<string,unknown>[]=[];
+  const client=new BackgroundStateClient({...h.api.runtime,
+    sendMessage:async message=>{
+      const request=message as Record<string,unknown>;
+      const reply=await h.send(message,editor);
+      if(request.action==='bind'){bound++;originalToken=reply.leaseToken;}
+      if(request.action==='unbind')unbinds.push(request);
+      return reply;
+    },
+    connect:()=>({...connection.clientPort,
+      onDisconnect:{addListener:listener=>disconnectListeners.push(listener)},
+      onMessage:{addListener:listener=>connection.clientPort.onMessage.addListener(message=>{
+        if((message as {type?:unknown})?.type==='suppress-release-ack'){
+          // Firefox queued the acknowledgement in the background. The
+          // content side instead observes a broken acknowledgement path.
+          for(const disconnected of disconnectListeners)disconnected();
+          return;
+        }
+        listener(message);
+      })},
+    }),
+  });
+  await client.bindLease(claim);
+  await assert.rejects(client.bindLease(claim),{code:'SCOPE_UNAVAILABLE'});
+  assert.equal(bound,1);
+  assert.deepEqual(unbinds.map(({leaseToken,release})=>({leaseToken,release})),[{leaseToken:originalToken,release:true}]);
+  assert.equal(h.releaseCalls(),1);
+  assert.equal(connection.isDisconnected(),true);
+});

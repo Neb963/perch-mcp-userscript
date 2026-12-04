@@ -908,8 +908,26 @@ export class BackgroundStateClient implements KeyValueStore {
     const port=this.leasePort,token=this.lifecycleToken;
     this.leasePort=undefined;
     if(!port||!token)return;
-    await this.portRequest(port,'suppress-release',token);
-    try{port.disconnect();}catch{ /* Ignore. */ }
+    try {
+      await this.portRequest(port,'suppress-release',token);
+    }catch(error){
+      // The background may have suppressed this Port before its reply was
+      // lost. Retire only the captured token before reporting the failure.
+      await this.unbindLifecycleToken(token,true);
+      throw error;
+    }finally{
+      try{port.disconnect();}catch{ /* The exact unbind fences failed transfers. */ }
+    }
+  }
+  private async unbindLifecycleToken(leaseToken:string,releaseGateway:boolean):Promise<void>{
+    const requestId=crypto.randomUUID();
+    const raw=(await this.runtime.sendMessage({
+      type:SCOPE_CHANNEL,action:"unbind",requestId,leaseToken,
+      ...(releaseGateway?{release:true}:{}),
+    })) as {ok?:unknown;requestId?:unknown;code?:unknown}|undefined;
+    if(!raw||raw.ok!==true||raw.requestId!==requestId)
+      throw new BrowserError(raw?.requestId===requestId&&raw.code==='LEASE_RELEASE_UNCONFIRMED'
+        ?'LEASE_RELEASE_UNCONFIRMED':'SCOPE_UNAVAILABLE',"Background lease release unconfirmed.");
   }
   private async bindLeaseInternal(lease:ClaimedLease,generation:number,originalAlias?:VerifiedAliasRoot):Promise<void>{
     const requestId=crypto.randomUUID();
@@ -986,14 +1004,7 @@ export class BackgroundStateClient implements KeyValueStore {
       try{await this.portRequest(port,'suppress-release',leaseToken);}catch(error){suppressionFailure=error;}
     }
     try{
-      const requestId=crypto.randomUUID();
-      const raw=(await this.runtime.sendMessage({
-        type:SCOPE_CHANNEL,action:"unbind",requestId,leaseToken,
-        ...(releaseGateway?{release:true}:{}),
-      })) as {ok?:unknown;requestId?:unknown;code?:unknown}|undefined;
-      if(!raw||raw.ok!==true||raw.requestId!==requestId)
-        throw new BrowserError(raw?.requestId===requestId&&raw.code==='LEASE_RELEASE_UNCONFIRMED'
-          ?'LEASE_RELEASE_UNCONFIRMED':'SCOPE_UNAVAILABLE',"Background lease release unconfirmed.");
+      await this.unbindLifecycleToken(leaseToken,releaseGateway);
       if(suppressionFailure)throw suppressionFailure;
     }finally{
       try{port?.disconnect();}catch{ /* Ignore. */ }
