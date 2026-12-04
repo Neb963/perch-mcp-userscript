@@ -805,6 +805,8 @@ export class Workspace {
     return json({operationId});
   }
   private cancelUndispatched(op: Operation, message: string): void {
+    if(!definitelyUnexposed(op))
+      throw new ApiError('EFFECT_UNKNOWN','The original dispatch must be reconciled before cancellation.',409);
     op.phase = 'CANCELLED';
     op.result = {
       operationId: op.operationId,
@@ -813,7 +815,9 @@ export class Workspace {
       error: { code: 'CANCELLED', message, retryable: false,
         recovery: 'No effect occurred. Inspect current source before starting new work.' },
     };
-    op.terminalAt = Date.now();
+    op.terminalAt = Math.max(op.createdAt,Date.now());
+    op.terminalErrorCode='CANCELLED';
+    this.stampTerminalDigest(op,op.result);
     delete op.args;
     delete op.dispatchAttempt;
     this.putOperation('operation/' + op.operationId, op);
@@ -1473,7 +1477,7 @@ export class Workspace {
       if (this.db.transaction(() => this.expireOperation(authorizedOperation, Date.now(), false, maintenance)))
         throw new ApiError("NOT_FOUND", "Operation retention expired.", 404);
       if (path === "/internal/cancel") {
-        if (op.phase === "ADMITTED" && (!scoped || !op.dispatchAttempt)) {
+        if (definitelyUnexposed(op) && !op.dispatchAttempt) {
           this.db.transaction(() => this.cancelUndispatched(authorizedOperation, 'Queued operation cancelled before dispatch.'));
           maintenance.operationEffect=true;
         } else if (!op.terminalAt && scoped) {
@@ -2102,8 +2106,9 @@ export class Workspace {
             fresh.bindingRevision !== op.bindingRevision || fresh.tabInstanceId !== op.tabInstanceId || fresh.dispatchAttempt?.id!==attempt.id)
           throw new ApiError("CONFLICT", "Operation already consumed.", 409);
         if (fresh.cancelRequested) {
-          delete fresh.dispatchAttempt;
-          this.cancelUndispatched(fresh,'Operation was cancelled before the browser received dispatch.');
+          if(definitelyUnexposed(fresh))
+            this.cancelUndispatched(fresh,'Operation was cancelled before the browser received dispatch.');
+          else this.expireOperation(fresh,Date.now(),true,maintenance);
           return;
         }
         if (dispatchExpired() || this.operationExpired(fresh) || attempt.reconcileAt<=Date.now()) {
@@ -2277,6 +2282,7 @@ export class Workspace {
     let exactTerminalAccepted=false;
     let acceptedReceiptDigest:string|undefined;
     let acceptedObservationDigest:string|undefined;
+    let runningControl:{cancelRequested:boolean;deadlineMs:number}|undefined;
     this.db.transaction(() => {
       const op = this.operations.get("operation/" + operationId);
       if(completionHash!==undefined){
@@ -2372,6 +2378,7 @@ export class Workspace {
           "Running mutation cannot be reported cancelled.",
           409,
         );
+      if(phase==='RUNNING'&&op.target)runningControl={cancelRequested:op.cancelRequested===true,deadlineMs:op.deadlineMs};
       if (phase === "RUNNING" && op.phase === "RUNNING") return;
       if(registration?.success)
         op.completion={...registration.data,expiresAt:op.deadlineMs+completionLifetimeMs};
@@ -2415,8 +2422,8 @@ export class Workspace {
     // A late observation of an UNKNOWN operation is not acceptance of
     // the submitted terminal phase. Only an exact canonical commit (or
     // identical repeat) permits browser-side ordinary retention cleanup.
-    if(registration?.success)return json({ok:true,operationId,phase,intentDigest:registration.data.intentDigest});
-    return json({ ok: true, ...(scoped && phase!=="RUNNING" ? {
+    if(registration?.success)return json({ok:true,operationId,phase,intentDigest:registration.data.intentDigest,...runningControl});
+    return json({ ok: true,...runningControl,...(scoped && phase!=="RUNNING" ? {
       terminalAccepted:exactTerminalAccepted,operationId,phase,
       ...((lease?.terminalAckVersion===1||completionHash!==undefined)&&acceptedReceiptDigest?{receiptDigest:acceptedReceiptDigest}:{}),
       ...(completionHash!==undefined&&acceptedObservationDigest?{observationAccepted:true,receiptDigest:acceptedObservationDigest}:{}),

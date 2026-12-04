@@ -475,6 +475,35 @@ for(const native of [false,true])test(`REM-R17 ${native?'native':'legacy'} reser
     }
   });
 
+for(const native of [false,true])test(`REM-R18 ${native?'native':'legacy'} returns durable cancel control and stamps an undispatched receipt`,
+  {timeout:30000},async()=>{
+    const {h,f,call:invoke}=await scopedFixture(false,native);
+    try{
+      const read=async()=>(await invoke('read',{operationKey:operationKey(),files:[{path:'main.pjs'}]})).structuredContent;
+      const original=String((await read()).operationId),queued=String((await read()).operationId);
+      const poll=await h.browser(f,'poll',{waitMs:0});
+      const [envelope]=poll.operations as Array<{operationId:string;deadlineMs:number}>;
+      assert.equal(envelope?.operationId,original);
+      const cancel=(operationId:string)=>invoke('cancel_operation',{operationId});
+      const held=(await cancel(original)).structuredContent;
+      assert.equal(held.phase,'DISPATCHED');
+      assert.equal(held.cancelRequested,true);
+      const ack=await h.browser(f,'reply',{operationId:original,phase:'RUNNING'});
+      assert.equal(ack.cancelRequested,true);
+      assert.equal(ack.deadlineMs,envelope?.deadlineMs);
+      const terminal=(await cancel(queued)).structuredContent;
+      assert.equal(terminal.phase,'CANCELLED');
+      assert.equal(terminal.effectState,'NONE');
+      const exact=await h.status(f,queued);
+      const witness=await h.internal(h.registry,'/__fixture_reservation',{
+        workspaceId:f.workspaceId,generatorId:f.binding.generatorId,operationId:queued,
+      });
+      const digest='v2:'+createHash('sha256').update(canonicalOperationJson(exact.data)).digest('hex');
+      assert.equal((witness.notice as {receiptDigest:string}).receiptDigest,digest);
+      assert.equal((await h.status(f,original)).phase,'RUNNING');
+    }finally{await h.close();}
+  });
+
 test('REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold',async()=>{
   const {h,f,call:invoke}=await scopedFixture(false,false,1);
   try{
@@ -1225,7 +1254,7 @@ test('REM-R14 gateway completion capability is sealed to one original intent and
     assert.equal((await register(undefined)).status,400);
     assert.equal((await register({...completion,intentDigest:'v2:'+hash('other intent')})).status,403);
     assert.equal((await register({...completion,credentialDigest:hash(leaseCredential)})).status,403);
-    const started={ok:true,phase:'RUNNING',operationId,intentDigest:proof.intentDigest};
+    const started={ok:true,phase:'RUNNING',operationId,intentDigest:proof.intentDigest,cancelRequested:false,deadlineMs:envelope!.deadlineMs};
     assert.deepEqual(await register(completion),{status:200,body:started});
     assert.deepEqual(await register(completion),{status:200,body:started});
     assert.equal((await register({...completion,credentialDigest:hash('new authority')})).status,409);

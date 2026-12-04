@@ -59,6 +59,7 @@ function harness(
     store?: KeyValueStore;
     callDevelopment?: AdditionalTools["callDevelopment"];
     failAck?: boolean;
+    cancelInRunningAck?:number;
     dropTerminalAck?:boolean;
     heartbeatError?:TransportError;
     operatorHeartbeat?:true;
@@ -113,6 +114,8 @@ function harness(
           issuedAt, expiresAt: issuedAt + 5000 };
       }
       replies.push(body);
+      if(body.phase==='RUNNING'&&options.cancelInRunningAck!==undefined)
+        return {ok:true,operationId:body.operationId,phase:'RUNNING',cancelRequested:true,deadlineMs:options.cancelInRunningAck};
       if(options.dropTerminalAck&&body.phase!=='RUNNING'&&!droppedTerminalAck){
         droppedTerminalAck=true;
         throw new Error('Synthetic terminal acknowledgement lost.');
@@ -277,6 +280,16 @@ test("controller retains proven rejection after a RUNNING acknowledgement transp
   await h.internal.execute(envelope, h.lease);
   assert.equal(h.effects(), 0);
   assert.equal(h.replies.length,replies);
+});
+
+test('REM-R18 the original controller cancels before any tool when the RUNNING acknowledgement requests it',async()=>{
+  const deadlineMs=Date.now()+60_000;
+  const h=harness({cancelInRunningAck:deadlineMs});
+  await h.internal.execute(h.envelope({deadlineMs}),h.lease);
+  assert.equal(h.effects(),0);
+  assert.deepEqual(h.replies.map(reply=>reply.phase),['RUNNING','CANCELLED']);
+  assert.equal((h.replies.at(-1)?.result as {effectState:string}).effectState,'NONE');
+  assert.equal(h.tabCalls.filter(call=>call.path==='/api/v1/tab/segment').length,0);
 });
 
 test("controller refuses effects if durable intent storage fails", async () => {

@@ -1448,10 +1448,16 @@ export class BrowserController {
       const completion=completionKey?
         await this.storageLease!.reserveCompletion!(completionKey,'v2:'+await digest(canonicalOperationJson(envelope)),seal):undefined;
       if(completion)await assertCurrent();
-      const ack=await reply('RUNNING',undefined,completion) as {ok?:unknown;operationId?:unknown;phase?:unknown;intentDigest?:unknown}|undefined;
+      const ack=await reply('RUNNING',undefined,completion) as {ok?:unknown;operationId?:unknown;phase?:unknown;
+        intentDigest?:unknown;cancelRequested?:unknown;deadlineMs?:unknown}|undefined;
       if(ack?.ok!==true||ack.operationId!==undefined&&ack.operationId!==operationId||ack.phase!==undefined&&ack.phase!=='RUNNING')
         throw new BrowserError('PROVIDER_REJECTED','The Gateway did not acknowledge the original operation start.');
       await assertCurrent();
+      if(ack.cancelRequested!==undefined||ack.deadlineMs!==undefined){
+        if(typeof ack.cancelRequested!=='boolean'||ack.deadlineMs!==envelope.deadlineMs)
+          throw new BrowserError('STALE_EPOCH','The Gateway acknowledgement changed the exact operation deadline.');
+        if(ack.cancelRequested)throw new BrowserError('CANCELLED','The Gateway cancelled the original operation before execution.');
+      }
       if(completion&&completionKey){
         if(ack.operationId!==operationId||ack.phase!=='RUNNING'||ack.intentDigest!==completion.intentDigest)
           throw new BrowserError('PROVIDER_REJECTED','Completion authority for the original intent was not acknowledged.');
