@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "b020f6b2c241a583d2f18d4fdb538334fa6ec03d",
-    "tree": "75bf35ad93bc3a50244eec4f7164f5864b01783e"
+    "commit": "5f916c38d19e34a5fc739ded650c9690f37e50ab",
+    "tree": "6d39ea0047796486ad68a60eb0f79bcc0cba1b53"
   },
   "release": {
     "merged": false,
@@ -8055,7 +8055,8 @@
       ],
       "status": "partial_local_implementation_verified",
       "commits": [
-        "b020f6b2c241a583d2f18d4fdb538334fa6ec03d"
+        "b020f6b2c241a583d2f18d4fdb538334fa6ec03d",
+        "5f916c38d19e34a5fc739ded650c9690f37e50ab"
       ],
       "regression_namespace": "REM-R09",
       "acceptance": "Expire list_files, generator_info, read, verified status and pure compute at each stage; they must not prevent a safe replacement lease or later mutation after plan validation. Expire write, POST, page_eval and Save after possible invocation; Holds must remain. Test mixed batches and viewport parity across every index. Historical rows without sufficient proof must not auto-clear. Test capture privacy denial independently of Hold status, scratch GET/publication, all-read versus mixed batch, and both projection modes. Compare canonical terminal records before and after the policy migration.",
@@ -8064,7 +8065,7 @@
         "R15"
       ],
       "external_blocker": null,
-      "next_step": "Bind sealed risk to the exact Registry permit and use one Hold policy across both Workspace storage modes, Registry notices, Activity and operator recovery. Verify read-only timeout projection and add the dry-run historical proof migration.",
+      "next_step": "Add the bounded dry-run historical Hold proof, exact append-only reclassification and predecessor Workspace, Registry and Activity projection refresh. Keep missing or contradictory original evidence and reservations intact.",
       "baseline_source_locations": [
         {
           "path": "packages/contracts/src/effect-policy.ts",
@@ -8085,7 +8086,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 115 focused checks and typecheck passed. The sealed plan distinguishes read-only, transient viewport and mutation risk, including scratch or external result publications and mixed actions. Newly admitted Operations track possible browser exposure at the durable boundary. Workerd consumed an actual Registry permit and dropped its acknowledgement. Explicit non-exposure yields REJECTED/NONE and releases the exact reservation through one terminal notice; a predecessor without proof remains UNKNOWN. A possibly exposed mutation retains its original hold after a cold deadline. Shared live Hold policy and historical proof-based reclassification remain open.",
+        "observed": "All 115 sealed-plan and exposure checks passed. Workerd consumed an actual permit and lost its reply. Explicit non-exposure yields REJECTED/NONE and one terminal notice releases the original reservation. Predecessor ambiguity and possibly exposed mutation retain their Holds. The next 141-check run passed shared Hold policy, read-only replacement writer and pure timeout projection, with three native controls and two final focused reruns.  The prior candidate failed both read-only regressions. The static auditor rejected a duplicate case selector and accepted the corrected shared mapping. Prospective Workspaces, Registry notices, Activity prioritization and Operator blockers use the same policy. Dry-run historical proof, append-only reclassification, and complete predecessor projection backfill remain open.",
         "runs": [
           {
             "file": "r09-no-exposure-first.tap",
@@ -8127,6 +8128,78 @@
             "file": "github-remediation-remote-head-b020f6b.log",
             "bytes": 117,
             "sha256": "e03c82f5206d886d1c7440d25f5cb4c979392c7a74613526e89bce953b7b8580"
+          },
+          {
+            "file": "r09-shared-hold-baseline.tap",
+            "bytes": 3060,
+            "sha256": "619267886bb9d438006e999283a77c236ba382ffebc6f603502dfc0ed2c95acc",
+            "counts": {
+              "tests": 2,
+              "pass": 0,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-shared-hold-verified.tap",
+            "bytes": 30698,
+            "sha256": "613cbba0a7d57a5e45c40158cbde890e50ff2ebb64915d105bf3ac8843df1cf8",
+            "counts": {
+              "tests": 141,
+              "pass": 141,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-shared-hold-native.tap",
+            "bytes": 924,
+            "sha256": "691a880f4c9e26e12d328fad40aa1eae374c2f9b633d68e6f1ebb22d9c157bf5",
+            "counts": {
+              "tests": 3,
+              "pass": 3,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-shared-hold-final.tap",
+            "bytes": 700,
+            "sha256": "64f89a86766cd5684a2d27506c4bd8edaca7e7a51ad1de4c7143e547793ce4d5",
+            "counts": {
+              "tests": 2,
+              "pass": 2,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-shared-hold-final-typecheck.log",
+            "bytes": 45,
+            "sha256": "83cce5ceba200154fba879893ac7ad645b524f510122303bd632d6250a4933f8"
+          },
+          {
+            "file": "r09-shared-hold-static-first.log",
+            "bytes": 590,
+            "sha256": "03a34515e53ebb613c4f5ab4d27342587c41cdb24ad6fcb418e5807b52915171"
+          },
+          {
+            "file": "r09-shared-hold-static.log",
+            "bytes": 366,
+            "sha256": "d584f6d84cdc347192f0698d7b0fbb6a5e7805988da7e0e84bf6a166866fb484"
+          },
+          {
+            "file": "github-remediation-remote-head-5f916c3.log",
+            "bytes": 117,
+            "sha256": "f336d0844ea2f0195b393ee3531fd085328caae909119fef59a39b126a02da31"
           }
         ]
       },
@@ -8145,35 +8218,35 @@
         {
           "id": "R09.02",
           "requirement": "Preserve UNKNOWN as uncertainty about an answer, but create a generator Hold only for a plan capable of a relevant mutation with possible/partial effect.",
-          "status": "open",
-          "commit_refs": null,
-          "implementation_evidence": "Shared Hold predicate activation pending",
-          "verification_status": "pending_independent_acceptance",
+          "status": "implemented",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "packages/contracts/src/effect-policy.ts and workspace.ts",
+          "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R09.verification",
-          "blocker": "R15",
-          "next_step": "R09.next_step"
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R09.03",
           "requirement": "Use one canonical Hold/lease-block predicate in Workspace, Registry indexes, Activity and UI.",
-          "status": "open",
-          "commit_refs": null,
-          "implementation_evidence": "Workspace, Registry Activity and UI convergence pending",
-          "verification_status": "pending_independent_acceptance",
+          "status": "implemented",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "packages/contracts/src/effect-policy.ts, apps/gateway/src/registry-index.ts and activity-storage.ts",
+          "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R09.verification",
-          "blocker": "R15",
-          "next_step": "R09.next_step"
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R09.04",
           "requirement": "Preserve the specified non-blocking viewport behavior without treating arbitrary preview evaluation as read-only.",
-          "status": "open",
-          "commit_refs": null,
-          "implementation_evidence": "packages/contracts/src/effect-plan.ts classifies permitted viewport actions",
-          "verification_status": "pending_independent_acceptance",
+          "status": "implemented",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "packages/contracts/src/effect-plan.ts and effect-policy.ts classify permitted viewport actions",
+          "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R09.verification",
-          "blocker": "R15",
-          "next_step": "R09.next_step"
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R09.05",
@@ -8244,34 +8317,34 @@
         {
           "id": "R09.11",
           "requirement": "Classify `capture_page_image` as non-mutating for generator Holds while retaining its independent capture/privacy authority. Classify destination-bearing GET/import, scratch publication, declared compute writes and a mixed batch containing an effectful step as effect-capable; do not infer purity from an HTTP method or tool label.",
-          "status": "partial",
+          "status": "implemented",
           "commit_refs": "R09.commits",
           "implementation_evidence": "packages/contracts/src/effect-plan.ts sealed plan risk rules",
-          "verification_status": "pending_independent_acceptance",
+          "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R09.verification",
-          "blocker": "Clause implementation or independent acceptance pending.",
-          "next_step": "R09.next_step"
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R09.12",
           "requirement": "Keep the public v2 phase/effectState vocabulary compatible. If UNKNOWN/NONE is not permitted by the pinned wire schema, explicitly choose and test a truthful existing no-effect terminal representation for read-only timeout before activating the policy; preserve result unavailability independently.",
-          "status": "open",
-          "commit_refs": null,
-          "implementation_evidence": "Scoped read-only deadline projection pending",
-          "verification_status": "pending_independent_acceptance",
+          "status": "implemented",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "apps/gateway/src/workspace.ts canonical pure read timeout and independent output availability",
+          "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R09.verification",
-          "blocker": "R15",
-          "next_step": "R09.next_step"
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R09.13",
           "requirement": "Rebuild both native and legacy derived Hold, lease-block and Activity indexes from the same policy; release only the exact matching reservation after durable proof. Missing legacy classification is not evidence of purity.",
-          "status": "open",
-          "commit_refs": null,
-          "implementation_evidence": "Native and legacy Hold projection migration pending",
+          "status": "partial",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "apps/gateway/src/operation-index.ts, operation-store.ts, registry-index.ts, and activity-storage.ts prospective policy",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R09.verification",
-          "blocker": "R15",
+          "blocker": "Clause implementation or independent acceptance pending.",
           "next_step": "R09.next_step"
         }
       ]
@@ -20720,8 +20793,8 @@
         },
         {
           "file": "current-ca856f3-offline.tap",
-          "bytes": 38737,
-          "sha256": "9b7518789f62cbc4b91263ecf1575dd695ab15fd8bde7b28c2395699fa65dee6"
+          "bytes": 39310,
+          "sha256": "b29f991d8017090848a4afcb3f3435ba566a2be3cb6a6374aa6452a9259da570"
         },
         {
           "file": "current-ca856f3-browser.tap",
@@ -20922,8 +20995,8 @@
         },
         {
           "file": "current-d48bbe2-browser.tap",
-          "bytes": 1984,
-          "sha256": "ae097ec3fe97c92d0a5efcf6196eb2d9d77b9c47d18eed0123b18039fc5e0a35"
+          "bytes": 9829,
+          "sha256": "2797c489dc289dd756a7b667327b49bcdda879eba9459e09ed67035ef7f74749"
         }
       ]
     }
