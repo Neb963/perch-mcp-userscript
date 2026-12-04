@@ -1,4 +1,5 @@
-import { ApiError, operationTimeoutMs } from './common.js';
+import { LIMITS } from '../../../packages/contracts/src/envelopes.js';
+import { ApiError, maximumOperationTimeoutMs, operationTimeoutMs } from './common.js';
 
 /** Local admission estimates. These are NOT provider counters or reserved account quota. */
 export const BUDGET_DIMENSIONS = [
@@ -42,6 +43,7 @@ export interface BudgetOperation {
   args?: Record<string, unknown>;
   props?: {contractVersion?:number};
   budgetReservation?: BudgetVector;
+  retainedTimeoutMs?: number;
 }
 export interface BudgetView {
   scope: 'workspace'; coverage: 'admission-estimates-only'; accountUsage: 'UNKNOWN';
@@ -55,6 +57,7 @@ const UTC_DAY_MS = 86_400_000;
 const MAX_OBLIGATIONS = 8 + 128 + 128;
 const MAX_CLOCK_ROLLBACK_MS = 5 * 60_000;
 const CHUNK_BYTES = 192 * 1024;
+const MAX_BATCH_STEPS = 32;
 /** Per-Workspace envelopes; summing many envelopes is NOT an account-wide guarantee.
  * SQL/request caps use 20% of Free allowances; KV mutation cap differs because
  * a single 24h OAuth client already requires 192 refresh writes before issuance. */
@@ -128,18 +131,24 @@ export function admissionBudgetPolicy(env: BudgetEnvironment): BudgetPolicy {
  */
 export function completionReservation(tool: string, args: Record<string,unknown> = {}, contractVersion?: number): BudgetVector {
   const argBytes = new TextEncoder().encode(JSON.stringify(args)).byteLength;
-  if (argBytes > 512 * 1024) throw new ApiError('LIMIT_EXCEEDED', 'Admission argument size exceeds transport bounds.', 413);
+  if (argBytes > LIMITS.transportBytes) throw new ApiError('LIMIT_EXCEEDED', 'Admission argument size exceeds transport bounds.', 413);
+  let steps = contractVersion===2 ? 1 : 0;
+  if (steps && tool==='batch') {
+    if (!Array.isArray(args.actions) || args.actions.length<1 || args.actions.length>MAX_BATCH_STEPS)
+      throw new ApiError('INVALID_INPUT', 'v2 batch reservation requires 1–32 declared actions.');
+    steps = args.actions.length;
+  }
+  return estimateCompletion(tool,contractVersion,argBytes,steps,operationTimeoutMs(tool,args));
+}
+
+function estimateCompletion(tool:string,contractVersion:number|undefined,argBytes:number,steps:number,timeoutMs:number):BudgetVector {
   const mediaBytes = tool === 'generate_music' ? 8 * 1024 * 1024
     : ['generate_image','read_image','capture_page_image'].includes(tool) ? 1024 * 1024 : 0;
-  const payloadRows = Math.ceil(mediaBytes / CHUNK_BYTES) + Math.ceil((argBytes + 2 * 512 * 1024) / 32_000);
-  const isV2 = contractVersion === 2;
+  const resultBytes = 2 * LIMITS.transportBytes;
+  const payloadRows = Math.ceil(mediaBytes / CHUNK_BYTES) + Math.ceil((argBytes + resultBytes) / 32_000);
   // v1 can invoke nested remote Helper calls. v2 compute runs inside a
   // bounded isolated Worker with a local read view and <=1 publication.
-  const childCalls = tool === 'execute_js' && !isV2 ? 1000 : 0;
-  const steps = isV2 && tool === 'batch' ?
-    Array.isArray(args.actions) && args.actions.length >= 1 && args.actions.length <= 32 ?
-      args.actions.length : -1 : isV2 ? 1 : 0;
-  if (steps < 0) throw new ApiError('INVALID_INPUT', 'v2 batch reservation requires 1–32 declared actions.');
+  const childCalls = tool === 'execute_js' && contractVersion!==2 ? 1000 : 0;
   // These are deliberately conservative local estimates, not billed account
   // counters. Batch steps can incur read-view and segment authorization, but
   // never become arbitrary 1000-child external gateway RPC fanout.
@@ -148,10 +157,21 @@ export function completionReservation(tool: string, args: Record<string,unknown>
     sqlWrites: 96 + payloadRows * 12 + childCalls * 96 + steps * 20,
     workerRequests: 12 + Math.ceil(mediaBytes / CHUNK_BYTES) * 2 + childCalls,
     durableObjectRequests: 24 + Math.ceil(mediaBytes / CHUNK_BYTES) * 4 + childCalls * 2 + steps * 2,
-    durationMs: operationTimeoutMs(tool,args) + 30_000,
-    storageBytes: 4096 + argBytes + 2 * 512 * 1024 + mediaBytes,
+    durationMs: timeoutMs + 30_000,
+    storageBytes: 4096 + argBytes + resultBytes + mediaBytes,
     kvReads: 4, kvWrites: 0, logEvents: 8 + childCalls + steps,
   };
+}
+function carriedReservation(item:BudgetOperation):BudgetVector {
+  if(item.budgetReservation!==undefined)return vector(item.budgetReservation);
+  const contractVersion=item.props?.contractVersion;
+  if(item.args!==undefined)return completionReservation(item.tool,item.args,contractVersion);
+  // An older retained receipt may no longer have its original arguments.
+  // Use the accepted byte and batch bounds, with the original deadline when available.
+  const maximum=maximumOperationTimeoutMs(item.tool), retained=item.retainedTimeoutMs;
+  const timeoutMs=validNumber(retained)&&retained>0&&retained<=maximum ? retained : maximum;
+  const steps=contractVersion===2 ? (item.tool==='batch' ? MAX_BATCH_STEPS : 1) : 0;
+  return estimateCompletion(item.tool,contractVersion,LIMITS.transportBytes,steps,timeoutMs);
 }
 export function emptyCleanupSummary():RetainedCleanupSummary {
   return {nativeOperations:true,retainedOperations:0,retainedResultBytes:0,
@@ -248,9 +268,7 @@ export function reserveAdmission(
       const cleanup=checkedCleanupSummary(cleanupSummary?cleanupSummary():maximumCleanupSummary());
       const retainedCleanup=retainedCleanupReservation(cleanup);
       let carried = add(policy.baseline,retainedCleanup);
-      for (const item of obligations)
-        carried = add(carried, item.budgetReservation === undefined
-          ? completionReservation(item.tool,item.args,item.props?.contractVersion) : vector(item.budgetReservation));
+      for (const item of obligations) carried = add(carried,carriedReservation(item));
       state = {schemaVersion:1,utcDay,observedAt:effectiveNow,reserved:carried,admissions:0,retainedCleanup,cleanupSummary:cleanup};
     } else state = {...old,observedAt:effectiveNow};
     const before = view(state,policy), reservation = completionReservation(operation.tool,operation.args,operation.props?.contractVersion);

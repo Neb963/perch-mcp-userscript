@@ -21,6 +21,7 @@ export type CanonicalMode = 'legacy' | 'prepare' | 'native';
 type Stage = 'BACKFILL' | 'VERIFY' | 'VERIFY_NATIVE' | 'READY' | 'NATIVE' | 'BLOCKED';
 type Migration = { stage: string; cursor: string; generation: number; resumeStage:string|null; verification:string };
 type Key = { key: string };
+type BudgetObligationRow = {tool:string;args:string|null;reservation:string|null;contractVersion:string|null;timeoutMs:number|null};
 type NativeRow = Record<string, string | number | null | ArrayBuffer>;
 const TYPED = {
   sequence: 'sequence', createdAt: 'created', deadlineMs: 'deadline', terminalAt: 'terminal',
@@ -505,15 +506,22 @@ export class OperationStore<T extends StoredOperation> {
       keys=[...new Map([...active,...pending,...held].map(row=>[row.key,row])).values()];
     }else keys=this.legacy().obligationKeys();
     return keys.map(({key})=>{
-      let row:{tool:string;args:string|null;reservation:string|null}|undefined;
-      if(this.native)row=this.db.query<{tool:string;args:string|null;reservation:string|null}>(`SELECT o.tool,COALESCE(a.value,json_extract(o.context,'$.args')) AS args,json_extract(o.context,'$.budgetReservation') AS reservation FROM ${TABLE} o LEFT JOIN operation_args_v2 a USING(key) WHERE o.key=?`,key)[0];
+      let row:BudgetObligationRow|undefined;
+      if(this.native)row=this.db.query<BudgetObligationRow>(`SELECT o.tool,COALESCE(a.value,json_extract(o.context,'$.args')) AS args,
+        json_extract(o.context,'$.budgetReservation') AS reservation,o.context -> '$.props.contractVersion' AS contractVersion,
+        o.deadline-o.created AS timeoutMs FROM ${TABLE} o LEFT JOIN operation_args_v2 a USING(key) WHERE o.key=?`,key)[0];
       else {
         if(!this.legacyByteLength(key))corrupt();
-        row=this.db.query<{tool:string;args:string|null;reservation:string|null}>("SELECT json_extract(value,'$.tool') AS tool,json_extract(value,'$.args') AS args,json_extract(value,'$.budgetReservation') AS reservation FROM (SELECT group_concat(value,'') AS value FROM (SELECT value FROM records WHERE key=? ORDER BY part))",key)[0];
+        row=this.db.query<BudgetObligationRow>(`SELECT json_extract(value,'$.tool') AS tool,json_extract(value,'$.args') AS args,
+          json_extract(value,'$.budgetReservation') AS reservation,value -> '$.props.contractVersion' AS contractVersion,
+          json_extract(value,'$.deadlineMs')-json_extract(value,'$.createdAt') AS timeoutMs
+          FROM (SELECT group_concat(value,'') AS value FROM (SELECT value FROM records WHERE key=? ORDER BY part))`,key)[0];
       }
       if(!row||typeof row.tool!=='string')corrupt();
       const result:BudgetOperation={tool:row.tool};
       if(row.args!==null){const args=parsed(row.args);if(!object(args))corrupt();result.args=args;}
+      else if(row.timeoutMs!==null)result.retainedTimeoutMs=row.timeoutMs;
+      if(row.contractVersion==='1'||row.contractVersion==='2')result.props={contractVersion:Number(row.contractVersion)};
       if(row.reservation!==null)result.budgetReservation=parsed(row.reservation) as BudgetVector;
       return result;
     });

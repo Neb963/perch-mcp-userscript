@@ -1,5 +1,6 @@
 import { legacyOperationJson } from '../../../packages/contracts/src/canonical-operation.js';
 import { ToolError } from "../../../packages/contracts/src/errors.js";
+import { LIMITS } from "../../../packages/contracts/src/envelopes.js";
 import type {
   DurableObjectNamespace,
   DurableObjectStub,
@@ -409,6 +410,10 @@ export function configuredBudget(
 }
 
 /** Operation-handle lifetime preserves tool execution defaults instead of imposing an HTTP deadline. */
+export function maximumOperationTimeoutMs(tool: string): number {
+  return tool === "page_eval" ? 500000 : LIMITS.maximumDeadlineMs;
+}
+
 export function operationTimeoutMs(
   tool: string,
   args: Record<string, unknown>,
@@ -427,7 +432,7 @@ export function operationTimeoutMs(
         : 30000;
   if (args.timeoutMs === undefined) return fallback;
   const value = args.timeoutMs,
-    maximum = tool === "page_eval" ? 500000 : 3600000;
+    maximum = maximumOperationTimeoutMs(tool);
   if (
     typeof value !== "number" ||
     !Number.isSafeInteger(value) ||
