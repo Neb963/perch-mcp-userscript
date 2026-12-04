@@ -7,6 +7,7 @@ import {BrowserError,digest,utf8,type KeyValueStore} from "../../apps/extension/
 import {canonicalOperationValue} from "../../apps/extension/src/operation-journal-access.js";
 import type {VerifiedStorageScope} from "../../apps/extension/src/storage-scope.js";
 import {BoundObjectStore} from '../../apps/extension/src/binding-storage.js';
+import {LocalAuthorityGeneration,type TransactionFence} from '../../apps/extension/src/local-authority.js';
 import type {RootPublicationClaim} from '../../packages/contracts/src/operations-v2.js';
 const installation="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const sender:ExtensionSender={
@@ -633,6 +634,57 @@ test('REM-R30 private staging crosses proof expiry intervals without extending t
   const retained=await store.get(metaKey);
   await assert.rejects(()=>apply(chunk));
   assert.deepEqual(await store.get(metaKey),retained);
+});
+
+test('REM-R30 private chunk transactions compose fresh Operation proof with original stage expiry',async t=>{
+  let wall=Date.now(),elapsed=0,queuedChecks=0;
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>elapsed);
+  class QueuedStore extends MemoryStore {
+    override async compareAndSet<T>(key:string,expected:unknown,value:T,fence?:TransactionFence):Promise<boolean>{
+      if(key.includes(':transfer:')&&key.endsWith(':chunk:0')){
+        queuedChecks++;
+        assert.ok(fence);
+        fence.check();
+        await Promise.resolve();
+        elapsed+=10;
+        wall-=300_000;
+        fence.check();
+      }
+      return super.compareAndSet(key,expected,value);
+    }
+  }
+  const store=new QueuedStore();
+  await store.set('perch:installation-id',installation);
+  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:fn=>listeners.push(fn)},
+    sendMessage:async message=>{
+      for(const listener of listeners){const reply=listener(message,sender);if(reply)return reply;}
+      throw new Error('Missing storage broker');
+    }};
+  const grantId=crypto.randomUUID();
+  const current=()=>({...scope,expiresAt:wall+5_000,permissions:['WRITE_SOURCE']});
+  const generation={installation:new LocalAuthorityGeneration(),session:new LocalAuthorityGeneration()};
+  let proof:import('../../apps/extension/src/storage-scope.js').VerifiedOperationJournal;
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>current(),async()=>null,
+    async(_sender,id)=>id===proof.operationId?{...proof,scope:current()}:null,()=>generation);
+  const client=new BackgroundStateClient(runtime);
+  const apply=async(args:unknown)=>{
+    const operationId=crypto.randomUUID();
+    proof={scope:current(),operationId,grantId,tool:'write',phase:'RUNNING',mayProgress:true,
+      terminalDigest:null,deadlineMs:wall+60_000,
+      staging:{argsDigest:await digest(canonicalOperationValue(args)),operationKey:'k2.'+wall+'.'+crypto.randomUUID(),recoveryOnly:false}};
+    return client.stageTransfer(key().replace(/root:local$/,'operation:'+operationId),args);
+  };
+  const {transferId,expiresAt}=await apply({mode:'start',path:'scratch/expiring.bin',totalBytes:3,encoding:'utf8',
+    ifAbsent:true,sha256:await digest(utf8.encode('abc'))}) as {transferId:string;expiresAt:number};
+  const stem=key().replace(/root:local$/,'transfer:'+transferId);
+  const initial=await store.get(stem+':meta');
+  wall=expiresAt-10;
+  await assert.rejects(apply({mode:'chunk',transferId,offset:0,data:'YWJj'}),{code:'RESULT_EXPIRED'});
+  assert.equal(queuedChecks,1);
+  assert.equal(await store.get(stem+':chunk:0'),undefined);
+  assert.deepEqual(await store.get(stem+':meta'),initial);
 });
 
 test('REM-R30 separately refreshed maintenance and capacity proofs verify elapsed work against the same scope',async t=>{

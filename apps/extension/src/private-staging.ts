@@ -4,6 +4,7 @@ import {captureElapsedDeadline} from '../../../packages/contracts/src/canonical-
 import {BrowserError,digest,utf8,type KeyValueStore} from './native-types.js';
 import {BoundObjectStore} from './binding-storage.js';
 import {TransferSession} from './filesystem-v2.js';
+import type {TransactionFence} from './local-authority.js';
 import {operationDigestMatches,journalKey} from './operation-journal-access.js';
 import type {VerifiedOperationJournal} from './storage-scope.js';
 import {readTransferPublicationReceipt} from './vfs.js';
@@ -36,7 +37,14 @@ export async function executePrivateStaging(store:KeyValueStore,proof:VerifiedOp
   const restricted:KeyValueStore={
     get:async<T>(key:string)=>{if(!within(key))throw new BrowserError('SCOPE_DENIED','Foreign storage scope.');return store.get<T>(key);},
     list:async()=>{const keys=(await store.list()).filter(within);if(keys.length>4096)throw new BrowserError('QUOTA_EXCEEDED','Binding record limit exceeded.');return keys;},
-    set:async<T>(key:string,value:T)=>{if(!writable(key))throw new BrowserError('SCOPE_DENIED','Private staging cannot write source.');await fence();assertDeadline();mutated=true;await store.set(key,value);await fence();},
+    set:async<T>(key:string,value:T,transferFence?:TransactionFence)=>{
+      if(!writable(key))throw new BrowserError('SCOPE_DENIED','Private staging cannot write source.');
+      await fence();
+      transferFence?.check();
+      mutated=true;
+      await store.set(key,value,transferFence);
+      await fence();
+    },
     delete:async(key:string)=>{if(!writable(key))throw new BrowserError('SCOPE_DENIED','Private staging cannot delete source.');await fence();assertDeadline();mutated=true;await store.delete(key);await fence();},
     pruneBindingTransfers:async(prefix:string,current:number)=>{
       if(prefix!==bindingPrefix||current!==epoch||!store.pruneBindingTransfers)throw new BrowserError('SCOPE_DENIED','Exact transfer retention authority unavailable.');

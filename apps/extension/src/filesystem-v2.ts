@@ -4,9 +4,10 @@ import { filePublicationPayload, type FilePublication } from '../../../packages/
 import { assertNoFilePathConflicts, assertNoPathCollisions } from '../../../packages/contracts/src/paths.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, encodeSourceText, equalBytes, utf8,
   type FileWrite, type PublicationProgress } from './native-types.js';
-import {checkTransfer,assertOpenTransferPrefix,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation} from './transfer-state.js';
+import {checkTransfer,assertOpenTransferPrefix,transferDeadlineFence,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation} from './transfer-state.js';
 import type { VirtualFileSystem, WorkspaceSnapshot } from './vfs.js';
 import type { ActiveSegmentPermit } from './segment-invocation.js';
+import type { TransactionFence } from './local-authority.js';
 
 type Preconditions = { expectedSourceRevision?: string; expectedLocalRevision?: string };
 interface FileCondition { ifSha256?: string; ifAbsent?: true }
@@ -31,6 +32,7 @@ export interface FilesystemCallScope {
   assertCurrent: () => void | Promise<void>;
   filePublication?:true;
   transferId?:string;
+  assertPublicationWindow?: () => void;
   beforePublication?: () => Promise<void>;
   authorizePublication: (value: {digest: string; paths: string[]; expectedSourceRevision?: string;
     expectedLocalRevision?: string; publication?:FilePublication}) => Promise<ActiveSegmentPermit|void>;
@@ -330,10 +332,11 @@ export class FilesystemV2 {
     };
     if (!native) {
       const localRevision=await this.vfs.writeLocalBatch(writes,localRevisionValue,scope.operationId,scope.assertCurrent,
-        authorizePublication,observePublication);
+        authorizePublication,observePublication,scope.assertPublicationWindow);
       return {status: 'SUCCEEDED', committed: writes.map(write => write.path), localRevision};
     }
-    const result=await this.vfs.writeBatch(writes,before!.revision,scope.operationId,scope.assertCurrent,authorizePublication,observePublication);
+    const result=await this.vfs.writeBatch(writes,before!.revision,scope.operationId,scope.assertCurrent,
+      authorizePublication,observePublication,scope.assertPublicationWindow);
     const localRevision = result.status === 'SUCCEEDED'
       ? await this.vfs.localView().then(view => view.revision, () => ({value: null, verified: false, reason: 'READBACK_UNAVAILABLE'}))
       : undefined;
@@ -358,14 +361,18 @@ export class TransferSession {
     return next;
   }
 
-  private async persistTransfer(key: string, stage: Transfer): Promise<Transfer> {
+  private async persistTransfer(key: string, stage: Transfer, fence?:TransactionFence): Promise<Transfer> {
     const next: Transfer = {...stage, version: 2, transitionId: crypto.randomUUID()};
     // A write can commit before its acknowledgement is lost. Exact readback
     // proves the transition. A different state never authorizes publication.
-    try { await this.vfs.store.set(key, next); } catch { /* Read back the transition. */ }
+    fence?.check();
+    let failure:unknown;
+    try { await this.vfs.store.set(key, next, fence); } catch (error) { failure=error; }
     const observed = await this.vfs.store.get<Transfer>(key);
-    if (observed?.transitionId !== next.transitionId || JSON.stringify(observed) !== JSON.stringify(next))
+    if (observed?.transitionId !== next.transitionId || JSON.stringify(observed) !== JSON.stringify(next)) {
+      if(failure instanceof BrowserError&&failure.code==='RESULT_EXPIRED')throw failure;
       throw new BrowserError('EFFECT_UNKNOWN', 'Transfer metadata acknowledgement could not be verified.');
+    }
     return next;
   }
 
@@ -431,6 +438,7 @@ export class TransferSession {
   }
 
   private async runTransfer(args: TransferCall, scope: FilesystemCallScope) {
+    const wall=Date.now(),elapsed=performance.now();
     await scope.assertCurrent();
     const namespace = this.vfs.scope;
     if (!namespace) throw new BrowserError('INCOMPATIBLE_VERSION', 'Transfer requires versioned Binding storage.');
@@ -528,13 +536,16 @@ export class TransferSession {
       await this.clearTransferChunks(key, stage, scope, 32).catch(() => undefined);
       return {aborted: true};
     }
-    if (state !== 'OPEN' || stage.expiresAt <= Date.now())
+    if (state !== 'OPEN')
       throw new BrowserError('RESULT_EXPIRED', 'Transfer is closed or expired.');
+    const stageWindow=transferDeadlineFence(stage.expiresAt,wall,elapsed);
+    stageWindow.check();
     if (args.mode === 'chunk') {
       const bytes = contentBytes(args.data, 'base64');
       const sha256 = await digest(bytes);
       const chunkKey = prefix + args.transferId + ':chunk:' + args.offset;
       const durable = await store.get<string>(chunkKey);
+      stageWindow.check();
       const current = stage.chunks.find(chunk => chunk.offset === args.offset);
       if (current && current.bytes === bytes.length && current.sha256 === sha256 && durable === args.data) return {offset: stage.cursor};
       if (args.offset !== stage.cursor || (durable !== undefined && durable !== args.data) ||
@@ -544,20 +555,24 @@ export class TransferSession {
       if (durable === undefined) {
         await this.vfs.assertLocalRoom(args.data.length + chunkKey.length + 256);
         await scope.assertCurrent();
-        try { await store.set(chunkKey, args.data); } catch { /* Read back the exact bytes. */ }
-        if (await store.get(chunkKey) !== args.data)
+        stageWindow.check();
+        let failure:unknown;
+        try { await store.set(chunkKey, args.data, stageWindow); } catch (error) { failure=error; }
+        if (await store.get(chunkKey) !== args.data) {
+          if(failure instanceof BrowserError&&failure.code==='RESULT_EXPIRED')throw failure;
           throw new BrowserError('EFFECT_UNKNOWN', 'Transfer chunk acknowledgement could not be verified.');
+        }
       }
       await scope.assertCurrent();
       const cursor = stage.cursor + bytes.length;
-      await this.persistTransfer(key, {...stage, cursor, chunks: [...stage.chunks, {offset: args.offset, bytes: bytes.length, sha256}]});
+      await this.persistTransfer(key, {...stage, cursor, chunks: [...stage.chunks, {offset: args.offset, bytes: bytes.length, sha256}]},stageWindow);
       return {offset: cursor};
     }
     if (args.mode !== 'commit') throw new BrowserError('RESULT_EXPIRED', 'Transfer is closed.');
-    return this.commitTransfer(key, stage, args.transferId, scope);
+    return this.commitTransfer(key, stage, args.transferId, scope, stageWindow);
   }
 
-  private async commitTransfer(key: string, stage: Transfer, transferId: string, scope: FilesystemCallScope) {
+  private async commitTransfer(key: string, stage: Transfer, transferId: string, scope: FilesystemCallScope, stageWindow:TransactionFence) {
     const store = this.vfs.store;
     const stem = key.slice(0, -5);
     const bytes = new Uint8Array(stage.totalBytes);
@@ -569,6 +584,7 @@ export class TransferSession {
       const data = contentBytes(raw, 'base64');
       if (data.length !== chunk.bytes || await digest(data) !== chunk.sha256)
         throw new BrowserError('STORAGE_CORRUPT', 'Transfer chunk content differs.');
+      stageWindow.check();
       bytes.set(data, offset);
       offset += data.length;
     }
@@ -576,9 +592,12 @@ export class TransferSession {
       throw new BrowserError('STORAGE_CORRUPT', 'Transfer file content differs from the declared digest.');
     const content = stage.encoding === 'base64' ? bytesToBase64(bytes) : text(bytes);
     await scope.assertCurrent();
-    let durable = await this.persistTransfer(key, {...stage, state: 'VERIFYING', commit: transferOperation(scope)});
-    const publication = {...scope,transferId, beforePublication: async () => {
-      if (durable.state === 'VERIFYING') durable = await this.persistTransfer(key, {...durable, state: 'DISPATCHED'});
+    let durable = await this.persistTransfer(key, {...stage, state: 'VERIFYING', commit: transferOperation(scope)},stageWindow);
+    const publication = {...scope,transferId,assertPublicationWindow:stageWindow.check,assertCurrent:async()=>{
+      await scope.assertCurrent();
+      stageWindow.check();
+    },beforePublication: async () => {
+      if (durable.state === 'VERIFYING') durable = await this.persistTransfer(key, {...durable, state: 'DISPATCHED'},stageWindow);
     }};
     let result: Record<string, unknown>;
     try {

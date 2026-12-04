@@ -1,4 +1,24 @@
+import { captureElapsedBudget } from '../../../packages/contracts/src/canonical-operation.js';
+import type { TransactionFence } from './local-authority.js';
 import { BrowserError, canonicalPath, utf8 } from './native-types.js';
+
+export function transferDeadlineFence(expiresAt:number,wall=Date.now(),elapsed=performance.now()):TransactionFence {
+  const remaining=captureElapsedBudget(expiresAt,wall,elapsed);
+  const check=()=>{
+    if(!remaining())throw new BrowserError('RESULT_EXPIRED','The original transfer stage expired.');
+  };
+  return {check,watch(abort){
+    check();
+    let timer:ReturnType<typeof setTimeout>;
+    const expire=()=>{
+      const left=remaining();
+      if(left)timer=setTimeout(expire,left);
+      else abort();
+    };
+    timer=setTimeout(expire,remaining());
+    return ()=>clearTimeout(timer);
+  }};
+}
 
 type Preconditions = {expectedSourceRevision?:string; expectedLocalRevision?:string};
 interface FileCondition {ifSha256?:string; ifAbsent?:true}

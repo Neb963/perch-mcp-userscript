@@ -198,6 +198,63 @@ const operation = (base: FilesystemCallScope, operationId: string): FilesystemCa
 const emptyStart = async (path: string) => ({mode: 'start', path, totalBytes: 0,
   sha256: await digest(new Uint8Array()), encoding: 'base64', ifAbsent: true});
 
+test('REM-R30 the original transfer expires after chunk quota reads despite a backward wall jump',async t=>{
+  let wall=Date.now(),elapsed=0;
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>elapsed);
+  const f=await fixture(0);
+  const bytes=Uint8Array.of(42);
+  const {transferId,expiresAt}=await f.filesystem.run('write',{mode:'start',path:'scratch/expiring.bin',
+    totalBytes:bytes.length,sha256:await digest(bytes),encoding:'base64',ifAbsent:true},operation(f.scope,'start')) as
+    {transferId:string;expiresAt:number};
+  const stem=`${f.vfs.prefix}:transfer:${transferId}`;
+  const initial=await f.store.get(stem+':meta');
+  t.mock.method(f.vfs,'assertLocalRoom',async()=>{
+    elapsed+=600_000;
+    wall-=300_000;
+  });
+  const chunk={mode:'chunk',transferId,offset:0,data:bytesToBase64(bytes)};
+  await assert.rejects(f.filesystem.run('write',chunk,operation(f.scope,'late-chunk')),expectCode('RESULT_EXPIRED'));
+  assert.equal(await f.store.get(stem+':chunk:0'),undefined);
+  assert.deepEqual(await f.store.get(stem+':meta'),initial);
+  wall=expiresAt;
+  assert.deepEqual(await f.filesystem.run('write',{mode:'abort',transferId},operation(f.scope,'abort')),{aborted:true});
+  assert.equal((await f.store.get<{state:string;expiresAt:number}>(stem+':meta'))?.expiresAt,expiresAt);
+});
+
+test('REM-R30 expiry after durable native dispatch leaves an exact rejection with no native setter',async t=>{
+  let wall=Date.now(),elapsed=0,permitIssued=false,invocations=0;
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>elapsed);
+  class DelayedDispatchStore extends MemoryStore {
+    override async set<T>(key:string,value:T):Promise<void>{
+      await super.set(key,value);
+      if(key.includes(':journal:')&&value&&typeof value==='object'&&'state' in value&&value.state==='DISPATCHED'){
+        assert.ok(permitIssued);
+        elapsed+=10;
+        wall-=300_000;
+      }
+    }
+  }
+  const f=await fixture(0,new DelayedDispatchStore());
+  const {transferId,expiresAt}=await f.filesystem.run('write',await emptyStart('src/expiring.bin'),operation(f.scope,'start')) as
+    {transferId:string;expiresAt:number};
+  wall=expiresAt-10;
+  const first={...operation(f.scope,'first-commit'),authorizePublication:async()=>{
+    permitIssued=true;
+    return retainSegmentPermit({issuedAt:wall,expiresAt:wall+5_000},()=>{},()=>false,{onConsume:()=>invocations++});
+  }};
+  const commit={mode:'commit',transferId};
+  await assert.rejects(f.filesystem.run('write',commit,first),expectCode('RESULT_EXPIRED'));
+  const meta=await f.store.get<{state:string;expiresAt:number;commit:{operationId:string}}>(`${f.vfs.prefix}:transfer:${transferId}:meta`);
+  assert.equal(meta?.state,'REJECTED');
+  assert.equal(meta?.expiresAt,expiresAt);
+  assert.equal(meta?.commit.operationId,first.operationId);
+  assert.equal(invocations,0);
+  assert.equal(f.files.has('expiring.bin'),false);
+  await assert.rejects(f.filesystem.run('write',commit,operation(f.scope,'later-commit')),expectCode('RESULT_EXPIRED'));
+});
+
 test('F02 start metadata acknowledgement loss returns the exact stable transfer handle', async () => {
   const store = new TransferFaultStore();
   const f = await fixture(0, store);
