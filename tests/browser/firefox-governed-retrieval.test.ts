@@ -17,6 +17,13 @@ async function approveFixtureHost(h: BrowserFixture) {
   const run = async <T>(script: string, args: unknown[] = []) => (await h.marionette('WebDriver:ExecuteScript', {
     script, args: [shadow, ...args],
   })).value as T;
+  const wait = async (script:string,args:unknown[],message:string) => {
+    const deadline=performance.now()+10_000;
+    while(!await run<boolean>(script,args)){
+      assert.ok(performance.now()<deadline,message);
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+  };
   const click = async (label: string) => {
     const deadline=Date.now()+5000;
     while(Date.now()<deadline){
@@ -31,18 +38,26 @@ async function approveFixtureHost(h: BrowserFixture) {
     assert.fail(`Console button ${label} did not become available.`);
   };
   await click('Perch MCP');
+  // Opening the console starts a refresh that can replace the whole panel.
+  // Complete that refresh before loading settings into a particular panel.
+  await wait(`return [...arguments[0].querySelectorAll('button')].some(button =>
+    button.textContent.trim() === 'Refresh' && !button.disabled && button.getClientRects().length);`,
+    [],'The initial operator refresh must settle before opening Settings.');
   await click('Settings');
   await click('Load approved fetch hosts');
   const selector='textarea[aria-label="Exact approved public hostnames"]';
-  const deadline=Date.now()+5000;
-  while(await run<boolean>('return arguments[0].querySelector(arguments[1]).disabled;', [selector])){
-    assert.ok(Date.now()<deadline, 'The operator must read the current host policy.');
-    await new Promise(resolve=>setTimeout(resolve,100));
-  }
+  await wait('return arguments[0].querySelector(arguments[1])?.disabled === false;',
+    [selector],'The operator must read the current host policy.');
   await run('arguments[0].querySelector(arguments[1]).value = "perchance.org";', [selector]);
   await click('Save approved fetch hosts');
+  await wait(`return arguments[0].querySelector('[role="status"]')?.textContent === 'Completed.' &&
+    [...arguments[0].querySelectorAll('button')].some(button => button.textContent.trim() ===
+    'Load approved fetch hosts' && !button.disabled);`,[],'The operator must receive the host policy write acknowledgement.');
+  // Remove the draft from the UI so the readback has to come from storage.
+  await run('arguments[0].querySelector(arguments[1]).value = "";', [selector]);
   await click('Load approved fetch hosts');
-  assert.equal(await run('return arguments[0].querySelector(arguments[1]).value;', [selector]), 'perchance.org');
+  await wait('return arguments[0].querySelector(arguments[1])?.value === "perchance.org";',
+    [selector],'The stored policy must contain exactly the approved fixture host.');
   await click('Close');
 }
 
