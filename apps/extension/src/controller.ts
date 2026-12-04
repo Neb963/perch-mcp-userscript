@@ -310,12 +310,20 @@ export class BrowserController {
             claim.contractVersion !== undefined))
         throw Object.assign(new Error("Gateway lease response is invalid."),{code:"INVALID_RESPONSE"});
       // Pause/Stop may race a slow claim reply. Never revive the old tab;
-      // attempt a best-effort release using only the returned lease secret.
+      // retire only that exact claim, including an unconfirmed release.
       if (!currentAttempt()) {
-        try { await this.transport.tab("/api/v1/tab/release",{
-          workspaceId:claim.workspaceId,epoch:claim.epoch,
-          tabInstanceId:claim.tabInstanceId,
-        },claim.leaseCredential); } catch { /* Expiration remains authoritative. */ }
+        const releaseGeneration=this.connectionGeneration,releaseAttempt=this.attachGeneration;
+        try { await this.transport.tab('/api/v1/tab/release',this.ids(claim),claim.leaseCredential); }
+        catch {
+          const causeCode='LEASE_RELEASE_UNCONFIRMED';
+          this.operationTrace.record({stage:'FAILURE',sessionGeneration:claim.epoch,causeCode,retry:'AFTER_RECONCILIATION'});
+          const current=this.currentStatus;
+          if(releaseGeneration===this.connectionGeneration&&releaseAttempt===this.attachGeneration&&this.stopped&&
+            !this.provisionalLease&&(current.connection!=='connecting'||attempt===releaseAttempt)){
+            this.localRecoveryWarning=causeCode;
+            this.updateStatus({...current,reason:[current.reason,'The Gateway could not confirm the original lease release.'].filter(Boolean).join(' ')});
+          }
+        }
         return;
       }
       provisional=this.provisionalLease=claim;

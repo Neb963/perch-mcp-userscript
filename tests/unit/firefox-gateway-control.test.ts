@@ -9,6 +9,52 @@ const origin='https://gateway.fixture.test';
 const editor:ExtensionSender={id:'fixture-extension',frameId:0,documentId:'fixture-document',origin:'https://perchance.org',
   url:'https://perchance.org/editor',tab:{id:5,url:'https://perchance.org/editor'}};
 
+test('REM-R01 the background retires an unpublished claim against its original paired origin',async t=>{
+  for(const scenario of ['lost-document','replacement-pairing','mismatched-receipt'] as const)await t.test(scenario,async()=>{
+    const store=new MemoryStore(),installation=crypto.randomUUID(),oldCredential='l'.repeat(43);
+    const newOrigin='https://replacement.fixture.test';
+    await store.set('perch:installation-id',installation);
+    await store.set('perch:pairing',{schemaVersion:1,origin,browserInstallationId:installation,
+      pairingInstanceId:crypto.randomUUID(),adminCredential:'a'.repeat(43),executionCredential:'x'.repeat(43)} satisfies Pairing);
+    let active=true,listener:Parameters<ExtensionRuntime['onMessage']['addListener']>[0]|undefined;
+    let claimStarted!:()=>void,returnClaim!:(value:Response)=>void;
+    const started=new Promise<void>(resolve=>{claimStarted=resolve;});
+    const response=new Promise<Response>(resolve=>{returnClaim=resolve;});
+    const runtime:ExtensionRuntime={id:editor.id!,onMessage:{addListener:callback=>{listener=callback;}},async sendMessage(message){
+      return await listener?.(message,editor);
+    }};
+    const releases:unknown[]=[];
+    const fetcher:typeof fetch=async(input,init)=>{
+      const url=new URL(String(input));
+      if(url.pathname==='/live')return Response.json({ok:true,xpiBackgroundGatewayVersion:1});
+      if(url.pathname==='/api/v1/tab/claim'){
+        assert.equal(url.origin,origin);
+        claimStarted();return response;
+      }
+      if(url.pathname==='/api/v1/admin/recover'){
+        assert.equal(url.origin,newOrigin);
+        return Response.json({adminCredential:'b'.repeat(43),executionCredential:'y'.repeat(43)});
+      }
+      assert.equal(url.pathname,'/api/v1/tab/release');
+      releases.push({origin:url.origin,body:JSON.parse(String(init?.body)),bearer:new Headers(init?.headers).get('Authorization'),redirect:init?.redirect});
+      return Response.json({ok:true});
+    };
+    installGatewayControl(runtime,store,async()=>active,()=>{},fetcher);
+    const client=new BackgroundGatewayClient(runtime);
+    await client.initialize();
+    const claim=client.tab('/api/v1/tab/claim',{workspaceId:'workspace',tabInstanceId:'tab'});
+    await started;
+    if(scenario==='replacement-pairing')await client.recover(newOrigin,'r'.repeat(43));
+    else active=false;
+    returnClaim(Response.json({workspaceId:scenario==='mismatched-receipt'?'other':'workspace',tabInstanceId:'tab',epoch:7,
+      leaseCredential:oldCredential,expiresAt:Date.now()+60_000}));
+    await assert.rejects(claim,{code:'STORAGE_EFFECT_UNKNOWN'});
+    assert.deepEqual(releases,scenario==='mismatched-receipt'?[]:[{
+      origin,body:{workspaceId:'workspace',tabInstanceId:'tab',epoch:7},bearer:'Bearer '+oldCredential,redirect:'error',
+    }]);
+  });
+});
+
 test('REM-R40 background Gateway commands preserve paired credentials without revealing them to editor messages',async()=>{
   const store=new MemoryStore(),installation=crypto.randomUUID();
   await store.set('perch:installation-id',installation);

@@ -89,6 +89,7 @@ export function installGatewayControl(runtime:ExtensionRuntime,store:KeyValueSto
           if(pairingBusy)throw new TransportError('NATIVE_CONFLICT','Another pairing action is still settling.');
           pairingBusy=exclusive=true;
         }
+        const gatewayOriginAtDispatch=gateway.configuration().origin;
         let value:unknown;
         switch(task.action){
           case 'initialize':break;
@@ -112,9 +113,17 @@ export function installGatewayControl(runtime:ExtensionRuntime,store:KeyValueSto
           case 'bootstrap-failure':gateway.recordBootstrapFailure(task.stage,task.code);break;
         }
         if(exclusive)onPairingChange();
-        if(!await verify(sender)||!exclusive&&scopedActions.has(task.action)&&
-            gateway.configuration().pairingInstanceId!==parsed.data.expectedInstance)
+        const senderStillVerified=await verify(sender).catch(()=>false);
+        const pairingChanged=!exclusive&&scopedActions.has(task.action)&&
+          gateway.configuration().pairingInstanceId!==parsed.data.expectedInstance;
+        const unpublishedClaim=task.action==='tab'&&task.path==='/api/v1/tab/claim'&&task.lease===undefined;
+        if(!senderStillVerified||pairingChanged||unpublishedClaim&&controller.signal.aborted){
+          if(unpublishedClaim){
+            try{await gateway.retireUnpublishedClaim(gatewayOriginAtDispatch,task.body,value);}
+            catch{gateway.recordBootstrapFailure('GATEWAY_CLAIM','LEASE_RELEASE_UNCONFIRMED');}
+          }
           throw new TransportError('STORAGE_EFFECT_UNKNOWN','The Gateway action lost its verified editor or pairing.');
+        }
         return {ok:true,requestId,value,configuration:gateway.configuration(),retryDelay:gateway.connectivityRetryDelayMs(),
           ...(task.action==='initialize'?{preservedFailures:gateway.diagnostics().preservedFailures}:{})};
       }catch(error){

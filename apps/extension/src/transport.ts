@@ -299,6 +299,22 @@ export class GatewayTransport {
       options,
     );
   }
+  /** Retire an exact claim whose receipt never reached the original editor.
+   * Capture the HTTPS origin before claiming so a replacement pairing cannot
+   * receive the old lease credential. This path has no pairing credentials. */
+  async retireUnpublishedClaim(origin: string, submitted: unknown, receipt: unknown): Promise<void> {
+    const request = submitted as {workspaceId?:unknown;tabInstanceId?:unknown} | null;
+    const claim = receipt as {workspaceId?:unknown;tabInstanceId?:unknown;epoch?:unknown;leaseCredential?:unknown} | null;
+    const exactId = (value:unknown):value is string => typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
+    if(this.mode!=='firefox-background'||gatewayOrigin(origin)!==origin||!claim||
+      !exactId(claim.workspaceId)||!exactId(claim.tabInstanceId)||claim.workspaceId!==request?.workspaceId||
+      claim.tabInstanceId!==request?.tabInstanceId||typeof claim.epoch!=='number'||!Number.isSafeInteger(claim.epoch)||claim.epoch<1||
+      typeof claim.leaseCredential!=='string'||!/^[A-Za-z0-9._~-]{32,256}$/.test(claim.leaseCredential))
+      throw new TransportError('INVALID_RESPONSE','The original lease could not be identified for release.');
+    await this.send(origin,'POST','/api/v1/tab/release',{
+      workspaceId:claim.workspaceId,tabInstanceId:claim.tabInstanceId,epoch:claim.epoch,
+    },claim.leaseCredential,false,{timeoutMs:5000,keepalive:true});
+  }
   notifications(lease: { workspaceId: string; epoch: number; tabInstanceId: string; leaseCredential: string }): NotificationChannel | undefined {
     return gatewayNotifications(this,lease,this.socketFactory);
   }

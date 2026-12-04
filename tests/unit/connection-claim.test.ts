@@ -78,6 +78,56 @@ test('Stop during an in-flight claim fences late lease and releases it without r
  assert.equal(releases[0]!.credential,'late-secret');
 });
 
+test('REM-R01 a failed release of a late claim warns without disturbing a replacement session',async t=>{
+ for(const replace of [false,true])await t.test(replace?'a replacement session owns the status':'Pause owns the status',async()=>{
+  const f=fixture();
+  let returnClaim!:(value:unknown)=>void,claimStarted!:()=>void,releaseStarted!:()=>void,failRelease!:(error:Error)=>void;
+  const claim=new Promise<unknown>(resolve=>{returnClaim=resolve;});
+  const claiming=new Promise<void>(resolve=>{claimStarted=resolve;});
+  const releasing=new Promise<void>(resolve=>{releaseStarted=resolve;});
+  const release=new Promise<never>((_,reject)=>{failRelease=reject;});
+  const response=(workspaceId:string,epoch:number,leaseCredential:string)=>({workspaceId,epoch,bindingRevision:2,
+    tabInstanceId:f.controller.tabInstanceId,leaseCredential,expiresAt:Date.now()+120000,permissions:['READ_SOURCE']});
+  const releases:{credential:string|undefined;body:unknown}[]=[];
+  f.transport.tab=async(path,body,credential)=>{
+   if(path==='/api/v1/tab/claim'){
+    if((body as {workspaceId:string}).workspaceId==='replacement')return response('replacement',2,'replacement-secret');
+    claimStarted();return claim;
+   }
+   if(path==='/api/v1/tab/release'){
+    releases.push({credential,body});
+    if(credential==='late-secret'){releaseStarted();return release;}
+    return {ok:true};
+   }
+   if(path==='/api/v1/tab/poll')return new Promise(()=>{});
+   throw new Error('Unexpected transport path');
+  };
+  const attaching=f.controller.attach(f.workspace);
+  await claiming;
+  await f.controller.pause();
+  returnClaim(response('w',1,'late-secret'));
+  await releasing;
+  try{
+   if(replace)await f.controller.attach({...f.workspace,id:'replacement'});
+   failRelease(new TransportError('NETWORK_ERROR','Synthetic release acknowledgement lost.',503));
+   await attaching;
+   assert.deepEqual(releases,[{credential:'late-secret',body:{workspaceId:'w',epoch:1,tabInstanceId:f.controller.tabInstanceId}}]);
+   const state=f.controller.diagnostics();
+   assert.equal(state.connection,replace?'connected':'paused');
+   assert.equal(state.leasePresent,replace);
+   if(replace){
+    assert.equal(state.workspaceId,'replacement');
+    assert.equal(state.localRecoveryWarning,null);
+   }else{
+    assert.equal(state.localRecoveryWarning,'LEASE_RELEASE_UNCONFIRMED');
+    assert.match(state.statusReason??'',/could not confirm the original lease release/i);
+    assert.equal(f.states.some(s=>s.connection==='connected'),false);
+   }
+   assert.ok(state.operationTrace.events.some(event=>event.causeCode==='LEASE_RELEASE_UNCONFIRMED'&&event.sessionGeneration===1));
+  }finally{if(replace)await f.controller.pause();}
+ });
+});
+
 test('REM-R01 replacing a queued attachment aborts its captured claim before publication',async()=>{
  const f=fixture(),attempt=new AbortController();
  let returnClaim!:(value:unknown)=>void,entered!:()=>void;
