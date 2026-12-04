@@ -665,7 +665,9 @@ test('gateway terminal acknowledgement distinguishes exact committed receipts fr
 });
 
 test('REM-R14 gateway completion capability is sealed to one original intent and appends after lease release', {timeout:30000},async t=>{
- for(const expired of [false,true]) await t.test(expired?'revoked Grant and expired operation':'released active lease',async()=>{
+ for(const recovery of ['released active lease','revoked Grant and expired operation','retained partial receipt'] as const)
+ await t.test(recovery,async()=>{
+  const expired=recovery==='revoked Grant and expired operation',partial=recovery==='retained partial receipt';
   const {h,f,call,fault}=await scopedFixture(false,false,1,true);
   const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
   const credential=randomBytes(32).toString('base64url');
@@ -717,13 +719,24 @@ test('REM-R14 gateway completion capability is sealed to one original intent and
       assert.equal(revoked.state,'revoked');
       await fault({now:Number(envelope!.deadlineMs)+1});
     }
-    const accepted={ok:true,terminalAccepted:!expired,operationId,phase:'SUCCEEDED',
-      ...(expired?{observationAccepted:true,receiptDigest:hash(canonicalOperationJson(result))}:
+    if(partial){
+      const original={operationId,status:'PARTIAL',effectState:'PARTIAL',error:{code:'PARTIAL_EFFECT',
+        message:'Synthetic verified prefix.',retryable:false,recovery:'Inspect the original receipt.'}};
+      const response=await post('completion',credential,{...receipt,phase:'PARTIAL',result:original});
+      assert.equal(response.status,200);
+      assert.equal(response.body.terminalAccepted,true);
+    }
+    const observed=expired||partial;
+    const accepted={ok:true,terminalAccepted:!observed,operationId,phase:'SUCCEEDED',
+      ...(observed?{observationAccepted:true,receiptDigest:hash(canonicalOperationJson(result))}:
         {receiptDigest:'v2:'+hash(canonicalOperationJson(result))})};
     assert.deepEqual(await post('completion',credential,receipt),{status:200,body:accepted});
     assert.deepEqual(await post('completion',credential,receipt),{status:200,body:accepted});
-    assert.equal((await post('completion',credential,{...receipt,result:{...result,data:{synthetic:false}}})).status,409);
-    assert.equal((await h.status(f,operationId)).phase,expired?'UNKNOWN':'SUCCEEDED');
+    const alternate={...result,data:{synthetic:false}};
+    const second=await post('completion',credential,{...receipt,result:alternate});
+    if(observed)assert.deepEqual(second,{status:200,body:{...accepted,receiptDigest:hash(canonicalOperationJson(alternate))}});
+    else assert.equal(second.status,409);
+    assert.equal((await h.status(f,operationId)).phase,expired?'UNKNOWN':partial?'PARTIAL':'SUCCEEDED');
   }finally{await h.close();}
  });
 });

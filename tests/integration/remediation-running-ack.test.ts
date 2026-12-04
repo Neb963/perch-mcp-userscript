@@ -102,7 +102,7 @@ test('REM-R15 late contradictions survive exact retries, restart and UTF-8 evide
     f.lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:f.workspaceId,binding:f.binding,
       adapterVersion:'2',tabInstanceId:'r15-late-evidence'});
     const token=await issueSyntheticToken(h,f);
-    for(const order of ['success-first','failure-first'] as const){
+    for(const scenario of ['success-first','failure-first','partial'] as const){
       const operationKey=`k2.${Date.now()}.${crypto.randomUUID()}`;
       const admitted=await syntheticMcp(h,f,token,'read',{target,operationKey,files:[{path:'main.pjs'}]});
       assert.equal(admitted.phase,'ADMITTED');
@@ -110,14 +110,16 @@ test('REM-R15 late contradictions survive exact retries, restart and UTF-8 evide
       const dispatched=await h.browser(f,'poll',{waitMs:0});
       assert.equal((dispatched.operations as Array<{operationId:string}>)[0]?.operationId,operationId);
       await h.browser(f,'reply',{operationId,phase:'RUNNING'});
-      const original={operationId,status:'UNKNOWN',effectState:'POSSIBLE',error:{code:'EFFECT_UNKNOWN',
+      const partial=scenario==='partial';
+      const original={operationId,status:partial?'PARTIAL':'UNKNOWN',effectState:partial?'PARTIAL':'POSSIBLE',
+        error:{code:partial?'PARTIAL_EFFECT':'EFFECT_UNKNOWN',
         message:'Synthetic lost execution acknowledgement.',retryable:false,recovery:'Inspect the original receipt.'}};
       const send=(result:{status:string}&Record<string,unknown>)=>h.browser(f,'reply',{operationId,phase:result.status,result});
       const status=()=>syntheticMcp(h,f,token,'operation_status',{target,operationKey});
       const error={code:'PROVIDER_REJECTED',message:'Synthetic failed observation.',retryable:false,recovery:'Inspect the original receipt.'};
       const verified={operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{fixture:1}};
       const failed={operationId,status:'REJECTED',effectState:'NONE',error};
-      const first=order==='success-first'?verified:failed,second=order==='success-first'?failed:verified;
+      const first=scenario==='failure-first'?failed:verified,second=scenario==='failure-first'?verified:failed;
       assert.equal((await send(original)).terminalAccepted,true);
       assert.equal((await send(original)).terminalAccepted,true);
       assert.equal((await status()).lateEvidence,undefined);
@@ -135,8 +137,8 @@ test('REM-R15 late contradictions survive exact retries, restart and UTF-8 evide
       ordered.push(nearCapacity);
       await h.restart();
       const retained=await status();
-      assert.equal(retained.phase,'UNKNOWN');
-      assert.equal(retained.effectState,'UNKNOWN');
+      assert.equal(retained.phase,original.status);
+      assert.equal(retained.effectState,partial?'PARTIAL':'UNKNOWN');
       assert.equal((retained.data as {error:{message:string}}).error.message,original.error.message);
       const evidence=retained.lateEvidence as {observations:Array<{digest:string;scopeDigest:string}>;
         rejected:{digest:string};verifiedOutcome:boolean;verifiedEffect:boolean;contradictory:boolean};

@@ -9,6 +9,7 @@ import {classifyScopedKey,type VerifiedOperationJournal} from '../../apps/extens
 import {journalKey,journalOperationId} from '../../apps/extension/src/operation-journal-access.js';
 import {digest} from '../../apps/extension/src/native-types.js';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
+import {completionLifetimeMs} from '../../packages/contracts/src/operations-v2.js';
 import {BackgroundStateClient,type ExtensionRuntime,type ExtensionSender} from '../../apps/extension/src/state-broker.js';
 
 const origin='https://gateway.test';
@@ -176,10 +177,78 @@ test('REM-R14 restart records UNKNOWN only when the durable start preceded the o
     assert.deepEqual(phases,[]);
     now=proof.deadlineMs;
     assert.equal(await restarted.drain(),now);
-    assert.equal(await restarted.drain(),started?null:now+week);
+    assert.equal(await restarted.drain(),started?proof.deadlineMs+completionLifetimeMs:now+week);
     assert.deepEqual(phases,[started?'UNKNOWN':'CANCELLED']);
     assert.equal((await store.get<{status:string}>(journal))?.status,phases[0]);
+    if(started){
+      const current=await store.get(journal);
+      now=proof.deadlineMs+completionLifetimeMs;
+      assert.equal(await restarted.drain(),null);
+      const key=journal.replace(':operation:',':compat:completion:');
+      const settled=await store.get<{version:number;lateReserve?:string}>(key);
+      assert.equal(settled?.lateReserve,undefined);
+      assert.equal(settled?.version,1);
+      assert.deepEqual(await store.get(journal),current);
+    }
   });
+});
+
+test('REM-R14 original document can deliver a later verified receipt without replacing recovery evidence',async()=>{
+  const store=new TestStore(),proof=verified(),generation=new LocalAuthorityGeneration();
+  const journal=journalKey(proof),original=initial(proof);
+  const segment={sequence:0,kind:'source-publication',digest:'a'.repeat(64)};
+  const started={...original,segments:[segment]};
+  let now=1000,acceptLate=false;
+  const messages:{credential:string|null;body:Record<string,unknown>}[]=[];
+  const send=async(_:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body)) as Record<string,unknown>;
+    messages.push({credential:new Headers(init.headers).get('authorization'),body});
+    if(body.phase==='SUCCEEDED'&&!acceptLate)return Response.json({code:'EVIDENCE_CAPACITY'},{status:429});
+    return Response.json({ok:true,operationId:proof.operationId,phase:body.phase,
+      terminalAccepted:body.phase==='UNKNOWN',observationAccepted:body.phase==='SUCCEEDED',
+      receiptDigest:'v2:'+await digest(canonicalOperationJson(body.result))});
+  };
+  const outbox=new CompletionOutbox(store,send,()=>now);
+  await store.set(journal,original);
+  await outbox.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+  const key=journal.replace(':operation:',':compat:completion:');
+  const reservation=await store.get<{version:number;lateReserve?:string}>(key);
+  assert.equal(reservation?.version,2);
+  assert.ok(reservation?.lateReserve&&reservation.lateReserve.length>=384*1024);
+  await outbox.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+  await store.set(journal,started);
+  generation.invalidate();
+  now=proof.deadlineMs;
+  assert.equal(await outbox.drain(),now);
+  assert.equal(await outbox.drain(),proof.deadlineMs+completionLifetimeMs);
+  const recovered=await store.get(journal);
+  assert.equal((recovered as {status:string}).status,'UNKNOWN');
+
+  const result={operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{fixture:'verified'}};
+  const late={...started,status:result.status,result,resultExpiresAt:now+600_000};
+  await assert.rejects(outbox.record(journal,{...proof.scope,documentId:'new-document'},late),{code:'SCOPE_DENIED'});
+  await assert.rejects(outbox.record(journal,proof.scope,{...late,segments:[{...segment,digest:'b'.repeat(64)}]}),{code:'SCOPE_DENIED'});
+  assert.equal(await outbox.record(journal,proof.scope,late),key);
+  assert.equal(await outbox.record(journal,proof.scope,late),key);
+  await assert.rejects(outbox.record(journal,proof.scope,{...late,result:{...result,data:{fixture:'other'}}}),{code:'SCOPE_DENIED'});
+  type Retained={lateReserve?:string;terminal:unknown;late:{terminal:unknown;acceptance?:{terminalAccepted:boolean}}};
+  const queued=await store.get<Retained>(key);
+  assert.equal(queued?.lateReserve,undefined);
+  assert.deepEqual(queued?.terminal,recovered);
+  assert.deepEqual(queued?.late.terminal,late);
+  assert.equal(await outbox.drain(),now+1000);
+  assert.equal((await store.get<Retained>(key))?.late.acceptance,undefined);
+  const restarted=new CompletionOutbox(store,send,()=>now);
+  now+=1000;
+  acceptLate=true;
+  assert.equal(await restarted.drain(),null);
+  assert.equal(await restarted.record(journal,proof.scope,late),key);
+  assert.deepEqual(await store.get(journal),recovered);
+  assert.equal((await store.get<Retained>(key))?.late.acceptance?.terminalAccepted,false);
+  assert.equal(messages.length,3);
+  assert.deepEqual(messages[2],messages[1]);
+  assert.equal(messages[0]?.credential,messages[2]?.credential);
+  assert.deepEqual(messages.map(entry=>entry.body.phase),['UNKNOWN','SUCCEEDED','SUCCEEDED']);
 });
 
 test('REM-R14 a full delivery page of contradictory records cannot starve independent completions',async()=>{
@@ -268,8 +337,8 @@ test('REM-R14 restart preserves independently confirmed effects from the origina
     }
     assert.equal(await restarted.drain(),now);
     assert.equal(receipts.length,0);
-    assert.equal(await restarted.drain(),null);
-    assert.equal(await restarted.drain(),null);
+    assert.equal(await restarted.drain(),proof.deadlineMs+completionLifetimeMs);
+    assert.equal(await restarted.drain(),proof.deadlineMs+completionLifetimeMs);
     assert.equal(receipts.length,1);
     assert.equal(receipts[0]!.status,'PARTIAL');
     assert.equal(receipts[0]!.effectState,'PARTIAL');

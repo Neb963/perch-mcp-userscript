@@ -27,7 +27,7 @@ import {
 } from "./common.js";
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
-import {evidenceDigest,OperationEvidence,operationEvidenceCapacity} from './operation-evidence.js';
+import {OperationEvidence,operationEvidenceCapacity} from './operation-evidence.js';
 import { MAX_ACTIVE_WORKSPACE_OPERATIONS } from './operation-limits.js';
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
 import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, filePublicationTool, publicationMatchesPlan, resultPublicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
@@ -2039,7 +2039,7 @@ export class Workspace {
           acceptedReceiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest??receiptDigest;
           return;
         }
-        if (op.phase === "UNKNOWN" && phase !== "RUNNING") {
+        if (['UNKNOWN','PARTIAL'].includes(op.phase) && phase !== 'RUNNING') {
           const scopeDigest=versionedReceiptDigest([op.workspaceId,op.operationId,op.target??null,op.agentId,
             op.props.grantId,op.bindingRevision,op.epoch,op.tabInstanceId,op.completion?.documentDigest??null,
             op.completion?.intentDigest??null]);
@@ -2052,7 +2052,7 @@ export class Workspace {
             this.putOperation('operation/'+operationId,op);
           }
           if(stored==='CAPACITY'||stored==='UNRESERVED')refusedEvidenceCapacity=true;
-          else acceptedObservationDigest=evidenceDigest(b.result);
+          else acceptedObservationDigest=receiptDigest;
           return;
         }
         throw new ApiError(

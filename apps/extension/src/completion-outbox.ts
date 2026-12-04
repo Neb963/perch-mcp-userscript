@@ -18,19 +18,24 @@ const entryKey=/^(perch:binding-v2:[A-Za-z0-9_-]{1,128}:([A-Za-z0-9_-]{1,128}):\
 const finiteTime=z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const hash=z.string().regex(/^[a-f0-9]{64}$/);
 const identifier=z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const acceptanceSchema=z.strictObject({phase:z.string(),receiptDigest:z.string(),terminalAccepted:z.boolean(),acceptedAt:finiteTime});
 const originalSchema=completionRegistrationSchema.omit({credentialDigest:true}).extend({
   workspaceId:identifier,epoch:finiteTime.min(1),tabInstanceId:identifier,
   operationId:z.string().refine(value=>isCanonicalUuid(value)),grantId:identifier,
   pairingInstanceId:z.string().refine(value=>isCanonicalUuid(value,4)),
   origin:z.string().max(512),deadlineMs:finiteTime,tool:z.string().min(1).max(64),legacyIntentDigest:hash,
 });
-const rowSchema=z.strictObject({version:z.literal(1),original:originalSchema,credentialDigest:hash,
+const rowSchema=z.strictObject({version:z.union([z.literal(1),z.literal(2)]),original:originalSchema,credentialDigest:hash,
   attempts:z.number().int().min(0).max(16),dueAt:finiteTime,
   startedAt:finiteTime.optional(),
   reserve:z.string().max(reserveBytes).optional(),
   terminal:z.record(z.string(),z.unknown()).optional(),
   terminalDigest:hash.optional(),
-  acceptance:z.strictObject({phase:z.string(),receiptDigest:z.string(),terminalAccepted:z.boolean(),acceptedAt:finiteTime}).optional(),
+  acceptance:acceptanceSchema.optional(),
+  lateReserve:z.string().length(reserveBytes).optional(),
+  recovered:z.literal(true).optional(),
+  projected:z.literal(true).optional(),
+  late:z.strictObject({terminal:z.record(z.string(),z.unknown()),terminalDigest:hash,acceptance:acceptanceSchema.optional()}).optional(),
 });
 type Row=z.infer<typeof rowSchema>;
 type Terminal=Record<string,unknown>;
@@ -62,7 +67,13 @@ function rowFrom(key:string,raw:unknown):Row {
     stored.data.acceptance===undefined&&stored.data.reserve===undefined||
     stored.data.acceptance!==undefined&&stored.data.reserve!==undefined||
     stored.data.terminalDigest!==undefined&&stored.data.terminal===undefined&&stored.data.acceptance===undefined||
-    stored.data.terminal===undefined&&stored.data.acceptance?.terminalAccepted===false)
+    stored.data.terminal===undefined&&stored.data.acceptance?.terminalAccepted===false||
+    stored.data.version===1&&(stored.data.lateReserve!==undefined||stored.data.recovered||stored.data.projected||stored.data.late)||
+    stored.data.recovered&&(!stored.data.terminal||!stored.data.terminalDigest||stored.data.startedAt===undefined||
+      !['UNKNOWN','PARTIAL'].includes(String(stored.data.terminal.status)))||
+    stored.data.projected&&(!stored.data.recovered||!stored.data.acceptance)||
+    stored.data.late&&(!stored.data.recovered||stored.data.lateReserve!==undefined)||
+    stored.data.late?.acceptance&&!stored.data.projected)
     throw new BrowserError('STORAGE_CORRUPT','The retained completion record requires exact recovery.');
   return raw as Row;
 }
@@ -101,8 +112,8 @@ export class CompletionOutbox {
     if(!journal||journal.digest!==legacyIntentDigest||journal.status!=='RUNNING')return denied();
     fence.check();
     const credentialDigest=await digest(await this.credential(key,original,true));
-    const row:Row={version:1,original,credentialDigest,attempts:0,dueAt:original.deadlineMs,
-      reserve:'0'.repeat(reserveBytes)};
+    const row:Row={version:2,original,credentialDigest,attempts:0,dueAt:original.deadlineMs,
+      reserve:'0'.repeat(reserveBytes),lateReserve:'0'.repeat(reserveBytes)};
     if(!await this.store.setIfAbsent(key,row,fence)){
       const current=rowFrom(key,await this.store.get(key));
       if(!same(current.original,original)||current.credentialDigest!==credentialDigest||current.terminal)return denied();
@@ -139,15 +150,16 @@ export class CompletionOutbox {
     return {key,row};
   }
 
-  private async append(key:string,row:Row,terminal:unknown):Promise<void> {
+  private async append(key:string,row:Row,terminal:unknown,recovered=false):Promise<void> {
     if(!terminal||typeof terminal!=='object'||Array.isArray(terminal))return denied();
     const serialized=JSON.stringify(terminal);
     const bytes=utf8.encode(serialized).byteLength;
     if(bytes>terminalJournalByteLimit)return denied();
     const terminalDigest=await digest(serialized);
     if(row.acceptance||row.terminal){
-      if(row.terminal?!same(row.terminal,terminal):row.terminalDigest!==terminalDigest)return denied();
-      return;
+      if(row.terminal?same(row.terminal,terminal):row.terminalDigest===terminalDigest)return;
+      if(!recovered&&row.recovered)return this.appendObservation(key,row,terminal as Terminal,terminalDigest);
+      return denied();
     }
     if(!this.store.compareAndSet||row.reserve===undefined)return denied();
     const value=terminal as Terminal;
@@ -159,9 +171,34 @@ export class CompletionOutbox {
         receipt.data.data!==undefined||receipt.data.revision!==undefined||receipt.data.error?.retryable!==false))return denied();
     await validateJournalWrite(previous,value,authority(row.original));
     const reserve=row.reserve.slice(bytes+128);
-    if(!await this.store.compareAndSet(key,row,{...row,reserve,terminal:value,terminalDigest,dueAt:this.now()})){
+    const {lateReserve,...retained}=row;
+    const pending:Row={...retained,reserve,terminal:value,terminalDigest,dueAt:this.now(),
+      ...(recovered&&row.startedAt!==undefined&&lateReserve!==undefined?{recovered:true,lateReserve}:{version:1})};
+    if(!await this.store.compareAndSet(key,row,pending)){
       const current=rowFrom(key,await this.store.get(key));
-      if(current.terminal?!same(current.terminal,value):!current.acceptance||current.terminalDigest!==terminalDigest)return denied();
+      if(current.terminal?same(current.terminal,value):current.acceptance&&current.terminalDigest===terminalDigest)return;
+      if(!recovered&&current.recovered)return this.appendObservation(key,current,value,terminalDigest);
+      return denied();
+    }
+  }
+
+  private async appendObservation(key:string,row:Row,terminal:Terminal,terminalDigest:string):Promise<void> {
+    if(!row.terminal||!this.store.compareAndSet||await digest(JSON.stringify(row.terminal))!==row.terminalDigest)return denied();
+    if(row.late){
+      if(row.late.terminalDigest!==terminalDigest||!same(row.late.terminal,terminal))return denied();
+      return;
+    }
+    if(row.lateReserve===undefined||row.original.deadlineMs+completionLifetimeMs<=this.now())return denied();
+    const submitted=toolResultSchema.safeParse(terminal.result);
+    if(!submitted.success||submitted.data.status!==terminal.status)return denied();
+    const {result:_,resultExpiresAt:__,...intent}=row.terminal;
+    await validateJournalWrite({...intent,status:'RUNNING'},terminal,authority(row.original));
+    const {lateReserve:___,...current}=row;
+    const late={terminal,terminalDigest};
+    if(!await this.store.compareAndSet(key,row,{...current,late,attempts:0,dueAt:this.now()})){
+      const observed=rowFrom(key,await this.store.get(key));
+      if(observed.late?.terminalDigest!==terminalDigest||!same(observed.late.terminal,terminal))
+        throw new BrowserError('SCOPE_UNAVAILABLE','The completion record changed during exact observation retention.');
     }
   }
 
@@ -185,7 +222,8 @@ export class CompletionOutbox {
   private deliverOne(key:string,row:Row):Promise<number> {
     const inFlight=this.delivery.get(key);
     if(inFlight)return inFlight;
-    const pending=(row.acceptance?this.project(key,row):this.relay(key,row)).finally(()=>{
+    const pending=(row.projected?this.deliverObservation(key,row):
+      row.acceptance?this.project(key,row):this.relay(key,row)).finally(()=>{
       if(this.delivery.get(key)===pending)this.delivery.delete(key);
     });
     this.delivery.set(key,pending);
@@ -238,40 +276,48 @@ export class CompletionOutbox {
         'The original execution ended without a retained terminal reply.',retryable:false,
       recovery:'Inspect the original local operation evidence before resolving the hold.'}};
     try{
-      await this.append(key,row,{...previous,status:result.status,result,resultExpiresAt:this.now()+600_000});
+      await this.append(key,row,{...previous,status:result.status,result,resultExpiresAt:this.now()+600_000},true);
       return this.now();
     }catch{return this.defer(key,row);}
   }
 
   private async relay(key:string,row:Row):Promise<number> {
     if(!row.terminal||!this.store.compareAndSet)return Infinity;
-    const {original,terminal}=row;
+    const {terminal}=row;
     try{
       if(row.terminalDigest!==undefined&&await digest(JSON.stringify(terminal))!==row.terminalDigest)return this.holdForOwner(key,row);
-      const credential=await this.credential(key,original);
-      if(await digest(credential)!==row.credentialDigest)return this.holdForOwner(key,row);
-      const {workspaceId,epoch,tabInstanceId,operationId,documentDigest,intentDigest}=original;
-      const phase=String(terminal.status),result=terminal.result;
-      const response=await this.send(original.origin+completionReceiptPath,{
-        method:'POST',credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10_000),
-        headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json','X-Perch-Firefox-Control':'1'},
-        body:JSON.stringify({workspaceId,epoch,tabInstanceId,operationId,documentDigest,intentDigest,phase,result}),
-      });
-      if(!response.ok)throw new BrowserError('SCOPE_UNAVAILABLE','Completion delivery was unconfirmed.');
-      const ack=await boundedProofBody(response) as {ok?:unknown;phase?:unknown;operationId?:unknown;receiptDigest?:unknown;
-        terminalAccepted?:unknown;observationAccepted?:unknown}|null;
-      if(ack?.ok!==true||ack.phase!==phase||ack.operationId!==operationId||typeof ack.receiptDigest!=='string'||
-        ack.terminalAccepted!==true&&(ack.terminalAccepted!==false||ack.observationAccepted!==true))
-        throw new BrowserError('SCOPE_UNAVAILABLE','Completion acknowledgement did not identify the original receipt.');
-      const versioned=versionedOperationDigest.test(ack.receiptDigest);
-      if(!await operationDigestMatches(result,versioned?null:ack.receiptDigest,versioned?ack.receiptDigest:undefined))
-        throw new BrowserError('SCOPE_UNAVAILABLE','Completion acknowledgement has a different receipt digest.');
+      const acceptance=await this.submit(key,row,terminal);
       const {reserve:_,...pending}=row;
-      const accepted={...pending,dueAt:this.now(),acceptance:{phase,receiptDigest:ack.receiptDigest,
-        terminalAccepted:ack.terminalAccepted===true,acceptedAt:this.now()}};
+      const accepted={...pending,dueAt:this.now(),acceptance};
       if(!await this.store.compareAndSet(key,row,accepted))return this.now();
       return this.project(key,accepted);
-    }catch{return this.defer(key,row);}
+    }catch(error){
+      if(error instanceof BrowserError&&error.code==='SCOPE_DENIED')return this.holdForOwner(key,row);
+      return this.defer(key,row);
+    }
+  }
+
+  private async submit(key:string,row:Row,terminal:Terminal):Promise<z.infer<typeof acceptanceSchema>> {
+    const {original}=row;
+    const credential=await this.credential(key,original);
+    if(await digest(credential)!==row.credentialDigest)return denied();
+    const {workspaceId,epoch,tabInstanceId,operationId,documentDigest,intentDigest}=original;
+    const phase=String(terminal.status),result=terminal.result;
+    const response=await this.send(original.origin+completionReceiptPath,{
+      method:'POST',credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10_000),
+      headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json','X-Perch-Firefox-Control':'1'},
+      body:JSON.stringify({workspaceId,epoch,tabInstanceId,operationId,documentDigest,intentDigest,phase,result}),
+    });
+    if(!response.ok)throw new BrowserError('SCOPE_UNAVAILABLE','Completion delivery was unconfirmed.');
+    const ack=await boundedProofBody(response) as {ok?:unknown;phase?:unknown;operationId?:unknown;receiptDigest?:unknown;
+      terminalAccepted?:unknown;observationAccepted?:unknown}|null;
+    if(ack?.ok!==true||ack.phase!==phase||ack.operationId!==operationId||typeof ack.receiptDigest!=='string'||
+      ack.terminalAccepted!==true&&(ack.terminalAccepted!==false||ack.observationAccepted!==true))
+      throw new BrowserError('SCOPE_UNAVAILABLE','Completion acknowledgement did not identify the original receipt.');
+    const versioned=versionedOperationDigest.test(ack.receiptDigest);
+    if(!await operationDigestMatches(result,versioned?null:ack.receiptDigest,versioned?ack.receiptDigest:undefined))
+      throw new BrowserError('SCOPE_UNAVAILABLE','Completion acknowledgement has a different receipt digest.');
+    return {phase,receiptDigest:ack.receiptDigest,terminalAccepted:ack.terminalAccepted===true,acceptedAt:this.now()};
   }
 
   private async project(key:string,row:Row):Promise<number> {
@@ -287,6 +333,12 @@ export class CompletionOutbox {
         if(!same(current,terminal))await validateJournalWrite(current,terminal,authority(row.original));
         if(!await this.store.compareAndSet(journalKey,current,updated))return this.now();
       }
+      if(row.recovered){
+        const dueAt=row.late?this.now():row.lateReserve!==undefined
+          ?row.original.deadlineMs+completionLifetimeMs:Number.MAX_SAFE_INTEGER;
+        if(!await this.store.compareAndSet(key,row,{...row,projected:true,attempts:0,dueAt}))return this.now();
+        return dueAt===Number.MAX_SAFE_INTEGER?Infinity:dueAt;
+      }
       if(ordinary&&this.store.compareAndDelete){
         const {terminal:_,...summary}=row;
         const dueAt=this.now()+summaryLifetime;
@@ -296,6 +348,26 @@ export class CompletionOutbox {
         return this.now();
       return Infinity;
     }catch{return this.defer(key,row);}
+  }
+
+  private async deliverObservation(key:string,row:Row):Promise<number> {
+    if(!this.store.compareAndSet)return Infinity;
+    const {late,original}=row;
+    const expiresAt=original.deadlineMs+completionLifetimeMs;
+    if(this.now()>=expiresAt){
+      if(late)return this.holdForOwner(key,row);
+      const {lateReserve:_,projected:__,recovered:___,...retained}=row;
+      return this.holdForOwner(key,row,{...retained,version:1});
+    }
+    if(!late||late.acceptance)return late?Infinity:expiresAt;
+    try{
+      if(await digest(JSON.stringify(late.terminal))!==late.terminalDigest)return this.holdForOwner(key,row);
+      const acceptance=await this.submit(key,row,late.terminal);
+      return this.holdForOwner(key,row,{...row,late:{...late,acceptance}});
+    }catch(error){
+      if(error instanceof BrowserError&&error.code==='SCOPE_DENIED')return this.holdForOwner(key,row);
+      return this.defer(key,row);
+    }
   }
 
   private async retireSummary(key:string,row:Row):Promise<number> {
@@ -309,10 +381,10 @@ export class CompletionOutbox {
     return await this.store.compareAndDelete(key,row)?Infinity:this.now();
   }
 
-  private async holdForOwner(key:string,row:Row):Promise<number> {
+  private async holdForOwner(key:string,row:Row,retained:Row=row):Promise<number> {
     // Keep the entire receipt and its provenance. A permanently ambiguous
     // due row cannot take a delivery slot from independent receipts at every wake.
-    return await this.store.compareAndSet?.(key,row,{...row,dueAt:Number.MAX_SAFE_INTEGER})?Infinity:this.now();
+    return await this.store.compareAndSet?.(key,row,{...retained,dueAt:Number.MAX_SAFE_INTEGER})?Infinity:this.now();
   }
 
   private async defer(key:string,row:Row):Promise<number> {

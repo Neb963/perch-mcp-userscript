@@ -2,6 +2,14 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-002:recovered-outbox-late-evidence",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 original document can deliver a later verified receipt without replacing recovery evidence",
+      "description": "Retain the primary journal and require the original document, an exact segment history and a matching observation digest across capacity rejection and restart"
+    },
+    {
       "id": "OP-002:append-only-late-evidence",
       "clauses": ["OP-002"],
       "tier": "Integration",
