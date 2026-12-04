@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "22c891f5a63d2f47a7e6440b6aaaaef0bb952dec",
-    "tree": "f781baf6a3d3e146aa60f94b8656743a82f9a9b9"
+    "commit": "c3612cc885f1f61de1250f5dabd55019066b3823",
+    "tree": "807fc12406db2e135aea68421910c190c1188a11"
   },
   "release": {
     "merged": false,
@@ -1812,14 +1812,15 @@
         "97f592207c2eaae253cac678356fa82abaa136e1",
         "5bcc4d9f8a7858ebb99fa284b96a6fbbaa1aef98",
         "f2ea4cc7c8d5fb9ecca084fdac13fe69066d29bc",
-        "ca856f3aba695b5df2017e5042a2f145b0739410"
+        "ca856f3aba695b5df2017e5042a2f145b0739410",
+        "c3612cc885f1f61de1250f5dabd55019066b3823"
       ],
       "regression_namespace": "REM-R66",
       "acceptance": "Inject one failure at each boundary and reconstruct its causal path from sanitized export without a debugger. Verify LOCAL_STOPPED and all v2 error codes survive. Redaction fixtures containing credentials/source/pixels must never appear. Telemetry failure cannot change the canonical result.",
       "migration_and_rollback": "M0/M1. Version diagnostic schema compatibly. Preserve existing audit exports; do not claim the missing original incident can be retroactively reconstructed.",
       "implementation_dependencies_open": [],
       "external_blocker": "Original A01 diagnostic JSON and the live incident trace are unavailable. Forward instrumentation remains executable.",
-      "next_step": "Complete the privileged-background causal trace matrix and inspect exact ordered evidence in an isolated reproduction. Keep historical A01 attribution pending.",
+      "next_step": "Complete the cross-boundary causal replay matrix for actual native and storage invocation, pause, recovery and restart. Keep primary A01 attribution pending under G08.",
       "baseline_source_locations": [
         {
           "path": "apps/extension/src/state-broker.ts",
@@ -1844,7 +1845,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Focused controls passed for redaction, bounded traces, export, durable-stage correlation and strict durability errors. The segment sequence correlates the issued authority with its single invocation. Fifty-five additional checks verify fixed Stop, unload, binding mismatch and revocation causes, an exact shared canonical receipt digest and the Workerd Activity acknowledgement fault retaining one durable terminal outcome. The full failure-path matrix, including privileged background completion diagnostics, remains open. Missing A01 incident inputs cannot establish its historical initiating cause.",
+        "observed": "Focused controls passed for redaction, bounded traces, export, durable-stage correlation and strict durability errors. The segment sequence correlates the issued authority with its single invocation. Fifty-five additional checks verify fixed Stop, unload, binding mismatch and revocation causes, an exact shared canonical receipt digest and the Workerd Activity acknowledgement fault retaining one durable terminal outcome. The full failure-path matrix, including privileged background completion diagnostics, remains open. Missing A01 incident inputs cannot establish its historical initiating cause. The privileged Firefox outbox now records its original Operation and session, fixed receipt failure causes, bounded recovery decisions, and the verified acknowledgement before and after the acknowledgement commit. Setup exports the bounded observed trace under the existing owner sender check. The new trace regression failed at the previous source and passed with the R14 and R01 controls in the 60-case focused run.",
         "runs": [
           {
             "file": "r66-diagnostics.tap",
@@ -1930,6 +1931,32 @@
             "file": "github-remediation-remote-head-ca856f3.log",
             "bytes": 117,
             "sha256": "65c689b7d7618115f9aee6b35c3f1eae9056783edc06b11b9e8cee5f9b64e4e3"
+          },
+          {
+            "file": "r66-background-baseline.tap",
+            "bytes": 868,
+            "sha256": "61810b855049d3f75dc290f45d78aa7428f3adb8e60463527355e8474e7c5ac1",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r66-r01-focused.tap",
+            "bytes": 14031,
+            "sha256": "7bca4560737dc9475fe4f4f0cf9cd12e1547318c1b86851e4679479c0652087c",
+            "counts": {
+              "tests": 60,
+              "pass": 60,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -1939,10 +1966,10 @@
           "requirement": "Define a shared fixed error-code vocabulary and preserve safe causeCode, stage, request/Operation/receipt correlation, session generation, scope fingerprint, monotonic duration and retry disposition through each boundary.",
           "status": "partial",
           "commit_refs": "R66.commits",
-          "implementation_evidence": "packages/contracts/src/operation-diagnostics.ts",
+          "implementation_evidence": "packages/contracts/src/operation-diagnostics.ts; apps/extension/src/completion-outbox.ts and apps/extension/src/diagnostic-report.ts",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R66.verification",
-          "blocker": "Original A01 diagnostic JSON and the live incident trace are unavailable. Forward instrumentation remains executable.",
+          "blocker": "Focused privileged outbox and Setup export checks passed. The full actual native and storage causal matrix remains pending.",
           "next_step": "R66.next_step"
         },
         {
@@ -1950,10 +1977,10 @@
           "requirement": "Emit structured events for admission, dispatch exposure, intent persistence, segment issuance/invocation, effect progress, terminal persistence/delivery/ACK, session loss and recovery decision.",
           "status": "partial",
           "commit_refs": "R66.commits",
-          "implementation_evidence": "apps/extension/src/controller.ts and apps/gateway/src/workspace.ts",
+          "implementation_evidence": "apps/extension/src/controller.ts and apps/gateway/src/workspace.ts; apps/extension/src/completion-outbox.ts and apps/extension/src/diagnostic-report.ts",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R66.verification",
-          "blocker": "Original A01 diagnostic JSON and the live incident trace are unavailable. Forward instrumentation remains executable.",
+          "blocker": "Focused privileged outbox and Setup export checks passed. The full actual native and storage causal matrix remains pending.",
           "next_step": "R66.next_step"
         },
         {
@@ -2005,10 +2032,10 @@
           "requirement": "Bound rings by rows and UTF-8 bytes; reserve the minimal causal receipt separately from optional diagnostics.",
           "status": "partial",
           "commit_refs": "R66.commits",
-          "implementation_evidence": "packages/contracts/src/operation-diagnostics.ts",
+          "implementation_evidence": "packages/contracts/src/operation-diagnostics.ts; apps/extension/src/completion-outbox.ts and apps/extension/src/diagnostic-report.ts",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R66.verification",
-          "blocker": "Original A01 diagnostic JSON and the live incident trace are unavailable. Forward instrumentation remains executable.",
+          "blocker": "Focused privileged outbox and Setup export checks passed. The full actual native and storage causal matrix remains pending.",
           "next_step": "R66.next_step"
         },
         {
@@ -9592,7 +9619,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open.",
+        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open.",
         "runs": [
           {
             "file": "r01-current-focused.tap",
@@ -9820,6 +9847,19 @@
             "counts": {
               "tests": 15,
               "pass": 15,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r66-r01-focused.tap",
+            "bytes": 14031,
+            "sha256": "7bca4560737dc9475fe4f4f0cf9cd12e1547318c1b86851e4679479c0652087c",
+            "counts": {
+              "tests": 60,
+              "pass": 60,
               "fail": 0,
               "cancelled": 0,
               "skipped": 0,
@@ -21118,6 +21158,35 @@
           "counts": {
             "tests": 19,
             "pass": 19,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
+    },
+    {
+      "commit": "c3612cc885f1f61de1250f5dabd55019066b3823",
+      "tree": "807fc12406db2e135aea68421910c190c1188a11",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "r66-r01-focused.tap"
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact package tests pending"
+      },
+      "release_eligible": false,
+      "name": "privileged_completion_causal_trace",
+      "evidence": [
+        {
+          "file": "r66-r01-focused.tap",
+          "bytes": 14031,
+          "sha256": "7bca4560737dc9475fe4f4f0cf9cd12e1547318c1b86851e4679479c0652087c",
+          "counts": {
+            "tests": 60,
+            "pass": 60,
             "fail": 0,
             "cancelled": 0,
             "skipped": 0,
