@@ -1501,7 +1501,7 @@ export class BrowserController {
       send:body=>this.transport.tab('/api/v1/tab/image',body,lease.leaseCredential,{signal}),
     },index);
     const context: DevelopmentContext = {
-      envelope,vfs,signal,assertCurrent,transferCapture,
+      envelope,vfs,signal,assertCurrent,assertLocalCurrent:assertTimeAndLease,transferCapture,
       // These leases support projecting the preceding effect and the
       // original publication window through the privileged journal proof.
       ...(lease.filePublicationVersion===1?{supportsRestrictedLocalPrestage:true as const}:{}),

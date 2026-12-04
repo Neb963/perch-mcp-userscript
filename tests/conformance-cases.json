@@ -2,6 +2,22 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "COMPUTE-003:cached-read-authority",
+      "clauses": ["COMPUTE-003"],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "REM-R31 cached compute reads use the local lease and still require fresh authority for output",
+      "description": "Compare authority checks for one and 100 cached reads and reject output after revocation"
+    },
+    {
+      "id": "COMPUTE-003:packaged-cached-read-proofs",
+      "clauses": ["COMPUTE-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-compute-byte-frames.test.ts",
+      "name": "REM-R31 packaged cached compute reads do not request a storage proof for every guest read",
+      "description": "Count actual Gateway storage-scope calls while the packaged Firefox guest reads the same file one and 100 times"
+    },
+    {
       "id": "OP-003:completion-summary-recovery",
       "clauses": ["OP-003"],
       "tier": "Unit",

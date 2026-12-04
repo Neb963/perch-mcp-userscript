@@ -101,3 +101,41 @@ test('REM-R49 packaged Firefox carries bounded startup, read and write frames th
       assert.equal(output(subsequent).result,7);
     }finally{await h.close();}
   });
+
+test('REM-R31 packaged cached compute reads do not request a storage proof for every guest read',
+  {timeout:110_000},async()=>{
+    let proofs=0;
+    const h=await createBrowserFixture({packagedWorker:true,onStorageProof:()=>{proofs++;}});
+    try{
+      assert.match((await h.activateInManager()).activeState,/^Active/);
+      await h.openEditor();
+      await h.clickLauncherAndPair();
+      await h.approvePairingInManager();
+      const dev=await h.setupDevelopmentAssignment();
+      await h.openEditor();
+      await h.waitForConnected(15_000,dev.workspaceId);
+      const reads=async(count:number)=>{
+        const before=proofs,operationKey=`k2.${Date.now()}.${randomUUID()}`;
+        let response=await h.mcpCall(dev.connectorId,dev.accessToken,'execute_js',{
+          target:dev.target,operationKey,waitMs:5000,timeoutMs:35_000,
+          js:`let bytes=0; for(let i=0;i<${count};i++) bytes+=(await fs.readFile('main.pjs')).length; return bytes;`,
+          access:{read:['main.pjs'],maxReads:count},
+        });
+        const operationId=response.structuredContent.operationId;
+        assert.equal(typeof operationId,'string');
+        for(let attempt=0;attempt<5&&['ADMITTED','DISPATCHED','RUNNING'].includes(String(response.structuredContent.phase));attempt++){
+          response=await h.mcpCall(dev.connectorId,dev.accessToken,'operation_status',{target:dev.target,operationKey,waitMs:5000});
+          assert.equal(response.structuredContent.operationId,operationId);
+        }
+        const receipt=response.structuredContent;
+        assert.equal(receipt.phase,'SUCCEEDED',JSON.stringify(receipt));
+        return {bytes:(receipt.data as {data:{result:number}}).data.result,proofs:proofs-before};
+      };
+      const single=await reads(1),repeated=await reads(100);
+      assert.ok(single.bytes>0);
+      assert.equal(repeated.bytes,single.bytes*100);
+      assert.ok(single.proofs>0);
+      // Allow incidental background work without allowing proofs to scale with guest reads.
+      assert.ok(repeated.proofs<=single.proofs+4,JSON.stringify({single,repeated}));
+    }finally{await h.close();}
+  });

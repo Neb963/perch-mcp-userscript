@@ -118,6 +118,33 @@ test('F09 100 repeated reads of one PJS use no unrelated native content or per-f
   assert.deepEqual(f.permits,['read-view']);
 });
 
+test('REM-R31 cached compute reads use the local lease and still require fresh authority for output',async()=>{
+  const run=async(repetitions:number,revokeBeforeOutput=false)=>{
+    const f=await fixture({js:`let n=0;
+      for(let i=0;i<${repetitions};i++)if(await fs.readTextFile('main.pjs')==='native source')n++;
+      return n;`,access:{read:['main.pjs'],maxReads:repetitions}});
+    let checks=0,local=0,revoked=false;
+    Object.assign(f.context,{assertLocalCurrent:()=>{local++;}});
+    f.context.assertCurrent=async()=>{
+      checks++;
+      if(revoked)throw new ExecutionError('SCOPE_DENIED','The original scope was revoked.');
+    };
+    const execute=()=>executeDevelopment(f.context,{execute:async options=>{
+      const outcome=await executeCompute(options);
+      revoked=revokeBeforeOutput;
+      return outcome;
+    }});
+    if(revokeBeforeOutput)await assert.rejects(execute(),{code:'SCOPE_DENIED'});
+    else assert.equal((await execute() as {result:unknown}).result,repetitions);
+    assert.deepEqual(f.permits,['read-view']);
+    return {checks,local};
+  };
+  const single=await run(1),repeated=await run(100);
+  assert.equal(repeated.checks,single.checks);
+  assert.equal(repeated.local,100);
+  await run(100,true);
+});
+
 test('F09 exact scoped pinned module loads through immutable view without granting guest file access', async () => {
   const path = 'src/lib/module.js';
   const module = {specifier:'@scope/math@1.2.3',path,sha256:await digest('export const value=42')};

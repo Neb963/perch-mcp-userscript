@@ -207,6 +207,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
   dropCompletionAcknowledgement?: (acknowledgement:unknown)=>boolean;
   afterCommittedClaim?: (claim:{workspaceId:string;epoch:number;tabInstanceId:string})=>void|Promise<void>;
   failLeaseRelease?: (release:{workspaceId:string;epoch:number;tabInstanceId:string;gatewayControl:boolean})=>boolean;
+  onStorageProof?: () => void;
   nativeSaveFixture?: boolean;
   servePublicFixture?: (request:{method:string;path:string;body:string;hasCredentials:boolean})=>{
     status:number;type:string;body:string;
@@ -275,6 +276,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(Buffer.from(chunk));
         const body = chunks.length ? Buffer.concat(chunks) : undefined;
+        if(req.method==='POST'&&req.url==='/api/v1/tab/storage-scope')options.onStorageProof?.();
         const completion=req.method==='POST'&&req.url==='/api/v1/tab/completion';
         if(completion&&options.failCompletion?.(JSON.parse(body?.toString('utf8')??'null'))){
           res.writeHead(503,{'Content-Type':'application/json'});

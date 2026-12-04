@@ -24,6 +24,7 @@ export interface DevelopmentContext {
   signal: AbortSignal;
   supportsRestrictedLocalPrestage?:true;
   assertCurrent: () => Promise<void>;
+  assertLocalCurrent?: () => void;
   permit(kind: SegmentRequest['kind'], digest: string, action?:Partial<SegmentAction>): Promise<ActiveSegmentPermit|void>;
   recordStep(step: Omit<BatchStep, 'result'>): Promise<void>;
   observePublication?(progress:PublicationProgress):void;
@@ -309,8 +310,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   let loadedBytes = 0;
   let readCount = 0;
   const localFiles = new Map((localView?.files ?? []).map(row => [row.path, row]));
-  const checkRead = async () => {
-    await context.assertCurrent();
+  const countRead = () => {
     if (++readCount > maxReads) throw new ExecutionError('LIMIT_EXCEEDED', 'Guest read count exceeded.');
   };
   const assertNativeUnchanged = (current: Map<string, Uint8Array | null>) => {
@@ -330,11 +330,12 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
       throw new ExecutionError('STALE_REVISION', 'Native source paths changed during guest computation.');
   };
   const read = async (path: string) => {
-    await checkRead();
+    countRead();
     if (native(path)) {
       if (!nativePathSet.has(path)) throw new ExecutionError('FILE_NOT_FOUND', 'Guest file does not exist.');
       const cached = nativeView.get(path);
       if (cached) return cached.slice();
+      await context.assertCurrent();
       // Re-read earlier selected files inside the same bracketed native view.
       // A new read cannot silently combine bytes from two known revisions.
       const current = await context.vfs.adapter.readSourceView(
@@ -360,6 +361,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     if (!info || !localView) throw new ExecutionError('FILE_NOT_FOUND', 'Guest file does not exist.');
     if (loadedBytes + info.bytes > maxBytes)
       throw new ExecutionError('LIMIT_EXCEEDED', 'Guest read-view byte budget exceeded.');
+    await context.assertCurrent();
     const bytes = await localView.read(path);
     await context.assertCurrent();
     loadedBytes += bytes.length;
@@ -424,12 +426,21 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   const replyMargin = remaining > 1000 ? Math.min(1000, Math.max(400, Math.floor(remaining * 0.2)))
     : remaining > 500 ? Math.min(400, Math.floor(remaining * 0.25)) : 0;
   const guestRemaining = captureElapsedBudget(Date.now()+Math.min(remaining-replyMargin,args.timeoutMs??30_000));
+  const assertGuestDeadline=()=>{
+    if(context.signal.aborted)throw new ExecutionError('CANCELLED','Guest computation cancelled.');
+    if(!operationRemaining()||!guestRemaining())throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
+  };
   const assertComputeCurrent=async()=>{
-    if(context.signal.aborted)throw new ExecutionError('CANCELLED','Guest computation cancelled.');
-    if(!operationRemaining()||!guestRemaining())throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
+    assertGuestDeadline();
     await context.assertCurrent();
-    if(context.signal.aborted)throw new ExecutionError('CANCELLED','Guest computation cancelled.');
-    if(!operationRemaining()||!guestRemaining())throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
+    assertGuestDeadline();
+  };
+  const assertGuestReadCurrent=async()=>{
+    if(!context.assertLocalCurrent)return assertComputeCurrent();
+    // Cached bytes have already crossed the fresh authority gate. The guest
+    // remains isolated, and result delivery and publication recheck authority.
+    assertGuestDeadline();
+    context.assertLocalCurrent();
   };
   await assertComputeCurrent();
   const staged:{writes?:ComputeWrite[];closed:boolean}={closed:false};
@@ -443,15 +454,15 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
         revision:async()=>version,
         read:async path=>{
           if(staged.closed)throw new ExecutionError('CANCELLED','Guest broker is closed.');
-          await assertComputeCurrent();
+          await assertGuestReadCurrent();
           if(!pathMatchesRules(canonicalPath(path),readRules))
             throw new ExecutionError('SCOPE_DENIED','Guest read is outside declared access.');
           return read(path);
         },
         list:async()=>{
           if(staged.closed)throw new ExecutionError('CANCELLED','Guest broker is closed.');
-          await assertComputeCurrent();
-          await checkRead();
+          await assertGuestReadCurrent();
+          countRead();
           return readablePaths.slice();
         },
         // A Worker request is only a staged write set, never native authority.
