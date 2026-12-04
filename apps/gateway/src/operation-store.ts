@@ -548,16 +548,16 @@ export class OperationStore<T extends StoredOperation> {
   /** One canonical capacity snapshot for synchronous admission. Native counts
    * share one durable SQLite row; there is no await between the capacity check
    * and the atomic admission commit. Legacy keeps its original index methods. */
-  admissionCaps():{pendingFull:boolean;holdsFull:boolean;holds:boolean} {
+  admissionCaps(reservedTerminals:number):{pendingFull:boolean;holdsFull:boolean;holds:boolean} {
     if(!this.native) {
       const old=this.legacy();
-      return {pendingFull:old.pendingFull(),holdsFull:old.holdsFull(),holds:old.holds()};
+      return {pendingFull:old.pendingFull(reservedTerminals),holdsFull:old.holdsFull(),holds:old.holds()};
     }
     const row=this.db.query<{pendingCount:number;holdCount:number}>(
       'SELECT pendingCount,holdCount FROM operation_native_stats_v2 WHERE id=1')[0];
     if(!row || !Number.isSafeInteger(row.pendingCount) || row.pendingCount<0 ||
         !Number.isSafeInteger(row.holdCount) || row.holdCount<0)corrupt();
-    return {pendingFull:row.pendingCount>=MAX_PENDING_WORKSPACE_TERMINALS,holdsFull:row.holdCount>=128,holds:row.holdCount>0};
+    return {pendingFull:row.pendingCount+reservedTerminals>=MAX_PENDING_WORKSPACE_TERMINALS,holdsFull:row.holdCount>=128,holds:row.holdCount>0};
   }
   leaseBlocked():boolean{return this.native?this.count('leaseCount')>0:this.legacy().leaseBlocked();}
   leaseBlockers():T[]{return this.native?this.load(this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND leaseBlock=1 ORDER BY created LIMIT 128`)):this.legacy().leaseBlockers();}

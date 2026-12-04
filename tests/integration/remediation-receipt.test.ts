@@ -6,6 +6,7 @@ import { uploadCaptureImageResult } from '../../apps/extension/src/image-transfe
 import { activateSyntheticNative, issueSyntheticToken, type Harness } from '../fixtures/optimization-client.js';
 import { createCapacityHarness, type CapacityFixture } from './gateway-capacity-harness.js';
 import {canonicalOperationJson,legacyOperationJson} from '../../packages/contracts/src/canonical-operation.js';
+import {MAX_PENDING_WORKSPACE_TERMINALS} from '../../apps/gateway/src/operation-limits.js';
 
 const admin = '/api/v1/admin';
 const writeArgs = {
@@ -78,6 +79,42 @@ async function call(h: Harness, f: CapacityFixture, token: string, name: string,
   };
   return body.result;
 }
+
+for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} terminal capacity reserves the last slot at admission`,
+  {timeout:110_000},async()=>{
+    const {h,f,call:invoke,fault}=await scopedFixture(false,native);
+    try{
+      await h.internal(h.registry,'/__fixture_faults',{dropAckPath:'/internal/terminal',dropAcks:1000});
+      const requestRead=(key=operationKey())=>invoke('read',{operationKey:key,files:[{path:'main.pjs'}]});
+      const settle=async (operationId:unknown)=>{
+        assert.equal(typeof operationId,'string');
+        const poll=await h.browser(f,'poll',{waitMs:0});
+        assert.equal((poll.operations as {operationId:string}[])[0]?.operationId,operationId);
+        await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+        await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
+      };
+      for(let index=0;index<MAX_PENDING_WORKSPACE_TERMINALS-1;index++){
+        const read=(await requestRead()).structuredContent;
+        assert.equal(read.phase,'ADMITTED',JSON.stringify(read));
+        await settle(read.operationId);
+      }
+      const promised=(await requestRead()).structuredContent;
+      assert.equal(promised.phase,'ADMITTED');
+      const retryKey=operationKey();
+      const refused=(await requestRead(retryKey)).structuredContent;
+      assert.equal(refused.phase,'REJECTED',JSON.stringify(refused));
+      assert.equal((refused.error as {code:string}).code,'QUOTA_EXCEEDED');
+      assert.equal(refused.operationId,null);
+      await settle(promised.operationId);
+      assert.equal((await h.status(f,String(promised.operationId))).phase,'SUCCEEDED');
+      await h.internal(h.registry,'/__fixture_faults',{dropAcks:0});
+      await fault({now:Date.now()+65_000});
+      await h.browser(f,'poll',{waitMs:0});
+      const after=(await requestRead(retryKey)).structuredContent;
+      assert.equal(after.phase,'ADMITTED',JSON.stringify(after));
+      await settle(after.operationId);
+    }finally{await h.close();}
+  });
 
 test('REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold',async()=>{
   const {h,f,call:invoke}=await scopedFixture(false,false,1);

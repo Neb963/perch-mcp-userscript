@@ -1185,7 +1185,9 @@ export class Workspace {
         const all = this.journal.activeStats();
         if (this.db.get(operatorRestoreKey))
           throw new ApiError('TRANSITION_BLOCKED', 'An Operator restore owns the Workspace writer reservation.', 409);
-        const admissionCaps=this.journal.admissionCaps();
+        // Each live canonical Operation owns one future terminal slot. Its
+        // terminal commit converts that slot to a pending delivery atomically.
+        const admissionCaps=this.journal.admissionCaps(all.length);
         if (admissionCaps.pendingFull)
           throw new ApiError(
             "QUOTA_EXCEEDED",
