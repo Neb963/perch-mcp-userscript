@@ -11,8 +11,8 @@
     "implemented_and_locally_verified": 21,
     "implemented_local_structure_verified": 1,
     "implemented_local_controls_external_ci_open": 1,
-    "partial_local_implementation_verified": 22,
-    "waiting_for_prerequisites": 32
+    "partial_local_implementation_verified": 23,
+    "waiting_for_prerequisites": 31
   },
   "baseline": {
     "remediation_input_sha256": "1ec7800cc101886cc4ada96536f19d28598d4a1d5c8c18a9e80bc1f11afa6fb9",
@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "93995b0291a8a15ea4b05262dc03c066bc154e37",
-    "tree": "eb204cd1abd7bcec482f3dc3e28c49f63453c589"
+    "commit": "f524cd6b9479000ef58763455fce73664f2ee6fe",
+    "tree": "60ab33c9c645abc01316798a947f54ae2303612a"
   },
   "release": {
     "merged": false,
@@ -112,7 +112,7 @@
       "id": "G01",
       "title": "Real Firefox authority, transaction and background scheduling",
       "status": "open",
-      "evidence": "Hosted run 47421819406 at d60558b passed all 37 actual packaged Firefox checks. Independently verified evidence includes original-document receipt replay, lease navigation, owner archive, Pause and revocation, and cached compute proof count. The newer exact mixed-mode and concurrent teardown schedules remain open.",
+      "evidence": "Hosted run 47425087376 at b0e5eec passed all 37 standard archived packaged Firefox checks. Independent verification matched exact manifests and four package identities. The mandatory mixed-version schedule failed at the predecessor digest before browser interaction. Newer combined original-document and concurrent teardown schedules remain open.",
       "blocker": "Required exact-gate evidence or separate acceptance is outstanding.",
       "next_step": "Run the exact packaged Firefox authority, transaction, completion and alarm schedule during restart and contention."
     },
@@ -8140,7 +8140,8 @@
         "06a2050fdde70d8c994f80caa151c2d3d5ac8695",
         "6bec9734b450fe46403ad637473809269b069b56",
         "0284a4dfbc19d000f3d18c18ae3f1b51cbb2180a",
-        "a2b2f1fdc4b58b59648a096d15b94c0ac3667af0"
+        "a2b2f1fdc4b58b59648a096d15b94c0ac3667af0",
+        "6954b9a3387a8644b4bd4f49b00fbfee7808e85c"
       ],
       "regression_namespace": "REM-R15",
       "acceptance": "Send success, failure and contradictory late receipts in every order after UNKNOWN, including duplicate requests and concurrent delivery. All distinct retained evidence survives restart/export; original phase never changes. Exercise byte/key quota boundaries and verify completion cannot consume another Binding's reserved capacity. Exhaust the late-observation body budget and verify that the original and prior observations survive, an explicit conflict marker is recorded, and the sender keeps its unacknowledged body. Verify canonical-time retention boundaries.",
@@ -8149,7 +8150,7 @@
         "R14"
       ],
       "external_blocker": null,
-      "next_step": "Complete the exact hosted retained-profile mixed package matrix, then verify the capacity-refusal and rollback cases while preserving the original canonical and late receipts.",
+      "next_step": "Run the corrected exact hosted mixed package pair after the current qualification run. Verify both actual retained receipts, capacity refusal and rollback against the same immutable identities.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/workspace.ts",
@@ -8166,7 +8167,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The original status projection returned the first late receipt body to the original Grant. The verified projection returns metadata and leaves exact body retrieval on the administrator route. All 28 focused checks passed. The clean packaged Worker rollback test passed in both storage authorities using 9aafaae and the 5f916c3 storage predecessor. That predecessor is a storage compatibility fixture under the later projection requirement. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The preceding source reproduced an owner 404 when resolving the digest returned in a successful late acknowledgement. The completion acknowledgement now uses the persisted canonical observation digest. An authenticated bounded compatibility lookup recovers the unprefixed earlier digest when it matches one retained observation. Duplicate observations validate the original scope. The 142-case suite passed, including UNKNOWN and PARTIAL, duplicate and conflicting receipts, capacity, and both Workerd storage authorities. Versioned acknowledgement validation is present in the compatible preceding Firefox reader. Exact Browser acceptance remains open. The exact 99edffd packaged Worker preserved canonical terminal bytes and the original scoped recovery copy across switching to the earlier compatible storage reader and back in both storage authorities. This is a local storage compatibility test, with no production rollback eligibility. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted. GitHub run 47397230240 at exact 7939f66 logged passes for both the original R14 Pause, Grant revocation and restart receipt and the R15 Firefox late verified receipt following the Worker deadline UNKNOWN, including loss of the first observation acknowledgement. The run hit the old outer deadline before complete Browser inventory. The later owner archive, two-receipt schedule and exact final package pair remain open. A new exact Firefox test holds the synthetic native Save response after its only effect. It waits for the real privileged background to submit its recovered UNKNOWN while the original document is still alive, then releases the independent saved-source readback. The fixture verifies both completions have the original scope, Worker retains canonical UNKNOWN, and Firefox retries the later stronger body after its first acknowledgement is lost. Typecheck passed. Qualification still requires execution in a healthy Firefox environment. The two-receipt packaged test now blocks every late retry after the first committed acknowledgement is lost. It reopens that delivery path only after Firefox stops and requires an actual post-restart request and acknowledgement. Typecheck passed. Hosted execution remains necessary. The clean 8f526c1 package retained exact bodies and the original canonical terminal across the 5f916c3 storage compatibility fixture and back in both storage authorities. This supplies Worker compatibility evidence for the tested records. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test. Authenticated hosted run 47405778518 at exact a32659b passed the sealed browser case. The packaged fixture retained the Worker deadline UNKNOWN, downloaded the authorized undelivered Firefox archive and accepted the verified receipt after its first acknowledgement was lost. Run 47414049770 passed the real Firefox two-receipt schedule and owner archive test. The original document independently verified the same Save result after the recovery receipt, and the exact late digest repeated after restart. Mixed Firefox and Worker binaries and full capacity schedules remain open. The mandatory hosted workflow now rebuilds and checks the exact pinned 5f916c3 storage predecessor. The retained-profile fixture exercises predecessor Firefox with the current Worker and current Firefox with the predecessor Worker. It uses the original paused and revoked scope, compares the receipt and canonical UNKNOWN, and verifies owner lookup after restoring the current pair. Tested predecessor, candidate and installed XPI identities are explicit. Typecheck, workflow parsing, static mapping, the clean package build, artifact verification, packaged compute Worker and isolated Worker dry run passed. Local pinned Firefox reached Marionette then crashed before Setup in both directions. That run does not qualify mixed compatibility. The required packaged Firefox matrix now also holds an invoked synthetic Save while its primary recovered UNKNOWN is acknowledged. Setup pauses the background and the original Grant is revoked before the native response or the later independent fallback readback can return. The same still-present editor document must submit the late receipt. The fixture checks one native Save, exact scope and unchanged canonical receipt, then loses the first late acknowledgement and verifies the identical replay after restart and the owner archive. The exact local Firefox run stopped before Setup because its first content tab crashed. Typecheck, clean build, packaged artifact checks and isolated Worker dry run passed.",
+        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The original status projection returned the first late receipt body to the original Grant. The verified projection returns metadata and leaves exact body retrieval on the administrator route. All 28 focused checks passed. The clean packaged Worker rollback test passed in both storage authorities using 9aafaae and the 5f916c3 storage predecessor. That predecessor is a storage compatibility fixture under the later projection requirement. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The preceding source reproduced an owner 404 when resolving the digest returned in a successful late acknowledgement. The completion acknowledgement now uses the persisted canonical observation digest. An authenticated bounded compatibility lookup recovers the unprefixed earlier digest when it matches one retained observation. Duplicate observations validate the original scope. The 142-case suite passed, including UNKNOWN and PARTIAL, duplicate and conflicting receipts, capacity, and both Workerd storage authorities. Versioned acknowledgement validation is present in the compatible preceding Firefox reader. Exact Browser acceptance remains open. The exact 99edffd packaged Worker preserved canonical terminal bytes and the original scoped recovery copy across switching to the earlier compatible storage reader and back in both storage authorities. This is a local storage compatibility test, with no production rollback eligibility. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted. GitHub run 47397230240 at exact 7939f66 logged passes for both the original R14 Pause, Grant revocation and restart receipt and the R15 Firefox late verified receipt following the Worker deadline UNKNOWN, including loss of the first observation acknowledgement. The run hit the old outer deadline before complete Browser inventory. The later owner archive, two-receipt schedule and exact final package pair remain open. A new exact Firefox test holds the synthetic native Save response after its only effect. It waits for the real privileged background to submit its recovered UNKNOWN while the original document is still alive, then releases the independent saved-source readback. The fixture verifies both completions have the original scope, Worker retains canonical UNKNOWN, and Firefox retries the later stronger body after its first acknowledgement is lost. Typecheck passed. Qualification still requires execution in a healthy Firefox environment. The two-receipt packaged test now blocks every late retry after the first committed acknowledgement is lost. It reopens that delivery path only after Firefox stops and requires an actual post-restart request and acknowledgement. Typecheck passed. Hosted execution remains necessary. The clean 8f526c1 package retained exact bodies and the original canonical terminal across the 5f916c3 storage compatibility fixture and back in both storage authorities. This supplies Worker compatibility evidence for the tested records. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test. Authenticated hosted run 47405778518 at exact a32659b passed the sealed browser case. The packaged fixture retained the Worker deadline UNKNOWN, downloaded the authorized undelivered Firefox archive and accepted the verified receipt after its first acknowledgement was lost. Run 47414049770 passed the real Firefox two-receipt schedule and owner archive test. The original document independently verified the same Save result after the recovery receipt, and the exact late digest repeated after restart. Mixed Firefox and Worker binaries and full capacity schedules remain open. The mandatory hosted workflow now rebuilds and checks the exact pinned 5f916c3 storage predecessor. The retained-profile fixture exercises predecessor Firefox with the current Worker and current Firefox with the predecessor Worker. It uses the original paused and revoked scope, compares the receipt and canonical UNKNOWN, and verifies owner lookup after restoring the current pair. Tested predecessor, candidate and installed XPI identities are explicit. Typecheck, workflow parsing, static mapping, the clean package build, artifact verification, packaged compute Worker and isolated Worker dry run passed. Local pinned Firefox reached Marionette then crashed before Setup in both directions. That run does not qualify mixed compatibility. The required packaged Firefox matrix now also holds an invoked synthetic Save while its primary recovered UNKNOWN is acknowledged. Setup pauses the background and the original Grant is revoked before the native response or the later independent fallback readback can return. The same still-present editor document must submit the late receipt. The fixture checks one native Save, exact scope and unchanged canonical receipt, then loses the first late acknowledgement and verifies the identical replay after restart and the owner archive. The exact local Firefox run stopped before Setup because its first content tab crashed. Typecheck, clean build, packaged artifact checks and isolated Worker dry run passed. The unmodified predecessor was reproduced with UTC archive calendar fields. Its XPI, Worker and knowledge digests match all three independently recorded hosted predecessor digests. The current full build and its release JSON are byte-identical across UTC and America/Los_Angeles. All three exact inventory checks, typecheck, package verification, static mapping and Worker dry run passed. Both local mixed directions passed package pinning and installed XPI digest checks before the initial Firefox content process crashed in Setup. No mixed direction or qualification seal passed.",
         "runs": [
           {
             "file": "r15-append-first.tap",
@@ -8618,6 +8619,98 @@
             "file": "static.json",
             "bytes": 266234,
             "sha256": "5cd42da4aef3659e93b6d0e1ce2e95bf3ab79c1730661ef2477fa7d5dd92e609"
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "dc6040dee0ade88cd49ca2196dc0f256715bf546d24fa55dddbf5182a91afcce",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "build-pacific.log",
+            "bytes": 824,
+            "sha256": "59de776301ce2a16ca90192775ce58a1396d0c7319be1c1d4feefcf7d0f8caec"
+          },
+          {
+            "file": "build-utc.log",
+            "bytes": 824,
+            "sha256": "59de776301ce2a16ca90192775ce58a1396d0c7319be1c1d4feefcf7d0f8caec"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "1302462cb0dc74ec73828e48ad9974c954220eda49fd9d20288079fbf32ee826"
+          },
+          {
+            "file": "mixed-firefox-local.tap",
+            "bytes": 4960,
+            "sha256": "9a1bc0bcc082a8567cafb9a5e2573deb9dffd6e696490bc5f2166e6deb5d0e30",
+            "counts": {
+              "tests": 3,
+              "pass": 0,
+              "fail": 3,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "qualification-inventory.log",
+            "bytes": 845,
+            "sha256": "062bfcd3ab7d60eac95e6b8add05f0fcf2614d5167e3dee58e293c08f9c17e40",
+            "counts": {
+              "tests": 3,
+              "pass": 3,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "003fe7df47c7471eb062782f3f9237d01aea8eccd3969d7e365d221d4e991b73"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "71b24fa7739e0972e95e6746329b2e11f7fde93d15ebceaee63cae4d8dc39b88"
+          },
+          {
+            "file": "two-timezone-packages.log",
+            "bytes": 542,
+            "sha256": "eb0a9006d7304fd3d0dd0135d45b5d689dd14d0d188001ccdc87a7f1a10fc3da"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "predecessor-utc-build.log",
+            "bytes": 824,
+            "sha256": "50271d917d48157035e10c0b54be22cf7995cd8d1ec4f0fa1d89df526450190f"
+          },
+          {
+            "file": "predecessor-utc-artifacts.log",
+            "bytes": 1497,
+            "sha256": "f3163a27337b87034da5d4aac45c93493b9e801bf9fe2f92049fe3769ee2b8d9",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -9226,8 +9319,10 @@
       "prerequisites": [
         "R09"
       ],
-      "status": "waiting_for_prerequisites",
-      "commits": [],
+      "status": "partial_local_implementation_verified",
+      "commits": [
+        "9c1f78689c509427544523de1e6841ee3a7307f7"
+      ],
       "regression_namespace": "REM-R10",
       "acceptance": "Admit A and B, make A uncertain, then poll B: no mutation envelope or segment may escape. Resolve A and verify B either dispatches under current authority or reaches a truthful pre-effect deadline. Race permission reduction/rebind against dispatch and verify fresh stamps or rejection. Test independent Workspaces remain live. Suspend the Registry RPC, create a Hold, request cancellation or expire/rebind the lease, then resume the RPC. Assert zero newly exposed mutation envelopes and exact reservation handling. Lose the poll response after exposure; a replacement attempt must not execute the same intent.",
       "migration_and_rollback": "M1. Existing admitted intent and idempotency keys remain unchanged. Do not recalculate historical consent as broader current policy.",
@@ -9235,7 +9330,7 @@
         "R09"
       ],
       "external_blocker": null,
-      "next_step": "Complete dependent portions after R09. Inspect the listed authority and test boundaries. Implement the outstanding clauses and execute the package acceptance and negative controls.",
+      "next_step": "Complete bounded writer contention retry, fresh authority stamp reconciliation and the full exact policy-reduction, rebind, mixed and response-loss matrix. Preserve original narrow recovery-only permissions and reservation identity.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/workspace.ts",
@@ -9251,42 +9346,146 @@
         }
       ],
       "verification": {
-        "status": "baseline_witness_not_run",
-        "observed": null,
-        "runs": []
+        "status": "partial_local_implementation_verified",
+        "observed": "Both Workerd authorities reproduced premature rejection of the already queued mutation when a prior Operation became uncertain. When an exact parent permit was already consumed, each preceding authority returned a mutation envelope after a synthetic canonical Hold appeared. The current actor chooses and records a dispatch attempt with the current Hold predicate in one transaction. The post-RPC transaction rechecks the exact lease, current local permissions, transition fence, step deadline, cancellation, attempt and Hold. Both running controls retain the original Operation as ADMITTED/NONE, expose no envelope, survive restart and permit exact cancellation without releasing the other Operation reservation. All 147 focused checks, typecheck, clean package and local dry run passed. A separate exact budget suite passed 27 of 28 cases. The original boundary fixture used 265 and now reaches the independent recovery headroom check under the larger valid bound.",
+        "runs": [
+          {
+            "file": "admission-budget.log",
+            "bytes": 9312,
+            "sha256": "a25e9b93b309d94266c8a6ceaa63b9201779b21e9182c95fdda1ebaa22834216",
+            "counts": {
+              "tests": 28,
+              "pass": 27,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1576,
+            "sha256": "9a416bb499990538cebf8777696278c45569fd1e47267c8d393dcc872005a819",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "4d532c01b3aebb2b49025443f3ddf1cbb752d4de013af93981c6fb850f6fc614"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "e87aac8823c8283bdc7d1fb58fd3b46227270d53f36616d24e1b21dacb5b6d3b"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 31066,
+            "sha256": "75e897b808efa58402c2b7dcf41844f3489e7a3fdcdacd2ae5af4cddda0108c4",
+            "counts": {
+              "tests": 147,
+              "pass": 147,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "bc7471c77c2db771a59c8f74990728b870e8ec0a2a6cccd97d36d7ce166bcaed"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "ce32d9d8740953e20a0238cac12c8200efa4bb6fd2b3ac89f0de191dfe9ff12f"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r10-late-hold-baseline.log",
+            "bytes": 8428,
+            "sha256": "58b557a0d96c91498808e0c2475aa08567bf3c06cc5c7b08b6573ab5b49c0cab",
+            "counts": {
+              "tests": 4,
+              "pass": 0,
+              "fail": 4,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r10-late-hold-corrected-baseline.log",
+            "bytes": 8162,
+            "sha256": "ee66c6bea51567a2711918d33a7e667fddb77203d575665db0fd99457d1b3c3f",
+            "counts": {
+              "tests": 4,
+              "pass": 0,
+              "fail": 4,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r10-late-hold-focused.log",
+            "bytes": 1078,
+            "sha256": "4b76f19e9b331da49342c0e012c0f4cf3b7b474f9191d06bbb5a223db35525cf",
+            "counts": {
+              "tests": 4,
+              "pass": 4,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          }
+        ]
       },
       "requirements": [
         {
           "id": "R10.01",
           "requirement": "Before each dispatch attempt, re-read the current Hold predicate and effective authority in the same durable decision as choosing the next Operation.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R09",
+          "status": "partially_implemented",
+          "commit_refs": "R10.commits",
+          "implementation_evidence": "Workspace atomically selects an eligible Operation and persists the new attempt under its exact lease, current Hold and transition fence. Complete fresh policy revision acceptance is pending.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R10.verification",
+          "blocker": "Exact full dispatch policy and packaged acceptance remain open.",
           "next_step": "R10.next_step"
         },
         {
           "id": "R10.02",
           "requirement": "Preserve the narrow authorized recovery-only exception.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R09",
+          "status": "partially_implemented",
+          "commit_refs": "R10.commits",
+          "implementation_evidence": "The existing admitted transfer-recovery-only plan is excluded from normal mutation Hold blocking. Registry original-tool and actual publication restrictions remain in force. The retained transfer matrix is open.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R10.verification",
+          "blocker": "Exact full dispatch policy and packaged acceptance remain open.",
           "next_step": "R10.next_step"
         },
         {
           "id": "R10.03",
           "requirement": "If a new Hold blocks an undispatched mutation, leave it non-executable with an explicit blocking reason until cancellation/deadline or authorized resolution; do not invent an effect or silently drop the intent.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R09",
+          "status": "implemented",
+          "commit_refs": "R10.commits",
+          "implementation_evidence": "The queued Operation retains its original key and ADMITTED/NONE phase with an explicit Hold reason and bounded deadline. Exact cancellation leaves other reservations untouched.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R10.verification",
+          "blocker": "Exact full dispatch policy and packaged acceptance remain open.",
           "next_step": "R10.next_step"
         },
         {
@@ -9336,23 +9535,23 @@
         {
           "id": "R10.08",
           "requirement": "After the asynchronous Registry dispatch RPC, perform a final Workspace transaction that rechecks the captured lease, exact attempt/parent permit, transition fence, deadline, cancellation, current applicable authority revisions and current Hold before marking the envelope exposable.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R09",
+          "status": "partially_implemented",
+          "commit_refs": "R10.commits",
+          "implementation_evidence": "The final transaction rechecks the exact lease, attempt, cancellation, deadline, transition, observed local permissions and Hold before marking exposure. Complete post-RPC authority-drift qualification is pending.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R10.verification",
+          "blocker": "Exact full dispatch policy and packaged acceptance remain open.",
           "next_step": "R10.next_step"
         },
         {
           "id": "R10.09",
           "requirement": "Persist the conservative exposure marker before a response can carry the envelope. A consumed parent permit without possible exposure is not an invocation; terminalize a proven pre-exposure failure and release only its exact reservation.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R09",
+          "status": "partially_implemented",
+          "commit_refs": "R10.commits",
+          "implementation_evidence": "The exact parent permit remains fenced after a late Hold. Proven pre-exposure cancellation writes the original terminal digest and releases only its matching reservation. The end-to-end response-loss matrix is open.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R10.verification",
+          "blocker": "Exact full dispatch policy and packaged acceptance remain open.",
           "next_step": "R10.next_step"
         },
         {
@@ -9369,12 +9568,12 @@
         {
           "id": "R10.11",
           "requirement": "Do not return a mutation envelope when a Hold appears during the Registry RPC, even if the Registry authorized the earlier snapshot.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R09",
+          "status": "implemented",
+          "commit_refs": "R10.commits",
+          "implementation_evidence": "An injected Hold after the real Registry parent permit commits blocks envelope exposure under both Workerd authorities.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R10.verification",
+          "blocker": "Exact full dispatch policy and packaged acceptance remain open.",
           "next_step": "R10.next_step"
         }
       ]
@@ -10057,7 +10256,8 @@
       "status": "partial_local_implementation_verified",
       "commits": [
         "7bdc6479c21cf81c204d7c032d685876c60644b6",
-        "86ab8ccca1fc1edd5083cb8cb9e1d9ecb32f5072"
+        "86ab8ccca1fc1edd5083cb8cb9e1d9ecb32f5072",
+        "f524cd6b9479000ef58763455fce73664f2ee6fe"
       ],
       "regression_namespace": "REM-R17",
       "acceptance": "One active plus eight queued must be accepted when all other budgets allow it; the next request must reject. Zero active plus eight queued must not become nine queued merely because a dispatch attempt is outstanding. Repeat with cancellation, Hold, failed dispatch and restart. Test 2 MiB minus one, exact and plus one serialized UTF-8 bytes with an active Operation and eight queued candidates; the first exhausted bound governs rejection.",
@@ -10083,7 +10283,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Both Workerd authorities now admit eight queued Operations beside an actual DISPATCHED or RUNNING Operation. With eight queued and a real Registry permit request held in flight, a ninth intent remains rejected and reusable. The same key succeeds only after dispatch commits. The actual active Operation prevents a second dispatch during concurrent polls, restart preserves the queue and cancellation frees exactly one slot. Budget carry, evidence and maintenance bounds use the nine live Operation limit. The older 60-Workspace Activity reserve retains its distinct historical eight-operation overflow allowance because current writers include every live Operation within the 128 combined terminal slots. The actual R56 drain and exact R21 2 MiB UTF-8 tests passed separately on this source. All 181 focused tests, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. The preceding code rejected the eighth queued Operation when one was active. A first repair overloaded an in-flight permit and was rejected by the new inverse fixture. Its reserve calculation also blocked R56 at 60 Workspaces. Both failures are retained and passed after the repair.",
+        "observed": "Both Workerd authorities now admit eight queued Operations beside an actual DISPATCHED or RUNNING Operation. With eight queued and a real Registry permit request held in flight, a ninth intent remains rejected and reusable. The same key succeeds only after dispatch commits. The actual active Operation prevents a second dispatch during concurrent polls, restart preserves the queue and cancellation frees exactly one slot. Budget carry, evidence and maintenance bounds use the nine live Operation limit. The older 60-Workspace Activity reserve retains its distinct historical eight-operation overflow allowance because current writers include every live Operation within the 128 combined terminal slots. The actual R56 drain and exact R21 2 MiB UTF-8 tests passed separately on this source. All 181 focused tests, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. The preceding code rejected the eighth queued Operation when one was active. A first repair overloaded an in-flight permit and was rejected by the new inverse fixture. Its reserve calculation also blocked R56 at 60 Workspaces. Both failures are retained and passed after the repair. The exact budget check now observes the original recovery headroom limit at 265 total admitted, held and pending obligations and the independent hard bound at 266. All 28 exact budget cases passed. The previous fixture expected a hard-bound failure with 265 after the queue gained a separately reserved active slot.",
         "runs": [
           {
             "file": "artifacts.log",
@@ -10184,6 +10384,19 @@
             "file": "focused-bad-selector.log",
             "bytes": 2105,
             "sha256": "cb919fd3ad1741e00ed1fc4ecc86979896c12e49501608b87caf22f0557f33f1"
+          },
+          {
+            "file": "corrected-exact-admission-budget.log",
+            "bytes": 7291,
+            "sha256": "99581cdffbcef5b6f5fec5c78c700245b7a4d87093ce8f68b74635a923f6c5f8",
+            "counts": {
+              "tests": 28,
+              "pass": 28,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -18507,7 +18720,8 @@
       "status": "partial_local_implementation_verified",
       "commits": [
         "91f02bbdbe2e96f96b37e7ecae6884926a231184",
-        "4c9a3565ed0ecf1691065945d511e603e415c9c1"
+        "4c9a3565ed0ecf1691065945d511e603e415c9c1",
+        "6954b9a3387a8644b4bd4f49b00fbfee7808e85c"
       ],
       "regression_namespace": "REM-R74",
       "acceptance": "A deliberately changed Worker package must fail the pair identity check even when source tests pass. Run all mandatory wire/lifecycle/browser cases on package defaults and the qualified native configuration. Two clean builds must agree under the documented reproducibility rule.",
@@ -18516,7 +18730,7 @@
         "R70"
       ],
       "external_blocker": null,
-      "next_step": "Run the all-packaged Browser harness under the exact qualified checkout. Confirm the full pinned toolchain and independently archived Firefox checksum. Keep deployed binary correlation and Owner evidence separate.",
+      "next_step": "The archived all-packaged Browser suite passed at b0e5eec. Qualify the exact newer candidate and verify the pinned toolchain and deployed binary correlation when separately authorized.",
       "baseline_source_locations": [
         {
           "path": "tests/browser/firefox-harness.ts",
@@ -18533,7 +18747,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "The previous Browser inventory accepted a substituted Worker ZIP. The launcher now verifies size, exact digest and manifest identity for the XPI, Worker and knowledge ZIPs before and after Browser execution. The hosted check records and rechecks all three package digests. Negative controls rejected each substituted file. Five focused conformance tests and typecheck passed. Two clean builds from identical Node 22.23.5 and the locked dependency inputs produced byte-identical release metadata and all three archives. Artifact verification and isolated Worker dry run passed. The default Browser harness executes the shipped worker.mjs with the compatibility date, flags, SQLite/KV bindings and public variables read from its own archive. Only synthetic bootstrap/recovery values and the fixed local issuer are substituted. Provider writes must remain disabled and outbound fixtures reject external traffic. Real packaged Workerd starts accepted both the current release and the compatible 5f916c3 storage fixture under the archived prepare configuration. Two focused unit tests, typecheck, clean build, artifact verification, packaged compute Worker check and isolated Worker dry run passed.",
+        "observed": "The previous Browser inventory accepted a substituted Worker ZIP. The launcher now verifies size, exact digest and manifest identity for the XPI, Worker and knowledge ZIPs before and after Browser execution. The hosted check records and rechecks all three package digests. Negative controls rejected each substituted file. Five focused conformance tests and typecheck passed. Two clean builds from identical Node 22.23.5 and the locked dependency inputs produced byte-identical release metadata and all three archives. Artifact verification and isolated Worker dry run passed. The default Browser harness executes the shipped worker.mjs with the compatibility date, flags, SQLite/KV bindings and public variables read from its own archive. Only synthetic bootstrap/recovery values and the fixed local issuer are substituted. Provider writes must remain disabled and outbound fixtures reject external traffic. Real packaged Workerd starts accepted both the current release and the compatible 5f916c3 storage fixture under the archived prepare configuration. Two focused unit tests, typecheck, clean build, artifact verification, packaged compute Worker check and isolated Worker dry run passed. The unmodified predecessor was reproduced with UTC archive calendar fields. Its XPI, Worker and knowledge digests match all three independently recorded hosted predecessor digests. The current full build and its release JSON are byte-identical across UTC and America/Los_Angeles. All three exact inventory checks, typecheck, package verification, static mapping and Worker dry run passed. Both local mixed directions passed package pinning and installed XPI digest checks before the initial Firefox content process crashed in Setup. No mixed direction or qualification seal passed.",
         "runs": [
           {
             "file": "r74-package-binding-baseline.log",
@@ -18644,6 +18858,98 @@
               "fail": 1,
               "skipped": 0,
               "cancelled": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "dc6040dee0ade88cd49ca2196dc0f256715bf546d24fa55dddbf5182a91afcce",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "build-pacific.log",
+            "bytes": 824,
+            "sha256": "59de776301ce2a16ca90192775ce58a1396d0c7319be1c1d4feefcf7d0f8caec"
+          },
+          {
+            "file": "build-utc.log",
+            "bytes": 824,
+            "sha256": "59de776301ce2a16ca90192775ce58a1396d0c7319be1c1d4feefcf7d0f8caec"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "1302462cb0dc74ec73828e48ad9974c954220eda49fd9d20288079fbf32ee826"
+          },
+          {
+            "file": "mixed-firefox-local.tap",
+            "bytes": 4960,
+            "sha256": "9a1bc0bcc082a8567cafb9a5e2573deb9dffd6e696490bc5f2166e6deb5d0e30",
+            "counts": {
+              "tests": 3,
+              "pass": 0,
+              "fail": 3,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "qualification-inventory.log",
+            "bytes": 845,
+            "sha256": "062bfcd3ab7d60eac95e6b8add05f0fcf2614d5167e3dee58e293c08f9c17e40",
+            "counts": {
+              "tests": 3,
+              "pass": 3,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "003fe7df47c7471eb062782f3f9237d01aea8eccd3969d7e365d221d4e991b73"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "71b24fa7739e0972e95e6746329b2e11f7fde93d15ebceaee63cae4d8dc39b88"
+          },
+          {
+            "file": "two-timezone-packages.log",
+            "bytes": 542,
+            "sha256": "eb0a9006d7304fd3d0dd0135d45b5d689dd14d0d188001ccdc87a7f1a10fc3da"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "predecessor-utc-build.log",
+            "bytes": 824,
+            "sha256": "50271d917d48157035e10c0b54be22cf7995cd8d1ec4f0fa1d89df526450190f"
+          },
+          {
+            "file": "predecessor-utc-artifacts.log",
+            "bytes": 1497,
+            "sha256": "f3163a27337b87034da5d4aac45c93493b9e801bf9fe2f92049fe3769ee2b8d9",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
               "todo": 0
             }
           }
@@ -27454,6 +27760,406 @@
         "worker_zip_sha256": "4ccb06b2e5a322f5060a8280ba12dea3d5c23afaec7f6e13b6e8a5c10f564156",
         "knowledge_zip_sha256": "d1fd677ce410143c3a03c440d219952eedb2c2c2dcec4786019b5a67708bb45f"
       }
+    },
+    {
+      "commit": "b0e5eec888709ad125e884270ba6025010b82a21",
+      "tree": "ca9debf917c6f79980c24187bd6f4688f00cc852",
+      "name": "hosted_47425087376_exact_standard_qualification_mixed_predecessor_digest_failed",
+      "offline": {
+        "status": "passed",
+        "tests": 1370,
+        "passed": 1370,
+        "failed": 0,
+        "evidence": "The authenticated GitHub artifacts and independent exact manifest audit matched 1,370 offline tests across 145 files and 37 real packaged Firefox checks across ten files. The exact local reproducible build matched the four Browser manifest artifact digests. The 30-minute soak completed 6,560 Operations across 20 sessions with no failures. Read p95 was 622.9 ms and queue rejection took 20.6 ms. Both batching targets passed in both authorities. Native full lifecycle remained UNMET at 269–297 reads and 52–69 writes. Legacy measured 323–342 reads and 85–99 writes."
+      },
+      "browser": {
+        "status": "passed",
+        "tests": 37,
+        "passed": 37,
+        "failed": 0,
+        "evidence": "The dedicated mixed package gate failed before Firefox launch when the unmodified predecessor was built with UTC calendar timestamps and the fixture pinned the earlier CET bytes. The standard Browser suite and strict audit passed. The full qualification seal and tested package publication were skipped."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "browser-evidence.json",
+          "bytes": 14637,
+          "sha256": "d7ea33876a29dadcf99cef5bb96928668667775c14476dd653838df4298bd0c6"
+        },
+        {
+          "file": "browser-packages.sha256",
+          "bytes": 286,
+          "sha256": "4462236b5ccb5b8cac21448c60a6c7f10581710ebb5a6786ac0281d776d591d7"
+        },
+        {
+          "file": "browser-run-manifest.json",
+          "bytes": 17327,
+          "sha256": "1f7c5e6cec24d1f1b59cbe6e4dd2a195653592907447d8ff7e882819e44a0ac2"
+        },
+        {
+          "file": "conformance.json",
+          "bytes": 250694,
+          "sha256": "b1cde03b41cfa3ca272ec9a0584299e126cb2370167f52ef36d2b173d960d62d"
+        },
+        {
+          "file": "firefox-runtime.txt",
+          "bytes": 224,
+          "sha256": "0f57f5a128fac9c0f770b7c8b93515714470e8ee7ad0c73a5c47d158f7d0a76a"
+        },
+        {
+          "file": "mixed-completion-firefox.tap",
+          "bytes": 1291,
+          "sha256": "cac990f65d6502c1cefad3e353d33dc01357c14fdad83f574c26bb37e4757d1c",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "mixed-completion-predecessor.log",
+          "bytes": 2470,
+          "sha256": "efd329734a7286d610ace849c84b9376670b07907ee897dff9d614bf6c6a3f70",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "test-evidence.json",
+          "bytes": 441249,
+          "sha256": "1767a1793f8a2bbafb5253d2a64ff8c6d7bb520c88daae6b66be4139a25d7eec"
+        },
+        {
+          "file": "test-run-manifest.json",
+          "bytes": 477446,
+          "sha256": "4ba61654f9a818e14e6ac4eebc081f0b43afd4379bd2368eb4acabbf2e1088f2"
+        },
+        {
+          "file": "capacity-internal-legacy.json",
+          "bytes": 12851,
+          "sha256": "8b9ffc99ff7959856c51b10b152df4165d5e9380fda9c248ad4e1f7d1e7ce176"
+        },
+        {
+          "file": "capacity-internal-native.json",
+          "bytes": 12860,
+          "sha256": "60089a595469095e570c9643b98f00ed1d1ba517807a36b88a9292f145ed40c4"
+        },
+        {
+          "file": "capacity-legacy.json",
+          "bytes": 53603,
+          "sha256": "ee440a77315bc98646293e25ff3b59eec5c43b288a3e3321ab25a0a5311bce63"
+        },
+        {
+          "file": "capacity-native.json",
+          "bytes": 54053,
+          "sha256": "b4c805ad4f2d8d4a50d7baad147f2b6ca6874d0c643c54d689e1728f46ad8f10"
+        },
+        {
+          "file": "inventory.json",
+          "bytes": 870,
+          "sha256": "e24b2fffc141dfc534a1ad8133e8be2d6e4b6807a8199ae1db3425807814162c"
+        },
+        {
+          "file": "packages-and-cost.json",
+          "bytes": 6411,
+          "sha256": "f2bc669cc4cde9e74173d32ddb441b76f8074f466f718ffb97f64168b0fb716a"
+        },
+        {
+          "file": "strict-recheck.json",
+          "bytes": 250694,
+          "sha256": "b1cde03b41cfa3ca272ec9a0584299e126cb2370167f52ef36d2b173d960d62d"
+        },
+        {
+          "file": "utc-artifact-audit.log",
+          "bytes": 100,
+          "sha256": "c34713340ab8c81629313be6d83f0ba29d27afb897dc77e77a66577955dfb07d"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "1251ac9b4de4168c203080ecede48b2ca509dcec1919007cce5a49b1696eb304",
+        "worker_zip_sha256": "8ea4c9e44c5ecc1eab2531d455da6122c989c4d411146a29feec5c68cbca7bf7",
+        "knowledge_zip_sha256": "4916aeedb0bb8558804ef2af80192677d6c3d9a8ccbb801a8c7342dc4dc978e6"
+      }
+    },
+    {
+      "commit": "9c1f78689c509427544523de1e6841ee3a7307f7",
+      "tree": "ff029c474a1c5ccd1e44effce4d19c04a7a29135",
+      "name": "hold_gate_at_exact_dispatch_and_permit_boundary",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Both Workerd authorities reproduced premature rejection of the already queued mutation when a prior Operation became uncertain. When an exact parent permit was already consumed, each preceding authority returned a mutation envelope after a synthetic canonical Hold appeared. The current actor chooses and records a dispatch attempt with the current Hold predicate in one transaction. The post-RPC transaction rechecks the exact lease, current local permissions, transition fence, step deadline, cancellation, attempt and Hold. Both running controls retain the original Operation as ADMITTED/NONE, expose no envelope, survive restart and permit exact cancellation without releasing the other Operation reservation. All 147 focused checks, typecheck, clean package and local dry run passed. A separate exact budget suite passed 27 of 28 cases. The original boundary fixture used 265 and now reaches the independent recovery headroom check under the larger valid bound."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged advancement is pending."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "admission-budget.log",
+          "bytes": 9312,
+          "sha256": "a25e9b93b309d94266c8a6ceaa63b9201779b21e9182c95fdda1ebaa22834216",
+          "counts": {
+            "tests": 28,
+            "pass": 27,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "artifacts.log",
+          "bytes": 1576,
+          "sha256": "9a416bb499990538cebf8777696278c45569fd1e47267c8d393dcc872005a819",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "4d532c01b3aebb2b49025443f3ddf1cbb752d4de013af93981c6fb850f6fc614"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "e87aac8823c8283bdc7d1fb58fd3b46227270d53f36616d24e1b21dacb5b6d3b"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 31066,
+          "sha256": "75e897b808efa58402c2b7dcf41844f3489e7a3fdcdacd2ae5af4cddda0108c4",
+          "counts": {
+            "tests": 147,
+            "pass": 147,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "bc7471c77c2db771a59c8f74990728b870e8ec0a2a6cccd97d36d7ce166bcaed"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "ce32d9d8740953e20a0238cac12c8200efa4bb6fd2b3ac89f0de191dfe9ff12f"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "r10-late-hold-baseline.log",
+          "bytes": 8428,
+          "sha256": "58b557a0d96c91498808e0c2475aa08567bf3c06cc5c7b08b6573ab5b49c0cab",
+          "counts": {
+            "tests": 4,
+            "pass": 0,
+            "fail": 4,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r10-late-hold-corrected-baseline.log",
+          "bytes": 8162,
+          "sha256": "ee66c6bea51567a2711918d33a7e667fddb77203d575665db0fd99457d1b3c3f",
+          "counts": {
+            "tests": 4,
+            "pass": 0,
+            "fail": 4,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r10-late-hold-focused.log",
+          "bytes": 1078,
+          "sha256": "4b76f19e9b331da49342c0e012c0f4cf3b7b474f9191d06bbb5a223db35525cf",
+          "counts": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "b103cd813ce4ea9d54e8cb879e4fd6369832759472843df290ee6a4fe7bd5b1a",
+        "worker_zip_sha256": "3a41dce146c975f20498caa8e23cdb840aff30d7f292bb41b896831baa04505f",
+        "knowledge_zip_sha256": "33deaef658b3e30aef7d044dda082b01132ef37b76bc7d9e36a463a32cb88f1c"
+      }
+    },
+    {
+      "commit": "6954b9a3387a8644b4bd4f49b00fbfee7808e85c",
+      "tree": "7ff6c39c149039ef83156dbf1819d58b36da47d7",
+      "name": "reproduce_mixed_predecessor_and_release_zips_in_two_timezones",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The unmodified predecessor was reproduced with UTC archive calendar fields. Its XPI, Worker and knowledge digests match all three independently recorded hosted predecessor digests. The current full build and its release JSON are byte-identical across UTC and America/Los_Angeles. All three exact inventory checks, typecheck, package verification, static mapping and Worker dry run passed. Both local mixed directions passed package pinning and installed XPI digest checks before the initial Firefox content process crashed in Setup. No mixed direction or qualification seal passed."
+      },
+      "browser": {
+        "status": "failed",
+        "tests": 3,
+        "passed": 0,
+        "failed": 3,
+        "evidence": "Both exact local mixed subtests reached the packaged Setup authority after passing all archive pins and installed XPI digests, then failed on the initial content process. The parent test finalized the two failures. Full hosted mixed qualification remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1577,
+          "sha256": "dc6040dee0ade88cd49ca2196dc0f256715bf546d24fa55dddbf5182a91afcce",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "build-pacific.log",
+          "bytes": 824,
+          "sha256": "59de776301ce2a16ca90192775ce58a1396d0c7319be1c1d4feefcf7d0f8caec"
+        },
+        {
+          "file": "build-utc.log",
+          "bytes": 824,
+          "sha256": "59de776301ce2a16ca90192775ce58a1396d0c7319be1c1d4feefcf7d0f8caec"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "1302462cb0dc74ec73828e48ad9974c954220eda49fd9d20288079fbf32ee826"
+        },
+        {
+          "file": "mixed-firefox-local.tap",
+          "bytes": 4960,
+          "sha256": "9a1bc0bcc082a8567cafb9a5e2573deb9dffd6e696490bc5f2166e6deb5d0e30",
+          "counts": {
+            "tests": 3,
+            "pass": 0,
+            "fail": 3,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "qualification-inventory.log",
+          "bytes": 845,
+          "sha256": "062bfcd3ab7d60eac95e6b8add05f0fcf2614d5167e3dee58e293c08f9c17e40",
+          "counts": {
+            "tests": 3,
+            "pass": 3,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "003fe7df47c7471eb062782f3f9237d01aea8eccd3969d7e365d221d4e991b73"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "71b24fa7739e0972e95e6746329b2e11f7fde93d15ebceaee63cae4d8dc39b88"
+        },
+        {
+          "file": "two-timezone-packages.log",
+          "bytes": 542,
+          "sha256": "eb0a9006d7304fd3d0dd0135d45b5d689dd14d0d188001ccdc87a7f1a10fc3da"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "predecessor-utc-build.log",
+          "bytes": 824,
+          "sha256": "50271d917d48157035e10c0b54be22cf7995cd8d1ec4f0fa1d89df526450190f"
+        },
+        {
+          "file": "predecessor-utc-artifacts.log",
+          "bytes": 1497,
+          "sha256": "f3163a27337b87034da5d4aac45c93493b9e801bf9fe2f92049fe3769ee2b8d9",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "252ef9e2e763a7022ddb6bb8051b3dfa4017ec915d3afad35c52238baca85c4b",
+        "worker_zip_sha256": "0987aeebc2974e3995dbf15cfb5c843cd74854acfa5e953e5565d0e1e546fc4c",
+        "knowledge_zip_sha256": "51d21819a66712f807b71b40791bb1dd3897983043261f3fac7cc3da9c0ef160"
+      }
+    },
+    {
+      "commit": "f524cd6b9479000ef58763455fce73664f2ee6fe",
+      "tree": "60ab33c9c645abc01316798a947f54ae2303612a",
+      "name": "exercise_correct_exact_rollover_hard_bound",
+      "offline": {
+        "status": "focused_passed",
+        "tests": 28,
+        "passed": 28,
+        "failed": 0,
+        "evidence": "The exact budget check now observes the original recovery headroom limit at 265 total admitted, held and pending obligations and the independent hard bound at 266. All 28 exact budget cases passed. The previous fixture expected a hard-bound failure with 265 after the queue gained a separately reserved active slot."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "The test-only correction does not change application behavior. Full exact qualification is pending."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "corrected-exact-admission-budget.log",
+          "bytes": 7291,
+          "sha256": "99581cdffbcef5b6f5fec5c78c700245b7a4d87093ce8f68b74635a923f6c5f8",
+          "counts": {
+            "tests": 28,
+            "pass": 28,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
     }
   ],
   "finding_inventory": {

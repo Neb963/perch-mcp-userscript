@@ -1,6 +1,6 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `93995b0291a8a15ea4b05262dc03c066bc154e37`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `f524cd6b9479000ef58763455fce73664f2ee6fe`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
@@ -11,7 +11,7 @@
 - [x] Inventory predecessor late observations in both storage authorities. Preserve the exact receipts and last safe cursor across restart. The tested Worker storage predecessor can still read the retained state.
 - [x] Repair post-Pause claim release warnings and background release of an unpublished claim. Neither repair gives stale work authority over a replacement session or pairing.
 - [x] Use the retained digest in late acknowledgements and preserve owner lookup by earlier digests. Recheck acknowledged bytes before restart projection and preserve conflicting journals without starving independent delivery.
-- [ ] Qualify the exact packaged R14 and R15 deadline, owner archive, two-receipt restart, capacity refusal, and mixed-binary schedules. The hosted fixture covers both mixed directions. A separate exact Browser case combines Pause, revocation and an original-document Save receipt. Local Firefox crashed before Setup activation.
+- [ ] Qualify the exact packaged R14 and R15 deadline, owner archive, two-receipt restart, capacity refusal, and mixed-binary schedules. The hosted standard suite passed 37 packaged cases. The mixed gate rejected the predecessor timestamp-dependent digest. UTC reproduction now matches all hosted predecessor package digests. A separate exact Browser case combines Pause, revocation and an original-document Save receipt. Local Firefox crashed before Setup activation.
 - [ ] Qualify R01 stale preflight, real navigation, Port replacement and receipt-only teardown across restart. Hosted packaged navigation passed. Both Workerd modes confirm an exact release retry. Firefox now explicitly retires the captured original token if the suppression acknowledgement fails or is lost.
 - [ ] Complete the R09 combined original browser journal proof and append-only migration. Registry review and Setup now provide independent exact fingerprints and preserve Holds when proof is absent or contradictory.
 - [ ] Complete the R66 causal matrix across Pause and restart and the R31 bounded publication and compute view. The deadline trace, exact manifest recheck and cached compute proof count passed their focused controls. Explicit native paths now share one immutable byte view.
@@ -21,6 +21,7 @@
 - [ ] Qualify the targeted dependency updates and remaining G09 parser bounds. The audited full lockfile has zero advisories. All 19 packaged tool descriptors match the pinned fixture. Exact packaged JSON and dedicated compute boundary checks passed. Stale identifiers, allocation and CPU matrices remain open.
 - [ ] Complete exact qualification and all remaining package and Owner gates. Keep failed evidence and the E0.02 amendment visible.
 - [ ] Qualify R18 at each native boundary. Both Workerd modes return exact RUNNING cancellation control and persist known undispatched cancellation receipts.
+- [ ] Complete R10 current authority and bounded writer-contention retry. Both Workerd modes fenced a Hold before authorization and after exact Registry permit consumption.
 - [ ] Complete R19 privileged local CAS and retention. Both Workerd stores retain the original intent and Firefox reuses its exact key after a lost response. Both Workerd modes passed atomic resolution and exact retry across restarts. Firefox performs exact per-Operation lookup and continues after an unrelated stale journal.
 - [ ] Qualify the R17 separate active and queued limits across the exact combined byte, Hold and rollback matrix. Both Workerd modes passed the real in-flight permit refusal, cancellation and FIFO restart.
 
