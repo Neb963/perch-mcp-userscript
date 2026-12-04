@@ -257,21 +257,28 @@ export class OperationStore<T extends StoredOperation> {
     return row?decode<T>(row):undefined;
   }
   get(key:string):T|undefined {return this.native?this.readNative(key):this.initialized?this.readLegacy(key):this.db.get<T>(key);}
-  /** Do not materialize foreign arguments or result bodies for an ID lookup. */
-  getScoped(key:string,workspaceId:string,agentId:string,target:string,grantId:string):T|undefined {
-    if(this.native){
-      const row=this.db.query<NativeRow>(`SELECT o.*,a.value AS argsValue,r.value AS resultValue FROM ${TABLE} o
-        LEFT JOIN operation_args_v2 a USING(key) LEFT JOIN operation_result_v2 r USING(key)
-        WHERE o.key=? AND o.workspace=? AND o.agent=? AND json_extract(o.context,'$.target')=?
-        AND json_extract(o.context,'$.props.grantId')=?`,key,workspaceId,agentId,target,grantId)[0];
-      return row?decode<T>(row):undefined;
-    }
-    if(!this.legacyByteLength(key))return undefined;
-    const visible=this.db.query<{visible:number}>(`SELECT 1 AS visible
-      FROM (SELECT group_concat(value,'') AS record FROM (SELECT value FROM records WHERE key=? ORDER BY part))
-      WHERE json_extract(record,'$.workspaceId')=? AND json_extract(record,'$.agentId')=?
-      AND json_extract(record,'$.target')=? AND json_extract(record,'$.props.grantId')=?`,key,workspaceId,agentId,target,grantId);
-    return visible.length?this.get(key):undefined;
+  /** Read only the fields needed for current Registry authorization. Fetch
+   * arguments and results only after that decision and an exact recheck. */
+  scopedResultAuthority(key:string,workspaceId:string,agentId:string,target:string,grantId:string):
+    {bindingRevision:number;requiredPermissions:string[]}|undefined {
+    type AuthorityRow={bindingRevision:number;requiredPermissions:string};
+    if(!this.native&&!this.legacyByteLength(key))return undefined;
+    const row=(this.native?
+      this.db.query<AuthorityRow>(`SELECT binding AS bindingRevision,json_extract(context,'$.requiredPermissions') AS requiredPermissions
+        FROM ${TABLE} WHERE key=? AND workspace=? AND agent=? AND json_extract(context,'$.target')=?
+        AND json_extract(context,'$.props.grantId')=? AND json_extract(context,'$.props.contractVersion')=2`,
+        key,workspaceId,agentId,target,grantId):
+      this.db.query<AuthorityRow>(`SELECT json_extract(record,'$.bindingRevision') AS bindingRevision,
+        json_extract(record,'$.requiredPermissions') AS requiredPermissions
+        FROM (SELECT group_concat(value,'') AS record FROM (SELECT value FROM records WHERE key=? ORDER BY part))
+        WHERE json_extract(record,'$.workspaceId')=? AND json_extract(record,'$.agentId')=?
+        AND json_extract(record,'$.target')=? AND json_extract(record,'$.props.grantId')=?
+        AND json_extract(record,'$.props.contractVersion')=2`,key,workspaceId,agentId,target,grantId))[0];
+    if(!row)return undefined;
+    const permissions=parsed(row.requiredPermissions);
+    if(!Number.isSafeInteger(row.bindingRevision)||row.bindingRevision<0||!Array.isArray(permissions)||
+       permissions.some(value=>typeof value!=='string'))corrupt();
+    return {bindingRevision:row.bindingRevision,requiredPermissions:permissions as string[]};
   }
   receiptDigest(key:string):string|undefined {return this.native?this.db.query<{receiptDigest:string|null}>(`SELECT receiptDigest FROM ${TABLE} WHERE key=?`,key)[0]?.receiptDigest??undefined:undefined;}
   put(key:string,value:T):void {

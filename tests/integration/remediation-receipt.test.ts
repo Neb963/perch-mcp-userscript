@@ -305,6 +305,50 @@ test('F05 A09-revoked-during-projection revocation before the final result ACL w
     } finally { await h.close(); }
   });
 
+test('REM-R11 exact scoped status and cancellation authorize current Grant before materializing the original payload',
+  {timeout:45_000},async t=>{
+    for(const native of [false,true])await t.test(native?'native storage':'legacy storage',async()=>{
+      const fixture=await scopedFixture(false,native);
+      const {h,f,call,fault}=fixture;
+      try{
+        const key=operationKey();
+        const admitted=await call('write',{operationKey:key,...writeArgs});
+        const id=admitted.structuredContent.operationId;
+        assert.ok(typeof id==='string');
+        await finish(fixture,id,{ retained: redacted });
+        const original=await call('operation_status',{operationKey:key});
+        assert.equal(original.structuredContent.phase,'SUCCEEDED');
+        assert.match(JSON.stringify(original),new RegExp(redacted));
+
+        const grants=(await h.get(admin+'/grants')).items as Record<string,unknown>[];
+        const grant=grants.find(item=>item.agentId===f.agentId&&item.state==='active');
+        assert.ok(grant);
+        const payloadRead=native?'LEFT JOIN operation_result_v2':'^SELECT part,value FROM records WHERE key';
+        const failPayloadRead={sqlPattern:payloadRead,sqlKey:'operation/'+id,sqlFailures:1};
+        const allowed=await fault(failPayloadRead);
+        assert.equal((await call('operation_status',{operationId:id})).isError,true);
+        const armed=await fault(failPayloadRead);
+        assert.equal(armed.sqlFaults,Number(allowed.sqlFaults)+1,'Authorized lookup must exercise the payload-read fault.');
+        await h.internal(h.registry,'/__fixture_revoke_before_authorization',{
+          beforeAuthorization:1,grantId:grant.id,revision:grant.revision,
+          adminCredential:h.syntheticPairing().adminCredential,
+        });
+        const rejected=await call('operation_status',{operationKey:key});
+        const cancel=await call('cancel_operation',{operationId:id});
+        for(const denied of [rejected,cancel]){
+          assert.equal(denied.isError,true);
+          assert.equal(denied.structuredContent.phase,'REJECTED');
+          assert.equal(denied.structuredContent.effectState,'NONE');
+          assert.equal(denied.structuredContent.operationId,null);
+          assert.equal((denied.structuredContent.error as {code:string}).code,'REVOKED');
+          assert.doesNotMatch(JSON.stringify(denied),new RegExp(redacted));
+        }
+        const observed=await fault({});
+        assert.equal(observed.sqlFaults,armed.sqlFaults,'Original-Operation authorization must precede any payload read.');
+      }finally{await h.close();}
+    });
+  });
+
 test('F05 F08 A16-net-zero-expiry retains the exact no-effect receipt across result cleanup and restart',
   {timeout: 30_000}, async context => {
     for (const native of [false, true]) {

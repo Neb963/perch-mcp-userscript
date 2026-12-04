@@ -2199,6 +2199,14 @@
       "description": "Integration conformance verification for OP-002:receipt-expiry"
     },
     {
+      "id": "OP-002:authorize-before-payload",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R11 exact scoped status and cancellation authorize current Grant before materializing the original payload",
+      "description": "Inject a payload-read failure and verify denied status and cancellation avoid the read in both storage authorities."
+    },
+    {
       "id": "OP-003:browser-terminal-ack",
       "clauses": [
         "OP-003"

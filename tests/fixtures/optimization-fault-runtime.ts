@@ -13,6 +13,7 @@ const realNow=Date.now.bind(Date);
 Date.now=()=>clocks.getStore()??realNow();
 interface Plan {
   now?:number; sqlPattern?:string; sqlSkip:number; sqlFailures:number;
+  sqlKey?:string;
   alarmFailures:number; sqlFaults:number; alarmFaults:number; starts:number;
   dropAckPath?:string; dropAcks:number; droppedAcks:number;
   failBeforePath?:string;
@@ -20,7 +21,8 @@ interface Plan {
 function stateWithFaults(state:DurableObjectState,plan:Plan):DurableObjectState {
   const sql=new Proxy(state.storage.sql,{get(target,key) {
     if(key==='exec')return (query:string,...args:(string|number|null|ArrayBuffer)[])=>{
-      if(plan.sqlFailures>0&&new RegExp(plan.sqlPattern??'(?!)','i').test(query)) {
+      if(plan.sqlFailures>0&&(plan.sqlKey===undefined||args[0]===plan.sqlKey)&&
+         new RegExp(plan.sqlPattern??'(?!)','i').test(query)) {
         if(plan.sqlSkip>0)plan.sqlSkip--;
         else {plan.sqlFailures--;plan.sqlFaults++;throw new Error('exceeded allowed rows written in durable objects free tier');}
       }
@@ -166,6 +168,7 @@ class FixtureObject {
         if(body.clearAlarm===true)await this.state.storage.deleteAlarm();
         if(body.now!==undefined)this.plan.now=body.now;
         if(body.sqlPattern!==undefined)this.plan.sqlPattern=body.sqlPattern;
+        this.plan.sqlKey=body.sqlKey;
         this.plan.sqlSkip=body.sqlSkip??0;
         this.plan.sqlFailures=body.sqlFailures??0;
         this.plan.alarmFailures=body.alarmFailures??0;

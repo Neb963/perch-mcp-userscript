@@ -26,6 +26,7 @@ Local branch `codex/perch-remediation` began at `25c035e895cf04173199be1a6a4e02d
 - Packaged Firefox and the Worker passed governed GET into native `src/`, confirmed POST with one invocation under the original operation key, and independent public source import readback. The fixture rejects an unapproved hostname and a changing source without altering the prior import. Packaged native Save also passed against the isolated provider fixture, including a lost native reply with the exact journal and checkpoint retained after restart. The mandatory Browser inventory now includes both positive cases. The remaining multi-operation oracles are open.
 - Exact checkpoint `318abe8` passed all 29 packaged Firefox cases. The independent strict audit verified the run inventory and flagged an unstructured completion-receipt paragraph in the specification. That text now has two atomic obligations, each mapped to an existing executed test. The changed source requires new exact evidence.
 - R22 now measures native readiness waits, connectivity retry and diagnostic durations with the monotonic clock. The 85 focused controls passed, including wall-clock steps in both Firefox gateway transport realms. Persisted evidence continues to carry its original wall timestamps.
+- R11 status and cancellation now authorize the current Grant and exact original Operation scope before loading arguments or results. Thirty-seven Workerd checks passed across both storage authorities, original-scope faults, delivery waits and SQL budgets.
 
 ## Previous consolidation checkpoint
 

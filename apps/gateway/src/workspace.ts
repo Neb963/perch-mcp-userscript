@@ -646,7 +646,8 @@ export class Workspace {
     delete op.dispatchAttempt;
     this.putOperation('operation/' + op.operationId, op);
   }
-  private async authorizeScopedResult(op: Operation, b: Record<string, unknown>): Promise<number> {
+  private async authorizeScopedResult(op: Pick<Operation,'target'|'props'|'agentId'|'requiredPermissions'|'bindingRevision'>,
+      b: Record<string, unknown>): Promise<number> {
     const props = b.props as AuthProps | undefined;
     if (!op.target || op.props.contractVersion !== 2 || props?.contractVersion !== 2 ||
         op.target !== b.target || op.props.grantId !== props.grantId || op.agentId !== b.agentId)
@@ -1084,9 +1085,16 @@ export class Workspace {
         operationId = id(b.operationId);
       }
       const props=b.props as AuthProps|undefined;
-      let op = typeof b.agentId==='string'&&typeof b.workspaceId==='string'&&typeof b.target==='string'&&props?.contractVersion===2
-        ? this.operations.getScoped('operation/'+operationId,b.workspaceId,b.agentId,b.target,props.grantId)
-        : this.operations.get("operation/" + operationId);
+      const key='operation/'+operationId;
+      const exact=typeof b.agentId==='string'&&typeof b.workspaceId==='string'&&typeof b.target==='string'&&props?.contractVersion===2
+        ? {agentId:b.agentId,workspaceId:b.workspaceId,target:b.target,props}:undefined;
+      const policy=exact?this.operations.scopedResultAuthority(key,exact.workspaceId,exact.agentId,exact.target,exact.props.grantId):undefined;
+      let authorizedBindingRevision: number|undefined;
+      if(exact){
+        if(!policy)throw new ApiError('NOT_FOUND','Operation not found in this scope.',404);
+        authorizedBindingRevision=await this.authorizeScopedResult({...exact,...policy},b);
+      }
+      let op=this.operations.get(key);
       if (
         !op ||
         op.workspaceId !== b.workspaceId ||
@@ -1094,7 +1102,9 @@ export class Workspace {
         (!op.target && b.target !== undefined) ||
         (b.bindingRevision !== undefined &&
           op.bindingRevision !== b.bindingRevision) ||
-        (b.agentId !== undefined && op.agentId !== b.agentId)
+        (b.agentId !== undefined && op.agentId !== b.agentId) ||
+        (!!exact&&(!policy||op.props?.contractVersion!==2||op.props.grantId!==exact.props.grantId||
+          op.bindingRevision!==policy.bindingRevision||canonical(op.requiredPermissions)!==canonical(policy.requiredPermissions)))
       )
         throw new ApiError(
           "NOT_FOUND",
@@ -1102,8 +1112,7 @@ export class Workspace {
           404,
         );
       const scoped = !!op.target && typeof b.agentId === 'string';
-      let authorizedBindingRevision: number | undefined;
-      if (scoped) {
+      if (scoped&&!exact) {
         authorizedBindingRevision = await this.authorizeScopedResult(op, b);
         const current = this.operations.get('operation/' + operationId);
         if (!current || current.props.grantId !== op.props.grantId || current.target !== op.target)
