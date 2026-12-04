@@ -228,6 +228,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **OP-003.07** [Unit] Serialize privileged completion alarm writes. A later wake cannot overrule an earlier pending receipt, and a lost alarm registration can repeat the same wake without changing the receipt. Cases: `OP-003:completion-alarm-retry`.
 - **OP-003.08** [Unit] A completion cannot weaken independently verified POST or grouped publication evidence already in the original journal. Preserve the strongest effect when formatting the terminal projection. Cases: `OP-003:completion-restart-progress`, `OP-003:monotonic-terminal-effect`.
 - **OP-003.09** [Unit] Retain contradictory completion evidence for operator recovery. Such records cannot repeatedly take the delivery slots of independently valid receipts after restart. Cases: `OP-003:completion-owner-hold`.
+- **OP-003.10** [Unit] Budget the terminal record against the combined journal and result size. Omit an oversized optional result while retaining the terminal phase, verified effect, and original progress. Cases: `OP-003:bounded-terminal-journal`.
 
 **OP-004 — Bounded delivery wait.** [Unit, Integration]
 - **OP-004.01** [Unit] Subscribe before durable recheck freeing immediately on terminal notify/recheck; bound/clean observers on terminal/deadline/abort/error/cap reclaiming expired slots without polling (I7). Cases: `OP-004:subscribe-recheck`, `OP-004:immediate-recheck`, `OP-004:bounded-cleanup`, `OP-004:recheck-failure`, `OP-004:abandoned-observer-expiry`.

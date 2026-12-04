@@ -4,7 +4,7 @@ import { retainSegmentPermit } from './segment-invocation.js';
 import { parseTarget, v2Permissions, type CapabilityObservation } from '../../../packages/contracts/src/target.js';
 import { executeDevelopment, successfulDevelopmentEffect, type DevelopmentContext } from './development-v2.js';
 import { ExecutionError } from './compute.js';
-import { operationDigestMatches, type BatchPublicationReceipt, type PostResponseReceipt } from './operation-journal-access.js';
+import { operationDigestMatches,terminalJournalBodyLimit,type BatchPublicationReceipt,type PostResponseReceipt } from './operation-journal-access.js';
 import type { NotificationChannel } from "./notifications.js";
 import { isRetryableGatewayFailure, waitForConnectionRetry } from "./connection-failures.js";
 import { uploadCaptureImageResult } from "./image-transfer.js";
@@ -32,6 +32,7 @@ import {
   digest,
   equalBytes,
   equalIdentity,
+  utf8,
   type FileWrite,
   type KeyValueStore,
   type NativeIdentity,
@@ -1588,8 +1589,9 @@ export class BrowserController {
       const effectState = status==='PARTIAL'?'PARTIAL':status==='UNKNOWN'?'POSSIBLE':
         status==='REJECTED'||status==='CANCELLED'||noEffect?'NONE':'VERIFIED';
       verifiedResultEffect=effectState==='VERIFIED'||effectState==='PARTIAL';
-      result = {operationId,status,effectState,data:new TextEncoder().encode(JSON.stringify(data)).length <= 240_000 ?
-        data : {resultAvailability:'TOO_LARGE'}};
+      const formatted=JSON.stringify(data);
+      result = {operationId,status,effectState,...(formatted===undefined?{}:{data:
+        utf8.encode(formatted).length<=240_000?JSON.parse(formatted):{resultAvailability:'TOO_LARGE'}})};
       if (status!=='SUCCEEDED') result.error = {code:status==='PARTIAL'?'PARTIAL_EFFECT':status==='UNKNOWN'?'EFFECT_UNKNOWN':status==='CANCELLED'?'CANCELLED':'PROVIDER_REJECTED',
         message:'Inspect exact operation or step evidence.',retryable:false,recovery:'Reconcile recorded effects before another mutation.'};
     } catch (error) {
@@ -1614,6 +1616,10 @@ export class BrowserController {
     intent.status=String(result.status);
     intent.result=result;
     intent.resultExpiresAt=Date.now()+600_000;
+    if(result.data!==undefined&&utf8.encode(JSON.stringify(intent)).length>terminalJournalBodyLimit){
+      result={...result,data:{resultAvailability:'TOO_LARGE'}};
+      intent.result=result;
+    }
     if(completionKey){
       await this.storageLease!.recordCompletion!(completionKey,intent);
       trace('TERMINAL_PERSISTED',undefined,operationId);

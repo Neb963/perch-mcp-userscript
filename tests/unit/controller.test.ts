@@ -647,6 +647,32 @@ test('REM-R14 terminal projection preserves verified group evidence over a no-ef
   assert.equal(h.tabCalls.filter(call=>call.path==='/api/v1/tab/segment').length,1);
 });
 
+test('REM-R14 terminal receipt fits the original journal without dropping verified progress',async()=>{
+  const operationId=crypto.randomUUID(),value='confidential-fixture-'.repeat(10_000);
+  let formatting=0;
+  const h=harness({callDevelopment:async context=>{
+    for(let i=0;i<16;i++)await context.recordStep({index:i,stepId:`${operationId}:${i}`,tool:'write',status:'STAGED',
+      effectState:'NONE',paths:Array.from({length:25},(_,j)=>({path:`scratch/${i}-${j}/`+'a'.repeat(420),outcome:'STAGED'}))});
+    const permit=await context.permit('source-publication','a'.repeat(64));
+    assert.ok(permit);
+    permit.consume('source-publication');
+    await context.recordBatchPublication?.({firstStep:0,stepCount:16,state:'COMMITTED_VERIFIED',committed:[0],uncertain:[]});
+    return {toJSON(){formatting++;return {fixture:value};}};
+  }});
+  await h.internal.execute(h.envelope({operationId,tool:'batch'}),h.lease);
+  const row=await h.store.get<{steps:unknown[];segments:unknown[];batchPublications:unknown[];result:unknown}>(
+    h.internal.vfs.prefix+':operation:'+operationId);
+  assert.ok(row);
+  assert.equal(formatting,1);
+  assert.equal(row.steps.length,16);
+  assert.equal(row.segments.length,1);
+  assert.equal(row.batchPublications.length,1);
+  assert.deepEqual(row.result,{operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{resultAvailability:'TOO_LARGE'}});
+  assert.equal(new TextEncoder().encode(JSON.stringify(row)).byteLength<384*1024,true);
+  assert.deepEqual(h.replies.at(-1)?.result,row.result);
+  assert.doesNotMatch(JSON.stringify(row),/confidential-fixture/);
+});
+
 test("controller preserves partial and unknown effect states cleanly", async () => {
   for (const state of ["PARTIAL", "UNKNOWN"] as const) {
     const h = harness({

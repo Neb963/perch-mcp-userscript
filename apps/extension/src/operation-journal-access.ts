@@ -6,6 +6,10 @@ import {canonicalOperationJson,legacyOperationJson} from '../../../packages/cont
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import type {PublicationProgress} from './native-types.js';
 
+export const terminalJournalByteLimit=384*1024;
+// The ordinary journal command includes a bounded key and an IPC envelope.
+export const terminalJournalBodyLimit=terminalJournalByteLimit-1024;
+
 export function journalOperationId(key:string):string|null{
   const id=key.slice(key.lastIndexOf(':')+1);
   return key.startsWith('perch:binding-v2:')&&key.endsWith(':operation:'+id)&&isCanonicalUuid(id)?id:null;

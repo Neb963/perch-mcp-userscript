@@ -5,15 +5,14 @@ import {toolResultSchema} from '../../../packages/contracts/src/envelopes.js';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import {backupSigningProof} from './backup-signing.js';
 import {BrowserError,digest,utf8,type KeyValueStore} from './native-types.js';
-import {journalKey,operationDigestMatches,validateJournalRead,validateJournalWrite} from './operation-journal-access.js';
+import {journalKey,operationDigestMatches,terminalJournalByteLimit,validateJournalRead,validateJournalWrite} from './operation-journal-access.js';
 import type {VerifiedOperationJournal} from './storage-scope.js';
 import type {TransactionFence} from './local-authority.js';
 import {gatewayOrigin} from './transport.js';
 import {boundedProofBody} from './storage-lease-authority.js';
 
 const signingKey='perch:extension:completion-signing-v1';
-const terminalLimit=384*1024;
-const reserveBytes=terminalLimit+2048;
+const reserveBytes=terminalJournalByteLimit+2048;
 const summaryLifetime=7*24*60*60*1000;
 const entryKey=/^(perch:binding-v2:[A-Za-z0-9_-]{1,128}:([A-Za-z0-9_-]{1,128}):\d{1,16}:\d{1,16}:[a-f0-9]{64}:epoch:([1-9]\d{0,15})):compat:completion:([a-f0-9-]{36})$/;
 const finiteTime=z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -144,7 +143,7 @@ export class CompletionOutbox {
     if(!terminal||typeof terminal!=='object'||Array.isArray(terminal))return denied();
     const serialized=JSON.stringify(terminal);
     const bytes=utf8.encode(serialized).byteLength;
-    if(bytes>terminalLimit)return denied();
+    if(bytes>terminalJournalByteLimit)return denied();
     const terminalDigest=await digest(serialized);
     if(row.acceptance||row.terminal){
       if(row.terminal?!same(row.terminal,terminal):row.terminalDigest!==terminalDigest)return denied();

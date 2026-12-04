@@ -2594,6 +2594,14 @@
       "description": "Retain all contradictory journal records while delivering an independent receipt across restart."
     },
     {
+      "id": "OP-003:bounded-terminal-journal",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R14 terminal receipt fits the original journal without dropping verified progress",
+      "description": "Exceed the combined byte limit with valid independent metadata and optional data. Keep the durable steps, verified outcome and exact delivery receipt."
+    },
+    {
       "id": "OP-003:restart-outbox",
       "clauses": [
         "OP-003",
