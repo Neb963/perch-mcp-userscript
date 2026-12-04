@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "ea735915c233834bdc9813584170a42673e8aede",
-    "tree": "a10bbf066a7d586828b423fa8fbfee330063d681"
+    "commit": "c9e273bd16809848f6b8d4d57747d727e5aa8083",
+    "tree": "c20813e2323e17061660dcffa574d6c43cc9870e"
   },
   "release": {
     "merged": false,
@@ -9504,7 +9504,8 @@
       "status": "partial_local_implementation_verified",
       "commits": [
         "9c1f78689c509427544523de1e6841ee3a7307f7",
-        "ea735915c233834bdc9813584170a42673e8aede"
+        "ea735915c233834bdc9813584170a42673e8aede",
+        "c9e273bd16809848f6b8d4d57747d727e5aa8083"
       ],
       "regression_namespace": "REM-R10",
       "acceptance": "Admit A and B, make A uncertain, then poll B: no mutation envelope or segment may escape. Resolve A and verify B either dispatches under current authority or reaches a truthful pre-effect deadline. Race permission reduction/rebind against dispatch and verify fresh stamps or rejection. Test independent Workspaces remain live. Suspend the Registry RPC, create a Hold, request cancellation or expire/rebind the lease, then resume the RPC. Assert zero newly exposed mutation envelopes and exact reservation handling. Lose the poll response after exposure; a replacement attempt must not execute the same intent.",
@@ -9513,7 +9514,7 @@
         "R09"
       ],
       "external_blocker": null,
-      "next_step": "Complete final current policy and Grant verification after parent permit consumption, verify response-loss/rebind and full packaged acceptance.",
+      "next_step": "Verify complete rebind, read-only authority and exact response-loss controls. Compare the cost of the new scoped mutation authority observation and complete packaged acceptance.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/workspace.ts",
@@ -9530,7 +9531,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Both Workerd authorities reproduced premature rejection of the already queued mutation when a prior Operation became uncertain. When an exact parent permit was already consumed, each preceding authority returned a mutation envelope after a synthetic canonical Hold appeared. The current actor chooses and records a dispatch attempt with the current Hold predicate in one transaction. The post-RPC transaction rechecks the exact lease, current local permissions, transition fence, step deadline, cancellation, attempt and Hold. Both running controls retain the original Operation as ADMITTED/NONE, expose no envelope, survive restart and permit exact cancellation without releasing the other Operation reservation. All 147 focused checks, typecheck, clean package and local dry run passed. A separate exact budget suite passed 27 of 28 cases. The original boundary fixture used 265 and now reaches the independent recovery headroom check under the larger valid bound. Both preceding Workerd modes terminalized admitted intent on confirmed writer contention. The current Workspace keeps the original queue identity after the exact Registry attempt returns TAB_BUSY and its parent permit has rolled back. Both modes held the competing reservation, survived restart, dispatched only the original Operation after release, and retained its immutable key. A second operation expired truthfully before exposure while the other writer reservation remained intact. All 153 exact focused cases, typecheck, clean packaging, static mapping and Worker dry run passed.",
+        "observed": "Both Workerd authorities reproduced premature rejection of the already queued mutation when a prior Operation became uncertain. When an exact parent permit was already consumed, each preceding authority returned a mutation envelope after a synthetic canonical Hold appeared. The current actor chooses and records a dispatch attempt with the current Hold predicate in one transaction. The post-RPC transaction rechecks the exact lease, current local permissions, transition fence, step deadline, cancellation, attempt and Hold. Both running controls retain the original Operation as ADMITTED/NONE, expose no envelope, survive restart and permit exact cancellation without releasing the other Operation reservation. All 147 focused checks, typecheck, clean package and local dry run passed. A separate exact budget suite passed 27 of 28 cases. The original boundary fixture used 265 and now reaches the independent recovery headroom check under the larger valid bound. Both preceding Workerd modes terminalized admitted intent on confirmed writer contention. The current Workspace keeps the original queue identity after the exact Registry attempt returns TAB_BUSY and its parent permit has rolled back. Both modes held the competing reservation, survived restart, dispatched only the original Operation after release, and retained its immutable key. A second operation expired truthfully before exposure while the other writer reservation remained intact. All 153 exact focused cases, typecheck, clean packaging, static mapping and Worker dry run passed. Both preceding Workerd modes emitted an admitted mutation after the original Grant had been revoked while the already-consumed Registry response was delayed. The current Workspace takes an independent current authority observation for the original scoped mutation before envelope exposure. Both Workerd modes reject a post-permit Grant revocation and an independently reduced Workspace permission, return no envelope, persist REJECTED/NONE, and release only the matching reservation. The original access declaration cannot expand. All 150 exact focused cases, typecheck, clean packaging, static mapping and Worker dry run passed.",
         "runs": [
           {
             "file": "admission-budget.log",
@@ -9711,6 +9712,83 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1575,
+            "sha256": "6da619cd789d84979f3ff53caa9fe88b11aab280bec7772de9ea1a7e53acf8f6",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "a2a746f0053a4e5b08134c7fde8b97cd04071b2066811f10cf1c2bc0f68e4a25"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "aff9f48581b0b5c9b183f2396aec0c3fed261fec660761c666d7ca6a7db37d68"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 33256,
+            "sha256": "5c8485090a592905d15cd8dc5fee9c3e8f786b11644a7c774422722b087c53f5",
+            "counts": {
+              "tests": 150,
+              "pass": 150,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "0fb4308bc29ac624786580a8b0ccfa727b806a49ddc55ecaf203e77e4e0ef66e"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "9f2c23c7ec19b77da3273495ce621c7c61ab6f00dcccae2846c09b89d8a84296"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r10-late-grant-baseline.log",
+            "bytes": 6116,
+            "sha256": "b2b96b93f9972123904bb8dab8501ea9083850508f400fa8e3f0ce0386312495",
+            "counts": {
+              "tests": 2,
+              "pass": 0,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r10-late-grant-with-reduction.log",
+            "bytes": 2546,
+            "sha256": "a77cba536a32d8c6dcafa77e60bdf16f7fb77e0b34a9d894fdda60c8a17f4415",
+            "counts": {
+              "tests": 10,
+              "pass": 10,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -9751,23 +9829,23 @@
         {
           "id": "R10.04",
           "requirement": "Bind dispatch to freshly derived policy/permission revisions while retaining the immutable original consent/request.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R09",
+          "status": "partial",
+          "commit_refs": "R10.commits",
+          "implementation_evidence": "Original sealed policy and permission revisions are independently rechecked for a scoped mutation after parent permit consumption. Increased permission cannot expand its original access. Complete rebind and all-surface release acceptance are open.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R10.verification",
+          "blocker": "Exact all-surface response-loss, rebind, mixed and packaged qualification remain open.",
           "next_step": "R10.next_step"
         },
         {
           "id": "R10.05",
           "requirement": "An authority increase never expands the original Grant or admitted access declaration.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R09",
+          "status": "implemented",
+          "commit_refs": "R10.commits",
+          "implementation_evidence": "The exposed permission list remains bounded by the original admitted permissions and both Registry observations. Revoked or reduced required authority cannot expose a mutation.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R10.verification",
+          "blocker": "Exact all-surface response-loss, rebind, mixed and packaged qualification remain open.",
           "next_step": "R10.next_step"
         },
         {
@@ -9795,12 +9873,12 @@
         {
           "id": "R10.08",
           "requirement": "After the asynchronous Registry dispatch RPC, perform a final Workspace transaction that rechecks the captured lease, exact attempt/parent permit, transition fence, deadline, cancellation, current applicable authority revisions and current Hold before marking the envelope exposable.",
-          "status": "partially_implemented",
+          "status": "partial",
           "commit_refs": "R10.commits",
-          "implementation_evidence": "The final transaction rechecks the exact lease, attempt, cancellation, deadline, transition, observed local permissions and Hold before marking exposure. Complete post-RPC authority-drift qualification is pending.",
+          "implementation_evidence": "The final transaction rechecks exact local lease, attempt, cancellation, deadline, transition and Hold. A current Registry observation also rechecks the original Grant, Binding, Epoch and policy revisions for scoped mutations. The complete read-only and rebind matrix remains open.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R10.verification",
-          "blocker": "Exact full dispatch policy and packaged acceptance remain open.",
+          "blocker": "Exact all-surface response-loss, rebind, mixed and packaged qualification remain open.",
           "next_step": "R10.next_step"
         },
         {
@@ -29721,6 +29799,104 @@
         "xpi_sha256": "092c73bbfbc6cc762596ac3fbe3cb376222bf18dafcfa9f877190cc0f84bac89",
         "worker_zip_sha256": "a7991e7a32b62d2e60f5ea49fbf6c08f8ba64a496862dac29a04a53ef702cc5e",
         "knowledge_zip_sha256": "249382053b50fc6f4a9d8f42992f8558e88fb0da33df9ab8129aef74da8f87c2"
+      }
+    },
+    {
+      "commit": "c9e273bd16809848f6b8d4d57747d727e5aa8083",
+      "tree": "c20813e2323e17061660dcffa574d6c43cc9870e",
+      "name": "recheck_original_mutation_grant_after_parent_permit",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Both preceding Workerd modes emitted an admitted mutation after the original Grant had been revoked while the already-consumed Registry response was delayed. The current Workspace takes an independent current authority observation for the original scoped mutation before envelope exposure. Both Workerd modes reject a post-permit Grant revocation and an independently reduced Workspace permission, return no envelope, persist REJECTED/NONE, and release only the matching reservation. The original access declaration cannot expand. All 150 exact focused cases, typecheck, clean packaging, static mapping and Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged acceptance remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1575,
+          "sha256": "6da619cd789d84979f3ff53caa9fe88b11aab280bec7772de9ea1a7e53acf8f6",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "a2a746f0053a4e5b08134c7fde8b97cd04071b2066811f10cf1c2bc0f68e4a25"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "aff9f48581b0b5c9b183f2396aec0c3fed261fec660761c666d7ca6a7db37d68"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 33256,
+          "sha256": "5c8485090a592905d15cd8dc5fee9c3e8f786b11644a7c774422722b087c53f5",
+          "counts": {
+            "tests": 150,
+            "pass": 150,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "0fb4308bc29ac624786580a8b0ccfa727b806a49ddc55ecaf203e77e4e0ef66e"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "9f2c23c7ec19b77da3273495ce621c7c61ab6f00dcccae2846c09b89d8a84296"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "r10-late-grant-baseline.log",
+          "bytes": 6116,
+          "sha256": "b2b96b93f9972123904bb8dab8501ea9083850508f400fa8e3f0ce0386312495",
+          "counts": {
+            "tests": 2,
+            "pass": 0,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r10-late-grant-with-reduction.log",
+          "bytes": 2546,
+          "sha256": "a77cba536a32d8c6dcafa77e60bdf16f7fb77e0b34a9d894fdda60c8a17f4415",
+          "counts": {
+            "tests": 10,
+            "pass": 10,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "0ad2b3f5fc4940474abe1a855766b081330df8a7e33d5e988c2a6238109b5a8e",
+        "worker_zip_sha256": "80b0acabf68b2d8fb0750ff16803bff19b82db6a2634332aaa9cf245143186c8",
+        "knowledge_zip_sha256": "d4f4717f545c414a4a26bbf7edfdf7abb99e5622b267fb85ce7c9ee901c68346"
       }
     }
   ],
