@@ -127,8 +127,11 @@ try {
   };
   const lifecycleTargets=samples.filter(s=>s.name==='full-read-lifecycle').map(s=>{
     const reads=sql(s,'sqlReads'),writes=sql(s,'sqlWrites');
-    return {history:s.tag,reads,writes,targetReads:120,targetWrites:40,
-      status:reads>120||writes>40?'UNMET':'WITHIN_BEFORE_SEPARATE_CLEANUP'};
+    const target=(targetReads:number,targetWrites:number)=>({targetReads,targetWrites,
+      status:reads>targetReads||writes>targetWrites?'UNMET':'MET'});
+    return {history:s.tag,reads,writes,lifecycle:target(80,30),stretch:target(40,15),
+      ...(native?{nativeAmortized:{targetReads:120,targetWrites:40,
+        status:reads>120||writes>40?'UNMET':'PENDING_CLEANUP_MEASUREMENT'}}:{})};
   });
   const savings=(separate:string,grouped:string,targetPercent:number)=>{
     const before=named(separate),after=named(grouped);

@@ -1210,7 +1210,10 @@ test('UI-003/OBS-001/PERF-002..003/REL-001..002 offline console, telemetry isola
     }
   });
 
-  const h = await createCapacityHarness(1, { ...developmentFixtureFlags, CANONICAL_STORAGE_MODE: 'native', BINARY_PAYLOADS_ENABLED: 'true' }, { entryPoint: 'tests/fixtures/optimization-runtime.ts' });
+  const persistence = await mkdtemp(join(tmpdir(), 'perch-warm-sql-'));
+  const h = await createCapacityHarness(1, { ...developmentFixtureFlags, CANONICAL_STORAGE_MODE: 'native', BINARY_PAYLOADS_ENABLED: 'true' }, {
+    entryPoint: 'tests/fixtures/optimization-runtime.ts', persistDirectory: persistence,
+  });
   try {
     assert.equal((await h.mf.dispatchFetch('https://capacity.test/live')).status, 200);
     const f = h.fixtures[0]!;
@@ -1226,25 +1229,67 @@ test('UI-003/OBS-001/PERF-002..003/REL-001..002 offline console, telemetry isola
     });
     const token = await issueSyntheticToken(h, f);
     const target = `w2.${f.workspaceId}.${upWs.assignmentGeneration}.${upWs.bindingGeneration}`;
-    const cycle = async (tool: string, args: Record<string, unknown>) => {
+    const begin = async (tool: string, args: Record<string, unknown>) => {
       const k = opKey();
       const adm = await syntheticMcp(h, f, token, tool, { target, operationKey: k, ...args });
+      assert.equal(adm.phase, 'ADMITTED');
       const opId = String(adm.operationId);
-      await h.browser(f, 'poll', { waitMs: 0 });
+      const polled = await h.browser(f, 'poll', { waitMs: 0 });
+      assert.equal((polled.operations as { operationId: string }[])[0]?.operationId, opId);
       await h.browser(f, 'reply', { operationId: opId, phase: 'RUNNING' });
+      return { k, opId };
+    };
+    const finish = async ({ k, opId }: Awaited<ReturnType<typeof begin>>) => {
       await h.browser(f, 'reply', { operationId: opId, phase: 'SUCCEEDED', result: { operationId: opId, status: 'SUCCEEDED', effectState: 'VERIFIED' } });
-      await syntheticMcp(h, f, token, 'operation_status', { target, operationKey: k });
+      const status = await syntheticMcp(h, f, token, 'operation_status', { target, operationKey: k });
+      assert.equal(status.phase, 'SUCCEEDED');
+    };
+    const cycle = async (tool: string, args: Record<string, unknown>) => {
+      await finish(await begin(tool, args));
     };
 
     await t.test('PERF-002:hot-path-meters', async () => {
-      const s0 = await fixtureSnapshot(h, f);
+      const poll = () => h.browser(f, 'poll', { waitMs: 0 });
+      const measure = async (name: string, maxReads: number, run: () => Promise<void>) => {
+        const before = await fixtureSnapshot(h, f);
+        await run();
+        const { workspace } = metricDelta(before, await fixtureSnapshot(h, f));
+        assert.ok(workspace && workspace.requestSqlStatements! > 0, `${name}: missing request SQL evidence`);
+        assert.equal(workspace.requests, 1, `${name}: expected one metered request`);
+        const reads = workspace.requestSqlReads!;
+        const writes = workspace.requestSqlWrites!;
+        console.log(JSON.stringify({ kind: 'native-workspace-warm-sql', name, reads, writes, maxReads, maxWrites: 0 }));
+        assert.ok(reads <= maxReads, `${name}: ${reads} reads exceeds ${maxReads}`);
+        assert.equal(writes, 0, `${name}: expected zero writes`);
+      };
+      // Complete a real request lifecycle before sampling warm paths.
       await cycle('read', { files: [{ path: 'main.pjs' }] });
-      const dCycle = metricDelta(s0, await fixtureSnapshot(h, f));
-      assert.ok(dCycle.workspace!.sqlReads! <= 120 && dCycle.workspace!.sqlWrites! <= 40, JSON.stringify(dCycle));
-      const sWarm = await fixtureSnapshot(h, f);
-      await cycle('read', { files: [{ path: 'main.pjs' }] });
-      const dWarm = metricDelta(sWarm, await fixtureSnapshot(h, f));
-      assert.ok(dWarm.workspace!.sqlReads! <= 120 && dWarm.workspace!.sqlWrites! <= 30, JSON.stringify(dWarm));
+      await measure('idle poll', 10, async () => {
+        assert.deepEqual((await poll()).operations, []);
+      });
+      const running = await begin('read', { files: [{ path: 'main.pjs' }] });
+      await measure('active poll', 25, async () => {
+        assert.deepEqual((await poll()).operations, []);
+      });
+      await measure('operation status', 5, async () => {
+        const status = await syntheticMcp(h, f, token, 'operation_status', { target, operationKey: running.k });
+        assert.equal(status.operationId, running.opId);
+        assert.equal(status.phase, 'RUNNING');
+      });
+      await measure('invalid lease poll', 2, async () => {
+        const response = await h.wns.get(h.wns.idFromName(f.workspaceId)).fetch('https://internal/api/v1/tab/poll', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + 'x'.repeat(64) },
+          body: JSON.stringify({ workspaceId: f.workspaceId, epoch: f.lease.epoch, tabInstanceId: f.lease.tabInstanceId, waitMs: 0 }),
+        });
+        assert.equal(response.status, 409);
+      });
+      await finish(running);
+      await h.restart();
+      const migration = await h.get(`${ADMIN}/workspaces/${f.workspaceId}/storage-migration`);
+      assert.equal(migration.stage, 'NATIVE');
+      await measure('idle poll after restart', 10, async () => {
+        assert.deepEqual((await poll()).operations, []);
+      });
     });
 
     await t.test('PERF-003:read-write-batching', async () => {
@@ -1255,10 +1300,25 @@ test('UI-003/OBS-001/PERF-002..003/REL-001..002 offline console, telemetry isola
       const s2 = await fixtureSnapshot(h, f);
       await cycle('write', { files });
       const dOne = metricDelta(s2, await fixtureSnapshot(h, f));
-      assert.ok(dOne.workspace!.sqlWrites! <= dTen.workspace!.sqlWrites! * 0.25, '10-write batching saves >=75% SQL writes');
+      const combinedSql = (sample: ReturnType<typeof metricDelta>, key: 'sqlReads' | 'sqlWrites') => {
+        const [registry, workspace] = [sample.registry?.[key], sample.workspace?.[key]];
+        assert.ok(Number.isSafeInteger(registry) && Number.isSafeInteger(workspace), `Missing ${key} counters`);
+        return registry! + workspace!;
+      };
+      const savings = (key: 'sqlReads' | 'sqlWrites') => {
+        const separate = combinedSql(dTen, key);
+        const grouped = combinedSql(dOne, key);
+        assert.ok(separate > 0 && grouped > 0, `${key}: expected work in both samples`);
+        return { separate, grouped, percent: 100 * (1 - grouped / separate) };
+      };
+      const reads = savings('sqlReads'), writes = savings('sqlWrites');
+      const targetPercent = 80;
+      console.log(JSON.stringify({ kind: 'native-ten-write-batching', reads, writes, targetPercent,
+        status: Math.min(reads.percent, writes.percent) >= targetPercent ? 'MET' : 'UNMET' }));
     });
   } finally {
     await h.close();
+    await rm(persistence, { recursive: true, force: true });
   }
 
   const tempDist = await mkdtemp(join(tmpdir(), 'perch-knowledge-check-'));

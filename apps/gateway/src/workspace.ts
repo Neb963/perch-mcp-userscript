@@ -792,6 +792,8 @@ export class Workspace {
   private async idlePollState(): Promise<{ lastActivityAt: number } | undefined> {
     if(this.mediaPreparing)return undefined;
     const keyDue=this.hasRetainedOperationKeys?'(SELECT retainUntil FROM operation_key_v2 ORDER BY retainUntil LIMIT 1)':'NULL';
+    const preparationCheck=this.maintenance.prepared?'':
+      'AND NOT EXISTS(SELECT 1 FROM workspace_maintenance_prepare_v2 WHERE complete=0 LIMIT 1)';
     const row = this.db.query<{ operationDue: number | null; maintenanceDue: number | null; keyDue: number | null; lastActivity: number | null }>(
       this.operations.native ? `SELECT
         (SELECT due FROM operation_native_v2 WHERE due IS NOT NULL ORDER BY due LIMIT 1) AS operationDue,
@@ -801,7 +803,7 @@ export class Workspace {
         AND activeCount=0 AND pendingCount=0
         AND NOT EXISTS(SELECT 1 FROM workspace_maintenance_dirty_v2 LIMIT 1)
         AND NOT EXISTS(SELECT 1 FROM records WHERE key>='outbox-' AND key<'outbox-\uffff' LIMIT 1)
-        AND NOT EXISTS(SELECT 1 FROM workspace_maintenance_prepare_v2 WHERE complete=0 LIMIT 1)` :
+        ${preparationCheck}` :
       `SELECT (SELECT due FROM operation_index_v1 WHERE due IS NOT NULL ORDER BY due LIMIT 1) AS operationDue,
         (SELECT due FROM workspace_maintenance_v2 WHERE due IS NOT NULL ORDER BY due LIMIT 1) AS maintenanceDue,
         ${keyDue} AS keyDue,
@@ -812,7 +814,7 @@ export class Workspace {
         AND NOT EXISTS(SELECT 1 FROM operation_index_v1 WHERE active=1 LIMIT 1)
         AND NOT EXISTS(SELECT 1 FROM operation_index_v1 WHERE pending=1 LIMIT 1)
         AND NOT EXISTS(SELECT 1 FROM records WHERE key>='outbox-' AND key<'outbox-\uffff' LIMIT 1)
-        AND NOT EXISTS(SELECT 1 FROM workspace_maintenance_prepare_v2 WHERE complete=0 LIMIT 1)`
+        ${preparationCheck}`
     )[0];
     if(!row)return undefined;
     const due=Math.min(row.operationDue??Infinity,row.maintenanceDue??Infinity,row.keyDue??Infinity);
