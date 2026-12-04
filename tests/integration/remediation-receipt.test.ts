@@ -50,7 +50,7 @@ async function scopedFixture(capture = false, native = false, terminalAckVersion
     const target = `w2.${f.workspaceId}.${workspace.assignmentGeneration}.${workspace.bindingGeneration}`;
     const stub = h.wns.get(h.wns.idFromName(f.workspaceId));
     return {
-      h, f, target,
+      h, f, target, token,
       call: (name: string, args: Record<string, unknown>) => call(h, f, token, name, {target, ...args}),
       fault: (args: Record<string, unknown>) => h.internal(stub, '/__fixture_faults', args),
     };
@@ -345,6 +345,126 @@ test('REM-R11 exact scoped status and cancellation authorize current Grant befor
         }
         const observed=await fault({});
         assert.equal(observed.sqlFaults,armed.sqlFaults,'Original-Operation authorization must precede any payload read.');
+      }finally{await h.close();}
+    });
+  });
+
+test('REM-R11 rejected status and cancellation leave pending terminal delivery to an authorized wake',
+  {timeout:45_000},async t=>{
+    for(const native of [false,true])await t.test(native?'native storage':'legacy storage',async()=>{
+      const {h,f,call,fault}=await scopedFixture(false,native);
+      try{
+        const admitted=await call('write',{operationKey:operationKey(),...writeArgs});
+        const id=admitted.structuredContent.operationId;
+        assert.ok(typeof id==='string');
+        const poll=await h.browser(f,'poll',{waitMs:0});
+        assert.equal((poll.operations as {operationId:string}[])[0]?.operationId,id);
+        await h.browser(f,'reply',{operationId:id,phase:'RUNNING'});
+        await fault({clearAlarm:true,alarmFailures:8});
+        await h.internal(h.registry,'/__fixture_faults',{failBeforePath:'/internal/terminal'});
+        await h.browser(f,'reply',{operationId:id,phase:'SUCCEEDED',result:{
+          operationId:id,status:'SUCCEEDED',effectState:'VERIFIED',data:{marker:redacted},
+        }});
+        const items=async()=>((await h.get(admin+'/activity')).items as {operationId:string}[]).filter(item=>item.operationId===id);
+        assert.deepEqual(await items(),[]);
+        // Move only the Workspace clock beyond the durable retry deadline.
+        // Hold off its alarm so a rejected lookup is the only possible wake.
+        await fault({now:Date.now()+2500,clearAlarm:true,alarmFailures:8});
+        for(const name of ['operation_status','cancel_operation']){
+          const miss=await call(name,{operationId:crypto.randomUUID()});
+          assert.equal(miss.isError,true);
+          assert.equal(miss.structuredContent.phase,'REJECTED');
+          assert.equal(miss.structuredContent.effectState,'NONE');
+          assert.equal(miss.structuredContent.operationId,null);
+          assert.equal((miss.structuredContent.error as {code:string}).code,'NOT_FOUND');
+          assert.doesNotMatch(JSON.stringify(miss),new RegExp(redacted));
+          assert.deepEqual(await items(),[]);
+        }
+        const settled=await call('operation_status',{operationId:id});
+        assert.equal(settled.structuredContent.phase,'SUCCEEDED');
+        assert.equal(settled.structuredContent.operationId,id);
+        assert.equal((await items()).length,1);
+        assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+      }finally{await h.close();}
+    });
+  });
+
+test('REM-R11 verified Workspace status reports admission truth independently of discovery',
+  {timeout:30_000},async()=>{
+    const {h,f,call,fault}=await scopedFixture();
+    try{
+      const discovery=await call('workspace_status',{});
+      assert.equal(discovery.isError,false);
+      assert.equal(discovery.structuredContent.admissionOutcome,undefined);
+      await fault({dropAckPath:'/internal/admit',dropAcks:1});
+      const lost=await call('workspace_status',{verifySource:true});
+      assert.equal(lost.isError,true);
+      assert.equal(lost.structuredContent.admissionOutcome,'UNKNOWN');
+      assert.equal(lost.structuredContent.phase,'UNKNOWN');
+      assert.equal(lost.structuredContent.effectState,'UNKNOWN');
+      const key=lost.structuredContent.operationKey;
+      assert.equal(typeof key,'string');
+      const status=await call('operation_status',{operationKey:key});
+      assert.equal(status.structuredContent.phase,'ADMITTED');
+      const id=status.structuredContent.operationId;
+      assert.equal(typeof id,'string');
+      await h.browser(f,'release');
+      const rejected=await call('workspace_status',{verifySource:true});
+      assert.equal(rejected.isError,true);
+      assert.equal(rejected.structuredContent.admissionOutcome,'REJECTED');
+      assert.equal(rejected.structuredContent.phase,'REJECTED');
+      assert.equal(rejected.structuredContent.effectState,'NONE');
+      assert.equal(rejected.structuredContent.operationId,null);
+    }finally{await h.close();}
+  });
+
+test('REM-R11 classified validation, scope, Target and size rejections leave no Operation',
+  {timeout:45_000},async t=>{
+    for(const native of [false,true])await t.test(native?'native storage':'legacy storage',async()=>{
+      const {h,f,target,token,call}=await scopedFixture(false,native);
+      try{
+        const [prefix,workspaceId,assignment,binding]=target.split('.');
+        const denied=[
+          {name:'write',args:{files:[]},code:'INVALID_INPUT'},
+          {name:'capture_page_image',args:{format:'png'},code:'SCOPE_DENIED'},
+          {name:'write',args:{...writeArgs,target:`w2.${crypto.randomUUID()}.1.1`},code:'TARGET_NOT_FOUND'},
+          {name:'write',args:{...writeArgs,target:[prefix,workspaceId,assignment,Number(binding)+1].join('.')},code:'STALE_TARGET'},
+        ];
+        for(const {name,args,code} of denied){
+          const key=operationKey();
+          const rejected=await call(name,{operationKey:key,...args});
+          assert.equal(rejected.isError,true);
+          assert.equal(rejected.structuredContent.admissionOutcome,'REJECTED');
+          assert.equal(rejected.structuredContent.phase,'REJECTED');
+          assert.equal(rejected.structuredContent.effectState,'NONE');
+          assert.equal(rejected.structuredContent.operationId,null);
+          assert.deepEqual(rejected.content.map(part=>part.type),['text']);
+          assert.equal((rejected.structuredContent.error as {code:string}).code,code);
+          assert.equal((rejected.structuredContent.error as {retryable:boolean}).retryable,false);
+          assert.equal((await call('operation_status',{operationKey:key})).structuredContent.operationId,null);
+        }
+        const key=operationKey();
+        const body=JSON.stringify({jsonrpc:'2.0',id:'oversize-admission-fixture',method:'tools/call',params:{
+          name:'write',arguments:{target,operationKey:key,...writeArgs},
+        }})+' '.repeat(512*1024);
+        const oversized=await h.mf.dispatchFetch('https://capacity.test/mcp/'+f.agentId,{
+          method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',
+            Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},body,
+        });
+        assert.equal(oversized.status,413);
+        assert.equal((await oversized.json() as {result?:unknown}).result,undefined);
+        const stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+        const internal=await stub.fetch('https://internal/internal/admit',{
+          method:'POST',headers:{'Content-Type':'application/json'},body,
+        });
+        assert.equal(internal.status,413);
+        assert.equal(internal.headers.get('X-Perch-Operation-Outcome'),'PRE_EFFECT_REJECTED');
+        assert.equal((await internal.json() as {code:string}).code,'LIMIT_EXCEEDED');
+        const missing=await call('operation_status',{operationKey:key});
+        assert.equal(missing.structuredContent.operationId,null);
+        assert.equal((missing.structuredContent.error as {code:string}).code,'NOT_FOUND');
+        assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+        assert.deepEqual((await h.get(admin+'/activity')).items,[]);
       }finally{await h.close();}
     });
   });

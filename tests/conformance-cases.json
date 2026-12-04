@@ -2424,6 +2424,30 @@
       "description": "Inject a payload-read failure and verify denied status and cancellation avoid the read in both storage authorities."
     },
     {
+      "id": "OP-002:verified-status-admission",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R11 verified Workspace status reports admission truth independently of discovery",
+      "description": "Separate synchronous discovery from a verified request with a durable admission or proven rejection."
+    },
+    {
+      "id": "OP-002:classified-rejection",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R11 classified validation, scope, Target and size rejections leave no Operation",
+      "description": "Exercise validation, missing permission, unknown and stale Targets, and the transport size limit in both storage authorities."
+    },
+    {
+      "id": "OP-002:denied-lookup-no-delivery",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R11 rejected status and cancellation leave pending terminal delivery to an authorized wake",
+      "description": "Retain pending Activity delivery across denied requests and check an authorized status completes it once."
+    },
+    {
       "id": "OP-003:browser-terminal-ack",
       "clauses": [
         "OP-003"

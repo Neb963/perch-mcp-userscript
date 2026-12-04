@@ -381,12 +381,11 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
       let operationId: string | undefined;
       let submitted = false;
       const resultOp = incoming.params.name === 'operation_status' || incoming.params.name === 'cancel_operation';
+      const discoveryOnly=incoming.params.name==='workspace_status'&&incoming.params.arguments?.verifySource!==true;
       let cancelSent = false;
       let admitted: Record<string,unknown> | undefined;
-      let name = incoming.params.name;
       try {
         const call = parseDevelopmentCall(incoming.params.name,incoming.params.arguments ?? {});
-        name=call.name;
         target = call.delivery?.target ?? (typeof call.args.target === 'string' ? call.args.target : undefined);
         operationKey = call.delivery?.operationKey ??
           (resultOp && typeof call.args.operationKey === 'string' ? call.args.operationKey : undefined);
@@ -469,7 +468,7 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
           operationKey:operationKey ?? null,serverTimeMs:Date.now(),traceId:crypto.randomUUID(),
           phase:admitted?.phase ?? (uncertain ? 'UNKNOWN' : 'REJECTED'),
           effectState:admitted?.effectState ?? (uncertain ? 'UNKNOWN' : 'NONE'),result:null,
-          ...(admitted||!resultOp&&name!=='workspace_status'?{admissionOutcome:admitted?'ADMITTED':uncertain?'UNKNOWN':'REJECTED'}:{}),
+          ...(admitted||!resultOp&&!discoveryOnly?{admissionOutcome:admitted?'ADMITTED':uncertain?'UNKNOWN':'REJECTED'}:{}),
           ...(admitted ? {resultAvailability:'UNAVAILABLE',resultUnavailableReason:'ACCESS_DENIED'} :
             uncertain ? {resultAvailability:'UNAVAILABLE'} : {}),
           error:{code:known ? error.code : 'INTERNAL_ERROR',

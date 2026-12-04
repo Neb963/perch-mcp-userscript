@@ -272,7 +272,11 @@ export class Workspace {
       try { await this.scheduleAlarm(); }
       catch { console.error(JSON.stringify({kind:"workspace-migration-alarm-deferred"})); }
     }
-    if (this.operations.journalReady && !maintenance.settled && path !== "/internal/sql-usage" && (response.ok || path.startsWith("/internal/"))) {
+    const deniedResultLookup=!response.ok&&(path==='/internal/status'||path==='/internal/cancel');
+    // A rejected lookup cannot advance unrelated terminal evidence. Authorized
+    // traffic and the durable alarm still recover pending delivery.
+    if (this.operations.journalReady && !maintenance.settled && !deniedResultLookup &&
+        path !== "/internal/sql-usage" && (response.ok || path.startsWith("/internal/"))) {
       try {await this.drainTerminalOutbox();}
       catch {console.error(JSON.stringify({kind:"workspace-maintenance-deferred"}));}
     }
