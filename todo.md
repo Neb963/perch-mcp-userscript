@@ -1,6 +1,6 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `a3af6405581a57343ab6ecedabcf3d53d8b30c12`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `666872af756ded91d3a4ee9e7204602b154b428c`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
@@ -10,7 +10,7 @@
 
 - [x] Inventory predecessor late observations in both storage authorities. Preserve the exact receipts and last safe cursor across restart. The tested Worker storage predecessor can still read the retained state.
 - [x] Repair post-Pause claim release warnings and background release of an unpublished claim. Neither repair gives stale work authority over a replacement session or pairing.
-- [x] Use the retained digest in late acknowledgements and preserve owner lookup by earlier digests. Prevent acknowledged receipts with missing journals from starving independent delivery.
+- [x] Use the retained digest in late acknowledgements and preserve owner lookup by earlier digests. Recheck acknowledged bytes before restart projection and preserve conflicting journals without starving independent delivery.
 - [ ] Qualify the exact packaged R14 and R15 deadline, owner archive, two-receipt restart, capacity refusal, and mixed-binary schedules. The local Firefox content process crashed before Setup activation.
 - [ ] Qualify R01 stale preflight, real navigation, Port replacement and receipt-only teardown across restart. The packaged navigation fixture typechecked.
 - [ ] Complete the R09 original browser journal proof and append-only migration. Existing bounded Workspace and Registry reviews preserve Holds when proof is absent or contradictory.

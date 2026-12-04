@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "a3af6405581a57343ab6ecedabcf3d53d8b30c12",
-    "tree": "7345bb47e480bf04f30d19ae5fe5da8d660f9a01"
+    "commit": "666872af756ded91d3a4ee9e7204602b154b428c",
+    "tree": "bc19ee583de232ac686a7da37e9613542348a0dc"
   },
   "release": {
     "merged": false,
@@ -6994,7 +6994,8 @@
         "f31dd9916a600f08997c85cae4e7497d545313a3",
         "22c891f5a63d2f47a7e6440b6aaaaef0bb952dec",
         "a48727bfe406d8a7393294e1a0c53b353d2cabdc",
-        "65255491aedb13a3819e2ebfa585c3425eca926b"
+        "65255491aedb13a3819e2ebfa585c3425eca926b",
+        "666872af756ded91d3a4ee9e7204602b154b428c"
       ],
       "regression_namespace": "REM-R14",
       "acceptance": "Fault each journal write, revoke/pause immediately after each effect, lose terminal request/response/ACK, restart content and background, then replay the exact receipt. Assert at most one effect, durable original phase/progress, exact acknowledgement, continued independent work and no unauthorized payload disclosure. Forged completion capabilities and widened fields must fail. Inject malformed envelopes, a failed initial RUNNING ACK and completion-only attempts to read source, renew a lease, obtain a segment or append another Grant's evidence.",
@@ -7026,7 +7027,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. The 162-case checkpoint verifies preallocated browser observation capacity, exact original-document append, immutable recovery receipts, capacity rejection across restart, and actual signed Gateway retries after UNKNOWN and PARTIAL. Version 1 receipts remain readable. The new dual-receipt record requires a compatible XPI while protected evidence remains pending. The complete packaged fault and rollback matrix remains open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The exact e04a9f9 GitHub log for run 47391696219 recorded a passing packaged Pause, Grant revocation and restart receipt test. The browser tier exceeded its old outer time limit without producing a full manifest. The two-receipt schedule and all final gates remain open. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The baseline exhausted all eight wake delivery slots on already acknowledged records with missing journals after restart, preventing an independent receipt from being sent. The repaired outbox retains those exact bodies and acknowledgement digests for owner recovery and parks their retry schedule. The ninth receipt was delivered and projected independently. All 41 focused tests passed. Typecheck, clean build, artifact verification, Worker dry run and static specification mapping passed. GitHub run 47397230240 at exact 7939f66 logged passes for both the original R14 Pause, Grant revocation and restart receipt and the R15 Firefox late verified receipt following the Worker deadline UNKNOWN, including loss of the first observation acknowledgement. The run hit the old outer deadline before complete Browser inventory. The later owner archive, two-receipt schedule and exact final package pair remain open.",
+        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. The 162-case checkpoint verifies preallocated browser observation capacity, exact original-document append, immutable recovery receipts, capacity rejection across restart, and actual signed Gateway retries after UNKNOWN and PARTIAL. Version 1 receipts remain readable. The new dual-receipt record requires a compatible XPI while protected evidence remains pending. The complete packaged fault and rollback matrix remains open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The exact e04a9f9 GitHub log for run 47391696219 recorded a passing packaged Pause, Grant revocation and restart receipt test. The browser tier exceeded its old outer time limit without producing a full manifest. The two-receipt schedule and all final gates remain open. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The baseline exhausted all eight wake delivery slots on already acknowledged records with missing journals after restart, preventing an independent receipt from being sent. The repaired outbox retains those exact bodies and acknowledgement digests for owner recovery and parks their retry schedule. The ninth receipt was delivered and projected independently. All 41 focused tests passed. Typecheck, clean build, artifact verification, Worker dry run and static specification mapping passed. GitHub run 47397230240 at exact 7939f66 logged passes for both the original R14 Pause, Grant revocation and restart receipt and the R15 Firefox late verified receipt following the Worker deadline UNKNOWN, including loss of the first observation acknowledgement. The run hit the old outer deadline before complete Browser inventory. The later owner archive, two-receipt schedule and exact final package pair remain open. A retained accepted receipt could project altered bytes after a restart. Matching legacy intent metadata alone could also keep contradictory or malformed journal rows due and block independent delivery. Firefox now rechecks the exact acknowledged result and the stored body digest before projection. Permanent conflicts retain the journal, receipt and acknowledgement for owner recovery. Transient errors retain the retry path. Both baseline regressions failed, and all 29 focused tests and typecheck passed.",
         "runs": [
           {
             "file": "r14-supervision-typecheck.log",
@@ -7485,6 +7486,32 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r14-contradictory-journal-baseline.log",
+            "bytes": 3133,
+            "sha256": "df049056a30131048e41af52dd99fa27b9d90a36eb12d14d362e7a99d591d7a4",
+            "counts": {
+              "tests": 2,
+              "pass": 0,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r14-contradictory-journal-final.log",
+            "bytes": 6937,
+            "sha256": "1202984995b31dc45137c9bb6294795cf97fc2d84f4c07c0f8fb0638190839f6",
+            "counts": {
+              "tests": 29,
+              "pass": 29,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -7604,7 +7631,7 @@
           "requirement": "Retain canonical terminal metadata when payloads compact.",
           "status": "partial",
           "commit_refs": "R14.commits",
-          "implementation_evidence": "apps/extension/src/operation-retention.ts",
+          "implementation_evidence": "apps/extension/src/operation-retention.ts Restart projection verifies the accepted body digest and parks deterministic journal conflicts without replacing the evidence.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R14.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -7626,7 +7653,7 @@
           "requirement": "On restart enumerate pending receipt delivery without re-executing native/provider work.",
           "status": "partial",
           "commit_refs": "R14.commits",
-          "implementation_evidence": "apps/extension/src/completion-outbox.ts retained enumeration and recovery Already acknowledged receipts that cannot project into their original journal retain their exact bodies and acknowledgements in the owner recovery archive and cannot starve independent delivery.",
+          "implementation_evidence": "apps/extension/src/completion-outbox.ts retained enumeration and recovery Already acknowledged receipts that cannot project into their original journal retain their exact bodies and acknowledgements in the owner recovery archive and cannot starve independent delivery. Restart projection verifies the accepted body digest and parks deterministic journal conflicts without replacing the evidence.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R14.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -7670,7 +7697,7 @@
           "requirement": "A completion-only capability authorizes only the original bounded receipt or observation and exact acknowledgement, not source/result reads, lease renewal, segment issuance, new execution or scope expansion. If original provenance cannot be established, keep owner-only recovery evidence instead of weakening the boundary.",
           "status": "partial",
           "commit_refs": "R14.commits",
-          "implementation_evidence": "apps/gateway/src/workspace.ts and apps/extension/src/completion-outbox.ts exact credential, provenance and acknowledgement Already acknowledged receipts that cannot project into their original journal retain their exact bodies and acknowledgements in the owner recovery archive and cannot starve independent delivery.",
+          "implementation_evidence": "apps/gateway/src/workspace.ts and apps/extension/src/completion-outbox.ts exact credential, provenance and acknowledgement Already acknowledged receipts that cannot project into their original journal retain their exact bodies and acknowledgements in the owner recovery archive and cannot starve independent delivery. Restart projection verifies the accepted body digest and parks deterministic journal conflicts without replacing the evidence.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R14.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -22746,6 +22773,48 @@
           "counts": {
             "tests": 47,
             "pass": 47,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
+    },
+    {
+      "commit": "666872af756ded91d3a4ee9e7204602b154b428c",
+      "tree": "bc19ee583de232ac686a7da37e9613542348a0dc",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "A retained accepted receipt could project altered bytes after a restart. Matching legacy intent metadata alone could also keep contradictory or malformed journal rows due and block independent delivery. Firefox now rechecks the exact acknowledged result and the stored body digest before projection. Permanent conflicts retain the journal, receipt and acknowledgement for owner recovery. Transient errors retain the retry path. Both baseline regressions failed, and all 29 focused tests and typecheck passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged qualification remains open."
+      },
+      "release_eligible": false,
+      "name": "verify_retained_receipt_and_park_contradictory_projection",
+      "evidence": [
+        {
+          "file": "r14-contradictory-journal-baseline.log",
+          "bytes": 3133,
+          "sha256": "df049056a30131048e41af52dd99fa27b9d90a36eb12d14d362e7a99d591d7a4",
+          "counts": {
+            "tests": 2,
+            "pass": 0,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r14-contradictory-journal-final.log",
+          "bytes": 6937,
+          "sha256": "1202984995b31dc45137c9bb6294795cf97fc2d84f4c07c0f8fb0638190839f6",
+          "counts": {
+            "tests": 29,
+            "pass": 29,
             "fail": 0,
             "cancelled": 0,
             "skipped": 0,
