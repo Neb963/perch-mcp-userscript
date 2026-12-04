@@ -1567,6 +1567,14 @@
       "description": "Verify approved HTTPS GET publication, the original POST receipt without replay, and stable public source import against the isolated fixture server."
     },
     {
+      "id": "FETCH-002:packaged-revoked-retrieval",
+      "clauses": ["FETCH-002"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-governed-retrieval.test.ts",
+      "name": "REM-R70 revocation during a real fixture GET fences its native file publication",
+      "description": "Revoke the original Grant while the browser is waiting for the fixture GET response, then verify the original terminal outcome and the absence of a native file write."
+    },
+    {
       "id": "FETCH-003:gateway-import",
       "clauses": [
         "FETCH-003"

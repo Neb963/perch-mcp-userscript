@@ -357,7 +357,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 **FETCH-002 — Exact publication and POST recovery.** [Unit, Integration, Browser]
 - **FETCH-002.01** [Integration] Default scratch/; allow governed src/ with src/perm/preconds (no panels/imports/); cap stream inside remaining <=16 MiB Op budget, preflight pre-net, stage GET group 1x & save POST intent pre-dispatch (UNKNOWN/PARTIAL on uncertainty, 0 replay) (I2,I4). Cases: `FETCH-002:governed-src`.
 - **FETCH-002.02** [Unit] Redact URL queries/bodies in logs, treat uncertain POST as UNKNOWN & stage verified native write cleanly (I4,I5). Cases: `FETCH-002:native-publication`, `FETCH-002:post-uncertainty`.
-- **FETCH-002.03** [Browser] governed fetch/write uncertainty handling. Cases: `FS-005:packaged-transfer`, `FETCH-002:packaged-governed-retrieval`.
+- **FETCH-002.03** [Browser] governed fetch/write uncertainty handling. Cases: `FS-005:packaged-transfer`, `FETCH-002:packaged-governed-retrieval`, `FETCH-002:packaged-revoked-retrieval`.
 - **FETCH-002.04** [Unit] Record a verified positive POST response before reading, encoding or hashing its body. If response handling, receipt persistence or file publication fails, preserve the confirmed effect as partial and leave the destination unchanged when publication never started. Cases: `FETCH-002:accepted-post-phase`, `FETCH-002:retained-post-receipt`.
 - **FETCH-002.05** [Integration] The privileged journal keeps the accepted response tied to the original public POST segment before the result is delivered. Cases: `SCOPE-007:restricted-private-publication`.
 

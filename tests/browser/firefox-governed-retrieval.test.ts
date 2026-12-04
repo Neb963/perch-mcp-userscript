@@ -18,10 +18,17 @@ async function approveFixtureHost(h: BrowserFixture) {
     script, args: [shadow, ...args],
   })).value as T;
   const click = async (label: string) => {
-    const ref = await run<Record<string, string>>(`return Array.from(arguments[0].querySelectorAll('button'))
-      .find(button => button.textContent.trim() === arguments[1]);`, [label]);
-    assert.ok(ref?.[elementKey], `Missing console button ${label}.`);
-    await h.marionette('WebDriver:ElementClick', { id: ref[elementKey] });
+    const deadline=Date.now()+5000;
+    while(Date.now()<deadline){
+      const ref=await run<Record<string,string>|null>(`return Array.from(arguments[0].querySelectorAll('button'))
+        .find(button => button.textContent.trim() === arguments[1] && !button.disabled && button.getClientRects().length) ?? null;`, [label]);
+      if(ref?.[elementKey]){
+        try{await h.marionette('WebDriver:ElementClick',{id:ref[elementKey]});return;}
+        catch(error){if(!(error instanceof Error)||!error.message.includes('"error":"stale element reference"'))throw error;}
+      }
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.fail(`Console button ${label} did not become available.`);
   };
   await click('Perch MCP');
   await click('Settings');
@@ -40,7 +47,7 @@ async function approveFixtureHost(h: BrowserFixture) {
 }
 
 test('REM-R70 packaged Firefox performs approved public GET, POST and read-only import with independent payload readback',
-  { timeout: 125_000 }, async () => {
+  { timeout: 150_000 }, async t => {
     const requests: { method: string; path: string; body: string; hasCredentials: boolean }[] = [];
     const getBytes='governed public GET\n🦦';
     const postBody='approved fixture request';
@@ -48,10 +55,13 @@ test('REM-R70 packaged Firefox performs approved public GET, POST and read-only 
     const source='public fixture source = 42\n';
     let changeImportOnReadback=false;
     let changedRead=0;
-    const h=await createBrowserFixture({ packagedWorker:true, servePublicFixture(request){
+    let holdGet: {arrived:()=>void;release:Promise<void>}|undefined;
+    const h=await createBrowserFixture({ packagedWorker:true, async servePublicFixture(request){
       requests.push(request);
-      if(request.method==='GET'&&request.path==='/fixture-public/get')
+      if(request.method==='GET'&&request.path==='/fixture-public/get'){
+        if(holdGet){holdGet.arrived();await holdGet.release;}
         return { status:200, type:'text/plain; charset=utf-8', body:getBytes };
+      }
       if(request.method==='POST'&&request.path==='/fixture-public/post'&&request.body===postBody)
         return { status:201, type:'text/plain; charset=utf-8', body:postBytes };
       if(request.method==='POST'&&request.path==='/api/getGeneratorPageData'&&
@@ -138,5 +148,65 @@ test('REM-R70 packaged Firefox performs approved public GET, POST and read-only 
       assert.equal(errorCode(changed.response.structuredContent),'STALE_REVISION');
       assert.equal(changedRead,2);
       await verifyRead('imports/public-fixture/main.pjs',source);
+
+      await t.test('REM-R70 revocation during a real fixture GET fences its native file publication', async()=>{
+        let arrive!:()=>void, release!:()=>void;
+        const reached=new Promise<void>(resolve=>{arrive=resolve;});
+        const responseReady=new Promise<void>(resolve=>{release=resolve;});
+        holdGet={arrived:arrive,release:responseReady};
+        const workspaceNamespace=await h.mf.getDurableObjectNamespace('WORKSPACES');
+        const workspace=workspaceNamespace.get(workspaceNamespace.idFromName(dev.workspaceId));
+        const key=opKey();
+        const input={target:dev.target,operationKey:key,waitMs:0,timeoutMs:30_000,
+          requests:[{url:'https://perchance.org/fixture-public/get',path:'src/revoked-browser.txt',ifAbsent:true}]};
+        const admitted=await h.mcpCall(dev.connectorId,dev.accessToken,'fetch_url',input);
+        const operationId=admitted.structuredContent.operationId;
+        assert.ok(typeof operationId==='string');
+        const admittedAt=admitted.structuredContent.serverTimeMs;
+        assert.ok(typeof admittedAt==='number'&&Number.isSafeInteger(admittedAt));
+        const authoritative=async()=>{
+          const response=await workspace.fetch('https://internal/internal/status',{
+            method:'POST',headers:{'content-type':'application/json'},
+            body:JSON.stringify({workspaceId:dev.workspaceId,operationId}),
+          });
+          assert.equal(response.status,200);
+          const row=await response.json() as {operationId:string;phase:string};
+          assert.equal(row.operationId,operationId);
+          return row;
+        };
+        let alarm: ReturnType<typeof setTimeout>|undefined;
+        try{
+          await Promise.race([reached,new Promise<never>((_,reject)=>{
+            alarm=setTimeout(()=>reject(new Error('The original GET did not reach the isolated server.')),12_000);
+          })]);
+          assert.equal((await authoritative()).phase,'RUNNING');
+          assert.equal(await h.evalPage('return Boolean(window.srcState.readFile("revoked-browser.txt"));'),false);
+          const grants=(await h.adminRequest('GET','/api/v1/admin/grants')).items as Record<string,unknown>[];
+          const grant=grants.find(row=>row.id===dev.grantId);
+          assert.ok(grant);
+          const revoked=await h.adminRequest('POST',`/api/v1/admin/grants/${dev.grantId}/revoke`,{expectedRevision:grant.revision});
+          assert.equal(revoked.state,'revoked');
+        }finally{clearTimeout(alarm);release();}
+        const deadline=admittedAt+input.timeoutMs+5000;
+        let row=await authoritative();
+        while(['ADMITTED','DISPATCHED','RUNNING'].includes(row.phase)&&Date.now()<deadline){
+          await new Promise(resolve=>setTimeout(resolve,100));
+          row=await authoritative();
+        }
+        assert.ok(['REJECTED','CANCELLED','UNKNOWN'].includes(row.phase),JSON.stringify(row));
+        const duplicate=await h.mf.dispatchFetch(`${h.gatewayOrigin}/mcp/${dev.connectorId}`,{
+          method:'POST',headers:{Authorization:`Bearer ${dev.accessToken}`,'Content-Type':'application/json',
+            Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+          body:JSON.stringify({jsonrpc:'2.0',id:randomUUID(),method:'tools/call',params:{name:'fetch_url',arguments:input}}),
+        });
+        if(duplicate.status===200){
+          const denied=await duplicate.json() as {result:{isError:boolean;structuredContent:Record<string,unknown>}};
+          assert.equal(denied.result.isError,true);
+          assert.equal(errorCode(denied.result.structuredContent),'REVOKED');
+          assert.equal(denied.result.structuredContent.operationId,null);
+        }else assert.equal(duplicate.status,401);
+        assert.equal(await h.evalPage('return Boolean(window.srcState.readFile("revoked-browser.txt"));'),false);
+        assert.equal(requests.filter(request=>request.path==='/fixture-public/get').length,2);
+      });
     }finally{await h.close();}
   });
