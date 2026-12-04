@@ -151,6 +151,63 @@ test('REM-R01 replacing a queued attachment aborts its captured claim before pub
  assert.equal(f.states.some(state=>state.connection==='connected'),false);
 });
 
+test('REM-R01 explicit Pause requires affirmative release from the original pairing',async t=>{
+ for(const scenario of ['positive','negative','replacement-pairing'] as const)await t.test(scenario,async()=>{
+  const f=fixture();
+  let gateway='https://gateway.test',pairingInstanceId='original';
+  f.transport.configuration=()=>({paired:true,origin:gateway,pairingInstanceId});
+  const releases:Array<{gateway:string;credential:string|undefined;body:unknown}>=[];
+  f.transport.tab=async(path,body,credential)=>{
+   if(path==='/api/v1/tab/claim')return {workspaceId:'w',epoch:7,bindingRevision:2,tabInstanceId:f.controller.tabInstanceId,
+    leaseCredential:'old-lease',expiresAt:Date.now()+120000,permissions:['READ_SOURCE']};
+   if(path==='/api/v1/tab/poll')return new Promise(()=>{});
+   assert.equal(path,'/api/v1/tab/release');
+   releases.push({gateway,body,credential});
+   return {ok:scenario!=='negative'};
+  };
+  await f.controller.attach(f.workspace);
+  if(scenario==='replacement-pairing'){
+   gateway='https://replacement.test';
+   pairingInstanceId='replacement';
+  }
+  await f.controller.pause();
+  const state=f.controller.diagnostics();
+  assert.equal(state.connection,'paused');
+  assert.equal(state.leasePresent,false);
+  assert.equal(state.localRecoveryWarning,scenario==='positive'?null:'LEASE_RELEASE_UNCONFIRMED');
+  assert.deepEqual(releases,scenario==='replacement-pairing'?[]:[{gateway:'https://gateway.test',
+   body:{workspaceId:'w',epoch:7,tabInstanceId:f.controller.tabInstanceId},credential:'old-lease'}]);
+ });
+});
+
+test('REM-R01 an original poll cannot resume under a replacement Gateway pairing',async()=>{
+ const f=fixture();
+ let gateway='https://gateway.test',pairingInstanceId='original';
+ let returnPoll!:(value:unknown)=>void;
+ const pendingPoll=new Promise(resolve=>{returnPoll=resolve;});
+ f.transport.configuration=()=>({paired:true,origin:gateway,pairingInstanceId});
+ const requests:Array<{gateway:string;path:string;credential:string|undefined}>=[];
+ f.transport.tab=async(path,_body,credential)=>{
+  requests.push({gateway,path,credential});
+  if(path==='/api/v1/tab/claim')return {workspaceId:'w',epoch:7,bindingRevision:2,tabInstanceId:f.controller.tabInstanceId,
+   leaseCredential:'old-lease',expiresAt:Date.now()+120000,permissions:['READ_SOURCE']};
+  if(path==='/api/v1/tab/poll'&&gateway==='https://gateway.test')return pendingPoll;
+  if(path==='/api/v1/tab/poll')throw new TransportError('REVOKED','The synthetic replacement rejects the old lease.',403);
+  throw new Error('Unanticipated original lease request');
+ };
+ await f.controller.attach(f.workspace);
+ assert.equal(requests.at(-1)?.path,'/api/v1/tab/poll');
+ gateway='https://replacement.test';
+ pairingInstanceId='replacement';
+ returnPoll({operations:[],expiresAt:Date.now()+120000});
+ const state=f.controller as unknown as {running:Promise<void>};
+ await state.running;
+ assert.equal(f.controller.diagnostics().connection,'blocked');
+ assert.equal(f.controller.diagnostics().leasePresent,false);
+ assert.equal(f.controller.diagnostics().lastPollSuccessAt,null);
+ assert.deepEqual(requests.map(call=>call.gateway),['https://gateway.test','https://gateway.test']);
+});
+
 test('REM-R01 positive native mismatch retires the captured working lease during preflight',async()=>{
  const f=fixture();
  const old={workspaceId:'old-workspace',epoch:7,bindingRevision:2,tabInstanceId:f.controller.tabInstanceId,

@@ -24,6 +24,10 @@ export class TransportError extends Error {
     this.name = "TransportError";
   }
 }
+export function requireLeaseReleaseAcknowledgement(value: unknown): void {
+  if (!value || typeof value !== 'object' || (value as {ok?:unknown}).ok !== true)
+    throw new TransportError('LEASE_RELEASE_UNCONFIRMED','The Gateway did not confirm release of the original lease.');
+}
 export interface Pairing {
   schemaVersion: 1;
   origin: string;
@@ -311,9 +315,10 @@ export class GatewayTransport {
       claim.tabInstanceId!==request?.tabInstanceId||typeof claim.epoch!=='number'||!Number.isSafeInteger(claim.epoch)||claim.epoch<1||
       typeof claim.leaseCredential!=='string'||!/^[A-Za-z0-9._~-]{32,256}$/.test(claim.leaseCredential))
       throw new TransportError('INVALID_RESPONSE','The original lease could not be identified for release.');
-    await this.send(origin,'POST','/api/v1/tab/release',{
+    const acknowledgement=await this.send(origin,'POST','/api/v1/tab/release',{
       workspaceId:claim.workspaceId,tabInstanceId:claim.tabInstanceId,epoch:claim.epoch,
     },claim.leaseCredential,false,{timeoutMs:5000,keepalive:true});
+    requireLeaseReleaseAcknowledgement(acknowledgement);
   }
   notifications(lease: { workspaceId: string; epoch: number; tabInstanceId: string; leaseCredential: string }): NotificationChannel | undefined {
     return gatewayNotifications(this,lease,this.socketFactory);
@@ -612,7 +617,7 @@ export class GatewayTransport {
 
 export function gatewayNotifications(transport:Pick<GatewaySessionTransport,'configuration'|'tab'|'connectivityRetryDelayMs'>,
   lease:Parameters<GatewayTransport['notifications']>[0],socketFactory?: (url:string,protocols:string[])=>NotificationSocket):NotificationChannel|undefined {
-  const {origin,paired}=transport.configuration();
+  const {origin,paired,pairingInstanceId}=transport.configuration();
   const factory=socketFactory??(typeof WebSocket==='function'
     ?((url:string,protocols:string[])=>new WebSocket(url,protocols)):undefined);
   if(!paired||!origin||!factory)return undefined;
@@ -622,8 +627,18 @@ export function gatewayNotifications(transport:Pick<GatewaySessionTransport,'con
   const url=new URL('/api/v1/tab/socket',origin);
   url.protocol='wss:';
   url.searchParams.set('workspaceId',lease.workspaceId);
-  return new NotificationChannel({url:url.href,requestTicket:async signal=>await transport.tab('/api/v1/tab/ticket',{
-    workspaceId:lease.workspaceId,epoch:lease.epoch,tabInstanceId:lease.tabInstanceId,
-  },lease.leaseCredential,{signal,timeoutMs:10_000}) as NotificationTicket,socket:factory,
+  const requireOriginalPairing=()=>{
+    const current=transport.configuration();
+    if(!current.paired||current.origin!==origin||current.pairingInstanceId!==pairingInstanceId)
+      throw new TransportError('PAIRING_APPROVAL_REQUIRED','The original notification lease belongs to a different Gateway pairing.');
+  };
+  return new NotificationChannel({url:url.href,requestTicket:async signal=>{
+    requireOriginalPairing();
+    const ticket=await transport.tab('/api/v1/tab/ticket',{
+      workspaceId:lease.workspaceId,epoch:lease.epoch,tabInstanceId:lease.tabInstanceId,
+    },lease.leaseCredential,{signal,timeoutMs:10_000}) as NotificationTicket;
+    requireOriginalPairing();
+    return ticket;
+  },socket:factory,
     retryDelayMs:()=>transport.connectivityRetryDelayMs()});
 }

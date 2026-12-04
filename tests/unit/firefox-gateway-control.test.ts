@@ -10,7 +10,7 @@ const editor:ExtensionSender={id:'fixture-extension',frameId:0,documentId:'fixtu
   url:'https://perchance.org/editor',tab:{id:5,url:'https://perchance.org/editor'}};
 
 test('REM-R01 the background retires an unpublished claim against its original paired origin',async t=>{
-  for(const scenario of ['lost-document','replacement-pairing','mismatched-receipt'] as const)await t.test(scenario,async()=>{
+  for(const scenario of ['lost-document','replacement-pairing','mismatched-receipt','negative-release'] as const)await t.test(scenario,async()=>{
     const store=new MemoryStore(),installation=crypto.randomUUID(),oldCredential='l'.repeat(43);
     const newOrigin='https://replacement.fixture.test';
     await store.set('perch:installation-id',installation);
@@ -37,7 +37,7 @@ test('REM-R01 the background retires an unpublished claim against its original p
       }
       assert.equal(url.pathname,'/api/v1/tab/release');
       releases.push({origin:url.origin,body:JSON.parse(String(init?.body)),bearer:new Headers(init?.headers).get('Authorization'),redirect:init?.redirect});
-      return Response.json({ok:true});
+      return Response.json({ok:scenario!=='negative-release'});
     };
     installGatewayControl(runtime,store,async()=>active,()=>{},fetcher);
     const client=new BackgroundGatewayClient(runtime);
@@ -52,6 +52,10 @@ test('REM-R01 the background retires an unpublished claim against its original p
     assert.deepEqual(releases,scenario==='mismatched-receipt'?[]:[{
       origin,body:{workspaceId:'workspace',tabInstanceId:'tab',epoch:7},bearer:'Bearer '+oldCredential,redirect:'error',
     }]);
+    active=true;
+    await client.initialize();
+    assert.equal(client.diagnostics().preservedFailures.some(record=>record.code==='GATEWAY_CLAIM:LEASE_RELEASE_UNCONFIRMED'),
+      scenario==='negative-release'||scenario==='mismatched-receipt');
   });
 });
 

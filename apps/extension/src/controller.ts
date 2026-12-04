@@ -24,7 +24,7 @@ import {
   type HistoricalRecoveryInspection, type HistoricalRecoveryRecord, type HistoricalRecoveryScope,
 } from './historical-recovery.js';
 import { NativeLifecycle } from "./lifecycle.js";
-import { TransportError,type GatewaySessionTransport } from "./transport.js";
+import { requireLeaseReleaseAcknowledgement, TransportError,type GatewaySessionTransport } from "./transport.js";
 import { ArtifactStore } from "./artifacts.js";
 import {
   BrowserError,
@@ -132,6 +132,7 @@ export class BrowserController {
   readonly tabInstanceId = crypto.randomUUID();
   readonly artifacts: ArtifactStore;
   private lease?: Lease;
+  private readonly leasePairings = new WeakMap<Lease,{origin:string;pairingInstanceId?:string}>();
   private provisionalLease?: Lease;
   private identity?: NativeIdentity;
   private vfs?: VirtualFileSystem;
@@ -274,6 +275,7 @@ export class BrowserController {
       this.lastAttachStage = stage;
       if(this.storageLease)await this.transport.requireXpiWriterFence();
       if(!currentAttempt())return;
+      const claimPairing=this.transport.configuration();
       const claim = (await this.transport.tab("/api/v1/tab/claim", {
         workspaceId, binding: claimBinding, tabInstanceId: this.tabInstanceId,
         adapterVersion: scoped ? "2" : "1",
@@ -309,11 +311,12 @@ export class BrowserController {
             claim.assignmentGeneration !== workspace.assignmentGeneration || claim.bindingGeneration !== workspace.bindingGeneration :
             claim.contractVersion !== undefined))
         throw Object.assign(new Error("Gateway lease response is invalid."),{code:"INVALID_RESPONSE"});
+      this.leasePairings.set(claim,claimPairing);
       // Pause/Stop may race a slow claim reply. Never revive the old tab;
       // retire only that exact claim, including an unconfirmed release.
       if (!currentAttempt()) {
         const releaseGeneration=this.connectionGeneration,releaseAttempt=this.attachGeneration;
-        try { await this.transport.tab('/api/v1/tab/release',this.ids(claim),claim.leaseCredential); }
+        try { await this.confirmLeaseRelease(claim); }
         catch {
           const causeCode='LEASE_RELEASE_UNCONFIRMED';
           this.operationTrace.record({stage:'FAILURE',sessionGeneration:claim.epoch,causeCode,retry:'AFTER_RECONCILIATION'});
@@ -326,6 +329,8 @@ export class BrowserController {
         }
         return;
       }
+      if(!this.matchesLeasePairing(claim))
+        throw new TransportError('PAIRING_APPROVAL_REQUIRED','The Gateway pairing changed while claiming the editor lease.');
       provisional=this.provisionalLease=claim;
       // Never expose current-Binding IDB bytes before a distinct privileged
       // background verifies this exact browser lease against the Registry.
@@ -479,7 +484,7 @@ export class BrowserController {
     const generation=this.connectionGeneration;
     this.provisionalLease=undefined;
     const scopeUnconfirmed=await this.storageLease?.unbindLease().then(()=>false,()=>true);
-    const leaseUnconfirmed=await this.transport.tab('/api/v1/tab/release',this.ids(claim),claim.leaseCredential)
+    const leaseUnconfirmed=await this.confirmLeaseRelease(claim)
       .then(()=>false,()=>true);
     if(generation===this.connectionGeneration&&(scopeUnconfirmed||leaseUnconfirmed))
       this.localRecoveryWarning=scopeUnconfirmed?'STORAGE_RELEASE_UNCONFIRMED':'LEASE_RELEASE_UNCONFIRMED';
@@ -525,11 +530,7 @@ export class BrowserController {
     if (!unload && unbind) await unbind;
     // A transport abort never asserts cancellation of a dispatched effect.
     if (lease) {
-      const release = this.transport.tab(
-        "/api/v1/tab/release",
-        this.ids(lease),
-        lease.leaseCredential,
-      ).catch(() => {
+      const release = this.confirmLeaseRelease(lease).catch(() => {
         releaseFailed=true;
       });
       if (unload) await Promise.allSettled([unbind, release]);
@@ -547,6 +548,29 @@ export class BrowserController {
         releaseFailed?'The Gateway could not confirm the original lease release.':undefined,
       ].filter(Boolean).join(' ')});
     }
+  }
+  private matchesLeasePairing(lease:Lease):boolean {
+    const original=this.leasePairings.get(lease);
+    if(!original)return !this.storageLease;
+    const current=this.transport.configuration();
+    return current.paired&&current.origin===original.origin&&current.pairingInstanceId===original.pairingInstanceId;
+  }
+  private async confirmLeaseRelease(lease:Lease):Promise<void> {
+    if(!this.matchesLeasePairing(lease))
+      throw new TransportError('LEASE_RELEASE_UNCONFIRMED','The original Gateway pairing is no longer available for lease release.');
+    const acknowledgement=await this.transport.tab('/api/v1/tab/release',this.ids(lease),lease.leaseCredential);
+    requireLeaseReleaseAcknowledgement(acknowledgement);
+  }
+  private requireLeasePairing(lease:Lease):void {
+    if(!this.matchesLeasePairing(lease))
+      throw new TransportError('PAIRING_APPROVAL_REQUIRED','The original editor lease belongs to a different Gateway pairing.',
+        0,undefined,undefined,false);
+  }
+  private async leaseRequest(lease:Lease,path:string,body:unknown,options?:Parameters<GatewaySessionTransport['tab']>[3]):Promise<unknown> {
+    this.requireLeasePairing(lease);
+    const reply=await this.transport.tab(path,body,lease.leaseCredential,options);
+    this.requireLeasePairing(lease);
+    return reply;
   }
   private scheduleCapabilityRefresh(lease: Lease): void {
     if (this.stopped || this.lease !== lease || !this.heartbeat || !this.vfs || !this.tools?.developmentCapabilities) return;
@@ -589,10 +613,9 @@ export class BrowserController {
         observation = {dirty: same&&current.ready ? current.dirty??null:null,capabilities};
         nextCapKey = JSON.stringify([this.sourceReadback.state, extra]);
       }
-      const state = (await this.transport.tab(
+      const state = (await this.leaseRequest(lease,
         "/api/v1/tab/heartbeat",
         {...this.ids(lease), ...observation, ...(active ? {activeOperationId: active.operationId} : {})},
-        lease.leaseCredential,
       )) as { expiresAt: number; permissions: string[]; workAvailable?: boolean; cancelRequestedOperationId?: string };
       if (this.stopped || this.lease !== lease) return;
       if (
@@ -661,7 +684,7 @@ export class BrowserController {
     const native = await this.adapter.assertIdentity();
     if (vfs.scope && (native.generatorId !== vfs.scope.generatorId || native.draftId !== vfs.scope.draftId))
       throw new BrowserError('BINDING_MISMATCH', 'The current editor no longer matches the exact Binding.');
-    const heartbeat = await this.transport.tab('/api/v1/tab/heartbeat', this.ids(lease), lease.leaseCredential) as
+    const heartbeat = await this.leaseRequest(lease,'/api/v1/tab/heartbeat',this.ids(lease)) as
       {expiresAt?: unknown; permissions?: unknown};
     if (this.operatorVfs().vfs !== vfs || this.lease !== lease ||
         typeof heartbeat.expiresAt !== 'number' || !Number.isSafeInteger(heartbeat.expiresAt) ||
@@ -754,10 +777,10 @@ export class BrowserController {
     const fence = async (action: 'acquire' | 'check') => {
       if (this.operatorVfs().vfs !== vfs || this.lease !== lease)
         throw new BrowserError('STALE_EPOCH', 'The confirmed Operator restore lost its exact editor lease.');
-      const response = await this.transport.tab('/api/v1/tab/operator-restore', {
+      const response = await this.leaseRequest(lease,'/api/v1/tab/operator-restore', {
         ...this.ids(lease), operationId, action,
         ...(action === 'acquire' ? {archiveSha256:intent.archiveSha256} : {}),
-      }, lease.leaseCredential) as {operationId?: unknown};
+      }) as {operationId?: unknown};
       if (response.operationId !== operationId || this.operatorVfs().vfs !== vfs || this.lease !== lease)
         throw new BrowserError('EFFECT_UNKNOWN', 'The exact Operator restore acknowledgement is unavailable.');
     };
@@ -788,12 +811,12 @@ export class BrowserController {
       recovery:'Reconcile the exact Operation before a new restore.',
     };
     try {
-      await this.transport.tab('/api/v1/tab/reply', {
+      await this.leaseRequest(lease,'/api/v1/tab/reply', {
         ...this.ids(lease), operationId, phase,
         result:{operationId,status:phase,
           effectState:phase === 'SUCCEEDED' ? 'VERIFIED' : phase === 'PARTIAL' ? 'PARTIAL' : phase === 'UNKNOWN' ? 'POSSIBLE' : 'NONE',
           data:{...data,...(cause?{causeCode:cause}:{})},...(error?{error}:{})},
-      }, lease.leaseCredential);
+      });
     } catch {
       throw new BrowserError(phase==='PARTIAL'||phase==='SUCCEEDED'?'PARTIAL_EFFECT':'EFFECT_UNKNOWN',
         `Local Operator restore outcome ${phase}; Gateway acknowledgement for ${operationId} is unavailable. Retained evidence requires reconciliation.`);
@@ -1262,9 +1285,9 @@ export class BrowserController {
         // The Worker holds an idle poll for up to 25 seconds. A 45-second
         // browser budget allows network/proxy latency without a false offline
         // transition. Abort on explicit Pause or document navigation.
-        reply = (await this.transport.tab(
+        reply = (await this.leaseRequest(lease,
           "/api/v1/tab/poll", { ...this.ids(lease),
-            ...(push?.healthy || push?.immediateFallback ? { waitMs: 0 } : {}) }, lease.leaseCredential,
+            ...(push?.healthy || push?.immediateFallback ? { waitMs: 0 } : {}) },
           { timeoutMs: 45000, signal: abort?.signal },
         )) as { operations?: unknown[]; expiresAt?: number };
       } catch (error) {
@@ -1369,6 +1392,7 @@ export class BrowserController {
       if (signal.aborted && signal.reason instanceof BrowserError) throw signal.reason;
       if (signal.aborted || this.stopped || this.lease !== lease)
         throw new BrowserError('CANCELLED','Operation is cancelled or its lease is no longer active.');
+      this.requireLeasePairing(lease);
       const now = Date.now();
       if (now >= lease.expiresAt || elapsedDeadline() || envelope.deadlineMs - now > 3_600_000)
         throw new BrowserError('TIMEOUT','Exact scoped operation deadline expired.');
@@ -1402,8 +1426,8 @@ export class BrowserController {
       this.store.setOperationJournal!(key,row):this.store.set(key,row);
     const seal=await digest(JSON.stringify(envelope));
     const completionKey=lease.completionReceiptVersion===1?`${vfs.scope.epochPrefix}:operation:${operationId}`:undefined;
-    const reply = (phase: string, result?: Record<string,unknown>,completion?:CompletionRegistration) => this.transport.tab(
-      '/api/v1/tab/reply', {...this.ids(lease),operationId,phase,...(result ? {result} : {}),...(completion?{completion}:{})},lease.leaseCredential);
+    const reply = (phase: string, result?: Record<string,unknown>,completion?:CompletionRegistration) => this.leaseRequest(lease,
+      '/api/v1/tab/reply', {...this.ids(lease),operationId,phase,...(result ? {result} : {}),...(completion?{completion}:{})});
     const acceptTerminal = async (row:LocalOperation,result:Record<string,unknown>) => {
       const ack=await reply(String(result.status),result) as {ok?:unknown;terminalAccepted?:unknown;operationId?:unknown;
         phase?:unknown;receiptDigest?:unknown}|undefined;
@@ -1513,7 +1537,7 @@ export class BrowserController {
       operation:{operationId,workspaceId:lease.workspaceId,epoch:lease.epoch,
         bindingRevision:lease.bindingRevision,tabInstanceId:this.tabInstanceId},
       signal,
-      send:body=>this.transport.tab('/api/v1/tab/image',body,lease.leaseCredential,{signal}),
+      send:body=>this.leaseRequest(lease,'/api/v1/tab/image',body,{signal}),
     },index);
     const context: DevelopmentContext = {
       envelope,vfs,signal,assertCurrent,assertLocalCurrent:assertTimeAndLease,transferCapture,
@@ -1532,9 +1556,9 @@ export class BrowserController {
         intent.segments.push(segment);
         await writeJournal(intent);
         const requestExpired=captureElapsedDeadline(Math.min(lease.expiresAt,envelope.deadlineMs,Date.now()+MAX_SEGMENT_LIFETIME_MS));
-        const permit = await this.transport.tab('/api/v1/tab/segment', {
+        const permit = await this.leaseRequest(lease,'/api/v1/tab/segment', {
           ...this.ids(lease),operationId,segment,...(action?{action}:{}),
-        },lease.leaseCredential,{signal}) as {operationId?:unknown;sequence?:unknown;digest?:unknown;expiresAt?:number;issuedAt?:unknown;
+        },{signal}) as {operationId?:unknown;sequence?:unknown;digest?:unknown;expiresAt?:number;issuedAt?:unknown;
           kind?:unknown;target?:unknown;workspaceId?:unknown;connectorId?:unknown;grantId?:unknown;bindingRevision?:unknown;epoch?:unknown;
           actionIndex?:unknown;stageSeal?:unknown;planDigest?:unknown;captureFlightVersion?:unknown;prestageCompute?:unknown};
         if (permit.operationId!==operationId || permit.sequence!==segment.sequence || permit.digest!==inputDigest)
