@@ -1,10 +1,5 @@
 import { ChunkStore } from "./storage.js";
-import {
-  base64ToBytes,
-  bytesToBase64,
-  digest,
-  type KeyValueStore,
-} from "./native-types.js";
+import { BrowserError, digest, type KeyValueStore } from "./native-types.js";
 export interface Artifact {
   id: string;
   workspaceId: string;
@@ -15,60 +10,39 @@ export interface Artifact {
   createdAt: number;
   expiresAt: number;
 }
+const artifactPrefix = "perch:artifact:";
+const artifactId = /^[a-f0-9-]{36}$/;
+
+/** Read-only operator access to attachments created by older packages. The
+ * legacy TTL is not ownership evidence and cannot authorize deletion. */
 export class ArtifactStore {
-  constructor(
-    private store: KeyValueStore,
-    private budget = 8 * 1024 * 1024,
-  ) {}
-  private chunks() {
-    return new ChunkStore(this.store, "perch:artifacts", this.budget);
+  private readonly chunks: Pick<ChunkStore, "get">;
+
+  constructor(private readonly store: KeyValueStore, private readonly budget = 8 * 1024 * 1024) {
+    this.chunks = new ChunkStore(store, "perch:artifacts", budget);
   }
-  async create(
-    workspaceId: string,
-    bindingRevision: number,
-    name: string,
-    bytes: Uint8Array,
-  ): Promise<Artifact> {
-    if (
-      !/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId) ||
-      !Number.isInteger(bindingRevision) ||
-      bindingRevision < 1
-    )
-      throw new Error("Invalid artifact scope.");
-    if (bytes.length > this.budget)
-      throw new Error("Artifact snapshot exceeds the 8 MiB local budget.");
-    const existing = await this.list();
-    if (existing.reduce((n, a) => n + a.bytes, 0) + bytes.length > this.budget)
-      throw new Error("Artifact storage budget exhausted.");
-    const artifact: Artifact = {
-      id: crypto.randomUUID(),
-      workspaceId,
-      bindingRevision,
-      name:
-        name.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120) || "artifact.bin",
-      bytes: bytes.length,
-      sha256: await digest(bytes),
-      createdAt: Date.now(),
-      expiresAt: Date.now() + 600000,
-    };
-    await this.chunks().put(artifact.id, bytes);
-    await this.store.set(`perch:artifact:${artifact.id}`, artifact);
-    return artifact;
+
+  private async metadata(id: string): Promise<Artifact | undefined> {
+    if (!artifactId.test(id)) return undefined;
+    const value = await this.store.get<Artifact>(artifactPrefix + id);
+    if (!value || value.id !== id || typeof value.workspaceId !== "string" ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(value.workspaceId) ||
+        !Number.isSafeInteger(value.bindingRevision) || value.bindingRevision < 1 ||
+        typeof value.name !== "string" || !/^[A-Za-z0-9._-]{1,120}$/.test(value.name) ||
+        !Number.isSafeInteger(value.bytes) || value.bytes < 0 || value.bytes > this.budget ||
+        typeof value.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.sha256) ||
+        !Number.isSafeInteger(value.createdAt) || value.createdAt < 0 ||
+        !Number.isSafeInteger(value.expiresAt) || value.expiresAt < value.createdAt) return undefined;
+    const { workspaceId, bindingRevision, name, bytes, sha256, createdAt, expiresAt } = value;
+    return { id, workspaceId, bindingRevision, name, bytes, sha256, createdAt, expiresAt };
   }
+
   async list(): Promise<Artifact[]> {
     const result: Artifact[] = [];
-    for (const key of (await this.store.list()).filter((k) =>
-      k.startsWith("perch:artifact:"),
-    )) {
-      const value = await this.store.get<Artifact & { data: string }>(key);
-      if (!value) continue;
-      if (value.expiresAt <= Date.now()) {
-        await this.store.delete(key);
-        await this.chunks().delete(value.id);
-        continue;
-      }
-      const { data: _data, ...metadata } = value;
-      result.push(metadata);
+    for (const key of await this.store.list()) {
+      if (!key.startsWith(artifactPrefix)) continue;
+      const metadata = await this.metadata(key.slice(artifactPrefix.length));
+      if (metadata) result.push(metadata);
     }
     return result.sort((a, b) => b.createdAt - a.createdAt);
   }
@@ -77,23 +51,19 @@ export class ArtifactStore {
     workspaceId?: string,
     bindingRevision?: number,
   ): Promise<{ metadata: Artifact; bytes: Uint8Array }> {
-    if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid artifact ID.");
-    const value = await this.store.get<Artifact & { data: string }>(
-      `perch:artifact:${id}`,
-    );
-    if (!value || value.expiresAt <= Date.now())
-      throw new Error("RESULT_EXPIRED: artifact is no longer retained.");
+    if (!artifactId.test(id)) throw new BrowserError("INVALID_INPUT", "Invalid artifact ID.");
+    const metadata = await this.metadata(id);
+    if (!metadata) throw new BrowserError("FILE_NOT_FOUND", "Verifiable attachment metadata is unavailable.");
     if (
-      (workspaceId !== undefined && value.workspaceId !== workspaceId) ||
+      (workspaceId !== undefined && metadata.workspaceId !== workspaceId) ||
       (bindingRevision !== undefined &&
-        value.bindingRevision !== bindingRevision)
+        metadata.bindingRevision !== bindingRevision)
     )
-      throw new Error("Artifact scope mismatch.");
-    const bytes = await this.chunks().get(id);
-    if (!bytes) throw new Error("Artifact bytes missing.");
-    if (bytes.length !== value.bytes || (await digest(bytes)) !== value.sha256)
-      throw new Error("Artifact digest mismatch.");
-    const { data: _data, ...metadata } = value;
+      throw new BrowserError("SCOPE_DENIED", "Artifact scope mismatch.");
+    const bytes = await this.chunks.get(id);
+    if (!bytes) throw new BrowserError("STORAGE_CORRUPT", "Attachment bytes are missing.");
+    if (bytes.length !== metadata.bytes || (await digest(bytes)) !== metadata.sha256)
+      throw new BrowserError("STORAGE_CORRUPT", "Attachment digest mismatch.");
     return { metadata, bytes };
   }
 }

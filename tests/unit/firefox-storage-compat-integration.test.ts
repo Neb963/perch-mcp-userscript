@@ -43,7 +43,7 @@ function create(approveSigning=false){
      if(backendRevoked)return {ok:false,requestId:req.requestId,code:"REVOKED"};
      bindingCount++;live=advertised;
      return {ok:true,requestId:req.requestId,epochPrefix:prefix(advertised),
-       epoch:advertised.epoch};
+       epoch:advertised.epoch,leaseToken:crypto.randomUUID()};
    }
    for(const f of listeners){
      const result=f(m,sender);
