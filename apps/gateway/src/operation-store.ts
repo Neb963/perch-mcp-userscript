@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { SqlRecords } from './sql.js';
 import { OperationIndex,type RetentionKey } from './operation-index.js';
-import { MAX_PENDING_WORKSPACE_TERMINALS } from './operation-limits.js';
+import { MAX_ACTIVE_WORKSPACE_OPERATIONS, MAX_PENDING_WORKSPACE_TERMINALS, MAX_WORKSPACE_HOLDS } from './operation-limits.js';
 import type { BudgetOperation, BudgetVector } from './admission-budget.js';
 import { ApiError, canonical } from './common.js';
 import { OperationAccounting } from './operation-accounting.js';
 import { serializedBytes } from './serialized-bytes.js';
 import { canonicalOperationJson } from '../../../packages/contracts/src/canonical-operation.js';
-import { blocksNewLease, blocksNewMutation, isTerminalViewportEffect } from '../../../packages/contracts/src/effect-policy.js';
+import { blocksNewLease, blocksNewMutation, isTerminalViewportEffect, mayCreateHold } from '../../../packages/contracts/src/effect-policy.js';
 import {operationResultMs,operationRetentionStart,operationSummaryMs} from './operation-retention.js';
 
 export interface StoredOperation {
@@ -16,6 +16,7 @@ export interface StoredOperation {
   terminalErrorCode?: string; terminalResultDigest?: string; dispatchAttempt?: {id:string;reconcileAt:number}; args?: unknown;
   lateObservation?: unknown;
   lateEvidenceTracked?:true;
+  effectRisk?:unknown;
 }
 export type CanonicalMode = 'legacy' | 'prepare' | 'native';
 type Stage = 'BACKFILL' | 'VERIFY' | 'VERIFY_NATIVE' | 'READY' | 'NATIVE' | 'BLOCKED';
@@ -544,7 +545,7 @@ export class OperationStore<T extends StoredOperation> {
   pendingExists():boolean{return this.native?this.count('pendingCount')>0:this.legacy().pendingExists();}
   pendingFull():boolean{return this.native?this.count('pendingCount')>=MAX_PENDING_WORKSPACE_TERMINALS:this.legacy().pendingFull();}
   holds():boolean{return this.native?this.count('holdCount')>0:this.legacy().holds();}
-  holdsFull():boolean{return this.native?this.count('holdCount')>=128:this.legacy().holdsFull();}
+  holdsFull():boolean{return this.native?this.count('holdCount')>=MAX_WORKSPACE_HOLDS:this.legacy().holdsFull();}
   /** One canonical capacity snapshot for synchronous admission. Native counts
    * share one durable SQLite row; there is no await between the capacity check
    * and the atomic admission commit. Legacy keeps its original index methods. */
@@ -557,7 +558,24 @@ export class OperationStore<T extends StoredOperation> {
       'SELECT pendingCount,holdCount FROM operation_native_stats_v2 WHERE id=1')[0];
     if(!row || !Number.isSafeInteger(row.pendingCount) || row.pendingCount<0 ||
         !Number.isSafeInteger(row.holdCount) || row.holdCount<0)corrupt();
-    return {pendingFull:row.pendingCount+reservedTerminals>=MAX_PENDING_WORKSPACE_TERMINALS,holdsFull:row.holdCount>=128,holds:row.holdCount>0};
+    return {pendingFull:row.pendingCount+reservedTerminals>=MAX_PENDING_WORKSPACE_TERMINALS,holdsFull:row.holdCount>=MAX_WORKSPACE_HOLDS,holds:row.holdCount>0};
+  }
+  /** Active canonical rows reserve the same slot they can convert to a Hold.
+   * Legacy rows without a verified risk retain the conservative classifier. */
+  holdReservationsFull(candidate:{tool:string;effectRisk?:unknown}):boolean {
+    if(!mayCreateHold(candidate))return false;
+    const mostReserved=MAX_ACTIVE_WORKSPACE_OPERATIONS-1;
+    if(this.native){
+      const held=this.count('holdCount');
+      if(held+mostReserved<MAX_WORKSPACE_HOLDS)return false;
+      const active=this.db.query<{tool:string;effectRisk:string|number|null}>(`SELECT tool,
+        json_extract(context,'$.effectRisk') AS effectRisk FROM ${TABLE} WHERE active=1 ORDER BY sequence LIMIT ?`,
+        MAX_ACTIVE_WORKSPACE_OPERATIONS);
+      return held+active.filter(mayCreateHold).length>=MAX_WORKSPACE_HOLDS;
+    }
+    const old=this.legacy();
+    if(!old.holdsFull(mostReserved))return false;
+    return old.holdsFull(old.activeOperations().filter(mayCreateHold).length);
   }
   leaseBlocked():boolean{return this.native?this.count('leaseCount')>0:this.legacy().leaseBlocked();}
   leaseBlockers():T[]{return this.native?this.load(this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND leaseBlock=1 ORDER BY created LIMIT 128`)):this.legacy().leaseBlockers();}

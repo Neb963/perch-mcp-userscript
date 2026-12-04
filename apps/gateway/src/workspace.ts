@@ -1227,6 +1227,8 @@ export class Workspace {
             "Workspace queue has eight operations.",
             429,
           );
+        if(admissionCaps.holds&&this.journal.holdReservationsFull(op))
+          throw new ApiError('QUOTA_EXCEEDED','Unresolved-operation slots are reserved for admitted operations.',429);
         if (
           all.reduce((n,o)=>n+o.argSize,0) +
             serializedBytes(JSON.stringify(args)) >

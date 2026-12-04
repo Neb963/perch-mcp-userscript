@@ -1,5 +1,5 @@
 import { SqlRecords } from "./sql.js";
-import { MAX_PENDING_WORKSPACE_TERMINALS } from './operation-limits.js';
+import { MAX_ACTIVE_WORKSPACE_OPERATIONS, MAX_PENDING_WORKSPACE_TERMINALS, MAX_WORKSPACE_HOLDS } from './operation-limits.js';
 import { blocksNewLease, blocksNewMutation } from "../../../packages/contracts/src/effect-policy.js";
 import {operationResultMs,operationRetentionStart,operationSummaryMs} from './operation-retention.js';
 
@@ -93,6 +93,7 @@ export class OperationIndex<T extends IndexedOperation> {
     return [...new Map([...active,...pending,...held].map(row=>[row.key,row])).values()];
   }
   activeStats(): {argSize:number}[] {this.sync();return this.db.query<{argSize:number}>("SELECT argSize FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT 9");}
+  activeOperations(): T[] {return this.load(this.select('SELECT key FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT ?',MAX_ACTIVE_WORKSPACE_OPERATIONS+1));}
   running():boolean {return this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase IN ('DISPATCHED','RUNNING') ORDER BY sequence LIMIT 1").length>0;}
   admittedExists():boolean {return this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1").length>0;}
   nextAdmitted():T|undefined {return this.load(this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1"))[0];}
@@ -103,7 +104,10 @@ export class OperationIndex<T extends IndexedOperation> {
     return remaining<=0||this.select('SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 1 OFFSET ?',remaining-1).length>0;
   }
   holds(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT 1").length>0; }
-  holdsFull(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT 1 OFFSET 127").length>0; }
+  holdsFull(reserved=0): boolean {
+    const remaining=MAX_WORKSPACE_HOLDS-reserved;
+    return remaining<=0||this.select('SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT 1 OFFSET ?',remaining-1).length>0;
+  }
   leaseBlocked(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE leaseBlock=1 ORDER BY created LIMIT 1").length>0; }
   leaseBlockers(): T[] { return this.load(this.select("SELECT key FROM operation_index_v1 WHERE leaseBlock=1 ORDER BY created LIMIT 128")); }
   due(now: number): T[] {

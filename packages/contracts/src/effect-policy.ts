@@ -22,6 +22,10 @@ export function blocksNewMutation(o:EffectOperation):boolean {
   return !o.resolution&&uncertain(o.phase)&&o.effectRisk!=='READ_ONLY'&&o.effectRisk!=='TRANSIENT_VIEWPORT'&&
     (o.effectRisk==='MUTATION'||!isTerminalViewportEffect(o));
 }
+/** Use the same terminal classifier when reserving space before exposure. */
+export function mayCreateHold(o:{tool:string;effectRisk?:unknown}):boolean {
+  return blocksNewMutation({tool:o.tool,effectRisk:o.effectRisk,phase:'UNKNOWN',terminal:true});
+}
 export function activityBlocksMutation(event:Record<string,unknown>):boolean {
   return blocksNewMutation({tool:event.tool,phase:event.phase,effectRisk:event.effectRisk,resolution:event.resolution,terminal:true});
 }

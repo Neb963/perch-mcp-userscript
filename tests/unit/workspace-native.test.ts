@@ -5,13 +5,49 @@ import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { OperationStore, type StoredOperation } from '../../apps/gateway/src/operation-store.js';
 import {evidenceDigest,OperationEvidence} from '../../apps/gateway/src/operation-evidence.js';
-import {MAX_ACTIVE_WORKSPACE_OPERATIONS,MAX_PENDING_WORKSPACE_TERMINALS} from '../../apps/gateway/src/operation-limits.js';
+import {MAX_ACTIVE_WORKSPACE_OPERATIONS,MAX_PENDING_WORKSPACE_TERMINALS,MAX_WORKSPACE_HOLDS} from '../../apps/gateway/src/operation-limits.js';
 import {admissionBudgetPolicy,BUDGET_DIMENSIONS,completionReservation,emptyCleanupSummary,reserveAdmission,zeroBudget} from '../../apps/gateway/src/admission-budget.js';
 function fixture(){const sqlite=new DatabaseSync(':memory:');const storage={sql:{exec(sql:string,...args:(string|number|null)[]){const q=sqlite.prepare(sql);const rows=/^\s*(SELECT|EXPLAIN)|\bRETURNING\b/i.test(sql)?q.all(...args):(q.run(...args),[]);return{toArray:()=>rows,rowsRead:rows.length,rowsWritten:0};}},transactionSync<T>(fn:()=>T){sqlite.exec('BEGIN');try{const result=fn();sqlite.exec('COMMIT');return result;}catch(error){sqlite.exec('ROLLBACK');throw error;}}}as unknown as DurableObjectStorage;return{sqlite,db:new SqlRecords(storage),close:()=>sqlite.close()};}
 function op(id:string,n=1){return{operationId:id,sequence:n,phase:'SUCCEEDED',tool:'read',createdAt:Date.now()-1000,deadlineMs:Date.now()+30000,terminalAt:Date.now(),terminalNotified:true,argsDigest:'a'.repeat(64),workspaceId:'workspace',epoch:1,bindingRevision:1,tabInstanceId:'tab',permissions:['READ_SOURCE'],requiredPermissions:['READ_SOURCE'],mutating:false,props:{grantId:'grant',agentId:'agent',workspaceId:'workspace',bindingRevision:1},agentId:'agent',traceId:'trace',result:{operationId:id,status:'SUCCEEDED',effectState:'VERIFIED',data:{text:'😀'.repeat(40000)}},custom:{explicitNull:null,empty:''}};}
 function finish<T extends StoredOperation>(store:OperationStore<T>,max=500){for(let i=0;i<max&&!store.native;i++)store.prepareStep();assert.equal(store.native,true);}
 test('typed canonical migration preserves chunked Unicode, missing/null extensions and restart progress',()=>{const f=fixture();try{for(let n=0;n<35;n++)f.db.put('operation/op-'+n,op('op-'+n,n));let store=new OperationStore<ReturnType<typeof op>>(f.db,'prepare');for(let n=0;n<5;n++)store.prepareStep(2);const progress=store.progress();store=new OperationStore(f.db,'prepare');assert.deepEqual(store.progress(),progress);for(let n=0;n<200&&store.progress().stage!=='READY';n++)store.prepareStep();assert.equal(store.progress().stage,'READY');assert.equal(store.native,false);const original=f.db.get('operation/op-2');assert.deepEqual(store.get('operation/op-2'),original);const next=new OperationStore<ReturnType<typeof op>>(f.db,'native');finish(next);assert.equal(f.db.get('schema'),3);for(let n=0;n<35;n++)assert.deepEqual(next.get('operation/op-'+n),opSnapshot(f.db,'operation/op-'+n));const disabled=new OperationStore<ReturnType<typeof op>>(f.db,'legacy');assert.equal(disabled.native,true);const changed=disabled.get('operation/op-2')!;changed.custom.explicitNull=null;(changed as ReturnType<typeof op>&{resolution?:unknown}).resolution={observed:'latest'};disabled.put('operation/op-2',changed);assert.deepEqual((new OperationStore<ReturnType<typeof op>>(f.db,'legacy').get('operation/op-2')as ReturnType<typeof op>&{resolution?:unknown}).resolution,{observed:'latest'});assert.throws(()=>f.db.put('operation/op-2',original),/INCOMPATIBLE_OPERATION_WRITER/);}finally{f.close();}});
 function opSnapshot(db:SqlRecords,key:string){return db.get(key);}
+
+for(const mode of ['legacy','native'] as const)test(`REM-R16 ${mode} retains potential Hold capacity through restart, settlement and resolution`,()=>{
+  const f=fixture();
+  try{
+    const seed=op('hold');
+    const {terminalAt,terminalNotified,result:_,...intent}=seed;
+    const pending={...intent,phase:'RUNNING',tool:'write',mutating:true};
+    const risk={tool:'write',effectRisk:'MUTATION'};
+    const provenRead={tool:'read',effectRisk:'READ_ONLY'};
+    for(let ordinal=1;ordinal<MAX_WORKSPACE_HOLDS;ordinal++){
+      const operationId=`prior-hold-${ordinal}`;
+      f.db.put(`operation/${operationId}`,{...pending,...risk,operationId,sequence:ordinal,phase:'UNKNOWN',terminalAt,terminalNotified});
+    }
+    let store=new OperationStore<StoredOperation&{operationId:string;mutating:boolean}>(f.db,mode);
+    if(mode==='native')finish(store);
+    const key='operation/running';
+    const viewport={tool:'set_viewport_size',effectRisk:'TRANSIENT_VIEWPORT'};
+    store.put('operation/pure-read',{...pending,...provenRead,operationId:'pure-read',sequence:128});
+    store.put('operation/viewport',{...pending,...viewport,operationId:'viewport',sequence:129});
+    assert.equal(store.admissionCaps(2).holdsFull,false);
+    assert.equal(store.holdReservationsFull(risk),false);
+    // The historical active record lacks a risk value. It can still settle as UNKNOWN.
+    store.put(key,{...pending,operationId:'running',sequence:130});
+    store=new OperationStore(f.db,mode);
+    assert.equal(store.holdReservationsFull(risk),true);
+    assert.equal(store.holdReservationsFull(provenRead),false);
+    assert.equal(store.holdReservationsFull(viewport),false);
+    const terminal={...store.get(key)!,phase:'UNKNOWN',terminalAt,terminalNotified};
+    store.put(key,terminal);
+    assert.equal(store.admissionCaps(2).holdsFull,true);
+    assert.equal(store.admissionCaps(2).pendingFull,false);
+    store.put(key,{...terminal,resolution:{timestamp:terminalAt}});
+    assert.equal(store.holdReservationsFull(risk),false);
+    assert.equal(store.get(key)?.phase,'UNKNOWN');
+  }finally{f.close();}
+});
 
 for(const mode of ['legacy','native'] as const)test(`REM-R59 ${mode} carry retains the v2 contract and declared batch shape`,()=>{
   const f=fixture();

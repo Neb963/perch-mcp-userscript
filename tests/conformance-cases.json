@@ -2,6 +2,38 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-003:terminal-capacity-legacy",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R16 legacy terminal capacity reserves the last slot at admission",
+      "description": "Complete a promised Operation after 127 dropped acknowledgements and admit the denied key after the legacy outbox drains"
+    },
+    {
+      "id": "OP-003:terminal-capacity-native",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R16 native terminal capacity reserves the last slot at admission",
+      "description": "Complete a promised Operation after 127 dropped acknowledgements and admit the denied key after the native outbox drains"
+    },
+    {
+      "id": "OP-003:hold-capacity-legacy",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R16 legacy retains potential Hold capacity through restart, settlement and resolution",
+      "description": "Verify restart, exact reservation conversion and independent terminal capacity in the legacy index"
+    },
+    {
+      "id": "OP-003:hold-capacity-native",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R16 native retains potential Hold capacity through restart, settlement and resolution",
+      "description": "Verify restart, exact reservation conversion and independent terminal capacity in the native index"
+    },
+    {
       "id": "OP-003:sealed-plan-hold-policy",
       "clauses": ["OP-003"],
       "tier": "Integration",
