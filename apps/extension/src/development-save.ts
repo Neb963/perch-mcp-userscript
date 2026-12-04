@@ -77,7 +77,10 @@ export async function saveDevelopment(args: Record<string,unknown>, context: Dev
       verified=true;
       context.observePublication?.({state:'COMMITTED_VERIFIED',committed:result.committed,uncertain:[],revision:result.revision});
     }
-    await context.vfs.persistSaveJournal({...row,state:result.status});
+    await context.vfs.persistSaveJournal({...row,state:result.status,
+      ...(verified?{committed:result.committed,inspectedRevision:result.revision,verifiedNativeRevision:result.revision,
+        resolvedByReadback:true,resolutionMode:'VERIFIED_INTENDED_BYTES',resolvedAt:Date.now()}:{}),
+    });
     if (result.status === 'SUCCEEDED') await context.vfs.settleCheckpointRetention().catch(() => undefined);
     return {...result,sourceRevision:{value:intended.revision,verified:true},
       savedRevision:{value:result.status==='SUCCEEDED'?result.revision:null,verified:result.status==='SUCCEEDED'}};

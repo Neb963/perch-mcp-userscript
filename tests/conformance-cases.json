@@ -18,6 +18,14 @@
       "description": "Lose the native reply and then lose the verified terminal journal write or its acknowledgement. Check the original bytes and checkpoint and exclude effect replay."
     },
     {
+      "id": "OP-002:verified-save-receipt",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/browser-core.test.ts",
+      "name": "REM-R12 verified Save retains its exact saved revision across terminal receipt faults",
+      "description": "Lose the terminal Save journal write or its acknowledgement after exact independent readback. Verify the retained checkpoint and one invocation."
+    },
+    {
       "id": "OP-002:untrusted-effect-code",
       "clauses": ["OP-002"],
       "tier": "Unit",

@@ -356,6 +356,41 @@ test('verified native Save and concurrent manual edits preserve two revisions',a
  assert.equal(value.savedRevision.value,intended.revision);
  assert.notEqual((await f.adapter.snapshot()).revision,value.savedRevision.value);
 });
+test('REM-R12 verified Save retains its exact saved revision across terminal receipt faults',async t=>{
+  for(const committedReceipt of [false,true])await t.test(committedReceipt?'lost acknowledgement':'failed receipt write',async()=>{
+    const f=fixture({externalWritesVerified:true}),base=await f.adapter.snapshot();
+    f.manualPjs('independently verified saved source');
+    const intended=await f.adapter.snapshot(),context=f.devContext('save_generator',{});
+    const key=f.vfs.prefix+':journal:'+context.envelope.operationId;
+    let saved=base,invocations=0;
+    f.page.app.saveGenerator=async()=>{invocations++;saved=intended;return {status:'saved'};};
+    const set=f.store.set.bind(f.store),attempted:string[]=[];
+    f.store.set=async(address,value)=>{
+      if(address===key&&value&&typeof value==='object'&&'state' in value){
+        attempted.push(String(value.state));
+        if(value.state==='SUCCEEDED'){
+          if(committedReceipt)await set(address,value);
+          throw new Error('Synthetic loss of the verified Save journal acknowledgement.');
+        }
+      }
+      await set(address,value);
+    };
+    const progress:{state:string;revision?:string}[]=[];
+    context.observePublication=value=>progress.push(value);
+    const outcome=saveDevelopment({intendedSourceRevision:intended.revision,expectedSavedRevision:base.revision},context,async()=>saved);
+    if(committedReceipt)assert.equal((await outcome).status,'SUCCEEDED');
+    else await assert.rejects(outcome,{code:'PARTIAL_EFFECT'});
+    assert.equal(invocations,1);
+    assert.deepEqual(saved.files,intended.files);
+    assert.deepEqual(attempted,['INTENT','DISPATCHED','SUCCEEDED']);
+    assert.equal(progress.at(-1)?.state,'COMMITTED_VERIFIED');
+    assert.equal(progress.at(-1)?.revision,intended.revision);
+    const journal=await f.store.get<{state:string;verifiedNativeRevision?:string;checkpointId:string}>(key);
+    assert.ok(journal?.checkpointId);
+    assert.equal(journal.state,committedReceipt?'SUCCEEDED':'DISPATCHED');
+    assert.equal(journal.verifiedNativeRevision,committedReceipt?intended.revision:undefined);
+  });
+});
 
 test('HAR native owner and Save-access predicates are page globals; no fork on nonowner',async()=>{
  const f=fixture();let calls=0;
