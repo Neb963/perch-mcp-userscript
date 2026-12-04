@@ -33,6 +33,7 @@ export interface ComputeOptions {
   /** Only already inspected, version-pinned modules. No ambient module networking. */
   modules?: Readonly<Record<string, string>>;
   memoryLimitBytes?: number;
+  maxReadBytes?: number;
   maxStagedBytes?: number;
 }
 export interface ComputeEffect { kind: 'files' | 'tool'; paths?: string[]; tool?: string; revision?: string; outcome: 'verified' | 'unknown' }
@@ -41,6 +42,8 @@ export class ExecutionError extends Error {
   constructor(public readonly code: string, message: string, public readonly effectState: 'NONE' | 'PARTIAL' | 'UNKNOWN' = 'NONE', public readonly effects: ComputeEffect[] = []) { super(message); this.name = 'ExecutionError'; }
 }
 const MAX_MESSAGE_BYTES = 262_144;
+const MAX_FILE_BYTES = 16 * 1024 * 1024;
+const COMPUTE_FRAME_BYTES = 192 * 1024;
 const MAX_CONSOLE_BYTES = 64 * 1024;
 const V2_OUTPUT_BYTES = 192 * 1024;
 const MAX_BROKER_CALLS = 1000;
@@ -97,6 +100,50 @@ function bytes(value: unknown): Uint8Array {
   if (!Array.isArray(value) || value.length > MAX_MESSAGE_BYTES || value.some(x => !Number.isInteger(x) || x < 0 || x > 255)) throw new ExecutionError('INVALID_INPUT', 'File bytes must be an array of integers from 0 to 255.');
   return Uint8Array.from(value as number[]);
 }
+function readByteLimit(options:Pick<ComputeOptions,'fileAccess'|'maxReadBytes'>):number {
+  const maximum=options.fileAccess?MAX_FILE_BYTES:MAX_MESSAGE_BYTES;
+  const limit=options.maxReadBytes??maximum;
+  if(!Number.isSafeInteger(limit)||limit<1||limit>maximum)
+    throw new ExecutionError('INVALID_INPUT','Compute view exceeds its declared byte limit.');
+  return limit;
+}
+class ComputeReadView {
+  private readonly sizes=new Map<string,number>();
+  private total=0;
+  constructor(private readonly limit:number,private readonly aggregate:boolean){}
+  observe(path:string,value:unknown):Uint8Array {
+    if(!isUint8Array(value))throw new ExecutionError('INVALID_INPUT','Host file bytes are malformed.');
+    const bytes=value.byteLength,old=this.sizes.get(path);
+    if(old!==undefined&&old!==bytes)throw new ExecutionError('STALE_REVISION','The selected source size changed during computation.');
+    if(bytes>this.limit||(this.aggregate&&old===undefined&&this.total+bytes>this.limit))
+      throw new ExecutionError('LIMIT_EXCEEDED','Guest read exceeds its view byte budget.');
+    if(old===undefined){this.sizes.set(path,bytes);this.total+=bytes;}
+    return value;
+  }
+}
+class ComputeByteStream {
+  readonly value:Uint8Array;
+  private offset=0;
+  constructor(total:unknown,limit:number){
+    if(typeof total!=='number'||!Number.isSafeInteger(total)||total<0||total>limit)
+      throw new ExecutionError('LIMIT_EXCEEDED','Compute byte stream exceeds its declared bound.');
+    this.value=new Uint8Array(total);
+  }
+  get complete():boolean{return this.offset===this.value.byteLength;}
+  append(offset:unknown,part:unknown):void {
+    if(offset!==this.offset||!isUint8Array(part)||
+      part.byteLength!==Math.min(COMPUTE_FRAME_BYTES,this.value.byteLength-this.offset)||part.byteLength===0)
+      throw new ExecutionError('INVALID_INPUT','Compute byte frame does not match the original stream.');
+    this.value.set(part,this.offset);
+    this.offset+=part.byteLength;
+  }
+}
+function sendComputeFrames(value:Uint8Array,send:(offset:number,part:Uint8Array,last:boolean)=>void):void {
+  for(let offset=0;offset<value.byteLength;offset+=COMPUTE_FRAME_BYTES){
+    const end=Math.min(offset+COMPUTE_FRAME_BYTES,value.byteLength);
+    send(offset,value.slice(offset,end),end===value.byteLength);
+  }
+}
 const bootstrap = (scoped: boolean) => `
 (() => {
   const nativeBroker = __perchBroker, nativeLog = __perchLog;
@@ -149,6 +196,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
   if (!Number.isInteger(memoryLimit) || memoryLimit < 1_048_576 || memoryLimit > 64 * 1024 * 1024) throw new ExecutionError('INVALID_INPUT', 'Compute memory must be 1–64 MiB.');
   const maxStaged = options.maxStagedBytes ?? 2 * 1024 * 1024;
   if (!Number.isInteger(maxStaged) || maxStaged < 1 || maxStaged > 16 * 1024 * 1024) throw new ExecutionError('INVALID_INPUT', 'Compute staging budget must be 1 byte–16 MiB.');
+  const readView=new ComputeReadView(readByteLimit(options),!!access);
   const modules = options.modules ?? {};
   if (access && options.tools)
     throw new ExecutionError('SCOPE_DENIED','Declared computation cannot receive a child-tool broker.');
@@ -261,10 +309,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     if (access && !pathMatchesRules(p, access.read))
       throw new ExecutionError('SCOPE_DENIED', 'Guest read is outside declared access.');
     if (staged.has(p)) { const b = staged.get(p); if (b === null) throw new ExecutionError('INVALID_INPUT', 'File does not exist.'); return b!.slice(); }
-    const b = await options.files.read(p);
-    if(!isUint8Array(b))throw new ExecutionError('INVALID_INPUT','Host file bytes are malformed.');
-    if(b.byteLength>(access?maxStaged:MAX_MESSAGE_BYTES))failBudget('Guest read exceeds its view byte budget.');
-    return b;
+    return readView.observe(p,await options.files.read(p));
   }
   async function broker(raw: string,input?:Uint8Array): Promise<string|Uint8Array> {
     assertActive();
@@ -519,15 +564,16 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
 }
 
 interface ComputeWorkerEndpoint { postMessage(message: unknown): void; onmessage: ((event: MessageEvent) => void) | null }
-interface WorkerPending { resolve(value: unknown): void; reject(error: unknown): void }
+interface WorkerPending { resolve(value: unknown): void; reject(error: unknown): void; read:boolean; stream?:ComputeByteStream }
 /** Called only from the fixed, bundled Worker entry; the guest has no postMessage API. */
 export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
   let runId: string | undefined;
   let nextId = 0;
+  let maxRead=0;
   const pending = new Map<number, WorkerPending>();
   const request = (kind: string, name: string, args: unknown[]): Promise<unknown> => new Promise((resolve, reject) => {
     const id = ++nextId;
-    pending.set(id,{resolve,reject});
+    pending.set(id,{resolve,reject,read:kind==='fs'&&name==='read'});
     try { endpoint.postMessage({type:'broker',runId,id,kind,name,args}); }
     catch {
       pending.delete(id);
@@ -537,11 +583,27 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
   endpoint.onmessage = event => {
     const message = event.data as Record<string, unknown>;
     if(!message||typeof message!=='object'||Array.isArray(message))return;
-    if (message.type === 'reply') {
-      if(!runId||message.runId!==runId||typeof message.id!=='number'||typeof message.ok!=='boolean')return;
+    if (message.type === 'reply'||message.type==='read-frame') {
+      if(!runId||message.runId!==runId||typeof message.id!=='number')return;
       const entry = pending.get(message.id);
       if (!entry) return;
+      if(entry.read&&(message.type==='read-frame'||message.ok===true)){
+        try{
+          if(message.type==='reply'){
+            if(entry.stream||Object.hasOwn(message,'value'))throw new ExecutionError('INVALID_INPUT','Duplicate compute read header.');
+            entry.stream=new ComputeByteStream(message.byteLength,maxRead);
+          }else{
+            if(!entry.stream)throw new ExecutionError('INVALID_INPUT','Compute read frame arrived before its header.');
+            entry.stream.append(message.offset,message.bytes);
+          }
+          if(entry.stream.complete){pending.delete(message.id);entry.resolve(entry.stream.value);}
+        }catch(error){pending.delete(message.id);entry.reject(error);}
+        return;
+      }
       pending.delete(message.id);
+      if(message.type!=='reply'||typeof message.ok!=='boolean'||entry.stream){
+        entry.reject(new ExecutionError('INVALID_INPUT','Malformed compute broker reply.'));return;
+      }
       message.ok ? entry.resolve(message.value) : entry.reject(new ExecutionError(String(message.code ?? 'PROVIDER_REJECTED'), String(message.message ?? 'Broker rejected.'),
         message.effectState as ExecutionError['effectState'] | undefined));
       return;
@@ -550,7 +612,7 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
     runId = message.runId;
     const files: ComputeFileBroker = {
       revision: () => request('fs', 'revision', []) as Promise<string>,
-      read: async p => new Uint8Array(await request('fs', 'read', [p]) as number[]),
+      read: p => request('fs', 'read', [p]) as Promise<Uint8Array>,
       list: () => request('fs', 'list', []) as Promise<string[]>,
       writeBatch: (writes, revision) => request('fs', 'writeBatch', [writes.map(w => ({ path: w.path, bytes: w.bytes === null ? null : Array.from(w.bytes) })), revision]) as Promise<{ revision: string }>,
     };
@@ -564,10 +626,14 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
       catch { /* The controller deadline still settles a disconnected Worker. */ }
     };
     const numberField=(value:unknown)=>typeof value==='number'?value:NaN;
+    maxRead=numberField(message.maxReadBytes);
+    if(!Number.isSafeInteger(maxRead)||maxRead<1||maxRead>(message.fileAccess?MAX_FILE_BYTES:MAX_MESSAGE_BYTES)){
+      finish({type:'error',code:'INVALID_INPUT',message:'Malformed compute read budget.'});return;
+    }
     void executeCompute({ js: message.js as string, timeoutMs: numberField(message.timeoutMs), files,
       ...(message.allowTools === true ? {tools} : {}),
       fileAccess: message.fileAccess as ComputeFileAccess | undefined, modules: message.modules as Record<string, string> | undefined,
-      memoryLimitBytes: numberField(message.memoryLimitBytes), maxStagedBytes: numberField(message.maxStagedBytes) })
+      memoryLimitBytes: numberField(message.memoryLimitBytes), maxReadBytes:maxRead,maxStagedBytes: numberField(message.maxStagedBytes) })
       .then(({result,consoleOutput})=>finish({type:'result',result,consoleOutput}),
         error=>finish({type:'error',code:error instanceof ExecutionError?error.code:'PROVIDER_REJECTED',
           message:error instanceof ExecutionError?error.message.slice(0,500):'Compute failed.'}));
@@ -595,6 +661,8 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
     }
     const deadline = Date.now() + timeout;
     const expired = captureElapsedDeadline(deadline);
+    const maxRead=readByteLimit(options),readView=new ComputeReadView(maxRead,!!options.fileAccess);
+    let hostReads=0;
     let lastRequestId=0;
     const finish = (error?: ExecutionError, value?: ComputeResult) => {
       if (done) return; done = true; clearTimeout(timer); options.signal?.removeEventListener('abort', abort); controller.abort();
@@ -675,13 +743,15 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
         if (expired()) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker dispatch.'); return; }
         let value: unknown;
         if (message.kind === 'fs') {
+          if((name==='read'||name==='list')&&options.fileAccess&&++hostReads>options.fileAccess.maxReads)
+            throw new ExecutionError('LIMIT_EXCEEDED','Compute Worker exceeded its declared read count.');
           switch (name) {
             case 'revision': value = await options.files.revision(); break;
             case 'read': {
               const selected=path(args[0]);
               if(options.fileAccess&&!pathMatchesRules(selected,options.fileAccess.read))
                 throw new ExecutionError('SCOPE_DENIED','Worker read exceeds declared access.');
-              value = Array.from(await options.files.read(selected)); break;
+              value = readView.observe(selected,await options.files.read(selected));break;
             }
             case 'list': value = options.fileAccess?.read.length===0?[]:(await options.files.list()).filter(file=>!options.fileAccess||
               pathMatchesRules(path(file),options.fileAccess.read)); break;
@@ -731,10 +801,22 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
         // Successful broker work is settled even if the Worker cannot receive
         // the reply. Do not attempt a second postMessage after transport failure.
         active.delete(id);
-        pending.delete(id);
         if (!done) {
           if (expired()) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker reply.'); return; }
-          try { worker.postMessage({ type: 'reply', runId, id, ok: true, value }); }
+          try {
+            if(message.kind==='fs'&&name==='read'&&isUint8Array(value)){
+              if(!value.byteLength)pending.delete(id);
+              worker.postMessage({type:'reply',runId,id,ok:true,byteLength:value.byteLength});
+              sendComputeFrames(value,(offset,part,last)=>{
+                if(done)return;
+                if(last)pending.delete(id);
+                worker.postMessage({type:'read-frame',runId,id,offset,bytes:part});
+              });
+            }else{
+              pending.delete(id);
+              worker.postMessage({ type: 'reply', runId, id, ok: true, value });
+            }
+          }
           catch { stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its broker reply.'); }
         }
       }).catch(error => {
@@ -750,7 +832,8 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
       });
     };
     try{
-      worker.postMessage({ type: 'start', runId, js: options.js, timeoutMs: timeout, modules: options.modules ?? {}, allowTools: !!options.tools, fileAccess: options.fileAccess, memoryLimitBytes: options.memoryLimitBytes ?? 32 * 1024 * 1024, maxStagedBytes: options.maxStagedBytes ?? 2 * 1024 * 1024 });
+      worker.postMessage({ type: 'start', runId, js: options.js, timeoutMs: timeout, modules: options.modules ?? {}, allowTools: !!options.tools, fileAccess: options.fileAccess, memoryLimitBytes: options.memoryLimitBytes ?? 32 * 1024 * 1024,
+        maxReadBytes:maxRead,maxStagedBytes: options.maxStagedBytes ?? 2 * 1024 * 1024 });
     }catch{stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its startup message.');}
   }) };
 }

@@ -25,14 +25,32 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
     source=built.outputFiles[0]!.text;
   }
   const broker: ComputeFileBroker = { revision:async()=>'r1',read:async()=>new Uint8Array([0,255]),list:async()=>['scratch/binary'],writeBatch:async()=>({revision:'r2'}) };
+  const readFrames:number[]=[];
   const client = createComputeWorkerClient(source, code => {
     const thread=new Worker(`const {parentPort}=require('node:worker_threads'); globalThis.fetch=()=>{throw new Error('Runtime network is forbidden')};globalThis.self={postMessage:m=>parentPort.postMessage(m),onmessage:null};parentPort.on('message',data=>self.onmessage?.({data}));\n${code}`,{eval:true});
-    const adapter={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,postMessage:(message:unknown)=>thread.postMessage(message),terminate:()=>{void thread.terminate();}};
+    const adapter={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,postMessage:(message:unknown)=>{
+      const frame=message as {type?:string;bytes?:Uint8Array};
+      if(frame.type==='read-frame')readFrames.push(frame.bytes!.byteLength);
+      thread.postMessage(message);
+    },terminate:()=>{void thread.terminate();}};
     thread.on('message',data=>adapter.onmessage?.({data} as MessageEvent));thread.on('error',()=>adapter.onerror?.({} as ErrorEvent));
     return adapter;
   });
   assert.deepEqual((await client.execute({js:'return Array.from(await fs.readFile("scratch/binary"));',files:broker,
     fileAccess:{read:['scratch/binary'],write:[],maxReads:1,maxWrites:0}})).result,[0,255]);
+  const longRead=new Uint8Array(512*1024);
+  for(let offset=0;offset<longRead.length;offset++)longRead[offset]=offset%251;
+  let longReads=0;
+  const readOnce={js:'const b=await fs.readFile("scratch/binary");return [b.length,b[196607],b[196608],b.at(-1)];',
+    files:{...broker,read:async()=>{longReads++;return longRead;}},
+    fileAccess:{read:['scratch/binary'],write:[],maxReads:1,maxWrites:0}};
+  readFrames.length=0;
+  await assert.rejects(client.execute({...readOnce,maxReadBytes:longRead.length-1}),{code:'LIMIT_EXCEEDED',effectState:'NONE'});
+  assert.deepEqual(readFrames,[]);
+  const observed=await client.execute({...readOnce,maxReadBytes:longRead.length});
+  assert.deepEqual(observed.result,[longRead.length,longRead[196607],longRead[196608],longRead.at(-1)]);
+  assert.deepEqual(readFrames,[192*1024,192*1024,128*1024]);
+  assert.equal(longReads,2,'each logical guest request reads the host file once');
   const access={read:[],write:[],maxReads:0,maxWrites:0};
   assert.equal((await client.execute({js:'return 6*7;',files:{...broker,
     read:async()=>assert.fail('Pure guest read source'),list:async()=>assert.fail('Pure guest listed source'),

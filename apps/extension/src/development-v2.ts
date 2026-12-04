@@ -422,7 +422,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   let outcome:ComputeResult;
   try{
     outcome=await engine.execute({
-      js:args.js,modules,signal:context.signal,maxStagedBytes:maxBytes,
+      js:args.js,modules,signal:context.signal,maxReadBytes:maxBytes,maxStagedBytes:maxBytes,
       timeoutMs:Math.max(1,Math.min(operationRemaining(),guestRemaining())),
       fileAccess:{read:readRules,write:writeRules,maxReads:maxReads-pins.length,maxWrites},
       files:{
