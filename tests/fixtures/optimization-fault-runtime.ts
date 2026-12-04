@@ -56,6 +56,7 @@ class FixtureObject {
   private legacySeed=false;
   private cumulativeMetrics:Record<string,number>={};
   private grantRevocation?: {beforeAuthorization: number; grantId: string; revision: number; adminCredential: string};
+  private dispatchGate?:{arrived:boolean;waiting:Promise<void>;release:()=>void};
   constructor(state:DurableObjectState,private readonly env:Env,private readonly kind:'registry'|'workspace') {
     this.state=stateWithFaults(state,this.plan);
     this.inner=this.create();
@@ -65,6 +66,22 @@ class FixtureObject {
   }
   async fetch(request:Request):Promise<Response> {
     const path=new URL(request.url).pathname;
+    if(path==='/__fixture_dispatch_gate'&&this.kind==='registry'){
+      const {action}=await request.json() as {action:string};
+      if(action==='arm'){
+        let release!:()=>void;
+        const waiting=new Promise<void>(resolve=>{release=resolve;});
+        this.dispatchGate={arrived:false,waiting,release};
+      }else if(action==='release'){
+        this.dispatchGate?.release();
+        this.dispatchGate=undefined;
+      }
+      return Response.json({arrived:this.dispatchGate?.arrived??false});
+    }
+    if(path==='/internal/dispatch'&&this.dispatchGate){
+      this.dispatchGate.arrived=true;
+      await this.dispatchGate.waiting;
+    }
     if(path==='/__fixture_grant_recovery'&&this.kind==='registry'){
       const {action,grantId}=await request.json() as {action:'snapshot'|'older-recovery';grantId?:string};
       const db=new SqlRecords(this.state.storage);

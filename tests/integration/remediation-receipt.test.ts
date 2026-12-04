@@ -424,20 +424,35 @@ for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} retir
 for(const native of [false,true])test(`REM-R17 ${native?'native':'legacy'} reserves eight queue slots beside one executing Operation`,
   {timeout:30000},async()=>{
     const {h,f,call:invoke}=await scopedFixture(false,native);
+    const gate=(action:string)=>h.internal(h.registry,'/__fixture_dispatch_gate',{action});
+    let flight:ReturnType<typeof h.browser>|undefined;
     try{
       const read=async(key=operationKey())=>(await invoke('read',{operationKey:key,files:[{path:'main.pjs'}]})).structuredContent;
-      const running=await read();
-      assert.equal(running.phase,'ADMITTED');
-      const operationId=String(running.operationId);
-      const poll=await h.browser(f,'poll',{waitMs:0});
-      assert.deepEqual((poll.operations as Array<{operationId:string}>).map(row=>row.operationId),[operationId]);
-      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
-      const queued=[];
+      const queued:string[]=[];
       for(let index=0;index<8;index++){
         const admission=await read();
         assert.equal(admission.phase,'ADMITTED',JSON.stringify(admission));
         queued.push(String(admission.operationId));
       }
+      const operationId=queued.shift()!;
+      await gate('arm');
+      flight=h.browser(f,'poll',{waitMs:0});
+      const checkUntil=Date.now()+2500;
+      while(!(await gate('status')).arrived){
+        assert.ok(Date.now()<checkUntil,'The dispatch permit request did not reach Registry.');
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      const duringAttempt=operationKey();
+      const blockedWhileAdmitted=await read(duringAttempt);
+      assert.equal(blockedWhileAdmitted.operationId,null);
+      assert.equal((blockedWhileAdmitted.error as {code:string}).code,'QUEUE_FULL');
+      await gate('release');
+      const poll=await flight;
+      assert.deepEqual((poll.operations as Array<{operationId:string}>).map(row=>row.operationId),[operationId]);
+      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+      const extra=await read(duringAttempt);
+      assert.equal(extra.phase,'ADMITTED');
+      queued.push(String(extra.operationId));
       const deniedKey=operationKey();
       const ninth=await read(deniedKey);
       assert.equal(ninth.operationId,null);
@@ -453,7 +468,11 @@ for(const native of [false,true])test(`REM-R17 ${native?'native':'legacy'} reser
       await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
       const next=await h.browser(f,'poll',{waitMs:0});
       assert.deepEqual((next.operations as Array<{operationId:string}>).map(row=>row.operationId),[queued[0]]);
-    }finally{await h.close();}
+    }finally{
+      await gate('release');
+      await flight?.catch(()=>{});
+      await h.close();
+    }
   });
 
 test('REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold',async()=>{

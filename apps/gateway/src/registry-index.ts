@@ -5,7 +5,7 @@ import { ApiError } from "./common.js";
 import { grantDueDates, grantEpochStatus, grantLifetimeValid, grantQuotaProjection, grantReservationDeadline } from './oauth-lifetime.js';
 import { CanonicalActivity, type ActivityStorageMode, type ActivityMigrationStatus, type ActivityPage } from "./activity-storage.js";
 import type {BaseChange} from './activity-source-capture.js';
-import {MAX_LIVE_WORKSPACE_OPERATIONS,MAX_PENDING_WORKSPACE_TERMINALS} from './operation-limits.js';
+import {MAX_PENDING_WORKSPACE_TERMINALS} from './operation-limits.js';
 type Event = Record<string,unknown>;
 type Key = { key: string };
 type Kind = "approval"|"grant"|"permit"|"terminal-notice"|"idempotency"|"workspace"|"agent"|"library";
@@ -356,7 +356,11 @@ export class RegistryIndex {
     if(!this.canonicalActivity||this.activityMode==='legacy')return true;
     return this.canonicalActivity.allowAdmission(maximum=>{
       const total=this.count('workspace');
-      const perWorkspace=MAX_LIVE_WORKSPACE_OPERATIONS+MAX_PENDING_WORKSPACE_TERMINALS;
+      // Earlier writers could add up to eight live Operations to the
+      // pending count. Current writers reserve each live receipt inside
+      // the same 128-slot bound, including the separate execution slot.
+      const historicalUnreservedOperations=8;
+      const perWorkspace=MAX_PENDING_WORKSPACE_TERMINALS+historicalUnreservedOperations;
       const examined=256;
       const excess=total-Math.floor(maximum/perWorkspace);
       if(excess<=0||excess>examined)return total*perWorkspace;

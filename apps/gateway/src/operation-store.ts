@@ -533,7 +533,9 @@ export class OperationStore<T extends StoredOperation> {
     if(!this.native)this.legacy();
     if(!this.accounting.ready)throw new ApiError('GATEWAY_DEGRADED','Workspace payload counter authority is being verified.',503);
     const table=this.native?TABLE:'operation_index_v1';
-    return this.db.query<{argSize:number;executionSlot:0|1}>(`SELECT b.argBytes AS argSize,o.leaseBlock AS executionSlot FROM ${table} o
+    // A persisted permit attempt is still queued until the dispatch commits.
+    return this.db.query<{argSize:number;executionSlot:0|1}>(`SELECT b.argBytes AS argSize,
+      (o.phase IN ('DISPATCHED','RUNNING')) AS executionSlot FROM ${table} o
       LEFT JOIN op_bytes_v1 b USING(key) WHERE o.active=1 ORDER BY o.sequence LIMIT ?`,MAX_LIVE_WORKSPACE_OPERATIONS+1).map(row=>{
       if(!Number.isSafeInteger(row.argSize)||row.argSize<0||row.executionSlot!==0&&row.executionSlot!==1)corrupt();
       return row;
