@@ -113,6 +113,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **AUTH-003.21** [Unit] Encode identical current and archived import bytes with one digest per file on the segment wire. Preserve the exact archive namespace and reconstruct the full write set within the existing request limit. Cases: `AUTH-003:compact-result-publication`, `AUTH-003:restricted-local-prestage`.
 - **AUTH-003.22** [Unit] The ordinary root broker verifies the staged Operation, exact consumed publication segment and original window under the current proof. A refreshed storage proof or local wall-clock rollback cannot extend the window of a queued transaction. Cases: `AUTH-003:ordinary-root-publication-fence`.
 - **AUTH-003.23** [Unit] After Firefox returns captured pixels, revalidate the current Grant and exact original source, preview document and segment before disclosure. Verify within the original capture flight and elapsed deadline without acquiring a new permit. Cases: `AUTH-003:post-capture-authority`, `AUTH-003:post-capture-deadline`.
+- **AUTH-003.24** [Unit] Recheck the original segment after the last awaited scope proof before invoking public POST, native Save or preview. A late or cancelled pre-invocation path preserves its evidence and cannot call the effect. Cases: `AUTH-003:post-window`, `AUTH-003:save-window`, `AUTH-003:preview-window`.
 
 **AUTH-004 — Results and recovery.** [Integration]
 - **AUTH-004.01** [Integration] Authorize operation_status/cancel_operation by original Connector/Grant/Workspace/gens & underlying op perm (no extra WRITE_SOURCE), even paused/offline; recheck pre-disclosure; revocation/reassignment blocks model access keeping operator receipts (I1,I6). Cases: `AUTH-004:original-scope`, `OP-002:projection-revocation`.
@@ -323,7 +324,8 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 **PREVIEW-005 — Viewport.** [Unit, Integration, Browser]
 - **PREVIEW-005.01** [Unit] Require PREVIEW_CONTROL, logical `200-4096 x 150-4096` px or reset:true, 5s def bound, measured logical/DPR/scale output, restore on detach/45s idle, keep over refresh & report viewportRecovery when batch aborts pre-reset (I4,I8). Cases: `PREVIEW-005:reset-geometry`.
 - **PREVIEW-005.02** [Integration] Serialize viewport operations inside Workspace queue (I2). Cases: `PREVIEW-005:serialized-viewport`.
-- **PREVIEW-005.03** [Browser] resize/reset geometry measurement. Cases: `CAP-002:packaged-geometry`.
+- **PREVIEW-005.03** [Browser] Measure resize, refresh and reset geometry in packaged Firefox. Cases: `CAP-002:packaged-geometry`.
+- **PREVIEW-005.04** [Unit] After an attested reload, bind viewport restoration to the verified preview document and the original unexpired refresh permit. Restore at most once without acquiring or spending another permit. If that window expires before restoration, retain the verified reload as a partial effect. Cases: `PREVIEW-005:restore-original-window`.
 
 
 ## Actual preview pixels (CAP)

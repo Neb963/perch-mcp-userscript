@@ -14,6 +14,7 @@ import { BrowserError, digest,type KeyValueStore } from '../../apps/extension/sr
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
 import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { retainSegmentPermit } from '../../apps/extension/src/segment-invocation.js';
 
 async function fixture(tool: string, args: Record<string,unknown>) {
   const store = new MemoryStore();
@@ -931,6 +932,48 @@ test('REM-R12 confirmed POST response survives body, formatting and receipt faul
     assert.deepEqual(f.permits,['public-post']);
     assert.equal((await f.vfs.localView()).revision.value,before);
     if(failure==='body-limit'||failure==='receipt')assert.equal(cancelled,true);
+  }
+});
+
+test('REM-R08 POST cannot dispatch after its original deadline or cancellation',async t=>{
+  let elapsed=0;
+  const wall=Date.now();
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>elapsed);
+  for(const delay of [4_999,5_000,5_001,'cancelled'] as const){
+    const path='scratch/post-result';
+    const f=await fixture('fetch_url',{requests:[{method:'POST',url:'https://example.com/data',path,body:'fixture',ifAbsent:true}]});
+    await f.store.set('perch:fetch-approved-hosts',['example.com']);
+    f.context.envelope.permissions.push('FETCH_POST');
+    const stop=new AbortController();
+    f.context.signal=stop.signal;
+    let delayed=false,posts=0;
+    f.context.permit=async kind=>{
+      f.permits.push(kind);
+      return retainSegmentPermit({issuedAt:wall,expiresAt:wall+5_000},()=>{},()=>false);
+    };
+    f.context.assertCurrent=async()=>{
+      if(f.permits[0]==='public-post'&&!delayed){
+        delayed=true;
+        if(delay==='cancelled')stop.abort();
+        else elapsed+=delay;
+      }
+    };
+    const result=executeDevelopment(f.context,undefined,async(_url,request)=>{
+      assert.equal(request?.method,'POST');
+      posts++;
+      return new Response('fixture response',{status:202});
+    });
+    if(delay===4_999){
+      assert.equal((await result as {status:string}).status,'SUCCEEDED');
+      assert.deepEqual(f.permits,['public-post','source-publication']);
+      assert.equal(new TextDecoder().decode(await (await f.vfs.localView()).read(path)),'fixture response');
+    }else{
+      await assert.rejects(result,{code:delay==='cancelled'?'CANCELLED':'TIMEOUT'});
+      assert.deepEqual(f.permits,['public-post']);
+      assert.ok(!(await f.vfs.localView()).files.some(file=>file.path===path));
+    }
+    assert.equal(posts,delay===4_999?1:0);
   }
 });
 

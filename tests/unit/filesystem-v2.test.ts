@@ -142,26 +142,34 @@ test('exact multi-file preflight, zero-byte scratch and protected native rename'
 });
 
 test('REM-R08 native publication rechecks the segment immediately after the durable dispatch await',async t=>{
-  let monotonic=0;
+  let monotonic=0,delay=0;
+  const wall=Date.now();
+  t.mock.method(Date,'now',()=>wall);
   t.mock.method(performance,'now',()=>monotonic);
   class DelayedDispatchStore extends MemoryStore {
     override async set<T>(key:string,value:T):Promise<void>{
       await super.set(key,value);
       if(key.includes(':journal:')&&value&&typeof value==='object'&&'state' in value&&value.state==='DISPATCHED')
-        monotonic+=5000;
+        monotonic+=delay;
     }
   }
-  const f=await fixture(1,new DelayedDispatchStore());
-  const scope={...f.scope,authorizePublication:async()=>{
-    const now=Date.now();
-    return retainSegmentPermit({issuedAt:now,expiresAt:now+5000},()=>{},()=>false);
-  }};
-  await assert.rejects(f.filesystem.run('write',{files:[{path:'src/segment.bin',encoding:'utf8',content:'fixture',ifAbsent:true}]},scope),
-    expectCode('TIMEOUT'));
-  assert.equal(f.files.has('segment.bin'),false);
-  const journals=(await f.store.list()).filter(key=>key.includes(':journal:'));
-  assert.equal(journals.length,1);
-  assert.equal((await f.store.get<{state:string}>(journals[0]!))?.state,'REJECTED');
+  for(delay of [4_999,5_000,5_001]){
+    const f=await fixture(1,new DelayedDispatchStore());
+    let permits=0;
+    const scope={...f.scope,authorizePublication:async()=>{
+      permits++;
+      const now=Date.now();
+      return retainSegmentPermit({issuedAt:now,expiresAt:now+5_000},()=>{},()=>false);
+    }};
+    const result=f.filesystem.run('write',{files:[{path:'src/segment.bin',encoding:'utf8',content:'fixture',ifAbsent:true}]},scope);
+    if(delay<5_000)await result;
+    else await assert.rejects(result,expectCode('TIMEOUT'));
+    assert.equal(permits,1);
+    assert.equal(f.files.has('segment.bin'),delay<5_000);
+    const journals=(await f.store.list()).filter(key=>key.includes(':journal:'));
+    assert.equal(journals.length,1);
+    assert.equal((await f.store.get<{state:string}>(journals[0]!))?.state,delay<5_000?'SUCCEEDED':'REJECTED');
+  }
 });
 
 test('REM-R08 expired scratch publication leaves staged bytes and the original pointer',async t=>{

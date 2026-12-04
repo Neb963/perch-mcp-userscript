@@ -201,6 +201,38 @@
       "description": "Verify that the original elapsed deadline fences pixel disclosure during final Grant revalidation"
     },
     {
+      "id": "AUTH-003:post-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R08 POST cannot dispatch after its original deadline or cancellation",
+      "description": "Count native fetch invocations and compare local destination bytes across the exact deadline"
+    },
+    {
+      "id": "AUTH-003:save-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/browser-core.test.ts",
+      "name": "REM-R08 Save rechecks the original window after the final scope proof",
+      "description": "Count native Save calls and verify the saved base and original durable checkpoint"
+    },
+    {
+      "id": "AUTH-003:preview-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "REM-R08 the native preview command uses the original window through its final scope proof",
+      "description": "Observe the bound native evaluate request across the exact deadline"
+    },
+    {
+      "id": "PREVIEW-005:restore-original-window",
+      "clauses": ["PREVIEW-005"],
+      "tier": "Unit",
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "REM-R08 a verified refresh restores its viewport only within the original segment window",
+      "description": "Observe an attested reload, actual iframe geometry and one spent original permit"
+    },
+    {
       "id": "AUTH-003:local-native-publication-deadline",
       "clauses": ["AUTH-003"],
       "tier": "Unit",

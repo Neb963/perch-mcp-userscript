@@ -6,6 +6,7 @@ import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import { FilesystemV2, type FilesystemCallScope } from '../../apps/extension/src/filesystem-v2.js';
 import { developmentInfo, saveDevelopment } from '../../apps/extension/src/development-save.js';
 import type { DevelopmentContext } from '../../apps/extension/src/development-v2.js';
+import { retainSegmentPermit } from '../../apps/extension/src/segment-invocation.js';
 import { ChunkStore, MemoryStore } from '../../apps/extension/src/storage.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, copyArrayBuffer, decodeText, digest, equalBytes, isUint8Array, utf8, type NativeSnapshot } from '../../apps/extension/src/native-types.js';
 function fixture(opts:{externalWritesVerified?:boolean}={}){let pjs='animal\n  otter\n';let html='<h1>Fixture</h1>\n';let draft='';const files=new Map<string,Uint8Array>([['empty.bin',new Uint8Array()],['bytes.bin',new Uint8Array([0,255,1,128,10])]]);const page={userOwnsThisGenerator:true,userCanSaveThisGenerator:()=>true,app:{data:{generator:{id:123,name:'fixture',publicId:'public-fixture'}},userOwnsThisGenerator:true,saveGenerator:async()=>({status:'saved'})},modelTextEditor:{state:{readOnly:false},getValue:()=>pjs,setValue:(v:string)=>{pjs=v;},isClean:()=>false},outputTemplateEditor:{state:{readOnly:false},getValue:()=>html,setValue:(v:string)=>{html=v;},isClean:()=>false},srcState:{ready:async()=>{},idle:async()=>{},getDraftId:()=>draft,list:()=>Object.fromEntries([...files.entries()].map(([path,bytes])=>[path,{size:bytes.length}])),readFile:(path:string)=>files.get(path)!,writeFile:(path:string,bytes:Uint8Array)=>{files.set(path,bytes.slice());},deleteFile:(path:string)=>{files.delete(path);},isDirty:()=>true,hasPending:()=>false},aiAgentActivityState:()=>({active:false,unknown:false,reason:'',queueHeldOnly:false}),__aiGeneratorGuard:{blocked:()=>false},__editorReady:true,__draftChoiceSettled:true,currentInterfaceMode:'edit',perchanceSaveState:'unsaved'};const adapter=new NativeAdapter(page,opts);const store=new MemoryStore();const vfs=new VirtualFileSystem(adapter,store,'fixture');const filesystem=new FilesystemV2(vfs);const scope:FilesystemCallScope={target:'w2.fixture.1.1',grantId:'grant',operationId:crypto.randomUUID(),assertCurrent:async()=>{},authorizePublication:async()=>{}};const boundFs=async()=>{const boundVfs=await VirtualFileSystem.openBound(adapter,store,{workspaceId:'fixture',installationId:'inst',assignmentGeneration:1,bindingGeneration:1,epoch:1,generatorId:'123',draftId:''},{assertCurrent:()=>undefined});return{boundVfs,fs:new FilesystemV2(boundVfs)};};const devContext=(tool:'generator_info'|'save_generator',args:Record<string,unknown>={},permissions=('READ_SOURCE,WRITE_SOURCE,SAVE'.split(',') as ('READ_SOURCE'|'WRITE_SOURCE'|'SAVE')[])):DevelopmentContext=>({envelope:{version:2,operationId:crypto.randomUUID(),operationKey:'k2.1795000000000.11111111-1111-4111-8111-111111111111',workspaceId:'fixture',connectorId:'conn',target:'w2.fixture.1.1',grantId:'grant',assignmentGeneration:1,bindingGeneration:1,epoch:1,bindingRevision:1,policyRevision:1,permissionRevision:1,tabInstanceId:'tab',deadlineMs:Date.now()+60000,tool,args,permissions,traceId:'trace'},vfs,signal:new AbortController().signal,assertCurrent:async()=>{},permit:async()=>{},recordStep:async()=>{},additional:async()=>{}});return{page,files,adapter,vfs,store,filesystem,scope,boundFs,devContext,manualPjs:(v:string)=>{pjs=v;},switchDraft:(v:string)=>{draft=v;}};}
@@ -257,6 +258,38 @@ test('durable native Save dispatch survives loss and blocks automatic replay',as
  const independent=await f.vfs.writeBatch([{path:'scratch/independent.txt',bytes:utf8.encode('safe')}]);
  assert.equal(independent.status,'SUCCEEDED');
  assert.equal(calls,1);
+});
+test('REM-R08 Save rechecks the original window after the final scope proof',async t=>{
+ let elapsed=0;
+ const wall=Date.now();
+ t.mock.method(Date,'now',()=>wall);
+ t.mock.method(performance,'now',()=>elapsed);
+ for(const delay of [4_999,5_000,5_001]){
+  const f=fixture({externalWritesVerified:true});
+  const base=await f.adapter.snapshot();
+  f.manualPjs('intended Save fixture');
+  const intended=await f.adapter.snapshot();
+  const context=f.devContext('save_generator',{});
+  const journal=f.vfs.prefix+':journal:'+context.envelope.operationId;
+  let saved=base,calls=0,permits=0,delayed=false;
+  context.permit=async kind=>{
+   assert.equal(kind,'save');
+   permits++;
+   return retainSegmentPermit({issuedAt:wall,expiresAt:wall+5_000},()=>{},()=>false);
+  };
+  context.assertCurrent=async()=>{
+   const state=(await f.store.get<{state:string}>(journal))?.state;
+   if(state==='DISPATCHED'&&!delayed){delayed=true;elapsed+=delay;}
+  };
+  f.page.app.saveGenerator=async()=>{calls++;saved=intended;return {status:'saved'};};
+  const result=saveDevelopment({intendedSourceRevision:intended.revision,expectedSavedRevision:base.revision},context,async()=>saved);
+  if(delay<5_000)assert.equal((await result).status,'SUCCEEDED');
+  else await assert.rejects(result,{code:'TIMEOUT'});
+  assert.equal(permits,1);
+  assert.equal(calls,delay<5_000?1:0);
+  assert.equal(saved.revision,delay<5_000?intended.revision:base.revision);
+  assert.equal((await f.store.get<{state:string}>(journal))?.state,delay<5_000?'SUCCEEDED':'REJECTED');
+ }
 });
 test('verified native Save and concurrent manual edits preserve two revisions',async()=>{
  const f=fixture({externalWritesVerified:true});const before=await f.adapter.snapshot();

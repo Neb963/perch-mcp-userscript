@@ -227,6 +227,14 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
         const resizedData = payloadOf(resized);
         assert.equal(resizedData.width, vw);
         assert.equal(resizedData.height, vh);
+        if (vw === 390) {
+          const refreshed = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_refresh', {
+            target: dev.target,
+            operationKey: `k2.${Date.now()}.${randomUUID()}`,
+          });
+          assert.equal(refreshed.structuredContent.phase, 'SUCCEEDED', JSON.stringify(refreshed));
+          assert.equal(await h.evalPage('document.querySelector("#outputIframeEl").style.width'), '390px');
+        }
 
         const capScaled = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
           target: dev.target,

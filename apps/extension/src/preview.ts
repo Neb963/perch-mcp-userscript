@@ -5,7 +5,8 @@ export interface PreviewReceipt extends PreviewDiagnostics { appliedRevision?: s
 export interface PreviewEffectScope {
   signal: AbortSignal;
   assertCurrent(): Promise<void>;
-  onDispatch(): void;
+  onDispatch(effect: 'reload' | 'evaluate' | 'viewport'): void;
+  onRefreshVerified?(epoch: number): void;
 }
 export interface PreviewBridge {
   /** Live, zero-source-mutation native protocol probe before first use. */
@@ -283,6 +284,7 @@ export class PreviewAdapter {
     this.syncAttestationFrame();
     this.appliedRevision = expected; this.generation = receipt.previewGeneration;
     this.attested.add('refresh');
+    effect?.onRefreshVerified?.(receiptEpoch);
     if (this.viewport) await this.setViewport(this.viewport.width, this.viewport.height, false, effect);
     return { ...receipt, ...await this.freshness() };
   }
@@ -416,7 +418,7 @@ export class PreviewAdapter {
     if (reset) {
       if (effect) await effect.assertCurrent();
       if (this.options.frame() !== frame) throw new ExecutionError('STALE_EPOCH', 'Native iframe changed before viewport reset.');
-      effect?.onDispatch();
+      effect?.onDispatch('viewport');
       if (this.viewportResetTimer) clearTimeout(this.viewportResetTimer);
       this.viewportResetTimer=undefined;
       const before = this.original?.frame === frame ? this.nativeBaseline : undefined;
@@ -446,7 +448,7 @@ export class PreviewAdapter {
     if (effect) await effect.assertCurrent();
     if (this.options.frame() !== frame)
       throw new ExecutionError('NATIVE_CONFLICT', 'Native iframe changed before viewport mutation.');
-    effect?.onDispatch();
+    effect?.onDispatch('viewport');
     const priorStyle = frame.getAttribute('style');
     const priorViewport = this.original?.frame === frame ? this.viewport : undefined;
     if (!this.original || this.original.frame !== frame) {
@@ -648,7 +650,7 @@ export class NativeProtocolPreviewBridge implements PreviewBridge {
         return;
       }
       signal?.addEventListener('abort',aborted,{once:true});
-      try {effect?.onDispatch();} catch(error){finish(error);return;}
+      try {effect?.onDispatch('evaluate');} catch(error){finish(error);return;}
       try{view.postMessage({command:'evaluateJs',callerId,js},origin)}catch{finish(new ExecutionError('UNSUPPORTED_INTERFACE','Browser refused the fixed native preview command.'))}
     });
   }
@@ -757,7 +759,7 @@ export class NativeProtocolPreviewBridge implements PreviewBridge {
     if(previous&&('value' in previous?previous.writable===false:!previous.set))throw new ExecutionError('UNSUPPORTED_INTERFACE','Native preamble hook is not writable.');
     this.busy=true;
     try{
-      effect?.onDispatch();
+      effect?.onDispatch('reload');
       this.page.__aiAgentPreambleJs=diagnosticPreamble(generation)+(preambleJs===undefined?'':`\n${preambleJs}\n`);
       await deadline(Promise.resolve((this.page.hardReloadOutputIframe as ()=>unknown).call(this.page)),30000,effect?.signal);
       let d:NativeDiagnosticSnapshot|undefined;

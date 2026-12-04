@@ -460,6 +460,11 @@ test('REM-R08 the Registry clamps the original segment to its exact shorter leas
     await h.browser(f,'poll',{waitMs:0});
     await h.browser(f,'reply',{operationId,phase:'RUNNING'});
     const lease=await h.internal(ws,'/__fixture_narrow_lease',{remaining:4000});
+    const history=()=>h.internal(h.registry,'/__fixture_segment_history',{operationId});
+    const before=await history();
+    await assert.rejects(h.browser(f,'segment',{operationId,action:{index:0},
+      segment:{sequence:128,kind:'source-publication',digest:'a'.repeat(64)}}),/INVALID_INPUT/);
+    assert.deepEqual(await history(),before);
     const permit=await h.browser(f,'segment',{operationId,action:{index:0},
       segment:{sequence:0,kind:'source-publication',digest:'a'.repeat(64)}});
     assert.equal(permit.operationId,operationId);

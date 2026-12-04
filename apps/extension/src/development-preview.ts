@@ -327,7 +327,8 @@ export class DevelopmentPreview {
         throw new BrowserError('STORAGE_CORRUPT', 'Restricted preview token is invalid.');
       privateToken = preflight.token;
     }
-    let dispatched = false;
+    const dispatched=new Set<'reload'|'evaluate'|'viewport'>();
+    let dispatchEpoch=initialEpoch,refreshVerified=false;
     let result: Record<string,unknown>;
     try {
       try {
@@ -339,23 +340,38 @@ export class DevelopmentPreview {
             if ((await context.vfs.adapter.snapshot()).revision !== expected.revision)
               throw new BrowserError('STALE_REVISION','Native draft changed before preview dispatch.');
             await assertActive();
-            if (name!=='page_refresh' && initialEpoch!==this.observeEpoch())
+            permit?.assertCurrent('preview-effect');
+            if (dispatchEpoch!==this.observeEpoch())
               throw new BrowserError('STALE_EPOCH','Preview document changed before dispatch.');
           },
-          onDispatch: () => {
-            if(preview&&initialEpoch!==this.observeEpoch())
+          onDispatch: effect => {
+            if(dispatchEpoch!==this.observeEpoch())
               throw new BrowserError('STALE_EPOCH','Preview document changed before invocation.');
-            permit?.consume('preview-effect');
-            dispatched = true;
+            const allowed=effect==='reload'?name==='page_refresh':
+              effect==='evaluate'?name==='page_eval':
+              name==='set_viewport_size'||refreshVerified;
+            if(!allowed||dispatched.has(effect))
+              throw new BrowserError('SCOPE_DENIED','The preview effect is outside the original invocation.');
+            if(dispatched.size)permit?.assertCurrent('preview-effect');
+            else permit?.consume('preview-effect');
+            dispatched.add(effect);
+          },
+          onRefreshVerified: epoch => {
+            if(!dispatched.has('reload')||refreshVerified||epoch!==this.observeEpoch())
+              throw new BrowserError('STALE_EPOCH','The verified reload does not identify the current preview document.');
+            dispatchEpoch=epoch;
+            refreshVerified=true;
           },
         }) as Record<string,unknown>;
       } catch (error) {
-        if (!dispatched) {
+        if (!dispatched.size) {
           if (error instanceof ExecutionError && error.effectState !== 'NONE')
             throw new ExecutionError(error.code,error.message);
           throw error;
         }
         if (error instanceof ExecutionError && error.effectState!=='NONE') throw error;
+        if (refreshVerified&&!dispatched.has('viewport'))
+          throw new ExecutionError('PARTIAL_EFFECT','The preview reload verified before viewport restoration could run.','PARTIAL');
         throw new ExecutionError('EFFECT_UNKNOWN','Preview call requires read-only reconciliation.','UNKNOWN');
       }
       this.record(result);
@@ -367,7 +383,7 @@ export class DevelopmentPreview {
           const encoded = payload[1] ? payload[2]! : bytesToBase64(utf8.encode(decodeURIComponent(payload[2]!)));
           const assertResultCurrent = async () => {
             await assertActive();
-            if (initialEpoch !== this.observeEpoch())
+            if (dispatchEpoch !== this.observeEpoch())
               throw new BrowserError('STALE_EPOCH', 'Preview document changed before result publication.');
           };
           await assertResultCurrent();
