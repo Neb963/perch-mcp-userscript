@@ -382,18 +382,27 @@ test("credential recovery retains inert identity evidence so an older held write
 });
 
 test("SQL cursor budgets do not scale with terminal history while idle or active", async () => {
-  const h = await createCapacityHarness(1);
+  const h = await createCapacityHarness(1,{}, {entryPoint:'tests/fixtures/optimization-runtime.ts'});
   try {
     const f = h.fixtures[0]!;
     const stub = h.wns.get(h.wns.idFromName(f.workspaceId));
     const usage = async () => await h.internal(stub,"/internal/sql-usage",{}) as unknown as {reads:number;writes:number;unmetered:number;statements:number};
     const registryUsage=async()=>await h.internal(h.registry,"/internal/sql-usage",{}) as unknown as {reads:number;writes:number;unmetered:number;statements:number};
+    const requestUsage=async()=>await h.internal(stub,'/__fixture_metrics',{}) as unknown as {
+      requestSqlReads:number;requestSqlWrites:number;requestSqlStatements:number;alarmInvocations:number;
+    };
     const measure = async (fn:()=>Promise<unknown>) => {
-      const before=await usage(); await fn(); const after=await usage();
-      assert.equal(after.unmetered,0,"real SQL cursors must be metered");
-      // The same instance must serve both samples; do not mistake an eviction for a reduction.
-      assert.ok(after.statements>=before.statements);
-      return {reads:after.reads-before.reads,writes:after.writes-before.writes};
+      const aggregateBefore=await usage();
+      const before=await requestUsage();
+      await fn();
+      const after=await requestUsage();
+      const aggregateAfter=await usage();
+      assert.equal(aggregateAfter.unmetered,0,"real SQL cursors must be metered");
+      assert.ok(aggregateAfter.statements>aggregateBefore.statements);
+      assert.ok(after.requestSqlStatements>before.requestSqlStatements,"Each sample must meter the request's SQL");
+      const reads=after.requestSqlReads-before.requestSqlReads,writes=after.requestSqlWrites-before.requestSqlWrites;
+      const alarmInvocations=after.alarmInvocations-before.alarmInvocations;
+      return {reads,writes,alarmInvocations,aggregateReads:aggregateAfter.reads-aggregateBefore.reads};
     };
     const idle=()=>h.browser(f,"poll",{waitMs:0});
     const idleBefore=await measure(idle);
