@@ -1,6 +1,6 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `dc77d343be8ebbae771c5256625c4868838402a3`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `a2b2f1fdc4b58b59648a096d15b94c0ac3667af0`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
@@ -11,7 +11,7 @@
 - [x] Inventory predecessor late observations in both storage authorities. Preserve the exact receipts and last safe cursor across restart. The tested Worker storage predecessor can still read the retained state.
 - [x] Repair post-Pause claim release warnings and background release of an unpublished claim. Neither repair gives stale work authority over a replacement session or pairing.
 - [x] Use the retained digest in late acknowledgements and preserve owner lookup by earlier digests. Recheck acknowledged bytes before restart projection and preserve conflicting journals without starving independent delivery.
-- [ ] Qualify the exact packaged R14 and R15 deadline, owner archive, two-receipt restart, capacity refusal, and mixed-binary schedules. The hosted fixture now tests both mixed directions. Local Firefox crashed before Setup activation.
+- [ ] Qualify the exact packaged R14 and R15 deadline, owner archive, two-receipt restart, capacity refusal, and mixed-binary schedules. The hosted fixture covers both mixed directions. A separate exact Browser case combines Pause, revocation and an original-document Save receipt. Local Firefox crashed before Setup activation.
 - [ ] Qualify R01 stale preflight, real navigation, Port replacement and receipt-only teardown across restart. Hosted packaged navigation passed. Both Workerd modes confirm an exact release retry, and Firefox reports an unconfirmed release if the original Port acknowledgement fails.
 - [ ] Complete the R09 original browser journal proof and append-only migration. Existing bounded Workspace and Registry reviews preserve Holds when proof is absent or contradictory.
 - [ ] Complete the R66 causal matrix across Pause and restart and the R31 bounded publication and compute view. The deadline trace, exact manifest recheck and cached compute proof count passed their focused controls.
