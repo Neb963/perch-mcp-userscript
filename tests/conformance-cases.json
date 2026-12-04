@@ -71,7 +71,7 @@
       "tier": "Integration",
       "file": "tests/integration/remediation-running-ack.test.ts",
       "name": "REM-R15 late contradictions survive exact retries, restart and UTF-8 evidence exhaustion",
-      "description": "Retain success and rejection in both orders across restart with a stable canonical UNKNOWN and recovery restricted to the administrator"
+      "description": "Retain success and rejection in both orders across restart, preserve canonical UNKNOWN, and expose observation bodies only through exact administrator recovery."
     },
     {
       "id": "OP-002:late-evidence-capacity",

@@ -743,8 +743,7 @@ export class Workspace {
     const resultAvailability=resultUnavailableReason==='EXPIRED'?'EXPIRED':
       resultUnavailableReason==='RETENTION_CAPACITY'||resultUnavailableReason==='ADAPTER_LIMIT'?'TOO_LARGE':
       resultUnavailableReason?'UNAVAILABLE':undefined;
-    const evidence=op.lateEvidenceTracked?this.operationEvidence.read(op.operationId,true):undefined;
-    const lateObservation=op.lateObservation??evidence?.first;
+    const evidence=op.lateEvidenceTracked?this.operationEvidence.read(op.operationId):undefined;
     const receipt = {
       operationId: op.operationId,
       ...(op.target ? {contractVersion: 2, target: op.target, operationKey: op.operationKey,
@@ -764,7 +763,6 @@ export class Workspace {
       bindingRevision: op.bindingRevision,
       ...(exposedReadTimeout(op)&&result?.error?{executionError:result.error}:{}),
       ...(op.resolution ? { resolution: op.resolution } : {}),
-      ...(lateObservation!==undefined?{lateObservation}:{}),
       ...(evidence?{lateEvidence:{observations:evidence.observations,
         verifiedOutcome:evidence.observations.some(observation=>observation.phase==='SUCCEEDED'),
         verifiedEffect:op.mutating&&evidence.observations.some(observation=>observation.effectState==='VERIFIED'),

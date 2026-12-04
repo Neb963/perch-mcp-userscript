@@ -30,9 +30,10 @@ export async function createCapacityHarness(
   const base = "https://capacity.test",
     bootstrap = "capacity-test-".padEnd(64, "x");
   let runtimeBindings = budgetOverrides;
+  let runtimeScript = bundle.outputFiles[0]!.text;
   const createRuntime = () => new Miniflare({ cf: false, outboundService: () => { throw new Error("OFFLINE_FIXTURE_NETWORK_DENIED"); },
     modules: true,
-    script: bundle.outputFiles[0]!.text,
+    script: runtimeScript,
     compatibilityDate: "2026-07-30",
     compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
     ...(fixtureOptions.directHttp ? {unsafeDirectSockets:[{host:'127.0.0.1',port:0,proxy:true}]} : {}),
@@ -273,10 +274,11 @@ export async function createCapacityHarness(
   }
   return {
     get mf() { return mf; },
-    async restart(bindings = runtimeBindings) {
+    async restart(bindings = runtimeBindings, script = runtimeScript) {
       if (!fixtureOptions.persistDirectory) throw new Error("Restart requires explicit isolated persistence.");
       await mf.dispose();
       runtimeBindings = bindings;
+      runtimeScript = script;
       mf = createRuntime();
       await mf.ready;
       rns = await mf.getDurableObjectNamespace("REGISTRY");

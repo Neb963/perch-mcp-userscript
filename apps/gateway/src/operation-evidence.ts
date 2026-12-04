@@ -11,7 +11,7 @@ type SenderKind='LEASE'|'COMPLETION'|'LEGACY';
 type Metadata=Record<string,string|number|null>&{
   digest:string;scopeDigest:string;source:SenderKind;phase:string;effectState:string|null;recordedAt:number|null;
 };
-type Entry=Metadata&{ordinal:number;body:string|null};
+type Entry=Metadata&{ordinal:number};
 
 export function evidenceDigest(value:unknown):string {
   try{return versionedReceiptDigest(value);}
@@ -137,19 +137,17 @@ export class OperationEvidence {
       operationId,digest,ordinal,scopeDigest,source,phase,effect,recordedAt,body).length===1;
   }
 
-  read(operationId:string,includeFirst=false):{observations:Metadata[];rejected?:Metadata;first?:unknown} {
-    const rows=this.db.query<Entry>(`SELECT digest,ordinal,scopeDigest,source,phase,effectState,recordedAt,
-      CASE WHEN ? AND ordinal=1 THEN body ELSE NULL END AS body
-      FROM operation_evidence_entry_v1 WHERE operationId=? ORDER BY ordinal LIMIT ?`,Number(includeFirst),operationId,maxObservations+3);
+  read(operationId:string):{observations:Metadata[];rejected?:Metadata} {
+    const rows=this.db.query<Entry>(`SELECT digest,ordinal,scopeDigest,source,phase,effectState,recordedAt
+      FROM operation_evidence_entry_v1 WHERE operationId=? ORDER BY ordinal LIMIT ?`,operationId,maxObservations+3);
     if(rows.length>maxObservations+2)throw new Error('SQLITE_RECORD_CORRUPT');
     const observations:Metadata[]=[];
-    let rejected:Metadata|undefined,first:unknown;
-    for(const {ordinal,body,...metadata} of rows){
+    let rejected:Metadata|undefined;
+    for(const {ordinal,...metadata} of rows){
       if(!ordinal)rejected=metadata;
       else observations.push(metadata);
-      if(ordinal===1&&body!==null)first=JSON.parse(body);
     }
-    return {observations,...(rejected?{rejected}:{}),...(first!==undefined?{first}:{})};
+    return {observations,...(rejected?{rejected}:{})};
   }
 
   readEntry(operationId:string,digest:string,legacy?:unknown):{observation:Metadata;result:unknown}|undefined {

@@ -144,6 +144,8 @@ test('REM-R15 late contradictions survive exact retries, restart and UTF-8 evide
       assert.equal(retained.phase,original.status);
       assert.equal(retained.effectState,partial?'PARTIAL':'UNKNOWN');
       assert.equal((retained.data as {error:{message:string}}).error.message,original.error.message);
+      assert.equal(Object.hasOwn(retained,'lateObservation'),false,
+        'Original-Grant status returns observation metadata without any individually recoverable body.');
       const evidence=retained.lateEvidence as {observations:Array<{digest:string;scopeDigest:string}>;
         rejected:{digest:string};verifiedOutcome:boolean;verifiedEffect:boolean;contradictory:boolean};
       assert.deepEqual(evidence.observations.map(row=>row.digest),ordered.map(versionedReceiptDigest));
@@ -154,6 +156,7 @@ test('REM-R15 late contradictions survive exact retries, restart and UTF-8 evide
       assert.equal(evidence.contradictory,true);
       assert.equal((await send(original)).terminalAccepted,true);
       const receiptUrl=(digest:string)=>`${route}/recovery?operationId=${operationId}&receiptDigest=${encodeURIComponent(digest)}`;
+      assert.deepEqual((await h.get(receiptUrl(evidence.observations[0]!.digest))).result,first);
       const exported=await h.get(receiptUrl(versionedReceiptDigest(nearCapacity)));
       assert.deepEqual(exported.result,nearCapacity);
       assert.equal(exported.operationId,operationId);
