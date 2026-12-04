@@ -186,11 +186,23 @@ export type HistoricalHoldDispatchCheck = {
 };
 export type HistoricalHoldDispatchReview={verdict:'UNAVAILABLE'|'CONTRADICTORY'}|
   {verdict:'MATCHED';dispatchIdentity:string;segmentDigest:string;segmentCount:number};
+type ResolutionIntent = {
+  idempotencyKey: string;
+  expectedRevision: number;
+  submittedRevision?: string;
+  submittedEvidence?: string;
+};
 type ResolutionRecord={resolvedByOperator:boolean;observedRevision:string;observedDigest:string;evidence:string;
-  epoch?:number;bindingRevision?:number;timestamp:number;workspaceAppliedAt?:number};
-function resolutionEvidence(record:ResolutionRecord):Omit<ResolutionRecord,'workspaceAppliedAt'> {
-  const {workspaceAppliedAt:_,...original}=record;
+  epoch?:number;bindingRevision?:number;timestamp:number;workspaceAppliedAt?:number;intent?:ResolutionIntent};
+const resolutionAdminPath=/^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/resolve$/;
+function resolutionEvidence(record:ResolutionRecord):Omit<ResolutionRecord,'workspaceAppliedAt'|'intent'> {
+  const {workspaceAppliedAt:_,intent:__,...original}=record;
   return original;
+}
+function resolutionText(value: unknown, field: string, limit: number): string {
+  const normalized = str(value, field, limit).trim();
+  if (!normalized) throw new ApiError('INVALID_INPUT', 'Resolution text must contain non-whitespace evidence.');
+  return normalized;
 }
 export interface AuthProps {
   contractVersion?: 2;
@@ -1889,11 +1901,16 @@ export class Registry {
         : "POST";
     if (request.method !== expectedMethod)
       throw new ApiError("INVALID_INPUT", expectedMethod + " required.", 405);
-    const b = await parseBody(request),
-      key = id(request.headers.get("Idempotency-Key"), "Idempotency-Key"),
-      requestHash = await digest(
-        canonical({ path, method: request.method, body: b }),
-      );
+    const raw=await parseBody(request),resolving=resolutionAdminPath.test(path);
+    const b=resolving?{...raw,observedRevision:resolutionText(raw.observedRevision,'observedRevision',256),
+      evidence:resolutionText(raw.evidence,'evidence',512)}:raw;
+    const key=id(request.headers.get('Idempotency-Key'),'Idempotency-Key');
+    const requestHash=await digest(canonical({path,method:request.method,body:b}));
+    const rawResolutionHash=resolving&&(b.observedRevision!==raw.observedRevision||b.evidence!==raw.evidence)
+      ?await digest(canonical({path,method:request.method,body:raw})):undefined;
+    const resolutionIntent=resolving?{idempotencyKey:key,expectedRevision:Number(b.expectedRevision),
+      ...(rawResolutionHash&&b.observedRevision!==raw.observedRevision?{submittedRevision:raw.observedRevision as string}:{}),
+      ...(rawResolutionHash&&b.evidence!==raw.evidence?{submittedEvidence:raw.evidence as string}:{})}:undefined;
     const upgrade = request.method === 'POST' && /^\/api\/v1\/admin\/connectors\/([A-Za-z0-9_-]{1,128})\/upgrade$/.exec(path);
     if (upgrade) {
       this.assertManagementKey(key);
@@ -1915,7 +1932,7 @@ export class Registry {
           "idempotency/" + key,
         );
       if (idem && idem.expires > Date.now()) {
-        if (idem.hash !== requestHash)
+        if (idem.hash !== requestHash&&(!rawResolutionHash||idem.hash!==rawResolutionHash))
           throw new ApiError(
             "IDEMPOTENCY_CONFLICT",
             "Idempotency key was used for a different request.",
@@ -1930,7 +1947,7 @@ export class Registry {
           "Management idempotency budget reached; wait for expiration.",
           429,
         );
-      const result = this.writeAdmin(path, b, c);
+      const result = this.writeAdmin(path,b,c,resolutionIntent);
       // Migration may atomically fence old binaries. Preserve its newer
       // persisted schema marker when bumping the management revision.
       if(path==="/api/v1/admin/storage/step")c.schemaVersion=this.core().schemaVersion;
@@ -2512,7 +2529,8 @@ export class Registry {
       const [,workspaceId,operationId]=operationResolution;
       const stored=this.db.get<ResolutionRecord>('resolution/'+workspaceId+'/'+operationId);
       if(!stored)throw new ApiError('NOT_FOUND','The original Workspace resolution is unavailable.',404);
-      return json({workspaceId,operationId,resolution:resolutionEvidence(stored),workspaceApplied:stored.workspaceAppliedAt!==undefined});
+      return json({workspaceId,operationId,resolution:resolutionEvidence(stored),workspaceApplied:stored.workspaceAppliedAt!==undefined,
+        ...(stored.intent?{intent:{idempotencyKey:stored.intent.idempotencyKey,expectedRevision:stored.intent.expectedRevision}}:{})});
     }
     const terminalRecovery=/^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/terminal-reconciliation$/.exec(path);
     if(terminalRecovery){
@@ -2572,6 +2590,7 @@ export class Registry {
     path: string,
     b: Record<string, unknown>,
     c: Core,
+    resolutionIntent?:ResolutionIntent,
   ): unknown {
     const prefix = "/api/v1/admin/";
     if (path === prefix + 'legacy/reset') {
@@ -2807,8 +2826,7 @@ export class Registry {
       this.db.put("workspace/" + w.id, w);
       return a;
     }
-    const resolutionMatch =
-      /^\/api\/v1\/admin\/workspaces\/([a-zA-Z0-9_-]+)\/resolve$/.exec(path);
+    const resolutionMatch=resolutionAdminPath.exec(path);
     if (resolutionMatch) {
       fields(b, [
         "expectedRevision",
@@ -2829,8 +2847,9 @@ export class Registry {
         // the epoch again or treating a second request as a new resolution.
         if(b.acknowledgeUncertainty!==true || prior.epoch!==b.epoch ||
            prior.bindingRevision!==b.bindingRevision ||
-           prior.observedRevision!==b.observedRevision ||
-           prior.observedDigest!==b.observedDigest || prior.evidence!==b.evidence)
+           (prior.intent!==undefined&&prior.intent.expectedRevision!==b.expectedRevision) ||
+           prior.observedRevision.trim()!==b.observedRevision ||
+           prior.observedDigest!==b.observedDigest || prior.evidence.trim()!==b.evidence)
           throw new ApiError("CONFLICT","Prior resolution differs; inspect authoritative state.",409);
         return {workspaceId:w.id,operationId,epoch:b.epoch,
           bindingRevision:b.bindingRevision,resolution:resolutionEvidence(prior),workspaceRevision:w.revision};
@@ -2876,7 +2895,7 @@ export class Registry {
         const reserved = this.db.get<{ operationId: string }>(key);
         if (reserved?.operationId === operationId) this.db.delete(key);
       }
-      this.db.put("resolution/" + w.id + "/" + operationId, resolution);
+      this.db.put("resolution/" + w.id + "/" + operationId,{...resolution,intent:resolutionIntent});
       this.catalog.resolveActivity(w.id,operationId,resolution);
       const noticeKey = "terminal-notice/" + w.id + "/" + operationId,
         notice = this.db.get<{

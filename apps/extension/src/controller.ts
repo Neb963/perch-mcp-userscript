@@ -918,12 +918,16 @@ export class BrowserController {
     if (
       !/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId) ||
       !/^[A-Za-z0-9_-]{1,128}$/.test(operationId) ||
+      !Number.isSafeInteger(operation.epoch)||!Number.isSafeInteger(operation.bindingRevision)||
       !operation.operatorEvidence.trim()
     )
       throw new Error("Exact operation and inspection evidence required.");
     await this.pause();
+    const resolutionGeneration=this.connectionGeneration;
+    const resolutionCurrent=()=>this.connectionGeneration===resolutionGeneration&&!this.executing;
     const workspace = await this.transport.request('GET','/api/v1/admin/workspaces/'+workspaceId) as Record<string,unknown>;
-    if(workspace?.id!==workspaceId)throw new BrowserError('SCOPE_DENIED','The original Workspace could not be verified.');
+    if(workspace?.id!==workspaceId||!Number.isSafeInteger(workspace.revision))
+      throw new BrowserError('SCOPE_DENIED','The original Workspace could not be verified.');
     const assigned = (workspace?.binding ||
       (workspace?.recoveryBinding as {binding?:unknown}|undefined)?.binding) as NativeIdentity|undefined;
     const nativeIdentity=await this.adapter.identity();
@@ -969,26 +973,40 @@ export class BrowserController {
     const operatorEvidence=(nativeOnly?
       "Legacy v1: native source only; retired standalone local files unavailable. ":"")+
       operation.operatorEvidence.trim();
+    const body={
+      expectedRevision:workspace.revision,operationId,epoch:operation.epoch,bindingRevision:operation.bindingRevision,
+      observedRevision,observedDigest,evidence:operatorEvidence.slice(0,512).trim(),acknowledgeUncertainty:true,
+    };
+    const exactPath=`/api/v1/admin/workspaces/${workspaceId}/resolutions/${operationId}`;
+    const prior=await this.transport.request('GET',exactPath).catch(error=>{
+      if(error instanceof TransportError&&error.status===404)return undefined;
+      throw error;
+    }) as {workspaceId?:unknown;operationId?:unknown;intent?:{idempotencyKey?:unknown;expectedRevision?:unknown};
+      resolution?:Record<string,unknown>}|undefined;
+    let idempotencyKey='resolve-'+await digest(canonicalOperationJson([workspaceId,body]));
+    if(prior?.intent){
+      const retained=prior.resolution;
+      if(prior.workspaceId!==workspaceId||prior.operationId!==operationId||!retained||retained.epoch!==body.epoch||
+        retained.bindingRevision!==body.bindingRevision||retained.observedRevision!==body.observedRevision||
+        retained.observedDigest!==body.observedDigest||retained.evidence!==body.evidence||
+        typeof prior.intent.idempotencyKey!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(prior.intent.idempotencyKey)||
+        !Number.isSafeInteger(prior.intent.expectedRevision))
+        throw new BrowserError('CONFLICT','A different original resolution is already retained.');
+      body.expectedRevision=prior.intent.expectedRevision;
+      idempotencyKey=prior.intent.idempotencyKey;
+    }
+    if(!resolutionCurrent())throw new BrowserError('STALE_EPOCH','The inspected resolution session changed.');
     const resolution = await this.transport.request(
       "POST",
       `/api/v1/admin/workspaces/${workspaceId}/resolve`,
-      {
-        expectedRevision: workspace.revision,
-        operationId,
-        epoch: operation.epoch,
-        bindingRevision: operation.bindingRevision,
-        observedRevision,
-        observedDigest,
-        evidence: operatorEvidence.slice(0, 512),
-        acknowledgeUncertainty: true,
-      },
+      body,{idempotencyKey},
     );
     // Local source acknowledgement is a separate durable record; the original effect status is retained.
     // Only the journal owned by this exact external operation may be
     // acknowledged. Other unknown writes/imports are independent holds.
-    if (vfs && !nativeOnly) {
+    if (vfs && !nativeOnly && resolutionCurrent()) {
       for (const journal of (await vfs.unresolved()).filter(j=>j.gatewayOperationId===operationId))
-        await vfs.acknowledgeReconciliation(journal.id,observedRevision,operatorEvidence.slice(0,512),journal);
+        await vfs.acknowledgeReconciliation(journal.id,observedRevision,body.evidence,journal,resolutionCurrent);
       // Registry resolution and the correlated VFS journal acknowledgement
       // are authoritative. A scoped Operation receipt is immutable recovery
       // evidence, not an editable source record. Keep it for the privileged
@@ -1004,6 +1022,7 @@ export class BrowserController {
       }
     }
     void resolution;
+    if(!resolutionCurrent())return;
     this.updateStatus({
       connection: "paused",
       workspace: workspaceId,

@@ -4,14 +4,14 @@ import {BrowserController} from "../../apps/extension/src/controller.js";
 import {BrowserError,snapshotRevision} from "../../apps/extension/src/native-types.js";
 import {MemoryStore} from "../../apps/extension/src/storage.js";
 import type {NativeAdapter} from "../../apps/extension/src/adapter.js";
-import type {GatewayTransport} from "../../apps/extension/src/transport.js";
+import {TransportError,type GatewayTransport} from "../../apps/extension/src/transport.js";
 
 const identity={generatorId:"legacy-generator",slug:"old-generator",draftId:"draft-1"};
 const files={"main.pjs":new TextEncoder().encode("legacy main"),
   "index.html":new TextEncoder().encode("<div>original</div>")};
 const op={workspaceId:"old-workspace",operationId:"uncertain-operation",
   epoch:3,bindingRevision:2,tool:"save_generator",operatorEvidence:"Operator verified published output; effect remains uncertain."};
-function fixture(options:{contractVersion?:number;identityMismatch?:boolean;changes?:boolean;nativeFailure?:boolean}={}){
+function fixture(options:{contractVersion?:number;identityMismatch?:boolean;changes?:boolean;nativeFailure?:boolean;dropResolutionAck?:boolean}={}){
   class IsolatedStore extends MemoryStore {
     override async get<T>(key:string):Promise<T|undefined>{
       if(key.startsWith("perch:"))throw new BrowserError("SCOPE_UNBOUND",
@@ -36,19 +36,35 @@ function fixture(options:{contractVersion?:number;identityMismatch?:boolean;chan
     binding:{...identity, ...(options.contractVersion===2?{browserInstallationId:"install"}:{})},
     assignmentGeneration:1,bindingGeneration:2,epoch:3,bindingRevision:2};
   const commits:Record<string,unknown>[]=[];
+  const keys:string[]=[];
+  let retained:Record<string,unknown>|undefined;
   const transport={
     configuration:()=>({paired:true}),
-    request:async(method:string,path:string,body?:Record<string,unknown>)=>{
+    request:async(method:string,path:string,body?:Record<string,unknown>,settings?:{idempotencyKey:string})=>{
       if(method==="GET"&&path==="/api/v1/admin/workspaces/old-workspace")
         return workspace;
+      if(method==='GET'&&path.endsWith('/resolutions/uncertain-operation')){
+        if(retained)return retained;
+        throw new TransportError('NOT_FOUND','No exact resolution is available.',404);
+      }
       if(method==="POST"&&path.endsWith("/resolve")){
-        commits.push({...body});return {resolution:{resolvedByOperator:true}};
+        commits.push({...body});
+        keys.push(settings!.idempotencyKey);
+        if(!retained){
+          const resolution={epoch:body?.epoch,bindingRevision:body?.bindingRevision,observedRevision:body?.observedRevision,
+            observedDigest:body?.observedDigest,evidence:body?.evidence,resolvedByOperator:true};
+          retained={workspaceId:workspace.id,operationId:op.operationId,resolution,
+            intent:{idempotencyKey:settings!.idempotencyKey,expectedRevision:body?.expectedRevision}};
+          workspace.revision++;
+          if(options.dropResolutionAck)throw new TransportError('GATEWAY_DEGRADED','The resolution acknowledgement was lost.',503);
+        }
+        return {resolution:retained.resolution};
       }
       throw Error("Unexpected API call "+method+" "+path);
     },
   } as unknown as GatewayTransport;
   const controller=new BrowserController(adapter,store,transport);
-  return {controller,store,commits,reads:()=>reads};
+  return {controller,store,commits,keys,reads:()=>reads};
 }
 test("old v1 operation is human-resolvable from the exact native editor when GM storage is isolated",async()=>{
   const h=fixture();
@@ -79,4 +95,16 @@ test("native-only recovery requires explicit operator evidence and never retries
   assert.equal(h.commits.length,1);
   assert.ok((await h.store.list()).every(k=>!k.startsWith("perch:workspace:")),
     "old local storage must not be modified, migrated, or silently adopted");
+});
+
+test('REM-R19 an owner retry reuses the original resolved intent and management key',async()=>{
+  const h=fixture({dropResolutionAck:true});
+  await assert.rejects(h.controller.reconcileOperation(op),{status:503});
+  await h.controller.reconcileOperation({...op,operatorEvidence:'  '+op.operatorEvidence+'  '});
+  assert.equal(h.commits.length,2);
+  assert.deepEqual(h.commits[1],h.commits[0]);
+  assert.equal(h.commits[1]?.expectedRevision,7);
+  assert.deepEqual(h.keys,[h.keys[0],h.keys[0]]);
+  await assert.rejects(h.controller.reconcileOperation({...op,operatorEvidence:'A distinct resolution intent.'}),{code:'CONFLICT'});
+  assert.equal(h.commits.length,2);
 });

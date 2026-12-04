@@ -520,10 +520,10 @@ for(const native of [false,true])test(`REM-R19 ${native?'native':'legacy'} appli
       const path=admin+'/workspaces/'+f.workspaceId;
       const revision=(await h.get(path)).revision;
       const request={operationId,expectedRevision:revision,epoch:f.lease.epoch,bindingRevision:f.lease.bindingRevision,
-        observedRevision:'verified-source',observedDigest:'b'.repeat(64),evidence:'Owner inspected the synthetic source.',
+        observedRevision:'verified-source',observedDigest:'b'.repeat(64),evidence:'  Owner inspected the synthetic source.\n',
         acknowledgeUncertainty:true};
       const resolutionKey=crypto.randomUUID();
-      const resolve=()=>h.request(path+'/resolve',request,undefined,'POST',resolutionKey);
+      const resolve=(evidence=request.evidence)=>h.request(path+'/resolve',{...request,evidence},undefined,'POST',resolutionKey);
       const lookup=path+'/resolutions/'+operationId;
       const retiredKey='retired/'+f.lease.epoch+'/'+f.lease.tabInstanceId;
       await fault({sqlPattern:'^INSERT INTO records',sqlKey:retiredKey,sqlFailures:1});
@@ -533,26 +533,36 @@ for(const native of [false,true])test(`REM-R19 ${native?'native':'legacy'} appli
       assert.deepEqual(unchanged.data,result);
       assert.equal(((await h.get(path+'/recovery')).activeLease as {epoch:number})?.epoch,f.lease.epoch);
       assert.equal((await h.get(lookup)).workspaceApplied,false);
+      const stored=await h.internal(h.registry,'/__fixture_resolution_record',{workspaceId:f.workspaceId,operationId});
+      assert.equal((stored.record as {intent:{submittedEvidence:string}}).intent.submittedEvidence,request.evidence);
       assert.equal((await h.mf.dispatchFetch('https://capacity.test'+lookup)).status,401);
       const workspace=h.wns.get(h.wns.idFromName(f.workspaceId));
       await h.internal(workspace,'/__fixture_restart',{});
       await h.internal(h.registry,'/__fixture_faults',{failBeforePath:'/internal/resolution-applied'});
-      await assert.rejects(resolve(),{status:503});
+      await assert.rejects(resolve(request.evidence.trim()),{status:503});
       const appliedBeforeAck=await h.status(f,operationId);
-      assert.equal((appliedBeforeAck.resolution as {evidence:string}).evidence,request.evidence);
+      assert.equal((appliedBeforeAck.resolution as {evidence:string}).evidence,request.evidence.trim());
       assert.equal((await h.get(path+'/recovery')).activeLease,null);
       assert.equal((await h.get(lookup)).workspaceApplied,false);
       await h.internal(h.registry,'/__fixture_restart',{});
       await h.internal(workspace,'/__fixture_restart',{});
-      const applied=await resolve();
+      const applied=await resolve(request.evidence.trim());
       assert.equal(applied.phase,'UNKNOWN');
-      assert.equal((applied.resolution as {evidence:string}).evidence,request.evidence);
+      assert.equal((applied.resolution as {evidence:string}).evidence,request.evidence.trim());
       assert.equal((await h.get(path+'/recovery')).activeLease,null);
-      assert.deepEqual(await h.get(lookup),{workspaceId:f.workspaceId,operationId,resolution:applied.resolution,workspaceApplied:true});
+      assert.deepEqual(await h.get(lookup),{workspaceId:f.workspaceId,operationId,resolution:applied.resolution,workspaceApplied:true,
+        intent:{expectedRevision:revision,idempotencyKey:resolutionKey}});
       const replacement=await h.executionRequest('/api/v1/tab/claim',{workspaceId:f.workspaceId,binding:f.binding,
         adapterVersion:'2',tabInstanceId:'resolution-replacement-'+crypto.randomUUID()});
       assert.ok(Number(replacement.epoch)>Number(f.lease.epoch));
       assert.deepEqual((await resolve()).resolution,applied.resolution);
+      await assert.rejects(resolve('Different evidence for the same key.'),{status:409});
+      const currentRevision=(await h.get(path)).revision;
+      assert.notEqual(currentRevision,revision);
+      await assert.rejects(h.request(path+'/resolve',{...request,expectedRevision:currentRevision}),{status:409});
+      const compatibleReplay=await h.request(path+'/resolve',{...request,evidence:request.evidence.trim()});
+      assert.deepEqual(compatibleReplay.resolution,applied.resolution);
+      assert.deepEqual((await h.get(lookup)).intent,{expectedRevision:revision,idempotencyKey:resolutionKey});
       assert.equal(((await h.get(path+'/recovery')).activeLease as {epoch:number})?.epoch,replacement.epoch);
       assert.deepEqual((await h.status(f,operationId)).data,result);
     }finally{await h.close();}

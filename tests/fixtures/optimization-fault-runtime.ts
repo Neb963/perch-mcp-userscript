@@ -287,6 +287,12 @@ class FixtureObject {
         terminalFrontier:db.get('terminal-frontier/v1/'+workspaceId)??null,
         permit:db.get('permit/'+operationId)??null});
     }
+    if(path==='/__fixture_resolution_record'&&this.kind==='registry'){
+      const {workspaceId,operationId}=await request.json() as {workspaceId:string;operationId:string};
+      if(![workspaceId,operationId].every(value=>/^[A-Za-z0-9_-]{1,128}$/.test(value)))
+        throw Error('Fixture needs an exact resolution identity.');
+      return Response.json({record:new SqlRecords(this.state.storage).get('resolution/'+workspaceId+'/'+operationId)??null});
+    }
     if(path==='/__fixture_seed_library'&&request.method==='POST'&&this.kind==='registry') {
       const body=await request.json() as {resources:ResourceInput[]};
       const lib=new ResourceLibrary();
