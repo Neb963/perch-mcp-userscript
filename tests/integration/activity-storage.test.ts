@@ -1,7 +1,78 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
+import { createCapacityHarness, type CapacityFixture } from './gateway-capacity-harness.js';
+
+test('REM-R56 prepared Activity drains with forty real Workspace promises across a Workerd restart', {timeout:120_000},async t=>{
+  const persistence=await mkdtemp(join(tmpdir(),'perch-activity-drain-'));
+  t.after(()=>rm(persistence,{recursive:true,force:true}));
+  const h=await createCapacityHarness(5,{}, {persistDirectory:persistence,entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
+  try{
+    const admin='/api/v1/admin';
+    const {browserInstallationId}=h.syntheticPairing();
+    for(let index=5;index<60;index++){
+      const workspace=await h.request(admin+'/workspaces',{label:`Synthetic standby ${index}`});
+      await h.request(`${admin}/workspaces/${workspace.id}/bind`,{
+        expectedRevision:workspace.revision,binding:{browserInstallationId,generatorId:`standby-${index}`,slug:`standby-${index}`,draftId:''},
+      });
+    }
+    const preventMaintenance=()=>h.internal(h.registry,'/__fixture_faults',{clearAlarm:true,alarmFailures:512});
+    const progress=async()=>{
+      const current=await h.get(admin+'/storage');
+      return (await h.request(admin+'/storage/step',{expectedRevision:current.revision})).activity as
+        {stage:string;authority:string;pendingChanges?:number;draining?:boolean};
+    };
+    await h.restart({CANONICAL_STORAGE_MODE:'prepare'});
+    await preventMaintenance();
+    const started=await progress();
+    assert.equal(started.authority,'legacy');
+    assert.match(started.stage,/^(?:BACKFILL|VERIFY)(?:_|$)/);
+    const issued:{workspace:CapacityFixture;operationId:string}[]=[];
+    for(const workspace of h.fixtures)for(let index=0;index<8;index++){
+      const operation=await h.admit(workspace);
+      assert.equal(operation.status,'ADMITTED');
+      issued.push({workspace,operationId:String(operation.operationId)});
+    }
+    const complete=async({workspace,operationId}:typeof issued[number])=>{
+      const poll=await h.browser(workspace,'poll',{waitMs:0});
+      assert.equal((poll.operations as {operationId:string}[])[0]?.operationId,operationId);
+      await h.browser(workspace,'reply',{operationId,phase:'RUNNING'});
+      await h.browser(workspace,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
+    };
+    for(const pending of issued.slice(0,32))await complete(pending);
+    const tryAdmission=()=>h.admit(h.fixtures[0]!);
+    await assert.rejects(tryAdmission,{status:503});
+    assert.equal(((await h.get(admin+'/storage')).activity as {draining:boolean}).draining,true);
+    await h.restart();
+    await preventMaintenance();
+    await assert.rejects(tryAdmission,{status:503});
+    for(const pending of issued.slice(32))await complete(pending);
+    const activity=async()=>(await h.get(admin+'/activity')).items as {operationId:string;phase:string}[];
+    const legacy=await activity();
+    assert.equal(legacy.length,issued.length);
+    assert.ok(legacy.every(row=>row.phase==='SUCCEEDED'));
+    assert.deepEqual(new Set(legacy.map(row=>row.operationId)),new Set(issued.map(row=>row.operationId)));
+    let state:Awaited<ReturnType<typeof progress>>|undefined;
+    for(let step=0;step<30;step++){
+      state=await progress();
+      if(state.stage==='VERIFIED'&&!state.pendingChanges&&!state.draining)break;
+    }
+    assert.equal(state?.stage,'VERIFIED');
+    assert.equal(Boolean(state?.draining),false);
+    assert.equal(state?.pendingChanges??0,0);
+    assert.deepEqual(await activity(),legacy);
+    const reopened=await tryAdmission();
+    assert.equal(reopened.status,'ADMITTED');
+    await complete({workspace:h.fixtures[0]!,operationId:String(reopened.operationId)});
+    const continued=await activity();
+    assert.equal(continued[0]?.operationId,reopened.operationId);
+    assert.deepEqual(continued.slice(1),legacy);
+  }finally{await h.close();}
+});
 
 test("real workerd canonical Activity counters stay bounded at capacity and deep keyset pages seek", async () => {
   const bundle = await build({
