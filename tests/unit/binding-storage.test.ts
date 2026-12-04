@@ -18,15 +18,16 @@ const checkpoint1 = 'checkpoint:11111111-1111-4111-8111-111111111111';
 const checkpoint2 = 'checkpoint:22222222-2222-4222-8222-222222222222';
 
 test('a transient Binding cleanup failure retries under the same authority and Stop cancels queued cleanup', async () => {
+  let markSuccess!: () => void;
+  const succeeded = new Promise<void>(resolve => { markSuccess = resolve; });
   class RetentionStore extends MemoryStore {
     calls = 0;
     alwaysUnavailable = false;
-    succeeded = Promise.withResolvers<void>();
     async collectBindingOrphans() {
       this.calls++;
       if (this.calls === 1 || this.alwaysUnavailable)
         throw new BrowserError('STORAGE_UNAVAILABLE', 'Synthetic strict transaction abort.');
-      this.succeeded.resolve();
+      markSuccess();
       return 0;
     }
   }
@@ -36,7 +37,7 @@ test('a transient Binding cleanup failure retries under the same authority and S
   await assert.rejects(vfs.settleCheckpointRetention(), { code: 'STORAGE_UNAVAILABLE' });
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([store.succeeded.promise, new Promise<never>((_, reject) => {
+    await Promise.race([succeeded, new Promise<never>((_, reject) => {
       deadline = setTimeout(() => reject(new Error('Retention did not retry independently.')), 2500);
     })]);
   } finally { clearTimeout(deadline); }
