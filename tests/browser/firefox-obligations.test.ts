@@ -660,6 +660,18 @@ test(
           returnedBytes:5,offset,content:chunkPayload.subarray(offset,offset+5).toString('base64'),
           next:{unit:'bytes',offset:offset+5,length:chunkPayload.length-offset-5,ifSha256:chunkSha},
         });
+        const query={target:dev.target,directories:['scratch/chunked-browser.txt','scratch/inline-v2.txt'],limit:1};
+        const first=await observeReceipt(h,dev.connectorId,dev.accessToken,'list_files',{...query,operationKey:key()});
+        assert.equal(first.structuredContent.phase,'SUCCEEDED',JSON.stringify(first.structuredContent));
+        const firstPage=payloadOf(first);
+        assert.deepEqual(firstPage.files,[{path:'scratch/chunked-browser.txt',bytes:chunkPayload.length,sha256:chunkSha}]);
+        const cursor=firstPage.nextCursor;
+        assert.ok(typeof cursor==='string'&&/^v1:[a-f0-9]{64}\|scratch\/chunked-browser\.txt$/.test(cursor));
+        const second=await observeReceipt(h,dev.connectorId,dev.accessToken,'list_files',{...query,operationKey:key(),cursor});
+        assert.equal(second.structuredContent.phase,'SUCCEEDED',JSON.stringify(second.structuredContent));
+        assert.deepEqual(payloadOf(second).files,[{path:'scratch/inline-v2.txt',bytes:9,sha256:createHash('sha256').update('inline-ok').digest('hex')}]);
+        assert.equal(payloadOf(second).nextCursor,null);
+        assert.deepEqual(payloadOf(second).localRevision,firstPage.localRevision);
       });
 
       await t.test('PREVIEW-004/PERF-001 preview diagnostics capture console, runtime error, native syntax, unavailable state and navigation STALE_EPOCH', async () => {

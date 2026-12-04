@@ -1,7 +1,9 @@
-import { filesystemV2Schemas, preflightTransferStart, type FilesystemArgs, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
+import { fileListingSelector, filesystemV2Schemas, preflightTransferStart, type FilesystemArgs,
+  type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { filePublicationPayload, type FilePublication } from '../../../packages/contracts/src/operations-v2.js';
 import { assertNoFilePathConflicts, assertNoPathCollisions } from '../../../packages/contracts/src/paths.js';
+import { isCanonicalUuid } from '../../../packages/contracts/src/uuid.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, encodeSourceText, equalBytes, utf8,
   type FileWrite, type PublicationProgress } from './native-types.js';
 import {checkTransfer,assertOpenTransferPrefix,transferDeadlineFence,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation,type TransferPublication} from './transfer-state.js';
@@ -173,37 +175,36 @@ export class FilesystemV2 {
       localRevision: local.revision};
   }
   async list(args: FilesystemArgs<'list_files'>, scope: FilesystemCallScope) {
-    const local = await this.vfs.localView();
-    const dirs = args.directories?.length ? args.directories : [''];
-    const filter = args.filter ? new RegExp('^' + args.filter.replace(/[.]/g, '\\.').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]') + '$') : null;
-    const rows: Metadata[] = [...await this.vfs.adapter.listSourceMetadata(), ...local.files];
-    rows.sort((a, b) => lexical(a.path, b.path));
     const {cursor, ...query} = args;
-    const fingerprint = await digest(JSON.stringify([scope.target, query, rows, local.revision.value]));
-    let last = '';
-    if (cursor) {
-      const separator = cursor.indexOf('|');
-      if (separator < 1 || cursor.slice(0, separator) !== fingerprint)
-        throw new BrowserError('STALE_REVISION', 'File manifest or listing query changed. Restart the listing.');
-      last = canonicalPath(cursor.slice(separator + 1));
-      if (!rows.some(row => row.path === last))
-        throw new BrowserError('STALE_REVISION', 'Listing cursor no longer identifies a file.');
-    }
-    const selected = rows.filter(row => {
-      if (row.path <= last || args.prefix && !row.path.startsWith(args.prefix) || filter && !filter.test(row.path)) return false;
-      if (args.extensions?.length && !args.extensions.includes(row.path.split('.').at(-1) ?? '')) return false;
-      return dirs.some(dir => {
-        if (dir === row.path) return true;
-        const prefix = dir ? dir + '/' : '';
-        if (!row.path.startsWith(prefix)) return false;
-        return args.recursive === true || !row.path.slice(prefix.length).includes('/');
-      });
-    });
     const limit = args.limit ?? 100;
+    const stale=()=>new BrowserError('STALE_REVISION','File manifest or listing query changed. Restart the listing.');
+    const separator=cursor?.indexOf('|')??-1;
+    if(cursor&&separator<1)throw stale();
+    const originalFingerprint=cursor?.slice(0,separator);
+    const last=cursor?canonicalPath(cursor.slice(separator+1)):'';
+    const matches=fileListingSelector(query,last);
+    const epochPrefix=this.vfs.scope?.epochPrefix;
+    const native=await this.vfs.adapter.listSourceMetadata();
+    const snapshot=epochPrefix&&isCanonicalUuid(scope.operationId)&&(!cursor||originalFingerprint?.startsWith('v1:'))
+      ?await this.vfs.store.snapshotBindingManifest?.(epochPrefix,{operationId:scope.operationId,query,after:last}):null;
+    let fingerprint:string,selected:Metadata[],revision:{value:string;verified:true};
+    if(snapshot){
+      fingerprint='v1:'+await digest(JSON.stringify([scope.target,query,native,snapshot.manifestDigest,snapshot.revision.value]));
+      if(cursor&&(originalFingerprint!==fingerprint||!snapshot.afterExists&&!native.some(row=>row.path===last)))throw stale();
+      selected=[...native.filter(row=>matches(row.path)),...snapshot.files].sort((a,b)=>lexical(a.path,b.path));
+      revision=snapshot.revision;
+    }else{
+      const local=await this.vfs.localView();
+      const rows:Metadata[]=[...native,...local.files].sort((a,b)=>lexical(a.path,b.path));
+      fingerprint=await digest(JSON.stringify([scope.target,query,rows,local.revision.value]));
+      if(cursor&&(originalFingerprint!==fingerprint||!rows.some(row=>row.path===last)))throw stale();
+      selected=rows.filter(row=>matches(row.path));
+      revision=local.revision;
+    }
     const files = selected.slice(0, limit);
     await scope.assertCurrent();
     return {files, namespaces: ['src', 'scratch', 'imports'], sourceRevision: {value: null, verified: false},
-      localRevision: local.revision, nextCursor: selected.length > limit ? fingerprint + '|' + files.at(-1)!.path : null};
+      localRevision: revision, nextCursor: selected.length > limit ? fingerprint + '|' + files.at(-1)!.path : null};
   }
   async publishWrites(args: MutationArgs, scope: FilesystemCallScope) {
     return this.mutate('write', args, scope);

@@ -393,9 +393,15 @@ export class BoundObjectStore {
       return bytes;
     };
     let verifiedManifest:Promise<boolean>|undefined;
+    const verifyManifest=async()=>{
+      if(!root?.manifestDigest||!location||!(await (verifiedManifest??=manifestDigest(this.scope.bindingPrefix,location.epoch,'local',root)
+        .then(digest=>digest===root.manifestDigest))))
+        return failCorrupt('Binding manifest digest differs.');
+    };
     return {
       revision: {value: generation + ':' + value, verified: true as const},
       manifestDigest:root?.manifestDigest,
+      verifyManifest,
       files,
       read,
       readRange:async(path:string,offset:number,length:number,ifSha256?:string,operationId?:string)=>{
@@ -409,9 +415,7 @@ export class BoundObjectStore {
         if(root.manifestDigest&&epoch===this.scope.epoch&&isCanonicalUuid(operationId)&&this.store.readBindingRange)
           return this.store.readBindingRange(this.scope.epochPrefix,{operationId,path,offset,length,manifestDigest:root.manifestDigest,
             ...(ifSha256?{ifSha256}:{})});
-        if(root.manifestDigest&&!(await (verifiedManifest??=manifestDigest(this.scope.bindingPrefix,epoch,'local',root)
-          .then(digest=>digest===root.manifestDigest))))
-          return failCorrupt('Binding manifest digest differs.');
+        if(root.manifestDigest)await verifyManifest();
         if(ifSha256&&ifSha256!==sha256)throw new BrowserError('STALE_REVISION','Selected file digest changed.');
         if(!root.manifestDigest)return {sha256,totalBytes,bytes:(await read(path)).subarray(offset,end)};
 

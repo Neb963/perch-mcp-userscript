@@ -3,7 +3,7 @@ import test from 'node:test';
 import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
 import { NativeAdapter } from '../../apps/extension/src/adapter.js';
 import { FilesystemV2, type FilesystemCallScope } from '../../apps/extension/src/filesystem-v2.js';
-import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
+import { BrowserError, bytesToBase64, digest, type KeyValueStore } from '../../apps/extension/src/native-types.js';
 import { MemoryStore } from '../../apps/extension/src/storage.js';
 import { BoundObjectStore } from '../../apps/extension/src/binding-storage.js';
 import { chunkBytes } from '../../apps/extension/src/transfer-state.js';
@@ -64,6 +64,37 @@ test('panel reads and metadata list use zero unrelated native content reads', as
   assert.equal(f.reads(), 4);
   f.files.set('new.bin', Uint8Array.of(42));
   await assert.rejects(f.filesystem.list({directories: ['src'], limit: 10, cursor: metadata.nextCursor!}, f.scope), expectCode('STALE_REVISION'));
+});
+
+test('REM-R31 listing pins the verified snapshot cursor and preserves an existing legacy cursor',async()=>{
+  const f=await fixture(1);
+  await f.filesystem.run('write',{files:[{path:'scratch/a.txt',encoding:'utf8',content:'A',ifAbsent:true},
+    {path:'scratch/b.txt',encoding:'utf8',content:'B',ifAbsent:true}]},f.scope);
+  const query={directories:['scratch'],limit:1};
+  const old=await f.filesystem.list(query,f.scope);
+  assert.match(old.nextCursor??'',/^[a-f0-9]{64}\|scratch\/a\.txt$/);
+  const local=await f.vfs.localView();
+  assert.ok(local.manifestDigest);
+  let manifestDigest=local.manifestDigest,calls=0;
+  const scope={...f.scope,operationId:crypto.randomUUID()};
+  (f.store as KeyValueStore).snapshotBindingManifest=async(prefix,request)=>{
+    assert.equal(prefix,f.vfs.scope?.epochPrefix);
+    assert.equal(request.operationId,scope.operationId);
+    assert.deepEqual(request.query,query);
+    calls++;
+    return {manifestDigest,revision:local.revision,afterExists:request.after===''||request.after==='scratch/a.txt',
+      files:local.files.filter(file=>file.path>request.after)};
+  };
+  const legacy=await f.filesystem.list({...query,cursor:old.nextCursor!},scope);
+  assert.deepEqual(legacy.files,[local.files.find(file=>file.path==='scratch/b.txt')!]);
+  assert.equal(calls,0);
+  const current=await f.filesystem.list(query,scope);
+  assert.match(current.nextCursor??'',/^v1:[a-f0-9]{64}\|scratch\/a\.txt$/);
+  assert.deepEqual(current.files,old.files);
+  assert.deepEqual(await f.filesystem.list({...query,cursor:current.nextCursor!},scope),legacy);
+  assert.equal(calls,2);
+  manifestDigest='v1:'+'0'.repeat(64);
+  await assert.rejects(f.filesystem.list({...query,cursor:current.nextCursor!},scope),{code:'STALE_REVISION'});
 });
 
 test('long minified lines continue with digest and same-size edits invalidate the requested range', async () => {

@@ -250,9 +250,11 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **FS-002.02** [Integration] Preflight statically at ingress & controller so trailing fails never partially write; report partial native fails as PARTIAL/UNKNOWN. Cases: `FS-002:gateway-preflight`.
 - **FS-002.03** [Browser] Run verified writes/readbacks on packaged fixture. Cases: `FS-005:packaged-transfer`, `SYS-001:firefox-lifecycle`.
 
-**FS-003 — Bounded selected reads.** [Unit, Integration]
+**FS-003 — Bounded selected reads.** [Unit, Integration, Browser]
 - **FS-003.01** [Unit] Cap 1–64 paths (UTF-8 default; base64 binary), bytes `0–16 MiB` len `1–192 KiB`, lines `1–16 MiB` count `1–2,000`, UTF-8 bounds & digest-pinned continuations (STALE_REVISION on change) (I7). Cases: `FS-003:bounded-range`.
 - **FS-003.02** [Integration] Panel reads emit 0 src/ reads; src/ reads inspect only requested files in 1 consistent view (I8). Cases: `FS-003:gateway-read`.
+- **FS-003.03** [Unit] Verify the private manifest digest under the original list Operation and return only the selected bounded page, without reading any file chunks. Revalidate authority and the manifest before returning metadata. Keep legacy listing cursors usable and reject a versioned cursor when its manifest or query changes. Cases: `FS-003:private-manifest-authority`, `FS-003:private-manifest-cursor`.
+- **FS-003.04** [Browser] Page across selected manifest entries in packaged Firefox while retaining the same local revision and exact byte counts and file digests. Cases: `FS-005:packaged-transfer`.
 
 **FS-004 — Metadata listing.** [Unit, Integration]
 - **FS-004.01** [Unit] Default root summary (`recursive=false`), <=16 dir/ext filters (`1–24` alnum/_/-), simple globs `1–128` (<=4 `*`, 0 regex), prefix <=512, cursor <=800, `1–100` lexically ordered entries (I7). Cases: `FS-004:metadata-only`.

@@ -222,6 +222,83 @@ test('REM-R31 the range broker verifies exactly two fresh proofs and discloses n
   assert.deepEqual(store.chunks,[]);
 });
 
+test('REM-R31 manifest snapshots bound metadata and require the current original Operation twice',async()=>{
+  class ObservedStore extends MemoryStore {
+    reads:string[]=[];
+    override async get<T>(key:string):Promise<T|undefined>{
+      this.reads.push(key);
+      return super.get<T>(key);
+    }
+  }
+  const store=new ObservedStore();
+  await store.set('perch:installation-id',installation);
+  const epochPrefix=key().slice(0,-':root:local'.length),bindingPrefix=epochPrefix.split(':epoch:')[0]!;
+  const objects=new BoundObjectStore(store,{epochPrefix,bindingPrefix,epoch:scope.epoch,readOnly:false,assertCurrent:()=>undefined},64*1024*1024);
+  const operationId=crypto.randomUUID(),grantId=crypto.randomUUID(),deadlineMs=Date.now()+60_000;
+  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:handler=>listeners.push(handler)},
+    sendMessage:async message=>listeners[0]!(message,sender)};
+  let proofs=0,revokeAt=0,tool='list_files';
+  let duringPostflight:undefined|(()=>Promise<void>);
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>{throw new Error('Expected the original Operation proof.');},
+    async()=>null,async(_sender,requested)=>{
+      if(requested!==operationId||++proofs===revokeAt)return null;
+      if(proofs===2)await duringPostflight?.();
+      return {operationId,grantId,deadlineMs,scope:{...scope,expiresAt:Date.now()+10_000},tool,phase:'RUNNING',
+        mayProgress:true,terminalDigest:null};
+    });
+  const query={directories:['scratch'],recursive:true,filter:'scratch/*.bin',limit:2};
+  const request={operationId,query,after:''};
+  const send=(value:Record<string,unknown>=request,prefix=epochPrefix)=>runtime.sendMessage({type:'PERCH_EXTENSION_STORE_V1',op:'snapshot_manifest',
+    key:prefix,requestId:crypto.randomUUID(),value}) as Promise<{ok:boolean;code?:string;value?:unknown}>;
+  const path=(index:number)=>`scratch/file-${String(index).padStart(4,'0')}-${'a'.repeat(420)}.bin`;
+  const hash=await digest(Uint8Array.of(42));
+  const row=(index:number)=>({path:path(index),sha256:hash,bytes:1});
+  for(const size of [0,1,100,1000]){
+    const files=Object.fromEntries(Array.from({length:size},(_,i)=>[path(i),'Kg==']));
+    await objects.put('local',utf8.encode(JSON.stringify({version:1,files,generation:1})));
+    const actual=await objects.localView();
+    if(size===1000)assert.ok(utf8.encode(JSON.stringify(await store.get(key()))).length>384*1024);
+    store.reads=[];proofs=0;
+    const response=await send();
+    assert.deepEqual(response.value,{manifestDigest:actual.manifestDigest,revision:actual.revision,afterExists:true,
+      files:Array.from({length:Math.min(size,3)},(_,i)=>row(i))});
+    assert.equal(proofs,2);
+    assert.deepEqual(store.reads.filter(value=>value.startsWith(bindingPrefix)),[key(),key()]);
+    assert.ok(utf8.encode(JSON.stringify(response.value)).length<2000);
+  }
+  proofs=0;
+  assert.deepEqual((await send({...request,after:path(7)})).value,{manifestDigest:(await objects.localView()).manifestDigest,
+    revision:(await objects.localView()).revision,afterExists:true,files:[row(8),row(9),row(10)]});
+  for(revokeAt of [1,2]){
+    store.reads=[];proofs=0;
+    const denied=await send();
+    assert.equal(denied.code,'SCOPE_DENIED');
+    assert.equal(denied.value,undefined);
+    assert.equal(proofs,revokeAt);
+    assert.equal(store.reads.filter(value=>value===key()).length,revokeAt-1);
+  }
+  revokeAt=0;proofs=0;tool='read';
+  assert.equal((await send()).code,'SCOPE_DENIED');
+  tool='list_files';
+  assert.equal((await send(request,epochPrefix.replace(':wsA:',':wsB:'))).code,'STALE_EPOCH');
+  assert.equal((await send({...request,query:{...query,limit:101}})).code,'INVALID_INPUT');
+  const valid=await store.get<{manifestDigest:string;fields:Record<string,unknown>}>(key());
+  assert.ok(valid);
+  proofs=0;
+  duringPostflight=()=>store.set(key(),{...valid,manifestDigest:'v1:'+'0'.repeat(64)});
+  assert.equal((await send()).code,'STALE_REVISION');
+  duringPostflight=undefined;
+  await store.set(key(),{...valid,fields:{...valid.fields,generation:2}});
+  assert.equal((await send()).code,'STORAGE_CORRUPT');
+  const {manifestDigest:_,...legacy}=valid;
+  await store.set(key(),legacy);
+  proofs=0;
+  assert.equal((await send()).value,null);
+  assert.equal(proofs,2);
+  assert.deepEqual(await store.get(key()),legacy);
+});
+
 test("broker denies foreign get/set/delete/list and retains current functionality and old Epoch Holds",async()=>{
  const store=new MemoryStore();
  await store.set("perch:installation-id",installation);

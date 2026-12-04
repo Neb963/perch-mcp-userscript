@@ -2,6 +2,7 @@ import type { BackupProof } from './backup-signing.js';
 import type { BindingPhysicalCapacity } from './binding-physical-usage.js';
 import type { TransactionFence } from './local-authority.js';
 import type { RootPublicationClaim } from '../../../packages/contracts/src/operations-v2.js';
+import type { FileListingQuery } from '../../../packages/contracts/src/filesystem-v2.js';
 import type { Transfer } from './transfer-state.js';
 import { isWellFormedUnicode } from '../../../packages/contracts/src/canonical-operation.js';
 import { canonicalPath as validatePath } from '../../../packages/contracts/src/paths.js';
@@ -20,6 +21,13 @@ export interface MutationResult { status: 'SUCCEEDED' | 'PARTIAL' | 'UNKNOWN'; r
 export interface CapabilityReport { adapterVersion: 1; ready: boolean; identity?: NativeIdentity; sourceRead: boolean; sourceWrite: boolean; sourceWriteBlocked: string[]; nativeSave: boolean; preview: boolean; dirty: boolean; blocked: string[]; liveExternalWritesEnabled: boolean }
 export interface BindingRangeRequest {operationId:string;path:string;offset:number;length:number;manifestDigest:string;ifSha256?:string}
 export interface BindingRangeResult {bytes:Uint8Array;sha256:string;totalBytes:number}
+export interface BindingManifestRequest {operationId:string;query:FileListingQuery;after:string}
+export interface BindingManifestPage {
+  manifestDigest:string;
+  revision:{value:string;verified:true};
+  afterExists:boolean;
+  files:{path:string;bytes:number;sha256:string}[];
+}
 export interface KeyValueStore {
   get<T>(key: string): Promise<T | undefined>;
   set<T>(key: string, value: T, fence?: TransactionFence): Promise<void>;
@@ -31,6 +39,7 @@ export interface KeyValueStore {
   publishBindingRoot?(prefix:string,epoch:number,name:string,stageId:string,digest:string,
     fence?:TransactionFence,claim?:RootPublicationClaim,transfer?:{id:string;stage?:Transfer}):Promise<boolean>;
   readBindingRange?(epochPrefix:string,request:BindingRangeRequest):Promise<BindingRangeResult>;
+  snapshotBindingManifest?(epochPrefix:string,request:BindingManifestRequest):Promise<BindingManifestPage|null>;
   stageTransfer?(journalKey:string,args:unknown):Promise<unknown>;
   privateCompute?(journalKey:string,args:unknown):Promise<unknown>;
   writePrivate?(journalKey:string,args:unknown):Promise<unknown>;

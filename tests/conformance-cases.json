@@ -209,6 +209,22 @@
       "description": "Count native fetch invocations and compare local destination bytes across the exact deadline"
     },
     {
+      "id": "FS-003:private-manifest-authority",
+      "clauses": ["FS-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R31 manifest snapshots bound metadata and require the current original Operation twice",
+      "description": "Verify a bounded metadata page, zero chunk reads and denial on root change or revocation"
+    },
+    {
+      "id": "FS-003:private-manifest-cursor",
+      "clauses": ["FS-003"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R31 listing pins the verified snapshot cursor and preserves an existing legacy cursor",
+      "description": "Verify exact continuation across both cursor formats and reject a replaced manifest"
+    },
+    {
       "id": "AUTH-003:save-window",
       "clauses": ["AUTH-003"],
       "tier": "Unit",
@@ -1854,6 +1870,7 @@
         "FETCH-002",
         "FETCH-003",
         "FS-002",
+        "FS-003",
         "FS-005"
       ],
       "tier": "Browser",
