@@ -436,7 +436,7 @@ export class Workspace {
       const requestTrace={requestId:crypto.randomUUID(),started:performance.now()};
       const receiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest;
       try {
-        const acceptance=await rpc<{receiptDigest?:string}>(registry(this.env), "/internal/terminal", {
+        const acceptance=await rpc<{ok?:unknown;receiptDigest?:unknown}>(registry(this.env), "/internal/terminal", {
           workspaceId: op.workspaceId,
           operationId: op.operationId,
           tool: op.tool,
@@ -453,8 +453,8 @@ export class Workspace {
           ...(errorCode ? { errorCode } : {}),
           ...(op.resolution ? { resolution: op.resolution } : {}),
         });
-        if(acceptance.receiptDigest!==undefined&&acceptance.receiptDigest!==receiptDigest)
-          throw new ApiError('CONFLICT','Registry acknowledgement differs from the original terminal receipt.',409);
+        if(acceptance?.ok!==true||acceptance.receiptDigest!==undefined&&acceptance.receiptDigest!==receiptDigest)
+          throw new ApiError('CONFLICT','Registry did not acknowledge the original terminal receipt.',409);
         this.db.transaction(() => {
           const current = this.operations.get("operation/" + op.operationId);
           if (current && current.phase === op.phase && current.terminalAt === op.terminalAt &&

@@ -290,11 +290,11 @@ test('REM-R20 alarm storage failure leaves durable retry work and re-arms from t
 test('REM-R16 Workspace retains the original receipt until Registry acknowledges its exact digest',async()=>{
   const result={operationId:'terminal',status:'SUCCEEDED',effectState:'NONE',data:{fixture:true}};
   const originalDigest=versionedReceiptDigest(result);
-  let receiptDigest='v2:'+'f'.repeat(64),notices=0;
+  let acceptance={ok:false,receiptDigest:originalDigest},notices=0;
   const f=fixture(async path=>{
     assert.equal(path,'/internal/terminal');
     notices++;
-    return Response.json({ok:true,receiptDigest});
+    return Response.json(acceptance);
   });
   try{
     const record={...operation('terminal','SUCCEEDED'),terminalAt:Date.now(),terminalNotified:false,
@@ -306,10 +306,16 @@ test('REM-R16 Workspace retains the original receipt until Registry acknowledges
     assert.equal(load().terminalNotified,false);
     assert.deepEqual(load().result,result);
     assert.equal(load().terminalCanonicalDigest,originalDigest);
-    receiptDigest=originalDigest;
+    acceptance={ok:true,receiptDigest:'v2:'+'f'.repeat(64)};
     f.records.put('outbox-retry-at',Date.now()-1);
     await new Workspace(f.state,f.env).alarm();
     assert.equal(notices,2);
+    assert.equal(load().terminalNotified,false);
+    assert.deepEqual(load().result,result);
+    acceptance={ok:true,receiptDigest:originalDigest};
+    f.records.put('outbox-retry-at',Date.now()-1);
+    await new Workspace(f.state,f.env).alarm();
+    assert.equal(notices,3);
     assert.equal(load().terminalNotified,true);
     assert.deepEqual(load().result,result);
     assert.equal(load().terminalCanonicalDigest,originalDigest);
