@@ -4,6 +4,9 @@ import {test} from 'node:test';
 import {createCapacityHarness} from './gateway-capacity-harness.js';
 import {developmentFixtureFlags,issueSyntheticToken,syntheticMcp,upgradeSyntheticDevelopment} from '../fixtures/optimization-client.js';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
+import {developmentToolNames,type BrowserToolV2} from '../../packages/contracts/src/development-v2.js';
+import {segmentKindSchema,type SegmentRequest} from '../../packages/contracts/src/operations-v2.js';
+import {v2Permissions} from '../../packages/contracts/src/target.js';
 
 test('REM-R11 adjudicates definite rejections and lost admissions without confusing execution with result delivery',async()=>{
   const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
@@ -155,6 +158,112 @@ test('REM-R07 ordered admitted read-view intents and invocation counts fence seg
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
   }finally{await h.close();}
 });
+
+test('REM-R07 forbidden kinds for the complete tool catalog and each batch action leave the durable permit unchanged',
+  {timeout:120_000},async t=>{
+    const h=await createCapacityHarness(1,{...developmentFixtureFlags,PROVIDER_WRITES_ENABLED:'true',NATIVE_ACTIONS_ENABLED:'true'},
+      {entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
+    try{
+      const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f,2,1,{filePublicationVersion:1,resultPublicationVersion:1});
+      const connectors='/api/v1/admin/connectors',workspace='/api/v1/admin/workspaces/'+f.workspaceId;
+      const connector=((await h.get(connectors)).items as Record<string,unknown>[]).find(row=>row.id===f.agentId);
+      assert.ok(connector);
+      await h.update(connectors+'/'+f.agentId,{expectedRevision:connector.revision,permissionCeiling:[...v2Permissions]});
+      await h.update(workspace,{expectedRevision:(await h.get(workspace)).revision,permissions:[...v2Permissions]});
+      const token=await issueSyntheticToken(h,f);
+      const hash='b'.repeat(64),path='scratch/fixture',access={read:['main.pjs']};
+      const url='https://public.fixture.example.com/data';
+      const inputs={
+        read:{args:{files:[{path:'main.pjs'}]}},
+        list_files:{args:{}},
+        write:{args:{files:[{path,encoding:'utf8',content:'fixture',ifAbsent:true}]},first:'source-publication'},
+        delete:{args:{paths:[{path,ifSha256:hash}]},first:'source-publication'},
+        rename:{args:{moves:[{from:path,to:path+'-moved',ifSha256:hash,destination:'absent'}]},first:'source-publication'},
+        page_eval:{args:{js:'return 1;'},first:'preview-effect'},
+        page_refresh:{args:{intendedSourceRevision:hash},first:'preview-effect'},
+        preview_diagnostics:{args:{}},
+        set_viewport_size:{args:{reset:true},first:'preview-effect'},
+        capture_page_image:{args:{},first:'capture'},
+        execute_js:{args:{js:'return 1;',access},first:'read-view'},
+        fetch_url:{args:{requests:[{url,path,ifAbsent:true}]},first:'public-get'},
+        fetch_generator:{args:{generators:[{slug:'public-fixture',paths:['main.pjs']}]},first:'public-get'},
+        generator_info:{args:{}},
+        save_generator:{args:{intendedSourceRevision:hash,expectedSavedRevision:hash},first:'save'},
+      } satisfies Record<BrowserToolV2,{args:Record<string,unknown>;first?:SegmentRequest['kind']}>;
+      const history=(operationId:string)=>h.internal(h.registry,'/__fixture_segment_history',{operationId});
+      const send=(operationId:string,kind:SegmentRequest['kind'],sequence=0,index=0,digest=hash)=>
+        h.browser(f,'segment',{operationId,segment:{kind,sequence,digest},action:{index}});
+      const denyKinds=async(operationId:string,first?:SegmentRequest['kind'])=>{
+        const before=await history(operationId);
+        assert.deepEqual(before.segments,[]);
+        for(const kind of segmentKindSchema.options.filter(kind=>kind!==first))
+          await assert.rejects(send(operationId,kind),before.exists?/SCOPE_DENIED/:/CANCELLED/);
+        if(first)await assert.rejects(send(operationId,first,0,31),/SCOPE_DENIED/);
+        if(first&&['read-view','public-get','public-post','save'].includes(first))
+          await assert.rejects(send(operationId,first),/SCOPE_DENIED/);
+        assert.deepEqual(await history(operationId),before,'Denied requests must not change the durable sequence, cursor, or windows.');
+      };
+      const check=async(tool:string,args:Record<string,unknown>,first?:SegmentRequest['kind'],batch=false)=>{
+        const admitted=await syntheticMcp(h,f,token,tool,{target,...args,
+          ...(tool==='workspace_status'?{}:{operationKey:`k2.${Date.now()}.${crypto.randomUUID()}`,waitMs:0})});
+        assert.equal(admitted.phase,'ADMITTED',JSON.stringify(admitted));
+        const operationId=String(admitted.operationId);
+        const dispatched=await h.browser(f,'poll',{waitMs:0});
+        assert.equal((dispatched.operations as Record<string,unknown>[])[0]?.operationId,operationId);
+        await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+        try{
+          assert.equal((await history(operationId)).exists,true);
+          await denyKinds(operationId,first);
+          if(first==='read-view'){
+            const exact=createHash('sha256').update(JSON.stringify([target,access,[],...(batch?[0]:[])])).digest('hex');
+            const dispatch=await h.internal(h.registry,'/__fixture_dispatch_input',{});
+            const boundaries=dispatch.dispatchIntent as {deadlineMs:number};
+            const original={...dispatch,operationDeadlineMs:boundaries.deadlineMs,leaseExpiresAt:Number(f.lease.expiresAt),
+              segment:{kind:'read-view',sequence:0,digest:exact},actionIndex:0};
+            const tryRegistry=(value:Record<string,unknown>)=>h.internal(h.registry,'/internal/v2/segment',value);
+            const unchanged=await history(operationId);
+            await assert.rejects(tryRegistry({...original,permissions:[]}),/SCOPE_DENIED/);
+            await assert.rejects(tryRegistry({...original,bindingRevision:Number(dispatch.bindingRevision)+1}),/STALE_EPOCH/);
+            await assert.rejects(tryRegistry({...original,epoch:Number(dispatch.epoch)+1}),/STALE_EPOCH/);
+            await assert.rejects(tryRegistry({...original,props:{...dispatch.props as Record<string,unknown>,grantId:crypto.randomUUID()}}),/REVOKED|SCOPE_DENIED/);
+            assert.deepEqual(await history(operationId),unchanged);
+            assert.equal((await send(operationId,'read-view',0,0,exact)).sequence,0);
+            const consumed=await history(operationId);
+            assert.equal((consumed.segments as unknown[]).length,1);
+            await assert.rejects(send(operationId,'read-view'),/CONFLICT/);
+            assert.deepEqual(await history(operationId),consumed);
+          }
+        }finally{
+          await h.browser(f,'reply',{operationId,phase:'CANCELLED',result:{operationId,status:'CANCELLED',effectState:'NONE',
+            error:{code:'CANCELLED',message:'Synthetic authority test completed without invoking any action.',retryable:false,
+              recovery:'Original fixture receipt retained.'}}});
+        }
+      };
+      for(const tool of developmentToolNames){
+        if(tool==='batch')continue;
+        await t.test(tool,async()=>{
+          if(tool==='operation_status'||tool==='cancel_operation'){
+            const missing=crypto.randomUUID();
+            const response=await syntheticMcp(h,f,token,tool,{target,operationId:missing,...(tool==='operation_status'?{waitMs:0}:{})},true);
+            assert.equal(response.phase,'REJECTED');
+            assert.equal((await history(missing)).exists,false);
+            await denyKinds(missing);
+          }else if(tool==='workspace_status')await check(tool,{verifySource:true});
+          else{
+            const fixture:{args:Record<string,unknown>;first?:SegmentRequest['kind']}=inputs[tool];
+            await check(tool,fixture.args,fixture.first);
+          }
+        });
+      }
+      for(const name of Object.keys(inputs) as BrowserToolV2[]){
+        if(name==='save_generator')continue;
+        const action:{args:Record<string,unknown>;first?:SegmentRequest['kind']}=inputs[name];
+        await t.test('batch '+name,()=>check('batch',{actions:[{tool:name,args:action.args}]},action.first,true));
+      }
+      await t.test('standalone POST',()=>check('fetch_url',{requests:[{method:'POST',url,
+        path,body:'{}',ifAbsent:true}]},'public-post'));
+    }finally{await h.close();}
+  });
 
 test('REM-R07 staged compute publication seals admitted paths after the same action read-view',async()=>{
   const h=await createCapacityHarness(1,developmentFixtureFlags);

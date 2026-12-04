@@ -2209,6 +2209,14 @@
       "description": "Read the persisted plan, compare its action intent with independently encoded admitted arguments, then verify replay and terminal retention."
     },
     {
+      "id": "OP-001:forbidden-segment-history",
+      "clauses": ["OP-001"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 forbidden kinds for the complete tool catalog and each batch action leave the durable permit unchanged",
+      "description": "Read exact Registry state around denied kinds, mismatched original scope and a valid first sequence."
+    },
+    {
       "id": "OP-002:admission-delivery-outcome",
       "clauses": [
         "OP-002"

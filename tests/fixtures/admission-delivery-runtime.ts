@@ -7,9 +7,18 @@ import type {DurableObjectState} from '@cloudflare/workers-types';
 export default worker;
 export class Registry extends ProductRegistry {
   private lastDispatch?:Record<string,unknown>;
+  constructor(private fixtureState:DurableObjectState,env:Env){super(fixtureState,env);}
   async fetch(request:Request):Promise<Response>{
     const path=new URL(request.url).pathname;
     if(path==='/__fixture_dispatch_input')return Response.json(this.lastDispatch??null);
+    if(path==='/__fixture_segment_history'){
+      const {operationId}=await request.json() as {operationId:string};
+      if(!/^[a-f0-9-]{36}$/.test(operationId))throw Error('Fixture needs an exact operation');
+      const row=new SqlRecords(this.fixtureState.storage).get<{segments?:unknown;segmentActions?:unknown;
+        segmentWindows?:unknown;actionCursor?:unknown}>('permit/'+operationId);
+      return Response.json({exists:!!row,segments:row?.segments??[],actions:row?.segmentActions??[],
+        windows:row?.segmentWindows??[],cursor:row?.actionCursor??null});
+    }
     if(path==='/internal/dispatch')this.lastDispatch=await request.clone().json() as Record<string,unknown>;
     return super.fetch(request);
   }

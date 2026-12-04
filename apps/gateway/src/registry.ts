@@ -1382,6 +1382,7 @@ export class Registry {
         const key = 'permit/' + operationId;
         const parent = this.db.get<{workspaceId: string; epoch: number; state: string; target?: string;
           grantId?: string; segments?: SegmentRequest[]; transferRecoveryOnly?: true;
+          dispatchScope?:{connectorId:string;bindingRevision:number;requiredPermissions:string[]};
           dispatchPlanVersion?:2|3|4; allowedKinds?:SegmentRequest['kind'][]; intentBoundary?:SegmentBoundary;
           actionBoundary?:SegmentActionBoundary;actionCursor?:{step:number;used:number};
           segmentActions?:SegmentActionReceipt[];segmentWindows?:(SegmentWindow|null)[];deadlineMs?:number;planDigest?:string} | undefined>(key);
@@ -1389,6 +1390,10 @@ export class Registry {
             parent.target !== b.target || parent.epoch !== w.epoch || b.epoch !== w.epoch ||
             b.bindingRevision !== w.bindingRevision)
           throw new ApiError('STALE_EPOCH', 'Segment has no current consumed parent authority.', 409);
+        const dispatchScope=parent.dispatchScope;
+        if(dispatchScope&&(dispatchScope.connectorId!==grant.agentId||dispatchScope.bindingRevision!==w.bindingRevision||
+          !Array.isArray(b.permissions)||JSON.stringify([...b.permissions].sort())!==JSON.stringify(dispatchScope.requiredPermissions)))
+          throw new ApiError('SCOPE_DENIED','The segment scope differs from the original dispatch authority.',403);
         if (parent.transferRecoveryOnly)
           throw new ApiError('SCOPE_DENIED', 'Transfer recovery has no effect-capable segment authority.', 403);
         if(parent.dispatchPlanVersion===2&&!parent.allowedKinds?.includes(segment.kind))
@@ -1480,6 +1485,7 @@ export class Registry {
           let actionBoundary:SegmentActionBoundary|undefined;
           let deadlineMs:number|undefined;
           let planDigest:string|undefined;
+          let dispatchScope:{connectorId:string;bindingRevision:number;requiredPermissions:string[]}|undefined;
           if(b.dispatchIntent!==undefined){
             const parsed=dispatchIntentSchema.safeParse(b.dispatchIntent);
             if(!parsed.success||result.grant.contractVersion!==2||typeof b.target!=='string')
@@ -1500,6 +1506,7 @@ export class Registry {
               throw new ApiError('STALE_EPOCH','The admitted dispatch scope or permission revision changed.',409);
             dispatchIdentity=versionedReceiptDigest(dispatchIdentityPayload({operationId,target:b.target,workspaceId:w.id,
               connectorId:result.agent.id,grantId:result.grant.id,bindingRevision:w.bindingRevision,epoch:w.epoch},intent));
+            dispatchScope={connectorId:result.agent.id,bindingRevision:w.bindingRevision,requiredPermissions:[...b.permissions].sort()};
           }
           const authority=dispatchIdentity?{...result,dispatchIdentity}:result;
           // Cancellation/expiry may publish before a delayed dispatch RPC.
@@ -1511,6 +1518,7 @@ export class Registry {
             epoch: number;
             state: string;
             dispatchIdentity?:string;
+            dispatchScope?:typeof dispatchScope;
             target?:string;
             grantId?:string;
           }>("permit/" + operationId);
@@ -1520,6 +1528,7 @@ export class Registry {
               prior.epoch !== w.epoch ||
               prior.state !== "consumed" ||
               prior.dispatchIdentity!==dispatchIdentity||
+              (prior.dispatchScope!==undefined&&JSON.stringify(prior.dispatchScope)!==JSON.stringify(dispatchScope))||
               (result.grant.contractVersion===2&&(prior.target!==b.target||prior.grantId!==result.grant.id))
             )
               throw new ApiError(
@@ -1536,7 +1545,7 @@ export class Registry {
             createdAt: Date.now(),
             state: "consumed",
             ...(result.grant.contractVersion === 2 ? {target: b.target, grantId: result.grant.id} : {}),
-            ...(dispatchIdentity ? {dispatchIdentity} : {}),
+            ...(dispatchIdentity ? {dispatchIdentity,dispatchScope} : {}),
             ...(allowedKinds ? {dispatchPlanVersion:2,allowedKinds} : {}),
             ...(intentBoundary ? {dispatchPlanVersion:3,intentBoundary} : {}),
             ...(actionBoundary ? {dispatchPlanVersion:4,actionBoundary} : {}),
