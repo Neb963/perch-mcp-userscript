@@ -504,6 +504,60 @@ for(const native of [false,true])test(`REM-R18 ${native?'native':'legacy'} retur
     }finally{await h.close();}
   });
 
+for(const native of [false,true])test(`REM-R19 ${native?'native':'legacy'} applies resolution and original lease cleanup atomically on exact retry`,
+  {timeout:30000},async()=>{
+    const {h,f,call:invoke,fault}=await scopedFixture(false,native,1);
+    try{
+      const admitted=(await invoke('write',{operationKey:operationKey(),...writeArgs})).structuredContent;
+      const operationId=String(admitted.operationId);
+      const {operations}=await h.browser(f,'poll',{waitMs:0});
+      assert.equal((operations as Array<{operationId:string}>)[0]?.operationId,operationId);
+      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+      await h.browser(f,'segment',{operationId,segment:{kind:'source-publication',sequence:0,digest:'a'.repeat(64)}});
+      const result={operationId,status:'UNKNOWN',effectState:'POSSIBLE',
+        error:{code:'EFFECT_UNKNOWN',message:'Original synthetic result.',retryable:false,recovery:'Inspect the receipt.'}};
+      await h.browser(f,'reply',{operationId,phase:'UNKNOWN',result});
+      const path=admin+'/workspaces/'+f.workspaceId;
+      const revision=(await h.get(path)).revision;
+      const request={operationId,expectedRevision:revision,epoch:f.lease.epoch,bindingRevision:f.lease.bindingRevision,
+        observedRevision:'verified-source',observedDigest:'b'.repeat(64),evidence:'Owner inspected the synthetic source.',
+        acknowledgeUncertainty:true};
+      const resolutionKey=crypto.randomUUID();
+      const resolve=()=>h.request(path+'/resolve',request,undefined,'POST',resolutionKey);
+      const lookup=path+'/resolutions/'+operationId;
+      const retiredKey='retired/'+f.lease.epoch+'/'+f.lease.tabInstanceId;
+      await fault({sqlPattern:'^INSERT INTO records',sqlKey:retiredKey,sqlFailures:1});
+      await assert.rejects(resolve(),{status:503});
+      const unchanged=await h.status(f,operationId);
+      assert.equal(unchanged.resolution,undefined);
+      assert.deepEqual(unchanged.data,result);
+      assert.equal(((await h.get(path+'/recovery')).activeLease as {epoch:number})?.epoch,f.lease.epoch);
+      assert.equal((await h.get(lookup)).workspaceApplied,false);
+      assert.equal((await h.mf.dispatchFetch('https://capacity.test'+lookup)).status,401);
+      const workspace=h.wns.get(h.wns.idFromName(f.workspaceId));
+      await h.internal(workspace,'/__fixture_restart',{});
+      await h.internal(h.registry,'/__fixture_faults',{failBeforePath:'/internal/resolution-applied'});
+      await assert.rejects(resolve(),{status:503});
+      const appliedBeforeAck=await h.status(f,operationId);
+      assert.equal((appliedBeforeAck.resolution as {evidence:string}).evidence,request.evidence);
+      assert.equal((await h.get(path+'/recovery')).activeLease,null);
+      assert.equal((await h.get(lookup)).workspaceApplied,false);
+      await h.internal(h.registry,'/__fixture_restart',{});
+      await h.internal(workspace,'/__fixture_restart',{});
+      const applied=await resolve();
+      assert.equal(applied.phase,'UNKNOWN');
+      assert.equal((applied.resolution as {evidence:string}).evidence,request.evidence);
+      assert.equal((await h.get(path+'/recovery')).activeLease,null);
+      assert.deepEqual(await h.get(lookup),{workspaceId:f.workspaceId,operationId,resolution:applied.resolution,workspaceApplied:true});
+      const replacement=await h.executionRequest('/api/v1/tab/claim',{workspaceId:f.workspaceId,binding:f.binding,
+        adapterVersion:'2',tabInstanceId:'resolution-replacement-'+crypto.randomUUID()});
+      assert.ok(Number(replacement.epoch)>Number(f.lease.epoch));
+      assert.deepEqual((await resolve()).resolution,applied.resolution);
+      assert.equal(((await h.get(path+'/recovery')).activeLease as {epoch:number})?.epoch,replacement.epoch);
+      assert.deepEqual((await h.status(f,operationId)).data,result);
+    }finally{await h.close();}
+  });
+
 test('REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold',async()=>{
   const {h,f,call:invoke}=await scopedFixture(false,false,1);
   try{

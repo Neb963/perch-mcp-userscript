@@ -64,6 +64,7 @@ function harness(
     heartbeatError?:TransportError;
     operatorHeartbeat?:true;
     receiptAcknowledgement?:'exact'|'mismatched';
+    request?:GatewayTransport["request"];
     permissions?: string[];
     segmentReply?:(request:{operationId:string;segment:SegmentRequest;action?:SegmentAction})=>Record<string,unknown>;
   } = {},
@@ -89,6 +90,7 @@ function harness(
       origin: "https://fixture.workers.dev",
     }),
     installationId: async () => "installation",
+    request:options.request,
     tab: async (path: string, body: Record<string, unknown>) => {
       if (options.failAck && body.phase === "RUNNING")
         throw new Error("ACK transport lost");
@@ -290,6 +292,35 @@ test('REM-R18 the original controller cancels before any tool when the RUNNING a
   assert.deepEqual(h.replies.map(reply=>reply.phase),['RUNNING','CANCELLED']);
   assert.equal((h.replies.at(-1)?.result as {effectState:string}).effectState,'NONE');
   assert.equal(h.tabCalls.filter(call=>call.path==='/api/v1/tab/segment').length,0);
+});
+
+test('REM-R19 a stale resolved journal does not block a different exact acknowledgement',async()=>{
+  const region='1:'+'a'.repeat(64),calls:string[]=[];
+  const local=[
+    {id:'stale-local',gatewayOperationId:'stale-op'},
+    {id:'verified-local',gatewayOperationId:'verified-op'},
+    {id:'pending-local',gatewayOperationId:'pending-op'},
+  ];
+  const acknowledged:unknown[]=[];
+  const h=harness({request:async(method,path)=>{
+    assert.equal(method,'GET');
+    calls.push(path);
+    const operationId=path.split('/').at(-1);
+    return {workspaceId:'workspace',operationId,workspaceApplied:operationId!=='pending-op',
+      resolution:{resolvedByOperator:true,evidence:'Owner inspected this result.',
+        observedRevision:operationId==='stale-op'?'1:'+'b'.repeat(64):region,observedDigest:'a'.repeat(64)}};
+  }});
+  const controller=h.controller as unknown as {
+    syncResolvedLocal(vfs:VirtualFileSystem,workspaceId:string,current:()=>boolean):Promise<void>;
+  };
+  const vfs={
+    unresolved:async()=>local,
+    snapshot:async()=>({revision:region}),
+    acknowledgeReconciliation:async(...args:unknown[])=>{acknowledged.push(args.slice(0,4));},
+  } as unknown as VirtualFileSystem;
+  await assert.rejects(controller.syncResolvedLocal(vfs,h.lease.workspaceId,()=>true),{code:'STALE_REVISION'});
+  assert.deepEqual(calls,local.map(row=>'/api/v1/admin/workspaces/workspace/resolutions/'+row.gatewayOperationId));
+  assert.deepEqual(acknowledged,[['verified-local',region,'Owner inspected this result.',local[1]]]);
 });
 
 test("controller refuses effects if durable intent storage fails", async () => {

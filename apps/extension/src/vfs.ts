@@ -1035,7 +1035,29 @@ export class VirtualFileSystem {
     return readTransferPublicationReceipt(this.store,this.scope,operationId,path,epochPrefix);
   }
   /** Operator-only acknowledgement: never exposed as an agent tool or automatic retry. */
-  async acknowledgeReconciliation(id: string, inspectedRevision: string, operatorEvidence?: string): Promise<void> { if ((await this.snapshot()).revision !== inspectedRevision) throw new BrowserError('STALE_REVISION', 'Source changed during reconciliation.'); const key = `${this.prefix}:journal:${id}`; const row = await this.store.get<Journal>(key); if (!row) throw new BrowserError('FILE_NOT_FOUND', 'Journal entry missing.'); if(operatorEvidence!==undefined){if(!operatorEvidence.trim()||operatorEvidence.length>512)throw new BrowserError('INVALID_INPUT','Bounded operator evidence is required.'); row.operatorEvidence=operatorEvidence.trim();} row.resolvedByOperator = true; row.inspectedRevision = inspectedRevision; row.resolvedAt = Date.now(); await this.store.set(key, row); }
+  async acknowledgeReconciliation(id:string,inspectedRevision:string,operatorEvidence?:string,
+    expected?:Journal,current:()=>boolean=()=>true):Promise<void>{
+    await this.serial(async()=>{
+      if(!current()||(await this.snapshot()).revision!==inspectedRevision)
+        throw new BrowserError('STALE_REVISION','Source changed during reconciliation.');
+      const key=`${this.prefix}:journal:${id}`;
+      const row=await this.store.get<Journal>(key);
+      if(!row)throw new BrowserError('FILE_NOT_FOUND','Journal entry missing.');
+      if(!current()||expected&&JSON.stringify(row)!==JSON.stringify(expected))
+        throw new BrowserError('STALE_REVISION','The inspected journal changed before acknowledgement.');
+      const evidence=operatorEvidence?.trim();
+      if(operatorEvidence!==undefined&&(!evidence||operatorEvidence.length>512))
+        throw new BrowserError('INVALID_INPUT','Bounded operator evidence is required.');
+      const acknowledged={...row,...(evidence?{operatorEvidence:evidence}:{}),
+        resolvedByOperator:true,inspectedRevision,resolvedAt:Date.now()};
+      if(this.store.compareAndSet){
+        if(!await this.store.compareAndSet(key,row,acknowledged))
+          throw new BrowserError('STALE_REVISION','The inspected journal changed before acknowledgement.');
+      }else await this.store.set(key,acknowledged);
+      if(JSON.stringify(await this.store.get(key))!==JSON.stringify(acknowledged))
+        throw new BrowserError('STORAGE_EFFECT_UNKNOWN','The original journal acknowledgement could not be verified.');
+    });
+  }
   async exportBackup(): Promise<{ version: 1; identity: NativeIdentity; files: Record<string, string>; revision: string; sha256: string }> { const source = await this.snapshot(); const files = Object.fromEntries(Object.entries(source.files).map(([path, bytes]) => [path, bytesToBase64(bytes)])); return { version: 1, identity: source.identity, files, revision: source.revision, sha256: await digest(JSON.stringify(files)) }; }
 
   pinCheckpoint(prefix: string, id: string, pinned: boolean): Promise<void> {

@@ -186,6 +186,12 @@ export type HistoricalHoldDispatchCheck = {
 };
 export type HistoricalHoldDispatchReview={verdict:'UNAVAILABLE'|'CONTRADICTORY'}|
   {verdict:'MATCHED';dispatchIdentity:string;segmentDigest:string;segmentCount:number};
+type ResolutionRecord={resolvedByOperator:boolean;observedRevision:string;observedDigest:string;evidence:string;
+  epoch?:number;bindingRevision?:number;timestamp:number;workspaceAppliedAt?:number};
+function resolutionEvidence(record:ResolutionRecord):Omit<ResolutionRecord,'workspaceAppliedAt'> {
+  const {workspaceAppliedAt:_,...original}=record;
+  return original;
+}
 export interface AuthProps {
   contractVersion?: 2;
   audience?: string;
@@ -1674,6 +1680,23 @@ export class Registry {
         }),
       );
     }
+    if(path==='/internal/resolution-applied'){
+      const b=await parseBody(request,1024);
+      fields(b,['workspaceId','operationId','epoch','bindingRevision','resolutionDigest']);
+      const workspaceId=id(b.workspaceId),operationId=id(b.operationId);
+      if(!Number.isSafeInteger(b.epoch)||!Number.isSafeInteger(b.bindingRevision)||
+        typeof b.resolutionDigest!=='string'||!versionedOperationDigest.test(b.resolutionDigest))
+        throw new ApiError('INVALID_INPUT','An exact Workspace resolution acknowledgement is required.');
+      this.db.transaction(()=>{
+        const key='resolution/'+workspaceId+'/'+operationId;
+        const stored=this.db.get<ResolutionRecord>(key);
+        if(!stored||stored.epoch!==b.epoch||stored.bindingRevision!==b.bindingRevision||
+          versionedReceiptDigest(resolutionEvidence(stored))!==b.resolutionDigest)
+          throw new ApiError('CONFLICT','Workspace acknowledgement differs from the original Registry resolution.',409);
+        if(stored.workspaceAppliedAt===undefined)this.db.put(key,{...stored,workspaceAppliedAt:Date.now()});
+      });
+      return json({ok:true});
+    }
     if(path==='/internal/terminal-ack'){
       const b=await parseBody(request,1024);
       fields(b,['workspaceId','operationId','delivery']);
@@ -1802,6 +1825,8 @@ export class Registry {
           createdAt: Date.now(),
           state: "terminal",
         });
+        const storedResolution=this.db.get<ResolutionRecord>('resolution/'+w.id+'/'+operationId);
+        const resolution=storedResolution?resolutionEvidence(storedResolution):b.resolution;
         const event = {
           operationId,
           workspaceId: w.id,
@@ -1814,14 +1839,7 @@ export class Registry {
           durationMs: b.durationMs ?? 0,
           ...(effectRisk?{effectRisk}:{}),
           ...(b.errorCode ? { errorCode: b.errorCode } : {}),
-          ...((this.db.get("resolution/" + w.id + "/" + operationId) ??
-          b.resolution)
-            ? {
-                resolution:
-                  this.db.get("resolution/" + w.id + "/" + operationId) ??
-                  b.resolution,
-              }
-            : {}),
+          ...(resolution?{resolution}:{}),
         };
         this.db.put(key, {
           phase: b.status,
@@ -2489,6 +2507,13 @@ export class Registry {
       if (!row || row.expires <= Date.now()) throw new ApiError('NOT_FOUND', 'Management receipt unavailable.', 404);
       return json({ result: row.result });
     }
+    const operationResolution=/^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/resolutions\/([A-Za-z0-9_-]{1,128})$/.exec(path);
+    if(operationResolution){
+      const [,workspaceId,operationId]=operationResolution;
+      const stored=this.db.get<ResolutionRecord>('resolution/'+workspaceId+'/'+operationId);
+      if(!stored)throw new ApiError('NOT_FOUND','The original Workspace resolution is unavailable.',404);
+      return json({workspaceId,operationId,resolution:resolutionEvidence(stored),workspaceApplied:stored.workspaceAppliedAt!==undefined});
+    }
     const terminalRecovery=/^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/terminal-reconciliation$/.exec(path);
     if(terminalRecovery){
       const workspaceId=terminalRecovery[1]!,notice='terminal-notice/'+workspaceId+'/';
@@ -2797,10 +2822,7 @@ export class Registry {
       ]);
       const w = this.getWorkspace(resolutionMatch[1]!);
       const operationId = id(b.operationId);
-      const prior = this.db.get<{
-        resolvedByOperator:boolean;observedRevision:string;observedDigest:string;
-        evidence:string;epoch?:number;bindingRevision?:number;
-      }>("resolution/"+w.id+"/"+operationId);
+      const prior = this.db.get<ResolutionRecord>("resolution/"+w.id+"/"+operationId);
       if(prior){
         // The Registry can commit before the Workspace DO acknowledges.
         // A lost acknowledgement must be repairable without incrementing
@@ -2811,7 +2833,7 @@ export class Registry {
            prior.observedDigest!==b.observedDigest || prior.evidence!==b.evidence)
           throw new ApiError("CONFLICT","Prior resolution differs; inspect authoritative state.",409);
         return {workspaceId:w.id,operationId,epoch:b.epoch,
-          bindingRevision:b.bindingRevision,resolution:prior,workspaceRevision:w.revision};
+          bindingRevision:b.bindingRevision,resolution:resolutionEvidence(prior),workspaceRevision:w.revision};
       }
       revision(b.expectedRevision, w.revision);
       if (

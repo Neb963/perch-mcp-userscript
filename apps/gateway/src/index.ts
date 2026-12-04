@@ -8,6 +8,7 @@ import { parseTarget } from '../../../packages/contracts/src/target.js';
 import {completionReceiptPath,completionReceiptRequestSchema} from '../../../packages/contracts/src/operations-v2.js';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { pollWaitMs, paceIdlePoll } from "./poll-pacing.js";
+import { versionedReceiptDigest } from './operation-store.js';
 import { validatePushUpgrade } from './push-notifications.js';
 import {validateIngress,IngressAdmission,OAuthAuditAdmission} from './ingress.js';
 import { projectMcpImages, type McpImageBlock } from "./mcp-media.js";
@@ -590,20 +591,21 @@ async function route(
       "/internal/recovery",{workspaceId:recoveryMatch[1],...(operationId?{operationId,receiptDigest}:{})}));
   }
   if (path.startsWith("/api/v1/admin/")) {
-    if (/^\/api\/v1\/admin\/workspaces\/[^/]+\/resolve$/.test(path)) {
-      const check = new Request(new URL("/api/v1/admin/state", request.url), {
+    const resolveMatch=request.method==='POST'?/^\/api\/v1\/admin\/workspaces\/([^/]+)\/resolve$/.exec(path):null;
+    let resolutionScope:{workspaceId:string;operationId:string}|undefined;
+    if (resolveMatch) {
+      const workspaceId=id(resolveMatch[1],'workspaceId');
+      const check = new Request(new URL("/api/v1/admin/workspaces/"+workspaceId, request.url), {
         headers: request.headers,
       });
       const authenticated = (await registry(env).fetch(
         check as never,
       )) as unknown as Response;
       if (!authenticated.ok) return authenticated;
+      try { await authenticated.body?.cancel(); } catch { /* The authority was already checked. */ }
       const b = await parseBody(request.clone());
-      const workspaceId = path.split("/")[5]!;
-      const op = await rpc(workspace(env, workspaceId), "/internal/status", {
-        workspaceId,
-        operationId: b.operationId,
-      });
+      resolutionScope={workspaceId,operationId:id(b.operationId,'operationId')};
+      const op = await rpc(workspace(env, workspaceId), "/internal/status", resolutionScope);
       if (
         op.epoch !== b.epoch ||
         op.bindingRevision !== b.bindingRevision ||
@@ -618,16 +620,24 @@ async function route(
     const response = (await registry(env).fetch(
       request as never,
     )) as unknown as Response;
-    if (
-      response.ok &&
-      /^\/api\/v1\/admin\/workspaces\/[^/]+\/resolve$/.test(path)
-    ) {
+    if (response.ok && resolutionScope) {
       const resolution = (await response.json()) as Record<string, unknown>;
+      if(resolution.workspaceId!==resolutionScope.workspaceId||resolution.operationId!==resolutionScope.operationId)
+        throw new ApiError('GATEWAY_DEGRADED','The Registry resolution identity could not be verified.',503);
       const outcome = await rpc(
-        workspace(env, String(resolution.workspaceId)),
+        workspace(env, resolutionScope.workspaceId),
         "/internal/resolve",
         resolution,
       );
+      if(outcome.operationId!==resolutionScope.operationId||outcome.resolution===undefined||
+        versionedReceiptDigest(outcome.resolution)!==versionedReceiptDigest(resolution.resolution))
+        throw new ApiError('GATEWAY_DEGRADED','The Workspace resolution acknowledgement could not be verified.',503);
+      const applied=await rpc(registry(env),'/internal/resolution-applied',{
+        ...resolutionScope,epoch:resolution.epoch,bindingRevision:resolution.bindingRevision,
+        resolutionDigest:versionedReceiptDigest(outcome.resolution),
+      });
+      if(applied.ok!==true)
+        throw new ApiError('GATEWAY_DEGRADED','The Registry did not confirm the original Workspace resolution.',503);
       return json(outcome);
     }
     return response;

@@ -431,7 +431,7 @@ export class BrowserController {
       });
       }
       // Reconcile retained local source intents against two independent native
-      // snapshots before consulting gateway Activity. Old local UUIDs are not
+      // snapshots before consulting exact Gateway resolutions. Old local UUIDs are not
       // gateway Operation IDs. Neither readback nor storage outages drop the lease.
       if (this.localPendingHolds&&!connectedVfs.scope?.readOnly) void connectedVfs.reconcileRetained()
         .then(()=>this.syncResolvedLocal(connectedVfs,workspaceId,()=>this.lease===claim&&!this.stopped))
@@ -922,18 +922,8 @@ export class BrowserController {
     )
       throw new Error("Exact operation and inspection evidence required.");
     await this.pause();
-    let cursor: string | undefined;
-    let workspace: Record<string, unknown> | undefined;
-    do {
-      const page = (await this.transport.request(
-        "GET",
-        "/api/v1/admin/workspaces" +
-          (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
-      )) as { items: Record<string, unknown>[]; cursor?: string | null };
-      workspace = page.items.find((w) => w.id === workspaceId);
-      cursor = page.cursor ?? undefined;
-      if (workspace) break;
-    } while (cursor);
+    const workspace = await this.transport.request('GET','/api/v1/admin/workspaces/'+workspaceId) as Record<string,unknown>;
+    if(workspace?.id!==workspaceId)throw new BrowserError('SCOPE_DENIED','The original Workspace could not be verified.');
     const assigned = (workspace?.binding ||
       (workspace?.recoveryBinding as {binding?:unknown}|undefined)?.binding) as NativeIdentity|undefined;
     const nativeIdentity=await this.adapter.identity();
@@ -998,7 +988,7 @@ export class BrowserController {
     // acknowledged. Other unknown writes/imports are independent holds.
     if (vfs && !nativeOnly) {
       for (const journal of (await vfs.unresolved()).filter(j=>j.gatewayOperationId===operationId))
-        await vfs.acknowledgeReconciliation(journal.id, observedRevision);
+        await vfs.acknowledgeReconciliation(journal.id,observedRevision,operatorEvidence.slice(0,512),journal);
       // Registry resolution and the correlated VFS journal acknowledgement
       // are authoritative. A scoped Operation receipt is immutable recovery
       // evidence, not an editable source record. Keep it for the privileged
@@ -1679,54 +1669,32 @@ export class BrowserController {
     if(!current())return;
     const held = (await vfs.unresolved()).filter(j=>!!j.gatewayOperationId);
     if (!current()||!held.length) return; // Browser-local UUIDs are not Gateway Operation IDs.
-    let cursor: string | undefined, revision: number | undefined;
-    for (let pageNumber = 0; pageNumber < 100; pageNumber++) {
-      const page = (await this.transport.request(
-        "GET",
-        "/api/v1/admin/activity" +
-          (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
-      )) as {
-        items: Record<string, unknown>[];
-        revision: number;
-        cursor?: string | null;
-      };
+    const elapsed=captureElapsedDeadline(Date.now()+15_000);
+    let failure:unknown;
+    for(const journal of held.slice(0,128)){
       if(!current())return;
-      if (revision !== undefined && page.revision !== revision)
-        throw new Error(
-          "Activity changed during resolution recovery. Refresh and reconnect.",
-        );
-      revision = page.revision;
-      const resolved = page.items.find(
-        (row) =>
-          row.workspaceId === workspaceId && held.some(j=>j.gatewayOperationId===String(row.operationId)) &&
-          row.resolution &&
-          typeof row.resolution === "object" &&
-          (row.resolution as Record<string, unknown>).resolvedByOperator === true,
-      );
-      if (resolved) {
+      if(elapsed())throw new BrowserError('TIMEOUT','The exact Gateway resolution lookup reached its time limit.');
+      const operationId=journal.gatewayOperationId!;
+      if(!/^[A-Za-z0-9_-]{1,128}$/.test(operationId))continue;
+      try{
+        const reply=await this.transport.request('GET',
+          '/api/v1/admin/workspaces/'+workspaceId+'/resolutions/'+operationId,undefined,{timeoutMs:2000}) as
+          {workspaceId?:unknown;operationId?:unknown;workspaceApplied?:unknown;resolution?:{
+            resolvedByOperator?:unknown;observedRevision?:unknown;observedDigest?:unknown;evidence?:unknown;
+          }}|undefined;
+        if(!current())return;
+        const decision=reply?.resolution;
+        if(reply?.workspaceId!==workspaceId||reply.operationId!==operationId||reply.workspaceApplied!==true||
+          decision?.resolvedByOperator!==true||typeof decision.evidence!=='string')continue;
         const snapshot = await vfs.snapshot();
         if(!current())return;
-        if ((resolved.resolution as {observedRevision?:unknown}).observedRevision !== snapshot.revision)
+        if(decision.observedRevision!==snapshot.revision||decision.observedDigest!==snapshot.revision.split(':')[1])
           throw new BrowserError('STALE_REVISION','The remote acknowledgement does not match the current native draft.');
-        const decision = resolved.resolution as {
-          timestamp?: number;
-          observedDigest?: string;
-        };
-        if (decision.observedDigest !== snapshot.revision.split(":")[1])
-          throw new Error("Resolution digest differs from current source.");
-        // A resolved gateway operation is not authority to erase unrelated
-        // local journal failures merely because they predate its timestamp.
-        for (const journal of held.filter(j=>j.gatewayOperationId===String(resolved.operationId))){
-          if(!current())return;
-          await vfs.acknowledgeReconciliation(journal.id, snapshot.revision);
-        }
-        return;
+        await vfs.acknowledgeReconciliation(journal.id,snapshot.revision,decision.evidence,journal,current);
+      }catch(error){
+        if(!(error instanceof TransportError)||error.status!==404)failure??=error;
       }
-      cursor = page.cursor ?? undefined;
-      if (!cursor) return;
     }
-    throw new Error(
-      "Activity pagination budget reached. Inspect the exact held operation before reconnecting.",
-    );
+    if(failure)throw failure;
   }
 }

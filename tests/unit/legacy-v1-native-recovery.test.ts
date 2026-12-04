@@ -39,8 +39,8 @@ function fixture(options:{contractVersion?:number;identityMismatch?:boolean;chan
   const transport={
     configuration:()=>({paired:true}),
     request:async(method:string,path:string,body?:Record<string,unknown>)=>{
-      if(method==="GET"&&path==="/api/v1/admin/workspaces")
-        return {items:[workspace],cursor:null};
+      if(method==="GET"&&path==="/api/v1/admin/workspaces/old-workspace")
+        return workspace;
       if(method==="POST"&&path.endsWith("/resolve")){
         commits.push({...body});return {resolution:{resolvedByOperator:true}};
       }

@@ -1706,35 +1706,38 @@ export class Workspace {
       }
     }
     if (path === "/internal/resolve") {
-      const op = this.operations.get("operation/" + id(b.operationId));
-      if (
-        !op ||
-        op.workspaceId !== b.workspaceId ||
-        op.epoch !== b.epoch ||
-        op.bindingRevision !== b.bindingRevision ||
-        !["UNKNOWN", "PARTIAL"].includes(op.phase)
-      )
-        throw new ApiError(
-          "APPROVAL_REQUIRED",
-          "Exact unresolved operation, epoch and binding required.",
-          409,
-        );
-      if (!op.resolution) {
-        op.resolution = b.resolution;
-        if(op.evidenceReserved)this.operationEvidence.resolve(op.operationId);
-        this.putOperation("operation/" + op.operationId, op);
-        if (op.tool === operatorRestoreTool && this.db.get(operatorRestoreKey) === op.operationId)
+      const resolution=b.resolution as Record<string,unknown>|null|undefined;
+      if(!resolution||resolution.resolvedByOperator!==true||!Number.isSafeInteger(resolution.timestamp)||
+        resolution.epoch!==b.epoch||resolution.bindingRevision!==b.bindingRevision)
+        throw new ApiError('APPROVAL_REQUIRED','An original Registry resolution is required.',409);
+      const key='operation/'+id(b.operationId);
+      const op=this.db.transaction(()=>{
+        const currentOp=this.operations.get(key);
+        if(!currentOp||currentOp.workspaceId!==b.workspaceId||currentOp.epoch!==b.epoch||
+          currentOp.bindingRevision!==b.bindingRevision||!['UNKNOWN','PARTIAL'].includes(currentOp.phase))
+          throw new ApiError('APPROVAL_REQUIRED','Exact unresolved operation, epoch and binding required.',409);
+        if(currentOp.resolution){
+          if(canonical(currentOp.resolution)!==canonical(resolution))
+            throw new ApiError('CONFLICT','A different original resolution is already retained.',409);
+        }else{
+          currentOp.resolution=resolution;
+          if(currentOp.evidenceReserved)this.operationEvidence.resolve(currentOp.operationId);
+          this.putOperation(key,currentOp);
+        }
+        if(currentOp.tool===operatorRestoreTool&&this.db.get(operatorRestoreKey)===currentOp.operationId)
           this.db.delete(operatorRestoreKey);
         const current = this.db.get<Lease>("lease");
-        if (current) {
+        if(current&&current.workspaceId===currentOp.workspaceId&&current.epoch===currentOp.epoch&&
+          current.bindingRevision===currentOp.bindingRevision&&current.tabInstanceId===currentOp.tabInstanceId){
           this.db.put(
             "retired/" + current.epoch + "/" + current.tabInstanceId,
             current,
           );
           this.db.delete("lease");
-          this.push.close();
+          this.db.afterCommit(()=>this.push.close());
         }
-      }
+        return currentOp;
+      });
       return json(this.summary(op));
     }
     // Hash asynchronously before reading and validating the current lease.
