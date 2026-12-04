@@ -9,7 +9,7 @@ import { RuntimeTools } from "../../apps/extension/src/runtime-tools.js";
 import { executeDevelopment } from '../../apps/extension/src/development-v2.js';
 import { ExecutionError } from "../../apps/extension/src/compute.js";
 import { NativeAdapter } from "../../apps/extension/src/adapter.js";
-import { GatewayTransport } from "../../apps/extension/src/transport.js";
+import { GatewayTransport,TransportError } from "../../apps/extension/src/transport.js";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
 import {
   BrowserError,
@@ -41,6 +41,7 @@ type Internals = {
   stopped: boolean;
   vfs: VirtualFileSystem;
   execute(raw: unknown, lease: Lease): Promise<void>;
+  renew(lease:Lease,controlOnly?:boolean):Promise<void>;
 };
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -55,6 +56,8 @@ function harness(
     callDevelopment?: AdditionalTools["callDevelopment"];
     failAck?: boolean;
     dropTerminalAck?:boolean;
+    heartbeatError?:TransportError;
+    receiptAcknowledgement?:'exact'|'mismatched';
     permissions?: string[];
     segmentReply?:(request:{operationId:string;segment:SegmentRequest;action?:SegmentAction})=>Record<string,unknown>;
   } = {},
@@ -84,6 +87,7 @@ function harness(
       if (options.failAck && body.phase === "RUNNING")
         throw new Error("ACK transport lost");
       tabCalls.push({ path, body });
+      if(path==='/api/v1/tab/heartbeat'&&options.heartbeatError)throw options.heartbeatError;
       if (path === "/api/v1/tab/image") {
         if (body.action === "start") uploadedLen = 0;
         if (body.action === "chunk") uploadedLen += Buffer.from(String(body.data), "base64").length;
@@ -106,7 +110,10 @@ function harness(
         droppedTerminalAck=true;
         throw new Error('Synthetic terminal acknowledgement lost.');
       }
-      return { ok: true, terminalAccepted: true, operationId: body.operationId, phase: body.phase };
+      const receiptDigest=options.receiptAcknowledgement&&body.result?
+        'v2:'+(options.receiptAcknowledgement==='exact'?createHash('sha256').update(canonicalOperationJson(body.result)).digest('hex'):'0'.repeat(64)):
+        undefined;
+      return { ok: true, terminalAccepted: true, operationId: body.operationId, phase: body.phase,receiptDigest };
     },
   } as unknown as GatewayTransport;
   let effects = 0;
@@ -414,6 +421,53 @@ test("REM-R66 controller correlates issuance and native invocation without recor
   assert.ok(events.every(event => event.operationId === operationId));
   assert.ok(!JSON.stringify(events).includes(inputDigest));
   assert.equal(h.replies.at(-1)?.phase, "SUCCEEDED");
+});
+
+test('REM-R66 session loss reports the original Operation and its fixed retirement cause',async t=>{
+  for(const cause of ['LOCAL_STOPPED','DOCUMENT_UNLOADED','BINDING_MISMATCH','REVOKED'])await t.test(cause,async()=>{
+    const entered=deferred<void>(),settle=deferred<void>(),operationId=crypto.randomUUID(),traceId=crypto.randomUUID();
+    const privateText='synthetic-revocation-secret';
+    const h=harness({heartbeatError:new TransportError('REVOKED',privateText),callDevelopment:async context=>{
+      entered.resolve();
+      await settle.promise;
+      assert.equal(context.signal.aborted,true);
+      return {fixture:true};
+    }});
+    const running=h.internal.execute(h.envelope({operationId,traceId}),h.lease);
+    try{
+      await entered.promise;
+      if(cause==='LOCAL_STOPPED'||cause==='DOCUMENT_UNLOADED')await h.controller.pause(cause==='DOCUMENT_UNLOADED');
+      else if(cause==='BINDING_MISMATCH'){
+        h.changeIdentity({generatorId:'different',slug:'different',draftId:''});
+        await h.internal.renew(h.lease);
+      }else await h.internal.renew(h.lease,true);
+      const trace=h.controller.diagnostics().operationTrace;
+      const losses=trace.events.filter(row=>row.stage==='SESSION_LOST');
+      assert.equal(losses.length,1);
+      assert.equal(losses[0]?.operationId,operationId);
+      assert.equal(losses[0]?.traceId,traceId);
+      assert.equal(losses[0]?.causeCode,cause);
+      assert.equal(losses[0]?.sessionGeneration,h.lease.epoch);
+      assert.equal(losses[0]?.retry,'AFTER_RECONCILIATION');
+      assert.ok(typeof losses[0]?.durationMs==='number'&&losses[0].durationMs>=0);
+      assert.doesNotMatch(JSON.stringify(trace),new RegExp(privateText));
+    }finally{settle.resolve();await running;}
+  });
+});
+
+test('REM-R66 terminal acknowledgement events carry only the verified canonical receipt digest',async()=>{
+  for(const receiptAcknowledgement of ['exact','mismatched'] as const){
+    const h=harness({receiptAcknowledgement});
+    const operationId=crypto.randomUUID();
+    await h.internal.execute(h.envelope({operationId}),h.lease);
+    const result=h.replies.at(-1)?.result;
+    assert.ok(result);
+    const expected='v2:'+createHash('sha256').update(canonicalOperationJson(result)).digest('hex');
+    const ack=h.controller.diagnostics().operationTrace.events.filter(row=>['ACK_RECEIVED','ACK_PERSISTED'].includes(row.stage));
+    assert.deepEqual(ack.map(row=>[row.stage,row.operationId,row.receiptId]),receiptAcknowledgement==='exact'?
+      [['ACK_RECEIVED',operationId,expected],['ACK_PERSISTED',operationId,expected]]:[]);
+    assert.equal((result as {status:string}).status,'SUCCEEDED');
+  }
 });
 
 test('REM-R08 the Controller anchors the original window before hashing the staged publication seal',async t=>{

@@ -75,6 +75,7 @@ interface ScopedOperationControl {
   abort: AbortController;
   deadlineTimer: ReturnType<typeof setTimeout>;
   heartbeatTimer: ReturnType<typeof setInterval>;
+  recordSessionLoss(causeCode:string):void;
 }
 interface LocalOperation {
   operationId: string;
@@ -467,8 +468,14 @@ export class BrowserController {
     await this.retireConnection(unload);
   }
   private async retireConnection(unload:boolean,finalStatus?:ControllerStatus|null):Promise<void> {
-    if(this.lease)this.operationTrace.record({stage:'SESSION_LOST',operationId:this.scopedControl?.operationId,
-      sessionGeneration:this.lease.epoch,causeCode:'LOCAL_STOPPED',retry:'AFTER_RECONCILIATION'});
+    if(this.lease){
+      const causeCode=finalStatus===null?'SESSION_REPLACED':finalStatus?this.lastFailureCode??'CONNECTION_FAILED':
+        unload?'DOCUMENT_UNLOADED':'LOCAL_STOPPED';
+      const control=this.scopedControl;
+      if(control?.lease===this.lease)control.recordSessionLoss(causeCode);
+      else this.operationTrace.record({stage:'SESSION_LOST',sessionGeneration:this.lease.epoch,
+        causeCode,retry:'AFTER_RECONCILIATION'});
+    }
     const generation = ++this.connectionGeneration;
     this.stopped = true;
     this.push?.stop();
@@ -1341,7 +1348,7 @@ export class BrowserController {
     trace('DISPATCH_EXPOSED');
     assertTimeAndLease();
     this.abort = abort;
-    this.scopedControl = {lease, operationId, abort,
+    this.scopedControl = {lease, operationId, abort,recordSessionLoss:causeCode=>trace('SESSION_LOST',causeCode),
       deadlineTimer: setTimeout(() => abort.abort(new BrowserError('TIMEOUT', 'Exact scoped operation deadline expired.')),
         Math.max(0, envelope.deadlineMs - Date.now())),
       heartbeatTimer: setInterval(() => { if (!signal.aborted) void this.renew(lease, true); }, ACTIVE_OPERATION_HEARTBEAT_MS),
@@ -1366,11 +1373,12 @@ export class BrowserController {
         const canonical=versionedOperationDigest.test(receiptDigest);
         if(!await operationDigestMatches(result,canonical?null:receiptDigest,canonical?receiptDigest:undefined))return;
       }
-      trace('ACK_RECEIVED',undefined,operationId);
+      const verifiedReceiptId=typeof receiptDigest==='string'?receiptDigest:undefined;
+      trace('ACK_RECEIVED',undefined,verifiedReceiptId);
       if(!['SUCCEEDED','REJECTED','CANCELLED'].includes(row.status)||row.result!==result)return;
       // A failed acknowledgement-marker write never causes effect replay.
       // Preserve the original terminal evidence if storage is unavailable.
-      await writeJournal({...row,gatewayAcceptedAt:Date.now()}).then(()=>trace('ACK_PERSISTED',undefined,operationId),
+      await writeJournal({...row,gatewayAcceptedAt:Date.now()}).then(()=>trace('ACK_PERSISTED',undefined,verifiedReceiptId),
         error=>trace('FAILURE',error instanceof BrowserError?error.code:'STORAGE_EFFECT_UNKNOWN'));
     };
     const existing = dedicatedJournal?await this.store.getOperationJournal!<LocalOperation>(key):await this.store.get<LocalOperation>(key);

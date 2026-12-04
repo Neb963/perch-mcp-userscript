@@ -1,14 +1,19 @@
 import {errorCodes} from './errors.js';
+import {versionedOperationDigest} from './canonical-operation.js';
 
 const codes = new Set<string>([...errorCodes,
   'ABORTED','ACTIVATION_REQUIRED','ACTIVATION_EFFECT_UNKNOWN','ACTIVATION_IDENTITY_MISMATCH',
-  'AUTH_EXPIRED','AUTH_INVALID','AUTH_REVOKED','BINDING_UNBOUND','CONFLICT',
-  'GATEWAY_DEGRADED','HTTP_ERROR','IDEMPOTENCY_CONFLICT','INTERNAL_ERROR','LEASE_EXPIRED',
-  'LOCAL_STOPPED','NETWORK_ERROR','NOT_CONFIGURED','OPERATION_KEY_EXPIRED','PAIRING_APPROVAL_REQUIRED',
-  'PAIRING_REQUIRED','PAUSED','POLL_FAILED','PROVIDER_UNAVAILABLE','SCOPE_MESSAGE_FAILED',
-  'SCOPE_UNAVAILABLE','SCOPE_UNBOUND','SENDER_DENIED','SETUP_REQUIRED','STALE_TARGET',
+  'AUTH_EXPIRED','AUTH_INVALID','AUTH_REVOKED','BINDING_UNBOUND','BOOTSTRAP_CONSUMED','CONFLICT',
+  'CONNECTION_CANCELLED','CONNECTION_FAILED','CONNECTOR_REQUIRED','DOCUMENT_UNLOADED','EXPIRED',
+  'GATEWAY_DEGRADED','HEARTBEAT_FAILED','HTTP_ERROR','IDEMPOTENCY_CONFLICT','IDENTITY_MIGRATION_REQUIRED',
+  'INTERNAL_ERROR','INVALID_RESPONSE','INVALID_TARGET','LEASE_EXPIRED','LEASE_RELEASE_UNCONFIRMED','LOCAL_STOPPED',
+  'NATIVE_DRAFT_TIMEOUT','NATIVE_EFFECT_UNSETTLED','NATIVE_READ_TIMEOUT','NETWORK_ERROR','NOT_CONFIGURED',
+  'OAUTH_CODE_EXPIRED','OAUTH_CODE_REPLAYED','OPERATION_KEY_EXPIRED','PAIRING_APPROVAL_REQUIRED',
+  'PAIRING_REQUIRED','PAIRING_SETUP_UNAVAILABLE','PAUSED','POLL_FAILED','PROVIDER_UNAVAILABLE','RECOVERY_CONSUMED',
+  'SCOPE_MESSAGE_FAILED','SCOPE_UNAVAILABLE','SCOPE_UNBOUND','SENDER_DENIED','SESSION_REPLACED','SETUP_REQUIRED',
+  'SOURCE_READBACK_UNAVAILABLE','STALE_CURSOR','STALE_TARGET',
   'STORAGE_EFFECT_UNKNOWN','STORAGE_KEY_INVALID','STORAGE_UNAVAILABLE','STORAGE_UNSUPPORTED',
-  'STORAGE_VALUE_INVALID','TARGET_NOT_FOUND','TRANSITION_BLOCKED','UNCLASSIFIED','UPGRADE_REQUIRED',
+  'STORAGE_RELEASE_UNCONFIRMED','STORAGE_VALUE_INVALID','TARGET_NOT_FOUND','TRANSITION_BLOCKED','UNCLASSIFIED','UPGRADE_REQUIRED',
 ]);
 export function diagnosticReasonCode(value:unknown):string|null {
   return typeof value==='string'&&(codes.has(value)||/^SCOPE_HTTP_[45][0-9]{2}$/.test(value))?value:null;
@@ -36,7 +41,8 @@ function project(row:Record<string,unknown>) {
   return {
     at:scalar(row.at), stage:row.stage as OperationTraceStage,
     operationId:identifier(row.operationId,uuid), requestId:identifier(row.requestId,uuid),
-    traceId:identifier(row.traceId,uuid), receiptId:identifier(row.receiptId,hash)??identifier(row.receiptId,uuid),
+    traceId:identifier(row.traceId,uuid),
+    receiptId:identifier(row.receiptId,versionedOperationDigest)??identifier(row.receiptId,hash)??identifier(row.receiptId,uuid),
     sessionGeneration:scalar(row.sessionGeneration), scopeFingerprint:identifier(row.scopeFingerprint,hash),
     segmentSequence:scalar(row.segmentSequence),
     durationMs:scalar(row.durationMs), causeCode:diagnosticReasonCode(row.causeCode),

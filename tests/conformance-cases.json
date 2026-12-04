@@ -2310,6 +2310,38 @@
       "description": "Verify safe operation correlation and distinct failure classification."
     },
     {
+      "id": "OBS-001:session-loss-cause",
+      "clauses": ["OBS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R66 session loss reports the original Operation and its fixed retirement cause",
+      "description": "Correlate an active Operation when Stop, unload, binding mismatch or revocation retires its session."
+    },
+    {
+      "id": "OBS-001:receipt-digest",
+      "clauses": ["OBS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R66 terminal acknowledgement events carry only the verified canonical receipt digest",
+      "description": "Check exact digest correlation and reject a mismatched acknowledgement without changing the terminal outcome."
+    },
+    {
+      "id": "OBS-001:fixed-causes",
+      "clauses": ["OBS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/diagnostics-report.test.ts",
+      "name": "REM-R66 structured causes preserve fixed execution, storage and transport codes",
+      "description": "Project fixed causes without interpreting free text as a cause code."
+    },
+    {
+      "id": "OBS-001:activity-ack-loss",
+      "clauses": ["OBS-001"],
+      "tier": "Integration",
+      "file": "tests/integration/operation-diagnostics.test.ts",
+      "name": "REM-R66 a lost Activity acknowledgement retains the canonical outcome and its exact causal trace",
+      "description": "Correlate a lost Activity acknowledgement and exact retry without creating a duplicate Activity row."
+    },
+    {
       "id": "OBS-001:health-and-logs",
       "clauses": [
         "OBS-001"

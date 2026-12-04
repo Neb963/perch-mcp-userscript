@@ -11,6 +11,7 @@ import {
   ApiError,
   bearer,
   canonical,
+  dailySqlQuotaRetry,
   digest,
   errorResponse,
   id,
@@ -37,7 +38,7 @@ import { MaintenanceIndex } from "./maintenance-index.js";
 import { WorkspaceAlarmGeneration } from "./workspace-alarm-generation.js";
 import { PushNotifications } from "./push-notifications.js";
 import { reserveAdmission, admissionBudgetPolicy, admissionBudgetSnapshot, type BudgetVector, type RetainedCleanupSummary } from "./admission-budget.js";
-import { toolResultSchema } from "../../../packages/contracts/src/index.js";
+import { ToolError,toolResultSchema } from "../../../packages/contracts/src/index.js";
 import { capturePermitPayload, captureProofSchema, completionLifetimeMs, completionReceiptPath, completionReceiptRequestSchema,
   completionRegistrationSchema, filePublicationPayload, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema,
   stagedPublicationPayload, stagedPublicationSealSchema, type PreviewIntent } from '../../../packages/contracts/src/operations-v2.js';
@@ -161,7 +162,7 @@ export class Workspace {
     try {
       this.operationTrace.record({stage,causeCode,operationId:op.operationId,traceId:op.traceId,
         requestId:request?.requestId,started:request?.started,
-        receiptId:op.terminalResultDigest,sessionGeneration:op.epoch,segmentSequence,
+        receiptId:op.terminalCanonicalDigest??op.terminalResultDigest,sessionGeneration:op.epoch,segmentSequence,
         ...(stage==='TERMINAL_PROJECTED'?{retry:'READ_ONLY' as const}:{}),
         scopeFingerprint:operationReceiptDigest([op.target??op.workspaceId,op.epoch,op.bindingRevision])});
     } catch { /* Optional trace work cannot affect committed state. */ }
@@ -251,7 +252,8 @@ export class Workspace {
     } catch (error) {
       response = errorResponse(error,maintenance.requestId);
       if(maintenance.operation){
-        const cause=error instanceof ApiError?error.code:'INTERNAL_ERROR';
+        const cause=error instanceof ApiError||error instanceof ToolError?error.code:
+          dailySqlQuotaRetry(error)!==undefined?'GATEWAY_DEGRADED':'INTERNAL_ERROR';
         this.traceOperation(maintenance.operation,'FAILURE',cause,maintenance);
       }
       if((path==='/internal/admit'||path==='/internal/cancel')&&!maintenance.operationEffect&&error instanceof ApiError)
@@ -425,7 +427,8 @@ export class Workspace {
               this.db.delete(operatorRestoreKey);
           }
         });
-      } catch {
+      } catch(error) {
+        this.traceOperation(op,'FAILURE',error instanceof ApiError?error.code:'GATEWAY_DEGRADED',requestTrace);
         failed = true;
         break;
       }

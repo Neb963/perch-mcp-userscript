@@ -483,6 +483,8 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **OBS-001.03** [Browser] redacted in-editor diagnostics & Options Copy/Save JSON reports (I5). Cases: `REL-001:manifest-and-diagnostics`.
 - **OBS-001.04** [Unit] Project bounded redacted operation traces with structured cause codes, timestamps and exact receipt correlation. Preserve unsupported strict storage durability as a distinct error. Exclude source, credentials, user code, screenshots and raw provider payloads. Cases: `OBS-001:bounded-operation-trace`, `OBS-001:strict-durability-code`.
 - **OBS-001.05** [Integration] Authorize operation trace export against the exact Workspace and operator credential. Trace committed admission, dispatch, execution start, terminal persistence, acknowledgement and authorized result projection without changing the operation outcome. Include the request identity and monotonic duration. Record exact-operation failures with a stable cause code. Cases: `OBS-001:authenticated-operation-trace`.
+- **OBS-001.06** [Unit] Preserve the fixed retirement cause and original Operation correlation in session-loss events. Record the verified terminal acknowledgement digest. Cases: `OBS-001:session-loss-cause`, `OBS-001:receipt-digest`, `OBS-001:fixed-causes`.
+- **OBS-001.07** [Integration] Use the same verified receipt digest for the Gateway acknowledgement and trace. A lost Activity acknowledgement keeps the canonical outcome and records a bounded failure event. Cases: `OBS-001:authenticated-operation-trace`, `OBS-001:activity-ack-loss`.
 
 
 ## Release and acceptance (REL)
