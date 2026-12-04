@@ -11,8 +11,8 @@
     "implemented_and_locally_verified": 21,
     "implemented_local_structure_verified": 1,
     "implemented_local_controls_external_ci_open": 1,
-    "partial_local_implementation_verified": 19,
-    "waiting_for_prerequisites": 35
+    "partial_local_implementation_verified": 20,
+    "waiting_for_prerequisites": 34
   },
   "baseline": {
     "remediation_input_sha256": "1ec7800cc101886cc4ada96536f19d28598d4a1d5c8c18a9e80bc1f11afa6fb9",
@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "cd4ba89e8e8b06290a850de061a04ca7c2248dc4",
-    "tree": "0a47bba65ba8f5a31d50eb3fc17b36f9dcb91082"
+    "commit": "86ab8ccca1fc1edd5083cb8cb9e1d9ecb32f5072",
+    "tree": "4b1633f8afabce495e44f5e50331c1bb79f453b4"
   },
   "release": {
     "merged": false,
@@ -10054,8 +10054,11 @@
       "prerequisites": [
         "R16"
       ],
-      "status": "waiting_for_prerequisites",
-      "commits": [],
+      "status": "partial_local_implementation_verified",
+      "commits": [
+        "7bdc6479c21cf81c204d7c032d685876c60644b6",
+        "86ab8ccca1fc1edd5083cb8cb9e1d9ecb32f5072"
+      ],
       "regression_namespace": "REM-R17",
       "acceptance": "One active plus eight queued must be accepted when all other budgets allow it; the next request must reject. Zero active plus eight queued must not become nine queued merely because a dispatch attempt is outstanding. Repeat with cancellation, Hold, failed dispatch and restart. Test 2 MiB minus one, exact and plus one serialized UTF-8 bytes with an active Operation and eight queued candidates; the first exhausted bound governs rejection.",
       "migration_and_rollback": "M1. Do not delete existing Operations. Capacity increases apply only after completion reservations are available.",
@@ -10063,7 +10066,7 @@
         "R16"
       ],
       "external_blocker": null,
-      "next_step": "Complete dependent portions after R16. Inspect the listed authority and test boundaries. Implement the outstanding clauses and execute the package acceptance and negative controls.",
+      "next_step": "Complete the same exact packaged acceptance across the combined nine-live UTF-8 and Hold/fault matrix and mixed rollback. Measure independent Workspace progress with this exact candidate.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/workspace.ts",
@@ -10079,75 +10082,176 @@
         }
       ],
       "verification": {
-        "status": "baseline_witness_not_run",
-        "observed": null,
-        "runs": []
+        "status": "partial_local_implementation_verified",
+        "observed": "Both Workerd authorities now admit eight queued Operations beside an actual DISPATCHED or RUNNING Operation. With eight queued and a real Registry permit request held in flight, a ninth intent remains rejected and reusable. The same key succeeds only after dispatch commits. The actual active Operation prevents a second dispatch during concurrent polls, restart preserves the queue and cancellation frees exactly one slot. Budget carry, evidence and maintenance bounds use the nine live Operation limit. The older 60-Workspace Activity reserve retains its distinct historical eight-operation overflow allowance because current writers include every live Operation within the 128 combined terminal slots. The actual R56 drain and exact R21 2 MiB UTF-8 tests passed separately on this source. All 181 focused tests, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. The preceding code rejected the eighth queued Operation when one was active. A first repair overloaded an in-flight permit and was rejected by the new inverse fixture. Its reserve calculation also blocked R56 at 60 Workspaces. Both failures are retained and passed after the repair.",
+        "runs": [
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "18ebe586f19fd40c5b30be961557fad28296f19324300330316497e28a434d91"
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "c94ea6ba042a88da870c1712a370d4a7726bfc0137013c2f854582e4ba69ea63"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2264,
+            "sha256": "6309781fd2ee6d5c2b853a19ce1fc1504203002ebaa9d589c079e5ea0c349ae1"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 37744,
+            "sha256": "3e5f02cb5e4344300221cdb595ff2a4400688bc2d0e967ceb6289f4d896b96fe",
+            "counts": {
+              "tests": 181,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 181
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "fbae7eaee30de950df3e252cb6c8ef79219f6cdef1b4b6893dd8e4249442ac63"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "e1a860b7da3103e1304918e7161b670c5549e2feb9ee1d8d239e7d178f082c13"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r17-independent-queue-baseline.log",
+            "bytes": 2874,
+            "sha256": "0aec44a04dd3f1a20b13076e547fffd451cd85db7f5100716aae9af6baa9497f",
+            "counts": {
+              "tests": 2,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 0
+            }
+          },
+          {
+            "file": "r17-in-flight-queue-baseline.log",
+            "bytes": 2041,
+            "sha256": "f90ea52fc588d70e89f914a12e69db09d3d0c660b01b44ebbd938c964f0cf832",
+            "counts": {
+              "tests": 2,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 0
+            }
+          },
+          {
+            "file": "r17-in-flight-queue-rerun.log",
+            "bytes": 552,
+            "sha256": "3d06512b784b831aeafd71d347fe23109bb38833bf2e2ba0fbb842416dcae1ca",
+            "counts": {
+              "tests": 2,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 2
+            }
+          },
+          {
+            "file": "initial-queue-focused.log",
+            "bytes": 38979,
+            "sha256": "5add1b1e742c992a6daaf85529ba2d725e33111ac0b3f3a016a0b38f067bd995",
+            "counts": {
+              "tests": 177,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 176
+            }
+          },
+          {
+            "file": "focused-bad-selector.log",
+            "bytes": 2105,
+            "sha256": "cb919fd3ad1741e00ed1fc4ecc86979896c12e49501608b87caf22f0557f33f1"
+          }
+        ]
       },
       "requirements": [
         {
           "id": "R17.01",
           "requirement": "Count active and queued Operations separately.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R16",
+          "status": "implemented",
+          "commit_refs": "R17.commits",
+          "implementation_evidence": "Canonical active projections count only DISPATCHED and RUNNING as active. An in-flight permit attempt remains queued.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R17.verification",
+          "blocker": "Exact packaged combined byte, parallel Workspace and mixed rollback acceptance remains open.",
           "next_step": "R17.next_step"
         },
         {
           "id": "R17.02",
           "requirement": "Enforce at most one active and at most eight undispatched queued Operations per Workspace.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R16",
+          "status": "implemented",
+          "commit_refs": "R17.commits",
+          "implementation_evidence": "Both Workerd authorities accept eight queued beside one active Operation and reject a ninth queued intent before and after the permit RPC boundary.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R17.verification",
+          "blocker": "Exact packaged combined byte, parallel Workspace and mixed rollback acceptance remains open.",
           "next_step": "R17.next_step"
         },
         {
           "id": "R17.03",
           "requirement": "Update reservation, budget-obligation and maintenance bounds from the same constants.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R16",
+          "status": "implemented",
+          "commit_refs": "R17.commits",
+          "implementation_evidence": "Evidence, due scans and budget carry share the nine-live upper bound. Activity retains separate verified preceding-writer headroom.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R17.verification",
+          "blocker": "Exact packaged combined byte, parallel Workspace and mixed rollback acceptance remains open.",
           "next_step": "R17.next_step"
         },
         {
           "id": "R17.04",
           "requirement": "A ninth queued request rejects before admission and cannot consume an idempotency intent or completion reservation.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R16",
+          "status": "implemented",
+          "commit_refs": "R17.commits",
+          "implementation_evidence": "The denied v2 key became reusable after the exact slot opened. Queue refusal precedes the canonical admission and completion reservation writes.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R17.verification",
+          "blocker": "Exact packaged combined byte, parallel Workspace and mixed rollback acceptance remains open.",
           "next_step": "R17.next_step"
         },
         {
           "id": "R17.05",
           "requirement": "Preserve fair progress for independent Workspaces and avoid a global execution lock.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R16",
+          "status": "partial",
+          "commit_refs": "R17.commits",
+          "implementation_evidence": "Independent progress is preserved by per-Workspace authority. The historical hosted soak exercised 20 sessions with zero failures, and the current exact focused queue is FIFO after restart.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R17.verification",
+          "blocker": "Exact packaged combined byte, parallel Workspace and mixed rollback acceptance remains open.",
           "next_step": "R17.next_step"
         },
         {
           "id": "R17.06",
           "requirement": "Enforce the existing 2 MiB aggregate serialized UTF-8 argument budget independently of the active/queued count. Reject an over-budget request before inserting its key or consuming a completion reservation.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R16",
+          "status": "partial",
+          "commit_refs": "R17.commits",
+          "implementation_evidence": "The current Workerd admission retained exact serialized UTF-8 accounting and passed the independent R21 limit fixture for both authorities.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R17.verification",
+          "blocker": "Exact packaged combined byte, parallel Workspace and mixed rollback acceptance remains open.",
           "next_step": "R17.next_step"
         }
       ]
@@ -26711,6 +26815,127 @@
         "xpi_sha256": "1fd06bd62165dae8fb4f8edc5375005e8d33b692ff514c7ac1b5edc8374b5b47",
         "worker_zip_sha256": "ca5ffff151230975893c2408ca7a0bf916d5e223ee43861cc9441e67252a840f",
         "knowledge_zip_sha256": "ff288409469d8e2653704b55dadac7e9094efa4e05cdbefcd0af62bc20d5318b"
+      }
+    },
+    {
+      "commit": "86ab8ccca1fc1edd5083cb8cb9e1d9ecb32f5072",
+      "tree": "4b1633f8afabce495e44f5e50331c1bb79f453b4",
+      "name": "qualify_independent_active_slot_and_eight_queued_operations",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Both Workerd authorities now admit eight queued Operations beside an actual DISPATCHED or RUNNING Operation. With eight queued and a real Registry permit request held in flight, a ninth intent remains rejected and reusable. The same key succeeds only after dispatch commits. The actual active Operation prevents a second dispatch during concurrent polls, restart preserves the queue and cancellation frees exactly one slot. Budget carry, evidence and maintenance bounds use the nine live Operation limit. The older 60-Workspace Activity reserve retains its distinct historical eight-operation overflow allowance because current writers include every live Operation within the 128 combined terminal slots. The actual R56 drain and exact R21 2 MiB UTF-8 tests passed separately on this source. All 181 focused tests, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact full packaged Firefox and combined queue qualification remain open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1577,
+          "sha256": "18ebe586f19fd40c5b30be961557fad28296f19324300330316497e28a434d91"
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "c94ea6ba042a88da870c1712a370d4a7726bfc0137013c2f854582e4ba69ea63"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2264,
+          "sha256": "6309781fd2ee6d5c2b853a19ce1fc1504203002ebaa9d589c079e5ea0c349ae1"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 37744,
+          "sha256": "3e5f02cb5e4344300221cdb595ff2a4400688bc2d0e967ceb6289f4d896b96fe",
+          "counts": {
+            "tests": 181,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 181
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "fbae7eaee30de950df3e252cb6c8ef79219f6cdef1b4b6893dd8e4249442ac63"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "e1a860b7da3103e1304918e7161b670c5549e2feb9ee1d8d239e7d178f082c13"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "r17-independent-queue-baseline.log",
+          "bytes": 2874,
+          "sha256": "0aec44a04dd3f1a20b13076e547fffd451cd85db7f5100716aae9af6baa9497f",
+          "counts": {
+            "tests": 2,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 0
+          }
+        },
+        {
+          "file": "r17-in-flight-queue-baseline.log",
+          "bytes": 2041,
+          "sha256": "f90ea52fc588d70e89f914a12e69db09d3d0c660b01b44ebbd938c964f0cf832",
+          "counts": {
+            "tests": 2,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 0
+          }
+        },
+        {
+          "file": "r17-in-flight-queue-rerun.log",
+          "bytes": 552,
+          "sha256": "3d06512b784b831aeafd71d347fe23109bb38833bf2e2ba0fbb842416dcae1ca",
+          "counts": {
+            "tests": 2,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 2
+          }
+        },
+        {
+          "file": "initial-queue-focused.log",
+          "bytes": 38979,
+          "sha256": "5add1b1e742c992a6daaf85529ba2d725e33111ac0b3f3a016a0b38f067bd995",
+          "counts": {
+            "tests": 177,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 176
+          }
+        },
+        {
+          "file": "focused-bad-selector.log",
+          "bytes": 2105,
+          "sha256": "cb919fd3ad1741e00ed1fc4ecc86979896c12e49501608b87caf22f0557f33f1"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "b0266ca747954d24b7d8205fc8ef7da7c42d217eb83271102c0c7041ced15468",
+        "worker_zip_sha256": "075b8b578b7bd3cc08e4cbe781b55712c9f0010386c9de376054a88df9d588f0",
+        "knowledge_zip_sha256": "2340dfc4e0838a74d6d78e2a1c123aeecac53fabec36be358ea75f546b848ba7"
       }
     }
   ],
