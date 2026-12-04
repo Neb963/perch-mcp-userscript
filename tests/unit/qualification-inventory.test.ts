@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
+import { browserWorkerOptions } from '../fixtures/browser-worker-package.js';
 
 test('REM-R69 strict auditor binds an unfiltered nested test inventory to the exact launcher run', () => {
   const temp = mkdtempSync(join(tmpdir(), 'perch-inventory-'));
@@ -123,4 +124,24 @@ test('REM-R69 strict auditor binds an unfiltered nested test inventory to the ex
   } finally {
     rmSync(temp,{recursive:true,force:true});
   }
+});
+
+test('REM-R74 Firefox uses the packaged Worker configuration with only fixed offline substitutions',()=>{
+  const config={main:'worker.mjs',compatibility_date:'2026-07-30',compatibility_flags:['nodejs_compat'],
+    durable_objects:{bindings:[{name:'REGISTRY',class_name:'Registry'},{name:'WORKSPACES',class_name:'Workspace'}]},
+    migrations:[{tag:'v1',new_sqlite_classes:['Registry','Workspace']}],kv_namespaces:[{binding:'OAUTH_KV'}],
+    vars:{CANONICAL_STORAGE_MODE:'prepare',PROVIDER_WRITES_ENABLED:'false',ISSUER_URL:'https://fixture.invalid'}};
+  const substitutions={BOOTSTRAP_SECRET:'synthetic-bootstrap',RECOVERY_SECRET:'synthetic-recovery',
+    ISSUER_URL:'https://capacity.test',CANONICAL_STORAGE_MODE:'native',PROVIDER_WRITES_ENABLED:'true'};
+  const options=browserWorkerOptions(config,substitutions);
+  assert.equal(options.compatibilityDate,'2026-07-30');
+  assert.deepEqual(options.compatibilityFlags,['nodejs_compat']);
+  assert.deepEqual(options.kvNamespaces,['OAUTH_KV']);
+  assert.deepEqual(options.durableObjects,{REGISTRY:{className:'Registry',useSQLite:true},WORKSPACES:{className:'Workspace',useSQLite:true}});
+  assert.deepEqual(options.bindings,{BOOTSTRAP_SECRET:'synthetic-bootstrap',RECOVERY_SECRET:'synthetic-recovery',
+    ISSUER_URL:'https://capacity.test',CANONICAL_STORAGE_MODE:'prepare',PROVIDER_WRITES_ENABLED:'false'});
+  assert.throws(()=>browserWorkerOptions({...config,kv_namespaces:[{binding:'OTHER_KV'}]},substitutions),/bindings/);
+  assert.throws(()=>browserWorkerOptions({...config,migrations:[{tag:'v1',new_sqlite_classes:['Workspace']}]},substitutions),/migrations/);
+  assert.throws(()=>browserWorkerOptions({...config,vars:{...config.vars,PROVIDER_WRITES_ENABLED:'true'}},substitutions),/provider writes/);
+  assert.throws(()=>browserWorkerOptions(config,{...substitutions,ISSUER_URL:'https://fixture.invalid'}),/isolated Gateway origin/);
 });
