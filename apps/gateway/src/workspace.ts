@@ -156,11 +156,11 @@ export class Workspace {
     return expired();
   }
   private traceOperation(op:Operation,stage:OperationTraceStage,causeCode?:string,
-      request?:Pick<WorkspaceRequest,'requestId'|'started'>):void {
+      request?:Pick<WorkspaceRequest,'requestId'|'started'>,segmentSequence?:number):void {
     try {
       this.operationTrace.record({stage,causeCode,operationId:op.operationId,traceId:op.traceId,
         requestId:request?.requestId,started:request?.started,
-        receiptId:op.terminalResultDigest,sessionGeneration:op.epoch,
+        receiptId:op.terminalResultDigest,sessionGeneration:op.epoch,segmentSequence,
         ...(stage==='TERMINAL_PROJECTED'?{retry:'READ_ONLY' as const}:{}),
         scopeFingerprint:operationReceiptDigest([op.target??op.workspaceId,op.epoch,op.bindingRevision])});
     } catch { /* Optional trace work cannot affect committed state. */ }
@@ -1856,7 +1856,7 @@ export class Workspace {
           active.epoch !== l.epoch || active.secretHash !== l.secretHash ||
           active.expiresAt <= Date.now() || elapsedExpired() || this.operationExpired(latest)||window.data.expiresAt<=Date.now())
         throw new ApiError('CANCELLED', 'Operation authority changed before segment delivery.', 409);
-      this.traceOperation(latest,'SEGMENT_ISSUED',undefined,maintenance);
+      this.traceOperation(latest,'SEGMENT_ISSUED',undefined,maintenance,segment.sequence);
       const prestage=segment.kind==='read-view'&&op.segmentActionVersion===2&&actionIndex!==undefined&&
         op.effectPlan?.actions[actionIndex]?.tool==='execute_js'&&
         op.effectPlan.actions[actionIndex]!.segments.some(entry=>entry.kind==='source-publication');

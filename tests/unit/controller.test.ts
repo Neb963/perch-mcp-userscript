@@ -87,6 +87,12 @@ function harness(
           committed: body.action === "commit",
         };
       }
+      if (path === "/api/v1/tab/segment") {
+        const segment = body.segment as { sequence: number; digest: string };
+        const issuedAt = Date.now();
+        return { operationId: body.operationId, sequence: segment.sequence, digest: segment.digest,
+          issuedAt, expiresAt: issuedAt + 5000 };
+      }
       replies.push(body);
       return { ok: true, terminalAccepted: true, operationId: body.operationId, phase: body.phase };
     },
@@ -377,6 +383,25 @@ test("controller pause aborts active scoped signal without asserting false cance
   await running;
   assert.equal(h.effects(), 1);
   assert.notEqual(h.replies.at(-1)?.phase, "CANCELLED");
+});
+
+test("REM-R66 controller correlates issuance and native invocation without recording the action digest", async () => {
+  const operationId = "11111111-1111-4111-8111-111111111111";
+  const inputDigest = "b".repeat(64);
+  const h = harness({callDevelopment: async context => {
+    const permit = await context.permit("save", inputDigest);
+    assert.ok(permit);
+    permit.consume();
+    return { status: "SUCCEEDED" };
+  }});
+  await h.internal.execute(h.envelope({ operationId }), h.lease);
+  const events = h.controller.diagnostics().operationTrace.events.filter(event => event.stage.startsWith("SEGMENT_"));
+  assert.deepEqual(events.map(({stage,segmentSequence,receiptId})=>[stage,segmentSequence,receiptId]), [
+    ["SEGMENT_ISSUED",0,null],["SEGMENT_INVOKED",0,null],
+  ]);
+  assert.ok(events.every(event => event.operationId === operationId));
+  assert.ok(!JSON.stringify(events).includes(inputDigest));
+  assert.equal(h.replies.at(-1)?.phase, "SUCCEEDED");
 });
 
 test("controller preserves explicit no-effect timeout without falsely assuming unknown mutation", async () => {

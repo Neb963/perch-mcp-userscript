@@ -1333,9 +1333,9 @@ export class BrowserController {
     void digest(JSON.stringify([envelope.target,lease.epoch,envelope.bindingRevision])).then(value=>{
       scopeFingerprint=value;
     }).catch(()=>undefined);
-    const trace=(stage:OperationTraceStage,causeCode?:string,receiptId?:string)=>
+    const trace=(stage:OperationTraceStage,causeCode?:string,receiptId?:string,segmentSequence?:number)=>
       this.operationTrace.record({stage,operationId,traceId:envelope.traceId,receiptId,
-        sessionGeneration:lease.epoch,scopeFingerprint,started,causeCode,retry:'AFTER_RECONCILIATION'});
+        sessionGeneration:lease.epoch,scopeFingerprint,started,causeCode,segmentSequence,retry:'AFTER_RECONCILIATION'});
     trace('DISPATCH_EXPOSED');
     assertTimeAndLease();
     this.abort = abort;
@@ -1494,12 +1494,13 @@ export class BrowserController {
         if(captureFlight&&permit.captureFlightVersion!==1)
           throw new BrowserError('SCOPE_DENIED','The original capture flight was not granted.');
         const original=window.success?retainSegmentPermit(window.data,assertTimeAndLease,requestExpired,
-          {...(captureFlight?{captureSequence:segment.sequence}:{}),
+          {onConsume:()=>trace('SEGMENT_INVOKED',undefined,undefined,segment.sequence),
+            ...(captureFlight?{captureSequence:segment.sequence}:{}),
             ...(kind==='source-publication'&&lease.rootPublicationFenceVersion===1&&envelope.permissions.includes('READ_SOURCE')
               ?{rootPublication:Object.freeze({operationId,segment:Object.freeze({...segment,kind:'source-publication' as const}),
                 window:Object.freeze(window.data)})}:{}),
             ...(action&&kind==='read-view'&&permit.prestageCompute===true?{prestageCompute:true as const}:{})}):undefined;
-        trace('SEGMENT_ISSUED',undefined,inputDigest);
+        trace('SEGMENT_ISSUED',undefined,undefined,segment.sequence);
         await assertCurrent();
         original?.assertCurrent();
         return original;

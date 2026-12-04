@@ -14,13 +14,13 @@ export function diagnosticReasonCode(value:unknown):string|null {
   return typeof value==='string'&&(codes.has(value)||/^SCOPE_HTTP_[45][0-9]{2}$/.test(value))?value:null;
 }
 
-const stages = ['ADMITTED','DISPATCH_EXPOSED','INTENT_PERSISTED','SEGMENT_ISSUED','EXECUTION_STARTED',
+const stages = ['ADMITTED','DISPATCH_EXPOSED','INTENT_PERSISTED','SEGMENT_ISSUED','SEGMENT_INVOKED','EXECUTION_STARTED',
   'EFFECT_PROGRESS','TERMINAL_PERSISTED','TERMINAL_PROJECTED','TERMINAL_DELIVERED','ACK_RECEIVED','ACK_PERSISTED',
   'SESSION_LOST','RECOVERY_DECISION','FAILURE'] as const;
 export type OperationTraceStage = typeof stages[number];
 export type OperationTraceInput = {
   stage:OperationTraceStage; operationId?:string; requestId?:string; traceId?:string; receiptId?:string;
-  sessionGeneration?:number; scopeFingerprint?:string; started?:number; causeCode?:string;
+  sessionGeneration?:number; scopeFingerprint?:string; segmentSequence?:number; started?:number; causeCode?:string;
   retry?:'NEVER'|'READ_ONLY'|'AFTER_RECONCILIATION';
 };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -38,6 +38,7 @@ function project(row:Record<string,unknown>) {
     operationId:identifier(row.operationId,uuid), requestId:identifier(row.requestId,uuid),
     traceId:identifier(row.traceId,uuid), receiptId:identifier(row.receiptId,hash)??identifier(row.receiptId,uuid),
     sessionGeneration:scalar(row.sessionGeneration), scopeFingerprint:identifier(row.scopeFingerprint,hash),
+    segmentSequence:scalar(row.segmentSequence),
     durationMs:scalar(row.durationMs), causeCode:diagnosticReasonCode(row.causeCode),
     retry:row.retry==='NEVER'||row.retry==='READ_ONLY'||row.retry==='AFTER_RECONCILIATION'?row.retry:null,
   };
