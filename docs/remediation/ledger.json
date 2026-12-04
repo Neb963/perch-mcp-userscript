@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "f0d669e7619a74167cd412f4275763685cd5bd9a",
-    "tree": "a63ce54454a7725f16e0cbda2ae06ded858fd7a6"
+    "commit": "e54f7fbd79835f54375d94f9f38b94a310e7d0bc",
+    "tree": "5e068e78fb2d6f191fe938e35dc1cc438660d972"
   },
   "release": {
     "merged": false,
@@ -8760,7 +8760,8 @@
         "5f916c38d19e34a5fc739ded650c9690f37e50ab",
         "9fe89aa94b0ea0cee0a6820e454b8e384db429fd",
         "b7d0af713228d3cb8484be20a807ebed73060e0f",
-        "c4586c15353a9142e603206937c9a77eb7e6e900"
+        "c4586c15353a9142e603206937c9a77eb7e6e900",
+        "e54f7fbd79835f54375d94f9f38b94a310e7d0bc"
       ],
       "regression_namespace": "REM-R09",
       "acceptance": "Expire list_files, generator_info, read, verified status and pure compute at each stage; they must not prevent a safe replacement lease or later mutation after plan validation. Expire write, POST, page_eval and Save after possible invocation; Holds must remain. Test mixed batches and viewport parity across every index. Historical rows without sufficient proof must not auto-clear. Test capture privacy denial independently of Hold status, scratch GET/publication, all-read versus mixed batch, and both projection modes. Compare canonical terminal records before and after the policy migration.",
@@ -8769,7 +8770,7 @@
         "R15"
       ],
       "external_blocker": null,
-      "next_step": "Complete the original browser journal proof checks for a locally and Registry-verified dry-run row. Missing or contradictory authority keeps the original Hold and reservation. Prove an append-only policy record, exact reservation release and refresh of both index authorities and Activity before activating any migration.",
+      "next_step": "Verify a single exact Gateway and packaged Firefox original journal across both storage authorities. Add the append-only policy record, exact reservation release and Activity/hold projections with restart and migration controls. Preserve unresolved rows when either witness is unavailable or contradictory.",
       "baseline_source_locations": [
         {
           "path": "packages/contracts/src/effect-policy.ts",
@@ -8790,7 +8791,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 115 sealed-plan and exposure checks passed. Workerd consumed an actual permit and lost its reply. Explicit non-exposure yields REJECTED/NONE and one terminal notice releases the original reservation. Predecessor ambiguity and possibly exposed mutation retain their Holds. The next 141-check run passed shared Hold policy, read-only replacement writer and pure timeout projection, with three native controls and two final focused reruns.  The prior candidate failed both read-only regressions. The static auditor rejected a duplicate case selector and accepted the corrected shared mapping. Prospective Workspaces, Registry notices, Activity prioritization and Operator blockers use the same policy. Dry-run historical proof, append-only reclassification, and complete predecessor projection backfill remain open. The new Registry witness preserves the exact consumed permit and terminal receipt digest in the retained uncertain notice when the original scope matches. The Workerd regression failed at the preceding checkpoint and passed with all 60 focused cases after the repair. Terminal authorization, original outcome and reservation are preserved; Activity receives no witness bytes. Three historical dry-run cases reproduced the missing review on the preceding source. All 73 focused actual Workerd/SQLite and planner tests passed after implementation. Both storage modes paginate 20 retained Holds across two pages, preserve original bytes and the reservation, and reread the same page after restart. An independently seeded original argument snapshot verifies the exact retained receipt and plan while keeping the Hold. Unauthorized and duplicate-cursor requests fail. Typecheck, clean build, verified package contents and Worker dry run passed. The dry run now compares the locally verified original receipt to its matching Registry terminal notice and consumed dispatch witness. All four focused Workerd tests passed. A changed mutation segment reports contradictory proof, and a predecessor notice without a witness reports missing proof. A matching witness still requires the original browser journal. The review did not rewrite the receipt, affect the reservation or activate reclassification.",
+        "observed": "All 115 sealed-plan and exposure checks passed. Workerd consumed an actual permit and lost its reply. Explicit non-exposure yields REJECTED/NONE and one terminal notice releases the original reservation. Predecessor ambiguity and possibly exposed mutation retain their Holds. The next 141-check run passed shared Hold policy, read-only replacement writer and pure timeout projection, with three native controls and two final focused reruns.  The prior candidate failed both read-only regressions. The static auditor rejected a duplicate case selector and accepted the corrected shared mapping. Prospective Workspaces, Registry notices, Activity prioritization and Operator blockers use the same policy. Dry-run historical proof, append-only reclassification, and complete predecessor projection backfill remain open. The new Registry witness preserves the exact consumed permit and terminal receipt digest in the retained uncertain notice when the original scope matches. The Workerd regression failed at the preceding checkpoint and passed with all 60 focused cases after the repair. Terminal authorization, original outcome and reservation are preserved; Activity receives no witness bytes. Three historical dry-run cases reproduced the missing review on the preceding source. All 73 focused actual Workerd/SQLite and planner tests passed after implementation. Both storage modes paginate 20 retained Holds across two pages, preserve original bytes and the reservation, and reread the same page after restart. An independently seeded original argument snapshot verifies the exact retained receipt and plan while keeping the Hold. Unauthorized and duplicate-cursor requests fail. Typecheck, clean build, verified package contents and Worker dry run passed. The dry run now compares the locally verified original receipt to its matching Registry terminal notice and consumed dispatch witness. All four focused Workerd tests passed. A changed mutation segment reports contradictory proof, and a predecessor notice without a witness reports missing proof. A matching witness still requires the original browser journal. The review did not rewrite the receipt, affect the reservation or activate reclassification. Registry exposes only the exact dispatch identity and canonical segment count and digest for a locally verified historical Hold. Workspace rechecks the original scope, arguments, plan, receipt and unresolved policy after the asynchronous Registry review. Firefox Setup can inspect an exact retained Operation ID and returns only matching receipt, intent, document and segment fingerprints when the original background signature and journal verify. Missing or altered proof, mutation-capable segment evidence and a foreign sender receive no witness. The inspection never creates replacement signing material or changes a Hold. The source Workerd and Firefox tests use separate synthetic fixtures. Append-only classification and cross-authority projection still require an exact combined witness. All 93 exact focused checks, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. The preceding browser fixture attempted to introduce a segment during terminal append and correctly failed. The corrected fixture persists the originally issued read segment before append.",
         "runs": [
           {
             "file": "r09-no-exposure-first.tap",
@@ -8987,6 +8988,88 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "8951ba001a074eccee164dafa35696c72e81d65be4b1ed3886fd2306eef606dc"
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "08cb76c5d5f293bd071c12368c4096c253a137fe4046815ef24b4a3fbc31054d"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2264,
+            "sha256": "ecb25e37daab80ea5fea57d3f376662568f7ef7fe30db61a286c08937ba7ff15"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 20539,
+            "sha256": "3b7e35db37eaa9021e19e426f5ec02c7096740b28ac415de0acfe0479585b48c",
+            "counts": {
+              "tests": 93,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 93
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "bc8736792de3fa40efc370d82abfacf079720939b8f964855643b1ccb7847e36"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "df0d705ad0901f9894d8ffaa45a4dea0ac506335ab8f03cf40ac45ec4e9a2144"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r09-witness-baseline.log",
+            "bytes": 2687,
+            "sha256": "2bcb0602f05b00684b90fc745de3878961ff350646539473b858f3b26204d525",
+            "counts": {
+              "tests": 1,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 0
+            }
+          },
+          {
+            "file": "r09-original-journal-focused.log",
+            "bytes": 21430,
+            "sha256": "408c59d456add6c13470e95637aeb5447c44a377ab1888bdd1faeef7ed9f1975",
+            "counts": {
+              "tests": 93,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 92
+            }
+          },
+          {
+            "file": "r09-original-journal-unit-rerun.log",
+            "bytes": 8888,
+            "sha256": "f3008709aa58af8040ef544c2f4434dbb2842bcbd0f0c25a2bc583537bf2d183",
+            "counts": {
+              "tests": 37,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 37
+            }
           }
         ]
       },
@@ -9073,10 +9156,10 @@
           "requirement": "For historical read-only Holds, reclassify only when immutable tool/args, plan reconstruction and all available segment/journal evidence prove no mutation-capable segment.",
           "status": "partial",
           "commit_refs": "R09.commits",
-          "implementation_evidence": "The authenticated storage-migration review scans a bounded canonical page in either SQLite authority and checks immutable arguments, reconstructed effect plan and the exact terminal receipt. Missing or contradictory data preserves the Hold. Local matches also verify the original Registry receipt, consumed permit and recorded segment kinds before reporting that browser journal proof is required.",
+          "implementation_evidence": "The authenticated storage-migration review scans a bounded canonical page in either SQLite authority and checks immutable arguments, reconstructed effect plan and the exact terminal receipt. Missing or contradictory data preserves the Hold. Local matches also verify the original Registry receipt, consumed permit and recorded segment kinds before reporting that browser journal proof is required. Setup now reports only exact original signed browser journal fingerprints, and the bounded Gateway dry run returns the independently pinned Registry segment digest after rechecking the local proof.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R09.verification",
-          "blocker": "Original browser journal proof, durable reclassification and projection verification remain open.",
+          "blocker": "Exact combined packaged evidence, durable reclassification and cross-authority projection remain open.",
           "next_step": "R09.next_step"
         },
         {
@@ -9095,10 +9178,10 @@
           "requirement": "Missing/contradictory evidence keeps the Hold.",
           "status": "partial",
           "commit_refs": "R09.commits",
-          "implementation_evidence": "The authenticated storage-migration review scans a bounded canonical page in either SQLite authority and checks immutable arguments, reconstructed effect plan and the exact terminal receipt. Missing or contradictory data preserves the Hold. Local matches also verify the original Registry receipt, consumed permit and recorded segment kinds before reporting that browser journal proof is required.",
+          "implementation_evidence": "The authenticated storage-migration review scans a bounded canonical page in either SQLite authority and checks immutable arguments, reconstructed effect plan and the exact terminal receipt. Missing or contradictory data preserves the Hold. Local matches also verify the original Registry receipt, consumed permit and recorded segment kinds before reporting that browser journal proof is required. Setup now reports only exact original signed browser journal fingerprints, and the bounded Gateway dry run returns the independently pinned Registry segment digest after rechecking the local proof.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R09.verification",
-          "blocker": "Original browser journal proof, durable reclassification and projection verification remain open.",
+          "blocker": "Exact combined packaged evidence, durable reclassification and cross-authority projection remain open.",
           "next_step": "R09.next_step"
         },
         {
@@ -26391,6 +26474,109 @@
         "xpi_sha256": "34cc1abc79ecd927bbe44e0817cff318b9376c2cc3084c4c4cecb7c2db2d3e39",
         "worker_zip_sha256": "3ddc8c260560ae0f3613e6d300b12cb709adda981cc0ebcd547fe0bff8f06c06",
         "knowledge_zip_sha256": "a5d4ee4eb74af98ef8d95e53a9a50c6c64e039683263fa76e345dee6ce691afc"
+      }
+    },
+    {
+      "commit": "e54f7fbd79835f54375d94f9f38b94a310e7d0bc",
+      "tree": "5e068e78fb2d6f191fe938e35dc1cc438660d972",
+      "name": "qualify_original_browser_and_registry_hold_journal_witnesses",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Registry exposes only the exact dispatch identity and canonical segment count and digest for a locally verified historical Hold. Workspace rechecks the original scope, arguments, plan, receipt and unresolved policy after the asynchronous Registry review. Firefox Setup can inspect an exact retained Operation ID and returns only matching receipt, intent, document and segment fingerprints when the original background signature and journal verify. Missing or altered proof, mutation-capable segment evidence and a foreign sender receive no witness. The inspection never creates replacement signing material or changes a Hold. The source Workerd and Firefox tests use separate synthetic fixtures. Append-only classification and cross-authority projection still require an exact combined witness. All 93 exact focused checks, typecheck, static mapping, artifact verification and isolated Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact full packaged Firefox and the combined historical Hold witness remain open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1577,
+          "sha256": "8951ba001a074eccee164dafa35696c72e81d65be4b1ed3886fd2306eef606dc"
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "08cb76c5d5f293bd071c12368c4096c253a137fe4046815ef24b4a3fbc31054d"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2264,
+          "sha256": "ecb25e37daab80ea5fea57d3f376662568f7ef7fe30db61a286c08937ba7ff15"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 20539,
+          "sha256": "3b7e35db37eaa9021e19e426f5ec02c7096740b28ac415de0acfe0479585b48c",
+          "counts": {
+            "tests": 93,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 93
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "bc8736792de3fa40efc370d82abfacf079720939b8f964855643b1ccb7847e36"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "df0d705ad0901f9894d8ffaa45a4dea0ac506335ab8f03cf40ac45ec4e9a2144"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "r09-witness-baseline.log",
+          "bytes": 2687,
+          "sha256": "2bcb0602f05b00684b90fc745de3878961ff350646539473b858f3b26204d525",
+          "counts": {
+            "tests": 1,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 0
+          }
+        },
+        {
+          "file": "r09-original-journal-focused.log",
+          "bytes": 21430,
+          "sha256": "408c59d456add6c13470e95637aeb5447c44a377ab1888bdd1faeef7ed9f1975",
+          "counts": {
+            "tests": 93,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 92
+          }
+        },
+        {
+          "file": "r09-original-journal-unit-rerun.log",
+          "bytes": 8888,
+          "sha256": "f3008709aa58af8040ef544c2f4434dbb2842bcbd0f0c25a2bc583537bf2d183",
+          "counts": {
+            "tests": 37,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 37
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "3f5e62aa2e3ef550c709b007f51b6df0e1c037769b7e4eedf3e0d55bfe98ffe1",
+        "worker_zip_sha256": "b41be4800711fff00467730adba3bc31dcaa412ec38c11fac8bd88af11d12e99",
+        "knowledge_zip_sha256": "0169c2f82dc805eca8e3be6bedbf10c5d9befc1410548c94fdd16fc2df8abb3d"
       }
     }
   ],
