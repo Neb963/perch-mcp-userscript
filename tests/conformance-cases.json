@@ -2,6 +2,14 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-002:retired-summary-original-key",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R11 a retired summary preserves its exact phase without inferring one for a legacy key",
+      "description": "Replay a retired summary and a pre-migration key under both storage authorities while verifying the original admission, exact known phase and no new dispatch"
+    },
+    {
       "id": "OP-002:recovered-outbox-late-evidence",
       "clauses": ["OP-002"],
       "tier": "Unit",

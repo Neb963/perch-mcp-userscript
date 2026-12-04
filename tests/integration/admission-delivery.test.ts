@@ -71,6 +71,48 @@ test('REM-R11 adjudicates definite rejections and lost admissions without confus
   } finally {await h.close();}
 });
 
+test('REM-R11 a retired summary preserves its exact phase without inferring one for a legacy key',async t=>{
+  for(const mode of ['legacy','native'] as const)await t.test(mode,async()=>{
+    const h=await createCapacityHarness(1,{...developmentFixtureFlags,CANONICAL_STORAGE_MODE:mode},
+      {entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
+    try{
+      const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f),token=await issueSyntheticToken(h,f);
+      const stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+      for(const oldWriter of [false,true]){
+        const operationKey=`k2.${Date.now()}.${crypto.randomUUID()}`;
+        const args={target,operationKey,files:[{path:`scratch/fixture-${oldWriter}.txt`,content:'synthetic',encoding:'utf8',ifAbsent:true}]};
+        const admitted=await syntheticMcp(h,f,token,'write',args);
+        assert.equal(admitted.phase,'ADMITTED');
+        const operationId=String(admitted.operationId);
+        const poll=await h.browser(f,'poll',{waitMs:0});
+        assert.equal((poll.operations as Array<{operationId:string}>)[0]?.operationId,operationId);
+        await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+        await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'VERIFIED'}});
+        const status=await syntheticMcp(h,f,token,'operation_status',{target,operationId});
+        assert.equal(status.phase,'SUCCEEDED');
+        assert.equal(status.effectState,'KNOWN');
+        await h.internal(stub,'/__fixture_retained_key_history',{operationId,oldWriter});
+        if(!oldWriter){
+          const aged=await syntheticMcp(h,f,token,'operation_status',{target,operationId},true);
+          assert.equal((aged.error as {code:string}).code,'NOT_FOUND');
+        }
+        const replay=await syntheticMcp(h,f,token,'write',args,true);
+        assert.equal(replay.admissionOutcome,'ADMITTED');
+        assert.equal(replay.operationId,operationId);
+        assert.equal(replay.operationKey,operationKey);
+        assert.equal(replay.phase,oldWriter?undefined:'SUCCEEDED');
+        assert.equal(replay.effectState,oldWriter?undefined:'KNOWN');
+        assert.equal(replay.resultAvailability,'EXPIRED');
+        assert.equal(replay.resultUnavailableReason,'SUMMARY_RETIRED');
+        const conflict=await syntheticMcp(h,f,token,'write',{...args,files:[{...args.files[0],content:'other'}]},true);
+        assert.equal((conflict.error as {code:string}).code,'IDEMPOTENCY_CONFLICT');
+        assert.equal(conflict.operationId,null);
+        assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+      }
+    }finally{await h.close();}
+  });
+});
+
 test('REM-R07 retains a versioned plan with durable admission and an exact delivery-control replay',async()=>{
   const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
   try{

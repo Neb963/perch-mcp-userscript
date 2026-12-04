@@ -41,6 +41,19 @@ export class Workspace extends ProductWorkspace {
       journal.put(key,{...row,terminalAt:Date.now()-600_001});
       return Response.json({ok:true});
     }
+    if(path==='/__fixture_retained_key_history'){
+      const {operationId,oldWriter}=await request.json() as {operationId:string;oldWriter?:boolean};
+      if(!/^[a-f0-9-]{36}$/.test(operationId))throw Error('Fixture needs an exact operation');
+      const journal=new OperationStore(new SqlRecords(this.fixtureState.storage),'legacy');
+      const key='operation/'+operationId,row=journal.get(key);
+      if(!row?.terminalAt||!row.terminalNotified)throw Error('Fixture terminal is unavailable');
+      if(oldWriter)journal.delete(key);
+      else{
+        const terminalAt=Date.now()-7*86_400_000-1;
+        journal.put(key,{...row,createdAt:terminalAt-1,terminalAt});
+      }
+      return Response.json({ok:true});
+    }
     if(path==='/__fixture_narrow_lease'){
       const {remaining}=await request.json() as {remaining:number};
       if(!Number.isSafeInteger(remaining)||remaining<1||remaining>5000)throw Error('Invalid fixture lease window');

@@ -43,7 +43,7 @@ import { ToolError,toolResultSchema } from "../../../packages/contracts/src/inde
 import { capturePermitPayload, captureProofSchema, completionLifetimeMs, completionReceiptPath, completionReceiptRequestSchema,
   completionRegistrationSchema, filePublicationPayload, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema,
   stagedPublicationPayload, stagedPublicationSealSchema, type PreviewIntent } from '../../../packages/contracts/src/operations-v2.js';
-import { keyScope, OperationKeys } from './operation-keys.js';
+import { keyScope,OperationKeys,type RetiredReceipt } from './operation-keys.js';
 import { encodeTarget } from '../../../packages/contracts/src/target.js';
 import type { AuthProps, WorkspaceRecord } from "./registry.js";
 import { isTerminalViewportEffect } from "../../../packages/contracts/src/effect-policy.js";
@@ -480,6 +480,11 @@ export class Workspace {
     });
   }
   private retireOperation(key:string,op=this.operations.get(key)):void {
+    if(op?.target&&op.operationKey&&op.terminalAt){
+      const phase=op.phase as RetiredReceipt['phase'];
+      const effectState=phase==='SUCCEEDED'?this.successfulEffect(op):phase==='UNKNOWN'?'UNKNOWN':phase==='PARTIAL'?'PARTIAL':'NONE';
+      this.keysV2.rememberTerminal(keyScope(op.agentId,op.props.grantId,op.target),op.operationKey,op.operationId,{phase,effectState});
+    }
     if(op?.evidenceReserved)this.operationEvidence.retire(op.operationId);
     this.operations.delete(key);
   }
@@ -949,8 +954,9 @@ export class Workspace {
         if (stored !== expected)
           throw new ApiError('IDEMPOTENCY_CONFLICT', 'Operation key was used for a different request.', 409);
         const retained = this.operations.get('operation/' + found.operationId);
-        if (!retained) return {contractVersion: 2, target, operationKey, operationId: found.operationId,
-          serverTimeMs: Date.now(), phase: 'UNKNOWN', effectState: 'UNKNOWN', resultAvailability: 'EXPIRED',
+        if (!retained) return {contractVersion:2,target,operationKey,operationId:found.operationId,
+          serverTimeMs:Date.now(),...(found.terminalReceipt?{...found.terminalReceipt,status:found.terminalReceipt.phase}:{}),
+          resultAvailability:'EXPIRED',resultUnavailableReason:'SUMMARY_RETIRED',
           error: {code: 'RESULT_EXPIRED', message: 'Operation receipt retention expired. Do not replay the intent.'}};
         return this.summary(retained);
       };
