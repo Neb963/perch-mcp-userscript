@@ -134,13 +134,13 @@ export class BackgroundGatewayClient implements GatewaySessionTransport {
   constructor(private readonly runtime:ExtensionRuntime){}
   configuration():Configuration{return {...this.config};}
   diagnostics():Diagnostics{return structuredClone(this.diagnosticState);}
-  connectivityRetryDelayMs():number{return Math.max(0,this.retryUntil-Date.now());}
-  private observe(action:Command,start:number,failure?:TransportError):void{
+  connectivityRetryDelayMs():number{return Math.max(0,Math.ceil(this.retryUntil-performance.now()));}
+  private observe(action:Command,start:number,elapsedStart:number,failure?:TransportError):void{
     const route=action.action==='management'||action.action==='tab'
       ?{route:transportDiagnosticRoute(action.path),method:action.action==='management'?action.method:'POST'}
       :diagnosticActions[action.action];
     if(!route)return;
-    const event={...route,at:start,elapsedMs:Date.now()-start,status:failure?.status??200,
+    const event={...route,at:start,elapsedMs:Math.max(0,Math.round(performance.now()-elapsedStart)),status:failure?.status??200,
       code:failure?.code??(action.action==='bootstrap-failure'?action.stage+':'+action.code:'OK'),
       ...(failure?.traceId?{traceId:failure.traceId}:{})};
     this.diagnosticState.events.push(event);
@@ -152,6 +152,7 @@ export class BackgroundGatewayClient implements GatewaySessionTransport {
   }
   private async invoke(action:Command,options?:NetworkOptions):Promise<unknown>{
     const started=Date.now();
+    const elapsedStart=performance.now();
     const signal=options?.signal;
     if(signal?.aborted)throw new TransportError('CANCELLED','The Gateway action was cancelled.');
     const requestId=crypto.randomUUID();
@@ -165,19 +166,19 @@ export class BackgroundGatewayClient implements GatewaySessionTransport {
         error?:ReturnType<typeof safeFailure>;retryDelay?:number;preservedFailures?:Diagnostics['preservedFailures']}|undefined;
       if(!result||result.requestId!==requestId||typeof result.ok!=='boolean')
         throw new TransportError('STORAGE_EFFECT_UNKNOWN','Gateway acknowledgement is missing.');
-      if(Number.isFinite(result.retryDelay))this.retryUntil=Date.now()+result.retryDelay!;
+      if(Number.isFinite(result.retryDelay))this.retryUntil=performance.now()+result.retryDelay!;
       if(!result.ok)throw new TransportError(result.error?.code??'GATEWAY_UNAVAILABLE',
         result.error?.message??'Gateway action was denied or unconfirmed.',result.error?.status,result.error?.traceId,
         result.error?.retryAfter,result.error?.connectivityRetryable);
       if(result.configuration&&(this.config.pairingInstanceId===expectedInstance||action.action==='initialize'))
         this.config=result.configuration;
       if(result.preservedFailures)this.diagnosticState.preservedFailures=result.preservedFailures;
-      this.observe(action,started);
+      this.observe(action,started,elapsedStart);
       return result.value;
     }catch(error){
       const failure=error instanceof TransportError?error:
         new TransportError('STORAGE_EFFECT_UNKNOWN','Gateway action acknowledgement was interrupted.');
-      this.observe(action,started,failure);
+      this.observe(action,started,elapsedStart,failure);
       throw failure;
     }finally{signal?.removeEventListener('abort',cancel);}
   }

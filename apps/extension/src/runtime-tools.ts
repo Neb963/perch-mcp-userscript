@@ -58,9 +58,10 @@ export class RuntimeTools implements AdditionalTools {
         this.developmentPreviews.set(key,preview);
       }
       const started=Date.now();
+      const elapsedStart=performance.now();
       try {
         const result=await preview.run(name,args,action,scope,stepIndex);
-        this.recordPreview({at:started,tool:name,durationMs:Date.now()-started,code:'OK',outcome:'ok'});
+        this.recordPreview({at:started,tool:name,durationMs:Math.max(0,Math.round(performance.now()-elapsedStart)),code:'OK',outcome:'ok'});
         if(name==='capture_page_image')proofs.capture={at:Date.now(),state:'READY',epoch:preview.preview.currentEpoch()};
         if(name==='page_refresh'||name==='page_eval'||name==='set_viewport_size')
           proofs.preview={at:Date.now(),state:'READY',epoch:preview.preview.currentEpoch()};
@@ -68,7 +69,7 @@ export class RuntimeTools implements AdditionalTools {
       } catch(error) {
         const code=error instanceof BrowserError||error instanceof ExecutionError
           ? (/^[A-Z][A-Z0-9_]{0,47}$/.test(error.code)?error.code:'PREVIEW_FAILED'):'PREVIEW_FAILED';
-        this.recordPreview({at:started,tool:name,durationMs:Date.now()-started,code,outcome:'error'});
+        this.recordPreview({at:started,tool:name,durationMs:Math.max(0,Math.round(performance.now()-elapsedStart)),code,outcome:'error'});
         if(name==='capture_page_image'&&(code==='UNSUPPORTED_INTERFACE'||!NON_FAILURE_ERROR_CODES.has(code)))
           proofs.capture={at:Date.now(),state:code==='UNSUPPORTED_INTERFACE'?'NOT_SUPPORTED':'TEMPORARY_FAILURE',epoch:preview.preview.currentEpoch()};
         if((name==='page_refresh'||name==='page_eval'||name==='set_viewport_size')&&(code==='UNSUPPORTED_INTERFACE'||!NON_FAILURE_ERROR_CODES.has(code)))

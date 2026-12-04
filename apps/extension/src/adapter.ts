@@ -536,10 +536,10 @@ export class NativeAdapter {
     // Never claim success from status='saved' alone.
     // CDN/public stored-source readback may lag a successful native Save.
     // Retry only idempotent reads for a bounded interval; NEVER replay Save.
-    const settleDeadline = Date.now() + 7000;
+    const settleDeadline = performance.now() + 7000;
     for (let attempt=0; attempt<3; attempt++) {
       if (attempt) {
-        if (Date.now() >= settleDeadline) break;
+        if (performance.now() >= settleDeadline) break;
         await new Promise<void>(resolve => setTimeout(resolve, 200*attempt));
       }
       try {

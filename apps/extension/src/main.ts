@@ -529,8 +529,8 @@ async function start(platform: BrowserPlatform,activationCurrent:()=>boolean): P
       let identity: Awaited<ReturnType<NativeAdapter["identity"]>> | undefined;
       // Perchance's editor initializes asynchronously after DOMContentLoaded.
       // Read-only probing is bounded and never changes a Binding or source.
-      const probeDeadline=Date.now()+20000;
-      for (let probeCount = 0; probeCount < 40 && Date.now()<probeDeadline; probeCount++) {
+      const probeDeadline=performance.now()+20000;
+      for (let probeCount = 0; probeCount < 40 && performance.now()<probeDeadline; probeCount++) {
         if(!stillCurrent())return;
         try {
           const probe = await adapter.probe();

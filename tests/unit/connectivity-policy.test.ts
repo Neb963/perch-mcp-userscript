@@ -4,7 +4,9 @@ import { GatewayTransport, TransportError } from "../../apps/extension/src/trans
 import { isRetryableGatewayFailure } from "../../apps/extension/src/connection-failures.js";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { BrowserController } from "../../apps/extension/src/controller.js";
+import { BackgroundGatewayClient } from "../../apps/extension/src/gateway-control.js";
 import type { NativeAdapter } from "../../apps/extension/src/adapter.js";
+import type { ExtensionRuntime } from "../../apps/extension/src/state-broker.js";
 
 const terminal = (reason = "REGISTRY_STORAGE_CORRUPT") => ({
   ok: false, dependency: "registry", code: "GATEWAY_DEGRADED", retryable: false, reason,
@@ -58,6 +60,40 @@ test("SQL quota still backs off connectivity despite generic mutation retryable:
     assert.equal(isRetryableGatewayFailure(error.code, error.connectivityRetryable), true); return true;
   });
   assert.ok(f.transport.connectivityRetryDelayMs() >= 299_000);
+});
+test("relative retry and diagnostic durations use elapsed time in both extension realms", async t => {
+  let wall = Date.now();
+  t.mock.method(Date, "now", () => wall);
+  const store = new MemoryStore();
+  await store.set("perch:pairing", { schemaVersion: 1, origin: "https://fixture.workers.dev",
+    browserInstallationId: "fixture", adminCredential: "fixture-admin", executionCredential: "fixture-execution" });
+  const transport = new GatewayTransport(store, (async () => {
+    wall -= 3_600_000;
+    return Response.json({ ...terminal("REGISTRY_QUOTA"), connectivityRetryAfterSeconds: 300 }, { status: 503 });
+  }) as typeof fetch);
+  await transport.initialize();
+  const requestStarted = wall;
+  await assert.rejects(transport.health(), { code: "GATEWAY_DEGRADED" });
+
+  const client = new BackgroundGatewayClient({ sendMessage: async (message: { requestId: string }) => {
+    wall += 7_200_000;
+    return { ok: false, requestId: message.requestId, retryDelay: 300_000,
+      error: { code: "GATEWAY_DEGRADED", status: 503, message: "Fixture backoff." } };
+  } } as unknown as ExtensionRuntime);
+  const relayedStarted = wall;
+  await assert.rejects(client.health(), { code: "GATEWAY_DEGRADED" });
+  for (const shift of [-14_400_000, 28_800_000]) {
+    wall += shift;
+    for (const current of [transport, client]) {
+      const delay = current.connectivityRetryDelayMs();
+      assert.ok(delay >= 299_000 && delay <= 300_000, String(delay));
+    }
+  }
+  for (const [current, at] of [[transport, requestStarted], [client, relayedStarted]] as const) {
+    const observed = current.diagnostics().events.at(-1);
+    assert.equal(observed?.at, at);
+    assert.ok(observed && observed.elapsedMs >= 0 && observed.elapsedMs < 1000);
+  }
 });
 test("controller honors explicit permanent connectivity classification without retaining push or retrying", async () => {
   const requests: { path: string; scope: unknown; credential: string }[] = [];

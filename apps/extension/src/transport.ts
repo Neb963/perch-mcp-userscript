@@ -75,7 +75,7 @@ export function gatewayOrigin(value: string): string {
 /** Isolated-context fetch; redirect:error prevents credential forwarding BEFORE any redirect. */
 export class GatewayTransport {
   private retryConnectivityAt = 0;
-  connectivityRetryDelayMs(): number { return Math.max(0,this.retryConnectivityAt-Date.now()); }
+  connectivityRetryDelayMs(): number { return Math.max(0,Math.ceil(this.retryConnectivityAt-performance.now())); }
   private readonly recent: TransportDiagnostic[] = [];
   private readonly preservedFailures: TransportDiagnostic[] = [];
   private persistence: Promise<void> = Promise.resolve();
@@ -396,20 +396,21 @@ export class GatewayTransport {
     options?: { timeoutMs?: number; signal?: AbortSignal; idempotencyKey?: string; keepalive?: boolean },
   ): Promise<unknown> {
     const started = Date.now();
+    const elapsedStart = performance.now();
     // Only the bounded route template is recorded. Never record Origin
     // headers, query strings, payloads, authentication headers or credentials.
     const route = transportDiagnosticRoute(path);
     try {
       const result = await this.sendInternal(origin, method, path, body, credential, binary, options);
       this.recordDiagnostic({
-        at: started, method, route, elapsedMs: Date.now() - started,
+        at: started, method, route, elapsedMs: Math.max(0,Math.round(performance.now()-elapsedStart)),
         status: 200, code: "OK",
       });
       return result;
     } catch (error) {
       const failure = error instanceof TransportError ? error : undefined;
       this.recordDiagnostic({
-        at: started, method, route, elapsedMs: Date.now() - started,
+        at: started, method, route, elapsedMs: Math.max(0,Math.round(performance.now()-elapsedStart)),
         status: failure?.status ?? 0,
         code: failure?.code ?? "LOCAL_ERROR",
         ...(failure?.traceId ? { traceId: failure.traceId } : {}),
@@ -577,7 +578,7 @@ export class GatewayTransport {
         typeof data.reason === "string" && ["REGISTRY_SCHEMA_INCOMPATIBLE",
           "REGISTRY_CONFIGURATION_INVALID", "REGISTRY_STORAGE_CORRUPT"].includes(data.reason);
       if(retry && origin===this.pairing?.origin)
-        this.retryConnectivityAt=Math.max(this.retryConnectivityAt,Date.now()+retry*1000);
+        this.retryConnectivityAt=Math.max(this.retryConnectivityAt,performance.now()+retry*1000);
       throw new TransportError(
         code,
         terminalReadiness ? "Gateway storage or configuration needs repair. Automatic connectivity retries stopped; inspect readiness and diagnostics."
