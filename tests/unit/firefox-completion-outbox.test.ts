@@ -35,6 +35,48 @@ class TestStore extends MemoryStore {
 const initial=(proof:VerifiedOperationJournal)=>({operationId:proof.operationId,tool:proof.tool,epoch:proof.scope.epoch,
   deadlineMs:proof.deadlineMs,digest:legacy,createdAt:100,status:'RUNNING',segments:[],steps:[]});
 
+test('REM-R14 acknowledged receipts with missing journals do not starve independent delivery after restart',async()=>{
+  const store=new TestStore(),generation=new LocalAuthorityGeneration(),initialProof=verified();
+  const missing=new Map<string,string>(),submitted:string[]=[];
+  const send=async(_:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body)) as {operationId:string;phase:string;result:unknown};
+    submitted.push(body.operationId);
+    const removed=missing.get(body.operationId);
+    if(removed)await store.delete(removed);
+    return Response.json({ok:true,operationId:body.operationId,phase:body.phase,terminalAccepted:true,
+      receiptDigest:'v2:'+await digest(canonicalOperationJson(body.result))});
+  };
+  const outbox=new CompletionOutbox(store,send,()=>1000);
+  const retained:{key:string;terminal:unknown;receiptDigest:string}[]=[];
+  const queue=async(removesJournal:boolean)=>{
+    const proof={...initialProof,operationId:crypto.randomUUID()},journal=journalKey(proof),original=initial(proof);
+    await store.set(journal,original);
+    await outbox.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+    await outbox.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+    const result={operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED'};
+    const terminal={...original,status:'SUCCEEDED',result,resultExpiresAt:700_000};
+    const key=await outbox.record(journal,proof.scope,terminal);
+    if(removesJournal){
+      missing.set(proof.operationId,journal);
+      await outbox.deliverRecorded(key);
+      retained.push({key,terminal,receiptDigest:'v2:'+await digest(canonicalOperationJson(result))});
+    }
+    return {operationId:proof.operationId,journal};
+  };
+  for(let i=0;i<8;i++)await queue(true);
+  const independent=await queue(false);
+  const restarted=new CompletionOutbox(store,send,()=>1000);
+  await restarted.drain();
+  assert.deepEqual(submitted,[...missing.keys(),independent.operationId]);
+  assert.equal((await store.get<{gatewayAcceptedAt?:number}>(independent.journal))?.gatewayAcceptedAt,1000);
+  for(const entry of retained){
+    const row=await store.get<{terminal:unknown;dueAt:number;acceptance:{receiptDigest:string}}>(entry.key);
+    assert.deepEqual(row?.terminal,entry.terminal);
+    assert.equal(row?.acceptance.receiptDigest,entry.receiptDigest);
+    assert.equal(row?.dueAt,Number.MAX_SAFE_INTEGER);
+  }
+});
+
 test('REM-R14 background serializes earlier alarm replacements and retries a lost registration once',async t=>{
   let now=1000;
   t.mock.method(Date,'now',()=>now);

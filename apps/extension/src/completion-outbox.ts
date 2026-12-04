@@ -358,7 +358,10 @@ export class CompletionOutbox {
     const updated=ordinary?{...terminal,gatewayAcceptedAt:Math.max(Number(terminal.createdAt),acceptance.acceptedAt)}:terminal;
     try{
       const current=await this.store.get<Terminal>(journalKey);
-      if(!current||current.digest!==row.original.legacyIntentDigest)return Infinity;
+      if(!current||current.digest!==row.original.legacyIntentDigest){
+        this.observe(row.original,'FAILURE',{causeCode:current?'STORAGE_CORRUPT':'STORAGE_UNAVAILABLE',receiptId:acceptance.receiptDigest});
+        return await this.holdForOwner(key,row);
+      }
       if(!same(current,updated)){
         if(!same(current,terminal))await validateJournalWrite(current,terminal,authority(row.original));
         if(!await this.store.compareAndSet(journalKey,current,updated))return this.now();
