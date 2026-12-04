@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "58f562a251ed3051fc792d37236c1d6a4f311688",
-    "tree": "759578a3782bd5720abe15aa1541da205111d6bc"
+    "commit": "a48727bfe406d8a7393294e1a0c53b353d2cabdc",
+    "tree": "022ce323bbd4281ce74388d82bc35ffbc66f63cf"
   },
   "release": {
     "merged": false,
@@ -6963,7 +6963,8 @@
         "255b97603fd21ca4c664ddd31afdb05b79dfbf7e",
         "9270bee93d082351f020bad2f2dd9e684c210110",
         "f31dd9916a600f08997c85cae4e7497d545313a3",
-        "22c891f5a63d2f47a7e6440b6aaaaef0bb952dec"
+        "22c891f5a63d2f47a7e6440b6aaaaef0bb952dec",
+        "a48727bfe406d8a7393294e1a0c53b353d2cabdc"
       ],
       "regression_namespace": "REM-R14",
       "acceptance": "Fault each journal write, revoke/pause immediately after each effect, lose terminal request/response/ACK, restart content and background, then replay the exact receipt. Assert at most one effect, durable original phase/progress, exact acknowledgement, continued independent work and no unauthorized payload disclosure. Forged completion capabilities and widened fields must fail. Inject malformed envelopes, a failed initial RUNNING ACK and completion-only attempts to read source, renew a lease, obtain a segment or append another Grant's evidence.",
@@ -6995,7 +6996,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. The 162-case checkpoint verifies preallocated browser observation capacity, exact original-document append, immutable recovery receipts, capacity rejection across restart, and actual signed Gateway retries after UNKNOWN and PARTIAL. Version 1 receipts remain readable. The new dual-receipt record requires a compatible XPI while protected evidence remains pending. The complete packaged fault and rollback matrix remains open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The exact e04a9f9 GitHub log for run 47391696219 recorded a passing packaged Pause, Grant revocation and restart receipt test. The browser tier exceeded its old outer time limit without producing a full manifest. The two-receipt schedule and all final gates remain open.",
+        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. The 162-case checkpoint verifies preallocated browser observation capacity, exact original-document append, immutable recovery receipts, capacity rejection across restart, and actual signed Gateway retries after UNKNOWN and PARTIAL. Version 1 receipts remain readable. The new dual-receipt record requires a compatible XPI while protected evidence remains pending. The complete packaged fault and rollback matrix remains open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The exact e04a9f9 GitHub log for run 47391696219 recorded a passing packaged Pause, Grant revocation and restart receipt test. The browser tier exceeded its old outer time limit without producing a full manifest. The two-receipt schedule and all final gates remain open. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending.",
         "runs": [
           {
             "file": "r14-supervision-typecheck.log",
@@ -7423,6 +7424,11 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r15-packaged-owner-typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
           }
         ]
       },
@@ -7822,7 +7828,8 @@
         "17a343ce5162e1a63e31b437cd5708e8a9f31857",
         "ab538d58ae0aff7a6e61e9e873c48367c750fbaa",
         "22c891f5a63d2f47a7e6440b6aaaaef0bb952dec",
-        "9aafaaefd0591832dfe87c758197b5ad03e132da"
+        "9aafaaefd0591832dfe87c758197b5ad03e132da",
+        "a48727bfe406d8a7393294e1a0c53b353d2cabdc"
       ],
       "regression_namespace": "REM-R15",
       "acceptance": "Send success, failure and contradictory late receipts in every order after UNKNOWN, including duplicate requests and concurrent delivery. All distinct retained evidence survives restart/export; original phase never changes. Exercise byte/key quota boundaries and verify completion cannot consume another Binding's reserved capacity. Exhaust the late-observation body budget and verify that the original and prior observations survive, an explicit conflict marker is recorded, and the sender keeps its unacknowledged body. Verify canonical-time retention boundaries.",
@@ -7848,7 +7855,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The original status projection returned the first late receipt body to the original Grant. The verified projection returns metadata and leaves exact body retrieval on the administrator route. All 28 focused checks passed. The clean packaged Worker rollback test passed in both storage authorities using 9aafaae and the 5f916c3 storage predecessor. That predecessor is a storage compatibility fixture under the later projection requirement.",
+        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The original status projection returned the first late receipt body to the original Grant. The verified projection returns metadata and leaves exact body retrieval on the administrator route. All 28 focused checks passed. The clean packaged Worker rollback test passed in both storage authorities using 9aafaae and the 5f916c3 storage predecessor. That predecessor is a storage compatibility fixture under the later projection requirement. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending.",
         "runs": [
           {
             "file": "r15-append-first.tap",
@@ -8118,6 +8125,11 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r15-packaged-owner-typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
           }
         ]
       },
@@ -22067,6 +22079,27 @@
             "skipped": 0,
             "todo": 0
           }
+        }
+      ]
+    },
+    {
+      "commit": "a48727bfe406d8a7393294e1a0c53b353d2cabdc",
+      "tree": "022ce323bbd4281ce74388d82bc35ffbc66f63cf",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "r15-packaged-owner-typecheck.log"
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Owner archive test typechecked. Its packaged Firefox result is pending."
+      },
+      "release_eligible": false,
+      "name": "packaged_owner_archive_of_an_unacknowledged_completion",
+      "evidence": [
+        {
+          "file": "r15-packaged-owner-typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
         }
       ]
     }
