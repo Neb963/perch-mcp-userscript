@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createBrowserFixture} from './firefox-harness.js';
@@ -14,8 +14,8 @@ async function retryCompletionAfterRestart(late:boolean) {
       acknowledgements.push(acknowledgement);
       return acknowledgements.length===1;
     }});
-  const waitUntil=async(check:()=>boolean|Promise<boolean>,message:string)=>{
-    const expires=Date.now()+25_000;
+  const waitUntil=async(check:()=>boolean|Promise<boolean>,message:string,timeoutMs=25_000)=>{
+    const expires=Date.now()+timeoutMs;
     while(!await check()){
       assert.ok(Date.now()<expires,message);
       await delay(100);
@@ -77,13 +77,48 @@ async function retryCompletionAfterRestart(late:boolean) {
     const grant=grants.find(item=>item.id===assignment.grantId);
     assert.ok(grant);
     assert.equal((await h.adminRequest('POST','/api/v1/admin/grants/'+grant.id+'/revoke',{expectedRevision:grant.revision})).state,'revoked');
+    if(late){
+      const click=async(value:string)=>{
+        const found=await h.marionette('WebDriver:FindElement',{using:'id',value});
+        const element=(found.value??found) as Record<string,string>;
+        await h.marionette('WebDriver:ElementClick',{id:element['element-6066-11e4-a52e-4f735466cecf']});
+      };
+      await h.evalPage('document.getElementById("recovery-heading").parentElement.open = true;');
+      await click('recovery-inspect');
+      let scopeId='';
+      await waitUntil(async()=>{
+        const options=await h.evalPage<{id:string;label:string}[]>(`return [...document.getElementById('recovery-scope').options]
+          .map(option=>({id:option.value,label:option.textContent}));`);
+        scopeId=options.find(option=>option.label.startsWith(assignment.workspaceId+' / ')&&
+          option.label.includes(` / E${connected.epoch} / `))?.id??'';
+        return /^[a-f0-9]{64}$/.test(scopeId);
+      },'Firefox Setup did not find the original completion scope after Pause and revocation');
+      await h.evalPage(`const select=document.getElementById('recovery-scope'); select.value=${JSON.stringify(scopeId)};
+        select.dispatchEvent(new Event('change',{bubbles:true}));`);
+      await click('recovery-export');
+      const bytes=await h.readDownload(`perch-historical-${scopeId.slice(0,16)}.json`);
+      const text=new TextDecoder().decode(bytes);
+      const archive=JSON.parse(text) as {scope:{id:string};records:{key:string;sha256:string;
+        row:{original:Record<string,unknown>;terminal:{result:unknown};acceptance?:unknown}}[]};
+      assert.equal(archive.scope.id,scopeId);
+      const retained=archive.records.find(record=>record.key.endsWith(':compat:completion:'+operationId));
+      assert.ok(retained);
+      assert.equal(retained.row.original.documentDigest,original.documentDigest);
+      assert.equal(retained.row.original.intentDigest,original.intentDigest);
+      assert.deepEqual(retained.row.terminal.result,original.result);
+      assert.equal(retained.row.acceptance,undefined);
+      assert.equal(retained.sha256,createHash('sha256').update(JSON.stringify(retained.row)).digest('hex'));
+      const report=await h.evalPage<string>('return document.getElementById("recovery-error").textContent;');
+      assert.equal(report.match(/SHA-256: ([a-f0-9]{64})$/)?.[1],createHash('sha256').update(bytes).digest('hex'));
+      assert.doesNotMatch(text,/perch:extension:completion-signing-v1|leaseCredential|executionCredential/);
+    }
     let beforeRestart=0;
     await h.restartBrowser(()=>{beforeRestart=submitted.length;blocked=false;});
     await waitUntil(async()=>{
       if(submitted.length<=beforeRestart)return false;
       const observed=await status();
       return late?acknowledgements.length>=2&&observed.lateEvidence?.observations.length===1:observed.phase==='SUCCEEDED';
-    },'The restarted background did not settle the original completion');
+    },'The restarted background did not settle the original completion',late?70_000:25_000);
     const settled=await status();
     assert.equal(settled.operationId,operationId);
     if(late){
@@ -110,4 +145,4 @@ test('REM-R14 packaged Firefox retries the original completion after owner Pause
   {timeout:110_000},()=>retryCompletionAfterRestart(false));
 
 test('REM-R15 packaged Firefox delivers verified completion after the Worker retains a deadline UNKNOWN',
-  {timeout:120_000},()=>retryCompletionAfterRestart(true));
+  {timeout:155_000},()=>retryCompletionAfterRestart(true));
