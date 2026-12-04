@@ -20,15 +20,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "fccbe6a1225034fc500cfda2d502a5f706819f17",
-    "tree": "e59228940a989b9f68fb750c0f45c7ef99265bf2"
+    "commit": "d7af7bbb050df9c1317611882ccd50545dfad0d6",
+    "tree": "a0feb224f8a7bbbd8427865385f43a855fc5e474"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Exact candidate qualification remains open. Local Browser at e38af87 failed with one pass and 27 failures. GitHub run 47391696219 failed its offline step at e04a9f9, and run 47397230240 is pending at 7939f66."
+    "qualification_scope": "Exact candidate qualification remains open. Local Browser at e38af87 failed with one pass and 27 failures. GitHub run 47391696219 produced verifiable failed offline evidence and a partial Browser log before the old cutoff. Runs 47397230240 and 47399538801 target earlier candidate trees."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -1277,7 +1277,8 @@
       "status": "implemented_local_controls_external_ci_open",
       "commits": [
         "9995a4d825bb6bfb436d86577e78b166d6ff25f2",
-        "e38af8732cd7c9a28f8ace67b5a0dbeb6099d6e8"
+        "e38af8732cd7c9a28f8ace67b5a0dbeb6099d6e8",
+        "d7af7bbb050df9c1317611882ccd50545dfad0d6"
       ],
       "regression_namespace": "REM-R73",
       "acceptance": "Use failed, cancelled, targeted-success and full-success predecessors followed by docs/knowledge/artifact commits; only the eligible full-success chain may reuse qualification. Change the merge tree and require a new full run. In diagnostic mode fail typecheck and verify independent Firefox evidence runs without turning the job green.",
@@ -1297,7 +1298,7 @@
       ],
       "verification": {
         "status": "implemented_local_controls_external_ci_open",
-        "observed": "Distinct Full release qualification status and trusted exact-tree marker controls passed locally. Actual GitHub diagnostic execution and enforcement in live branch rules have no verified evidence. Branch protection endpoint access was unavailable. The controlled early Firefox exit previously emitted a failed test and left the runner open until the outer timeout (exit 124). The fixture now tears down startup resources and finalizes that failure in TAP in 1.55 seconds (exit 1). The exit witness verifies failure evidence retention only.",
+        "observed": "Distinct Full release qualification status and trusted exact-tree marker controls passed locally. Actual GitHub diagnostic execution and enforcement in live branch rules have no verified evidence. Branch protection endpoint access was unavailable. The controlled early Firefox exit previously emitted a failed test and left the runner open until the outer timeout (exit 124). The fixture now tears down startup resources and finalizes that failure in TAP in 1.55 seconds (exit 1). The exit witness verifies failure evidence retention only. GitHub run 47391696219 independently continued cost, build, Worker verification and Firefox diagnostics after a failed offline step. The downloaded offline result matched the exact source, all 145 files and the signed-through-manifest evidence digest, with 1,324 passes and 2 failures. The old 480-second outer deadline cut off the serial Browser tier after logged R14 success and before the Browser manifest. The bounded 2,400-second Browser runner and 115-minute job retain all inner deadlines and strict qualification requirements. Exact execution of the revised workflow and branch protection are still open.",
         "runs": [
           {
             "file": "r73-status-controls.tap",
@@ -1335,6 +1336,52 @@
               "tests": 1,
               "pass": 0,
               "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "test-evidence.json",
+            "bytes": 426918,
+            "sha256": "1870d265ffb3ea5159a1b792895400fe8bb933ce3be9ba3957153f1a96878bc8",
+            "counts": {
+              "tests": 1326,
+              "pass": 1324,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "test-run-manifest.json",
+            "bytes": 462419,
+            "sha256": "a08561de4446ddb6f980881d15a986f53f67301545b1ca5026a15af62a2f9732"
+          },
+          {
+            "file": "browser-xpi.sha256",
+            "bytes": 93,
+            "sha256": "9d6624d217a75967bc950fb5979ff6155c92ab13fed4c1a80a8146a3d2fe7312"
+          },
+          {
+            "file": "firefox-runtime.txt",
+            "bytes": 224,
+            "sha256": "0f57f5a128fac9c0f770b7c8b93515714470e8ee7ad0c73a5c47d158f7d0a76a"
+          },
+          {
+            "file": "independent-offline-audit.json",
+            "bytes": 245894,
+            "sha256": "edafd638f6d9b7e3e5529f33d5fb0fa9002e37b10e5ef65cae722862af46d3d5"
+          },
+          {
+            "file": "r73-qualification-duration.tap",
+            "bytes": 575,
+            "sha256": "1383f57568950f05c59d80765300a6e5a65b2508f0c0e2cddf505eb36467145e",
+            "counts": {
+              "tests": 2,
+              "pass": 2,
+              "fail": 0,
               "cancelled": 0,
               "skipped": 0,
               "todo": 0
@@ -6948,7 +6995,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. The 162-case checkpoint verifies preallocated browser observation capacity, exact original-document append, immutable recovery receipts, capacity rejection across restart, and actual signed Gateway retries after UNKNOWN and PARTIAL. Version 1 receipts remain readable. The new dual-receipt record requires a compatible XPI while protected evidence remains pending. The complete packaged fault and rollback matrix remains open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending.",
+        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. The 162-case checkpoint verifies preallocated browser observation capacity, exact original-document append, immutable recovery receipts, capacity rejection across restart, and actual signed Gateway retries after UNKNOWN and PARTIAL. Version 1 receipts remain readable. The new dual-receipt record requires a compatible XPI while protected evidence remains pending. The complete packaged fault and rollback matrix remains open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The exact e04a9f9 GitHub log for run 47391696219 recorded a passing packaged Pause, Grant revocation and restart receipt test. The browser tier exceeded its old outer time limit without producing a full manifest. The two-receipt schedule and all final gates remain open.",
         "runs": [
           {
             "file": "r14-supervision-typecheck.log",
@@ -21669,6 +21716,84 @@
           "file": "r76-native-fccbe6a.json",
           "bytes": 27105,
           "sha256": "ee55d5e65d47a06767417647ccbc3757240aad2ac945ff9e8ab79c4372baf2d9"
+        }
+      ]
+    },
+    {
+      "commit": "e04a9f946b1cafe0b7db1515a4ab9ebfdd20bab3",
+      "tree": "4b53bf83dae5bf4b25f41997e5f899531a3376a2",
+      "offline": {
+        "status": "failed",
+        "evidence": "GitHub run 47391696219. Exact context, digest and all 145 files matched independently. One PERF-002 assertion and its parent failed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "The official job logs show a packaged R14 pass, then the outer 480-second time limit. No Browser manifest or final count was produced."
+      },
+      "release_eligible": false,
+      "name": "github_diagnostics_before_sql_and_browser_deadline_fixes",
+      "evidence": [
+        {
+          "file": "test-evidence.json",
+          "bytes": 426918,
+          "sha256": "1870d265ffb3ea5159a1b792895400fe8bb933ce3be9ba3957153f1a96878bc8",
+          "counts": {
+            "tests": 1326,
+            "pass": 1324,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "test-run-manifest.json",
+          "bytes": 462419,
+          "sha256": "a08561de4446ddb6f980881d15a986f53f67301545b1ca5026a15af62a2f9732"
+        },
+        {
+          "file": "browser-xpi.sha256",
+          "bytes": 93,
+          "sha256": "9d6624d217a75967bc950fb5979ff6155c92ab13fed4c1a80a8146a3d2fe7312"
+        },
+        {
+          "file": "firefox-runtime.txt",
+          "bytes": 224,
+          "sha256": "0f57f5a128fac9c0f770b7c8b93515714470e8ee7ad0c73a5c47d158f7d0a76a"
+        },
+        {
+          "file": "independent-offline-audit.json",
+          "bytes": 245894,
+          "sha256": "edafd638f6d9b7e3e5529f33d5fb0fa9002e37b10e5ef65cae722862af46d3d5"
+        }
+      ]
+    },
+    {
+      "commit": "d7af7bbb050df9c1317611882ccd50545dfad0d6",
+      "tree": "a0feb224f8a7bbbd8427865385f43a855fc5e474",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Two verification-scope checks passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Extended bounded runner deadline still requires an exact run."
+      },
+      "release_eligible": false,
+      "name": "bounded_serial_firefox_qualification_budget",
+      "evidence": [
+        {
+          "file": "r73-qualification-duration.tap",
+          "bytes": 575,
+          "sha256": "1383f57568950f05c59d80765300a6e5a65b2508f0c0e2cddf505eb36467145e",
+          "counts": {
+            "tests": 2,
+            "pass": 2,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
         }
       ]
     }
