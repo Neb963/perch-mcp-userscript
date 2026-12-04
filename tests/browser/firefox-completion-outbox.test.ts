@@ -208,7 +208,9 @@ test('REM-R01 packaged Firefox releases a committed claim after the original doc
     }
   });
 
-test('REM-R15 packaged Firefox retains a recovered primary and a later original-document Save receipt',
+for(const revokeWhileSaving of [false,true])test(revokeWhileSaving
+  ?'REM-R14 packaged Firefox appends a new original-document Save receipt after Pause and Grant revocation'
+  :'REM-R15 packaged Firefox retains a recovered primary and a later original-document Save receipt',
   {timeout:195_000},async()=>{
     const identity={generatorId:'4242',slug:'fixture-gen',draftId:''};
     const before='animal\n  otter\n',after='later verified saved source\n',html='<p>hello</p>';
@@ -297,6 +299,23 @@ test('REM-R15 packaged Firefox retains a recovered primary and a later original-
       };
       const original=await canonical();
       assert.equal(original.phase,'UNKNOWN');
+      if(revokeWhileSaving){
+        // The Setup tab does not navigate away from the editor that still
+        // owns the invoked Save and its pending native response.
+        await h.openManager();
+        await h.evalPage('document.getElementById("deactivate").click();');
+        await waitUntil(async()=>/^Inactive/.test(await h.evalPage<string>(
+          'return document.getElementById("state").textContent;')),
+        'Firefox did not acknowledge Pause while the original Save was waiting');
+        const grants=(await h.adminRequest('GET','/api/v1/admin/grants')).items as Array<Record<string,unknown>>;
+        const grant=grants.find(item=>item.id===dev.grantId);
+        assert.ok(grant);
+        const revoked=await h.adminRequest('POST','/api/v1/admin/grants/'+grant.id+'/revoke',
+          {expectedRevision:grant.revision});
+        assert.equal(revoked.state,'revoked');
+        assert.equal(publicReadbacks,0);
+        assert.equal(submitted.some(receipt=>receipt.phase!=='UNKNOWN'),false);
+      }
       finishSave();
       await waitUntil(()=>acks.some(ack=>ack.operationId===operationId&&ack.phase!=='UNKNOWN'),
         'The original Firefox document did not submit the independently verified late receipt');
