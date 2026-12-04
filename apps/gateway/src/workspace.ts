@@ -2093,17 +2093,26 @@ export class Workspace {
         }
         if(dispatchExpired()||this.operationExpired(before))
           throw new ApiError('TIMEOUT','The elapsed dispatch deadline expired before permit issuance.',409);
-        const authority=await rpc<{workspace:{permissions:string[]};grant:{permissions:string[]};dispatchIdentity?:string}>(registry(this.env), "/internal/dispatch", {
+        const requestAuthority={
           props: op.props,
           agentId: op.agentId,
           ...(op.target ? { target: op.target } : {}),
           permissions: op.requiredPermissions,
           mutating: op.mutating,
+          tool: op.tool,
+        };
+        type DispatchAuthority={
+          workspace:{id:string;epoch:number;bindingRevision:number;permissionRevision?:number;permissions:string[]};
+          grant:{id:string;permissions:string[]};
+          policyRevision?:number;
+          dispatchIdentity?:string;
+        };
+        const authority=await rpc<DispatchAuthority>(registry(this.env), "/internal/dispatch", {
+          ...requestAuthority,
           workspaceId: l.workspaceId,
           bindingRevision: l.bindingRevision,
           epoch: l.epoch,
           operationId: op.operationId,
-          tool: op.tool,
           ...(op.effectRisk?{effectRisk:op.effectRisk}:{}),
           ...(attempt.intent ? {dispatchIntent:attempt.intent} : {}),
           ...(op.transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
@@ -2112,6 +2121,15 @@ export class Workspace {
            authority.dispatchIdentity!==dispatchIdentity)
           throw new ApiError("GATEWAY_DEGRADED","Registry dispatch authority has an invalid shape.",503);
         dispatchPermissions=op.permissions.filter(p=>authority.workspace.permissions.includes(p)&&authority.grant.permissions.includes(p));
+        if(op.target&&op.mutating){
+          const current=await rpc<DispatchAuthority>(registry(this.env),'/internal/authorize',requestAuthority);
+          if(current.workspace.id!==op.workspaceId||current.workspace.epoch!==op.epoch||
+            current.workspace.bindingRevision!==op.bindingRevision||current.grant.id!==op.props.grantId||
+            current.policyRevision!==authority.policyRevision||
+            (current.workspace.permissionRevision??1)!==(authority.workspace.permissionRevision??1))
+            throw new ApiError('STALE_EPOCH','The original dispatch authority changed after permit issuance.',409);
+          dispatchPermissions=dispatchPermissions.filter(p=>current.workspace.permissions.includes(p)&&current.grant.permissions.includes(p));
+        }
       } catch (error) {
         this.db.transaction(() => {
           const current = this.operations.get("operation/" + op.operationId);

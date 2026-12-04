@@ -540,6 +540,54 @@ for(const native of [false,true])test(`REM-R10 ${native?'native':'legacy'} retri
     } finally {await h.close();}
   });
 
+for(const native of [false,true])for(const revoke of [true,false])
+test(`REM-R10 ${native?'native':'legacy'} refuses an envelope when ${revoke?'a Grant is revoked':'Workspace permissions shrink'} after permit consumption`,
+  {timeout:30000},async()=>{
+    const {h,f,call:invoke}=await scopedFixture(false,native,1);
+    const gate=(action:string)=>h.internal(h.registry,'/__fixture_dispatch_gate',{action});
+    let flight:ReturnType<typeof h.browser>|undefined;
+    try {
+      const admitted=(await invoke('write',{operationKey:operationKey(),...writeArgs})).structuredContent;
+      const operationId=String(admitted.operationId);
+      assert.equal(admitted.phase,'ADMITTED');
+      await gate('arm-after-authorization');
+      flight=h.browser(f,'poll',{waitMs:0});
+      const until=Date.now()+2500;
+      while(!(await gate('status')).arrived){
+        assert.ok(Date.now()<until,'Registry did not consume the parent permit.');
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      const witness=()=>h.internal(h.registry,'/__fixture_reservation',{
+        workspaceId:f.workspaceId,generatorId:f.binding.generatorId,operationId,
+      });
+      const permit=(await witness()).permit as {state:string;grantId:string};
+      assert.equal(permit.state,'consumed');
+      if(revoke){
+        const grants=(await h.get(admin+'/grants')).items as Array<{id:string;revision:number}>;
+        const grant=grants.find(row=>row.id===permit.grantId);
+        assert.ok(grant);
+        assert.equal((await h.request(admin+'/grants/'+grant.id+'/revoke',{expectedRevision:grant.revision})).state,'revoked');
+      }else{
+        const workspacePath=admin+'/workspaces/'+f.workspaceId;
+        const workspace=await h.get(workspacePath);
+        const permissions=(workspace.permissions as string[]).filter(permission=>permission!=='WRITE_SOURCE');
+        const reduced=await h.update(workspacePath,{expectedRevision:workspace.revision,permissions});
+        assert.deepEqual(reduced.permissions,permissions);
+      }
+      await gate('release');
+      assert.deepEqual((await flight).operations,[]);
+      const status=await h.status(f,operationId);
+      assert.equal(status.phase,'REJECTED');
+      assert.equal(status.effectState,'NONE');
+      assert.equal((status.data as {error:{code:string}}).error.code,revoke?'REVOKED':'SCOPE_DENIED');
+      assert.equal((await witness()).reservation,null);
+    } finally {
+      await gate('release').catch(()=>undefined);
+      await flight?.catch(()=>undefined);
+      await h.close();
+    }
+  });
+
 for(const native of [false,true])test(`REM-R17 ${native?'native':'legacy'} reserves eight queue slots beside one executing Operation`,
   {timeout:30000},async()=>{
     const {h,f,call:invoke}=await scopedFixture(false,native);
