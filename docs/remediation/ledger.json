@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "c3612cc885f1f61de1250f5dabd55019066b3823",
-    "tree": "807fc12406db2e135aea68421910c190c1188a11"
+    "commit": "9aafaaefd0591832dfe87c758197b5ad03e132da",
+    "tree": "8570126d99d1d391fa3f673845e3c3ddd46ac76c"
   },
   "release": {
     "merged": false,
@@ -7755,7 +7755,8 @@
         "f31dd9916a600f08997c85cae4e7497d545313a3",
         "17a343ce5162e1a63e31b437cd5708e8a9f31857",
         "ab538d58ae0aff7a6e61e9e873c48367c750fbaa",
-        "22c891f5a63d2f47a7e6440b6aaaaef0bb952dec"
+        "22c891f5a63d2f47a7e6440b6aaaaef0bb952dec",
+        "9aafaaefd0591832dfe87c758197b5ad03e132da"
       ],
       "regression_namespace": "REM-R15",
       "acceptance": "Send success, failure and contradictory late receipts in every order after UNKNOWN, including duplicate requests and concurrent delivery. All distinct retained evidence survives restart/export; original phase never changes. Exercise byte/key quota boundaries and verify completion cannot consume another Binding's reserved capacity. Exhaust the late-observation body budget and verify that the original and prior observations survive, an explicit conflict marker is recorded, and the sender keeps its unacknowledged body. Verify canonical-time retention boundaries.",
@@ -7781,7 +7782,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending.",
+        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The original status projection returned the first late receipt body to the original Grant. The verified projection returns metadata and leaves exact body retrieval on the administrator route. All 28 focused checks passed. The clean packaged Worker rollback test passed in both storage authorities using 9aafaae and the 5f916c3 storage predecessor. That predecessor is a storage compatibility fixture under the later projection requirement.",
         "runs": [
           {
             "file": "r15-append-first.tap",
@@ -8012,6 +8013,45 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r15-projection-baseline.tap",
+            "bytes": 1085,
+            "sha256": "398b9e8da47dbda9ff87ad1b224f0e18013a60adb58b60c1063886c21c2d4347",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r15-projection-verified.tap",
+            "bytes": 7817,
+            "sha256": "8b46064901c4993c51852b517b02106da823e6b551c1e62612a5bb26d919eb47",
+            "counts": {
+              "tests": 28,
+              "pass": 28,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r15-projection-clean-rollback.tap",
+            "bytes": 840,
+            "sha256": "bbfbd0760a6289420f1f2ee6af5afd0e707fba14fcf93ecb6697dc1aa067ca30",
+            "counts": {
+              "tests": 3,
+              "pass": 3,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -8024,7 +8064,7 @@
           "implementation_evidence": "apps/gateway/src/operation-evidence.ts and workspace.ts; tests/integration/remediation-running-ack.test.ts",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R15.verification",
-          "blocker": "Focused Workerd acceptance passed in both authorities. The SQLite capacity control preserves a predecessor pointer and the later body. Packaged rollback remains open.",
+          "blocker": "Focused Workerd acceptance passed in both authorities. Clean packaged Workspace migration and the compatible Worker readback passed in both modes. The Firefox mixed-pair rollback and exact two-receipt schedule remain open.",
           "next_step": "R15.next_step"
         },
         {
@@ -21187,6 +21227,48 @@
           "counts": {
             "tests": 60,
             "pass": 60,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
+    },
+    {
+      "commit": "9aafaaefd0591832dfe87c758197b5ad03e132da",
+      "tree": "8570126d99d1d391fa3f673845e3c3ddd46ac76c",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "r15-projection-verified.tap"
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact package tests pending"
+      },
+      "release_eligible": false,
+      "name": "administrator_late_receipt_body_and_worker_rollback",
+      "evidence": [
+        {
+          "file": "r15-projection-verified.tap",
+          "bytes": 7817,
+          "sha256": "8b46064901c4993c51852b517b02106da823e6b551c1e62612a5bb26d919eb47",
+          "counts": {
+            "tests": 28,
+            "pass": 28,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r15-projection-clean-rollback.tap",
+          "bytes": 840,
+          "sha256": "bbfbd0760a6289420f1f2ee6af5afd0e707fba14fcf93ecb6697dc1aa067ca30",
+          "counts": {
+            "tests": 3,
+            "pass": 3,
             "fail": 0,
             "cancelled": 0,
             "skipped": 0,
