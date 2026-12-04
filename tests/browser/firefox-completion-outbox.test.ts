@@ -147,3 +147,42 @@ test('REM-R14 packaged Firefox retries the original completion after owner Pause
 
 test('REM-R15 packaged Firefox delivers verified completion after the Worker retains a deadline UNKNOWN',
   {timeout:155_000},()=>retryCompletionAfterRestart(true));
+
+test('REM-R01 packaged Firefox releases a committed claim after the original document navigates away',
+  {timeout:95_000},async()=>{
+    let armed=false,seen:{workspaceId:string;epoch:number;tabInstanceId:string}|undefined;
+    let allowReply!:()=>void;
+    const gate=new Promise<void>(resolve=>{allowReply=resolve;});
+    const h=await createBrowserFixture({packagedWorker:true,afterCommittedClaim(claim){
+      if(!armed||seen)return;
+      seen=claim;
+      return gate;
+    }});
+    try{
+      await h.activateInManager();
+      await h.openEditor();
+      await h.clickLauncherAndPair();
+      await h.approvePairingInManager();
+      const assignment=await h.setupDevelopmentAssignment();
+      armed=true;
+      await h.openEditor();
+      const committedUntil=performance.now()+12_000;
+      while(!seen&&performance.now()<committedUntil)await delay(100);
+      assert.ok(seen,'The Worker never committed the paused claim response');
+      assert.equal(seen.workspaceId,assignment.workspaceId);
+      const original=seen;
+      const currentLease=async()=>(await h.adminRequest('GET',`/api/v1/admin/workspaces/${assignment.workspaceId}/recovery`)).activeLease;
+      assert.equal((await currentLease() as {epoch:number})?.epoch,original.epoch);
+      await h.marionette('WebDriver:Navigate',{url:'about:blank'});
+      assert.equal((await h.marionette('WebDriver:GetCurrentURL')).value,'about:blank');
+      allowReply();
+      const releaseUntil=performance.now()+10_000;
+      while(await currentLease()!==null&&performance.now()<releaseUntil)await delay(100);
+      assert.equal(await currentLease(),null,'The background did not release the undelivered original lease');
+      await h.openEditor();
+      assert.ok((await h.waitForConnected(15_000,assignment.workspaceId,original.epoch+1)).epoch>original.epoch);
+    }finally{
+      allowReply();
+      await h.close();
+    }
+  });

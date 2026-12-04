@@ -205,6 +205,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
   packagePaths?:BrowserPackagePaths;
   failCompletion?: (receipt:unknown)=>boolean;
   dropCompletionAcknowledgement?: (acknowledgement:unknown)=>boolean;
+  afterCommittedClaim?: (claim:{workspaceId:string;epoch:number;tabInstanceId:string})=>void|Promise<void>;
   nativeSaveFixture?: boolean;
   servePublicFixture?: (request:{method:string;path:string;body:string;hasCredentials:boolean})=>{
     status:number;type:string;body:string;
@@ -296,6 +297,11 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
           res.writeHead(503,{'Content-Type':'application/json'});
           res.end(JSON.stringify({code:'GATEWAY_DEGRADED'}));
           return;
+        }
+        if(options.afterCommittedClaim&&req.method==='POST'&&req.url==='/api/v1/tab/claim'&&upstream.ok){
+          const {workspaceId,epoch,tabInstanceId}=JSON.parse(outBytes.toString('utf8')) as
+            {workspaceId:string;epoch:number;tabInstanceId:string};
+          await options.afterCommittedClaim({workspaceId,epoch,tabInstanceId});
         }
         if (req.method === 'POST' && req.url === '/api/v1/admin/pair' && upstream.status === 200) {
           const parsed = JSON.parse(outBytes.toString('utf8')) as Record<string, unknown>;
