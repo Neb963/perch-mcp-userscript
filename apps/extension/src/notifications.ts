@@ -11,12 +11,13 @@ export interface NotificationSocket {
 }
 interface Clock {
   now(): number;
+  wallNow(): number;
   random(): number;
   setTimeout(fn: () => void, ms: number): ReturnType<typeof setTimeout>;
   clearTimeout(timer: ReturnType<typeof setTimeout>): void;
 }
 const clock: Clock = {
-  now: () => Date.now(), random: () => Math.random(),
+  now: () => performance.now(), wallNow: () => Date.now(), random: () => Math.random(),
   setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: timer => clearTimeout(timer),
 };
 
@@ -110,9 +111,10 @@ export class NotificationChannel {
       this.handshakeTimer = this.time.setTimeout(() => this.failed(generation, "HANDSHAKE_TIMEOUT"), 10_000);
       void this.options.requestTicket(signal).then(ticket => {
         if (this.stopped || generation !== this.generation) return;
+        const wall=this.time.wallNow();
         if (ticket.version !== 1 || ticket.protocol !== PROTOCOL || !/^[A-Za-z0-9_-]{43}$/.test(ticket.ticket) ||
-            !Number.isSafeInteger(ticket.expiresAt) || ticket.expiresAt <= this.time.now() ||
-            ticket.expiresAt > this.time.now() + 60_000) { this.failed(generation, "INVALID_TICKET"); return; }
+            !Number.isSafeInteger(ticket.expiresAt) || ticket.expiresAt <= wall ||
+            ticket.expiresAt > wall + 60_000) { this.failed(generation, "INVALID_TICKET"); return; }
         stage = "SOCKET";
         const socket = this.options.socket(this.options.url, [PROTOCOL, "ticket." + ticket.ticket]);
         this.socket = socket;

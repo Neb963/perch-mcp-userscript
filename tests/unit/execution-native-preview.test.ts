@@ -211,10 +211,12 @@ test('native syntax unknown object cannot claim a clean or captured result',asyn
 });
 
 
-test('preview capability probes are cached for the same loaded frame and invalidated on reload',async()=>{
+test('preview capability probes are cached for the same loaded frame and invalidated on reload',async t=>{
  const f=await fixture();
  const attest=f.bridge.attest!.bind(f.bridge);
- let probes=0;
+ let probes=0,wall=Date.now(),elapsed=0;
+ t.mock.method(Date,'now',()=>wall);
+ t.mock.method(performance,'now',()=>elapsed);
  const bridge={...f.bridge,attest:async(kind:'evaluate'|'refresh'|'preamble')=>{probes++;return attest(kind);}};
  // spread loses prototype methods: supply the required native bridge explicitly.
  const adapter=new PreviewAdapter({frame:()=>f.frame,revision:async()=> 'r1',
@@ -225,9 +227,15 @@ test('preview capability probes are cached for the same loaded frame and invalid
  await adapter.call('page_eval',{js:'return 6 * 7;',timeoutMs:2000});
  await adapter.call('page_eval',{js:'return 6 * 7;',timeoutMs:2000});
  assert.equal(probes,2,'a successful frame-bound handshake is not repeated on each call');
+ wall-=60_000;
+ elapsed+=15_000;
+ assert.equal(adapter.availability().page_eval?.state,'not-yet-attested');
+ await adapter.call('page_eval',{js:'return 6 * 7;',timeoutMs:2000});
+ assert.equal(probes,3,'elapsed expiry requires a fresh native attestation');
  f.frame.dispatchEvent(new f.dom.window.Event('load'));
  await adapter.call('page_eval',{js:'return 6 * 7;',timeoutMs:2000});
- assert.equal(probes,3,'iframe load invalidates native trust');
+ assert.equal(probes,4,'iframe load invalidates native trust');
+ f.dom.window.close();
 });
 
 test('temporary viewport sizing self-restores after inactivity and on failed verification',async()=>{

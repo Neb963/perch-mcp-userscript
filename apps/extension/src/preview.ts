@@ -153,7 +153,7 @@ export class PreviewAdapter {
     // reported an otherwise working interface as unsupported. Bound cache
     // is invalidated on iframe load and expires after 15 seconds.
     if (this.attested.has(capability) &&
-        Date.now() - (this.verifiedAt.get(capability) ?? 0) < 15000) return;
+        performance.now() - (this.verifiedAt.get(capability) ?? 0) < 15000) return;
     try {
       if (!this.options.bridge?.attest || !(await this.options.bridge.attest(capability)))
         throw new ExecutionError('UNSUPPORTED_INTERFACE',
@@ -162,7 +162,7 @@ export class PreviewAdapter {
       if (this.attestedFrame !== frame)
         throw new ExecutionError('STALE_EPOCH', 'Preview iframe changed during capability attestation.');
       this.attested.add(capability);
-      this.verifiedAt.set(capability,Date.now());
+      this.verifiedAt.set(capability,performance.now());
       this.failedAttestation.delete(capability);
     } catch (error) {
       this.attested.delete(capability);
@@ -178,7 +178,7 @@ export class PreviewAdapter {
       : { available:false, state:'unavailable' as const, reason };
     const capability = (key: 'evaluate'|'refresh', reason: string) => {
       if (this.options.bridge && (this.options.verified?.[key] || (this.attested.has(key) &&
-        Date.now()-(this.verifiedAt.get(key)??0)<15000)))
+        performance.now()-(this.verifiedAt.get(key)??0)<15000)))
         return available(true, reason);
       if (!this.options.bridge?.attest || !this.options.frame()) return available(false, reason);
       return {available:false,

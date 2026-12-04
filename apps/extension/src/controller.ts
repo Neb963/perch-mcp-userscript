@@ -141,6 +141,7 @@ export class BrowserController {
   private localRecoveryWarning: string | null = null;
   private localPendingHolds: number | null = null;
   private sourceReadback: {state: 'not-checked'|'checking'|'verified'|'unavailable';code?:string;observedAt?:number} = {state:'not-checked'};
+  private sourceReadbackElapsed?:number;
   private running?: Promise<void>;
   private abort?: AbortController;
   private scopedControl?: ScopedOperationControl;
@@ -397,6 +398,7 @@ export class BrowserController {
       void connectedVfs.snapshot().then(()=>{
         if(this.lease!==claim || this.stopped)return;
         this.sourceReadback = {state:'verified',observedAt:Date.now()};
+        this.sourceReadbackElapsed=performance.now();
       }).catch(error=>{
         if(this.lease!==claim || this.stopped)return;
         const code=error && typeof error==='object' && 'code' in error
@@ -544,8 +546,8 @@ export class BrowserController {
         }
         const same=!!(current.identity&&identity&&equalIdentity(current.identity,identity));
         const readable=same&&current.ready&&current.sourceRead;
-        const readback=this.sourceReadback.state==='verified'&&
-          Date.now()-(this.sourceReadback.observedAt??0)<120_000;
+        const readback=this.sourceReadback.state==='verified'&&this.sourceReadbackElapsed!==undefined&&
+          performance.now()-this.sourceReadbackElapsed<120_000;
         const readySource=readable&&readback;
         const extra=this.vfs&&same&&current.ready?this.tools?.developmentCapabilities?.(this.vfs):undefined;
         const capabilities:CapabilityObservation={
@@ -1540,6 +1542,7 @@ export class BrowserController {
       let data = await (this.tools?.callDevelopment ? this.tools.callDevelopment(context) : executeDevelopment(context));
       if(envelope.tool==='workspace_status_verified'||envelope.tool==='generator_info'&&envelope.args.verifySource===true)
         this.sourceReadback={state:'verified',observedAt:Date.now()};
+        this.sourceReadbackElapsed=performance.now();
       if (envelope.tool === 'capture_page_image') {
         // The v2 terminal cannot hold raw image base64. Transfer exactly one
         // bounded screenshot through the original durable 192KiB gateway

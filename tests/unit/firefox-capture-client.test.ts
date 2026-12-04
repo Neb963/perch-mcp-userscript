@@ -245,8 +245,9 @@ test("capture response is discarded when native revision or frame changes after 
 test("capture expires at its exact publication deadline after decoding",async t=>{
   const v=fixture();
   try{
-    let clock=Date.now();
+    let clock=Date.now(),elapsed=0;
     t.mock.method(Date,"now",()=>clock);
+    t.mock.method(performance,'now',()=>elapsed);
     const png=syntheticPng(640,480),data=Buffer.from(png).toString("base64");
     const sha256=createHash("sha256").update(png).digest("hex");
     let deadline=0;
@@ -267,5 +268,10 @@ test("capture expires at its exact publication deadline after decoding",async t=
     // Start another operation with fresh authority; expire during the final proof.
     v.envelope.deadlineMs=clock+20_000;
     await assert.rejects(()=>port.capture({...input,verifyCurrent:async()=>{clock=deadline;}}),{code:"TIMEOUT"});
+    v.envelope.deadlineMs=clock+20_000;
+    await assert.rejects(()=>port.capture({...input,verifyCurrent:async()=>{
+      clock-=30_000;
+      elapsed+=20_000;
+    }}),{code:'TIMEOUT'});
   }finally{v.dom.window.close();}
 });
