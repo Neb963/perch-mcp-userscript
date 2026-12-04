@@ -59,6 +59,7 @@ export class BindingPublicationRejected extends BrowserError {
   }
 }
 interface RootLocation { root: ObjectRoot; epoch: number }
+const samePointer = (a:unknown,b:unknown) => JSON.stringify(a) === JSON.stringify(b);
 type ObjectScope = Pick<BindingStorageScope, 'bindingPrefix' | 'epochPrefix' | 'epoch' | 'assertCurrent' | 'readOnly'>;
 const objectNamePattern = /^(?:local|checkpoint:[a-f0-9-]{36})$/;
 const stageIdPattern = /^[a-f0-9-]{36}$/;
@@ -402,6 +403,7 @@ export class BoundObjectStore {
       revision: {value: generation + ':' + value, verified: true as const},
       manifestDigest:root?.manifestDigest,
       verifyManifest,
+      matchesRoot:(candidate:unknown)=>samePointer(candidate,root),
       files,
       read,
       readRange:async(path:string,offset:number,length:number,ifSha256?:string,operationId?:string)=>{
@@ -494,7 +496,6 @@ export class BoundObjectStore {
     const previousPhysical = await this.store.get(key);
     const previous = previousPhysical !== undefined ? {root:parseRoot(previousPhysical,this.scope.epoch),epoch:this.scope.epoch} :
       name === 'local' ? this.inheritedLocal : undefined;
-    const samePointer = (a:unknown,b:unknown) => JSON.stringify(a) === JSON.stringify(b);
     const sourceHash = await digest(input);
     if (previous?.root.sourceHash === sourceHash) {
       await this.readRoot(previous);

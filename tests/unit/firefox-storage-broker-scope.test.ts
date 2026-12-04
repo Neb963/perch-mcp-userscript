@@ -315,6 +315,14 @@ test('REM-R31 manifest snapshots bound metadata and require the current original
   proofs=0;
   duringPostflight=()=>store.set(key(),{...valid,manifestDigest:'v1:'+'0'.repeat(64)});
   assert.equal((await send()).code,'STALE_REVISION');
+  await store.set(key(),valid);
+  proofs=0;
+  // An old writer or damaged store can leave the original digest on changed metadata.
+  duringPostflight=()=>store.set(key(),{...valid,fields:{...valid.fields,generation:2}});
+  const changed=await send();
+  assert.equal(changed.code,'STALE_REVISION');
+  assert.equal(changed.value,undefined);
+  assert.equal(proofs,2);
   duringPostflight=undefined;
   await store.set(key(),{...valid,fields:{...valid.fields,generation:2}});
   assert.equal((await send()).code,'STORAGE_CORRUPT');

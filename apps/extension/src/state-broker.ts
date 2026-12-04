@@ -395,8 +395,8 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           const now=await readAuthority();
           if(!sameStorageAuthority(original.scope,now.scope)||now.grantId!==original.grantId||
             now.tool!==original.tool||now.deadlineMs!==original.deadlineMs)throw denied();
-          const current=await store.get<{manifestDigest?:string}>(epochPrefix+':root:local');
-          if(current?.manifestDigest!==view.manifestDigest)
+          const current=await store.get(epochPrefix+':root:local');
+          if(!view.matchesRoot(current))
             throw new BrowserError('STALE_REVISION','The Binding manifest changed during verification.');
           if(expired()||now.scope.expiresAt<=Date.now())throw denied();
           originalFence?.check();
