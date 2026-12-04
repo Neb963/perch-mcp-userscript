@@ -2209,6 +2209,22 @@
       "description": "Integration conformance verification for OP-003:browser-terminal-ack"
     },
     {
+      "id": "OP-003:completion-authority",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R14 gateway completion capability is sealed to one original intent and appends after lease release",
+      "description": "Verify the completion credential against the original Gateway intent and preserve exact outcome across release."
+    },
+    {
+      "id": "OP-003:completion-firefox-restart",
+      "clauses": ["OP-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 packaged Firefox retries the original completion after owner Pause, Grant revocation and restart",
+      "description": "Verify the packaged Firefox outbox retries the exact terminal receipt after Pause, Grant revocation and restart."
+    },
+    {
       "id": "OP-003:restart-outbox",
       "clauses": [
         "OP-003",
