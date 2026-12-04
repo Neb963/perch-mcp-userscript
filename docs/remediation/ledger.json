@@ -21,15 +21,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "c9add5c280975b662724a7066f38a43969dd18ee",
-    "tree": "7918ee5146002fcec2d0e6caf5ada34865ad9340"
+    "commit": "d5a25297ee7b6ed4f8c4741afb52dd40f25fbe41",
+    "tree": "5dba74e2bdde6e5ce7267446c04c80a3c63c37c0"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Local 8f526c1 passed all 1,355 offline cases and failed 29 Browser cases during Firefox startup and content crashes. Exact current package verification passed at c9add5c. Remaining package acceptance and all 27 Owner obligations remain open."
+    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Local 8f526c1 passed all 1,355 offline cases and failed 29 Browser cases during Firefox startup and content crashes. Exact current package verification passed at c9add5c. Remaining package acceptance and all 27 Owner obligations remain open. Run 47418613150 is queued at the dependency and wire checkpoint 08e5ac8. The next code checkpoint d5a2529 includes Hold capacity and exact conformance mappings."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -9101,7 +9101,8 @@
         "0399881ff97093a441e9b8617df2bf2062cd6459",
         "2216cc58c257664d9497d406d64dfa04dd0c036a",
         "6bec9734b450fe46403ad637473809269b069b56",
-        "8e429444d90cf009d536370017de17e049041e02"
+        "8e429444d90cf009d536370017de17e049041e02",
+        "d5a25297ee7b6ed4f8c4741afb52dd40f25fbe41"
       ],
       "regression_namespace": "REM-R16",
       "acceptance": "Start with an admitted cohort whose pending-plus-reserved total is 128, finish all, and verify the hard bound cannot be exceeded. Separately seed a pre-migration backlog with 127 pending receipts and additional active/queued obligations; migration must preserve and drain it without accepting new work. Drop every ACK, run beyond seven days, restart both DOs and deliver out of order: each terminal event has one Registry effect. Repeated obsolete notices below the settled watermark acknowledge or reject without reapplying effects. No payload is deleted to satisfy the cap. At 127 pending receipts with zero outstanding reservations, admit at most one more Operation; at 127 Holds with zero reserved Holds, admit at most one further Hold-capable Operation, subject to other bounds. Seed a historical over-cap fixture separately and verify drain-only behavior. Check reservation conservation on admission rejection, pre-exposure cancellation, ordinary completion and uncertain completion.",
@@ -9112,7 +9113,7 @@
         "R09"
       ],
       "external_blocker": null,
-      "next_step": "Retain the terminal-slot invariant while adding byte and potential Hold reservations. Implement exact acknowledgement and a bounded deduplication frontier only from durable source evidence. Keep historical over-cap state drainable and preserve reservation evidence under rollback. Complete R14, R15 and R09 dependent acceptance.",
+      "next_step": "Implement the minimal terminal delivery byte allowance and the exact durable source acknowledgement frontier. Confirm historical over-cap state remains drainable across rollover and rollback. Complete R14, R15 and R09 dependent acceptance.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/workspace.ts",
@@ -9137,7 +9138,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test. Workspace previously marked delivery accepted after an HTTP 200 response that explicitly denied acceptance. It now requires ok:true and, if supplied, a matching receipt digest. The case retains the identical receipt and digest across rejection and mismatched digest, then accepts the exact affirmative response across fresh Workspace instances. The baseline regression failed and all 24 focused tests and typecheck passed.",
+        "observed": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test. Workspace previously marked delivery accepted after an HTTP 200 response that explicitly denied acceptance. It now requires ok:true and, if supplied, a matching receipt digest. The case retains the identical receipt and digest across rejection and mismatched digest, then accepts the exact affirmative response across fresh Workspace instances. The baseline regression failed and all 24 focused tests and typecheck passed. Both canonical storage authorities count admitted rows that can settle to a Hold. Existing active rows with unavailable risk retain the conservative classifier. Verified read-only and viewport rows do not consume a potential Hold slot. At 127 unresolved Holds, one historical active row reserves the final slot across restart. Terminal UNKNOWN converts it in the same canonical record, and verified resolution reopens the slot without rewriting the terminal phase. All 95 focused tests, including the two actual Workerd terminal-slot cases, typecheck and static conformance mapping passed.",
         "runs": [
           {
             "file": "r16-terminal-reserve-baseline.log",
@@ -9268,6 +9269,29 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r16-hold-reservations.log",
+            "bytes": 22264,
+            "sha256": "958d46fb58d1d67c17ab4b5176301da772a87fc773dea6fb6ccb689ebd3b54bd",
+            "counts": {
+              "tests": 95,
+              "pass": 95,
+              "fail": 0,
+              "skipped": 0,
+              "cancelled": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r16-hold-static.json",
+            "bytes": 262170,
+            "sha256": "994d9c4cab7b0dbf2f5b4f06f6e2a40e250a65ea2dd14d4582d487d29239f25a"
+          },
+          {
+            "file": "r16-hold-typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
           }
         ]
       },
@@ -9286,7 +9310,7 @@
         {
           "id": "R16.02",
           "requirement": "Admission uses pending terminal delivery plus unconverted terminal reservations and unresolved Holds plus unconverted potential-Hold reservations. Enforce each existing 128-entry bound independently.",
-          "status": "partial",
+          "status": "implemented",
           "commit_refs": "R16.commits",
           "implementation_evidence": "Workspace canonical admission plus legacy and native operation projections; 128 terminal promises and dropped Registry acknowledgement acceptance",
           "verification_status": "pending_independent_acceptance",
@@ -9297,7 +9321,7 @@
         {
           "id": "R16.03",
           "requirement": "Terminal completion converts its own reservation to a pending receipt and, if required, an unresolved Hold; release the unused potential-Hold reservation only on durable proof that it is no longer needed.",
-          "status": "partial",
+          "status": "implemented",
           "commit_refs": "R16.commits",
           "implementation_evidence": "Workspace canonical admission plus legacy and native operation projections; 128 terminal promises and dropped Registry acknowledgement acceptance",
           "verification_status": "pending_independent_acceptance",
@@ -24134,6 +24158,45 @@
         "worker_zip_sha256": "49b8e762a5a07a49f0ceab32dcacbd86de9007602b3afd74e2af95026b1c4b9c",
         "knowledge_zip_sha256": "cf4dc2ee41c42fe71a2eac461224c523bf2d48bbd3348a7f5e05cafbac71b739"
       }
+    },
+    {
+      "commit": "d5a25297ee7b6ed4f8c4741afb52dd40f25fbe41",
+      "tree": "5dba74e2bdde6e5ce7267446c04c80a3c63c37c0",
+      "name": "reserve_potential_hold_in_both_operation_authorities",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Both canonical storage authorities count admitted rows that can settle to a Hold. Existing active rows with unavailable risk retain the conservative classifier. Verified read-only and viewport rows do not consume a potential Hold slot. At 127 unresolved Holds, one historical active row reserves the final slot across restart. Terminal UNKNOWN converts it in the same canonical record, and verified resolution reopens the slot without rewriting the terminal phase. All 95 focused tests, including the two actual Workerd terminal-slot cases, typecheck and static conformance mapping passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged Firefox qualification remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "r16-hold-reservations.log",
+          "bytes": 22264,
+          "sha256": "958d46fb58d1d67c17ab4b5176301da772a87fc773dea6fb6ccb689ebd3b54bd",
+          "counts": {
+            "tests": 95,
+            "pass": 95,
+            "fail": 0,
+            "skipped": 0,
+            "cancelled": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r16-hold-static.json",
+          "bytes": 262170,
+          "sha256": "994d9c4cab7b0dbf2f5b4f06f6e2a40e250a65ea2dd14d4582d487d29239f25a"
+        },
+        {
+          "file": "r16-hold-typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        }
+      ]
     }
   ],
   "finding_inventory": {
