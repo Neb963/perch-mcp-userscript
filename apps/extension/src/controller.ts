@@ -1581,10 +1581,12 @@ export class BrowserController {
       const reported = data as {status?:string; effectState?:string};
       const failure=reported?.status==='PARTIAL'||reported?.status==='UNKNOWN'||reported?.status==='REJECTED'||reported?.status==='CANCELLED'
         ?reported.status:undefined;
-      const status = failure ? knownEffect()?'PARTIAL':uncertainEffect()?'UNKNOWN':failure : 'SUCCEEDED';
+      const verified=knownEffect();
+      const status = failure ? verified?'PARTIAL':uncertainEffect()?'UNKNOWN':failure : 'SUCCEEDED';
+      const noEffect=!verified&&(envelope.transferRecoveryOnly&&reported?.effectState==='NONE'||
+        successfulDevelopmentEffect(envelope.tool,envelope.args,data)==='NONE');
       const effectState = status==='PARTIAL'?'PARTIAL':status==='UNKNOWN'?'POSSIBLE':
-        status==='REJECTED'||status==='CANCELLED'||envelope.transferRecoveryOnly&&reported?.effectState==='NONE'||
-        successfulDevelopmentEffect(envelope.tool,envelope.args,data)==='NONE'?'NONE':'VERIFIED';
+        status==='REJECTED'||status==='CANCELLED'||noEffect?'NONE':'VERIFIED';
       verifiedResultEffect=effectState==='VERIFIED'||effectState==='PARTIAL';
       result = {operationId,status,effectState,data:new TextEncoder().encode(JSON.stringify(data)).length <= 240_000 ?
         data : {resultAvailability:'TOO_LARGE'}};

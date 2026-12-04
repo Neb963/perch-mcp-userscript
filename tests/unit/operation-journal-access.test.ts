@@ -31,6 +31,9 @@ test('REM-R12 journal retains one verified response for the original public POST
    segments:[{sequence:0,kind:'public-post',digest:'a'.repeat(64)}],steps:[]};
  const observed={...intent,postResponse:{sequence:0,status:202}};
  const empty={...intent,segments:[]};
+ const damaged={...intent,segments:new Array(1)};
+ assert.throws(()=>validateJournalRead(damaged,proof),{code:'STORAGE_CORRUPT'});
+ await assert.rejects(validateJournalWrite(damaged,observed,proof),{code:'STORAGE_CORRUPT'});
  await assert.rejects(validateJournalWrite(empty,observed,proof),{code:'SCOPE_DENIED'});
  await assert.rejects(validateJournalWrite(intent,{...observed,postResponse:{sequence:1,status:202}},proof),{code:'SCOPE_DENIED'});
  await assert.rejects(validateJournalWrite(intent,{...observed,postResponse:{sequence:0,status:404}},proof),{code:'SCOPE_DENIED'});

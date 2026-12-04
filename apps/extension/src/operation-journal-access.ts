@@ -77,7 +77,7 @@ function valid(value:unknown,p:JournalAuthority,allowCompacted=false):value is R
     value.deadlineMs!==p.deadlineMs||typeof value.digest!=='string'||!/^[a-f0-9]{64}$/.test(value.digest)||
     typeof value.createdAt!=='number'||!Number.isSafeInteger(value.createdAt)||value.createdAt<0||value.createdAt>p.deadlineMs||
     !Array.isArray(value.segments)||value.segments.length>128||
-    !value.segments.every((s,i)=>segmentRequestSchema.safeParse(s).success&&s.sequence===i)||
+    !Array.from(value.segments).every((s,i)=>segmentRequestSchema.safeParse(s).success&&s.sequence===i)||
     !Array.isArray(value.steps)||value.steps.length>32||
     (p.tool!=='batch'&&value.steps.length!==0)||
     !Array.from(value.steps).every((s,i)=>validStep(s,i,p)))return false;
@@ -169,6 +169,11 @@ export async function validateJournalWrite(previous:unknown,next:unknown,p:Journ
   const newPublications=(next.batchPublications??[]) as BatchPublicationReceipt[];
   if(oldPublications.length>newPublications.length||!oldPublications.every((receipt,index)=>same(receipt,newPublications[index]))||
     newPublications.length>oldPublications.length+1)throw denied();
+  if(next.status!=='RUNNING'&&(next.postResponse!==undefined||newPublications.some(receipt=>receipt.committed.length>0))){
+    const outcome=next.result as RecordValue;
+    if(!(next.status==='SUCCEEDED'&&outcome.effectState==='VERIFIED')&&
+       !(next.status==='PARTIAL'&&outcome.effectState==='PARTIAL'))throw denied();
+  }
   const appended=newPublications[oldPublications.length];
   if(appended&&(appended.sequence>=oldSegments.length||appended.firstStep+appended.stepCount>oldSteps.length||
     !oldSteps.slice(appended.firstStep,appended.firstStep+appended.stepCount).every((step,index)=>step.status==='STAGED'&&

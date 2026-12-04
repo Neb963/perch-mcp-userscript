@@ -214,6 +214,15 @@ test('REM-R14 restart preserves independently confirmed effects from the origina
       assert.deepEqual(await store.get(journal),observed);
       return;
     }
+    for(const [status,effectState,code] of [['REJECTED','NONE','PROVIDER_REJECTED'],['CANCELLED','NONE','CANCELLED'],
+      ['UNKNOWN','POSSIBLE','EFFECT_UNKNOWN'],['SUCCEEDED','NONE',null]]){
+      const result={operationId:proof.operationId,status,effectState,...(code?{error:{
+        code,message:'Synthetic weaker completion.',retryable:false,recovery:'Keep the original receipt.',
+      }}:{})};
+      await assert.rejects(restarted.record(journal,proof.scope,{...observed,status,result,resultExpiresAt:now+600_000}),
+        {code:'SCOPE_DENIED'});
+      assert.deepEqual(await store.get(journal),observed);
+    }
     assert.equal(await restarted.drain(),now);
     assert.equal(receipts.length,0);
     assert.equal(await restarted.drain(),null);

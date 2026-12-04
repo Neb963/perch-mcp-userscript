@@ -628,6 +628,25 @@ test('REM-R12 the Controller preserves a verified private write through receipt 
   }
 });
 
+test('REM-R14 terminal projection preserves verified group evidence over a no-effect report',async()=>{
+  const operationId=crypto.randomUUID();
+  const h=harness({callDevelopment:async context=>{
+    await context.recordStep({index:0,stepId:operationId+':0',tool:'write',status:'STAGED',effectState:'NONE',
+      paths:[{path:'scratch/fixture',outcome:'STAGED'}]});
+    const permit=await context.permit('source-publication','a'.repeat(64));
+    assert.ok(permit);
+    permit.consume('source-publication');
+    await context.recordBatchPublication?.({firstStep:0,stepCount:1,state:'COMMITTED_VERIFIED',committed:[0],uncertain:[]});
+    return {status:'SUCCEEDED',effectState:'NONE'};
+  }});
+  await h.internal.execute(h.envelope({operationId,tool:'batch'}),h.lease);
+  const result=h.replies.at(-1)?.result as {operationId:string;status:string;effectState:string};
+  assert.equal(result.operationId,operationId);
+  assert.equal(result.status,'SUCCEEDED');
+  assert.equal(result.effectState,'VERIFIED');
+  assert.equal(h.tabCalls.filter(call=>call.path==='/api/v1/tab/segment').length,1);
+});
+
 test("controller preserves partial and unknown effect states cleanly", async () => {
   for (const state of ["PARTIAL", "UNKNOWN"] as const) {
     const h = harness({
