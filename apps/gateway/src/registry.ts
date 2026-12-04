@@ -2456,7 +2456,7 @@ export class Registry {
     }
     if (path === prefix + "activity") {
       return json(this.catalog.activityPage(url.searchParams.get("cursor"),
-        url.searchParams.get("status"),url.searchParams.get("workspaceId"),c.revision));
+        url.searchParams.get("status"),url.searchParams.get("workspaceId"),c.revision,url.searchParams.has('offset')));
     }
     throw new ApiError("NOT_FOUND", "Route not found.", 404);
   }

@@ -300,8 +300,9 @@ export class RegistryIndex {
       }
     });
   }
-  activityPage(raw:string|null,status:string|null,workspace:string|null,revision:number):ActivityPage {
+  activityPage(raw:string|null,status:string|null,workspace:string|null,revision:number,hasOffset=false):ActivityPage {
     if (this.canonicalActivity?.isNative()) {
+      if(hasOffset)throw new ApiError('INVALID_INPUT','Native Activity requires a keyset cursor.');
       this.sync();
       return this.canonicalActivity.page(raw,status,workspace,revision);
     }

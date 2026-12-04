@@ -6,6 +6,27 @@ import { join } from 'node:path';
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { createCapacityHarness, type CapacityFixture } from './gateway-capacity-harness.js';
+import { activateSyntheticNative } from '../fixtures/optimization-client.js';
+
+test('REM-R57 active native Activity refuses offset queries and serves the original projection',async()=>{
+  const h=await createCapacityHarness(1,{CANONICAL_STORAGE_MODE:'native'});
+  try{
+    const fixture=h.fixtures[0]!;
+    const {registry}=await activateSyntheticNative(h,fixture);
+    assert.equal((registry.activity as {authority:string}).authority,'native');
+    await h.cycle(fixture);
+    const path='/api/v1/admin/activity';
+    const request=(query:string)=>h.mf.dispatchFetch('https://capacity.test'+path+query,{
+      headers:{Authorization:'Bearer '+h.syntheticPairing().adminCredential},
+    });
+    const page=await h.get(path+'?workspaceId='+fixture.workspaceId);
+    assert.equal((page.items as unknown[]).length,1);
+    assert.equal((await request('?offset=100')).status,400);
+    assert.equal((await request('?offset=0&workspaceId='+fixture.workspaceId)).status,400);
+    assert.equal((await request('?cursor='+String(page.revision)+':1')).status,409);
+    assert.deepEqual(await h.get(path+'?workspaceId='+fixture.workspaceId),page);
+  }finally{await h.close();}
+});
 
 test('REM-R56 prepared Activity drains with forty real Workspace promises across a Workerd restart', {timeout:120_000},async t=>{
   const persistence=await mkdtemp(join(tmpdir(),'perch-activity-drain-'));
