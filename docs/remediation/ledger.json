@@ -112,7 +112,7 @@
       "id": "G01",
       "title": "Real Firefox authority, transaction and background scheduling",
       "status": "open",
-      "evidence": "Hosted run 47414049770 at 7c7ef6d passed all 36 actual packaged Firefox cases. The original-document two-receipt Save replay, owner archive, navigation release and Pause/revocation schedules passed. Mixed packages, full authority and restart matrix, and exact current source remain open.",
+      "evidence": "Hosted run 47421819406 at d60558b passed all 37 actual packaged Firefox checks. Independently verified evidence includes original-document receipt replay, lease navigation, owner archive, Pause and revocation, and cached compute proof count. The newer exact mixed-mode and concurrent teardown schedules remain open.",
       "blocker": "Required exact-gate evidence or separate acceptance is outstanding.",
       "next_step": "Run the exact packaged Firefox authority, transaction, completion and alarm schedule during restart and contention."
     },
@@ -144,7 +144,7 @@
       "id": "G05",
       "title": "Rendered operator interaction and historical comparison",
       "status": "open",
-      "evidence": "Hosted run 47414049770 passed the exact packaged editor 30/50 Workspace cases at three viewport sizes and the manager overflow case. Earlier archived comparisons and exact current and Owner acceptance remain open.",
+      "evidence": "Hosted runs 47414049770 and 47421819406 passed the exact packaged editor 30/50 Workspace cases at three viewport sizes and the manager overflow case. Archived comparisons, current mixed packages and Owner acceptance remain open.",
       "blocker": "Required exact-gate evidence or separate acceptance is outstanding.",
       "next_step": "Execute visible operator UI, keyboard and layout witnesses. Record any unavailable historical comparison separately."
     },
@@ -14382,7 +14382,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Current private Base64 ranges read only intersecting chunks and verify the versioned manifest. The test on a 16 MiB file and a 1,000-row manifest reads only two exact chunks and retains the original format. The original Operation proof runs before and after the read. The six packaged Firefox cases verified the earlier exact cross-chunk result. A bounded manifest snapshot supplies list pages and preserves legacy cursors. The test uses 0, 1, 100 and 1,000 files, including a root larger than the transport cap, and observes two root metadata reads, zero chunk bytes and two fresh proofs. All 86 final focused checks passed. The earlier failed test used a glob that omitted its directory and the clean-source gate correctly withheld audit. Current private Base64 requests also keep the full manifest in the background. The first verified manifest and local revision pin all requested ranges, including missing-file receipts. Root change or original Grant revocation prevents disclosure. All 87 focused checks and three clean conformance tests passed. Staging quota uses byte/key deltas. Publication deltas, the complete measurement matrix and compute read views remain open. The baseline allowed a manifest page to escape after its canonical pointer changed with the old digest field still retained. Range and manifest commands now compare the exact pointer bytes after the second original-operation authorization. The 1,000-file control retained two proofs, two bounded manifest reads and the expected page size. All 91 focused checks and typecheck passed. The independent baseline observed 206 authority checks for 100 guest reads against eight for one. Repeated reads and lists now use local lease and deadline checks on the already authorized view. New content hydration, result delivery and publication retain fresh authority. The isolated guest output fails if authority is revoked before its return. All 166 focused tests, static mapping, typecheck, clean build, packaged compute Worker check and the isolated Worker dry run passed.",
+        "observed": "Current private Base64 ranges read only intersecting chunks and verify the versioned manifest. The test on a 16 MiB file and a 1,000-row manifest reads only two exact chunks and retains the original format. The original Operation proof runs before and after the read. The six packaged Firefox cases verified the earlier exact cross-chunk result. A bounded manifest snapshot supplies list pages and preserves legacy cursors. The test uses 0, 1, 100 and 1,000 files, including a root larger than the transport cap, and observes two root metadata reads, zero chunk bytes and two fresh proofs. All 86 final focused checks passed. The earlier failed test used a glob that omitted its directory and the clean-source gate correctly withheld audit. Current private Base64 requests also keep the full manifest in the background. The first verified manifest and local revision pin all requested ranges, including missing-file receipts. Root change or original Grant revocation prevents disclosure. All 87 focused checks and three clean conformance tests passed. Staging quota uses byte/key deltas. Publication deltas, the complete measurement matrix and compute read views remain open. The baseline allowed a manifest page to escape after its canonical pointer changed with the old digest field still retained. Range and manifest commands now compare the exact pointer bytes after the second original-operation authorization. The 1,000-file control retained two proofs, two bounded manifest reads and the expected page size. All 91 focused checks and typecheck passed. The independent baseline observed 206 authority checks for 100 guest reads against eight for one. Repeated reads and lists now use local lease and deadline checks on the already authorized view. New content hydration, result delivery and publication retain fresh authority. The isolated guest output fails if authority is revoked before its return. All 166 focused tests, static mapping, typecheck, clean build, packaged compute Worker check and the isolated Worker dry run passed. The exact pinned Firefox suite passed all 37 Browser checks across ten files, including the 100-read cached-compute proof control, both original lease navigation cases, Pause and Grant-revocation receipt retry, deadline recovery and original-document Save late replay. The exact Browser manifest, three packages and qualification seal match the checkout. The all-packaged archived configuration and mixed binary fixture were added afterward.",
         "runs": [
           {
             "file": "r31-binding-range-focused.tap",
@@ -14628,6 +14628,21 @@
             "file": "dry-run.log",
             "bytes": 2156,
             "sha256": "2b221e9b5edca932b2f97f8c2d0d62338b74816ec95fcc3afe4d42d14f8933f1"
+          },
+          {
+            "file": "independent-inventory.json",
+            "bytes": 870,
+            "sha256": "17830537c60f0f0f3040f32e08536c6ca96bd49977cfa6e5fcfb7c974cfd1de6"
+          },
+          {
+            "file": "independent-packages-and-cost.json",
+            "bytes": 5570,
+            "sha256": "20e6555e85767889d6fcf579d27e1ceafb262df44bfae6edffad948e476d5d8e"
+          },
+          {
+            "file": "strict-recheck.json",
+            "bytes": 249907,
+            "sha256": "8bfcf030afba7dddc6a92d4a8f7abdf91ea10a1e745a1b1e220bb70c5c659f77"
           }
         ]
       },
@@ -14761,7 +14776,7 @@
           "implementation_evidence": "The controller serves cached guest reads and declared metadata with local lease and deadline checks. Initial data acquisition and final result/publication retain fresh scope verification. A real packaged Firefox fixture compares actual storage-scope calls for one and 100 reads.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R31.verification",
-          "blocker": "Distinct lazy first reads still fetch original data and can require fresh checks. Exact packaged cost witness is pending.",
+          "blocker": "The exact packaged repeated-guest-read proof count passed. Distinct lazy first reads still fetch original data and can require fresh checks.",
           "next_step": "R31.next_step"
         }
       ]
@@ -18408,7 +18423,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "The exact e38af87 offline run reproduced a hard-failing test that treated the 120-read/40-write lifecycle optimization target as mandatory. Replacing it with request-local native checks revealed an actual warm idle breach of 11 reads/0 writes against the 10/0 hard limit. The repair reuses committed maintenance preparation within the same schema generation and keeps fresh dirty, deadline, transition and outbox checks. It measures idle 10/0 before and after restart, active 13/0, status 3/0 and invalid 2/0. Legacy Activity 100 measured 106/0. The clean fccbe6a native benchmark at history zero measured 318 reads/69 writes across Registry and Workspace. The lifecycle, stretch and amortized lower-bound verdicts were UNMET, while standalone and mixed batching exceeded their targets in this sample. Typecheck and static specification mapping passed. Exact full workload, release verdict binding and complete acceptance remain open. The authenticated 7939f66 GitHub cost archive independently matched the exact source and aggregate SQL arithmetic in both modes. Actual 0/150/999/1000 history, 1/5/10/20/30/50 Workspace and 10/20 Connector samples were present. The native lifecycle ranged from 318 to 354 reads and 52 to 69 writes and the legacy lifecycle ranged from 354 to 380 reads and 85 to 99 writes. Both modes reported UNMET lifecycle targets and MET write/mixed batching in those samples. The exact GitHub 30-minute 20-session soak completed 6,820 operations with zero failures, read p95 386.5 ms, queue rejection 10.2 ms and isolation p95 314.6 ms against baseline 479.5 ms. Remaining prepare defaults, workload matrices and qualification binding are open. Authenticated hosted run 47405778518 at exact a32659b published the full native/legacy history-point cost files. An independent recomputation matched the four history points, the 1–50 Workspace and 10–20 Connector samples, and both batching calculations. Native lifecycle measured 318–354 reads and 52–69 writes, with all four targets UNMET. Legacy measured 354–380 reads and 85–99 writes. Both sampled batch savings targets were MET in both modes. Remaining R76 workload and exact latest package qualification are open. The completed official runner passed 1,360 offline cases across 145 files, and the independent checker matched the exact case identities and sealed manifest. The 30-minute soak completed 6,540 Operations across 20 sessions with no failures, read p95 881.4 ms, queue rejection 15.2 ms, baseline p95 722.4 ms and isolated p95 434.6 ms. Native measured lifecycle costs remained UNMET at 269–293 reads and 52–69 writes. Legacy measured 323–340 reads and 85–99 writes. Both batching targets passed in both authorities.",
+        "observed": "The exact e38af87 offline run reproduced a hard-failing test that treated the 120-read/40-write lifecycle optimization target as mandatory. Replacing it with request-local native checks revealed an actual warm idle breach of 11 reads/0 writes against the 10/0 hard limit. The repair reuses committed maintenance preparation within the same schema generation and keeps fresh dirty, deadline, transition and outbox checks. It measures idle 10/0 before and after restart, active 13/0, status 3/0 and invalid 2/0. Legacy Activity 100 measured 106/0. The clean fccbe6a native benchmark at history zero measured 318 reads/69 writes across Registry and Workspace. The lifecycle, stretch and amortized lower-bound verdicts were UNMET, while standalone and mixed batching exceeded their targets in this sample. Typecheck and static specification mapping passed. Exact full workload, release verdict binding and complete acceptance remain open. The authenticated 7939f66 GitHub cost archive independently matched the exact source and aggregate SQL arithmetic in both modes. Actual 0/150/999/1000 history, 1/5/10/20/30/50 Workspace and 10/20 Connector samples were present. The native lifecycle ranged from 318 to 354 reads and 52 to 69 writes and the legacy lifecycle ranged from 354 to 380 reads and 85 to 99 writes. Both modes reported UNMET lifecycle targets and MET write/mixed batching in those samples. The exact GitHub 30-minute 20-session soak completed 6,820 operations with zero failures, read p95 386.5 ms, queue rejection 10.2 ms and isolation p95 314.6 ms against baseline 479.5 ms. Remaining prepare defaults, workload matrices and qualification binding are open. Authenticated hosted run 47405778518 at exact a32659b published the full native/legacy history-point cost files. An independent recomputation matched the four history points, the 1–50 Workspace and 10–20 Connector samples, and both batching calculations. Native lifecycle measured 318–354 reads and 52–69 writes, with all four targets UNMET. Legacy measured 354–380 reads and 85–99 writes. Both sampled batch savings targets were MET in both modes. Remaining R76 workload and exact latest package qualification are open. The completed official runner passed 1,360 offline cases across 145 files, and the independent checker matched the exact case identities and sealed manifest. The 30-minute soak completed 6,540 Operations across 20 sessions with no failures, read p95 881.4 ms, queue rejection 15.2 ms, baseline p95 722.4 ms and isolated p95 434.6 ms. Native measured lifecycle costs remained UNMET at 269–293 reads and 52–69 writes. Legacy measured 323–340 reads and 85–99 writes. Both batching targets passed in both authorities. The official runner passed 1,367 offline checks across 145 files. An independent checker matched all case identities and sealed evidence. The 30-minute soak completed 6,680 Operations across 20 sessions with no failures. Read p95 was 471.9 ms, queue rejection 19.5 ms, baseline p95 481.1 ms and isolated p95 427.3 ms. Native lifecycle targets remained UNMET at 269–297 reads and 52–69 writes. Legacy measured 323–341 reads and 85–99 writes. Both batching targets passed in both authorities.",
         "runs": [
           {
             "file": "r76-focused.log",
@@ -18521,6 +18536,21 @@
             "file": "capacity-native.json",
             "bytes": 54047,
             "sha256": "9352e4660697e95a4bb569005162d4553f1e842b185270a7537a8ccfd106856e"
+          },
+          {
+            "file": "independent-inventory.json",
+            "bytes": 870,
+            "sha256": "17830537c60f0f0f3040f32e08536c6ca96bd49977cfa6e5fcfb7c974cfd1de6"
+          },
+          {
+            "file": "independent-packages-and-cost.json",
+            "bytes": 5570,
+            "sha256": "20e6555e85767889d6fcf579d27e1ceafb262df44bfae6edffad948e476d5d8e"
+          },
+          {
+            "file": "strict-recheck.json",
+            "bytes": 249907,
+            "sha256": "8bfcf030afba7dddc6a92d4a8f7abdf91ea10a1e745a1b1e220bb70c5c659f77"
           }
         ]
       },
@@ -26089,6 +26119,118 @@
         "xpi_sha256": "bf0b31ba7605c7db7369da5ce23b080b8b8ab41e72868f93574cad0f1956874e",
         "worker_zip_sha256": "f1beea999c03b54a2d73c01e5e347ca0484d535030d89b4ff1bfce626b8af434",
         "knowledge_zip_sha256": "54e681a4b7a4c85cc4f2b4cd9abd1ab725a5c85e4369c22097efeed3ddf5046a"
+      }
+    },
+    {
+      "commit": "d60558be84eb4cc05ee358fee8876e1241b90b24",
+      "tree": "476b9d54fafbf1493fe6fb50a366ccda15c0f0a4",
+      "name": "hosted_47421819406_exact_offline_and_packaged_firefox",
+      "offline": {
+        "status": "passed",
+        "tests": 1367,
+        "passed": 1367,
+        "failed": 0,
+        "evidence": "The official runner passed 1,367 offline checks across 145 files. An independent checker matched all case identities and sealed evidence. The 30-minute soak completed 6,680 Operations across 20 sessions with no failures. Read p95 was 471.9 ms, queue rejection 19.5 ms, baseline p95 481.1 ms and isolated p95 427.3 ms. Native lifecycle targets remained UNMET at 269–297 reads and 52–69 writes. Legacy measured 323–341 reads and 85–99 writes. Both batching targets passed in both authorities."
+      },
+      "browser": {
+        "status": "passed",
+        "tests": 37,
+        "passed": 37,
+        "failed": 0,
+        "evidence": "The exact pinned Firefox suite passed all 37 Browser checks across ten files, including the 100-read cached-compute proof control, both original lease navigation cases, Pause and Grant-revocation receipt retry, deadline recovery and original-document Save late replay. The exact Browser manifest, three packages and qualification seal match the checkout. The all-packaged archived configuration and mixed binary fixture were added afterward."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "test-run-manifest.json",
+          "bytes": 476431,
+          "sha256": "f669743611447e7c1158a9f950103f3e639f80d410acdcc909d00eb47932c641"
+        },
+        {
+          "file": "browser-run-manifest.json",
+          "bytes": 17327,
+          "sha256": "281f497e6d3551c42238580c8499d1fbbc2a51780405d00f2962d16f7089ad82"
+        },
+        {
+          "file": "conformance.json",
+          "bytes": 249907,
+          "sha256": "8bfcf030afba7dddc6a92d4a8f7abdf91ea10a1e745a1b1e220bb70c5c659f77"
+        },
+        {
+          "file": "test-evidence.json",
+          "bytes": 440281,
+          "sha256": "4db70549011093272f2be0043737c61ed07f3ae1de2611fdf5a7b68f8ee7d9d7"
+        },
+        {
+          "file": "firefox-runtime.txt",
+          "bytes": 224,
+          "sha256": "0f57f5a128fac9c0f770b7c8b93515714470e8ee7ad0c73a5c47d158f7d0a76a"
+        },
+        {
+          "file": "browser-packages.sha256",
+          "bytes": 286,
+          "sha256": "ee66f8b8a4910df51775e4ac0215e07278761a587a6c051cbd2863b8caab145a"
+        },
+        {
+          "file": "browser-evidence.json",
+          "bytes": 14637,
+          "sha256": "c8f2132718f3a30a91387690f7e2bfc7778fad2756185adfdbcbcec22099c838"
+        },
+        {
+          "file": "capacity-legacy.json",
+          "bytes": 53603,
+          "sha256": "7f02e65ffed78bf08e3b7dd5eef5bf227509177f043b5e9d7856f91de400a426"
+        },
+        {
+          "file": "capacity-internal-native.json",
+          "bytes": 12861,
+          "sha256": "255748e16de603f5cc5f13367f90b3c6341c57a4f76f45b75456824546b4cdee"
+        },
+        {
+          "file": "capacity-internal-legacy.json",
+          "bytes": 12848,
+          "sha256": "0e73fef3e28bd6b4e96b4acefe750c0d4841c9e151d91e85732dd8662341ba0c"
+        },
+        {
+          "file": "capacity-native.json",
+          "bytes": 54049,
+          "sha256": "6bf1cea88cef2cc15c514556fc228a6c53ff77dbfa8410f2fe1cf9a3a8c821e5"
+        },
+        {
+          "file": "full-qualification.json",
+          "bytes": 259,
+          "sha256": "d1baf7095aa4eb101dbc65ec20862b8d8d48bff29b98afb75b5b01628abc7708"
+        },
+        {
+          "file": "RELEASE.json",
+          "bytes": 2251,
+          "sha256": "daff5f355b47d8e2b3f05632f8a3f4af5b82ef205cb56497eca401d4fae5e5e7"
+        },
+        {
+          "file": "independent-inventory.json",
+          "bytes": 870,
+          "sha256": "17830537c60f0f0f3040f32e08536c6ca96bd49977cfa6e5fcfb7c974cfd1de6"
+        },
+        {
+          "file": "independent-digests.log",
+          "bytes": 1130,
+          "sha256": "0d03c5af6fb83132dc4e9ba1b4fc848d3ff1a47ef649e71070246906caf8f890"
+        },
+        {
+          "file": "independent-packages-and-cost.json",
+          "bytes": 5570,
+          "sha256": "20e6555e85767889d6fcf579d27e1ceafb262df44bfae6edffad948e476d5d8e"
+        },
+        {
+          "file": "strict-recheck.json",
+          "bytes": 249907,
+          "sha256": "8bfcf030afba7dddc6a92d4a8f7abdf91ea10a1e745a1b1e220bb70c5c659f77"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "5a74afe2eac22f4d241efc0e3f8b4291ec2919a5a2c95a9b24049725f46d44ad",
+        "worker_zip_sha256": "75057f30f455a12b0fb109ab816fc61d07fb9e43c6b91699db097603ed740344",
+        "knowledge_zip_sha256": "ff336d2d7d9340e581c6c4964f452188c57e3bc51c4d4bdcbda4ffd9614d5afa"
       }
     }
   ],
