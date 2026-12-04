@@ -410,6 +410,37 @@ test("offline native journal acknowledgement requires exact readback and preserv
 });
 
 
+test('REM-R19 owner journal acknowledgement rejects a changed local root before and during commit',async()=>{
+  const rootKey=scopePrefix+':root:local',key=scopePrefix+':journal:'+journalId;
+  const original={id:journalId,state:'UNKNOWN',kind:'SOURCE',paths:['main.pjs'],baseRevision:'base'};
+  let changeDuringReadback=false;
+  const h=fixture(async()=>{
+    if(changeDuringReadback)await h.store.set(rootKey,{revision:'changed during receipt'});
+    return {sourceRevision:'1'.repeat(64),paths:{'main.pjs':'2'.repeat(64)}};
+  });
+  await h.store.set('perch:installation-id',installation);
+  await h.store.set(key,original);
+  await h.store.set(scopePrefix+':superseded',{version:1,supersedingEpoch:8});
+  await h.store.set(rootKey,{revision:'original'});
+  const scopeId=await digest(scopePrefix);
+  const inspect=()=>h.send({type:RECOVERY_CHANNEL,action:'inspect',requestId,scopeId});
+  const acknowledge=(view:Record<string,any>)=>h.send({
+    type:RECOVERY_CHANNEL,action:'acknowledge-journal',requestId,scopeId,journalId,
+    inspection:view.journalEvidence[0].inspection,activationRevision:view.activationRevision,evidence:'Inspected current native bytes.',
+  });
+  const first=await inspect();
+  await h.store.set(rootKey,{revision:'changed after inspection'});
+  assert.equal((await acknowledge(first)).code,'STALE_REVISION');
+  const second=await inspect();
+  changeDuringReadback=true;
+  assert.equal((await acknowledge(second)).code,'STALE_REVISION');
+  assert.deepEqual(await h.store.get(key),original);
+  changeDuringReadback=false;
+  assert.equal((await acknowledge(await inspect())).acknowledged,true);
+  assert.equal((await h.store.get<typeof original>(key))?.state,'UNKNOWN');
+  assert.deepEqual(await h.store.get(rootKey),{revision:'changed during receipt'});
+});
+
 test("native journal acknowledgement rejects vanished original evidence",async()=>{
   let remove=false;
   const key=scopePrefix+":journal:"+journalId;

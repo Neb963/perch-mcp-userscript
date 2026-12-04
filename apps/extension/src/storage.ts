@@ -3,6 +3,7 @@ import { bindingRootPublication } from './binding-storage.js';
 import { BrowserError, base64ToBytes, bytesToBase64, digest, type KeyValueStore } from './native-types.js';
 import {planTransferRetention} from './transfer-retention.js';
 import { planOperationRetention } from './operation-retention.js';
+import type { TransactionFence } from './local-authority.js';
 export type { KeyValueStore } from './native-types.js';
 export class MemoryStore implements KeyValueStore {
   private values = new Map<string, unknown>();
@@ -30,8 +31,11 @@ export class MemoryStore implements KeyValueStore {
     if(this.values.has(key))return false;
     this.values.set(key,structuredClone(value));return true;
   }
-  async compareAndSet<T>(key:string,expected:unknown,value:T):Promise<boolean>{
+  async compareAndSet<T>(key:string,expected:unknown,value:T,fence?:TransactionFence,
+      localRoot?:{key:string;expected:unknown}):Promise<boolean>{
+    fence?.check();
     if(JSON.stringify(this.values.get(key))!==JSON.stringify(expected))return false;
+    if(localRoot&&JSON.stringify(this.values.get(localRoot.key))!==JSON.stringify(localRoot.expected))return false;
     this.values.set(key,structuredClone(value));return true;
   }
   async delete(key: string): Promise<void> { this.values.delete(key); }

@@ -48,7 +48,8 @@ export function withTransactionFence(store:KeyValueStore,
         throw new BrowserError('STALE_REVISION','Storage record changed before removal.');
     },
     ...(store.setIfAbsent?{setIfAbsent:(key,value)=>store.setIfAbsent!(key,value,capture())}:{}),
-    ...(store.compareAndSet?{compareAndSet:(key,expected,value,additional)=>store.compareAndSet!(key,expected,value,pin(additional))}:{}),
+    ...(store.compareAndSet?{compareAndSet:(key,expected,value,additional,root)=>
+      store.compareAndSet!(key,expected,value,pin(additional),root)}:{}),
     ...(store.publishBindingRoot?{publishBindingRoot:(prefix,epoch,name,stageId,digest,additional,claim,transfer)=>
       store.publishBindingRoot!(prefix,epoch,name,stageId,digest,pin(additional),claim,transfer)}:{}),
     ...(store.setBindingCheckpointPin?{setBindingCheckpointPin:(prefix,epoch,owner,id,pinned)=>

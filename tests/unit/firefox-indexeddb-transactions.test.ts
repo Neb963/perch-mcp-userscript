@@ -682,3 +682,30 @@ test("strict operation CAS rejects stale expected values and preserves payload a
  assert.deepEqual(await store.get(key),terminal);
  assert.deepEqual(h.meta.get("usage"),{key:"usage",bytes:encodedEntryBytes(key,terminal),count:1});
 });
+
+test('REM-R19 strict journal acknowledgement compares the exact local root in its write transaction',async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
+ const epoch='perch:binding-v2:install:workspace:1:1:'+'a'.repeat(64)+':epoch:3';
+ const key=epoch+':journal:held',rootKey=epoch+':root:local';
+ const original={id:'held',state:'UNKNOWN'},acknowledged={...original,resolvedByOperator:true,operatorEvidence:'Inspected.'};
+ const superseded={revision:'first'},root={revision:'current'};
+ await store.set(key,original);
+ await store.set(rootKey,superseded);
+ await store.set(rootKey,root);
+ const before=structuredClone(h.meta.get('usage'));
+
+ assert.equal(await store.compareAndSet(key,original,acknowledged,undefined,{key:rootKey,expected:superseded}),false);
+ await assert.rejects(store.compareAndSet(key,original,acknowledged,undefined,{
+  key:rootKey.replace(':epoch:3:',':epoch:4:'),expected:root,
+ }),{code:'INVALID_INPUT'});
+ assert.deepEqual(await store.get(key),original);
+ assert.deepEqual(h.meta.get('usage'),before);
+
+ h.fail();
+ await assert.rejects(store.compareAndSet(key,original,acknowledged,undefined,{key:rootKey,expected:root}));
+ assert.deepEqual(await store.get(key),original);
+ assert.deepEqual(h.meta.get('usage'),before);
+ assert.equal(await store.compareAndSet(key,original,acknowledged,undefined,{key:rootKey,expected:root}),true);
+ assert.deepEqual(await store.get(key),acknowledged);
+ assert.deepEqual(await store.get(rootKey),root);
+});

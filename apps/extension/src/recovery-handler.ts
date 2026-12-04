@@ -83,20 +83,27 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
               const row=readHistoricalJournal(original,journalId);
               if(!row||!nativeJournalEligible(row))
                 throw new BrowserError("SCOPE_DENIED","Journal requires original Gateway recovery or a different retained evidence reader.");
+              if(!store.compareAndSet)
+                throw new BrowserError("STORAGE_UNSUPPORTED","Atomic historical journal acknowledgement is unavailable.");
+              const rootKey=selected.prefix+':root:local',root=await store.get(rootKey);
               const fingerprint=await digest(JSON.stringify(original));
               const proof=await readNative(selected.scope.nativeIdentityDigest,row.paths);
               if(!validNativeRecoveryObservation(proof,row.paths))
                 throw new BrowserError("SOURCE_READBACK_UNAVAILABLE","Native recovery proof is unavailable.");
               const observation=journalObservation(row,proof);
-              const token=await digest(JSON.stringify([selected.scope.id,journalId,fingerprint,observation,raw.activationRevision]));
+              const token=await digest(JSON.stringify([selected.scope.id,journalId,fingerprint,observation,raw.activationRevision,
+                [root!==undefined,root]]));
               const current=await store.get(key);
               if(token!==raw.inspection||current===undefined||await digest(JSON.stringify(current))!==fingerprint||
                  await store.get("perch:installation-id")!==selected.scope.installationId)
                 throw new BrowserError("STALE_REVISION","Historical journal or native revision changed.");
               const settled={...row,resolvedByOperator:true,inspectedRevision:proof.sourceRevision,
                 inspectedNativeRevision:proof.sourceRevision,resolvedAt:Date.now(),operatorEvidence:(raw.evidence as string).trim()};
-              let failure:unknown;
-              try{await store.set(key,settled);}catch(error){failure=error;}
+              let failure:unknown,committed:boolean|undefined;
+              try{committed=await store.compareAndSet(key,original,settled,undefined,{key:rootKey,expected:root});}
+              catch(error){failure=error;}
+              if(committed===false)
+                throw new BrowserError("STALE_REVISION","Historical journal or local root changed before acknowledgement.");
               const observed=await store.get(key);
               if(observed===undefined||await digest(JSON.stringify(observed))!==await digest(JSON.stringify(settled)))
                 throw new BrowserError("EFFECT_UNKNOWN","Historical journal acknowledgement could not be verified.",String(failure?"Storage acknowledgement unavailable.":"Inspect retained evidence."));
@@ -135,6 +142,7 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
           throw new BrowserError("LIMIT_EXCEEDED","Historical evidence exceeds display limit.");
 
         const view=await activation.status();
+        const rootKey=selected.prefix+':root:local',root=await store.get(rootKey);
         const fenced=await hasHistoricalEpochFence(store,selected.prefix,selected.scope.epoch).catch(()=>false);
         const rows=await Promise.all(selected.journalKeys.map(async key=>{
           const id=key.slice(key.lastIndexOf(":")+1);
@@ -154,7 +162,8 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
           journals.push({id,state:record?.state??"CORRUPT_OR_UNAVAILABLE",
             kind:record?.kind??null,createdAt:record?.createdAt??null,pathCount:record?.paths.length??null});
           const observation=record&&proof&&nativeJournalEligible(record)?journalObservation(record,proof):null;
-          const token=observation?await digest(JSON.stringify([selected.scope.id,id,await digest(JSON.stringify(original)),observation,view.revision])):null;
+          const token=observation?await digest(JSON.stringify([selected.scope.id,id,await digest(JSON.stringify(original)),observation,
+            view.revision,[root!==undefined,root]])):null;
           journalEvidence.push({id,state:record?.state??"CORRUPT_OR_UNAVAILABLE",
             pending:record?historicalJournalPending(record):true,expectedDigest:record?.plannedHash??null,
             observedDigest:observation?.sourceRevision??null,paths:observation?.paths??[],inspection:token,

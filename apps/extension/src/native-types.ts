@@ -42,7 +42,8 @@ export interface KeyValueStore {
   /** Privileged atomic insert, not exposed as a general content RPC. */
   setIfAbsent?<T>(key: string, value: T, fence?: TransactionFence): Promise<boolean>;
   /** Privileged compare-and-set, never exposed as a generic RPC. */
-  compareAndSet?<T>(key:string,expected:unknown,value:T,fence?:TransactionFence):Promise<boolean>;
+  compareAndSet?<T>(key:string,expected:unknown,value:T,fence?:TransactionFence,
+    localRoot?:{key:string;expected:unknown}):Promise<boolean>;
   compareAndDelete?(key:string,expected:unknown,fence?:TransactionFence):Promise<boolean>;
   publishBindingRoot?(prefix:string,epoch:number,name:string,stageId:string,digest:string,
     fence?:TransactionFence,claim?:RootPublicationClaim,transfer?:{id:string;stage?:Transfer}):Promise<boolean>;

@@ -1038,6 +1038,8 @@ export class VirtualFileSystem {
   async acknowledgeReconciliation(id:string,inspectedRevision:string,operatorEvidence?:string,
     expected?:Journal,current:()=>boolean=()=>true):Promise<void>{
     await this.serial(async()=>{
+      const rootKey=this.scope?this.scope.epochPrefix+':root:local':undefined;
+      const root=rootKey?await this.store.get(rootKey):undefined;
       if(!current()||(await this.snapshot()).revision!==inspectedRevision)
         throw new BrowserError('STALE_REVISION','Source changed during reconciliation.');
       const key=`${this.prefix}:journal:${id}`;
@@ -1051,8 +1053,8 @@ export class VirtualFileSystem {
       const acknowledged={...row,...(evidence?{operatorEvidence:evidence}:{}),
         resolvedByOperator:true,inspectedRevision,resolvedAt:Date.now()};
       if(this.store.compareAndSet){
-        if(!await this.store.compareAndSet(key,row,acknowledged))
-          throw new BrowserError('STALE_REVISION','The inspected journal changed before acknowledgement.');
+        if(!await this.store.compareAndSet(key,row,acknowledged,undefined,rootKey?{key:rootKey,expected:root}:undefined))
+          throw new BrowserError('STALE_REVISION','The inspected journal or local root changed before acknowledgement.');
       }else await this.store.set(key,acknowledged);
       if(JSON.stringify(await this.store.get(key))!==JSON.stringify(acknowledged))
         throw new BrowserError('STORAGE_EFFECT_UNKNOWN','The original journal acknowledgement could not be verified.');

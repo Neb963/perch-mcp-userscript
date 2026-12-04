@@ -229,8 +229,15 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
   async setIfAbsent<T>(key: string,value:T,fence?:TransactionFence):Promise<boolean>{
     return this.mutate(key,{key,value,bytes:encodedEntryBytes(key,value)},true,undefined,fence);
   }
-  async compareAndSet<T>(key:string,expected:unknown,value:T,fence?:TransactionFence):Promise<boolean>{
-    return this.mutate(key,{key,value,bytes:encodedEntryBytes(key,value)},false,{value:expected},fence);
+  async compareAndSet<T>(key:string,expected:unknown,value:T,fence?:TransactionFence,
+      localRoot?:{key:string;expected:unknown}):Promise<boolean>{
+    if(localRoot){
+      const binding=bindingPartition(key);
+      const journal=binding&&/^(:epoch:[1-9]\d{0,15}):journal:[A-Za-z0-9_-]{1,128}$/.exec(key.slice(binding.length));
+      if(!binding||!journal||localRoot.key!==binding+journal[1]+':root:local')
+        throw new BrowserError('INVALID_INPUT','Journal acknowledgement requires the local root of its exact Binding and Epoch.');
+    }
+    return this.mutate(key,{key,value,bytes:encodedEntryBytes(key,value)},false,{value:expected},fence,localRoot);
   }
   async compareAndDelete(key:string,expected:unknown,fence?:TransactionFence):Promise<boolean>{
     encodedEntryBytes(key,null);
@@ -240,13 +247,15 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
     encodedEntryBytes(key,null);
     await this.mutate(key,null,false,undefined,fence);
   }
-  private async mutate(key: string, next: Entry | null, insertOnly=false, expected?:{value:unknown},fence?:TransactionFence): Promise<boolean> {
+  private async mutate(key: string, next: Entry | null, insertOnly=false, expected?:{value:unknown},
+      fence?:TransactionFence,localRoot?:{key:string;expected:unknown}): Promise<boolean> {
     fence?.check();
     const db=await this.scopedDb(key);
     return new Promise((resolve,reject)=>{
       const tx=strictWrite(db,fence);
       const entries=tx.objectStore("entries"),meta=tx.objectStore("meta");
       let previous: Entry | null = null;
+      let root: Entry | null = null;
       let usage: UsageRow | undefined;
       let ready=0;
       let failure: unknown;
@@ -254,11 +263,12 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
       const abort=(error:unknown)=>{failure=error;tx.abort();};
       let changed=false;
       const stage=()=>{
-        if (++ready!==2)return;
+        if (++ready!==(localRoot?3:2))return;
         try {
           fence?.check();
           if (!usage) throw new BrowserError("STORAGE_CORRUPT","No quota ledger.");
           if(expected&&JSON.stringify(previous?.value)!==JSON.stringify(expected.value))return;
+          if(localRoot&&JSON.stringify(root?.value)!==JSON.stringify(localRoot.expected))return;
           if(insertOnly&&previous!==null)return; // No write or quota mutation on conflict.
           const changes=[{key,before:previous,after:next}];
           const updated=applyPhysicalChanges(usage,changes);
@@ -280,6 +290,13 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
         try { usage=bindingPartition(key)?this.scopedUsage(db,metaReq.result):parseUsage(metaReq.result);stage(); }
         catch(error) { failure=error;tx.abort(); }
       };
+      if(localRoot){
+        const rootReq=entries.get(localRoot.key);
+        rootReq.onsuccess=()=>{
+          try{root=parseEntry(localRoot.key,rootReq.result);stage();}
+          catch(error){abort(error);}
+        };
+      }
       tx.oncomplete=()=>{unwatch();resolve(changed);};
       tx.onabort=()=>{unwatch();reject(failure??badTransaction());};
       tx.onerror=()=>reject(failure??badTransaction());
