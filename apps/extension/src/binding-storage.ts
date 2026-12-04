@@ -58,6 +58,7 @@ interface RootLocation { root: ObjectRoot; epoch: number }
 type ObjectScope = Pick<BindingStorageScope, 'bindingPrefix' | 'epochPrefix' | 'epoch' | 'assertCurrent' | 'readOnly'>;
 const objectNamePattern = /^(?:local|checkpoint:[a-f0-9-]{36})$/;
 const stageIdPattern = /^[a-f0-9-]{36}$/;
+const independentBindingRecord = /^(?:observation|superseded|(?:checkpoint|operation|transfer|journal|stage-ack):.+|compat:(?:operation|workspace|lifecycle|artifact|artifacts|manager-draft|backup-signing-key|completion):.+)$/;
 const failCorrupt = (message: string): never => { throw new BrowserError('STORAGE_CORRUPT', message); };
 function parseAdoptable(record:unknown):Set<string> {
   if (record === undefined) return new Set();
@@ -242,8 +243,11 @@ export function planBindingOrphanCollection(keys:readonly string[],metadata:Read
       if(!objectNamePattern.test(suffix.slice(5)))throw new BrowserError('STORAGE_CORRUPT','Invalid retained root name.');
       locations=[{root:parseRoot(metadata.get(key),row.epoch),epoch:row.epoch}];
     }else if(suffix.startsWith('stage:')){
+      if(!stageIdPattern.test(suffix.slice(6)))throw new BrowserError('STORAGE_CORRUPT','Invalid retained stage name.');
       currentStage ||= row.epoch===epoch&&!reconciled?.has(key);
       locations=stageLocations(parseStage(metadata.get(key),row.epoch),row.epoch);
+    }else if(!suffix.startsWith('chunk:')&&!independentBindingRecord.test(suffix)){
+      throw new BrowserError('STORAGE_CORRUPT','Unknown Binding record prevents verification of retained references.');
     }
     for(const location of locations)
       for(const ref of chunkReferences(location))reachable.add(blobKey(bindingPrefix,ref,location.epoch));

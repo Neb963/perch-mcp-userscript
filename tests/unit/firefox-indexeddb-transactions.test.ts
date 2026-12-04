@@ -448,6 +448,15 @@ test("strict orphan collection marks all retained Epoch roots stages and adoptab
  assert.equal(await store.get(chunk(2,5)),undefined);
  assert.equal(await store.get(foreign),"AQ==");
  assert.equal(await store.collectBindingOrphans(prefix,2),0);
+ // Unknown retained metadata must not be interpreted by an older collector.
+ const unknown=key(1,"future-proof:manifest");
+ await store.set(unknown,{reference:chunk(2,51)});
+ await store.set(chunk(2,51),"AQ==");
+ await assert.rejects(store.collectBindingOrphans(prefix,2),{code:"STORAGE_CORRUPT"});
+ assert.deepEqual(await store.get(unknown),{reference:chunk(2,51)});
+ assert.equal(await store.get(chunk(2,51)),"AQ==");
+ await store.delete(unknown);
+ assert.equal(await store.collectBindingOrphans(prefix,2),1);
  // A missing marked chunk blocks deletion of even known orphan bytes.
  await store.set(chunk(2,50),"AQ==");
  await store.delete(chunk(1,1));
