@@ -193,7 +193,7 @@ jobs:
           git worktree add --detach "$previous" "$predecessor"
           (
             cd "$previous"
-            export PERCH_EXPECTED_COMMIT="$predecessor"
+            export PERCH_EXPECTED_COMMIT="$predecessor" TZ=UTC
             npm ci --no-fund
             npm run build
             npm run verify:artifacts

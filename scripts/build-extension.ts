@@ -3,6 +3,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { zipSync } from "fflate";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { releaseZipOptions } from "./release-zip-options.js";
 import { createFirefoxManifest } from "../apps/extension/src/manifest.js";
 import quickJSManifest from "../vendor/quickjs-emscripten/manifest.json";
 
@@ -60,5 +61,5 @@ export async function buildFirefoxShell(version: string): Promise<void> {
     entries[name] = await readFile(directory + "/" + name);
   }
   await writeFile("dist/perch-mcp-firefox.xpi",
-    zipSync(entries, { level: 9, mtime: new Date("2000-01-01T00:00:00Z") }));
+    zipSync(entries, releaseZipOptions));
 }

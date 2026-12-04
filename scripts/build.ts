@@ -6,6 +6,7 @@ import { zipSync } from "fflate";
 import ts from "typescript";
 import { buildAgentKnowledge } from "./agent-knowledge.js";
 import { buildFirefoxShell } from "./build-extension.js";
+import { releaseZipOptions } from "./release-zip-options.js";
 import { FIREFOX_EXTENSION_ID } from "../apps/extension/src/manifest.js";
 import quickJSManifest from "../vendor/quickjs-emscripten/manifest.json";
 await rm("dist", { recursive: true, force: true });
@@ -107,10 +108,6 @@ await cp(
   "dist/cloudflare/THIRD_PARTY_NOTICES.md",
 );
 
-const zipOptions = {
-  level: 9 as const,
-  mtime: new Date("2000-01-01T00:00:00Z"),
-};
 async function collect(path: string, prefix = ""): Promise<Record<string, Uint8Array>> {
   const entries: Record<string, Uint8Array> = {};
   for (const item of (await readdir(path, { withFileTypes: true })).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)) {
@@ -122,14 +119,14 @@ async function collect(path: string, prefix = ""): Promise<Record<string, Uint8A
   return entries;
 }
 const cloud = await collect("dist/cloudflare");
-await writeFile("dist/perch-mcp-cloudflare.zip", zipSync(cloud, zipOptions));
+await writeFile("dist/perch-mcp-cloudflare.zip", zipSync(cloud, releaseZipOptions));
 // Include dependency notices with the standalone installable XPI as well.
 const xpi = await collect("dist/firefox");
 xpi["THIRD_PARTY_NOTICES.md"] = await readFile("dist/THIRD_PARTY_NOTICES.md");
 Object.assign(xpi, await collect("dist/licenses", "licenses/"));
 for (const name of ["LICENSE.quickjs", "LICENSE.quickjs-emscripten", "LICENSE.emscripten", "LICENSE.musl"])
   xpi[`licenses/perch-quickjs/${name}`] = await readFile(`vendor/quickjs-emscripten/${name}`);
-await writeFile("dist/perch-mcp-firefox.xpi", zipSync(xpi, zipOptions));
+await writeFile("dist/perch-mcp-firefox.xpi", zipSync(xpi, releaseZipOptions));
 await rm("dist/firefox", {recursive:true, force:true});
 await rm("dist/cloudflare", {recursive:true, force:true});
 await rm("dist/licenses", {recursive:true, force:true});

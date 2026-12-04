@@ -145,3 +145,23 @@ test('REM-R74 Firefox uses the packaged Worker configuration with only fixed off
   assert.throws(()=>browserWorkerOptions({...config,vars:{...config.vars,PROVIDER_WRITES_ENABLED:'true'}},substitutions),/provider writes/);
   assert.throws(()=>browserWorkerOptions(config,{...substitutions,ISSUER_URL:'https://fixture.invalid'}),/isolated Gateway origin/);
 });
+
+test('REM-R74 release ZIP timestamps produce identical bytes across time zones',()=>{
+  const command=[
+    'import {zipSync} from "fflate";',
+    'import {releaseZipOptions} from "./scripts/release-zip-options.ts";',
+    'process.stdout.write(zipSync({"fixture.txt":Buffer.from("Perch")},releaseZipOptions));',
+  ].join('\n');
+  const build=(timezone:string)=>{
+    const result=spawnSync(process.execPath,['--import','tsx','--input-type=module','--eval',command],{
+      env:{...process.env,TZ:timezone},
+    });
+    assert.equal(result.status,0,result.stderr.toString());
+    return result.stdout;
+  };
+  const utc=build('UTC');
+  assert.equal(utc.readUInt16LE(10),0);
+  assert.equal(utc.readUInt16LE(12),(20<<9)|(1<<5)|1);
+  assert.deepEqual(build('Europe/Warsaw'),utc);
+  assert.deepEqual(build('America/Los_Angeles'),utc);
+});

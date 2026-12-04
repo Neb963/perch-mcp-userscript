@@ -10,8 +10,10 @@ import { createBrowserFixture, type BrowserFixture } from '../browser/firefox-ha
 
 const predecessorCommit='5f916c38d19e34a5fc739ded650c9690f37e50ab';
 const predecessorTree='6d39ea0047796486ad68a60eb0f79bcc0cba1b53';
-const predecessorXpi='296fcb0fe139844d83efe70828496ef7552f01f518b3344c24a7c4a2ddf752d4';
-const predecessorWorker='d57f385afebfe38cfea47f6504d886648a83aba53febd65ff05daa04d7d8100a';
+// The unmodified predecessor uses ZIP calendar fields derived from UTC.
+const predecessorXpi='241bc0da7949933d0d5f519fc1986e0d2362bea40169f6577e6e5b63eed752cb';
+const predecessorWorker='4582e031323ff602c6a6e7393db2216ac677d96ce2cfe9a2933895499395dd52';
+const predecessorKnowledge='428dc7dfc66755bc8831db099887750321fc3f5805eb1b5f1e8779d80aa34f10';
 const sha=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 
 async function bundles(directory:string,commit:string,tree:string){
@@ -26,8 +28,10 @@ async function bundles(directory:string,commit:string,tree:string){
     assert.deepEqual(release.artifacts.filter(item=>item.path===name),[{path:name,sha256:digest,bytes:bytes.length}]);
     return {path,digest};
   };
-  const [xpi,worker]=await Promise.all([verify('perch-mcp-firefox.xpi'),verify('perch-mcp-cloudflare.zip')]);
-  return {xpi,worker,paths:{xpi:xpi.path,worker:worker.path}};
+  const [xpi,worker,knowledge]=await Promise.all([
+    verify('perch-mcp-firefox.xpi'),verify('perch-mcp-cloudflare.zip'),verify('perch-agent-knowledge.zip'),
+  ]);
+  return {xpi,worker,knowledge,paths:{xpi:xpi.path,worker:worker.path}};
 }
 
 async function installedDigest(h:BrowserFixture){
@@ -63,6 +67,7 @@ test('REM-R15 retained Firefox completion survives both supported mixed packaged
     bundles('dist',git('HEAD'),git('HEAD^{tree}'))]);
   assert.equal(old.xpi.digest,predecessorXpi);
   assert.equal(old.worker.digest,predecessorWorker);
+  assert.equal(old.knowledge.digest,predecessorKnowledge);
   assert.notEqual(current.xpi.digest,old.xpi.digest);
   assert.notEqual(current.worker.digest,old.worker.digest);
   for(const [name,xpi,worker] of [
