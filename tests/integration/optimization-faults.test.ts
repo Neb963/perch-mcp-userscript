@@ -136,21 +136,64 @@ test('50-editor synthetic stress isolates one failed Workspace from 49 independe
   } finally {await h.close();}
 });
 
-test('lost consumed dispatch permit acknowledgement becomes UNKNOWN and never replays after restart',{timeout:30000},async()=>{
-  const h=await faultHarness();
+test('REM-R09 a lost permit acknowledgement can prove non-exposure only for an explicitly tracked Operation',{timeout:30000},async()=>{
+  const h=await faultHarness(1,true);
   try {
     const f=h.fixtures[0]!,stub=h.wns.get(h.wns.idFromName(f.workspaceId));
-    const admitted=await h.admit(f),operationId=String(admitted.operationId);
-    await control(h.registry as unknown as Stub,{dropAckPath:'/internal/dispatch',dropAcks:1});
-    assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
-    assert.equal((await h.status(f,operationId)).status,'UNKNOWN');
-    assert.equal((await stub.fetch('https://internal/__fixture_restart')).status,200);
-    assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
-    assert.equal((await h.status(f,operationId)).status,'UNKNOWN');
-    const activity=await h.get('/api/v1/admin/activity');
-    const exact=(activity.items as {operationId:string;phase:string}[]).filter(row=>row.operationId===operationId);
-    assert.equal(exact.length,1);assert.equal(exact[0]!.phase,'UNKNOWN');
+    const target=await upgradeSyntheticDevelopment(h,f),token=await issueSyntheticToken(h,f);
+    for(const predecessor of [false,true]){
+      const admitted=await syntheticMcp(h,f,token,'write',{target,operationKey:`k2.${Date.now()}.${crypto.randomUUID()}`,
+        files:[{path:`scratch/fixture-${predecessor}.txt`,content:'synthetic',encoding:'utf8',ifAbsent:true}]});
+      const operationId=String(admitted.operationId);
+      const metadata=await h.internal(stub,'/__fixture_exposure',{operationId,predecessor});
+      assert.deepEqual(metadata,{effectRisk:'MUTATION',dispatchExposure:'UNEXPOSED'});
+      await control(h.registry as unknown as Stub,{dropAckPath:'/internal/dispatch',dropAcks:1});
+      assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+      const phase=predecessor?'UNKNOWN':'REJECTED';
+      const status=async()=>syntheticMcp(h,f,token,'operation_status',{target,operationId});
+      const settlement=await status();
+      assert.equal(settlement.phase,phase);
+      assert.equal(settlement.effectState,predecessor?'UNKNOWN':'NONE');
+      assert.equal((await stub.fetch('https://internal/__fixture_restart')).status,200);
+      assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+      assert.equal((await status()).phase,phase);
+      const activity=await h.get('/api/v1/admin/activity');
+      const exact=(activity.items as {operationId:string;phase:string}[]).filter(row=>row.operationId===operationId);
+      assert.equal(exact.length,1);
+      assert.equal(exact[0]?.phase,phase);
+      const stored=await h.internal(h.registry,'/__fixture_reservation',{generatorId:f.binding.generatorId,
+        operationId,workspaceId:f.workspaceId});
+      assert.equal((stored.notice as {phase:string}).phase,phase);
+      assert.equal((stored.permit as {state:string}).state,'terminal');
+      if(predecessor)assert.equal((stored.reservation as {operationId:string}).operationId,operationId);
+      else assert.equal(stored.reservation,null);
+    }
     const faults=await (await h.registry.fetch('https://internal/__fixture_faults')).json() as {droppedAcks:number};
-    assert.equal(faults.droppedAcks,1);
+    assert.equal(faults.droppedAcks,2);
   } finally {await h.close();}
+});
+
+test('REM-R09 a possibly exposed mutation retains its original hold after a cold deadline',{timeout:30000},async()=>{
+  const h=await faultHarness(1,true);
+  try{
+    const f=h.fixtures[0]!,stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+    const target=await upgradeSyntheticDevelopment(h,f),token=await issueSyntheticToken(h,f);
+    const admitted=await syntheticMcp(h,f,token,'write',{target,operationKey:`k2.${Date.now()}.${crypto.randomUUID()}`,
+      files:[{path:'scratch/possibly-exposed.txt',content:'synthetic',encoding:'utf8',ifAbsent:true}]});
+    const operationId=String(admitted.operationId);
+    const poll=await h.browser(f,'poll',{waitMs:0});
+    const envelope=(poll.operations as Array<{operationId:string;deadlineMs:number}>)[0]!;
+    assert.equal(envelope.operationId,operationId);
+    assert.deepEqual(await h.internal(stub,'/__fixture_exposure',{operationId}),
+      {effectRisk:'MUTATION',dispatchExposure:'POSSIBLY_EXPOSED'});
+    await control(stub as unknown as Stub,{now:envelope.deadlineMs});
+    assert.equal((await stub.fetch('https://internal/__fixture_restart')).status,200);
+    const receipt=await syntheticMcp(h,f,token,'operation_status',{target,operationId});
+    assert.equal(receipt.phase,'UNKNOWN');
+    assert.equal(receipt.effectState,'UNKNOWN');
+    const proof=await h.internal(h.registry,'/__fixture_reservation',{generatorId:f.binding.generatorId,operationId,
+      workspaceId:f.workspaceId});
+    assert.equal((proof.reservation as {operationId:string}).operationId,operationId);
+    assert.equal((proof.notice as {phase:string}).phase,'UNKNOWN');
+  }finally{await h.close();}
 });

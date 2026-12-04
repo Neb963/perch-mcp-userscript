@@ -41,6 +41,22 @@ export type EffectPlan = {
   filePublicationVersion?:1;
 };
 
+export type EffectRisk='READ_ONLY'|'TRANSIENT_VIEWPORT'|'MUTATION';
+
+/** Derive generator effect risk from the sealed executable steps. Capture
+ * retains its own independent privacy and acquisition authorization. */
+export function effectRiskForPlan(plan:EffectPlan):EffectRisk {
+  let viewport=false;
+  for(const action of plan.actions){
+    for(const segment of action.segments){
+      if(segment.kind==='read-view'||segment.kind==='capture')continue;
+      if(action.tool!=='set_viewport_size'||segment.kind!=='preview-effect')return 'MUTATION';
+      viewport=true;
+    }
+  }
+  return viewport?'TRANSIENT_VIEWPORT':'READ_ONLY';
+}
+
 const timestamp=z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const admittedPermissions=z.array(z.enum(v2Permissions)).max(v2Permissions.length);
 const dispatchIntentBase=z.strictObject({

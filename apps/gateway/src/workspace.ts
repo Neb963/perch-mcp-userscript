@@ -30,7 +30,8 @@ import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "
 import {OperationEvidence,operationEvidenceCapacity} from './operation-evidence.js';
 import { MAX_ACTIVE_WORKSPACE_OPERATIONS } from './operation-limits.js';
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
-import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, filePublicationTool, publicationMatchesPlan, resultPublicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
+import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, effectRiskForPlan,
+  filePublicationTool, publicationMatchesPlan, resultPublicationMatchesPlan, type DispatchIntent, type EffectPlan, type EffectRisk } from '../../../packages/contracts/src/effect-plan.js';
 import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { ACTIVE_ARGUMENT_BYTES, RETAINED_RESULT_BYTES, serializedBytes } from "./serialized-bytes.js";
 import {writerKind,canSupersedeLiveBrowserLease,
@@ -86,6 +87,8 @@ interface Operation {
   argsCanonicalDigest?: string;
   effectPlan?: EffectPlan;
   effectPlanDigest?: string;
+  effectRisk?:EffectRisk;
+  dispatchExposure?:'UNEXPOSED'|'POSSIBLY_EXPOSED';
   segmentActionVersion?: 2;
   captureFlightVersion?:1;
   previewIntentVersion?:1;
@@ -129,6 +132,10 @@ interface WorkspaceRequest {
   operation?:Operation;
   requestId:ReturnType<typeof crypto.randomUUID>;
   started:number;
+}
+function definitelyUnexposed(op:Operation):boolean {
+  return op.phase==='ADMITTED'&&
+    (op.dispatchExposure===undefined?op.dispatchAttempt===undefined:op.dispatchExposure==='UNEXPOSED');
 }
 export class Workspace {
   private readonly operationTrace=new OperationTrace();
@@ -529,7 +536,7 @@ export class Workspace {
       ].includes(op.phase) &&
       (elapsedExpired || this.operationExpired(op) || (op.dispatchAttempt && op.dispatchAttempt.reconcileAt <= now))
     ) {
-      op.phase = op.phase === "ADMITTED" && !op.dispatchAttempt ? "REJECTED" : "UNKNOWN";
+      op.phase = definitelyUnexposed(op)?'REJECTED':'UNKNOWN';
       op.result = {
         operationId: op.operationId,
         status: op.phase,
@@ -709,8 +716,8 @@ export class Workspace {
     const retentionStart=operationRetentionStart(op);
     const expiredResult=retentionStart!==null&&retentionStart+operationResultMs<=now;
     const result = op.result as {data?: {resultAvailability?: unknown}} | undefined;
-    const inFlightEffect = op.mutating && op.terminalAt === undefined &&
-      (op.phase === 'DISPATCHED' || op.phase === 'RUNNING' || op.dispatchAttempt !== undefined);
+    const inFlightEffect = op.mutating && op.terminalAt === undefined && !definitelyUnexposed(op) &&
+      (op.phase==='DISPATCHED'||op.phase==='RUNNING'||op.dispatchAttempt!==undefined||op.dispatchExposure==='POSSIBLY_EXPOSED');
     const resultUnavailableReason=op.resultUnavailableReason??
       (op.terminalAt!==undefined&&result===undefined?'HISTORICAL_UNKNOWN':
        result?.data?.resultAvailability==='TOO_LARGE'?'ADAPTER_LIMIT':expiredResult?'EXPIRED':undefined);
@@ -1078,6 +1085,7 @@ export class Workspace {
             op.effectPlan=deriveEffectPlan({tool,args,target,epoch:op.epoch,permissions,
               recoveryOnly:op.transferRecoveryOnly},versionedReceiptDigest,hash,hash);
             op.effectPlanDigest=versionedReceiptDigest(op.effectPlan);
+            op.effectRisk=effectRiskForPlan(op.effectPlan);
           } catch {
             throw new ApiError('INVALID_INPUT','Canonical effect planning failed before admission.');
           }
@@ -1104,6 +1112,7 @@ export class Workspace {
           throw new ApiError("QUOTA_EXCEEDED", "Workspace retained payloads exceed the byte budget. Await ordinary expiry or reconcile protected results.", 429);
         if(!this.operationEvidence.reserve(op.operationId,op.mutating))throw operationEvidenceCapacity();
         op.evidenceReserved=true;
+        op.dispatchExposure='UNEXPOSED';
         const budget=reserveAdmission(this.db,admissionBudgetPolicy(this.env),op,()=>this.operations.budgetObligations(),Date.now(),()=>this.retainedCleanupSummary());
         if(budget)op.budgetReservation=budget.reservation;
         op.sequence = this.db.get<number>("sequence", 0) + 1;
@@ -1727,6 +1736,7 @@ export class Workspace {
       if(op.effectPlan||op.effectPlanDigest){
         if(!op.target||!op.effectPlan||![1,2].includes(op.effectPlan.version)||op.effectPlan.target!==op.target||
            op.effectPlan.epoch!==op.epoch||versionedReceiptDigest(op.effectPlan)!==op.effectPlanDigest||
+           (op.effectRisk!==undefined&&op.effectRisk!==effectRiskForPlan(op.effectPlan))||
            op.policyRevision===undefined||op.permissionRevision===undefined)
           throw new ApiError('GATEWAY_DEGRADED','The retained effect plan could not be verified.',503);
         const dispatch={attemptId:attempt.id,reconcileAt:attempt.reconcileAt,deadlineMs:op.deadlineMs,
@@ -1789,10 +1799,11 @@ export class Workspace {
           // while Registry authorization was in flight. Never overwrite it.
           if (!current || current.phase !== "ADMITTED" || current.epoch !== op.epoch ||
               current.tabInstanceId !== op.tabInstanceId || current.bindingRevision !== op.bindingRevision || current.dispatchAttempt?.id!==attempt.id) return;
-          const knownRejection=error instanceof ApiError&&error.status>=400&&error.status<500;
+          const knownRejection=definitelyUnexposed(current)||
+            current.dispatchExposure===undefined&&error instanceof ApiError&&error.status>=400&&error.status<500;
           current.phase = knownRejection ? "REJECTED" : "UNKNOWN";
           current.terminalAt = Math.max(current.createdAt,Date.now());
-          current.terminalErrorCode=current.phase==="UNKNOWN"?"EFFECT_UNKNOWN":error instanceof ApiError?error.code:"REVOKED";
+          current.terminalErrorCode=current.phase==='UNKNOWN'?'EFFECT_UNKNOWN':error instanceof ApiError?error.code:'GATEWAY_DEGRADED';
           current.result = {operationId:current.operationId,status:current.phase,effectState:current.phase==="UNKNOWN"?"POSSIBLE":"NONE",error:{
             code:current.terminalErrorCode,message:current.phase==="UNKNOWN"?"Dispatch authority outcome requires reconciliation.":"Dispatch rejected after authorization changed.",
             retryable:false,recovery:"Inspect the exact operation; do not replay an uncertain dispatch.",
@@ -1825,6 +1836,7 @@ export class Workspace {
           return;
         }
         fresh.phase = "DISPATCHED";
+        fresh.dispatchExposure='POSSIBLY_EXPOSED';
         fresh.permissions=dispatchPermissions;
         if(attempt.intent?.version===4){
           fresh.segmentActionVersion=2;

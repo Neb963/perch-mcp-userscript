@@ -172,6 +172,29 @@ class FixtureObject {
       const row=journal.get('operation/'+operationId);
       return Response.json(row?{createdAt:row.createdAt,terminalAt:row.terminalAt,terminalNotified:row.terminalNotified}:null);
     }
+    if(path==='/__fixture_exposure'&&this.kind==='workspace'){
+      const {operationId,predecessor}=await request.json() as {operationId:string;predecessor?:boolean};
+      if(!/^[a-f0-9-]{36}$/.test(operationId))throw Error('Fixture needs an exact operation');
+      const journal=new OperationStore(new SqlRecords(this.state.storage),'legacy');
+      const key='operation/'+operationId,row=journal.get(key) as ReturnType<typeof journal.get>&{
+        effectRisk?:string;dispatchExposure?:string};
+      if(!row)throw Error('Fixture Operation is unavailable');
+      if(predecessor){
+        if(row.phase!=='ADMITTED')throw Error('Fixture Operation has progressed');
+        const {dispatchExposure:_,effectRisk:__,...legacy}=row;
+        journal.put(key,legacy);
+      }
+      return Response.json({effectRisk:row.effectRisk,dispatchExposure:row.dispatchExposure});
+    }
+    if(path==='/__fixture_reservation'&&this.kind==='registry'){
+      const {generatorId,operationId,workspaceId}=await request.json() as {generatorId:string;operationId:string;workspaceId:string};
+      if(![generatorId,operationId,workspaceId].every(value=>/^[A-Za-z0-9_-]{1,128}$/.test(value)))
+        throw Error('Fixture needs exact reservation scope');
+      const db=new SqlRecords(this.state.storage);
+      return Response.json({reservation:db.get('reservation/'+generatorId)??null,
+        notice:db.get('terminal-notice/'+workspaceId+'/'+operationId)??null,
+        permit:db.get('permit/'+operationId)??null});
+    }
     if(path==='/__fixture_seed_library'&&request.method==='POST'&&this.kind==='registry') {
       const body=await request.json() as {resources:ResourceInput[]};
       const lib=new ResourceLibrary();

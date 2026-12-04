@@ -2,12 +2,32 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
-import {deriveEffectPlan,effectPlanBoundary,effectPlanSteps,filePublicationTool,resultPublicationMatchesPlan} from '../../packages/contracts/src/effect-plan.js';
+import {deriveEffectPlan,effectPlanBoundary,effectPlanSteps,effectRiskForPlan,filePublicationTool,resultPublicationMatchesPlan} from '../../packages/contracts/src/effect-plan.js';
 import {compactImportPublication,expandImportPublication} from '../../packages/contracts/src/import-publication.js';
 import {segmentActionSchema,stagedPublicationPayload,type ResultPublication,type SegmentAction} from '../../packages/contracts/src/operations-v2.js';
 
 const target='w2.working.3.8';
 const fingerprint=(value:unknown)=>'v2:'+createHash('sha256').update(canonicalOperationJson(value)).digest('hex');
+
+test('REM-R09 the sealed plan separates read-only, transient viewport and mutation risk',()=>{
+  const permissions=['READ_SOURCE','WRITE_SOURCE','COMPUTE','PREVIEW_CONTROL','PREVIEW_EXECUTE','CAPTURE_PREVIEW','FETCH_PUBLIC'];
+  const risk=(tool:string,args:Record<string,unknown>)=>effectRiskForPlan(
+    deriveEffectPlan({tool,args,target,epoch:6,permissions},fingerprint));
+  const capture={tool:'capture_page_image',args:{}};
+  const read={tool:'execute_js',args:{js:'return 1;',access:{read:['main.pjs']}}};
+  const viewport={tool:'set_viewport_size',args:{width:320,height:480}};
+  const write={tool:'execute_js',args:{js:'return 1;',access:{write:['scratch/fixture']}}};
+  const evalPreview={tool:'page_eval',args:{js:'return 1;'}};
+  const retrieval={tool:'fetch_url',args:{requests:[{url:'https://synthetic.example/source',path:'scratch/fixture',ifAbsent:true}]}};
+  const importing={tool:'fetch_generator',args:{generators:[{slug:'synthetic'}]}};
+  for(const {tool,args} of [capture,read])assert.equal(risk(tool,args),'READ_ONLY');
+  assert.equal(risk(viewport.tool,viewport.args),'TRANSIENT_VIEWPORT');
+  assert.equal(risk('batch',{actions:[read,viewport,capture]}),'TRANSIENT_VIEWPORT');
+  for(const {tool,args} of [write,evalPreview,retrieval,importing]){
+    assert.equal(risk(tool,args),'MUTATION',tool);
+    assert.equal(risk('batch',{actions:[read,viewport,{tool,args}]}),'MUTATION',tool);
+  }
+});
 
 test('REM-R07 compact import proofs fit the segment limit and reconstruct every admitted digest',()=>{
   const slug='x'.repeat(120),generators=[{slug}],snapshot='a'.repeat(64),hash='c'.repeat(64);

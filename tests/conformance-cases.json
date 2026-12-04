@@ -2,6 +2,22 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-001:sealed-plan-effect-risk",
+      "clauses": ["OP-001"],
+      "tier": "Unit",
+      "file": "tests/unit/effect-plan.test.ts",
+      "name": "REM-R09 the sealed plan separates read-only, transient viewport and mutation risk",
+      "description": "Derive effect risk from capture, viewport, compute, preview, publication and mixed action plans"
+    },
+    {
+      "id": "OP-006:exposed-hold-restart",
+      "clauses": ["OP-006"],
+      "tier": "Integration",
+      "file": "tests/integration/optimization-faults.test.ts",
+      "name": "REM-R09 a possibly exposed mutation retains its original hold after a cold deadline",
+      "description": "Verify possible exposure and the original generator reservation across Workerd restart and exact expiry"
+    },
+    {
       "id": "OP-002:owner-export-late-body",
       "clauses": ["OP-002"],
       "tier": "Unit",
@@ -2882,8 +2898,8 @@
       ],
       "tier": "Integration",
       "file": "tests/integration/optimization-faults.test.ts",
-      "name": "lost consumed dispatch permit acknowledgement becomes UNKNOWN and never replays after restart",
-      "description": "Integration conformance verification for OP-006:lost-permit-ack"
+      "name": "REM-R09 a lost permit acknowledgement can prove non-exposure only for an explicitly tracked Operation",
+      "description": "Distinguish a tracked permit acknowledgement loss before possible exposure from historical ambiguity and verify the exact reservation and terminal Activity across restart"
     },
     {
       "id": "PERF-001:push-and-pacing",
