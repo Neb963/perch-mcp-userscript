@@ -2,6 +2,30 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-003:completion-summary-recovery",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 restart retains a compacted receipt whose acknowledgement is malformed",
+      "description": "Retain the compacted receipt through a malformed persisted digest and a missing journal without resubmitting its effect"
+    },
+    {
+      "id": "OP-003:terminal-overflow-legacy",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R16 legacy historical overflow drains and preserves already promised completion",
+      "description": "Drain a historical legacy backlog across restart while retaining a real pending completion and denying new work"
+    },
+    {
+      "id": "OP-003:terminal-overflow-native",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R16 native historical overflow drains and preserves already promised completion",
+      "description": "Drain a historical native backlog across restart while retaining a real pending completion and denying new work"
+    },
+    {
       "id": "OP-003:terminal-capacity-legacy",
       "clauses": ["OP-003"],
       "tier": "Integration",

@@ -120,6 +120,34 @@ test('REM-R14 restart does not project an acknowledged body that changed while r
     event.receiptId===accepted.acceptance.receiptDigest));
 });
 
+test('REM-R14 restart retains a compacted receipt whose acknowledgement is malformed',async()=>{
+  const store=new TestStore(),proof=verified(),generation=new LocalAuthorityGeneration();
+  const journal=journalKey(proof),original=initial(proof);
+  let now=1000,submissions=0;
+  const submit=async(_:string,init:RequestInit)=>{
+    submissions++;
+    const body=JSON.parse(String(init.body)) as {operationId:string;phase:string;result:unknown};
+    return Response.json({ok:true,operationId:body.operationId,phase:body.phase,terminalAccepted:true,
+      receiptDigest:'v2:'+await digest(canonicalOperationJson(body.result))});
+  };
+  const outbox=new CompletionOutbox(store,submit,()=>now);
+  await store.set(journal,original);
+  await outbox.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+  await outbox.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+  const result={operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED'};
+  const key=await outbox.record(journal,proof.scope,{...original,status:'SUCCEEDED',result,resultExpiresAt:700_000});
+  assert.equal(await outbox.deliverRecorded(key),now+week);
+  const summary=(await store.get<{terminal?:unknown;acceptance:{receiptDigest:string}}>(key))!;
+  assert.equal(summary.terminal,undefined);
+  const damaged={...summary,acceptance:{...summary.acceptance,receiptDigest:'invalid-digest'}};
+  await store.set(key,damaged);
+  await store.delete(journal);
+  now+=week;
+  assert.equal(await new CompletionOutbox(store,submit,()=>now).drain(),null);
+  assert.deepEqual(await store.get(key),damaged);
+  assert.equal(submissions,1);
+});
+
 test('REM-R14 an explicit completion-scope denial preserves the body for owner recovery without repeated delivery',async()=>{
   const store=new TestStore(),base=verified(),generation=new LocalAuthorityGeneration();
   const attempts:string[]=[];

@@ -1,7 +1,7 @@
 import {z} from 'zod/v4';
 import {completionLifetimeMs,completionReceiptPath,completionRegistrationSchema} from '../../../packages/contracts/src/operations-v2.js';
 import {canonicalOperationJson,versionedOperationDigest} from '../../../packages/contracts/src/canonical-operation.js';
-import {toolResultSchema} from '../../../packages/contracts/src/envelopes.js';
+import {terminalStatuses,toolResultSchema} from '../../../packages/contracts/src/envelopes.js';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import {backupSigningProof} from './backup-signing.js';
 import {BrowserError,digest,utf8,type KeyValueStore} from './native-types.js';
@@ -19,7 +19,10 @@ const entryKey=/^(perch:binding-v2:[A-Za-z0-9_-]{1,128}:([A-Za-z0-9_-]{1,128}):\
 const finiteTime=z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const hash=z.string().regex(/^[a-f0-9]{64}$/);
 const identifier=z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
-const acceptanceSchema=z.strictObject({phase:z.string(),receiptDigest:z.string(),terminalAccepted:z.boolean(),acceptedAt:finiteTime});
+const ordinaryPhases=['SUCCEEDED','REJECTED','CANCELLED'];
+const terminalPhase=z.enum(terminalStatuses);
+const acceptanceSchema=z.strictObject({phase:terminalPhase,receiptDigest:z.union([hash,z.string().regex(versionedOperationDigest)]),
+  terminalAccepted:z.boolean(),acceptedAt:finiteTime});
 const originalSchema=completionRegistrationSchema.omit({credentialDigest:true}).extend({
   workspaceId:identifier,epoch:finiteTime.min(1),tabInstanceId:identifier,
   operationId:z.string().refine(value=>isCanonicalUuid(value)),grantId:identifier,
@@ -68,7 +71,8 @@ function rowFrom(key:string,raw:unknown):Row {
     stored.data.acceptance===undefined&&stored.data.reserve===undefined||
     stored.data.acceptance!==undefined&&stored.data.reserve!==undefined||
     stored.data.terminalDigest!==undefined&&stored.data.terminal===undefined&&stored.data.acceptance===undefined||
-    stored.data.terminal===undefined&&stored.data.acceptance?.terminalAccepted===false||
+    stored.data.terminal===undefined&&stored.data.acceptance!==undefined&&
+      (!stored.data.acceptance.terminalAccepted||!ordinaryPhases.includes(stored.data.acceptance.phase))||
     stored.data.version===1&&(stored.data.lateReserve!==undefined||stored.data.recovered||stored.data.projected||stored.data.late)||
     stored.data.recovered&&(!stored.data.terminal||!stored.data.terminalDigest||stored.data.startedAt===undefined||
       !['UNKNOWN','PARTIAL'].includes(String(stored.data.terminal.status)))||
@@ -322,7 +326,9 @@ export class CompletionOutbox {
     const credential=await this.credential(key,original);
     if(await digest(credential)!==row.credentialDigest)return denied();
     const {workspaceId,epoch,tabInstanceId,operationId,documentDigest,intentDigest}=original;
-    const phase=String(terminal.status),result=terminal.result;
+    const parsedPhase=terminalPhase.safeParse(terminal.status);
+    if(!parsedPhase.success)return denied();
+    const phase=parsedPhase.data,result=terminal.result;
     const response=await this.send(original.origin+completionReceiptPath,{
       method:'POST',credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10_000),
       headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json','X-Perch-Firefox-Control':'1'},
@@ -359,7 +365,7 @@ export class CompletionOutbox {
     if(!row.terminal||!row.acceptance||!this.store.compareAndSet)return Infinity;
     const journalKey=originalJournalKey(key);
     const {terminal,acceptance}=row;
-    const ordinary=acceptance.terminalAccepted&&['SUCCEEDED','REJECTED','CANCELLED'].includes(acceptance.phase);
+    const ordinary=acceptance.terminalAccepted&&ordinaryPhases.includes(acceptance.phase);
     const updated=ordinary?{...terminal,gatewayAcceptedAt:Math.max(Number(terminal.createdAt),acceptance.acceptedAt)}:terminal;
     try{
       if(terminal.status!==acceptance.phase||terminal.digest!==row.original.legacyIntentDigest||
@@ -422,6 +428,7 @@ export class CompletionOutbox {
 
   private async retireSummary(key:string,row:Row):Promise<number> {
     if(!this.store.compareAndDelete||!this.store.compareAndSet)return Infinity;
+    if(!row.terminalDigest)return this.holdForOwner(key,row);
     // The digest remains available as long as the original journal invokes
     // its retention or protection policy.
     if(await this.store.get(originalJournalKey(key))!==undefined){

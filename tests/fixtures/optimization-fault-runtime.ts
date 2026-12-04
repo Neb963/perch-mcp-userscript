@@ -4,7 +4,8 @@ import measuredWorker, {Registry as MeasuredRegistry,Workspace as MeasuredWorksp
 import type {DurableObjectState,DurableObjectStorage,ExecutionContext} from '@cloudflare/workers-types';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { OperationKeys } from '../../apps/gateway/src/operation-keys.js';
-import { OperationStore, type StoredOperation } from '../../apps/gateway/src/operation-store.js';
+import { OperationStore, operationReceiptDigest, versionedReceiptDigest, type StoredOperation } from '../../apps/gateway/src/operation-store.js';
+import { MAX_PENDING_WORKSPACE_TERMINALS } from '../../apps/gateway/src/operation-limits.js';
 import { ResourceLibrary, type ResourceInput } from '../../packages/resource-library/src/index.js';
 import type {Env} from '../../apps/gateway/src/common.js';
 import type {RegistryCore} from '../../apps/gateway/src/registry-core.js';
@@ -171,6 +172,25 @@ class FixtureObject {
       const journal=new OperationStore(new SqlRecords(this.state.storage),'legacy');
       const row=journal.get('operation/'+operationId);
       return Response.json(row?{createdAt:row.createdAt,terminalAt:row.terminalAt,terminalNotified:row.terminalNotified}:null);
+    }
+    if(path==='/__fixture_terminal_backlog'&&this.kind==='workspace'){
+      const {seedFrom}=await request.json() as {seedFrom?:string};
+      const db=new SqlRecords(this.state.storage);
+      const journal=new OperationStore<StoredOperation&{operationId:string;terminalCanonicalDigest?:string}>(db,'legacy');
+      if(seedFrom!==undefined)db.transaction(()=>{
+        const source=journal.get('operation/'+seedFrom);
+        if(source?.tool!=='read'||source.phase!=='SUCCEEDED'||!source.terminalNotified)
+          throw new Error('Fixture requires an acknowledged read terminal.');
+        let sequence=db.get<number>('sequence',0);
+        for(let index=0;index<=MAX_PENDING_WORKSPACE_TERMINALS;index++){
+          const operationId=crypto.randomUUID();
+          const result={operationId,status:'SUCCEEDED',effectState:'NONE'};
+          journal.put('operation/'+operationId,{...source,operationId,result,sequence:++sequence,terminalNotified:false,
+            terminalResultDigest:operationReceiptDigest(result),terminalCanonicalDigest:versionedReceiptDigest(result)});
+        }
+        db.put('sequence',sequence);
+      });
+      return Response.json({pending:journal.pendingExists(),full:journal.pendingFull()});
     }
     if(path==='/__fixture_predecessor_observations'&&this.kind==='workspace'){
       const {operationId,action}=await request.json() as {operationId:string;action:'seed'|'inspect'};

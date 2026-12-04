@@ -116,6 +116,50 @@ for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} termi
     }finally{await h.close();}
   });
 
+for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} historical overflow drains and preserves already promised completion`,
+  {timeout:45_000},async()=>{
+    const {h,f,call:invoke,fault}=await scopedFixture(false,native);
+    try{
+      const stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+      const backlog=(seedFrom?:string)=>h.internal(stub,'/__fixture_terminal_backlog',{seedFrom});
+      const requestRead=async(key=operationKey())=>(await invoke('read',{operationKey:key,files:[{path:'main.pjs'}]})).structuredContent;
+      const start=async()=>{
+        const admitted=await requestRead();
+        assert.equal(admitted.phase,'ADMITTED');
+        const operationId=String(admitted.operationId);
+        const poll=await h.browser(f,'poll',{waitMs:0});
+        assert.equal((poll.operations as {operationId:string}[])[0]?.operationId,operationId);
+        await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+        return operationId;
+      };
+      const settle=(operationId:string)=>h.browser(f,'reply',{operationId,phase:'SUCCEEDED',
+        result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
+      const prior=await start();
+      await settle(prior);
+      const promised=await start();
+      await h.internal(h.registry,'/__fixture_faults',{dropAckPath:'/internal/terminal',dropAcks:1000});
+      assert.deepEqual(await backlog(prior),{pending:true,full:true});
+      await h.internal(stub,'/__fixture_restart',{});
+      const deniedKey=operationKey();
+      const denied=await requestRead(deniedKey);
+      assert.equal(denied.phase,'REJECTED');
+      assert.equal((denied.error as {code:string}).code,'QUOTA_EXCEEDED');
+      assert.equal(denied.operationId,null);
+      await settle(promised);
+      assert.equal((await h.status(f,promised)).phase,'SUCCEEDED');
+      assert.deepEqual(await backlog(),{pending:true,full:true});
+      await h.internal(h.registry,'/__fixture_faults',{dropAcks:0});
+      await h.internal(h.registry,'/__fixture_restart',{});
+      await fault({now:Date.now()+65_000});
+      for(let page=0;page<6;page++)await h.internal(stub,'/__fixture_alarm',{});
+      assert.deepEqual(await backlog(),{pending:false,full:false});
+      const after=await requestRead(deniedKey);
+      assert.equal(after.phase,'ADMITTED');
+      const activity=await h.get(admin+'/activity?workspaceId='+f.workspaceId);
+      assert.equal((activity.items as Array<{operationId:string}>).filter(item=>item.operationId===promised).length,1);
+    }finally{await h.close();}
+  });
+
 for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} Registry rejects a different digest for the same terminal phase`,
   {timeout:25_000},async()=>{
     const {h,f,call:invoke}=await scopedFixture(false,native);
