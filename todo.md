@@ -1,6 +1,6 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `6bec9734b450fe46403ad637473809269b069b56`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `f22d602701647657c85d367c8f947dca2a193c44`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
@@ -20,4 +20,4 @@
 - [ ] Complete the R16 Hold and byte reserves and exact acknowledgement frontier. Both Workerd modes now enforce the 128 terminal promises and reject a conflicting digest for an already recorded receipt.
 - [ ] Complete exact qualification and all remaining package and Owner gates. Keep failed evidence and the E0.02 amendment visible.
 
-A clean build, artifact verification, static mapping and Worker dry run passed at `6525549`. The earlier exact local offline run passed 1,328 cases and failed two cases tied to the former SQL assertion. The 30-minute soak completed 6,660 operations across 20 sessions with zero soak failures. The strict offline audit of `99edffd` passed all 1,344 tests, and its local Browser tier recorded one pass and 27 failures. The new two-receipt Firefox fixture passed typecheck and requires hosted execution. No merge, deployment, live migration, credential rotation or Owner acceptance is authorized for this branch.
+A clean build, artifact verification, static mapping and Worker dry run passed at `6525549`. The earlier exact local offline run passed 1,328 cases and failed two cases tied to the former SQL assertion. The 30-minute soak completed 6,660 operations across 20 sessions with zero soak failures. The strict offline audit of `99edffd` passed all 1,344 tests, and its local Browser tier recorded one pass and 27 failures. Hosted `a32659b` independently passed 1,346 offline and 35 real packaged Firefox checks. The stronger two-receipt and registered Port fixtures require exact newer hosted execution. No merge, deployment, live migration, credential rotation or Owner acceptance is authorized for this branch.
