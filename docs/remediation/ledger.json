@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "5de57228e06cd7b32989731dde010b73df5b2414",
-    "tree": "edce322c96255b8ab3e2e9496bcf2df95058313f"
+    "commit": "f0d669e7619a74167cd412f4275763685cd5bd9a",
+    "tree": "a63ce54454a7725f16e0cbda2ae06ded858fd7a6"
   },
   "release": {
     "merged": false,
@@ -9317,7 +9317,8 @@
         "ae2bb93611ab79c595b4c36dac711bba72ad481a",
         "dc77d343be8ebbae771c5256625c4868838402a3",
         "3a9c359e427882b69f910047035ebd595eb3d2a3",
-        "5de57228e06cd7b32989731dde010b73df5b2414"
+        "5de57228e06cd7b32989731dde010b73df5b2414",
+        "f0d669e7619a74167cd412f4275763685cd5bd9a"
       ],
       "regression_namespace": "REM-R16",
       "acceptance": "Start with an admitted cohort whose pending-plus-reserved total is 128, finish all, and verify the hard bound cannot be exceeded. Separately seed a pre-migration backlog with 127 pending receipts and additional active/queued obligations; migration must preserve and drain it without accepting new work. Drop every ACK, run beyond seven days, restart both DOs and deliver out of order: each terminal event has one Registry effect. Repeated obsolete notices below the settled watermark acknowledge or reject without reapplying effects. No payload is deleted to satisfy the cap. At 127 pending receipts with zero outstanding reservations, admit at most one more Operation; at 127 Holds with zero reserved Holds, admit at most one further Hold-capable Operation, subject to other bounds. Seed a historical over-cap fixture separately and verify drain-only behavior. Check reservation conservation on admission rejection, pre-exposure cancellation, ordinary completion and uncertain completion.",
@@ -9328,7 +9329,7 @@
         "R09"
       ],
       "external_blocker": null,
-      "next_step": "Complete retired-scope reconciliation, owner access to blocked receipts, and an exact activation and rollback compatibility witness. The new source acknowledgement protocol remains opt-in. Historic receipts without exact source proof require a compatible drain-only policy. Complete R14, R15 and R09 dependent acceptance.",
+      "next_step": "Complete historical reconciliation and the opt-in source protocol activation and rollback qualification. Owner diagnostics expose quarantined metadata for provable Workspace identities. The original bytes remain protected when the Registry has no evidence. Complete R14, R15 and R09 dependent acceptance.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/workspace.ts",
@@ -9353,7 +9354,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test. Workspace previously marked delivery accepted after an HTTP 200 response that explicitly denied acceptance. It now requires ok:true and, if supplied, a matching receipt digest. The case retains the identical receipt and digest across rejection and mismatched digest, then accepts the exact affirmative response across fresh Workspace instances. The baseline regression failed and all 24 focused tests and typecheck passed. Both canonical storage authorities count admitted rows that can settle to a Hold. Existing active rows with unavailable risk retain the conservative classifier. Verified read-only and viewport rows do not consume a potential Hold slot. At 127 unresolved Holds, one historical active row reserves the final slot across restart. Terminal UNKNOWN converts it in the same canonical record, and verified resolution reopens the slot without rewriting the terminal phase. All 95 focused tests, including the two actual Workerd terminal-slot cases, typecheck and static conformance mapping passed. An inherited 129-notice backlog in both Workerd authorities refused new admission after restart, kept the promised real Operation able to settle while Registry acknowledgements were unavailable, drained across Registry restart and reopened the same denied key. Activity exposed the promised terminal exactly once. An initial native fixture inherited an unrelated legacy digest and correctly failed to change the row. The corrected synthetic fixture computes both digest versions from its own exact receipt. Both Workerd baseline cases accepted a versioned notice one byte over its 8 KiB allowance. Each newly committed terminal slot now carries the bounded notice contract, including Operator restore. The same constant budgets prepare-mode Activity completion. At limit minus one and at the limit the Registry accepts the exact UTF-8 notice. Limit plus one is rejected before Activity effects, and the original unversioned delivery remains supported. The Workspace retry wire test confirms the version survives restart and exact acknowledgement. All 111 exact focused tests, typecheck, static mapping, clean package verification and isolated Worker dry run passed. Both Workerd authorities carried a historical 129-receipt overflow, one RUNNING receipt, and one queued Operation across synthetic UTC midnight and both Durable Object restarts. Terminal capacity denied new admission. The promised result, exact pre-dispatch cancellation and owner recovery worked while the previous day’s admission budget remained saturated and unmodified. Every receipt drained, and each selected outcome affected Activity once. The existing retained-history cleanup reserve correctly denied a subsequent admission independently of the emptied outbox. The first fixture expectation incorrectly required admission at that point. All ten exact admission-budget tests and static mapping passed. An opt-in Worker path reserves a versioned per-Workspace sequence alongside each admitted Operation. Registry keeps the receipt without an expiry until the Workspace durably persists matching acceptance and confirms it through the same terminal outbox. Exact confirmation starts the seven-day detail window and advances the bounded frontier and compressed intervals. Both Workerd authorities accepted the original receipt once through two lost acknowledgement phases, both Durable Object restarts and two seven-day windows. Out-of-order delivery bridged acknowledged intervals without advancing across the unresolved first sequence. Conflicting scopes, digests and obsolete sequences were rejected without replaying Activity. A predecessor record without sequence proof was preserved and could not establish a frontier. The four baseline cases failed on premature TTL or accepted guessed identity. All 129 exact focused tests, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed.",
+        "observed": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test. Workspace previously marked delivery accepted after an HTTP 200 response that explicitly denied acceptance. It now requires ok:true and, if supplied, a matching receipt digest. The case retains the identical receipt and digest across rejection and mismatched digest, then accepts the exact affirmative response across fresh Workspace instances. The baseline regression failed and all 24 focused tests and typecheck passed. Both canonical storage authorities count admitted rows that can settle to a Hold. Existing active rows with unavailable risk retain the conservative classifier. Verified read-only and viewport rows do not consume a potential Hold slot. At 127 unresolved Holds, one historical active row reserves the final slot across restart. Terminal UNKNOWN converts it in the same canonical record, and verified resolution reopens the slot without rewriting the terminal phase. All 95 focused tests, including the two actual Workerd terminal-slot cases, typecheck and static conformance mapping passed. An inherited 129-notice backlog in both Workerd authorities refused new admission after restart, kept the promised real Operation able to settle while Registry acknowledgements were unavailable, drained across Registry restart and reopened the same denied key. Activity exposed the promised terminal exactly once. An initial native fixture inherited an unrelated legacy digest and correctly failed to change the row. The corrected synthetic fixture computes both digest versions from its own exact receipt. Both Workerd baseline cases accepted a versioned notice one byte over its 8 KiB allowance. Each newly committed terminal slot now carries the bounded notice contract, including Operator restore. The same constant budgets prepare-mode Activity completion. At limit minus one and at the limit the Registry accepts the exact UTF-8 notice. Limit plus one is rejected before Activity effects, and the original unversioned delivery remains supported. The Workspace retry wire test confirms the version survives restart and exact acknowledgement. All 111 exact focused tests, typecheck, static mapping, clean package verification and isolated Worker dry run passed. Both Workerd authorities carried a historical 129-receipt overflow, one RUNNING receipt, and one queued Operation across synthetic UTC midnight and both Durable Object restarts. Terminal capacity denied new admission. The promised result, exact pre-dispatch cancellation and owner recovery worked while the previous day’s admission budget remained saturated and unmodified. Every receipt drained, and each selected outcome affected Activity once. The existing retained-history cleanup reserve correctly denied a subsequent admission independently of the emptied outbox. The first fixture expectation incorrectly required admission at that point. All ten exact admission-budget tests and static mapping passed. An opt-in Worker path reserves a versioned per-Workspace sequence alongside each admitted Operation. Registry keeps the receipt without an expiry until the Workspace durably persists matching acceptance and confirms it through the same terminal outbox. Exact confirmation starts the seven-day detail window and advances the bounded frontier and compressed intervals. Both Workerd authorities accepted the original receipt once through two lost acknowledgement phases, both Durable Object restarts and two seven-day windows. Out-of-order delivery bridged acknowledged intervals without advancing across the unresolved first sequence. Conflicting scopes, digests and obsolete sequences were rejected without replaying Activity. A predecessor record without sequence proof was preserved and could not establish a frontier. The four baseline cases failed on premature TTL or accepted guessed identity. All 129 exact focused tests, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. Both actual Workerd modes originally returned an undifferentiated 404 on terminal delivery to an owner-retired Workspace. They now allow the dedicated retired-scope retry to acknowledge only a retained matching receipt and original scope without rewriting Activity, a reservation or other authority. Missing proof keeps the exact pending payload and parks the retry across restart. The authenticated read-only diagnostic shows a bounded list of fixed reasons and receipt digests. Both modes denied unauthenticated and unverifiable identities and retained both original payloads. The known receipt settled once and the unproven receipt did not consume later attempts. All 124 exact focused tests, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed.",
         "runs": [
           {
             "file": "r16-terminal-reserve-baseline.log",
@@ -9712,6 +9713,75 @@
               "todo": 0,
               "pass": 2
             }
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "c7fa56aee8916a9a115e5bfed87ae3a426f7f45443c9dcfb3595d02df117436b"
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "5d22a564f338b941e370954f43673c30d74ecc130ce5849f1f7f6e665e73e83a"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2264,
+            "sha256": "6c2e6610f25c83d165817456efc4685b8623ad61e73fc7299baa12caa5085351"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 29942,
+            "sha256": "3e45be0cccbee34f3033bee0a64026df9c800baacbc7694abaf6f9cb12cbaeb4",
+            "counts": {
+              "tests": 124,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 124
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "cb9bbeacd0dc65ad39cfeacea6f1cd0e3658693cbc9bc0281420b0a6f543a673"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "f567d71df5390a1131f3986da4d3cfbe73e245562d03d04905d80616e02e0793"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r16-retired-baseline.log",
+            "bytes": 4258,
+            "sha256": "afd4350cd48df6a3006dcb3289da014975fedf047e63a500c721a15f99d6f3a4",
+            "counts": {
+              "tests": 2,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 0
+            }
+          },
+          {
+            "file": "r16-retired-exact-route.log",
+            "bytes": 3267,
+            "sha256": "57300a7cfa2c72e54a66030c523119e93f5768d4d11979dab36a8b15f52a39fe",
+            "counts": {
+              "tests": 2,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 0
+            }
           }
         ]
       },
@@ -9829,23 +9899,23 @@
         {
           "id": "R16.11",
           "requirement": "A missing/retired identity is a reconciliation state, not an infinite undifferentiated 404 loop.",
-          "status": "partial",
+          "status": "implemented",
           "commit_refs": "R16.commits",
-          "implementation_evidence": "Privileged Firefox completion outbox distinguishes fixed original-scope denial from temporary route loss.",
+          "implementation_evidence": "Registry distinguishes retired scope from missing proof. Workspace parks bounded reconciliation records across restart and owner diagnostics authorize the exact recognized Workspace.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R16.verification",
-          "blocker": "Exact packaged acceptance and Registry and Workspace missing-identity reconciliation remain open.",
+          "blocker": "Exact packaged end-to-end qualification and recovery when the historical Registry identity cannot be verified remain open.",
           "next_step": "R16.next_step"
         },
         {
           "id": "R16.12",
           "requirement": "Preserve undelivered payload and retry only an explicitly supported retired-scope completion route.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R14, R15, R09",
+          "status": "implemented",
+          "commit_refs": "R16.commits",
+          "implementation_evidence": "Workspace retries the exact receipt only on the explicit retired-scope acknowledgement route and retains unmatched receipts without repeated delivery or new effects.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R16.verification",
+          "blocker": "Exact packaged end-to-end qualification and recovery when the historical Registry identity cannot be verified remain open.",
           "next_step": "R16.next_step"
         },
         {
@@ -26231,6 +26301,96 @@
         "xpi_sha256": "5a74afe2eac22f4d241efc0e3f8b4291ec2919a5a2c95a9b24049725f46d44ad",
         "worker_zip_sha256": "75057f30f455a12b0fb109ab816fc61d07fb9e43c6b91699db097603ed740344",
         "knowledge_zip_sha256": "ff336d2d7d9340e581c6c4964f452188c57e3bc51c4d4bdcbda4ffd9614d5afa"
+      }
+    },
+    {
+      "commit": "f0d669e7619a74167cd412f4275763685cd5bd9a",
+      "tree": "a63ce54454a7725f16e0cbda2ae06ded858fd7a6",
+      "name": "qualify_exact_retired_workspace_reconciliation",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Both actual Workerd modes originally returned an undifferentiated 404 on terminal delivery to an owner-retired Workspace. They now allow the dedicated retired-scope retry to acknowledge only a retained matching receipt and original scope without rewriting Activity, a reservation or other authority. Missing proof keeps the exact pending payload and parks the retry across restart. The authenticated read-only diagnostic shows a bounded list of fixed reasons and receipt digests. Both modes denied unauthenticated and unverifiable identities and retained both original payloads. The known receipt settled once and the unproven receipt did not consume later attempts. All 124 exact focused tests, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. The first unknown-scope fixture received the correct 404 but incorrectly expected a status on an assertion wrapper. The clean exact rerun checks the raw response and passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact full packaged Firefox and activation rollback qualification remain open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1577,
+          "sha256": "c7fa56aee8916a9a115e5bfed87ae3a426f7f45443c9dcfb3595d02df117436b"
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "5d22a564f338b941e370954f43673c30d74ecc130ce5849f1f7f6e665e73e83a"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2264,
+          "sha256": "6c2e6610f25c83d165817456efc4685b8623ad61e73fc7299baa12caa5085351"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 29942,
+          "sha256": "3e45be0cccbee34f3033bee0a64026df9c800baacbc7694abaf6f9cb12cbaeb4",
+          "counts": {
+            "tests": 124,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 124
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "cb9bbeacd0dc65ad39cfeacea6f1cd0e3658693cbc9bc0281420b0a6f543a673"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "f567d71df5390a1131f3986da4d3cfbe73e245562d03d04905d80616e02e0793"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "r16-retired-baseline.log",
+          "bytes": 4258,
+          "sha256": "afd4350cd48df6a3006dcb3289da014975fedf047e63a500c721a15f99d6f3a4",
+          "counts": {
+            "tests": 2,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 0
+          }
+        },
+        {
+          "file": "r16-retired-exact-route.log",
+          "bytes": 3267,
+          "sha256": "57300a7cfa2c72e54a66030c523119e93f5768d4d11979dab36a8b15f52a39fe",
+          "counts": {
+            "tests": 2,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 0
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "34cc1abc79ecd927bbe44e0817cff318b9376c2cc3084c4c4cecb7c2db2d3e39",
+        "worker_zip_sha256": "3ddc8c260560ae0f3613e6d300b12cb709adda981cc0ebcd547fe0bff8f06c06",
+        "knowledge_zip_sha256": "a5d4ee4eb74af98ef8d95e53a9a50c6c64e039683263fa76e345dee6ce691afc"
       }
     }
   ],
