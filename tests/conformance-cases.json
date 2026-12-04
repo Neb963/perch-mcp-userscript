@@ -1559,6 +1559,14 @@
       "description": "Keep the original response immutable and deny observations without its retained public POST segment"
     },
     {
+      "id": "FETCH-002:packaged-governed-retrieval",
+      "clauses": ["FETCH-002", "FETCH-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-governed-retrieval.test.ts",
+      "name": "REM-R70 packaged Firefox performs approved public GET, POST and read-only import with independent payload readback",
+      "description": "Verify approved HTTPS GET publication, the original POST receipt without replay, and stable public source import against the isolated fixture server."
+    },
+    {
       "id": "FETCH-003:gateway-import",
       "clauses": [
         "FETCH-003"

@@ -194,7 +194,10 @@ function freePort(): Promise<number> {
 }
 
 export async function createBrowserFixture(options: { devPixelsPerPx?: string; packagedWorker?: boolean;
-  failCompletion?: (receipt:unknown)=>boolean } = {}): Promise<BrowserFixture> {
+  failCompletion?: (receipt:unknown)=>boolean;
+  servePublicFixture?: (request:{method:string;path:string;body:string;hasCredentials:boolean})=>{
+    status:number;type:string;body:string;
+  } } = {}): Promise<BrowserFixture> {
   const xpiPath = resolve('dist/perch-mcp-firefox.xpi');
   await readFile(xpiPath);
   const tmp = await mkdtemp(join(tmpdir(), 'perch-ff-browser-'));
@@ -305,6 +308,15 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
     }
     if (host === 'perchance.org') {
       const pathname = new URL(req.url ?? '/', 'https://perchance.org').pathname;
+      if (options.servePublicFixture && ['/fixture-public/get', '/fixture-public/post', '/api/getGeneratorPageData'].includes(pathname)) {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.from(chunk));
+        const reply = options.servePublicFixture({ method: req.method ?? 'GET', path: pathname,
+          body: Buffer.concat(chunks).toString('utf8'), hasCredentials: !!(req.headers.cookie || req.headers.authorization) });
+        res.writeHead(reply.status, { 'content-type': reply.type, 'access-control-allow-origin': '*' });
+        res.end(reply.body);
+        return;
+      }
       const fixtures: Record<string, [number, string]> = {
         '/fixture-gen': [4242, 'fixture-gen'],
         '/fixture-gen-2': [4343, 'fixture-gen-2'],
