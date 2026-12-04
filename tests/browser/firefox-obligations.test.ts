@@ -355,7 +355,7 @@ test(
   'Packaged Firefox QuickJS declarations, restricted publication, budget interruption, chunked FS-005 transfer and PREVIEW-004 diagnostics/syntax/navigation',
   { timeout: 360_000 },
   async (t) => {
-    const h = await createBrowserFixture();
+    const h = await createBrowserFixture({packagedWorker:true});
     try {
       await h.activateInManager();
       await h.openEditor('https://perchance.org/fixture-gen#edit');
@@ -649,6 +649,17 @@ test(
           nextCont = fileEntry.next;
         }
         assert.equal(reassembled, chunkPayload.toString('utf8'));
+        const offset=chunkBytes-2;
+        const binary=await observeReceipt(h,dev.connectorId,dev.accessToken,'read',{
+          target:dev.target,operationKey:key(),files:[{path:'scratch/chunked-browser.txt',encoding:'base64',ifSha256:chunkSha,
+            range:{unit:'bytes',offset,length:5}}],
+        });
+        assert.equal(binary.structuredContent.phase,'SUCCEEDED',JSON.stringify(binary.structuredContent));
+        assert.deepEqual((payloadOf(binary).files as Record<string,unknown>[])[0],{
+          path:'scratch/chunked-browser.txt',encoding:'base64',sha256:chunkSha,totalBytes:chunkPayload.length,
+          returnedBytes:5,offset,content:chunkPayload.subarray(offset,offset+5).toString('base64'),
+          next:{unit:'bytes',offset:offset+5,length:chunkPayload.length-offset-5,ifSha256:chunkSha},
+        });
       });
 
       await t.test('PREVIEW-004/PERF-001 preview diagnostics capture console, runtime error, native syntax, unavailable state and navigation STALE_EPOCH', async () => {

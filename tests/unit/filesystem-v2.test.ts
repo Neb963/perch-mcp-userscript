@@ -5,6 +5,8 @@ import { NativeAdapter } from '../../apps/extension/src/adapter.js';
 import { FilesystemV2, type FilesystemCallScope } from '../../apps/extension/src/filesystem-v2.js';
 import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
 import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { BoundObjectStore } from '../../apps/extension/src/binding-storage.js';
+import { chunkBytes } from '../../apps/extension/src/transfer-state.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import { retainSegmentPermit } from '../../apps/extension/src/segment-invocation.js';
 import type {ResultPublication} from '../../packages/contracts/src/operations-v2.js';
@@ -74,6 +76,50 @@ test('long minified lines continue with digest and same-size edits invalidate th
   const stale = await f.filesystem.read({files: [{path: 'main.pjs', range: page.next, ifSha256: page.sha256}]}, f.scope);
   assert.ok(stale.files[0] && 'error' in stale.files[0]);
   assert.equal(stale.files[0].error?.code, 'STALE_REVISION');
+});
+
+test('REM-R31 Base64 byte ranges verify only intersecting chunks and keep the original manifest reader',async()=>{
+  class ObservedStore extends MemoryStore {
+    chunkReads:string[]=[];
+    override async get<T>(key:string):Promise<T|undefined>{
+      if(key.includes(':chunk:'))this.chunkReads.push(key);
+      return super.get<T>(key);
+    }
+  }
+  const store=new ObservedStore();
+  const f=await fixture(0,store);
+  const objects=new BoundObjectStore(store,f.vfs.scope!,f.vfs.maxBytes);
+  const file=new Uint8Array(16*1024*1024);
+  for(let offset=0;offset<file.length;offset+=chunkBytes)file.fill(offset/chunkBytes,offset,offset+chunkBytes);
+  const path='scratch/target';
+  const contents=Object.fromEntries(Array.from({length:998},(_,index)=>['scratch/file-'+index,'']));
+  contents[path]=bytesToBase64(file);
+  contents['scratch/unrelated']=bytesToBase64(new Uint8Array(256*1024).fill(231));
+  await objects.put('local',new TextEncoder().encode(JSON.stringify({version:1,files:contents,lastHash:'',generation:1})));
+  const sha256=await digest(file),offset=chunkBytes-2;
+  const args={files:[{path,encoding:'base64',range:{unit:'bytes',offset,length:5},ifSha256:sha256}]} as const;
+  store.chunkReads=[];
+  const first=await f.filesystem.run('read',args,f.scope) as {files:Record<string,unknown>[]};
+  assert.deepEqual(first.files[0],{path,encoding:'base64',sha256,totalBytes:file.length,returnedBytes:5,offset,
+    content:bytesToBase64(file.subarray(offset,offset+5)),next:{unit:'bytes',offset:offset+5,length:chunkBytes,ifSha256:sha256}});
+  const addresses=await Promise.all([0,chunkBytes].map(start=>digest(file.subarray(start,start+chunkBytes))));
+  assert.deepEqual(store.chunkReads,addresses.map(address=>`${f.vfs.prefix}:chunk:${address}:${chunkBytes}`));
+
+  const rootKey=f.vfs.prefix+':root:local';
+  const retained=await store.get<{manifestDigest:string;fields:{generation:number}}>(rootKey);
+  assert.match(retained?.manifestDigest??'',/^v1:[a-f0-9]{64}$/);
+  store.chunkReads=[];
+  await store.set(rootKey,{...retained,fields:{...retained!.fields,generation:2}});
+  const corrupt=await f.filesystem.run('read',args,f.scope) as {files:{error:{code:string}}[]};
+  assert.equal(corrupt.files[0]?.error.code,'STORAGE_CORRUPT');
+  assert.deepEqual(store.chunkReads,[]);
+
+  const {manifestDigest:_,...legacy}=retained!;
+  await store.set(rootKey,legacy);
+  const compatible=await f.filesystem.run('read',args,f.scope) as {files:Record<string,unknown>[]};
+  assert.deepEqual(compatible.files,first.files);
+  assert.equal(store.chunkReads.length,Math.ceil(file.length/chunkBytes));
+  assert.deepEqual(await store.get(rootKey),legacy);
 });
 
 test('exact multi-file preflight, zero-byte scratch and protected native rename', async () => {

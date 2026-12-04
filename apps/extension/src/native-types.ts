@@ -18,6 +18,8 @@ export interface PublicationProgress {
 }
 export interface MutationResult { status: 'SUCCEEDED' | 'PARTIAL' | 'UNKNOWN'; revision: string; nativeRevision?: string; committed: string[]; uncertainPaths?: string[]; error?: { code: string; message: string; recovery: string } }
 export interface CapabilityReport { adapterVersion: 1; ready: boolean; identity?: NativeIdentity; sourceRead: boolean; sourceWrite: boolean; sourceWriteBlocked: string[]; nativeSave: boolean; preview: boolean; dirty: boolean; blocked: string[]; liveExternalWritesEnabled: boolean }
+export interface BindingRangeRequest {operationId:string;path:string;offset:number;length:number;manifestDigest:string;ifSha256?:string}
+export interface BindingRangeResult {bytes:Uint8Array;sha256:string;totalBytes:number}
 export interface KeyValueStore {
   get<T>(key: string): Promise<T | undefined>;
   set<T>(key: string, value: T, fence?: TransactionFence): Promise<void>;
@@ -28,6 +30,7 @@ export interface KeyValueStore {
   compareAndDelete?(key:string,expected:unknown,fence?:TransactionFence):Promise<boolean>;
   publishBindingRoot?(prefix:string,epoch:number,name:string,stageId:string,digest:string,
     fence?:TransactionFence,claim?:RootPublicationClaim,transfer?:{id:string;stage?:Transfer}):Promise<boolean>;
+  readBindingRange?(epochPrefix:string,request:BindingRangeRequest):Promise<BindingRangeResult>;
   stageTransfer?(journalKey:string,args:unknown):Promise<unknown>;
   privateCompute?(journalKey:string,args:unknown):Promise<unknown>;
   writePrivate?(journalKey:string,args:unknown):Promise<unknown>;

@@ -95,6 +95,13 @@ function lineOffsets(input: Uint8Array, start: number, count: number): [number, 
   return [from, input.length];
 }
 type ReadItem = FilesystemArgs<'read'>['files'][number];
+function filePage(item:ReadItem,selected:Uint8Array,sha256:string,totalBytes:number,offset:number){
+  const encoding=item.encoding??'utf8';
+  const end=offset+selected.length;
+  return {path:item.path,encoding,sha256,totalBytes,returnedBytes:selected.length,offset,
+    content:encoding==='base64'?bytesToBase64(selected):text(selected),
+    next:end<totalBytes?{unit:'bytes' as const,offset:end,length:Math.min(chunkBytes,totalBytes-end),ifSha256:sha256}:null};
+}
 async function fileResult(item: ReadItem, bytes: Uint8Array, available: number) {
   const sha256 = await digest(bytes);
   if (item.ifSha256 && item.ifSha256 !== sha256) throw new BrowserError('STALE_REVISION', 'Selected file digest changed.');
@@ -110,11 +117,7 @@ async function fileResult(item: ReadItem, bytes: Uint8Array, available: number) 
   if (encoding === 'utf8' && returnedEnd < end)
     while (returnedEnd > offset && (bytes[returnedEnd]! & 0xc0) === 0x80) returnedEnd--;
   if (returnedEnd === offset && end > offset) throw new BrowserError('LIMIT_EXCEEDED', 'Text character does not fit in this page.');
-  const selected = bytes.subarray(offset, returnedEnd);
-  return {path: item.path, encoding, sha256, totalBytes: bytes.length, returnedBytes: selected.length,
-    offset, content: encoding === 'base64' ? bytesToBase64(selected) : text(selected),
-    next: returnedEnd < bytes.length ? {unit: 'bytes' as const, offset: returnedEnd,
-      length: Math.min(chunkBytes, bytes.length - returnedEnd), ifSha256: sha256} : null};
+  return filePage(item,bytes.subarray(offset,returnedEnd),sha256,bytes.length,offset);
 }
 
 export class FilesystemV2 {
@@ -146,12 +149,20 @@ export class FilesystemV2 {
       throw new BrowserError('STALE_REVISION', 'Native source revision changed.');
     const native = full ? new Map(Object.entries(full.files)) :
       nativePaths.length ? await this.vfs.adapter.readSelectedSource(nativePaths) : new Map();
+    const available=Math.floor(inlineBudget/args.files.length);
     const files = [];
     for (const item of args.files) {
       try {
+        if(!nativePath(item.path)&&item.encoding==='base64'&&(!item.range||item.range.unit==='bytes')){
+          const offset=item.range?.offset??0;
+          const length=Math.min(item.range?.length??chunkBytes,Math.max(1,Math.floor(available/2)));
+          const page=await local.readRange(item.path,offset,length,item.ifSha256,scope.operationId);
+          files.push(filePage(item,page.bytes,page.sha256,page.totalBytes,offset));
+          continue;
+        }
         const bytes = nativePath(item.path) ? native.get(item.path) : await local.read(item.path);
         if (!bytes) throw new BrowserError('FILE_NOT_FOUND', 'Selected file does not exist.');
-        files.push(await fileResult(item, bytes, Math.floor(inlineBudget / args.files.length)));
+        files.push(await fileResult(item, bytes, available));
       } catch (error) {
         if (!(error instanceof BrowserError) || error.code === 'STALE_EPOCH' || error.code === 'BINDING_MISMATCH') throw error;
         files.push({path: item.path, error: {code: error.code, message: error.message}});
@@ -492,7 +503,7 @@ export class TransferSession {
       const key = prefix + id + ':meta';
       const stage: Transfer = {...args, target: scope.target, grantId: scope.grantId, start,
         cursor: 0, state: 'OPEN', expiresAt: Date.now() + transferLifetime, chunks: []};
-      await this.vfs.assertLocalRoom(stringByteLength(stage) + key.length + 256);
+      await this.vfs.assertLocalRoom(stringByteLength(stage) + key.length + 256,1);
       await scope.assertCurrent();
       await this.persistTransfer(key, stage);
       return {transferId: id, offset: 0, expiresAt: stage.expiresAt};
@@ -552,7 +563,7 @@ export class TransferSession {
           (stage.cursor + bytes.length !== stage.totalBytes && bytes.length !== chunkBytes))
         throw new BrowserError('INVALID_INPUT', 'Unexpected transfer offset, data or chunk length.');
       if (durable === undefined) {
-        await this.vfs.assertLocalRoom(args.data.length + chunkKey.length + 256);
+        await this.vfs.assertLocalRoom(args.data.length + chunkKey.length + 256,1);
         await scope.assertCurrent();
         stageWindow.check();
         let failure:unknown;

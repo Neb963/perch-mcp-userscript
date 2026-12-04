@@ -37,6 +37,12 @@ export async function executePrivateStaging(store:KeyValueStore,proof:VerifiedOp
   const restricted:KeyValueStore={
     get:async<T>(key:string)=>{if(!within(key))throw new BrowserError('SCOPE_DENIED','Foreign storage scope.');return store.get<T>(key);},
     list:async()=>{const keys=(await store.list()).filter(within);if(keys.length>4096)throw new BrowserError('QUOTA_EXCEEDED','Binding record limit exceeded.');return keys;},
+    ...(store.checkBindingRoom?{async checkBindingRoom(prefix,owner,bytes,count,maxBytes){
+      if(prefix!==bindingPrefix||owner!==epoch)throw new BrowserError('SCOPE_DENIED','Exact staging capacity authority unavailable.');
+      assertDeadline();
+      await store.checkBindingRoom!(prefix,owner,bytes,count,maxBytes);
+      assertDeadline();
+    }}:{}),
     set:async<T>(key:string,value:T,transferFence?:TransactionFence)=>{
       if(!writable(key))throw new BrowserError('SCOPE_DENIED','Private staging cannot write source.');
       await fence();
@@ -52,7 +58,7 @@ export async function executePrivateStaging(store:KeyValueStore,proof:VerifiedOp
     }
   };
   const objects=new BoundObjectStore(restricted,namespace,64*1024*1024);
-  const transfer=new TransferSession({scope:namespace,store:restricted,assertLocalRoom:bytes=>objects.assertStorageRoom(bytes),
+  const transfer=new TransferSession({scope:namespace,store:restricted,assertLocalRoom:(bytes,records)=>objects.assertStorageRoom(bytes,records),
     transferPublicationReceipt:(id,path,prefix=epochPrefix)=>readTransferPublicationReceipt(restricted,namespace,id,path,prefix)});
   await fence();
   try{

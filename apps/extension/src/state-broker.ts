@@ -1,5 +1,5 @@
 import {backupSigningProof,type BackupProof} from './backup-signing.js';
-import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
+import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, utf8, type BindingRangeRequest, type BindingRangeResult, type KeyValueStore } from "./native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
 import { combineTransactionFences,withTransactionFence, type LocalAuthorityGeneration, type TransactionFence } from "./local-authority.js";
 import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope, type VerifiedOperationJournal } from "./storage-scope.js";
@@ -17,7 +17,8 @@ import type { WorkspaceTransitionReceipt } from './editor-manager.js';
 import {isCanonicalUuid,isRetainedUuidText} from '../../../packages/contracts/src/uuid.js';
 import {completionRegistrationSchema,rootPublicationClaimSchema,type RootPublicationClaim} from '../../../packages/contracts/src/operations-v2.js';
 import {encodeTarget} from '../../../packages/contracts/src/target.js';
-import {checkTransfer,transferDeadlineFence,type Transfer} from './transfer-state.js';
+import {checkTransfer,chunkBytes,maxFileBytes,transferDeadlineFence,type Transfer} from './transfer-state.js';
+import {captureElapsedDeadline} from '../../../packages/contracts/src/canonical-operation.js';
 
 /** Narrow extension-internal storage message contract. No arbitrary browser
  * or page API dispatch, no code execution, no screenshot and no external RPC.
@@ -102,8 +103,8 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "operator_stop" | "operator_transition" | "backup_proof" | "publish_root" | "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
-const VALUE_OPERATIONS=new Set<StorageOperation>(['operator_stop','operator_transition','backup_proof','publish_root',
+export type StorageOperation = "operator_stop" | "operator_transition" | "backup_proof" | "publish_root" | "read_range" | "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
+const VALUE_OPERATIONS=new Set<StorageOperation>(['operator_stop','operator_transition','backup_proof','publish_root','read_range',
   'check_binding_room','compute_private','stage_write','write_private','set','journal_set','pin_checkpoint']);
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
@@ -185,6 +186,18 @@ function validRootPublication(value:unknown):value is RootPublicationRequest{
     (row.claim===undefined||rootPublicationClaimSchema.safeParse(row.claim).success)&&
     (row.transferId===undefined||isCanonicalUuid(row.transferId));
 }
+function validReadRange(value:unknown):value is BindingRangeRequest{
+  if(!value||typeof value!=='object'||Array.isArray(value))return false;
+  const row=value as Record<string,unknown>;
+  if(Object.keys(row).some(key=>!['operationId','path','offset','length','manifestDigest','ifSha256'].includes(key))||
+    !isCanonicalUuid(row.operationId)||
+    typeof row.path!=='string'||row.path.length>512||!['scratch/','imports/'].some(prefix=>String(row.path).startsWith(prefix))||
+    typeof row.offset!=='number'||!Number.isSafeInteger(row.offset)||row.offset<0||row.offset>maxFileBytes||
+    typeof row.length!=='number'||!Number.isSafeInteger(row.length)||row.length<1||row.length>chunkBytes||
+    typeof row.manifestDigest!=='string'||!/^v1:[a-f0-9]{64}$/.test(row.manifestDigest)||
+    row.ifSha256!==undefined&&(typeof row.ifSha256!=='string'||!(/^[a-f0-9]{64}$/.test(row.ifSha256))))return false;
+  try{return canonicalPath(row.path)===row.path;}catch{return false;}
+}
 function validBackupRequest(value:unknown):value is {digest:string;signature?:string}{
   if(!value||typeof value!=='object'||Array.isArray(value))return false;
   const row=value as Record<string,unknown>;
@@ -201,7 +214,7 @@ export function parseStateRequest(value: unknown): StateRequest {
     throw invalid();
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || !isCanonicalUuid(row.requestId,4) ||
-      !["operator_stop","operator_transition","backup_proof","publish_root","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
+      !["operator_stop","operator_transition","backup_proof","publish_root","read_range","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
   const valueOp=VALUE_OPERATIONS.has(op);
@@ -223,6 +236,7 @@ export function parseStateRequest(value: unknown): StateRequest {
     if(op==="pin_checkpoint"&&!validPinRequest(row.value))throw invalid();
     if(op==="check_binding_room"&&!validRoomRequest(row.value))throw invalid();
     if(op==="publish_root"&&!validRootPublication(row.value))throw invalid();
+    if(op==='read_range'&&!validReadRange(row.value))throw invalid();
     if(op==="backup_proof"&&!validBackupRequest(row.value))throw invalid();
   }
   let json: string | undefined;
@@ -286,6 +300,41 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
         // claimed inside a page-origin or content message. Missing/corrupt
         // identity must not expose historical foreign-installation data.
         const key=req.key??"";
+        if(req.op==='read_range'){
+          if(!validReadRange(req.value))throw new BrowserError('INVALID_INPUT','Expected an exact Binding byte range.');
+          const {operationId,manifestDigest,path,offset,length,ifSha256}=req.value;
+          const denied=()=>new BrowserError('SCOPE_DENIED','The original read Operation is unavailable.');
+          const readAuthority=async()=>{
+            const proof=await operationJournal(sender,operationId);
+            if(!proof||proof.operationId!==operationId||proof.phase!=='RUNNING'||!proof.mayProgress||
+              !['read','batch'].includes(proof.tool)||!proof.scope.permissions.includes('READ_SOURCE')||
+              !isCanonicalUuid(proof.scope.installationId,4)||proof.scope.expiresAt<=Date.now()||
+              await store.get(PRIVATE_INSTALLATION_ID)!==proof.scope.installationId||!(await authorize(sender,req)))throw denied();
+            return proof;
+          };
+          if(generation&&!generation.session)throw new BrowserError('SCOPE_UNBOUND','The original read Binding is unavailable.');
+          const original=await readAuthority();
+          const expired=captureElapsedDeadline(original.deadlineMs);
+          const {installationId,workspaceId,assignmentGeneration,bindingGeneration,nativeIdentityDigest,epoch}=original.scope;
+          const bindingPrefix=['perch','binding-v2',installationId,workspaceId,assignmentGeneration,bindingGeneration,nativeIdentityDigest].join(':');
+          const epochPrefix=bindingPrefix+':epoch:'+epoch;
+          if(key!==epochPrefix)throw new BrowserError('STALE_EPOCH','The requested range belongs to a different Binding or Epoch.');
+          generation?.session?.fence(original.scope.expiresAt).check();
+          if(expired())throw denied();
+          const objects=new BoundObjectStore(store,{bindingPrefix,epochPrefix,epoch,readOnly:true,assertCurrent:()=>undefined},64*1024*1024);
+          const view=await objects.localView();
+          if(view.manifestDigest!==manifestDigest)
+            throw new BrowserError('STALE_REVISION','The original range manifest is unavailable.');
+          const page=await view.readRange(path,offset,length,ifSha256);
+          const current=await store.get<{manifestDigest?:string}>(epochPrefix+':root:local');
+          if(current?.manifestDigest!==manifestDigest)
+            throw new BrowserError('STALE_REVISION','The range manifest changed during verification.');
+          const now=await readAuthority();
+          if(expired()||!sameStorageAuthority(original.scope,now.scope)||now.grantId!==original.grantId||
+            now.tool!==original.tool||now.deadlineMs!==original.deadlineMs)throw denied();
+          generation?.session?.fence(now.scope.expiresAt).check();
+          return {ok:true,requestId,value:{data:bytesToBase64(page.bytes),sha256:page.sha256,totalBytes:page.totalBytes}};
+        }
         if(req.op==='operator_stop'||req.op==='operator_transition'){
           const command=req.value as StopControlRequest|(TransitionControl&{scopeDigest:string});
           const expected=TRANSITION_PREFIX+command.scopeDigest+':';
@@ -444,7 +493,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           await verify(true);
           return {ok:true,requestId};
         }
-        const globalRequest=req.op!=="backup_proof"&&req.op!=="publish_root"&&req.op!=="check_binding_room"&&req.op!=="list"&&req.op!=="prune_checkpoints"&&req.op!=="pin_checkpoint"&&req.op!=="collect_orphans"&&req.op!=="prune_operations"&&req.op!=="prune_transfers"&&classifyScopedKey(key,req.op,null)==="global";
+        const globalRequest=(req.op==='get'||req.op==='set'||req.op==='delete')&&classifyScopedKey(key,req.op,null)==='global';
         const needsInstallationFence=!globalRequest||
           req.key?.startsWith(BINDING_DATA_PREFIX) ||
           req.key?.startsWith(BACKUP_SIGNING_PREFIX);
@@ -909,7 +958,7 @@ export class BackgroundStateClient implements KeyValueStore {
     const owned=()=>this.lastLease===lease&&this.alias===alias&&this.scopeGeneration===generation;
     const checkReply=()=>{
       if(!scoped||owned())return;
-      const read=op==='get'||op==='list'||op==='journal_get'||op==='check_binding_room';
+      const read=op==='get'||op==='list'||op==='journal_get'||op==='read_range'||op==='check_binding_room';
       throw new BrowserError(read?'STALE_EPOCH':'STORAGE_EFFECT_UNKNOWN',
         'The original storage session was replaced while its request was pending.');
     };
@@ -959,6 +1008,20 @@ export class BackgroundStateClient implements KeyValueStore {
         (response.found && !hasOwn(response,"value")))
       throw new BrowserError("STORAGE_CORRUPT","Invalid extension storage read response.");
     return (response.found ? response.value : undefined) as T | undefined;
+  }
+  async readBindingRange(epochPrefix:string,request:BindingRangeRequest):Promise<BindingRangeResult>{
+    if(this.alias?.epochPrefix!==epochPrefix)
+      throw new BrowserError('BINDING_MISMATCH','Byte ranges require the exact current Binding.');
+    const reply=await this.ask('read_range',epochPrefix,request);
+    const row=reply.ok?reply.value as {data?:unknown;sha256?:unknown;totalBytes?:unknown}|null:undefined;
+    if(!row||typeof row.data!=='string'||row.data.length>4*Math.ceil(request.length/3)||
+      typeof row.sha256!=='string'||!/^[a-f0-9]{64}$/.test(row.sha256)||request.ifSha256&&row.sha256!==request.ifSha256||
+      typeof row.totalBytes!=='number'||!Number.isSafeInteger(row.totalBytes)||row.totalBytes<request.offset||row.totalBytes>maxFileBytes)
+      throw new BrowserError('STORAGE_CORRUPT','The Binding range acknowledgement is invalid.');
+    const bytes=base64ToBytes(row.data);
+    if(bytes.length!==Math.min(request.length,row.totalBytes-request.offset)||bytesToBase64(bytes)!==row.data)
+      throw new BrowserError('STORAGE_CORRUPT','The Binding range bytes differ from the original acknowledgement.');
+    return {bytes,sha256:row.sha256,totalBytes:row.totalBytes};
   }
   async set<T>(key:string,value:T):Promise<void> {await this.ask("set",key,value);}
   async operatorStop(scopeDigest:string,workspaceId:string,action:WorkspaceStopAction):Promise<boolean>{

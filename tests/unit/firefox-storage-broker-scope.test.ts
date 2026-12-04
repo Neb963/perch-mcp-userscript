@@ -168,6 +168,60 @@ test('REM-R30 the root broker atomically binds scratch publication to the origin
   assert.deepEqual(await (await objects.localView()).read('scratch/a'),data);
 });
 
+test('REM-R31 the range broker verifies exactly two fresh proofs and discloses no bytes after revocation',async()=>{
+  class RangeStore extends MemoryStore {
+    chunks:string[]=[];
+    override async get<T>(key:string):Promise<T|undefined>{
+      if(key.includes(':chunk:'))this.chunks.push(key);
+      return super.get<T>(key);
+    }
+  }
+  const store=new RangeStore();
+  await store.set('perch:installation-id',installation);
+  const epochPrefix=key().slice(0,-':root:local'.length),bindingPrefix=epochPrefix.split(':epoch:')[0]!;
+  const objects=new BoundObjectStore(store,{epochPrefix,bindingPrefix,epoch:scope.epoch,readOnly:false,assertCurrent:()=>undefined},64*1024*1024);
+  await objects.put('local',utf8.encode(JSON.stringify({version:1,files:{'scratch/target':'AAEC','scratch/unrelated':'Mw=='},generation:1})));
+  const {manifestDigest}=await objects.localView();
+  assert.ok(manifestDigest);
+  let proofs=0,revokeAt=0;
+  const operationId=crypto.randomUUID(),grantId=crypto.randomUUID(),deadlineMs=Date.now()+60_000;
+  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:handler=>listeners.push(handler)},
+    sendMessage:async message=>listeners[0]!(message,sender)};
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>{
+    throw new Error('Range reads must use original Operation authority.');
+  },async()=>null,async(_sender,requested)=>requested!==operationId||++proofs===revokeAt?null:{
+    operationId,grantId,deadlineMs,scope:{...scope,expiresAt:Date.now()+5_000},tool:'read',phase:'RUNNING',
+    mayProgress:true,terminalDigest:null,
+  });
+  const send=(value:Record<string,unknown>,prefix=epochPrefix)=>runtime.sendMessage({type:'PERCH_EXTENSION_STORE_V1',op:'read_range',
+    key:prefix,requestId:crypto.randomUUID(),value}) as Promise<{ok:boolean;code?:string;value?:unknown}>;
+  const request={operationId,path:'scratch/target',offset:1,length:2,manifestDigest};
+  const hash=await digest(Uint8Array.of(0,1,2));
+  const chunk=epochPrefix+':chunk:'+hash+':3';
+  store.chunks=[];
+  assert.deepEqual((await send(request)).value,{data:'AQI=',sha256:hash,totalBytes:3});
+  assert.equal(proofs,2);
+  assert.deepEqual(store.chunks,[chunk]);
+
+  store.chunks=[];proofs=0;revokeAt=2;
+  const late=await send(request);
+  assert.equal(late.code,'SCOPE_DENIED');
+  assert.equal(late.value,undefined);
+  assert.equal(proofs,2);
+  assert.deepEqual(store.chunks,[chunk]);
+
+  store.chunks=[];proofs=0;revokeAt=1;
+  assert.equal((await send(request)).code,'SCOPE_DENIED');
+  assert.deepEqual(store.chunks,[]);
+  revokeAt=0;
+  assert.equal((await send({...request,operationId:crypto.randomUUID()})).code,'SCOPE_DENIED');
+  assert.equal((await send(request,epochPrefix.replace(':wsA:',':wsB:'))).code,'STALE_EPOCH');
+  assert.equal((await send({...request,path:'main.pjs'})).code,'INVALID_INPUT');
+  assert.equal((await send({...request,manifestDigest:'v1:'+'0'.repeat(64)})).code,'STALE_REVISION');
+  assert.deepEqual(store.chunks,[]);
+});
+
 test("broker denies foreign get/set/delete/list and retains current functionality and old Epoch Holds",async()=>{
  const store=new MemoryStore();
  await store.set("perch:installation-id",installation);
@@ -653,6 +707,47 @@ test("Private staging checks the admitted deadline after fresh authorization bef
    assert.equal(await store.get(evidenceKey),expiry==="before-retention"?"retained":undefined);
    assert.ok(!(await store.list()).some(k=>k.includes(":transfer:")));
  }
+});
+
+test('REM-R31 privately staged chunks check only their exact physical ledger delta',async()=>{
+  const {executePrivateStaging}=await import('../../apps/extension/src/private-staging.js');
+  let chunkPhase=false,quotaFull=false;
+  const checks:Array<{prefix:string;owner:number;bytes:number;count:number}>=[];
+  class MeteredStore extends MemoryStore {
+    override async list(){
+      assert.equal(chunkPhase,false,'A queued chunk cannot enumerate the Binding inventory to check capacity.');
+      return super.list();
+    }
+    async checkBindingRoom(prefix:string,owner:number,bytes:number,count:number){
+      checks.push({prefix,owner,bytes,count});
+      if(quotaFull)throw new BrowserError('QUOTA_EXCEEDED','Synthetic full Binding ledger.');
+    }
+  }
+  const store=new MeteredStore(),grantId=crypto.randomUUID();
+  const execute=async(args:unknown)=>{
+    const now=Date.now();
+    return executePrivateStaging(store,{operationId:crypto.randomUUID(),grantId,
+      scope:{...scope,permissions:['WRITE_SOURCE'],expiresAt:now+5_000},tool:'write',phase:'RUNNING',mayProgress:true,
+      deadlineMs:now+60_000,terminalDigest:null,
+      staging:{argsDigest:await digest(canonicalOperationValue(args)),operationKey:`k2.${now}.${crypto.randomUUID()}`,recoveryOnly:false}},
+    args,async()=>undefined);
+  };
+  const {transferId}=await execute({mode:'start',path:'scratch/fixture',totalBytes:3,encoding:'utf8',
+    ifAbsent:true,sha256:await digest(utf8.encode('abc'))}) as {transferId:string};
+  const bindingPrefix=key().split(':epoch:')[0]!;
+  const keyStem=key().replace('root:local','transfer:'+transferId);
+  const initial=await store.get(keyStem+':meta');
+  const request={mode:'chunk',transferId,offset:0,data:'YWJj'};
+  chunkPhase=true;quotaFull=true;
+  await assert.rejects(execute(request),{code:'QUOTA_EXCEEDED'});
+  assert.equal(await store.get(keyStem+':chunk:0'),undefined);
+  assert.deepEqual(await store.get(keyStem+':meta'),initial);
+  quotaFull=false;
+  assert.deepEqual(await execute(request),{offset:3});
+  assert.deepEqual(await execute(request),{offset:3});
+  const delta={prefix:bindingPrefix,owner:scope.epoch,bytes:4+(keyStem+':chunk:0').length+256,count:1};
+  assert.deepEqual(checks.slice(1),[delta,delta]);
+  assert.equal(await store.get(keyStem+':chunk:0'),'YWJj');
 });
 
 test('REM-R30 private staging crosses proof expiry intervals without extending the durable stage lifetime',async t=>{

@@ -1647,6 +1647,22 @@
       "description": "Unit conformance verification for FS-001:invalid-paths"
     },
     {
+      "id": "FS-001:private-range-bounds",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R31 Base64 byte ranges verify only intersecting chunks and keep the original manifest reader",
+      "description": "Read two exact physical chunks out of a 16 MiB file and 1,000 entries."
+    },
+    {
+      "id": "FS-001:private-range-proof",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R31 the range broker verifies exactly two fresh proofs and discloses no bytes after revocation",
+      "description": "Count fresh proofs and verify that early and late revocation disclose no range bytes."
+    },
+    {
       "id": "FS-002:atomic-preflight",
       "clauses": [
         "FS-002"
@@ -1828,6 +1844,14 @@
       "file": "tests/browser/firefox-transaction-fence.test.ts",
       "name": "REM-R30 Firefox expires an original transfer inside the strict scratch root transaction",
       "description": "Confirm the strict transaction abort and exact retained stage and chunk in Firefox."
+    },
+    {
+      "id": "FS-005:exact-stage-ledger-delta",
+      "clauses": ["FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R31 privately staged chunks check only their exact physical ledger delta",
+      "description": "Test the original capacity counters without scanning retained bytes and reject a full ledger."
     },
     {
       "id": "FS-005:pre-effect-restart",

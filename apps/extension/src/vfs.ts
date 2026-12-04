@@ -504,10 +504,10 @@ export class VirtualFileSystem {
     if (this.scope?.readOnly) throw new BrowserError('SCOPE_DENIED', 'Binding storage is read-only.');
     await this.scope?.assertCurrent();
   }
-  async assertLocalRoom(additionalBytes: number) {
+  async assertLocalRoom(additionalBytes: number,additionalRecords=0) {
     if (!(this.chunks instanceof BoundObjectStore))
       throw new BrowserError('INCOMPATIBLE_VERSION', 'A scoped Binding lease is required.');
-    await this.chunks.assertStorageRoom(additionalBytes);
+    await this.chunks.assertStorageRoom(additionalBytes,additionalRecords);
   }
   async localView() {
     if (!(this.chunks instanceof BoundObjectStore))

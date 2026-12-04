@@ -1,4 +1,5 @@
 import { validGeneration } from '../../../packages/contracts/src/target.js';
+import { canonicalOperationJson } from '../../../packages/contracts/src/canonical-operation.js';
 import type { RootPublicationClaim } from '../../../packages/contracts/src/operations-v2.js';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, utf8, type KeyValueStore } from './native-types.js';
@@ -41,7 +42,8 @@ export async function resolveBindingStorage(identity: BindingStorageIdentity,
 
 interface ChunkRef { sha256: string; bytes: number; epoch?: number }
 interface FileRef { sha256: string; bytes: number; chunks: ChunkRef[] }
-interface ObjectRoot { version: 2 | 3; sourceHash: string; sourceBytes: number; fields: Record<string, unknown>; files: Record<string, FileRef>; publication?: {version:1;stageId:string;epoch:number} }
+interface ObjectRoot { version: 2 | 3; sourceHash: string; sourceBytes: number; fields: Record<string, unknown>; files: Record<string, FileRef>;
+  publication?: {version:1;stageId:string;epoch:number}; manifestDigest?:string }
 interface StagingRoot {
   objectName?: string; phase?: 'STAGING' | 'PUBLISHING' | 'PUBLISHED';
   operationId?:string;
@@ -84,6 +86,8 @@ function parseRoot(root: unknown, epoch: number): ObjectRoot {
   if (row.publication !== undefined && (!row.publication || row.publication.version !== 1 ||
       typeof row.publication.stageId !== 'string' || !stageIdPattern.test(row.publication.stageId) || row.publication.epoch !== epoch))
     return failCorrupt('Invalid Binding publication receipt.');
+  if(row.manifestDigest!==undefined&&(typeof row.manifestDigest!=='string'||!/^v1:[a-f0-9]{64}$/.test(row.manifestDigest)))
+    return failCorrupt('Invalid Binding manifest digest.');
   for (const [path, file] of Object.entries(row.files)) {
     let canonical: string;
     try { canonical = canonicalPath(path); }
@@ -100,6 +104,11 @@ function parseRoot(root: unknown, epoch: number): ObjectRoot {
     }
   }
   return row;
+}
+
+async function manifestDigest(bindingPrefix:string,epoch:number,name:string,root:ObjectRoot):Promise<string>{
+  const {manifestDigest:_,...manifest}=root;
+  return 'v1:'+await digest(canonicalOperationJson([bindingPrefix,epoch,name,manifest]));
 }
 
 /** Structural receipt check for atomic checkpoint retirement. No source bytes
@@ -367,20 +376,58 @@ export class BoundObjectStore {
       .sort(([a], [b]) => String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0)));
     const generation = root?.fields.generation ?? 0;
     if (!validGeneration(generation)) return failCorrupt('Invalid Binding local revision.');
+    const requireFile=(path:string)=>{
+      const file=root?.files[canonicalPath(path)];
+      if(!file)throw new BrowserError('FILE_NOT_FOUND','Binding-local file does not exist.');
+      return file;
+    };
+    const read=async(path:string)=>{
+      const reference=requireFile(path);
+      const bytes=new Uint8Array(reference.bytes);
+      let offset=0;
+      for(const ref of reference.chunks){
+        bytes.set(await this.readChunk(ref,location!.epoch),offset);
+        offset+=ref.bytes;
+      }
+      if(await digest(bytes)!==reference.sha256)return failCorrupt('Binding file digest differs.');
+      return bytes;
+    };
+    let verifiedManifest:Promise<boolean>|undefined;
     return {
       revision: {value: generation + ':' + value, verified: true as const},
+      manifestDigest:root?.manifestDigest,
       files,
-      read: async (path: string) => {
-        const reference = root?.files[canonicalPath(path)];
-        if (!reference) throw new BrowserError('FILE_NOT_FOUND', 'Binding-local file does not exist.');
-        const bytes = new Uint8Array(reference.bytes);
-        let offset = 0;
-        for (const chunk of reference.chunks) {
-          bytes.set(await this.readChunk(chunk, location!.epoch), offset);
-          offset += chunk.bytes;
+      read,
+      readRange:async(path:string,offset:number,length:number,ifSha256?:string,operationId?:string)=>{
+        if(!validGeneration(offset)||!Number.isSafeInteger(length)||length<1||length>chunkSize)
+          throw new BrowserError('INVALID_INPUT','Expected a bounded byte range.');
+        const reference=requireFile(path);
+        if(offset>reference.bytes)throw new BrowserError('INVALID_INPUT','Byte range starts beyond the file.');
+        const end=Math.min(reference.bytes,offset+length);
+        const sha256=reference.sha256,totalBytes=reference.bytes;
+        const {root,epoch}=location!;
+        if(root.manifestDigest&&epoch===this.scope.epoch&&isCanonicalUuid(operationId)&&this.store.readBindingRange)
+          return this.store.readBindingRange(this.scope.epochPrefix,{operationId,path,offset,length,manifestDigest:root.manifestDigest,
+            ...(ifSha256?{ifSha256}:{})});
+        if(root.manifestDigest&&!(await (verifiedManifest??=manifestDigest(this.scope.bindingPrefix,epoch,'local',root)
+          .then(digest=>digest===root.manifestDigest))))
+          return failCorrupt('Binding manifest digest differs.');
+        if(ifSha256&&ifSha256!==sha256)throw new BrowserError('STALE_REVISION','Selected file digest changed.');
+        if(!root.manifestDigest)return {sha256,totalBytes,bytes:(await read(path)).subarray(offset,end)};
+
+        const bytes=new Uint8Array(end-offset);
+        if(end>offset){
+          const first=Math.floor(offset/chunkSize),last=Math.floor((end-1)/chunkSize);
+          let outputOffset=0;
+          for(let index=first;index<=last;index++){
+            const chunk=await this.readChunk(reference.chunks[index]!,epoch);
+            const base=index*chunkSize;
+            const selected=chunk.subarray(Math.max(0,offset-base),Math.min(chunk.length,end-base));
+            bytes.set(selected,outputOffset);
+            outputOffset+=selected.length;
+          }
         }
-        if (await digest(bytes) !== reference.sha256) return failCorrupt('Binding file digest differs.');
-        return bytes;
+        return {sha256,totalBytes,bytes};
       },
     };
   }
@@ -491,6 +538,7 @@ export class BoundObjectStore {
       fields: { ...raw, files: null }, files,
       ...(this.store.publishBindingRoot ? {publication:{version:1,stageId,epoch:this.scope.epoch}} : {}) };
     const pendingKey = this.prefix + 'stage:' + stageId;
+    root.manifestDigest=await manifestDigest(this.scope.bindingPrefix,this.scope.epoch,name,root);
     const stage: StagingRoot = {objectName:name, phase:'STAGING', root,
       ...(this.store.publishBindingRoot&&isCanonicalUuid(operationId)?{operationId}:{}),
       ...(previous ? {previous: previous.root, previousEpoch: previous.epoch} : {})};
