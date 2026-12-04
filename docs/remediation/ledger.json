@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "97852c7369098a9578aa33e6da63600ec82b9be2",
-    "tree": "62d99f463a8416d952c14eeca3a5913b1abbf139"
+    "commit": "3e368f70bbef25a1a77d905a45d2401d5dac046c",
+    "tree": "d986ca125ea00799977f299ec2985ec9a91bf974"
   },
   "release": {
     "merged": false,
@@ -7104,7 +7104,8 @@
         "f336e6e9b5ca65e86e6bd69ae733915a95d91790",
         "0399881ff97093a441e9b8617df2bf2062cd6459",
         "ae2bb93611ab79c595b4c36dac711bba72ad481a",
-        "a2b2f1fdc4b58b59648a096d15b94c0ac3667af0"
+        "a2b2f1fdc4b58b59648a096d15b94c0ac3667af0",
+        "3e368f70bbef25a1a77d905a45d2401d5dac046c"
       ],
       "regression_namespace": "REM-R14",
       "acceptance": "Fault each journal write, revoke/pause immediately after each effect, lose terminal request/response/ACK, restart content and background, then replay the exact receipt. Assert at most one effect, durable original phase/progress, exact acknowledgement, continued independent work and no unauthorized payload disclosure. Forged completion capabilities and widened fields must fail. Inject malformed envelopes, a failed initial RUNNING ACK and completion-only attempts to read source, renew a lease, obtain a segment or append another Grant's evidence.",
@@ -7136,7 +7137,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. The 162-case checkpoint verifies preallocated browser observation capacity, exact original-document append, immutable recovery receipts, capacity rejection across restart, and actual signed Gateway retries after UNKNOWN and PARTIAL. Version 1 receipts remain readable. The new dual-receipt record requires a compatible XPI while protected evidence remains pending. The complete packaged fault and rollback matrix remains open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The exact e04a9f9 GitHub log for run 47391696219 recorded a passing packaged Pause, Grant revocation and restart receipt test. The browser tier exceeded its old outer time limit without producing a full manifest. The two-receipt schedule and all final gates remain open. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The baseline exhausted all eight wake delivery slots on already acknowledged records with missing journals after restart, preventing an independent receipt from being sent. The repaired outbox retains those exact bodies and acknowledgement digests for owner recovery and parks their retry schedule. The ninth receipt was delivered and projected independently. All 41 focused tests passed. Typecheck, clean build, artifact verification, Worker dry run and static specification mapping passed. GitHub run 47397230240 at exact 7939f66 logged passes for both the original R14 Pause, Grant revocation and restart receipt and the R15 Firefox late verified receipt following the Worker deadline UNKNOWN, including loss of the first observation acknowledgement. The run hit the old outer deadline before complete Browser inventory. The later owner archive, two-receipt schedule and exact final package pair remain open. A retained accepted receipt could project altered bytes after a restart. Matching legacy intent metadata alone could also keep contradictory or malformed journal rows due and block independent delivery. Firefox now rechecks the exact acknowledged result and the stored body digest before projection. Permanent conflicts retain the journal, receipt and acknowledgement for owner recovery. Transient errors retain the retry path. Both baseline regressions failed, and all 29 focused tests and typecheck passed. A combined restricted-compute and outbox test interrupts the real private-write broker after durable native dispatch. Fresh broker and outbox instances share retained storage only. The original token cannot resume execution, the outbox emits one UNKNOWN at the exact deadline, and the original source root and dispatch checkpoint stay intact. The focused run passed 31 cases. Typecheck passed. Packaged Firefox acceptance remains open. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Authenticated hosted run 47405778518 at exact a32659b passed the sealed browser case. The packaged receipt delivered after owner Pause, Grant revocation and restart. Firefox previously deleted the compacted terminal metadata when the journal disappeared and the retained acknowledgement digest was malformed. The regression failed before the repair. The reader now validates the exact acknowledgement representation and retains unverified summaries without redelivering them. Run 47414049770 passed real Firefox completion after Pause, Grant revocation and restart. The exact two-receipt fixture additionally recovered a synthesized primary while waiting for one Save, retained its original provider action count, and retried the late receipt without rerunning the action. The required packaged Firefox matrix now also holds an invoked synthetic Save while its primary recovered UNKNOWN is acknowledged. Setup pauses the background and the original Grant is revoked before the native response or the later independent fallback readback can return. The same still-present editor document must submit the late receipt. The fixture checks one native Save, exact scope and unchanged canonical receipt, then loses the first late acknowledgement and verifies the identical replay after restart and the owner archive. The exact local Firefox run stopped before Setup because its first content tab crashed. Typecheck, clean build, packaged artifact checks and isolated Worker dry run passed.",
+        "observed": "Exact late observations passed Workerd after release and Grant revocation. Packaged Firefox and Gateway resent identical durable receipts after Pause, revocation and restart. Focused checks preserve verified POST and grouped progress, reject downgrades and accept identical local duplicates after compaction. Fifty-three checks cover serial alarm replacement and a lost registration. Eighty-three focused and 89 broader regressions cover terminal projection. Fifty-five additional checks preserve contradictory evidence without starving independent valid receipts after restart. The 120-case run verifies that an oversized optional result cannot discard the verified terminal effect or ordered progress. A separate 49-case run proved a lost restricted session retains UNKNOWN. The 162-case checkpoint verifies preallocated browser observation capacity, exact original-document append, immutable recovery receipts, capacity rejection across restart, and actual signed Gateway retries after UNKNOWN and PARTIAL. Version 1 receipts remain readable. The new dual-receipt record requires a compatible XPI while protected evidence remains pending. The complete packaged fault and rollback matrix remains open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The exact e04a9f9 GitHub log for run 47391696219 recorded a passing packaged Pause, Grant revocation and restart receipt test. The browser tier exceeded its old outer time limit without producing a full manifest. The two-receipt schedule and all final gates remain open. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The baseline exhausted all eight wake delivery slots on already acknowledged records with missing journals after restart, preventing an independent receipt from being sent. The repaired outbox retains those exact bodies and acknowledgement digests for owner recovery and parks their retry schedule. The ninth receipt was delivered and projected independently. All 41 focused tests passed. Typecheck, clean build, artifact verification, Worker dry run and static specification mapping passed. GitHub run 47397230240 at exact 7939f66 logged passes for both the original R14 Pause, Grant revocation and restart receipt and the R15 Firefox late verified receipt following the Worker deadline UNKNOWN, including loss of the first observation acknowledgement. The run hit the old outer deadline before complete Browser inventory. The later owner archive, two-receipt schedule and exact final package pair remain open. A retained accepted receipt could project altered bytes after a restart. Matching legacy intent metadata alone could also keep contradictory or malformed journal rows due and block independent delivery. Firefox now rechecks the exact acknowledged result and the stored body digest before projection. Permanent conflicts retain the journal, receipt and acknowledgement for owner recovery. Transient errors retain the retry path. Both baseline regressions failed, and all 29 focused tests and typecheck passed. A combined restricted-compute and outbox test interrupts the real private-write broker after durable native dispatch. Fresh broker and outbox instances share retained storage only. The original token cannot resume execution, the outbox emits one UNKNOWN at the exact deadline, and the original source root and dispatch checkpoint stay intact. The focused run passed 31 cases. Typecheck passed. Packaged Firefox acceptance remains open. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Authenticated hosted run 47405778518 at exact a32659b passed the sealed browser case. The packaged receipt delivered after owner Pause, Grant revocation and restart. Firefox previously deleted the compacted terminal metadata when the journal disappeared and the retained acknowledgement digest was malformed. The regression failed before the repair. The reader now validates the exact acknowledgement representation and retains unverified summaries without redelivering them. Run 47414049770 passed real Firefox completion after Pause, Grant revocation and restart. The exact two-receipt fixture additionally recovered a synthesized primary while waiting for one Save, retained its original provider action count, and retried the late receipt without rerunning the action. The required packaged Firefox matrix now also holds an invoked synthetic Save while its primary recovered UNKNOWN is acknowledged. Setup pauses the background and the original Grant is revoked before the native response or the later independent fallback readback can return. The same still-present editor document must submit the late receipt. The fixture checks one native Save, exact scope and unchanged canonical receipt, then loses the first late acknowledgement and verifies the identical replay after restart and the owner archive. The exact local Firefox run stopped before Setup because its first content tab crashed. Typecheck, clean build, packaged artifact checks and isolated Worker dry run passed. The preceding Firefox controller invoked a synthetic tool from a foreign filesystem scope after accepting an otherwise matching lease envelope. The operation-local guard now checks exact Workspace, Epoch, Assignment and Binding before it opens a journal or acknowledges RUNNING. Privileged Firefox also rejects a noncanonical Operation ID before attempting an original journal. The malformed and foreign envelopes create no record, reply or effect. Independent valid work stays live. All 131 exact focused checks, typecheck, clean package checks, static mapping and Worker dry run passed.",
         "runs": [
           {
             "file": "r14-supervision-typecheck.log",
@@ -7734,6 +7735,83 @@
             "file": "static.json",
             "bytes": 266234,
             "sha256": "5cd42da4aef3659e93b6d0e1ce2e95bf3ab79c1730661ef2477fa7d5dd92e609"
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "5171b49413b5d27f5f2302649b586b27db7d3c38f112940a148b3290cb7a229a",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "1caf3a7c45458de72b1d75febc5dca26d01f5ace8b1199e53589d0c22e7a1334"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "4f9dd5f55818aef618055cc905f0fa8da4358603674088aef57104db7e74922e"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 29237,
+            "sha256": "60c0335127d2e62b84c97778514542bb57a22db94e385b3dd8bfb40de694b1cf",
+            "counts": {
+              "tests": 131,
+              "pass": 131,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "c8205fec2b7eeb2a4b101670f64585b5360e5f30cb47c40fb79b88f8c272e604"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "8576785a530b59a4f7dbe06c813e3604383ed72186d66d252a1e6a650cfcdbd1"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r14-vfs-scope-baseline.log",
+            "bytes": 1074,
+            "sha256": "945fd6d8f0c921b2c10c39cc531d87bcffb6aa48de11014ebc416ee79d2fc5d6",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r14-vfs-scope-focused.log",
+            "bytes": 13585,
+            "sha256": "e58f2a09c5ccafc046771e22295308464a8a2976ca3c00db5c2071a23bab17b6",
+            "counts": {
+              "tests": 63,
+              "pass": 63,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -7906,12 +7984,12 @@
         {
           "id": "R14.16",
           "requirement": "Supervise envelope parsing, exact identity validation, initial journal write, RUNNING acknowledgement, execution, terminal persistence and reply handling within the Operation boundary. An invalid or mismatched envelope cannot manufacture a receipt for another Operation.",
-          "status": "partial",
+          "status": "implemented",
           "commit_refs": "R14.commits",
-          "implementation_evidence": "apps/extension/src/controller.ts and tests/unit/remediation-execution-baseline.test.ts",
+          "implementation_evidence": "The complete operation-local boundary validates the active Workspace, Assignment, Binding and Epoch before journal work. Tests reject a foreign VFS snapshot, malformed envelope, failed journal setup, mismatched RUNNING acknowledgement and digest mismatch while later operations continue.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R14.verification",
-          "blocker": "Clause implementation or independent acceptance pending.",
+          "blocker": "Exact full packaged acceptance across original document, restart and scope loss remains open.",
           "next_step": "R14.next_step"
         },
         {
@@ -29369,6 +29447,104 @@
         "xpi_sha256": "dc1bf9326a6511bcf3eeab96c63f0b07853d117538f62387341dc6cff0ae6a37",
         "worker_zip_sha256": "aa7a45f7c5182bc27e29e78229ed4c376ad7e24f119b9b16da86df2532bf40ac",
         "knowledge_zip_sha256": "e68e48ef6b1a4a5bf0542540e500caaab9fb761697f80a002ceac57f1d8393ef"
+      }
+    },
+    {
+      "commit": "3e368f70bbef25a1a77d905a45d2401d5dac046c",
+      "tree": "d986ca125ea00799977f299ec2985ec9a91bf974",
+      "name": "validate_original_vfs_before_operation_journal",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The preceding Firefox controller invoked a synthetic tool from a foreign filesystem scope after accepting an otherwise matching lease envelope. The operation-local guard now checks exact Workspace, Epoch, Assignment and Binding before it opens a journal or acknowledges RUNNING. Privileged Firefox also rejects a noncanonical Operation ID before attempting an original journal. The malformed and foreign envelopes create no record, reply or effect. Independent valid work stays live. All 131 exact focused checks, typecheck, clean package checks, static mapping and Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged acceptance remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1577,
+          "sha256": "5171b49413b5d27f5f2302649b586b27db7d3c38f112940a148b3290cb7a229a",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "1caf3a7c45458de72b1d75febc5dca26d01f5ace8b1199e53589d0c22e7a1334"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "4f9dd5f55818aef618055cc905f0fa8da4358603674088aef57104db7e74922e"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 29237,
+          "sha256": "60c0335127d2e62b84c97778514542bb57a22db94e385b3dd8bfb40de694b1cf",
+          "counts": {
+            "tests": 131,
+            "pass": 131,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "c8205fec2b7eeb2a4b101670f64585b5360e5f30cb47c40fb79b88f8c272e604"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "8576785a530b59a4f7dbe06c813e3604383ed72186d66d252a1e6a650cfcdbd1"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "r14-vfs-scope-baseline.log",
+          "bytes": 1074,
+          "sha256": "945fd6d8f0c921b2c10c39cc531d87bcffb6aa48de11014ebc416ee79d2fc5d6",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r14-vfs-scope-focused.log",
+          "bytes": 13585,
+          "sha256": "e58f2a09c5ccafc046771e22295308464a8a2976ca3c00db5c2071a23bab17b6",
+          "counts": {
+            "tests": 63,
+            "pass": 63,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "cbdf2f712464e45f7e105fc223015a2167559ec4c7162c28a8edb7b6f0d4e345",
+        "worker_zip_sha256": "44c8091782aa7b6e68da929285c2bc0eb1c69a51d8ffb6c468f211c37b5c759a",
+        "knowledge_zip_sha256": "cd437676ac4e485e1ae5e262778891b18b42c424902b6b44475b23cb75a94608"
       }
     }
   ],
