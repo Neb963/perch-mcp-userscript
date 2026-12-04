@@ -88,16 +88,18 @@ export class Registry extends BaseRegistry {
     const m=metrics(); super(wrappedState(state,m),discoveryEnv(env)); this.fixtureMetrics=m;
   }
   async fetch(request: Request): Promise<Response> {
-    if (new URL(request.url).pathname === '/__fixture_metrics') return Response.json(this.fixtureMetrics);
+    const path=new URL(request.url).pathname;
+    if (path === '/__fixture_metrics') return Response.json(this.fixtureMetrics);
     this.fixtureMetrics.requests++;
     const at=performance.now();
     try {
-      if(new URL(request.url).pathname==='/internal/v2/discover'&&request.headers.get('X-Fixture-Discovery-Trace')==='1') {
+      if(path==='/internal/v2/discover'&&request.headers.get('X-Fixture-Discovery-Trace')==='1') {
         const trace:DiscoveryTrace={statements:[],workspaceLookups:0};
         const response=await discoveryTrace.run(trace,()=>super.fetch(request));
         const result=await response.json() as Record<string,unknown>;
         return Response.json({...result,fixtureTrace:trace},{status:response.status});
       }
+      if(path==='/internal/config')return await requestSql.run(this.fixtureMetrics,()=>super.fetch(request));
       return await super.fetch(request);
     } finally {this.fixtureMetrics.wallMs+=performance.now()-at;}
   }
