@@ -200,6 +200,7 @@ test('REM-R15 packaged Firefox retains a recovered primary and a later original-
     type Ack={operationId:string;phase:string;receiptDigest:string;terminalAccepted:boolean;observationAccepted?:boolean};
     const submitted:Completion[]=[],acks:Ack[]=[],writes:string[]=[];
     let finishSave!:()=>void,saved=before,publicReadbacks=0;
+    let lostLateAcknowledgement=false,replayAfterRestart=false,postRestartLateRequests=0;
     const nativeReply=new Promise<void>(resolve=>{finishSave=resolve;});
     const h=await createBrowserFixture({packagedWorker:true,nativeSaveFixture:true,
       async servePublicFixture(request){
@@ -217,12 +218,19 @@ test('REM-R15 packaged Firefox retains a recovered primary and a later original-
         }
         return {status:400,type:'text/plain',body:'Unexpected fixture request.'};
       },
-      failCompletion(receipt){submitted.push(receipt as Completion);return false;},
+      failCompletion(raw){
+        const receipt=raw as Completion;
+        submitted.push(receipt);
+        if(receipt.phase==='UNKNOWN')return false;
+        if(replayAfterRestart)postRestartLateRequests++;
+        return lostLateAcknowledgement&&!replayAfterRestart;
+      },
       dropCompletionAcknowledgement(raw){
         const ack=raw as Ack;
-        const lost=ack.phase!=='UNKNOWN'&&!acks.some(prior=>prior.phase===ack.phase);
         acks.push(ack);
-        return lost;
+        if(ack.phase==='UNKNOWN'||lostLateAcknowledgement)return false;
+        lostLateAcknowledgement=true;
+        return true;
       },
     });
     try{
@@ -279,8 +287,9 @@ test('REM-R15 packaged Firefox retains a recovered primary and a later original-
       assert.equal(late.result.effectState,late.phase==='SUCCEEDED'?'VERIFIED':'PARTIAL');
       for(const field of ['workspaceId','epoch','tabInstanceId','operationId','intentDigest','documentDigest'] as const)
         assert.equal(late[field],primary[field],field);
-      await h.restartBrowser();
-      await waitUntil(()=>acks.filter(ack=>ack.phase===late.phase).length>=2,
+      assert.equal(acks.filter(ack=>ack.phase===late.phase).length,1);
+      await h.restartBrowser(()=>{replayAfterRestart=true;});
+      await waitUntil(()=>postRestartLateRequests>0&&acks.filter(ack=>ack.phase===late.phase).length>=2,
         'Firefox did not retry the late receipt after losing the first committed acknowledgement',70_000);
       assert.deepEqual(writes,[after]);
       assert.deepEqual(await canonical(),original);
