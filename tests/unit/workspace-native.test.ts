@@ -87,6 +87,30 @@ test('REM-R15 a prepared predecessor re-verifies retention clocks before native 
   }finally{f.close();}
 });
 
+test('REM-R15 a full evidence allocation preserves the predecessor body and its compatible recovery reader',()=>{
+  const f=fixture();
+  try{
+    const operationId='predecessor-full';
+    const original={operationId,status:'REJECTED',effectState:'NONE',data:{note:'😀'.repeat(7_500)}};
+    const stored={operationId,status:'SUCCEEDED',effectState:'NONE',data:{note:'😀'.repeat(125_000)}};
+    const key='operation/'+operationId,scope='a'.repeat(64);
+    const canonical={...op(operationId),phase:'UNKNOWN',lateObservation:original};
+    f.db.put(key,canonical);
+    const evidence=new OperationEvidence(f.db);
+    assert.ok(Buffer.byteLength(JSON.stringify(stored))<512*1024);
+    assert.ok(Buffer.byteLength(JSON.stringify(stored))+Buffer.byteLength(JSON.stringify(original))>512*1024);
+    assert.equal(f.db.transaction(()=>evidence.append(operationId,scope,'LEASE',stored,10,original)),'ACCEPTED');
+    const snapshot=evidence.read(operationId);
+    assert.equal(f.db.transaction(()=>evidence.retainLegacy(operationId,scope,original,true)),undefined);
+    const reopened=new OperationEvidence(f.db);
+    assert.deepEqual(reopened.read(operationId),snapshot);
+    assert.deepEqual(reopened.readEntry(operationId,evidenceDigest(original),original)?.result,original);
+    assert.deepEqual(reopened.readEntry(operationId,evidenceDigest(stored))?.result,stored);
+    assert.deepEqual(f.db.get(key),canonical);
+    assert.equal(f.db.transaction(()=>reopened.reserve('independent-operation',true)),true);
+  }finally{f.close();}
+});
+
 test('REM-R21 bounded byte backfill preserves canonical payloads, receipts and concurrent changes',()=>{
   const f=fixture();
   try {

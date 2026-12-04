@@ -4,10 +4,16 @@ import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createBrowserFixture} from './firefox-harness.js';
 
-test('REM-R14 packaged Firefox retries the original completion after owner Pause, Grant revocation and restart', {timeout:110_000},async()=>{
+async function retryCompletionAfterRestart(late:boolean) {
   let blocked=true;
   const submitted:unknown[]=[];
-  const h=await createBrowserFixture({packagedWorker:true,failCompletion(receipt){submitted.push(receipt);return blocked;}});
+  const acknowledgements:unknown[]=[];
+  const h=await createBrowserFixture({packagedWorker:true,failCompletion(receipt){submitted.push(receipt);return blocked;},
+    dropCompletionAcknowledgement(acknowledgement){
+      if(!late)return false;
+      acknowledgements.push(acknowledgement);
+      return acknowledgements.length===1;
+    }});
   const waitUntil=async(check:()=>boolean|Promise<boolean>,message:string)=>{
     const expires=Date.now()+25_000;
     while(!await check()){
@@ -26,7 +32,7 @@ test('REM-R14 packaged Firefox retries the original completion after owner Pause
     const connected=await h.waitForConnected(15_000,assignment.workspaceId);
     const operationKey=`k2.${Date.now()}.${randomUUID()}`;
     const admission=await h.mcpCall(assignment.connectorId,assignment.accessToken,'batch',{
-      target:assignment.target,operationKey,waitMs:0,timeoutMs:60_000,
+      target:assignment.target,operationKey,waitMs:0,timeoutMs:late?20_000:60_000,
       actions:[{id:'one-write',tool:'write',args:{files:[
         {path:'scratch/held-completion.txt',encoding:'utf8',content:'synthetic-held-completion',ifAbsent:true},
       ]}}],
@@ -48,9 +54,21 @@ test('REM-R14 packaged Firefox retries the original completion after owner Pause
         body:JSON.stringify({workspaceId:assignment.workspaceId,operationId}),
       });
       assert.equal(response.status,200);
-      return await response.json() as {operationId:string;phase:string};
+      return await response.json() as {operationId:string;phase:string;data?:unknown;
+        lateEvidence?:{observations:{digest:string;phase:string;source:string}[]}};
     };
     assert.equal((await status()).phase,'RUNNING');
+    let canonical:Awaited<ReturnType<typeof status>>|undefined;
+    if(late){
+      await waitUntil(async()=>{
+        const observed=await status();
+        if(observed.phase!=='UNKNOWN')return false;
+        canonical=observed;
+        return true;
+      },'The Worker did not settle the original exposed mutation at its deadline');
+      assert.equal(canonical?.lateEvidence,undefined);
+      assert.equal((canonical?.data as {status?:string})?.status,'UNKNOWN');
+    }
     await h.openManager();
     await h.evalPage('document.getElementById("deactivate").click();');
     await waitUntil(async()=>/^Inactive/.test(await h.evalPage<string>('return document.getElementById("state").textContent;')),
@@ -61,11 +79,35 @@ test('REM-R14 packaged Firefox retries the original completion after owner Pause
     assert.equal((await h.adminRequest('POST','/api/v1/admin/grants/'+grant.id+'/revoke',{expectedRevision:grant.revision})).state,'revoked');
     let beforeRestart=0;
     await h.restartBrowser(()=>{beforeRestart=submitted.length;blocked=false;});
-    await waitUntil(async()=>submitted.length>beforeRestart&&['SUCCEEDED','UNKNOWN'].includes((await status()).phase),
-      'The restarted background did not retry the original completion');
+    await waitUntil(async()=>{
+      if(submitted.length<=beforeRestart)return false;
+      const observed=await status();
+      return late?acknowledgements.length>=2&&observed.lateEvidence?.observations.length===1:observed.phase==='SUCCEEDED';
+    },'The restarted background did not settle the original completion');
     const settled=await status();
     assert.equal(settled.operationId,operationId);
-    assert.equal(settled.phase,'SUCCEEDED');
+    if(late){
+      assert.equal(settled.phase,'UNKNOWN');
+      assert.deepEqual(settled.data,canonical?.data);
+      const [entry]=settled.lateEvidence!.observations;
+      assert.match(entry!.digest,/^v2:[a-f0-9]{64}$/);
+      assert.equal(entry!.phase,'SUCCEEDED');
+      assert.equal(entry!.source,'COMPLETION');
+      const [lost,retry]=acknowledgements;
+      assert.deepEqual(retry,lost);
+      assert.equal((retry as {observationAccepted:boolean}).observationAccepted,true);
+      assert.equal((retry as {terminalAccepted:boolean}).terminalAccepted,false);
+      const recovery=await h.adminRequest('GET','/api/v1/admin/workspaces/'+assignment.workspaceId+
+        '/recovery?operationId='+operationId+'&receiptDigest='+encodeURIComponent(entry!.digest));
+      assert.equal(recovery.operationId,operationId);
+      assert.deepEqual(recovery.result,original.result);
+    }else assert.equal(settled.phase,'SUCCEEDED');
     for(const receipt of submitted)assert.deepEqual(receipt,original);
   }finally{await h.close();}
-});
+}
+
+test('REM-R14 packaged Firefox retries the original completion after owner Pause, Grant revocation and restart',
+  {timeout:110_000},()=>retryCompletionAfterRestart(false));
+
+test('REM-R15 packaged Firefox delivers verified completion after the Worker retains a deadline UNKNOWN',
+  {timeout:120_000},()=>retryCompletionAfterRestart(true));

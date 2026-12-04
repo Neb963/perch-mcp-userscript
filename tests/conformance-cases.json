@@ -90,6 +90,14 @@
       "description": "Import predecessor observations under both canonical authorities across restart and transaction failure, then recover the exact Unicode bytes without rewriting the terminal receipt."
     },
     {
+      "id": "OP-002:predecessor-evidence-capacity",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R15 a full evidence allocation preserves the predecessor body and its compatible recovery reader",
+      "description": "Refuse a second copy beyond the byte allocation and preserve the original predecessor pointer and independently accepted late body."
+    },
+    {
       "id": "OP-002:exact-private-import-recovery",
       "clauses": ["OP-002"],
       "tier": "Unit",
@@ -2680,6 +2688,14 @@
       "file": "tests/browser/firefox-completion-outbox.test.ts",
       "name": "REM-R14 packaged Firefox retries the original completion after owner Pause, Grant revocation and restart",
       "description": "Verify the packaged Firefox outbox retries the exact terminal receipt after Pause, Grant revocation and restart."
+    },
+    {
+      "id": "OP-003:completion-firefox-deadline",
+      "clauses": ["OP-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-completion-outbox.test.ts",
+      "name": "REM-R15 packaged Firefox delivers verified completion after the Worker retains a deadline UNKNOWN",
+      "description": "Delay Firefox delivery through the actual Worker deadline, pause and revoke the original Grant, then verify exact late receipt delivery and owner recovery without rewriting UNKNOWN."
     },
     {
       "id": "OP-003:completion-restart-progress",

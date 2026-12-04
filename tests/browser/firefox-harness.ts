@@ -204,6 +204,7 @@ async function packagedWorker(path:string):Promise<string>{
 export async function createBrowserFixture(options: { devPixelsPerPx?: string; packagedWorker?: boolean;
   packagePaths?:BrowserPackagePaths;
   failCompletion?: (receipt:unknown)=>boolean;
+  dropCompletionAcknowledgement?: (acknowledgement:unknown)=>boolean;
   nativeSaveFixture?: boolean;
   servePublicFixture?: (request:{method:string;path:string;body:string;hasCredentials:boolean})=>{
     status:number;type:string;body:string;
@@ -272,7 +273,8 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(Buffer.from(chunk));
         const body = chunks.length ? Buffer.concat(chunks) : undefined;
-        if(req.method==='POST'&&req.url==='/api/v1/tab/completion'&&options.failCompletion?.(JSON.parse(body?.toString('utf8')??'null'))){
+        const completion=req.method==='POST'&&req.url==='/api/v1/tab/completion';
+        if(completion&&options.failCompletion?.(JSON.parse(body?.toString('utf8')??'null'))){
           res.writeHead(503,{'Content-Type':'application/json'});
           res.end(JSON.stringify({code:'GATEWAY_DEGRADED'}));
           return;
@@ -290,6 +292,11 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
         const outBytes = Buffer.from(await upstream.arrayBuffer());
         gatewayHttpTrace.push(`${req.method} ${req.url} -> ${upstream.status}`);
         if (gatewayHttpTrace.length > 25) gatewayHttpTrace.shift();
+        if(completion&&upstream.ok&&options.dropCompletionAcknowledgement?.(JSON.parse(outBytes.toString('utf8')))){
+          res.writeHead(503,{'Content-Type':'application/json'});
+          res.end(JSON.stringify({code:'GATEWAY_DEGRADED'}));
+          return;
+        }
         if (req.method === 'POST' && req.url === '/api/v1/admin/pair' && upstream.status === 200) {
           const parsed = JSON.parse(outBytes.toString('utf8')) as Record<string, unknown>;
           pairing = {
