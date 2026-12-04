@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "ca28b12d846f0f1269d8fbad138d2f1e01b7cad3",
-    "tree": "f1bf961d6b860e99c39d46cc0802d4fd53316102"
+    "commit": "17a343ce5162e1a63e31b437cd5708e8a9f31857",
+    "tree": "97b239d0ce4d1a575cce978d8f392c10cf63df92"
   },
   "release": {
     "merged": false,
@@ -6876,7 +6876,7 @@
       "migration_and_rollback": "M1/M2. Expand readers and add completion-only support before activating new writers/teardown. Existing records without a completion capability remain recoverable via the exact historical operator path; do not mint new effect authority from them.",
       "implementation_dependencies_open": [],
       "external_blocker": null,
-      "next_step": "Run the exact packaged two-receipt Firefox and Worker schedule at a deadline, including revocation, capacity refusal, restart and version-1 compatibility. Add authorized owner export for the unacknowledged local body.",
+      "next_step": "Run the exact packaged two-receipt Firefox and Worker schedule at a deadline, including revocation, capacity refusal, restart and version-1 compatibility. Verify the existing exact Setup archive on that package pair.",
       "baseline_source_locations": [
         {
           "path": "apps/extension/src/controller.ts",
@@ -7711,7 +7711,8 @@
       "status": "partial_local_implementation_verified",
       "commits": [
         "ee20da5aeeaa04c9872eb699adcecaf89e6bafd4",
-        "f31dd9916a600f08997c85cae4e7497d545313a3"
+        "f31dd9916a600f08997c85cae4e7497d545313a3",
+        "17a343ce5162e1a63e31b437cd5708e8a9f31857"
       ],
       "regression_namespace": "REM-R15",
       "acceptance": "Send success, failure and contradictory late receipts in every order after UNKNOWN, including duplicate requests and concurrent delivery. All distinct retained evidence survives restart/export; original phase never changes. Exercise byte/key quota boundaries and verify completion cannot consume another Binding's reserved capacity. Exhaust the late-observation body budget and verify that the original and prior observations survive, an explicit conflict marker is recorded, and the sender keeps its unacknowledged body. Verify canonical-time retention boundaries.",
@@ -7720,7 +7721,7 @@
         "R14"
       ],
       "external_blocker": null,
-      "next_step": "Finish canonical terminal/resolution clocks and predecessor projection refresh. Verify legacy migration and late-capacity recovery through both compatible binaries and the original Firefox outbox.",
+      "next_step": "Finish bounded inventory backfill for predecessor observations. Verify full late-capacity recovery and exact terminal/resolution retention through both compatible binaries and the original Firefox outbox.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/workspace.ts",
@@ -7737,7 +7738,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 72 initial focused Workerd and SQLite checks passed, with two independently targeted late-evidence regressions. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. UTF-8 exhaustion retains the original effect and blocks new effects until exact resolution. Owner recovery can export one accepted body by digest. Legacy observations migrate on the first additional observation and keep their original raw field and unavailable original time. The following 162-case run verifies signed late delivery and preservation of an unacknowledged body after browser recovery synthesizes uncertainty. The exhaustive predecessor backfill, packaged owner export for unacknowledged local observations, retained-key summary, and canonical terminal and resolution clocks remain open.",
+        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. Full predecessor inventory backfill and packaged requalification remain open.",
         "runs": [
           {
             "file": "r15-append-first.tap",
@@ -7849,6 +7850,73 @@
             "file": "github-remediation-remote-head-f31dd99.log",
             "bytes": 117,
             "sha256": "1c5af086195466e8019fa1338cf183b903dbcf6c72fc520611331caef9ef01b4"
+          },
+          {
+            "file": "r15-retention-clock-baseline.tap",
+            "bytes": 4108,
+            "sha256": "0827a3a1ab4a59674e3a7d9b1363d6977bd89cf88c31668b44a653b36a049779",
+            "counts": {
+              "tests": 3,
+              "pass": 0,
+              "fail": 3,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r15-retention-clock-focused.tap",
+            "bytes": 990,
+            "sha256": "a70276bf849aa2628b321c0bfae91e96a9f8822194f217a51cb8fcce190fee3d",
+            "counts": {
+              "tests": 4,
+              "pass": 4,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r15-retention-clock-verified.tap",
+            "bytes": 21227,
+            "sha256": "a9cc381d0ca131e453bdc78c3c8be84214927b3a79fc4fef7e986d6b7ed5f210",
+            "counts": {
+              "tests": 107,
+              "pass": 107,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r15-owner-export-verified.tap",
+            "bytes": 4829,
+            "sha256": "67a46c1c1a4420ee958796c39d15d0e37cb1a370c2669275e9d459d6510287d4",
+            "counts": {
+              "tests": 21,
+              "pass": 21,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r15-retention-clock-verified-typecheck.log",
+            "bytes": 45,
+            "sha256": "83cce5ceba200154fba879893ac7ad645b524f510122303bd632d6250a4933f8"
+          },
+          {
+            "file": "r15-retention-clock-static.log",
+            "bytes": 366,
+            "sha256": "ca2e2cdace9b5b45e598e757186e46f846187710eca3c766c6426891a5f88428"
+          },
+          {
+            "file": "github-remediation-remote-head-17a343c.log",
+            "bytes": 117,
+            "sha256": "692d72aba2f206cbf75ad48591e207e5fdb82604c826414c839897cd187f6402"
           }
         ]
       },
@@ -7856,13 +7924,13 @@
         {
           "id": "R15.01",
           "requirement": "Store late observations as immutable digest-addressed entries bound to the original Operation and sender scope.",
-          "status": "implemented",
+          "status": "partial",
           "commit_refs": "R15.commits",
           "implementation_evidence": "apps/gateway/src/operation-evidence.ts and workspace.ts",
-          "verification_status": "local_executed_or_reviewed",
+          "verification_status": "pending_independent_acceptance",
           "verification_refs": "R15.verification",
-          "blocker": null,
-          "next_step": null
+          "blocker": "Clause implementation or independent acceptance pending.",
+          "next_step": "R15.next_step"
         },
         {
           "id": "R15.02",
@@ -7955,24 +8023,24 @@
         {
           "id": "R15.10",
           "requirement": "Reserve a bounded conflict marker/digest and provenance slot before effect admission. If an additional conflicting body exceeds the late-evidence allocation, retain the marker, reject the excess body explicitly, and keep the sender's unacknowledged body available for authorized recovery. Never report it as accepted or overwrite prior evidence.",
-          "status": "partial",
+          "status": "implemented",
           "commit_refs": "R15.commits",
           "implementation_evidence": "apps/gateway/src/operation-evidence.ts and extension completion outbox",
-          "verification_status": "pending_independent_acceptance",
+          "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R15.verification",
-          "blocker": "Clause implementation or independent acceptance pending.",
-          "next_step": "R15.next_step"
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R15.11",
           "requirement": "Retain ordinary summaries for the applicable seven-day/1,000-summary policy and payloads for the 10-minute/8 MiB policy from the appropriate canonical terminal/resolution time. Protected evidence and pending delivery are exceptions, not quota-eviction candidates.",
-          "status": "partial",
+          "status": "implemented",
           "commit_refs": "R15.commits",
-          "implementation_evidence": "apps/gateway/src/operation-index.ts and operation-store.ts terminal projection",
-          "verification_status": "pending_independent_acceptance",
+          "implementation_evidence": "apps/gateway/src/operation-retention.ts, operation-index.ts and operation-store.ts terminal projection",
+          "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R15.verification",
-          "blocker": "Clause implementation or independent acceptance pending.",
-          "next_step": "R15.next_step"
+          "blocker": null,
+          "next_step": null
         }
       ]
     },
@@ -20427,8 +20495,35 @@
       "commit": "cb7bbfc573d461563b9584e3d8b59a84b9e3a553",
       "tree": "b23b2ea1bb912ae73f3087bd4ff6f1912b89e765",
       "offline": {
-        "status": "unfinalized",
-        "evidence": "current-cb7bbfc-offline.tap"
+        "status": "runner_passed",
+        "summary": {
+          "success": true,
+          "counts": {
+            "tests": 1272,
+            "failed": 0,
+            "passed": 1272,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "topLevel": 1052,
+            "suites": 0
+          },
+          "duration_ms": 1892413.807263
+        },
+        "soak": {
+          "soak": "complete",
+          "sessions": 20,
+          "elapsedMs": 1800550,
+          "iterations": 319,
+          "operations": 6380,
+          "readP95Ms": 1070.987911999924,
+          "queueRejectMs": 25.859371999999894,
+          "baselineP95Ms": 546.3791700000002,
+          "isolatedP95Ms": 696.3365119999999,
+          "maxSessionP95Ms": 1110.8608219999587,
+          "failures": 0,
+          "scope": "Local pinned OAuth/MCP SDK and synthetic browser dispatch/terminal replies; no production traffic."
+        }
       },
       "browser": {
         "status": "runner_passed",
@@ -20446,6 +20541,14 @@
           },
           "duration_ms": 768811.718776
         }
+      },
+      "independent_audit": {
+        "specificationComplete": true,
+        "offlineComplete": true,
+        "browserComplete": true,
+        "offlineRunInventoryVerified": true,
+        "browserRunInventoryVerified": true,
+        "ownerAccepted": false
       },
       "release_eligible": false,
       "name": "segment_seal_deadline_exact_checkpoint",
@@ -20470,8 +20573,26 @@
         },
         {
           "file": "current-cb7bbfc-offline.tap",
-          "bytes": 40197,
-          "sha256": "4595af3d9e01426c0ba64e39d065e3c35005c5fbedbbe780260e0e2b0b653e47"
+          "bytes": 313060,
+          "sha256": "5695a117e0aa3964cabbf1484c45ecfbaa9d66ad26165bbeaa615740a58fef5f",
+          "counts": {
+            "tests": 1272,
+            "pass": 1272,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "current-cb7bbfc-offline-evidence.json",
+          "bytes": 409976,
+          "sha256": "bb2351b8a4e915e1de36c214bb0a56ddf50fcc9e2626b86457c4154e969b0755"
+        },
+        {
+          "file": "current-cb7bbfc-offline-manifest.json",
+          "bytes": 444625,
+          "sha256": "4c4733b429d9f4af76b264e37b7b762b0bee6e8c6ddc66a1cd02193c201be2fb"
         },
         {
           "file": "current-cb7bbfc-browser.tap",
@@ -20495,6 +20616,16 @@
           "file": "current-cb7bbfc-browser-manifest.json",
           "bytes": 15702,
           "sha256": "dd379c4d6ff9496fed585863b0502bdcb037151f928123f0af151a7e0cc1e5c0"
+        },
+        {
+          "file": "current-cb7bbfc-strict-conformance.log",
+          "bytes": 358,
+          "sha256": "3699197ca2e9ea58cc0716d9b6ac2adbc0e76f8b73e784b21a7d464dc3bdf303"
+        },
+        {
+          "file": "current-cb7bbfc-strict-conformance.json",
+          "bytes": 231639,
+          "sha256": "a453d1c0c7ba1132672328c5a5ddf5f13d4dd408fdb31e649801206ee3c11838"
         }
       ]
     },
@@ -20542,6 +20673,11 @@
           "file": "current-ca856f3-static-conformance.log",
           "bytes": 366,
           "sha256": "8018e849e90b63dc120044a7989ae207f41a4176a8edc7955dd65f8e3bcbaca2"
+        },
+        {
+          "file": "current-ca856f3-offline.tap",
+          "bytes": 38101,
+          "sha256": "2727e109926f821ad4238515549b085f4a58a48b861aa1a93b28c0230bfb705d"
         },
         {
           "file": "current-ca856f3-browser.tap",
@@ -20646,8 +20782,21 @@
         "evidence": "current-67c9a43-offline.tap"
       },
       "browser": {
-        "status": "unfinalized",
-        "evidence": "current-67c9a43-browser.tap"
+        "status": "runner_failed",
+        "summary": {
+          "success": false,
+          "counts": {
+            "tests": 33,
+            "failed": 2,
+            "passed": 31,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "topLevel": 15,
+            "suites": 0
+          },
+          "duration_ms": 770554.718947
+        }
       },
       "release_eligible": false,
       "name": "terminal_observation_exact_checkpoint",
@@ -20672,8 +20821,26 @@
         },
         {
           "file": "current-67c9a43-browser.tap",
-          "bytes": 5443,
-          "sha256": "b157fa0a1af89ab0bd1f13470d5fb883acd15e910e8fce6a0d36ea2a05e02b58"
+          "bytes": 13690,
+          "sha256": "0b3fa256f83cb662334fe6318897a68137f47e41d50baf4ead9931ca19a0eb99",
+          "counts": {
+            "tests": 33,
+            "pass": 31,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "current-67c9a43-browser-evidence.json",
+          "bytes": 13289,
+          "sha256": "f1b52bcd23863afd0b6538d216883fbe017db8d89edd8f2fd5a6c0c1c29e2bfa"
+        },
+        {
+          "file": "current-67c9a43-browser-manifest.json",
+          "bytes": 15702,
+          "sha256": "ec7d23bbe794f946ca858276eabeb1a499dce32a4ce0160fc54157707657c91d"
         }
       ]
     },
@@ -20708,6 +20875,11 @@
           "file": "current-d48bbe2-static-conformance.log",
           "bytes": 366,
           "sha256": "31a132ec04d9a96e0a39077e3189ca6d93ab41c6d9da951d6b5f261cc54582e6"
+        },
+        {
+          "file": "current-d48bbe2-browser.tap",
+          "bytes": 297,
+          "sha256": "2f4bf931f35174c2743599423bbfbe215cb6170821acc957df99931bcef7cfbd"
         }
       ]
     }
