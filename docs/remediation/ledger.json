@@ -11,8 +11,8 @@
     "implemented_and_locally_verified": 21,
     "implemented_local_structure_verified": 1,
     "implemented_local_controls_external_ci_open": 1,
-    "partial_local_implementation_verified": 20,
-    "waiting_for_prerequisites": 34
+    "partial_local_implementation_verified": 21,
+    "waiting_for_prerequisites": 33
   },
   "baseline": {
     "remediation_input_sha256": "1ec7800cc101886cc4ada96536f19d28598d4a1d5c8c18a9e80bc1f11afa6fb9",
@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "86ab8ccca1fc1edd5083cb8cb9e1d9ecb32f5072",
-    "tree": "4b1633f8afabce495e44f5e50331c1bb79f453b4"
+    "commit": "4c31e209136ebe608f8361861bcde1143c689d31",
+    "tree": "1ea1bfd4847d3e7e0483ec70a8858bad8d0aa0f7"
   },
   "release": {
     "merged": false,
@@ -13307,8 +13307,11 @@
         "R10",
         "R14"
       ],
-      "status": "waiting_for_prerequisites",
-      "commits": [],
+      "status": "partial_local_implementation_verified",
+      "commits": [
+        "72826615d5c08b2c1acb4ed5f9aa665ae84c7fc6",
+        "4c31e209136ebe608f8361861bcde1143c689d31"
+      ],
       "regression_namespace": "REM-R18",
       "acceptance": "Cancel immediately before RUNNING ACK and assert zero effect invocation; cancel after invocation and assert truthful UNKNOWN/PARTIAL/verified outcome. Exact cancellation replay must be idempotent. A newly cancelled row must not schedule an immediate repair solely because terminal fields were omitted.",
       "migration_and_rollback": "M1. Normalize missing metadata additively from existing immutable receipts; preserve old receipt hashes with their canonicalization version.",
@@ -13318,7 +13321,7 @@
         "R14"
       ],
       "external_blocker": null,
-      "next_step": "Complete dependent portions after R06, R10, R14. Inspect the listed authority and test boundaries. Implement the outstanding clauses and execute the package acceptance and negative controls.",
+      "next_step": "Complete the exact combined packaged cancellation matrix at every native effect boundary and confirm retired v1 execution remains disabled without losing historical recovery. Finish R06, R10 and R14 dependent acceptance.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/workspace.ts",
@@ -13338,53 +13341,136 @@
         }
       ],
       "verification": {
-        "status": "baseline_witness_not_run",
-        "observed": null,
-        "runs": []
+        "status": "partial_local_implementation_verified",
+        "observed": "Both Workerd authorities now return exact cancellation state and the original deadline with a scoped RUNNING acknowledgement. The controller stops before tool execution or the first permit when that acknowledgement requests cancellation. A proven undispatched cancellation durably stores CANCELLED/NONE, its canonical digest and fixed error code in the original Operation. Admission and the durable permit-attempt write distinguish exact non-exposure from an ambiguous historical attempt. The original controller baseline invoked a tool after the simulated cancellation acknowledgement. Both Workerd baselines omitted the control state. The first repair incorrectly denied a legacy known non-exposure interleave. The corrected regressions verified both the legacy interleave and the historical ambiguous restart. All 142 exact focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed.",
+        "runs": [
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 30839,
+            "sha256": "2e9125a3474387f2d03fafb1f86dd5971f87eaad4c8b15041c72d284748683a1",
+            "counts": {
+              "tests": 142,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 142
+            }
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "b3eaa50ce81bf6f2a9ce771bc981ae7bc23feef3a332502d7736f48458557f97"
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "ca07e602bb01c0899dfa36fda823f33605fb53407e2adb0fda33366c7ff21d7a"
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "4633e5395c844f5f7a5027324f90008ec0d0535f534c547e0715aa428b2ec8f7"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2264,
+            "sha256": "18b24d7049206c01b88b94e69cbdbab1261f8d8f8bac6ab53731e125391257e3"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "0d5934e64d5daff68db961ac372f960bfd2bbca4ffbe7a02171ae7a190f9356c"
+          },
+          {
+            "file": "r18-cancel-control-baseline.log",
+            "bytes": 2721,
+            "sha256": "122a517b0fa70d3e75ae8af0ee2e1c65907d6c6b3e0ed73c805666fec5ee94e7",
+            "counts": {
+              "tests": 3,
+              "fail": 3,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 0
+            }
+          },
+          {
+            "file": "r18-cancel-control-focused.log",
+            "bytes": 2141,
+            "sha256": "117c1b4555fc054c9f82f885d60fa18bdf49cecb9c6eeb1b399f277e7176ddef",
+            "counts": {
+              "tests": 10,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 10
+            }
+          },
+          {
+            "file": "initial-cancellation-focused.log",
+            "bytes": 31154,
+            "sha256": "a35efad2c558efdfa83b971890765ccf6a5529a800895bdd81d22cec56ebd83d",
+            "counts": {
+              "tests": 142,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 141
+            }
+          }
+        ]
       },
       "requirements": [
         {
           "id": "R18.01",
           "requirement": "Return cancelRequested and current deadline/control state with RUNNING acknowledgement.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R06, R10, R14",
+          "status": "implemented",
+          "commit_refs": "R18.commits",
+          "implementation_evidence": "Both Workerd stores report the exact scoped deadline and current cancellation state in RUNNING acknowledgements, including registered completion.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R18.verification",
+          "blocker": "Exact packaged cancellation after possible native effects and complete qualification remain open.",
           "next_step": "R18.next_step"
         },
         {
           "id": "R18.02",
           "requirement": "The controller checks it before any effect and at each later permit boundary.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R06, R10, R14",
+          "status": "partial",
+          "commit_refs": "R18.commits",
+          "implementation_evidence": "Controller checks the recorded control state before confirming start or invoking tools and retains existing fresh checks at permit boundaries.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R18.verification",
+          "blocker": "Exact packaged cancellation after possible native effects and complete qualification remain open.",
           "next_step": "R18.next_step"
         },
         {
           "id": "R18.03",
           "requirement": "Atomically write the complete CANCELLED/NONE receipt, canonical digest and error code for a proven undispatched cancellation.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R06, R10, R14",
+          "status": "implemented",
+          "commit_refs": "R18.commits",
+          "implementation_evidence": "The original Workspace atomically stores a complete CANCELLED/NONE result, exact canonical digest and normalized error code before outbox delivery.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R18.verification",
+          "blocker": "Exact packaged cancellation after possible native effects and complete qualification remain open.",
           "next_step": "R18.next_step"
         },
         {
           "id": "R18.04",
           "requirement": "Do not cancel a possibly exposed mutating Operation into NONE without evidence.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R06, R10, R14",
+          "status": "partial",
+          "commit_refs": "R18.commits",
+          "implementation_evidence": "Queued cancellation now requires durable proof of non-exposure. An ambiguous predecessor attempt follows the existing UNKNOWN fence. Complete the post-invocation native matrix.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R18.verification",
+          "blocker": "Exact packaged cancellation after possible native effects and complete qualification remain open.",
           "next_step": "R18.next_step"
         },
         {
@@ -26936,6 +27022,109 @@
         "xpi_sha256": "b0266ca747954d24b7d8205fc8ef7da7c42d217eb83271102c0c7041ced15468",
         "worker_zip_sha256": "075b8b578b7bd3cc08e4cbe781b55712c9f0010386c9de376054a88df9d588f0",
         "knowledge_zip_sha256": "2340dfc4e0838a74d6d78e2a1c123aeecac53fabec36be358ea75f546b848ba7"
+      }
+    },
+    {
+      "commit": "4c31e209136ebe608f8361861bcde1143c689d31",
+      "tree": "1ea1bfd4847d3e7e0483ec70a8858bad8d0aa0f7",
+      "name": "qualify_original_operation_cancellation_acknowledgement",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Both Workerd authorities now return exact cancellation state and the original deadline with a scoped RUNNING acknowledgement. The controller stops before tool execution or the first permit when that acknowledgement requests cancellation. A proven undispatched cancellation durably stores CANCELLED/NONE, its canonical digest and fixed error code in the original Operation. Admission and the durable permit-attempt write distinguish exact non-exposure from an ambiguous historical attempt. The original controller baseline invoked a tool after the simulated cancellation acknowledgement. Both Workerd baselines omitted the control state. The first repair incorrectly denied a legacy known non-exposure interleave. The corrected regressions verified both the legacy interleave and the historical ambiguous restart. All 142 exact focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. A full exact offline run was started."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact full packaged Firefox and cancellation at each native boundary remain open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 30839,
+          "sha256": "2e9125a3474387f2d03fafb1f86dd5971f87eaad4c8b15041c72d284748683a1",
+          "counts": {
+            "tests": 142,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 142
+          }
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "b3eaa50ce81bf6f2a9ce771bc981ae7bc23feef3a332502d7736f48458557f97"
+        },
+        {
+          "file": "artifacts.log",
+          "bytes": 1577,
+          "sha256": "ca07e602bb01c0899dfa36fda823f33605fb53407e2adb0fda33366c7ff21d7a"
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "4633e5395c844f5f7a5027324f90008ec0d0535f534c547e0715aa428b2ec8f7"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2264,
+          "sha256": "18b24d7049206c01b88b94e69cbdbab1261f8d8f8bac6ab53731e125391257e3"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "0d5934e64d5daff68db961ac372f960bfd2bbca4ffbe7a02171ae7a190f9356c"
+        },
+        {
+          "file": "r18-cancel-control-baseline.log",
+          "bytes": 2721,
+          "sha256": "122a517b0fa70d3e75ae8af0ee2e1c65907d6c6b3e0ed73c805666fec5ee94e7",
+          "counts": {
+            "tests": 3,
+            "fail": 3,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 0
+          }
+        },
+        {
+          "file": "r18-cancel-control-focused.log",
+          "bytes": 2141,
+          "sha256": "117c1b4555fc054c9f82f885d60fa18bdf49cecb9c6eeb1b399f277e7176ddef",
+          "counts": {
+            "tests": 10,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 10
+          }
+        },
+        {
+          "file": "initial-cancellation-focused.log",
+          "bytes": 31154,
+          "sha256": "a35efad2c558efdfa83b971890765ccf6a5529a800895bdd81d22cec56ebd83d",
+          "counts": {
+            "tests": 142,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 141
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "a899d9fa3933b8a416cb2c6e5bd572213d72f7fc1f54cbfac5ec235b21eb1b50",
+        "worker_zip_sha256": "08764b6d301132798662d3644a57f5995bd8aa508cea056eb5f765f26822aa67",
+        "knowledge_zip_sha256": "815cab994baafdfce1c57e6ef0ab018102f25523f2ff060430126c375b6fa21f"
       }
     }
   ],
