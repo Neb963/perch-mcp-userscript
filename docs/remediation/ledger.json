@@ -20,15 +20,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "d7af7bbb050df9c1317611882ccd50545dfad0d6",
-    "tree": "a0feb224f8a7bbbd8427865385f43a855fc5e474"
+    "commit": "b7d0af713228d3cb8484be20a807ebed73060e0f",
+    "tree": "96bcc6bad9513bc722498f7452066fae909edb87"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Exact candidate qualification remains open. Local Browser at e38af87 failed with one pass and 27 failures. GitHub run 47391696219 produced verifiable failed offline evidence and a partial Browser log before the old cutoff. Runs 47397230240 and 47399538801 target earlier candidate trees."
+    "qualification_scope": "Exact candidate qualification remains open. GitHub run 47391696219 produced verifiable failed offline evidence and an incomplete Browser log before the old cutoff. Run 47397230240 is executing at 7939f66. Run 47400049573 at eb6adb2 is queued with the extended Browser budget."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -1298,7 +1298,7 @@
       ],
       "verification": {
         "status": "implemented_local_controls_external_ci_open",
-        "observed": "Distinct Full release qualification status and trusted exact-tree marker controls passed locally. Actual GitHub diagnostic execution and enforcement in live branch rules have no verified evidence. Branch protection endpoint access was unavailable. The controlled early Firefox exit previously emitted a failed test and left the runner open until the outer timeout (exit 124). The fixture now tears down startup resources and finalizes that failure in TAP in 1.55 seconds (exit 1). The exit witness verifies failure evidence retention only. GitHub run 47391696219 independently continued cost, build, Worker verification and Firefox diagnostics after a failed offline step. The downloaded offline result matched the exact source, all 145 files and the signed-through-manifest evidence digest, with 1,324 passes and 2 failures. The old 480-second outer deadline cut off the serial Browser tier after logged R14 success and before the Browser manifest. The bounded 2,400-second Browser runner and 115-minute job retain all inner deadlines and strict qualification requirements. Exact execution of the revised workflow and branch protection are still open.",
+        "observed": "Distinct Full release qualification status and trusted exact-tree marker controls passed locally. Actual GitHub diagnostic execution and enforcement in live branch rules have no verified evidence. Branch protection endpoint access was unavailable. The controlled early Firefox exit previously emitted a failed test and left the runner open until the outer timeout (exit 124). The fixture now tears down startup resources and finalizes that failure in TAP in 1.55 seconds (exit 1). The exit witness verifies failure evidence retention only. GitHub run 47391696219 independently continued cost, build, Worker verification and Firefox diagnostics after a failed offline step. The downloaded offline result matched the exact source, all 145 files and the evidence digest recorded by the manifest, with 1,324 passes and 2 failures. The old 480-second outer deadline cut off the serial Browser tier after logged R14 success and before the Browser manifest. The bounded 2,400-second Browser runner and 115-minute job retain all inner deadlines and strict qualification requirements. Exact execution of the revised workflow and branch protection are still open.",
         "runs": [
           {
             "file": "r73-status-controls.tap",
@@ -8258,7 +8258,8 @@
       "commits": [
         "b020f6b2c241a583d2f18d4fdb538334fa6ec03d",
         "5f916c38d19e34a5fc739ded650c9690f37e50ab",
-        "9fe89aa94b0ea0cee0a6820e454b8e384db429fd"
+        "9fe89aa94b0ea0cee0a6820e454b8e384db429fd",
+        "b7d0af713228d3cb8484be20a807ebed73060e0f"
       ],
       "regression_namespace": "REM-R09",
       "acceptance": "Expire list_files, generator_info, read, verified status and pure compute at each stage; they must not prevent a safe replacement lease or later mutation after plan validation. Expire write, POST, page_eval and Save after possible invocation; Holds must remain. Test mixed batches and viewport parity across every index. Historical rows without sufficient proof must not auto-clear. Test capture privacy denial independently of Hold status, scratch GET/publication, all-read versus mixed batch, and both projection modes. Compare canonical terminal records before and after the policy migration.",
@@ -8267,7 +8268,7 @@
         "R15"
       ],
       "external_blocker": null,
-      "next_step": "Implement the bounded dry-run historical Hold classifier using the retained permit witness where available, immutable arguments and all verified journals. An earlier notice lacking the original witness remains conservative. Prove append-only policy and projection refresh before allowing activation.",
+      "next_step": "Complete the Registry consumed-witness and original browser journal proof checks for a locally verified dry-run row. Missing or contradictory authority keeps the original Hold and reservation. Prove an append-only policy record, exact reservation release and refresh of both index authorities and Activity before activating any migration.",
       "baseline_source_locations": [
         {
           "path": "packages/contracts/src/effect-policy.ts",
@@ -8288,7 +8289,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 115 sealed-plan and exposure checks passed. Workerd consumed an actual permit and lost its reply. Explicit non-exposure yields REJECTED/NONE and one terminal notice releases the original reservation. Predecessor ambiguity and possibly exposed mutation retain their Holds. The next 141-check run passed shared Hold policy, read-only replacement writer and pure timeout projection, with three native controls and two final focused reruns.  The prior candidate failed both read-only regressions. The static auditor rejected a duplicate case selector and accepted the corrected shared mapping. Prospective Workspaces, Registry notices, Activity prioritization and Operator blockers use the same policy. Dry-run historical proof, append-only reclassification, and complete predecessor projection backfill remain open. The new Registry witness preserves the exact consumed permit and terminal receipt digest in the retained uncertain notice when the original scope matches. The Workerd regression failed at the preceding checkpoint and passed with all 60 focused cases after the repair. Terminal authorization, original outcome and reservation are preserved; Activity receives no witness bytes.",
+        "observed": "All 115 sealed-plan and exposure checks passed. Workerd consumed an actual permit and lost its reply. Explicit non-exposure yields REJECTED/NONE and one terminal notice releases the original reservation. Predecessor ambiguity and possibly exposed mutation retain their Holds. The next 141-check run passed shared Hold policy, read-only replacement writer and pure timeout projection, with three native controls and two final focused reruns.  The prior candidate failed both read-only regressions. The static auditor rejected a duplicate case selector and accepted the corrected shared mapping. Prospective Workspaces, Registry notices, Activity prioritization and Operator blockers use the same policy. Dry-run historical proof, append-only reclassification, and complete predecessor projection backfill remain open. The new Registry witness preserves the exact consumed permit and terminal receipt digest in the retained uncertain notice when the original scope matches. The Workerd regression failed at the preceding checkpoint and passed with all 60 focused cases after the repair. Terminal authorization, original outcome and reservation are preserved; Activity receives no witness bytes. Three historical dry-run cases reproduced the missing review on the preceding source. All 73 focused actual Workerd/SQLite and planner tests passed after implementation. Both storage modes paginate 20 retained Holds across two pages, preserve original bytes and the reservation, and reread the same page after restart. An independently seeded original argument snapshot verifies the exact retained receipt and plan while keeping the Hold. Unauthorized and duplicate-cursor requests fail. Typecheck, clean build, verified package contents and Worker dry run passed.",
         "runs": [
           {
             "file": "r09-no-exposure-first.tap",
@@ -8428,6 +8429,50 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r09-dry-review-baseline.log",
+            "bytes": 3050,
+            "sha256": "c66fefe1673f433f64bf04b3296dadb73deb40048bc1878efe9185c4cf03ee6c",
+            "counts": {
+              "tests": 4,
+              "pass": 1,
+              "fail": 3,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-dry-review-proof.log",
+            "bytes": 1098,
+            "sha256": "5dab196c18d45219253b42838c04441bbfe0f6be0a2c321865f60492a5861f4f",
+            "counts": {
+              "tests": 4,
+              "pass": 4,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-dry-review-suite.log",
+            "bytes": 16854,
+            "sha256": "9b56095d00240c115d4c9f9344a397cf62b4db229e1fba247c0d76ddcd82e631",
+            "counts": {
+              "tests": 73,
+              "pass": 73,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-dry-review-worker.log",
+            "bytes": 2264,
+            "sha256": "d0fc6020dfd195492daa67826914211807071fbb303dd3428f765dfbb2e00620"
           }
         ]
       },
@@ -8512,12 +8557,12 @@
         {
           "id": "R09.08",
           "requirement": "For historical read-only Holds, reclassify only when immutable tool/args, plan reconstruction and all available segment/journal evidence prove no mutation-capable segment.",
-          "status": "open",
-          "commit_refs": null,
-          "implementation_evidence": "Historical authority proof pending",
+          "status": "partial",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "The authenticated storage-migration review scans a bounded canonical page in either SQLite authority and checks immutable arguments, reconstructed effect plan and the exact terminal receipt. Missing or contradictory data preserves the Hold.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R09.verification",
-          "blocker": "R15",
+          "blocker": "Registry witness and browser journal proof, durable reclassification and projection verification remain open.",
           "next_step": "R09.next_step"
         },
         {
@@ -8536,10 +8581,10 @@
           "requirement": "Missing/contradictory evidence keeps the Hold.",
           "status": "partial",
           "commit_refs": "R09.commits",
-          "implementation_evidence": "apps/gateway/src/workspace.ts preserves predecessor ambiguity",
+          "implementation_evidence": "The authenticated storage-migration review scans a bounded canonical page in either SQLite authority and checks immutable arguments, reconstructed effect plan and the exact terminal receipt. Missing or contradictory data preserves the Hold.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R09.verification",
-          "blocker": "Clause implementation or independent acceptance pending.",
+          "blocker": "Registry witness and browser journal proof, durable reclassification and projection verification remain open.",
           "next_step": "R09.next_step"
         },
         {
@@ -21796,6 +21841,70 @@
           }
         }
       ]
+    },
+    {
+      "commit": "b7d0af713228d3cb8484be20a807ebed73060e0f",
+      "tree": "96bcc6bad9513bc722498f7452066fae909edb87",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Focused actual SQLite suite passed 73 cases, including all historical Hold review tests."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact package tests pending"
+      },
+      "release_eligible": false,
+      "name": "bounded_historical_hold_workspace_review",
+      "evidence": [
+        {
+          "file": "r09-dry-review-baseline.log",
+          "bytes": 3050,
+          "sha256": "c66fefe1673f433f64bf04b3296dadb73deb40048bc1878efe9185c4cf03ee6c",
+          "counts": {
+            "tests": 4,
+            "pass": 1,
+            "fail": 3,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r09-dry-review-proof.log",
+          "bytes": 1098,
+          "sha256": "5dab196c18d45219253b42838c04441bbfe0f6be0a2c321865f60492a5861f4f",
+          "counts": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r09-dry-review-suite.log",
+          "bytes": 16854,
+          "sha256": "9b56095d00240c115d4c9f9344a397cf62b4db229e1fba247c0d76ddcd82e631",
+          "counts": {
+            "tests": 73,
+            "pass": 73,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r09-dry-review-worker.log",
+          "bytes": 2264,
+          "sha256": "d0fc6020dfd195492daa67826914211807071fbb303dd3428f765dfbb2e00620"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "62257ac4eab463b9cecf3674e7fab5eafc03e4494bd45278b5bd341123396317",
+        "worker_zip_sha256": "3791f48928ca86723dcea0d47393946cfe93a46c2daf86283b4566932f1e61e8"
+      }
     }
   ]
 }
