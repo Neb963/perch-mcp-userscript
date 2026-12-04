@@ -503,6 +503,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **OBS-001.05** [Integration] Authorize operation trace export against the exact Workspace and operator credential. Trace committed admission, dispatch, execution start, terminal persistence, acknowledgement and authorized result projection without changing the operation outcome. Include the request identity and monotonic duration. Record exact-operation failures with a stable cause code. Cases: `OBS-001:authenticated-operation-trace`.
 - **OBS-001.06** [Unit] Preserve the fixed retirement cause and original Operation correlation in session-loss events. Record the verified terminal acknowledgement digest. Cases: `OBS-001:session-loss-cause`, `OBS-001:receipt-digest`, `OBS-001:fixed-causes`.
 - **OBS-001.07** [Integration] Use the same verified receipt digest for the Gateway acknowledgement and trace. A lost Activity acknowledgement keeps the canonical outcome and records a bounded failure event. Cases: `OBS-001:authenticated-operation-trace`, `OBS-001:activity-ack-loss`.
+- **OBS-001.08** [Unit] Record background receipt persistence, recovery decisions, capacity refusal, invalid acknowledgements and exact durable acknowledgement separately. The Firefox Setup diagnostic export includes the last observed bounded trace with its observation time. Perchance content cannot read it through the owner channel. Cases: `OBS-001:background-completion-trace`, `OP-003:completion-alarm-retry`.
 
 
 ## Release and acceptance (REL)

@@ -51,6 +51,7 @@ function managerSender(sender:ExtensionSender,runtime:OperatorRuntime):boolean {
 export function installExtensionActivationHandler(
   runtime:OperatorRuntime,activation:ExtensionActivation,
   onDeactivation:()=>Promise<boolean>,
+  completionDiagnostics?:()=>unknown,
 ):void {
   runtime.onMessage.addListener((message,sender)=>{
     if(!message||typeof message!=="object"||Array.isArray(message))
@@ -80,7 +81,10 @@ export function installExtensionActivationHandler(
             command.requestId,command.acknowledged);
         const pauseConfirmed=command.action==="deactivate" ?
           await onDeactivation().catch(()=>false) : undefined;
+        let completionTrace:unknown;
+        try{completionTrace=completionDiagnostics?.();}catch{ /* Optional diagnostics cannot affect activation. */ }
         return {ok:true,requestId,view,
+          ...(completionTrace===undefined?{}:{completionTrace}),
           ...(pauseConfirmed===undefined?{}:{pauseConfirmed})};
       }catch(error){
         // Never expose a stored installation ID, local key/value, exception

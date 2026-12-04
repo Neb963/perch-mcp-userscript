@@ -2502,6 +2502,14 @@
       "description": "Correlate a lost Activity acknowledgement and exact retry without creating a duplicate Activity row."
     },
     {
+      "id": "OBS-001:background-completion-trace",
+      "clauses": ["OBS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R66 background trace distinguishes receipt capacity, invalid acknowledgement and exact acceptance",
+      "description": "Observe the bounded redacted trace from the actual outbox and correlate only the verified receipt digest with durable acceptance."
+    },
+    {
       "id": "OBS-001:health-and-logs",
       "clauses": [
         "OBS-001"
@@ -2715,7 +2723,7 @@
     },
     {
       "id": "OP-003:completion-alarm-retry",
-      "clauses": ["OP-003"],
+      "clauses": ["OP-003", "OBS-001"],
       "tier": "Unit",
       "file": "tests/unit/firefox-completion-outbox.test.ts",
       "name": "REM-R14 background serializes earlier alarm replacements and retries a lost registration once",

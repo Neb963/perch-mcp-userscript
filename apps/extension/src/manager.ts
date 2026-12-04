@@ -13,7 +13,7 @@ declare const __PERCH_RELEASE_COMMIT__:string;
 const sourceId=typeof __PERCH_RELEASE_COMMIT__==="string"?__PERCH_RELEASE_COMMIT__.slice(0,12):"development";
 type View=ActivationView;
 type Reply={ok:boolean;requestId:string;view?:View;code?:string;
-  pauseConfirmed?:boolean};
+  pauseConfirmed?:boolean;completionTrace?:unknown};
 function element<T extends HTMLElement>(id:string):T{
   const target=document.getElementById(id);
   if(!target)throw new Error("Missing manager element: "+id);
@@ -76,6 +76,7 @@ const choices=[
   element<HTMLInputElement>("ack-fresh"),
 ];
 let current:View|undefined;
+let completionTrace:unknown;
 let pending=false;
 function render():void{
   const checked=choices.every(x=>x.checked);
@@ -123,6 +124,7 @@ async function command(action:"status"|"activate"|"deactivate"):Promise<void>{
         result.code:"ACTIVATION_UNAVAILABLE",
         "The extension runtime rejected or failed to verify activation.");
     current=result.view;
+    completionTrace=result.completionTrace;
     if(action==="deactivate" && result.pauseConfirmed===false)
       errorText.textContent="Browser storage is paused. One or more editor tabs did not acknowledge local Stop; inspect Holds before resuming.";
     if(action!=="status")for(const check of choices)check.checked=false;
@@ -400,7 +402,7 @@ function optionsDebugJson():string{
     activation:current,requestPending:pending||pairingPending||recoveryInspect.disabled,
     pairingInspected:pairingView!==undefined,
     pairingApproved:pairingView?.approved===true,
-    recovery:recoverySummary,lastFailure,
+    recovery:recoverySummary,lastFailure,completionTrace,
   });
 }
 function showReport():string{

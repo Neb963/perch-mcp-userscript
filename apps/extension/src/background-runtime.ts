@@ -119,9 +119,9 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
   const activation=new ExtensionActivation(store,()=>leaseAuthority.clearAll());
   const alarms=api.alarms;
-  if(alarms){
+  const outbox=alarms?new CompletionOutbox(store,leaseFetcher?(url,init)=>leaseFetcher(url,init):undefined):undefined;
+  if(alarms&&outbox){
     const name='perch-operation-completion';
-    const outbox=new CompletionOutbox(store,leaseFetcher?(url,init)=>leaseFetcher(url,init):undefined);
     let active=false,requested=false;
     let armedAt:number|undefined;
     let alarmWrite=Promise.resolve();
@@ -166,7 +166,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
           if(raw.action==='record'){
             if(Object.keys(raw).sort().join(',')!=='action,journalKey,requestId,terminal,type')
               return {ok:false,requestId,code:'INVALID_INPUT'};
-            const key=await outbox.record(raw.journalKey,{tabId:sender.tab!.id!,documentId:sender.documentId!},raw.terminal);
+            const key=await outbox.record(raw.journalKey,{tabId:sender.tab!.id!,documentId:sender.documentId!},raw.terminal,requestId);
             arm(Date.now()+1000);
             void outbox.deliverRecorded(key).then(arm,()=>arm(Date.now()+60_000));
             return {ok:true,requestId};
@@ -264,7 +264,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
     }));
     // Admission is already disabled even if a tab could not acknowledge.
     return results.every(r=>r.status==="fulfilled"&&r.value===true);
-  });
+  },()=>outbox?.diagnostics());
   installExtensionStateBroker(api.runtime,store,
     async(sender:ExtensionSender,request:StateRequest)=>{
       // Operator authority is never accessible through the content storage

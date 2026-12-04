@@ -10,6 +10,7 @@ import type {VerifiedOperationJournal} from './storage-scope.js';
 import type {TransactionFence} from './local-authority.js';
 import {gatewayOrigin} from './transport.js';
 import {boundedProofBody} from './storage-lease-authority.js';
+import {diagnosticReasonCode,OperationTrace,type OperationTraceInput} from '../../../packages/contracts/src/operation-diagnostics.js';
 
 const signingKey='perch:extension:completion-signing-v1';
 const reserveBytes=terminalJournalByteLimit+2048;
@@ -85,8 +86,16 @@ const documentDigest=(sender:SenderIdentity)=>digest(JSON.stringify([sender.tabI
 export class CompletionOutbox {
   private draining?:Promise<number|null>;
   private readonly delivery=new Map<string,Promise<number>>();
+  private readonly trace=new OperationTrace();
   constructor(private readonly store:KeyValueStore,
     private readonly send:FetchReceipt=(url,options)=>fetch(url,options),private readonly now=()=>Date.now()){}
+
+  diagnostics(){return this.trace.snapshot();}
+  private observe(original:Row['original'],stage:OperationTraceInput['stage'],
+      details:Pick<OperationTraceInput,'requestId'|'receiptId'|'started'|'causeCode'>={}):void {
+    this.trace.record({stage,operationId:original.operationId,sessionGeneration:original.epoch,
+      scopeFingerprint:original.documentDigest,...details});
+  }
 
   private async credential(key:string,original:Row['original'],create=false):Promise<string> {
     if(await this.store.get(signingKey)===undefined&&
@@ -114,17 +123,21 @@ export class CompletionOutbox {
     const credentialDigest=await digest(await this.credential(key,original,true));
     const row:Row={version:2,original,credentialDigest,attempts:0,dueAt:original.deadlineMs,
       reserve:'0'.repeat(reserveBytes),lateReserve:'0'.repeat(reserveBytes)};
-    if(!await this.store.setIfAbsent(key,row,fence)){
+    const inserted=await this.store.setIfAbsent(key,row,fence);
+    if(!inserted){
       const current=rowFrom(key,await this.store.get(key));
       if(!same(current.original,original)||current.credentialDigest!==credentialDigest||current.terminal)return denied();
     }
+    if(inserted)this.observe(original,'INTENT_PERSISTED');
     fence.check();
     return {credentialDigest,documentDigest:original.documentDigest,intentDigest};
   }
 
-  async record(journal:string,sender:SenderIdentity,terminal:unknown):Promise<string> {
+  async record(journal:string,sender:SenderIdentity,terminal:unknown,requestId?:string):Promise<string> {
+    const started=performance.now();
     const {key,row}=await this.exactDocument(journal,sender);
     await this.append(key,row,terminal);
+    this.observe(row.original,'TERMINAL_PERSISTED',{requestId,started});
     return key;
   }
 
@@ -134,8 +147,10 @@ export class CompletionOutbox {
     if(row.original.intentDigest!==intentDigest||row.original.grantId!==proof.grantId||
       row.original.pairingInstanceId!==proof.scope.pairingInstanceId||row.terminal||row.acceptance||row.reserve===undefined)return denied();
     fence.check();
-    if(row.startedAt===undefined&&!await this.store.compareAndSet(key,row,
-      {...row,startedAt:this.now(),reserve:row.reserve.slice(128)},fence))return denied();
+    if(row.startedAt===undefined){
+      if(!await this.store.compareAndSet(key,row,{...row,startedAt:this.now(),reserve:row.reserve.slice(128)},fence))return denied();
+      this.observe(row.original,'EXECUTION_STARTED');
+    }
     fence.check();
   }
 
@@ -277,6 +292,7 @@ export class CompletionOutbox {
       recovery:'Inspect the original local operation evidence before resolving the hold.'}};
     try{
       await this.append(key,row,{...previous,status:result.status,result,resultExpiresAt:this.now()+600_000},true);
+      this.observe(row.original,'RECOVERY_DECISION',{causeCode:result.error.code});
       return this.now();
     }catch{return this.defer(key,row);}
   }
@@ -290,6 +306,7 @@ export class CompletionOutbox {
       const {reserve:_,...pending}=row;
       const accepted={...pending,dueAt:this.now(),acceptance};
       if(!await this.store.compareAndSet(key,row,accepted))return this.now();
+      this.observe(row.original,'ACK_PERSISTED',{receiptId:acceptance.receiptDigest});
       return this.project(key,accepted);
     }catch(error){
       if(error instanceof BrowserError&&error.code==='SCOPE_DENIED')return this.holdForOwner(key,row);
@@ -299,6 +316,7 @@ export class CompletionOutbox {
 
   private async submit(key:string,row:Row,terminal:Terminal):Promise<z.infer<typeof acceptanceSchema>> {
     const {original}=row;
+    const started=performance.now();
     const credential=await this.credential(key,original);
     if(await digest(credential)!==row.credentialDigest)return denied();
     const {workspaceId,epoch,tabInstanceId,operationId,documentDigest,intentDigest}=original;
@@ -307,16 +325,28 @@ export class CompletionOutbox {
       method:'POST',credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10_000),
       headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json','X-Perch-Firefox-Control':'1'},
       body:JSON.stringify({workspaceId,epoch,tabInstanceId,operationId,documentDigest,intentDigest,phase,result}),
+    }).catch(error=>{
+      this.observe(original,'FAILURE',{started,causeCode:'NETWORK_ERROR'});
+      throw error;
     });
-    if(!response.ok)throw new BrowserError('SCOPE_UNAVAILABLE','Completion delivery was unconfirmed.');
-    const ack=await boundedProofBody(response) as {ok?:unknown;phase?:unknown;operationId?:unknown;receiptDigest?:unknown;
-      terminalAccepted?:unknown;observationAccepted?:unknown}|null;
+    const ack=await boundedProofBody(response).catch(()=>null) as {ok?:unknown;phase?:unknown;operationId?:unknown;receiptDigest?:unknown;
+      terminalAccepted?:unknown;observationAccepted?:unknown;code?:unknown}|null;
+    if(!response.ok){
+      this.observe(original,'FAILURE',{started,causeCode:diagnosticReasonCode(ack?.code)??`SCOPE_HTTP_${response.status}`});
+      throw new BrowserError('SCOPE_UNAVAILABLE','Completion delivery was unconfirmed.');
+    }
+    this.observe(original,'TERMINAL_DELIVERED',{started});
+    const invalid=()=>{
+      this.observe(original,'FAILURE',{started,causeCode:'INVALID_RESPONSE'});
+      return new BrowserError('SCOPE_UNAVAILABLE','Completion acknowledgement did not identify the original receipt.');
+    };
     if(ack?.ok!==true||ack.phase!==phase||ack.operationId!==operationId||typeof ack.receiptDigest!=='string'||
       ack.terminalAccepted!==true&&(ack.terminalAccepted!==false||ack.observationAccepted!==true))
-      throw new BrowserError('SCOPE_UNAVAILABLE','Completion acknowledgement did not identify the original receipt.');
+      throw invalid();
     const versioned=versionedOperationDigest.test(ack.receiptDigest);
     if(!await operationDigestMatches(result,versioned?null:ack.receiptDigest,versioned?ack.receiptDigest:undefined))
-      throw new BrowserError('SCOPE_UNAVAILABLE','Completion acknowledgement has a different receipt digest.');
+      throw invalid();
+    this.observe(original,'ACK_RECEIVED',{started,receiptId:ack.receiptDigest});
     return {phase,receiptDigest:ack.receiptDigest,terminalAccepted:ack.terminalAccepted===true,acceptedAt:this.now()};
   }
 
@@ -363,7 +393,9 @@ export class CompletionOutbox {
     try{
       if(await digest(JSON.stringify(late.terminal))!==late.terminalDigest)return this.holdForOwner(key,row);
       const acceptance=await this.submit(key,row,late.terminal);
-      return this.holdForOwner(key,row,{...row,late:{...late,acceptance}});
+      const due=await this.holdForOwner(key,row,{...row,late:{...late,acceptance}});
+      if(due===Infinity)this.observe(original,'ACK_PERSISTED',{receiptId:acceptance.receiptDigest});
+      return due;
     }catch(error){
       if(error instanceof BrowserError&&error.code==='SCOPE_DENIED')return this.holdForOwner(key,row);
       return this.defer(key,row);

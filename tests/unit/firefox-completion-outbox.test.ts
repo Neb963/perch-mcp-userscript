@@ -11,6 +11,8 @@ import {digest} from '../../apps/extension/src/native-types.js';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
 import {completionLifetimeMs} from '../../packages/contracts/src/operations-v2.js';
 import {BackgroundStateClient,type ExtensionRuntime,type ExtensionSender} from '../../apps/extension/src/state-broker.js';
+import {MANAGER_CHANNEL} from '../../apps/extension/src/activation-handler.js';
+import {buildExtensionDebugReport} from '../../apps/extension/src/diagnostic-report.js';
 
 const origin='https://gateway.test';
 const intent='v2:'+'a'.repeat(64),legacy='b'.repeat(64);
@@ -92,6 +94,17 @@ test('REM-R14 background serializes earlier alarm replacements and retries a los
   trigger({name:'perch-operation-completion'});
   await wait(async()=>(await store.get<{gatewayAcceptedAt?:number}>(journal))?.gatewayAcceptedAt===now);
   assert.deepEqual(submissions,[submissions[0],submissions[0]]);
+  const command={type:MANAGER_CHANNEL,action:'status',requestId:crypto.randomUUID()};
+  const response=(source:ExtensionSender)=>handlers.map(handler=>handler(command,source)).find(Boolean);
+  assert.deepEqual(await response(sender),{ok:false,requestId:command.requestId,code:'SENDER_DENIED'});
+  const owner=await response({id:api.runtime.id,frameId:0,url:'moz-extension://fixture/manager.html',
+    origin:'moz-extension://fixture'}) as {completionTrace?:unknown;ok?:boolean};
+  assert.equal(owner.ok,true);
+  const exported=buildExtensionDebugReport({completionTrace:owner.completionTrace});
+  const trace=exported.completionTrace as {events:{stage:string;causeCode:string|null}[]};
+  assert.ok(trace.events.some(event=>event.stage==='ACK_PERSISTED'));
+  assert.ok(trace.events.some(event=>event.causeCode==='SCOPE_HTTP_503'));
+  assert.doesNotMatch(JSON.stringify(exported),/gateway\.test|original-document|original-grant|synthetic/);
 });
 
 test('REM-R14 completion outbox persists before send, rejects foreign writers, and replays only the original receipt on restart',async()=>{
@@ -249,6 +262,40 @@ test('REM-R14 original document can deliver a later verified receipt without rep
   assert.deepEqual(messages[2],messages[1]);
   assert.equal(messages[0]?.credential,messages[2]?.credential);
   assert.deepEqual(messages.map(entry=>entry.body.phase),['UNKNOWN','SUCCEEDED','SUCCEEDED']);
+});
+
+test('REM-R66 background trace distinguishes receipt capacity, invalid acknowledgement and exact acceptance',async()=>{
+  const store=new TestStore(),proof=verified(),generation=new LocalAuthorityGeneration();
+  const journal=journalKey(proof),original=initial(proof);
+  let now=1000,attempt=0;
+  const result={operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:'PRIVATE_RECEIPT'};
+  const receiptDigest='v2:'+await digest(canonicalOperationJson(result));
+  const outbox=new CompletionOutbox(store,async()=>{
+    attempt++;
+    if(attempt===1)return Response.json({code:'EVIDENCE_CAPACITY',message:'PRIVATE_BODY'},{status:429});
+    return Response.json({ok:true,operationId:proof.operationId,phase:'SUCCEEDED',terminalAccepted:true,
+      receiptDigest:attempt===2?'v2:'+'f'.repeat(64):receiptDigest,credential:'PRIVATE_CREDENTIAL'});
+  },()=>now);
+  await store.set(journal,original);
+  await outbox.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+  await outbox.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+  const requestId=crypto.randomUUID();
+  await outbox.record(journal,proof.scope,{...original,status:'SUCCEEDED',result,resultExpiresAt:700_000},requestId);
+  now=(await outbox.drain())!;
+  now=(await outbox.drain())!;
+  await outbox.drain();
+  const trace=outbox.diagnostics();
+  assert.deepEqual(trace.events.map(event=>[event.stage,event.causeCode]),[
+    ['INTENT_PERSISTED',null],['EXECUTION_STARTED',null],['TERMINAL_PERSISTED',null],
+    ['FAILURE','EVIDENCE_CAPACITY'],['TERMINAL_DELIVERED',null],['FAILURE','INVALID_RESPONSE'],
+    ['TERMINAL_DELIVERED',null],['ACK_RECEIVED',null],['ACK_PERSISTED',null],
+  ]);
+  assert.ok(trace.events.every(event=>event.operationId===proof.operationId&&event.sessionGeneration===proof.scope.epoch));
+  assert.equal(trace.events[2]?.requestId,requestId);
+  const accepted=trace.events.filter(event=>event.receiptId!==null);
+  assert.deepEqual(accepted.map(event=>event.receiptId),[receiptDigest,receiptDigest]);
+  assert.doesNotMatch(JSON.stringify(trace),/PRIVATE_|original-document|original-grant|gateway\.test/);
+  assert.equal((await store.get<{gatewayAcceptedAt:number}>(journal))?.gatewayAcceptedAt,now);
 });
 
 test('REM-R14 a full delivery page of contradictory records cannot starve independent completions',async()=>{
