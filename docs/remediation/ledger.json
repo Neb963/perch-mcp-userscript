@@ -20,15 +20,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "a48727bfe406d8a7393294e1a0c53b353d2cabdc",
-    "tree": "022ce323bbd4281ce74388d82bc35ffbc66f63cf"
+    "commit": "99edffd978c2994312ee5ea1593421d57434abad",
+    "tree": "f320d09bf7a4d4c6e3e4e3fb30e077a36a772d69"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Exact candidate qualification remains open. GitHub run 47391696219 produced verifiable failed offline evidence and an incomplete Browser log before the old cutoff. Run 47397230240 is executing at 7939f66. Run 47400049573 at eb6adb2 is queued with the extended Browser budget."
+    "qualification_scope": "Exact candidate qualification remains open. Local e38af87 completed with 1,328 offline passes and two failures, and one Browser pass and 27 failures. Full local qualification started for 99edffd. GitHub run 47397230240 is executing at 7939f66 and 47400049573 was queued at eb6adb2."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -7829,7 +7829,8 @@
         "ab538d58ae0aff7a6e61e9e873c48367c750fbaa",
         "22c891f5a63d2f47a7e6440b6aaaaef0bb952dec",
         "9aafaaefd0591832dfe87c758197b5ad03e132da",
-        "a48727bfe406d8a7393294e1a0c53b353d2cabdc"
+        "a48727bfe406d8a7393294e1a0c53b353d2cabdc",
+        "99edffd978c2994312ee5ea1593421d57434abad"
       ],
       "regression_namespace": "REM-R15",
       "acceptance": "Send success, failure and contradictory late receipts in every order after UNKNOWN, including duplicate requests and concurrent delivery. All distinct retained evidence survives restart/export; original phase never changes. Exercise byte/key quota boundaries and verify completion cannot consume another Binding's reserved capacity. Exhaust the late-observation body budget and verify that the original and prior observations survive, an explicit conflict marker is recorded, and the sender keeps its unacknowledged body. Verify canonical-time retention boundaries.",
@@ -7855,7 +7856,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The original status projection returned the first late receipt body to the original Grant. The verified projection returns metadata and leaves exact body retrieval on the administrator route. All 28 focused checks passed. The clean packaged Worker rollback test passed in both storage authorities using 9aafaae and the 5f916c3 storage predecessor. That predecessor is a storage compatibility fixture under the later projection requirement. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending.",
+        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The original status projection returned the first late receipt body to the original Grant. The verified projection returns metadata and leaves exact body retrieval on the administrator route. All 28 focused checks passed. The clean packaged Worker rollback test passed in both storage authorities using 9aafaae and the 5f916c3 storage predecessor. That predecessor is a storage compatibility fixture under the later projection requirement. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The preceding source reproduced an owner 404 when resolving the digest returned in a successful late acknowledgement. The completion acknowledgement now uses the persisted canonical observation digest. An authenticated bounded compatibility lookup recovers the unprefixed earlier digest when it matches one retained observation. Duplicate observations validate the original scope. The 142-case suite passed, including UNKNOWN and PARTIAL, duplicate and conflicting receipts, capacity, and both Workerd storage authorities. Versioned acknowledgement validation is present in the compatible preceding Firefox reader. Exact Browser acceptance remains open.",
         "runs": [
           {
             "file": "r15-append-first.tap",
@@ -8130,6 +8131,45 @@
             "file": "r15-packaged-owner-typecheck.log",
             "bytes": 253,
             "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r15-exact-ack-baseline.log",
+            "bytes": 3031,
+            "sha256": "55ffd26adeba79d1df694a7f327bc8f0f42444e8265716ba31fb249c47c07c73",
+            "counts": {
+              "tests": 4,
+              "pass": 1,
+              "fail": 3,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r15-exact-ack-final.log",
+            "bytes": 5757,
+            "sha256": "382dd8472cc020e5eaeb69d57a1b1ca5711c488884634648435309adc19c7dbf",
+            "counts": {
+              "tests": 24,
+              "pass": 24,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r15-exact-ack-suite.log",
+            "bytes": 29602,
+            "sha256": "021d80e9cade1a7fb7897cefcc3954338eef4134916e60026bc73086cc2f03af",
+            "counts": {
+              "tests": 142,
+              "pass": 142,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -8139,7 +8179,7 @@
           "requirement": "Store late observations as immutable digest-addressed entries bound to the original Operation and sender scope.",
           "status": "partial",
           "commit_refs": "R15.commits",
-          "implementation_evidence": "apps/gateway/src/operation-evidence.ts and workspace.ts; tests/integration/remediation-running-ack.test.ts",
+          "implementation_evidence": "apps/gateway/src/operation-evidence.ts and workspace.ts; tests/integration/remediation-running-ack.test.ts Completion acknowledgements now identify the exact retained observation digest, and the authenticated scoped recovery path also accepts an unambiguous digest from earlier acknowledgements.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R15.verification",
           "blocker": "Focused Workerd acceptance passed in both authorities. Clean packaged Workspace migration and the compatible Worker readback passed in both modes. The Firefox mixed-pair rollback and exact two-receipt schedule remain open.",
@@ -8150,7 +8190,7 @@
           "requirement": "Exact repeats acknowledge the same entry; conflicting observations append rather than replace prior evidence.",
           "status": "implemented",
           "commit_refs": "R15.commits",
-          "implementation_evidence": "apps/gateway/src/operation-evidence.ts",
+          "implementation_evidence": "apps/gateway/src/operation-evidence.ts Completion acknowledgements now identify the exact retained observation digest, and the authenticated scoped recovery path also accepts an unambiguous digest from earlier acknowledgements.",
           "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R15.verification",
           "blocker": null,
@@ -8172,7 +8212,7 @@
           "requirement": "Expose late verification and contradiction explicitly in status/recovery, separately from the canonical terminal result.",
           "status": "implemented",
           "commit_refs": "R15.commits",
-          "implementation_evidence": "apps/gateway/src/workspace.ts and index.ts admin recovery",
+          "implementation_evidence": "apps/gateway/src/workspace.ts and index.ts admin recovery Completion acknowledgements now identify the exact retained observation digest, and the authenticated scoped recovery path also accepts an unambiguous digest from earlier acknowledgements.",
           "verification_status": "local_executed_or_reviewed",
           "verification_refs": "R15.verification",
           "blocker": null,
@@ -21696,8 +21736,8 @@
       "commit": "e38af8732cd7c9a28f8ace67b5a0dbeb6099d6e8",
       "tree": "09ed2a76b52f0db7af5c24b0f0ac712ee1f1da56",
       "offline": {
-        "status": "unfinalized",
-        "evidence": "Full local offline qualification started"
+        "status": "failed",
+        "evidence": "1,328 passes and two failures under the former PERF-002 lifecycle assertion. The 30-minute 20-session soak completed 6,660 operations with zero soak failures. The strict audit correlated both exact evidence files and left qualification failed."
       },
       "browser": {
         "status": "failed",
@@ -21738,6 +21778,29 @@
           "file": "browser-audit.json",
           "bytes": 258517,
           "sha256": "73a70ce4642bb96b25568fe1abce101c98f82a61ba8ab7044c6318087bc3283c"
+        },
+        {
+          "file": "offline.json",
+          "bytes": 428238,
+          "sha256": "0932d8b7522dc1085963c886fb33a7aa346c4c5e4c230c9daf9944c58ec618a4",
+          "counts": {
+            "tests": 1330,
+            "pass": 1328,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "offline-manifest.json",
+          "bytes": 463813,
+          "sha256": "461cbf407bd5ca5fafa0f009a1ee74e910b1f66941412cf7b8c001eacdb388d2"
+        },
+        {
+          "file": "conformance.json",
+          "bytes": 246729,
+          "sha256": "246a370bdf0cdced1e630abc8bec970dff331f41b9b1128f77d88d7701989e75"
         }
       ]
     },
@@ -22100,6 +22163,61 @@
           "file": "r15-packaged-owner-typecheck.log",
           "bytes": 253,
           "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        }
+      ]
+    },
+    {
+      "commit": "99edffd978c2994312ee5ea1593421d57434abad",
+      "tree": "f320d09bf7a4d4c6e3e4e3fb30e077a36a772d69",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The focused exact acknowledgement regressions and broader 142-test suite passed. Full local qualification started."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact Browser inventory pending"
+      },
+      "release_eligible": false,
+      "name": "exact_observation_acknowledgement_and_legacy_lookup",
+      "evidence": [
+        {
+          "file": "r15-exact-ack-baseline.log",
+          "bytes": 3031,
+          "sha256": "55ffd26adeba79d1df694a7f327bc8f0f42444e8265716ba31fb249c47c07c73",
+          "counts": {
+            "tests": 4,
+            "pass": 1,
+            "fail": 3,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r15-exact-ack-final.log",
+          "bytes": 5757,
+          "sha256": "382dd8472cc020e5eaeb69d57a1b1ca5711c488884634648435309adc19c7dbf",
+          "counts": {
+            "tests": 24,
+            "pass": 24,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r15-exact-ack-suite.log",
+          "bytes": 29602,
+          "sha256": "021d80e9cade1a7fb7897cefcc3954338eef4134916e60026bc73086cc2f03af",
+          "counts": {
+            "tests": 142,
+            "pass": 142,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
         }
       ]
     }
