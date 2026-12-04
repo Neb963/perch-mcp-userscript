@@ -89,6 +89,7 @@ export interface ManagerClient {
   listPrivateFiles?(): Promise<PrivateFileSummary[]>;
   previewPrivateFileImport?(id: string): Promise<{expectedLocalRevision: string; path: string; bytes: number; sha256: string}>;
   importPrivateFile?(id: string, expectedLocalRevision: string): Promise<{localRevision: string}>;
+  reconcilePrivateFileImport?(id: string): Promise<{localRevision: string}>;
   previewSourceRestore?(archive: unknown, mode: RestoreIntent["mode"]): Promise<RestoreIntent & {fileCount:number}>;
   resolveLocalHold?(workspaceId:string,journalId:string,expectedRevision:string,evidence:string):Promise<void>;
   localArtifacts?(): Promise<

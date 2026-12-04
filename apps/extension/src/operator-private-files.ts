@@ -13,6 +13,7 @@ interface StageRecord extends PrivateFileStageSummary {
   at: number;
   content?: string;
   expectedLocalRevision?: string;
+  journalId?: string;
   resultRevision?: string;
 }
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -99,11 +100,11 @@ export class OperatorPrivateFiles {
     return bytes;
   }
 
-  async begin(row: StageRecord, scope: BindingStorageIdentity, expectedLocalRevision: string): Promise<StageRecord> {
+  async begin(row: StageRecord, scope: BindingStorageIdentity, expectedLocalRevision: string) {
     const current = await this.read(row.id);
     if (JSON.stringify(current) !== JSON.stringify(row) || current.state !== 'OPEN')
       throw new BrowserError('STALE_REVISION', 'The staged file changed before import.');
-    const intent: StageRecord = {...row,scope:retainedScope(scope),expectedLocalRevision,state:'COMMITTING'};
+    const intent = {...row,scope:retainedScope(scope),expectedLocalRevision,journalId:crypto.randomUUID(),state:'COMMITTING' as const};
     await this.persist(intent);
     return intent;
   }
@@ -114,6 +115,10 @@ export class OperatorPrivateFiles {
       throw new BrowserError('EFFECT_UNKNOWN', 'The private import intent could not be verified.');
     const {content: _content, ...metadata} = intent;
     await this.persist({...metadata, resultRevision: localRevision, state: 'IMPORTED'});
+    await this.pruneReceipts().catch(()=>undefined);
+  }
+
+  private async pruneReceipts():Promise<void>{
     const receipts = (await this.records()).filter(row => row.state === 'IMPORTED');
     for (const old of receipts.slice(maxTerminal)) await this.store.delete(this.key(old.id));
   }
@@ -122,7 +127,7 @@ export class OperatorPrivateFiles {
     const current = await this.read(intent.id);
     if (JSON.stringify(current) !== JSON.stringify(intent) || intent.state !== 'COMMITTING')
       throw new BrowserError('EFFECT_UNKNOWN', 'The private stage changed during reconciliation.');
-    const {expectedLocalRevision: _expected, ...retained} = intent;
+    const {expectedLocalRevision: _expected, journalId:_journalId, ...retained} = intent;
     await this.persist({...retained, state: 'OPEN'});
   }
 

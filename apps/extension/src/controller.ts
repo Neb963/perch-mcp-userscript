@@ -846,12 +846,29 @@ export class BrowserController {
     if (!vfs.scope) throw new BrowserError('UPGRADE_REQUIRED', 'An exact v2 Binding is required for private import.');
     const store = await this.privateStages();
     const row = await store.read(id);
-    const local = await vfs.localView();
-    if (row.state === 'COMMITTING' && row.scope && sameBackupBinding(row.scope, vfs.scope) && row.expectedLocalRevision &&
-        local.revision.value !== row.expectedLocalRevision && local.files.some(file => file.path === row.path && file.sha256 === row.sha256))
-      return {path: row.path, bytes: row.bytes, sha256: row.sha256, expectedLocalRevision: row.expectedLocalRevision};
     await store.verifiedContent(row, vfs.scope);
+    const local = await vfs.localView();
     return {path: row.path, bytes: row.bytes, sha256: row.sha256, expectedLocalRevision: local.revision.value};
+  }
+
+  async reconcilePrivateFileImport(id:string):Promise<{localRevision:string}>{
+    return this.exclusiveOperatorWork(async()=>{
+      const {lease,vfs}=this.operatorVfs();
+      const store=await this.privateStages(),row=await store.read(id);
+      if(!vfs.scope||!row.scope||!sameBackupBinding(row.scope,vfs.scope)||row.scope.epoch!==vfs.scope.epoch)
+        throw new BrowserError('BINDING_MISMATCH','Inspect this private import under its original Binding and Epoch.');
+      if(row.state==='IMPORTED'&&row.resultRevision)return {localRevision:row.resultRevision};
+      if(row.state!=='COMMITTING'||!row.journalId||!row.expectedLocalRevision)
+        throw new BrowserError('EFFECT_UNKNOWN','No exact publication receipt is available. Retain the original stage for inspection.');
+      await this.assertOperatorWriter(lease,vfs);
+      const revision=await vfs.readOperatorPrivateFileReceipt({stageId:row.id,journalId:row.journalId,path:row.path,
+        sha256:row.sha256,expectedLocalRevision:row.expectedLocalRevision});
+      if(!revision)
+        throw new BrowserError('EFFECT_UNKNOWN','Inspect the retained private import stage and its original publication journal.');
+      await this.assertOperatorWriter(lease,vfs);
+      await store.finish(row,revision);
+      return {localRevision:revision};
+    });
   }
 
   async importPrivateFile(id: string, expectedLocalRevision: string): Promise<{localRevision: string}> {
@@ -863,16 +880,6 @@ export class BrowserController {
       if (row.state === 'IMPORTED' && row.scope && sameBackupBinding(row.scope, vfs.scope) &&
           row.expectedLocalRevision === expectedLocalRevision && row.resultRevision)
         return {localRevision: row.resultRevision};
-      if (row.state === 'COMMITTING' && row.scope && sameBackupBinding(row.scope, vfs.scope) &&
-          row.expectedLocalRevision === expectedLocalRevision) {
-        const observed = await vfs.localView();
-        if (observed.revision.value !== expectedLocalRevision &&
-            observed.files.some(file => file.path === row.path && file.sha256 === row.sha256)) {
-          await store.finish(row, observed.revision.value);
-          return {localRevision: observed.revision.value};
-        }
-        throw new BrowserError('EFFECT_UNKNOWN', 'The original staged import still requires exact readback reconciliation.');
-      }
       const bytes = await store.verifiedContent(row, vfs.scope);
       const local = await vfs.localView();
       if (local.revision.value !== expectedLocalRevision)
@@ -881,8 +888,8 @@ export class BrowserController {
       const intent = await store.begin(row, vfs.scope, expectedLocalRevision);
       let progress:PublicationProgress|undefined;
       try {
-        const revision = await vfs.writeLocalBatch([{path: row.path, bytes}], expectedLocalRevision,
-          undefined,()=>this.assertOperatorWriter(lease,vfs),undefined,value=>{progress=value;});
+        const revision=await vfs.writeOperatorPrivateFile({stageId:id,journalId:intent.journalId,path:row.path,
+          sha256:row.sha256,expectedLocalRevision},bytes,()=>this.assertOperatorWriter(lease,vfs),value=>{progress=value;});
         await store.finish(intent, revision.value).catch(() => {
           throw new BrowserError('PARTIAL_EFFECT', 'The private file was published but its terminal receipt needs reconciliation.');
         });

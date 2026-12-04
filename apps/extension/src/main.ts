@@ -465,6 +465,7 @@ async function start(platform: BrowserPlatform,activationCurrent:()=>boolean): P
     listPrivateFiles: () => controller.listPrivateFiles(),
     previewPrivateFileImport: id => controller.previewPrivateFileImport(id),
     importPrivateFile: (id, revision) => controller.importPrivateFile(id, revision),
+    reconcilePrivateFileImport: id => controller.reconcilePrivateFileImport(id),
     reconcileOperation: (operation) => controller.reconcileOperation(operation),
     localRecovery: workspaceId => controller.localRecovery(workspaceId),
     localRecoveryScopes: () => controller.localRecoveryScopes(),

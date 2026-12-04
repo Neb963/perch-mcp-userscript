@@ -718,7 +718,7 @@ test('REM-R13 a staged private import reopens only after independently proven no
     h.internal.vfs=vfs;
     h.lease.installationId='installation';
     let invocations=0;
-    vfs.writeLocalBatch=async(_writes,_revision,_operationId,assertCurrent,_authorize,observe)=>{
+    vfs.writeOperatorPrivateFile=async(_attempt,_bytes,assertCurrent,observe)=>{
       await assertCurrent?.();
       invocations++;
       if(code!=='STALE_REVISION')observe?.({state:code==='PARTIAL_EFFECT'?'COMMITTED_VERIFIED':'INVOKED_UNSETTLED',
@@ -739,6 +739,65 @@ test('REM-R13 a staged private import reopens only after independently proven no
     if(code!=='STALE_REVISION')
       await assert.rejects(h.controller.importPrivateFile(stage.id,expectedLocalRevision),{code:'EFFECT_UNKNOWN'});
     assert.equal(invocations,1);
+  });
+});
+
+test('REM-R13 private import recovery credits only the original verified publication journal',async t=>{
+  for(const journal of ['legacy','different-stage','original'] as const)await t.test(journal,async()=>{
+    const store=new MemoryStore();
+    const h=harness({operatorHeartbeat:true,store});
+    const vfs=await VirtualFileSystem.openBound(h.internal.vfs.adapter,store,{workspaceId:h.lease.workspaceId,
+      installationId:'installation',assignmentGeneration:1,bindingGeneration:1,epoch:h.lease.epoch,
+      generatorId:'native-id',draftId:''},{assertCurrent:()=>undefined});
+    h.internal.vfs=vfs;
+    h.lease.installationId='installation';
+    const bytes=new Uint8Array([0,5,255]),path='scratch/private-import';
+    const stage=await h.controller.stagePrivateFile(path,bytes);
+    const key=`perch:operator-private-stage:installation:${stage.id}`;
+    const {expectedLocalRevision}=await h.controller.previewPrivateFileImport(stage.id);
+    const set=store.set.bind(store);
+    let rootWrites=0,failFinish=true;
+    store.set=async(keyToWrite,value)=>{
+      if(keyToWrite===`${vfs.prefix}:root:local`)rootWrites++;
+      if(keyToWrite===key&&(value as {state?:string})?.state==='IMPORTED'&&failFinish)
+        throw new Error('Synthetic private terminal receipt storage failure.');
+      return set(keyToWrite,value);
+    };
+    if(journal==='legacy'){
+      const row=await store.get<Record<string,unknown>>(key);
+      await store.set(key,{...row,expectedLocalRevision,state:'COMMITTING'});
+      await vfs.writeLocalBatch([{path,bytes}],expectedLocalRevision);
+    }else{
+      await assert.rejects(h.controller.importPrivateFile(stage.id,expectedLocalRevision),{code:'PARTIAL_EFFECT'});
+    }
+    assert.equal(rootWrites,1);
+    const originalRevision=(await vfs.localView()).revision.value;
+    const privateStage=await store.get<{journalId?:string}>(key);
+    const retainedKey=`${vfs.prefix}:journal:${privateStage?.journalId}`;
+    const retained=await store.get<Record<string,unknown>>(retainedKey);
+    if(journal==='different-stage')await store.set(retainedKey,{...retained,operatorStageId:crypto.randomUUID()});
+    if(journal==='original'){
+      await vfs.writeLocalBatch([{path:'scratch/later',bytes:new Uint8Array([9])}],originalRevision);
+      assert.equal(rootWrites,2);
+    }
+    failFinish=false;
+    await assert.rejects(h.controller.previewPrivateFileImport(stage.id),{code:'EFFECT_UNKNOWN'});
+    await assert.rejects(h.controller.importPrivateFile(stage.id,expectedLocalRevision),{code:'EFFECT_UNKNOWN'});
+    if(journal==='original'){
+      assert.equal(retained?.operatorStageId,stage.id);
+      assert.equal(retained?.plannedLocalRevision,originalRevision);
+      assert.equal(retained?.resolvedByReadback,true);
+      assert.deepEqual(await h.controller.reconcilePrivateFileImport(stage.id),{localRevision:originalRevision});
+      assert.equal((await h.controller.listPrivateFiles())[0]?.state,'IMPORTED');
+      assert.deepEqual(await store.get(retainedKey),retained);
+      assert.equal(rootWrites,2);
+    }else{
+      await assert.rejects(h.controller.reconcilePrivateFileImport(stage.id),{code:'EFFECT_UNKNOWN'});
+      assert.equal((await h.controller.listPrivateFiles())[0]?.state,'COMMITTING');
+      assert.deepEqual(await store.get(key),privateStage);
+      assert.equal(rootWrites,1);
+    }
+    assert.deepEqual(await (await vfs.localView()).read(path),bytes);
   });
 });
 

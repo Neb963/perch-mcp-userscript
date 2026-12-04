@@ -2,6 +2,14 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-002:exact-private-import-recovery",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R13 private import recovery credits only the original verified publication journal",
+      "description": "Lose the staged terminal write after verified publication, reject unattributed evidence and recover the original revision without repeating publication"
+    },
+    {
       "id": "OP-002:operator-effect-progress",
       "clauses": ["OP-002"],
       "tier": "Unit",

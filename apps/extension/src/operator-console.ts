@@ -1533,7 +1533,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         for(const entry of rows){
           const row=item(inventory,entry.path,entry.bytes+" bytes · "+entry.state);
           text(row,"SHA-256 "+entry.sha256,"small muted");
-          if(client.previewPrivateFileImport&&client.importPrivateFile)
+          if(entry.state==='COMMITTING'){
+            text(row,"Retained for recovery. Check the original publication receipt.","small muted");
+            if(client.reconcilePrivateFileImport)actions(row,actionButton("Check private import receipt",async()=>{
+              if(!inventory.contains(row))return false;
+              await client.reconcilePrivateFileImport!(entry.id);
+              return active()&&await listFiles();
+            },"",false));
+          }
+          if(entry.state==='OPEN'&&client.previewPrivateFileImport&&client.importPrivateFile)
             actions(row,actionButton("Review private import",async()=>{
               const authority=writer();
               const intent=await client.previewPrivateFileImport!(entry.id);
@@ -1542,8 +1550,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
                 " in "+authority.description+" · SHA-256 "+intent.sha256+
                 " · local revision "+intent.expectedLocalRevision+"?"))return false;
               if(!authority.valid()||!inventory.contains(row))return false;
-              await client.importPrivateFile!(entry.id,intent.expectedLocalRevision);
-              if(active())await listFiles();
+              try{await client.importPrivateFile!(entry.id,intent.expectedLocalRevision);}
+              finally{if(active())await listFiles().catch(()=>undefined);}
             },"",false));
         }
       }
