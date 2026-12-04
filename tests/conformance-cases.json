@@ -4031,7 +4031,7 @@
       ],
       "tier": "Browser",
       "file": "tests/browser/firefox-obligations.test.ts",
-      "name": "SYS-001/SCOPE-005/SCOPE-007/FS-007/STORE-003/UI-003 restart retains storage, exports recovery ZIP and fences competing dual writer",
+      "name": "SYS-001/SCOPE-005/SCOPE-007/FS-007/STORE-003/UI-003 restart retains storage, exports historical evidence and fences competing dual writer",
       "description": "Install exact XPI on supported Firefox, verify manifest/ID, terminate and restart event background and repeat authorized operation."
     },
     {

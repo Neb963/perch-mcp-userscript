@@ -51,6 +51,7 @@ export interface BrowserFixture {
     structuredContent: Record<string, unknown>;
   }>;
   takeScreenshot(): Promise<string>;
+  readDownload(filename: string): Promise<Uint8Array>;
   evalPage<T = unknown>(script: string): Promise<T>;
   close(): Promise<void>;
 }
@@ -600,6 +601,22 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
     marionette,
     async setContext(context) { await marionette('Marionette:SetContext', { value: context }); },
     getDebugDump,
+    async readDownload(filename) {
+      if (!/^[a-zA-Z0-9._-]{1,120}$/.test(filename) || filename === '.' || filename === '..') {
+        throw new Error('Invalid fixture download name.');
+      }
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        try {
+          const bytes = await readFile(join(downloadsDir, filename));
+          if (bytes.length > 0) return bytes;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('Firefox did not write the expected download ' + filename);
+    },
     async getExtensionMeta() {
       await marionette('Marionette:SetContext', { value: 'chrome' });
       try {

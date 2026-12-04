@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createBrowserFixture, type BrowserFixture } from './firefox-harness.js';
+import { sha256, verifyHistoricalDownload } from './historical-archive.js';
 
 const key = () => `k2.${Date.now()}.${randomUUID()}`;
 
@@ -37,11 +38,12 @@ test(
   'Packaged Firefox lifecycle, activation gate, isolation, recovery export, restart persistence and revocation fencing',
   { timeout: 210_000 },
   async (t) => {
-    const h = await createBrowserFixture();
+    const h = await createBrowserFixture({ packagedWorker: true });
     try {
       let dev!: Awaited<ReturnType<typeof h.setupDevelopmentAssignment>>;
       let beforeRestart!: { workspaceId: string; epoch: number };
       let refreshed!: Awaited<ReturnType<typeof h.mcpCall>>;
+      let writtenOperationId!: string;
 
       await t.test('REL-001/OBS-001 manifest declares bounded permissions, non-auto-activation and sanitized diagnostics', async () => {
         const meta = await h.getExtensionMeta();
@@ -128,6 +130,8 @@ test(
           assert.equal(wr.structuredContent.operationId, operationId);
         }
         assert.equal(wr.structuredContent.phase, 'SUCCEEDED', JSON.stringify(wr));
+        assert.ok(typeof operationId === 'string');
+        writtenOperationId=operationId;
 
         refreshed = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_refresh', {
           target: dev.target,
@@ -165,7 +169,7 @@ test(
         assert.ok(Boolean(adminBody.error) || adminBody.result?.isError === true);
       });
 
-      await t.test('SYS-001/SCOPE-005/SCOPE-007/FS-007/STORE-003/UI-003 restart retains storage, exports recovery ZIP and fences competing dual writer', async () => {
+      await t.test('SYS-001/SCOPE-005/SCOPE-007/FS-007/STORE-003/UI-003 restart retains storage, exports historical evidence and fences competing dual writer', async () => {
         const wsListBefore = (await h.adminRequest('GET', '/api/v1/admin/workspaces')).items as Record<string, unknown>[];
         const wsBefore = wsListBefore.find((w) => w.id === dev.workspaceId)!;
         const firstTabHandle = String((await h.marionette('WebDriver:GetWindowHandle')).value);
@@ -191,30 +195,46 @@ test(
         const inspEl = await h.marionette('WebDriver:FindElement', { using: 'id', value: 'recovery-inspect' });
         const inspRef = String(Object.values((inspEl as { value?: Record<string, string> }).value ?? inspEl)[0]);
         await h.marionette('WebDriver:ElementClick', { id: inspRef });
-        let exportMsg = '';
+        let scopeId: string | undefined;
         for (let i = 0; i < 30; i++) {
-          const opts = await h.evalPage<string[]>(
-            'return [...document.getElementById("recovery-scope").options].map(o => o.value).filter(Boolean);',
+          const opts = await h.evalPage<{ id: string; label: string }[]>(
+            'return [...document.getElementById("recovery-scope").options].map(o => ({ id: o.value, label: o.textContent }));',
           );
-          if (opts.length > 0) {
+          scopeId = opts.find(o => o.label.startsWith(dev.workspaceId + ' / ') &&
+            o.label.includes(` / E${beforeRestart.epoch} / `))?.id;
+          if (scopeId) {
             await h.evalPage(
               `const sel = document.getElementById("recovery-scope");
-               sel.value = ${JSON.stringify(opts[0])};
+               sel.value = ${JSON.stringify(scopeId)};
                sel.dispatchEvent(new Event("change", { bubbles: true }));`,
             );
             break;
           }
           await new Promise((r) => setTimeout(r, 100));
         }
+        assert.ok(scopeId && /^[a-f0-9]{64}$/.test(scopeId), 'The original Workspace Epoch must be selectable.');
         const expEl = await h.marionette('WebDriver:FindElement', { using: 'id', value: 'recovery-export' });
         const expRef = String(Object.values((expEl as { value?: Record<string, string> }).value ?? expEl)[0]);
         await h.marionette('WebDriver:ElementClick', { id: expRef });
-        for (let i = 0; i < 30; i++) {
-          exportMsg = await h.evalPage<string>('return document.getElementById("recovery-error").textContent || "";');
-          if (exportMsg.includes('SHA-256:')) break;
-          await new Promise((r) => setTimeout(r, 100));
-        }
-        assert.match(exportMsg, /Archive prepared for download\. SHA-256: [a-f0-9]{64}/);
+        const download = await h.readDownload(`perch-historical-${scopeId.slice(0, 16)}.json`);
+        const exportMsg = await h.evalPage<string>('return document.getElementById("recovery-error").textContent || "";');
+        const announcedDigest = /SHA-256: ([a-f0-9]{64})$/.exec(exportMsg)?.[1];
+        const installationId = h.getPairing()?.browserInstallationId;
+        assert.ok(announcedDigest && installationId);
+        const expected = { scopeId, installationId, workspaceId: dev.workspaceId, epoch: beforeRestart.epoch,
+          operationId: writtenOperationId, path: 'scratch/persist.txt', contents: 'survived-restart' };
+        const archive = verifyHistoricalDownload(download, announcedDigest, expected);
+        assert.throws(() => verifyHistoricalDownload(Buffer.from(exportMsg), announcedDigest, expected), /Downloaded bytes/);
+        const tampered = structuredClone(archive);
+        const chunk = tampered.records.find(record => record.key.includes(':chunk:'));
+        assert.ok(chunk);
+        chunk.row = 'AA==';
+        chunk.sha256 = sha256(JSON.stringify(chunk.row));
+        const badChunk = Buffer.from(JSON.stringify(tampered));
+        assert.throws(() => verifyHistoricalDownload(badChunk, sha256(badChunk), expected), /chunk/i);
+        const missing = { ...archive, records: archive.records.filter(record => !record.key.endsWith(':operation:' + writtenOperationId)) };
+        const missingEvidence = Buffer.from(JSON.stringify(missing));
+        assert.throws(() => verifyHistoricalDownload(missingEvidence, sha256(missingEvidence), expected), /exact write operation evidence/);
 
         await h.openEditor();
         const afterRestart = await h.waitForConnected(20_000, dev.workspaceId, beforeRestart.epoch + 1);
