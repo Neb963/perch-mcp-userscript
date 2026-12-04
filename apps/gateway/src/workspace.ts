@@ -47,7 +47,7 @@ import { capturePermitPayload, captureProofSchema, completionLifetimeMs, complet
   stagedPublicationPayload, stagedPublicationSealSchema, type PreviewIntent } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope,OperationKeys,type RetiredReceipt } from './operation-keys.js';
 import { encodeTarget, parseTarget } from '../../../packages/contracts/src/target.js';
-import type { AuthProps, WorkspaceRecord } from "./registry.js";
+import type { AuthProps, HistoricalHoldDispatchCheck, HistoricalHoldDispatchVerdict, WorkspaceRecord } from "./registry.js";
 import {operationResultMs,operationRetentionStart,operationSummaryMs} from './operation-retention.js';
 interface TransitionFence { id: string; bindingRevision: number; epoch: number; serial: number; aborted?: true }
 const operatorRestoreTool = 'operator_source_restore';
@@ -890,16 +890,34 @@ export class Workspace {
     this.db.put(legacyEvidenceMigrationKey,progress);
     return progress;
   }
-  private historicalHoldReview(b:Record<string,unknown>):Record<string,unknown> {
+  private async historicalHoldReview(b:Record<string,unknown>):Promise<Record<string,unknown>> {
     const workspaceId=id(b.workspaceId,'workspaceId');
     const after=b.after===undefined?'':'operation/'+id(b.after,'after');
     const holds:{operationId:string;phase:'UNKNOWN'|'PARTIAL';reason:string}[]=[];
+    const checks:HistoricalHoldDispatchCheck[]=[];
     const page=this.db.transaction(()=>this.operations.visitRetainedPage(after,(key,op)=>{
       if(!['UNKNOWN','PARTIAL'].includes(op.phase)||!blocksNewMutation(op))return;
       if(op.workspaceId!==workspaceId||key!=='operation/'+id(op.operationId,'operationId')||!op.terminalAt)
         throw new Error('OPERATION_EVIDENCE_SCOPE_UNVERIFIED');
-      holds.push({operationId:op.operationId,phase:op.phase as 'UNKNOWN'|'PARTIAL',reason:this.historicalHoldReason(op)});
+      const reason=this.historicalHoldReason(op);
+      holds.push({operationId:op.operationId,phase:op.phase as 'UNKNOWN'|'PARTIAL',reason});
+      if(reason==='DISPATCH_AND_JOURNAL_PROOF_REQUIRED'&&op.target&&op.effectPlanDigest&&op.terminalResultDigest&&op.props?.grantId){
+        checks.push({operationId:op.operationId,phase:op.phase,tool:op.tool,epoch:op.epoch,bindingRevision:op.bindingRevision,
+          target:op.target,connectorId:op.agentId,grantId:op.props.grantId,planDigest:op.effectPlanDigest,
+          receiptDigest:op.terminalCanonicalDigest??op.terminalResultDigest});
+      }
     }));
+    if(checks.length){
+      const {reviews}=await rpc<{reviews:{operationId:string;verdict:HistoricalHoldDispatchVerdict}[]}>(
+        registry(this.env),'/internal/historical-hold-proof',{workspaceId,checks});
+      if(!Array.isArray(reviews)||reviews.length!==checks.length||reviews.some((review,index)=>
+        review.operationId!==checks[index]!.operationId||!['MATCHED','UNAVAILABLE','CONTRADICTORY'].includes(review.verdict)))
+        throw new ApiError('GATEWAY_DEGRADED','The Registry review could not be verified.',503);
+      for(const row of holds){
+        const review=reviews.find(item=>item.operationId===row.operationId);
+        if(review)row.reason=review.verdict==='MATCHED'?'ORIGINAL_BROWSER_JOURNAL_REQUIRED':`REGISTRY_PROOF_${review.verdict}`;
+      }
+    }
     return {version:1,dryRun:true,examinedRows:page.rows,examinedBytes:page.bytes,
       nextAfter:page.done?null:page.cursor.slice('operation/'.length),holds};
   }
@@ -926,14 +944,12 @@ export class Workspace {
         op.terminalCanonicalDigest!==undefined&&versionedReceiptDigest(op.result)!==op.terminalCanonicalDigest)
         return 'RECEIPT_DIGEST_MISMATCH';
     }catch { return 'CANONICAL_EVIDENCE_UNVERIFIABLE'; }
-    // The local reconstruction is one witness. A later migration still has
-    // to prove the exact consumed permit and original browser journal.
+    // Both the Registry's consumed permit and the browser journal still need proof.
     return 'DISPATCH_AND_JOURNAL_PROOF_REQUIRED';
   }
   /** Only the Worker admin router may call this fixed migration surface. */
   private migrationAction(b:Record<string,unknown>):Record<string,unknown> {
     const action=b.action??"status";
-    if(action==='review-historical-holds')return this.historicalHoldReview(b);
     if(action==="status") {
       let maintenanceReady:boolean|null=null;
       try{maintenanceReady=this.maintenance.idleReady();}catch{ /* Unknown readiness is explicit. */ }
@@ -993,6 +1009,7 @@ export class Workspace {
     if (path === "/internal/sql-usage") return json(this.db.snapshotUsage());
     if (path === "/internal/migration") {
       maintenance.settled=true;
+      if(b.action==='review-historical-holds')return json(await this.historicalHoldReview(b));
       const result=this.migrationAction(b);
       if(b.action==="step"||b.action==="resume") {
         try {await this.scheduleAlarm();}catch{console.error(JSON.stringify({kind:"workspace-migration-alarm-deferred"}));}

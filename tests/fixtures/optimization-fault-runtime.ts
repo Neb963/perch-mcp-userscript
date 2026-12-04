@@ -226,6 +226,18 @@ class FixtureObject {
       journal.put(key,{...row,args:restoreArgs});
       return Response.json({restored:true});
     }
+    if(path==='/__fixture_hold_proof'&&this.kind==='registry'){
+      const {operationId,workspaceId,scenario}=await request.json() as {operationId:string;workspaceId:string;scenario:unknown};
+      if(![operationId,workspaceId].every(value=>/^[A-Za-z0-9_-]{1,128}$/.test(value))||!['conflicting-segment','missing-witness'].includes(String(scenario)))
+        throw Error('Fixture needs an exact terminal notice and scenario');
+      const db=new SqlRecords(this.state.storage),key='terminal-notice/'+workspaceId+'/'+operationId;
+      const row=db.get<{dispatchWitness?:{permit:Record<string,unknown>}}>(key);
+      if(!row?.dispatchWitness)throw Error('Fixture needs the consumed permit');
+      if(scenario==='conflicting-segment')row.dispatchWitness.permit.segments=[{sequence:0,kind:'source-publication',digest:'a'.repeat(64)}];
+      else delete row.dispatchWitness;
+      db.put(key,row);
+      return Response.json({seeded:true});
+    }
     if(path==='/__fixture_reservation'&&this.kind==='registry'){
       const {generatorId,operationId,workspaceId}=await request.json() as {generatorId:string;operationId:string;workspaceId:string};
       if(![generatorId,operationId,workspaceId].every(value=>/^[A-Za-z0-9_-]{1,128}$/.test(value)))

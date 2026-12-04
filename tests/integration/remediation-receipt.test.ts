@@ -181,7 +181,12 @@ test('REM-R09 the dry run verifies immutable arguments without releasing a read-
     await h.internal(stub,'/__fixture_hold_proof',{operationId,restoreArgs:{files:[{path:'scratch/changed'}]}});
     assert.equal((await review())?.reason,'ARGS_DIGEST_MISMATCH');
     await h.internal(stub,'/__fixture_hold_proof',{operationId,restoreArgs:args});
-    assert.deepEqual(await review(),{operationId,phase:'UNKNOWN',reason:'DISPATCH_AND_JOURNAL_PROOF_REQUIRED'});
+    assert.deepEqual(await review(),{operationId,phase:'UNKNOWN',reason:'ORIGINAL_BROWSER_JOURNAL_REQUIRED'});
+    const seedProof=(scenario:string)=>h.internal(h.registry,'/__fixture_hold_proof',{operationId,workspaceId:f.workspaceId,scenario});
+    await seedProof('conflicting-segment');
+    assert.deepEqual(await review(),{operationId,phase:'UNKNOWN',reason:'REGISTRY_PROOF_CONTRADICTORY'});
+    await seedProof('missing-witness');
+    assert.deepEqual(await review(),{operationId,phase:'UNKNOWN',reason:'REGISTRY_PROOF_UNAVAILABLE'});
     const terminal=await h.status(f,operationId);
     assert.equal(terminal.phase,'UNKNOWN');
     assert.deepEqual(terminal.data,result);
