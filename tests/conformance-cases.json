@@ -3774,6 +3774,14 @@
       "description": "Verify the actual private report and unchanged Firefox bytes after restart."
     },
     {
+      "id": "STORE-003:reachable-chunk-race",
+      "clauses": ["STORE-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "REM-R34 a retained root chunk replacement between verification and sweep preserves every candidate",
+      "description": "Prove the sweep checks the same retained root bytes it verified before the transaction."
+    },
+    {
       "id": "STORE-003:historical-hold",
       "clauses": [
         "STORE-003"

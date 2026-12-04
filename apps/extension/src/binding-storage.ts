@@ -240,6 +240,10 @@ export function bindingOrphanMetadataKeys(keys:readonly string[],bindingPrefix:s
  * The transaction reads only candidate chunk entries, not live source bytes. */
 export function planBindingOrphanCollection(keys:readonly string[],metadata:ReadonlyMap<string,unknown>,
   bindingPrefix:string,epoch:number,reconciled?:ReadonlySet<string>):string[]{
+  return planBindingReachability(keys,metadata,bindingPrefix,epoch,reconciled).orphans;
+}
+export function planBindingReachability(keys:readonly string[],metadata:ReadonlyMap<string,unknown>,
+  bindingPrefix:string,epoch:number,reconciled?:ReadonlySet<string>):{reachable:Set<string>;orphans:string[]}{
   const inventory=bindingInventory(keys,bindingPrefix,epoch);
   const all=new Set(keys),reachable=new Set<string>();
   let currentStage=false;
@@ -268,9 +272,9 @@ export function planBindingOrphanCollection(keys:readonly string[],metadata:Read
   }
   for(const key of reachable)if(!all.has(key))
     throw new BrowserError('STORAGE_CORRUPT','Retained Binding manifest refers to missing bytes.');
-  if(currentStage)return [];
-  return inventory.filter(row=>row.suffix.startsWith('chunk:')&&!reachable.has(row.key))
+  const orphans=currentStage?[]:inventory.filter(row=>row.suffix.startsWith('chunk:')&&!reachable.has(row.key))
     .map(row=>row.key).sort().slice(0,32);
+  return {reachable,orphans};
 }
 
 export interface BoundStageInspection {

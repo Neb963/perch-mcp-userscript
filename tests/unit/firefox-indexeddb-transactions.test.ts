@@ -466,9 +466,42 @@ test("strict orphan collection marks all retained Epoch roots stages and adoptab
  assert.equal(await store.get(chunk(2,51)),encoded(51));
  // A missing marked chunk blocks deletion of even known orphan bytes.
  await store.set(chunk(2,50),encoded(50));
+ await store.set(chunk(1,1),encoded(100));
+ await assert.rejects(store.collectBindingOrphans(prefix,2),{code:"STORAGE_CORRUPT"});
+ assert.equal(await store.get(chunk(1,1)),encoded(100));
+ assert.equal(await store.get(chunk(2,50)),encoded(50));
  await store.delete(chunk(1,1));
  await assert.rejects(store.collectBindingOrphans(prefix,2));
  assert.equal(await store.get(chunk(2,50)),encoded(50));
+});
+
+test('REM-R34 a retained root chunk replacement between verification and sweep preserves every candidate',async()=>{
+ const h=transactionalFactory();
+ const scope=await resolveBindingStorage({installationId:'inst',workspaceId:'workspace',assignmentGeneration:1,
+   bindingGeneration:1,epoch:1,generatorId:'fixture',draftId:''},()=>undefined);
+ const live=Uint8Array.of(42),orphan=Uint8Array.of(43);
+ const chunk=async(bytes:Uint8Array)=>scope.epochPrefix+':chunk:'+await digest(bytes)+':1';
+ const liveKey=await chunk(live),orphanKey=await chunk(orphan);
+ class ReplacedChunkStore extends FirefoxIndexedDbStore {
+   replace=false;
+   override async get<T>(key:string):Promise<T|undefined>{
+     const value=await super.get<T>(key);
+     if(this.replace&&key===liveKey){this.replace=false;await this.set(key,'LA==');}
+     return value;
+   }
+ }
+ const store=new ReplacedChunkStore(h.factory);
+ const objects=new BoundObjectStore(store,scope,4*1024*1024);
+ await objects.put('local',utf8.encode(JSON.stringify({version:1,files:{'scratch/a':bytesToBase64(live)}})));
+ await store.set(orphanKey,bytesToBase64(orphan));
+ store.replace=true;
+ assert.equal(await objects.collectOrphans(),0);
+ assert.equal(await store.get(liveKey),'LA==');
+ assert.equal(await store.get(orphanKey),bytesToBase64(orphan));
+ await store.set(liveKey,bytesToBase64(live));
+ assert.equal(await objects.collectOrphans(),1);
+ assert.equal(await store.get(orphanKey),undefined);
+ assert.equal(await store.get(liveKey),bytesToBase64(live));
 });
 
 test("orphan collection requires an unchanged stage acknowledgement and preserves both verified manifests",async()=>{
