@@ -28,7 +28,8 @@ import {
 import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
 import {OperationEvidence,operationEvidenceCapacity} from './operation-evidence.js';
-import { MAX_ACTIVE_WORKSPACE_OPERATIONS, MAX_PENDING_WORKSPACE_TERMINALS, TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
+import { MAX_ACTIVE_WORKSPACE_OPERATIONS, MAX_QUEUED_WORKSPACE_OPERATIONS, MAX_PENDING_WORKSPACE_TERMINALS,
+  TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
 import { terminalAcceptanceMatches, terminalDeliveryDigest, terminalDeliverySequence,
   type TerminalDeliveryAcceptance } from './terminal-delivery.js';
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
@@ -1172,7 +1173,7 @@ export class Workspace {
       this.db.transaction(() => {
         if (this.journal.leaseBlocked() || this.journal.holds() || this.journal.running())
           throw new ApiError('TRANSITION_BLOCKED', 'Workspace has an unsettled dispatch or held effect.', 409);
-        for (let i = 0; i < 8; i++) {
+        for (let i = 0; i < MAX_QUEUED_WORKSPACE_OPERATIONS; i++) {
           const queued = this.journal.nextAdmitted();
           if (!queued) break;
           if (queued.dispatchAttempt)
@@ -1346,10 +1347,13 @@ export class Workspace {
             throw new ApiError('INVALID_INPUT','Canonical effect planning failed before admission.');
           }
         }
-        if (all.length >= MAX_ACTIVE_WORKSPACE_OPERATIONS)
+        const active=all.filter(row=>row.executionSlot===1).length;
+        if(active>MAX_ACTIVE_WORKSPACE_OPERATIONS)
+          throw new ApiError('GATEWAY_DEGRADED','Workspace has overlapping dispatch state. Reconcile retained Operations.',503);
+        if (all.length-active >= MAX_QUEUED_WORKSPACE_OPERATIONS)
           throw new ApiError(
             "QUEUE_FULL",
-            "Workspace queue has eight operations.",
+            "Workspace already has eight undispatched Operations.",
             429,
           );
         if(admissionCaps.holds&&this.journal.holdReservationsFull(op))

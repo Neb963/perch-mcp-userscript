@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { SqlRecords } from './sql.js';
 import { OperationIndex,type RetentionKey } from './operation-index.js';
-import { MAX_ACTIVE_WORKSPACE_OPERATIONS, MAX_PENDING_WORKSPACE_TERMINALS, MAX_WORKSPACE_HOLDS } from './operation-limits.js';
+import { MAX_LIVE_WORKSPACE_OPERATIONS, MAX_PENDING_WORKSPACE_TERMINALS, MAX_WORKSPACE_HOLDS } from './operation-limits.js';
 import type { BudgetOperation, BudgetVector } from './admission-budget.js';
 import { ApiError, canonical } from './common.js';
 import { OperationAccounting } from './operation-accounting.js';
@@ -500,10 +500,12 @@ export class OperationStore<T extends StoredOperation> {
     let keys:Key[];
     if(this.native) {
       const stats=this.db.query<{activeCount:number;pendingCount:number;holdCount:number}>('SELECT activeCount,pendingCount,holdCount FROM operation_native_stats_v2 WHERE id=1')[0];
-      if(!stats||Object.values(stats).some(v=>!Number.isSafeInteger(v)||v<0)||stats.activeCount>8||stats.pendingCount>128||stats.holdCount>128)corrupt();
-      const active=this.keys(`SELECT key FROM ${TABLE} WHERE active=1 ORDER BY sequence LIMIT 9`);
-      const pending=this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND pending=1 ORDER BY created LIMIT 129`);
-      const held=this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND hold=1 ORDER BY created LIMIT 129`);
+      if(!stats||Object.values(stats).some(v=>!Number.isSafeInteger(v)||v<0)||
+        stats.activeCount>MAX_LIVE_WORKSPACE_OPERATIONS||stats.pendingCount>MAX_PENDING_WORKSPACE_TERMINALS||
+        stats.holdCount>MAX_WORKSPACE_HOLDS)corrupt();
+      const active=this.keys(`SELECT key FROM ${TABLE} WHERE active=1 ORDER BY sequence LIMIT ?`,MAX_LIVE_WORKSPACE_OPERATIONS+1);
+      const pending=this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND pending=1 ORDER BY created LIMIT ?`,MAX_PENDING_WORKSPACE_TERMINALS+1);
+      const held=this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND hold=1 ORDER BY created LIMIT ?`,MAX_WORKSPACE_HOLDS+1);
       keys=[...new Map([...active,...pending,...held].map(row=>[row.key,row])).values()];
     }else keys=this.legacy().obligationKeys();
     return keys.map(({key})=>{
@@ -527,13 +529,13 @@ export class OperationStore<T extends StoredOperation> {
       return result;
     });
   }
-  activeStats():{argSize:number}[] {
+  activeStats():{argSize:number;executionSlot:0|1}[] {
     if(!this.native)this.legacy();
     if(!this.accounting.ready)throw new ApiError('GATEWAY_DEGRADED','Workspace payload counter authority is being verified.',503);
     const table=this.native?TABLE:'operation_index_v1';
-    return this.db.query<{argSize:number}>(`SELECT b.argBytes AS argSize FROM ${table} o
-      LEFT JOIN op_bytes_v1 b USING(key) WHERE o.active=1 ORDER BY o.sequence LIMIT 9`).map(row=>{
-      if(!Number.isSafeInteger(row.argSize)||row.argSize<0)corrupt();
+    return this.db.query<{argSize:number;executionSlot:0|1}>(`SELECT b.argBytes AS argSize,o.leaseBlock AS executionSlot FROM ${table} o
+      LEFT JOIN op_bytes_v1 b USING(key) WHERE o.active=1 ORDER BY o.sequence LIMIT ?`,MAX_LIVE_WORKSPACE_OPERATIONS+1).map(row=>{
+      if(!Number.isSafeInteger(row.argSize)||row.argSize<0||row.executionSlot!==0&&row.executionSlot!==1)corrupt();
       return row;
     });
   }
@@ -568,13 +570,13 @@ export class OperationStore<T extends StoredOperation> {
    * Legacy rows without a verified risk retain the conservative classifier. */
   holdReservationsFull(candidate:{tool:string;effectRisk?:unknown}):boolean {
     if(!mayCreateHold(candidate))return false;
-    const mostReserved=MAX_ACTIVE_WORKSPACE_OPERATIONS-1;
+    const mostReserved=MAX_LIVE_WORKSPACE_OPERATIONS-1;
     if(this.native){
       const held=this.count('holdCount');
       if(held+mostReserved<MAX_WORKSPACE_HOLDS)return false;
       const active=this.db.query<{tool:string;effectRisk:string|number|null}>(`SELECT tool,
         json_extract(context,'$.effectRisk') AS effectRisk FROM ${TABLE} WHERE active=1 ORDER BY sequence LIMIT ?`,
-        MAX_ACTIVE_WORKSPACE_OPERATIONS);
+        MAX_LIVE_WORKSPACE_OPERATIONS);
       return held+active.filter(mayCreateHold).length>=MAX_WORKSPACE_HOLDS;
     }
     const old=this.legacy();
@@ -583,7 +585,7 @@ export class OperationStore<T extends StoredOperation> {
   }
   leaseBlocked():boolean{return this.native?this.count('leaseCount')>0:this.legacy().leaseBlocked();}
   leaseBlockers():T[]{return this.native?this.load(this.keys(`SELECT key FROM ${TABLE} WHERE ${RECOVERY} AND leaseBlock=1 ORDER BY created LIMIT 128`)):this.legacy().leaseBlockers();}
-  due(now:number):T[]{return this.native?this.load(this.keys(`SELECT key FROM ${TABLE} WHERE active=1 AND due<=? ORDER BY sequence LIMIT 9`,now)).concat(this.load(this.keys(`SELECT key FROM ${TABLE} WHERE active=0 AND due IS NOT NULL AND due<=? ORDER BY due LIMIT 128`,now))):this.legacy().due(now);}
+  due(now:number):T[]{return this.native?this.load(this.keys(`SELECT key FROM ${TABLE} WHERE active=1 AND due<=? ORDER BY sequence LIMIT ?`,now,MAX_LIVE_WORKSPACE_OPERATIONS+1)).concat(this.load(this.keys(`SELECT key FROM ${TABLE} WHERE active=0 AND due IS NOT NULL AND due<=? ORDER BY due LIMIT 128`,now))):this.legacy().due(now);}
   nextDue():number|undefined{return this.native?this.db.query<{due:number}>(`SELECT due FROM ${TABLE} WHERE due IS NOT NULL ORDER BY due LIMIT 1`)[0]?.due:this.legacy().nextDue();}
   maintenanceBacklog():{hasPending:boolean;excessRetention:boolean}{
     if(!this.native)return {hasPending:this.legacy().pendingExists(),excessRetention:this.legacy().stats().eligible>1000};

@@ -5,7 +5,7 @@ import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { OperationStore, type StoredOperation } from '../../apps/gateway/src/operation-store.js';
 import {evidenceDigest,OperationEvidence} from '../../apps/gateway/src/operation-evidence.js';
-import {MAX_ACTIVE_WORKSPACE_OPERATIONS,MAX_PENDING_WORKSPACE_TERMINALS,MAX_WORKSPACE_HOLDS} from '../../apps/gateway/src/operation-limits.js';
+import {MAX_LIVE_WORKSPACE_OPERATIONS,MAX_PENDING_WORKSPACE_TERMINALS,MAX_WORKSPACE_HOLDS} from '../../apps/gateway/src/operation-limits.js';
 import {admissionBudgetPolicy,BUDGET_DIMENSIONS,completionReservation,emptyCleanupSummary,reserveAdmission,zeroBudget} from '../../apps/gateway/src/admission-budget.js';
 function fixture(){const sqlite=new DatabaseSync(':memory:');const storage={sql:{exec(sql:string,...args:(string|number|null)[]){const q=sqlite.prepare(sql);const rows=/^\s*(SELECT|EXPLAIN)|\bRETURNING\b/i.test(sql)?q.all(...args):(q.run(...args),[]);return{toArray:()=>rows,rowsRead:rows.length,rowsWritten:0};}},transactionSync<T>(fn:()=>T){sqlite.exec('BEGIN');try{const result=fn();sqlite.exec('COMMIT');return result;}catch(error){sqlite.exec('ROLLBACK');throw error;}}}as unknown as DurableObjectStorage;return{sqlite,db:new SqlRecords(storage),close:()=>sqlite.close()};}
 function op(id:string,n=1){return{operationId:id,sequence:n,phase:'SUCCEEDED',tool:'read',createdAt:Date.now()-1000,deadlineMs:Date.now()+30000,terminalAt:Date.now(),terminalNotified:true,argsDigest:'a'.repeat(64),workspaceId:'workspace',epoch:1,bindingRevision:1,tabInstanceId:'tab',permissions:['READ_SOURCE'],requiredPermissions:['READ_SOURCE'],mutating:false,props:{grantId:'grant',agentId:'agent',workspaceId:'workspace',bindingRevision:1},agentId:'agent',traceId:'trace',result:{operationId:id,status:'SUCCEEDED',effectState:'VERIFIED',data:{text:'😀'.repeat(40000)}},custom:{explicitNull:null,empty:''}};}
@@ -93,7 +93,7 @@ test('REM-R15 reservations isolate late bodies and preserve legacy evidence with
   const left=fixture(),right=fixture();
   try{
     const evidence=new OperationEvidence(left.db),independent=new OperationEvidence(right.db);
-    const max=MAX_ACTIVE_WORKSPACE_OPERATIONS+2*MAX_PENDING_WORKSPACE_TERMINALS;
+    const max=MAX_LIVE_WORKSPACE_OPERATIONS+MAX_PENDING_WORKSPACE_TERMINALS+MAX_WORKSPACE_HOLDS;
     left.db.transaction(()=>{
       for(let index=0;index<max;index++)assert.equal(evidence.reserve('operation-'+index),true);
       assert.equal(evidence.reserve('operation-extra'),false);

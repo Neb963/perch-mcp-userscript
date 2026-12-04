@@ -1,5 +1,5 @@
 import { SqlRecords } from "./sql.js";
-import { MAX_ACTIVE_WORKSPACE_OPERATIONS, MAX_PENDING_WORKSPACE_TERMINALS, MAX_WORKSPACE_HOLDS } from './operation-limits.js';
+import { MAX_LIVE_WORKSPACE_OPERATIONS, MAX_PENDING_WORKSPACE_TERMINALS, MAX_WORKSPACE_HOLDS } from './operation-limits.js';
 import { blocksNewLease, blocksNewMutation } from "../../../packages/contracts/src/effect-policy.js";
 import {operationResultMs,operationRetentionStart,operationSummaryMs} from './operation-retention.js';
 
@@ -86,14 +86,15 @@ export class OperationIndex<T extends IndexedOperation> {
   private load(rows: Key[]): T[] { return rows.map(({key}) => { const o=this.db.get<T>(key); if(!o)throw new Error("SQLITE_RECORD_CORRUPT"); return o; }); }
   obligationKeys():Key[] {
     this.sync();
-    const active=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT 9");
-    const pending=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 129");
-    const held=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT 129");
-    if(active.length>8||pending.length>128||held.length>128)throw new Error("SQLITE_RECORD_CORRUPT");
+    const active=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT ?",MAX_LIVE_WORKSPACE_OPERATIONS+1);
+    const pending=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT ?",MAX_PENDING_WORKSPACE_TERMINALS+1);
+    const held=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT ?",MAX_WORKSPACE_HOLDS+1);
+    if(active.length>MAX_LIVE_WORKSPACE_OPERATIONS||pending.length>MAX_PENDING_WORKSPACE_TERMINALS||held.length>MAX_WORKSPACE_HOLDS)
+      throw new Error("SQLITE_RECORD_CORRUPT");
     return [...new Map([...active,...pending,...held].map(row=>[row.key,row])).values()];
   }
-  activeStats(): {argSize:number}[] {this.sync();return this.db.query<{argSize:number}>("SELECT argSize FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT 9");}
-  activeOperations(): T[] {return this.load(this.select('SELECT key FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT ?',MAX_ACTIVE_WORKSPACE_OPERATIONS+1));}
+  activeStats(): {argSize:number}[] {this.sync();return this.db.query<{argSize:number}>("SELECT argSize FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT ?",MAX_LIVE_WORKSPACE_OPERATIONS+1);}
+  activeOperations(): T[] {return this.load(this.select('SELECT key FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT ?',MAX_LIVE_WORKSPACE_OPERATIONS+1));}
   running():boolean {return this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase IN ('DISPATCHED','RUNNING') ORDER BY sequence LIMIT 1").length>0;}
   admittedExists():boolean {return this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1").length>0;}
   nextAdmitted():T|undefined {return this.load(this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1"))[0];}
@@ -115,7 +116,7 @@ export class OperationIndex<T extends IndexedOperation> {
   leaseBlockers(): T[] { return this.load(this.select("SELECT key FROM operation_index_v1 WHERE leaseBlock=1 ORDER BY created LIMIT 128")); }
   due(now: number): T[] {
     // Never let a historical retention backlog delay expiration of an active operation.
-    return this.load(this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND due<=? ORDER BY sequence LIMIT 9",now))
+    return this.load(this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND due<=? ORDER BY sequence LIMIT ?",now,MAX_LIVE_WORKSPACE_OPERATIONS+1))
       .concat(this.load(this.select("SELECT key FROM operation_index_v1 WHERE active=0 AND due IS NOT NULL AND due<=? ORDER BY due LIMIT 128",now)));
   }
   nextDue(): number | undefined { this.sync(); return this.db.query<{due:number}>("SELECT due FROM operation_index_v1 WHERE due IS NOT NULL ORDER BY due LIMIT 1")[0]?.due; }

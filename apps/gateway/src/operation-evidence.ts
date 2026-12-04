@@ -1,10 +1,10 @@
 import {ApiError} from './common.js';
 import {operationReceiptDigest,versionedReceiptDigest} from './operation-store.js';
-import {MAX_ACTIVE_WORKSPACE_OPERATIONS,MAX_PENDING_WORKSPACE_TERMINALS} from './operation-limits.js';
+import {MAX_LIVE_WORKSPACE_OPERATIONS,MAX_PENDING_WORKSPACE_TERMINALS,MAX_WORKSPACE_HOLDS} from './operation-limits.js';
 import {serializedBytes} from './serialized-bytes.js';
 import type {SqlRecords} from './sql.js';
 
-const maxWorkspaceReservations=MAX_ACTIVE_WORKSPACE_OPERATIONS+2*MAX_PENDING_WORKSPACE_TERMINALS;
+const maxWorkspaceReservations=MAX_LIVE_WORKSPACE_OPERATIONS+MAX_PENDING_WORKSPACE_TERMINALS+MAX_WORKSPACE_HOLDS;
 export const lateEvidenceBodyBytes=512*1024;
 const maxObservations=8;
 type SenderKind='LEASE'|'COMPLETION'|'LEGACY';

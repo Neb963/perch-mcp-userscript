@@ -1,5 +1,6 @@
 import { LIMITS } from '../../../packages/contracts/src/envelopes.js';
 import { ApiError, maximumOperationTimeoutMs, operationTimeoutMs } from './common.js';
+import { MAX_LIVE_WORKSPACE_OPERATIONS, MAX_PENDING_WORKSPACE_TERMINALS, MAX_WORKSPACE_HOLDS } from './operation-limits.js';
 
 /** Local admission estimates. These are NOT provider counters or reserved account quota. */
 export const BUDGET_DIMENSIONS = [
@@ -54,7 +55,7 @@ export interface BudgetView {
 export const ADMISSION_BUDGET_KEY = 'admission-budget/v1';
 const INITIALIZED_KEY = 'admission-budget-initialized/v1';
 const UTC_DAY_MS = 86_400_000;
-const MAX_OBLIGATIONS = 8 + 128 + 128;
+const MAX_OBLIGATIONS = MAX_LIVE_WORKSPACE_OPERATIONS + MAX_PENDING_WORKSPACE_TERMINALS + MAX_WORKSPACE_HOLDS;
 const MAX_CLOCK_ROLLBACK_MS = 5 * 60_000;
 const CHUNK_BYTES = 192 * 1024;
 const MAX_BATCH_STEPS = 32;

@@ -421,6 +421,41 @@ for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} retir
     }finally{await h.close();}
   });
 
+for(const native of [false,true])test(`REM-R17 ${native?'native':'legacy'} reserves eight queue slots beside one executing Operation`,
+  {timeout:30000},async()=>{
+    const {h,f,call:invoke}=await scopedFixture(false,native);
+    try{
+      const read=async(key=operationKey())=>(await invoke('read',{operationKey:key,files:[{path:'main.pjs'}]})).structuredContent;
+      const running=await read();
+      assert.equal(running.phase,'ADMITTED');
+      const operationId=String(running.operationId);
+      const poll=await h.browser(f,'poll',{waitMs:0});
+      assert.deepEqual((poll.operations as Array<{operationId:string}>).map(row=>row.operationId),[operationId]);
+      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+      const queued=[];
+      for(let index=0;index<8;index++){
+        const admission=await read();
+        assert.equal(admission.phase,'ADMITTED',JSON.stringify(admission));
+        queued.push(String(admission.operationId));
+      }
+      const deniedKey=operationKey();
+      const ninth=await read(deniedKey);
+      assert.equal(ninth.operationId,null);
+      assert.equal((ninth.error as {code:string}).code,'QUEUE_FULL');
+      assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+      const workspace=h.wns.get(h.wns.idFromName(f.workspaceId));
+      await h.internal(workspace,'/__fixture_restart',{});
+      const cancelled=await h.internal(workspace,'/internal/cancel',{workspaceId:f.workspaceId,operationId:queued.at(-1)});
+      assert.equal(cancelled.phase,'CANCELLED');
+      const retry=await read(deniedKey);
+      assert.equal(retry.phase,'ADMITTED');
+      assert.ok(retry.operationId);
+      await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'NONE'}});
+      const next=await h.browser(f,'poll',{waitMs:0});
+      assert.deepEqual((next.operations as Array<{operationId:string}>).map(row=>row.operationId),[queued[0]]);
+    }finally{await h.close();}
+  });
+
 test('REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold',async()=>{
   const {h,f,call:invoke}=await scopedFixture(false,false,1);
   try{

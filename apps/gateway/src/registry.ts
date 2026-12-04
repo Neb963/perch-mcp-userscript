@@ -52,7 +52,7 @@ import { capturePermitPayload, captureProofSchema, MAX_SEGMENT_LIFETIME_MS, prev
   type SegmentRequest, type SegmentWindow } from '../../../packages/contracts/src/operations-v2.js';
 import { carriesAdmittedIntent, dispatchIdentityPayload, dispatchIntentSchema, type DispatchIntent } from '../../../packages/contracts/src/effect-plan.js';
 import { versionedReceiptDigest } from './operation-store.js';
-import { TERMINAL_NOTICE_BYTES, TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
+import { MAX_QUEUED_WORKSPACE_OPERATIONS, TERMINAL_NOTICE_BYTES, TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
 import { acknowledgeTerminalSequence, terminalAcceptanceMatches, terminalDeliveryDigest, terminalDeliverySequence,
   terminalFrontier, terminalSequenceSettled, type TerminalDeliveryAcceptance } from './terminal-delivery.js';
 import { capabilityObservationSchema, type CapabilityObservation, nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
@@ -2441,7 +2441,7 @@ export class Registry {
             100,
             10000,
           ),
-          workspaceQueue: 8,
+          workspaceQueue: MAX_QUEUED_WORKSPACE_OPERATIONS,
           leaseMs: 180000,
           pollMs: 25000,
           inlineMcpBytes: 262144,
