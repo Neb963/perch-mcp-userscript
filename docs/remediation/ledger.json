@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "9aafaaefd0591832dfe87c758197b5ad03e132da",
-    "tree": "8570126d99d1d391fa3f673845e3c3ddd46ac76c"
+    "commit": "ac32c2973f855c8920ededf76d97a8fcd9c41846",
+    "tree": "dc732ed4864bdb25ea46726fd0e3c807c57c99fe"
   },
   "release": {
     "merged": false,
@@ -9617,7 +9617,8 @@
         "c0075aadbaea920b2184b1973d254fee641694d5",
         "01c9f3ab69e9d8bd8a0146e74430cda9268a3965",
         "7a638dd87a472978655d1bd3fe0cdf715ad82f05",
-        "919b682e992a1ef8eaed21c97be59e641fe5e99e"
+        "919b682e992a1ef8eaed21c97be59e641fe5e99e",
+        "ac32c2973f855c8920ededf76d97a8fcd9c41846"
       ],
       "regression_namespace": "REM-R01",
       "acceptance": "Barrier tests must suspend every await, then Stop, replace the lease, navigate to the same URL with a new documentId, or change Binding. Assert one poll owner, zero stale status writes, zero new claims/effects from the old generation, and no release of the replacement lease. Failed preflight must leave an otherwise valid existing VFS usable. Malformed expiry must fail closed. Run Port/restart cases in packaged Firefox. Start 2-20 concurrent broker rebind requests, suspend the first, replace the session, then settle each request and Port callback; exactly one eligible session binds, and the replacement lease is never released.",
@@ -9626,7 +9627,7 @@
         "R14"
       ],
       "external_blocker": "Local Firefox content process crashes in the sandbox. Exact packaged checks are still required; isolated GitHub Actions qualification is available.",
-      "next_step": "Exercise stale preflight, Port replacement and receipt-only teardown with exact packaged Firefox and Worker restart barriers.",
+      "next_step": "Run the new preflight generation and existing Port ownership and receipt-only teardown schedules with the current exact packaged Firefox and Worker. Verify the original lease and protected outbox across background restart.",
       "baseline_source_locations": [
         {
           "path": "apps/extension/src/controller.ts",
@@ -9659,7 +9660,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open.",
+        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open. The new controller barriers reproduced a post-retirement claim and a false connecting status across failed overlapping preflights. The repair fences the captured connection generation before the first await and preserves the working status during preflight. All 102 focused controller, background, Port and outbox controls passed.",
         "runs": [
           {
             "file": "r01-current-focused.tap",
@@ -9905,6 +9906,45 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r01-preflight-baseline.tap",
+            "bytes": 999,
+            "sha256": "58e389d532b7180290c1388ca826264fbcb771b622d50796a546481d35163097",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r01-overlap-baseline.tap",
+            "bytes": 977,
+            "sha256": "30574d5aba1dac7c56117eb7a2827a3c495413fa978fa9354019caa4c3acecc0",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r01-preflight-final.tap",
+            "bytes": 21715,
+            "sha256": "9fbb8108979d272aa9f49111c396b8e85a2aea66ee7085530d394daa4e9003fc",
+            "counts": {
+              "tests": 102,
+              "pass": 102,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -9939,7 +9979,7 @@
           "implementation_evidence": "apps/extension/src/controller.ts post-await fences",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R01.verification",
-          "blocker": "Clause implementation or independent acceptance pending.",
+          "blocker": "Focused actual-controller preflight regression passed. The full packaged schedule across navigation, Port replacement and restart remains pending.",
           "next_step": "R01.next_step"
         },
         {
@@ -9950,7 +9990,7 @@
           "implementation_evidence": "apps/extension/src/controller.ts fixed polling and heartbeat owner",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R01.verification",
-          "blocker": "Clause implementation or independent acceptance pending.",
+          "blocker": "Focused actual-controller preflight regression passed. The full packaged schedule across navigation, Port replacement and restart remains pending.",
           "next_step": "R01.next_step"
         },
         {
@@ -21269,6 +21309,35 @@
           "counts": {
             "tests": 3,
             "pass": 3,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
+    },
+    {
+      "commit": "ac32c2973f855c8920ededf76d97a8fcd9c41846",
+      "tree": "dc732ed4864bdb25ea46726fd0e3c807c57c99fe",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "r01-preflight-final.tap"
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact package tests pending"
+      },
+      "release_eligible": false,
+      "name": "connection_preflight_generation",
+      "evidence": [
+        {
+          "file": "r01-preflight-final.tap",
+          "bytes": 21715,
+          "sha256": "9fbb8108979d272aa9f49111c396b8e85a2aea66ee7085530d394daa4e9003fc",
+          "counts": {
+            "tests": 102,
+            "pass": 102,
             "fail": 0,
             "cancelled": 0,
             "skipped": 0,

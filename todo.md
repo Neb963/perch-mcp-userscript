@@ -10,7 +10,7 @@ Branch `codex/perch-remediation` continues from main at `25c035e895cf04173199be1
 
 - [x] Inventory original predecessor late observations under both Workspace storage authorities. Preserve exact bodies, original receipts, and the last verified cursor across fault and restart. Code checkpoint `ab538d5` passed the focused Workerd and SQLite checks.
 - [ ] Execute the packaged deadline, restart, and lost late acknowledgement fixture from `22c891f`. Qualify the R14 and R15 Firefox-synthesized two-receipt schedule, capacity refusal and mixed-version delivery separately.
-- [ ] Qualify R01 stale preflight, lifecycle Port replacement and receipt-only teardown across Firefox and Worker restart.
+- [ ] Qualify R01 stale preflight, lifecycle Port replacement and receipt-only teardown across Firefox and Worker restart. The two controller preflight repairs passed at `ac32c29`.
 - [ ] Complete the R66 native and storage causal matrix across Pause and restart. The privileged outbox and Setup trace controls passed at `c3612cc`.
 - [ ] Implement the bounded R09 predecessor Hold proof. Evidence gaps retain the original Hold and reservation.
 - [ ] Work through remaining package dependencies and independent conformance gates using the atomic ledger.
