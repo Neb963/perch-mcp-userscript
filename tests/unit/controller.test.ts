@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {createHash} from 'node:crypto';
 import test from "node:test";
 import {
   BrowserController,
@@ -17,6 +18,8 @@ import {
 } from "../../apps/extension/src/native-types.js";
 import { VirtualFileSystem } from "../../apps/extension/src/vfs.js";
 import type { Permission } from "../../packages/contracts/src/index.js";
+import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
+import {stagedPublicationPayload,type SegmentAction,type SegmentRequest} from '../../packages/contracts/src/operations-v2.js';
 
 type Lease = {
   contractVersion: 2;
@@ -30,6 +33,7 @@ type Lease = {
   leaseCredential: string;
   expiresAt: number;
   permissions: string[];
+  segmentActionVersion?:2;
 };
 type Internals = {
   lease: Lease;
@@ -50,7 +54,9 @@ function harness(
     store?: KeyValueStore;
     callDevelopment?: AdditionalTools["callDevelopment"];
     failAck?: boolean;
+    dropTerminalAck?:boolean;
     permissions?: string[];
+    segmentReply?:(request:{operationId:string;segment:SegmentRequest;action?:SegmentAction})=>Record<string,unknown>;
   } = {},
 ) {
   const store = options.store ?? new MemoryStore();
@@ -67,7 +73,7 @@ function harness(
   } as unknown as NativeAdapter;
   const replies: Record<string, unknown>[] = [];
   const tabCalls: { path: string; body: Record<string, unknown> }[] = [];
-  let uploadedLen = 0;
+  let uploadedLen = 0,droppedTerminalAck=false;
   const transport = {
     configuration: () => ({
       paired: true,
@@ -89,12 +95,17 @@ function harness(
         };
       }
       if (path === "/api/v1/tab/segment") {
+        if(options.segmentReply)return options.segmentReply(body as Parameters<NonNullable<typeof options.segmentReply>>[0]);
         const segment = body.segment as { sequence: number; digest: string };
         const issuedAt = Date.now();
         return { operationId: body.operationId, sequence: segment.sequence, digest: segment.digest,
           issuedAt, expiresAt: issuedAt + 5000 };
       }
       replies.push(body);
+      if(options.dropTerminalAck&&body.phase!=='RUNNING'&&!droppedTerminalAck){
+        droppedTerminalAck=true;
+        throw new Error('Synthetic terminal acknowledgement lost.');
+      }
       return { ok: true, terminalAccepted: true, operationId: body.operationId, phase: body.phase };
     },
   } as unknown as GatewayTransport;
@@ -403,6 +414,104 @@ test("REM-R66 controller correlates issuance and native invocation without recor
   assert.ok(events.every(event => event.operationId === operationId));
   assert.ok(!JSON.stringify(events).includes(inputDigest));
   assert.equal(h.replies.at(-1)?.phase, "SUCCEEDED");
+});
+
+test('REM-R08 the Controller anchors the original window before hashing the staged publication seal',async t=>{
+  for(const delay of [499,500,501])await t.test(`${delay} ms`,async sub=>{
+    let wall=Date.now(),elapsed=100,sealed='',sawSeal=false,invocations=0;
+    sub.mock.method(Date,'now',()=>wall);
+    sub.mock.method(performance,'now',()=>elapsed);
+    const hash=crypto.subtle.digest.bind(crypto.subtle);
+    sub.mock.method(crypto.subtle,'digest',async (algorithm:AlgorithmIdentifier,input:BufferSource)=>{
+      if(sealed&&ArrayBuffer.isView(input)&&new TextDecoder().decode(input)===sealed){
+        assert.equal(sawSeal,false);
+        sawSeal=true;
+        elapsed+=delay;
+        wall-=10_000;
+      }
+      return hash(algorithm,input);
+    });
+    const target='w2.workspace.1.1',planDigest='v2:'+'a'.repeat(64),operationId=crypto.randomUUID();
+    const h=harness({segmentReply(request){
+      assert.equal(request.operationId,operationId);
+      assert.ok(request.action);
+      sealed=canonicalOperationJson(stagedPublicationPayload({planDigest,target,operationId},request.segment,request.action));
+      return {operationId,sequence:request.segment.sequence,digest:request.segment.digest,kind:'source-publication',
+        target,workspaceId:'workspace',connectorId:'connector',grantId:'grant',bindingRevision:1,epoch:2,actionIndex:0,
+        issuedAt:wall,expiresAt:wall+500,planDigest,stageSeal:'v2:'+createHash('sha256').update(sealed).digest('hex')};
+    },callDevelopment:async context=>{
+      const permit=await context.permit('source-publication','b'.repeat(64),{publication:{writes:[['scratch/file','c'.repeat(64)]]}});
+      assert.ok(permit);
+      permit.consume('source-publication');
+      invocations++;
+      return {status:'SUCCEEDED'};
+    }});
+    h.lease.segmentActionVersion=2;
+    await h.internal.execute(h.envelope({operationId}),h.lease);
+    assert.equal(sawSeal,true);
+    assert.equal(invocations,delay<500?1:0);
+    const result=h.replies.at(-1)?.result as {status:string;effectState:string;error?:{code:string}};
+    assert.equal(result.status,delay<500?'SUCCEEDED':'REJECTED');
+    if(delay>=500){
+      assert.equal(result.effectState,'NONE');
+      assert.equal(result.error?.code,'TIMEOUT');
+    }
+    assert.equal(h.tabCalls.filter(call=>call.path==='/api/v1/tab/segment').length,1);
+  });
+});
+
+test('REM-R08 a compatibility receipt without its original issuance cannot authorize an invocation',async()=>{
+  let invoked=false;
+  const h=harness({segmentReply:request=>({operationId:request.operationId,sequence:request.segment.sequence,
+    digest:request.segment.digest,expiresAt:Date.now()+5000}),callDevelopment:async context=>{
+    const permit=await context.permit('save','a'.repeat(64));
+    permit?.consume('save');
+    invoked=true;
+    return {status:'SUCCEEDED'};
+  }});
+  await h.internal.execute(h.envelope(),h.lease);
+  assert.equal(invoked,false);
+  const result=h.replies.at(-1)?.result as {status:string;effectState:string;error:{code:string}};
+  assert.equal(result.status,'REJECTED');
+  assert.equal(result.effectState,'NONE');
+  assert.equal(result.error.code,'SCOPE_DENIED');
+});
+
+test('REM-R08 recovery after possible invocation never acquires another segment',async t=>{
+  for(const failure of ['terminal journal','terminal acknowledgement'] as const)await t.test(failure,async()=>{
+    class DroppedTerminalStore extends MemoryStore {
+      override async set<T>(key:string,value:T):Promise<void>{
+        if(failure==='terminal journal'&&key.includes(':operation:')&&value&&typeof value==='object'&&
+          'status' in value&&value.status==='UNKNOWN')throw new Error('Synthetic interruption before terminal write.');
+        await super.set(key,value);
+      }
+    }
+    const store=new DroppedTerminalStore();
+    let invocations=0;
+    const h=harness({store,dropTerminalAck:failure==='terminal acknowledgement',callDevelopment:async context=>{
+      const permit=await context.permit('save','a'.repeat(64));
+      assert.ok(permit);
+      permit.consume('save');
+      invocations++;
+      throw new ExecutionError('EFFECT_UNKNOWN','Synthetic native reply lost after invocation.','UNKNOWN');
+    }});
+    const operationId=crypto.randomUUID(),envelope=h.envelope({operationId,tool:'save_generator'});
+    await h.internal.execute(envelope,h.lease);
+    const key=h.internal.vfs.prefix+':operation:'+operationId;
+    const before=await store.get<{status:string;segments:SegmentRequest[];result?:unknown}>(key);
+    assert.ok(before);
+    assert.equal(before.status,failure==='terminal journal'?'RUNNING':'UNKNOWN');
+    assert.deepEqual(before.segments,[{sequence:0,kind:'save',digest:'a'.repeat(64)}]);
+    await h.internal.execute(envelope,h.lease);
+    assert.equal(invocations,1);
+    assert.equal(h.tabCalls.filter(call=>call.path==='/api/v1/tab/segment').length,1);
+    assert.deepEqual(await store.get(key),before);
+    const recovered=h.replies.at(-1)?.result as {operationId:string;status:string;effectState:string};
+    assert.equal(recovered.operationId,operationId);
+    assert.equal(recovered.status,'UNKNOWN');
+    assert.equal(recovered.effectState,'POSSIBLE');
+    if(before.result)assert.deepEqual(recovered,before.result);
+  });
 });
 
 test("controller preserves explicit no-effect timeout without falsely assuming unknown mutation", async () => {

@@ -1481,28 +1481,22 @@ export class BrowserController {
         },lease.leaseCredential,{signal}) as {operationId?:unknown;sequence?:unknown;digest?:unknown;expiresAt?:number;issuedAt?:unknown;
           kind?:unknown;target?:unknown;workspaceId?:unknown;connectorId?:unknown;grantId?:unknown;bindingRevision?:unknown;epoch?:unknown;
           actionIndex?:unknown;stageSeal?:unknown;planDigest?:unknown;captureFlightVersion?:unknown;prestageCompute?:unknown};
-        if (permit.operationId!==operationId || permit.sequence!==segment.sequence ||
-            permit.digest!==inputDigest || !Number.isSafeInteger(permit.expiresAt) || permit.expiresAt!<=Date.now())
-          throw new BrowserError('REVOKED','Segment receipt is unavailable or stale.');
+        if (permit.operationId!==operationId || permit.sequence!==segment.sequence || permit.digest!==inputDigest)
+          throw new BrowserError('SCOPE_DENIED','The segment receipt does not identify the original request.');
         if(action&&(permit.actionIndex!==action.index||permit.kind!==kind||permit.target!==envelope.target||
           permit.workspaceId!==envelope.workspaceId||permit.connectorId!==envelope.connectorId||permit.grantId!==envelope.grantId||
           permit.bindingRevision!==envelope.bindingRevision||permit.epoch!==envelope.epoch||
           typeof permit.planDigest!=='string'||!versionedOperationDigest.test(permit.planDigest)))
           throw new BrowserError('SCOPE_DENIED','The segment receipt does not identify the admitted action.');
-        if(action?.publication||action?.filePublication||action?.resultPublication){
-          if(typeof permit.planDigest!=='string'||!versionedOperationDigest.test(permit.planDigest)||
-             permit.stageSeal!==`v2:${await digest(canonicalOperationJson(stagedPublicationPayload({planDigest:permit.planDigest,
-               operationId,target:envelope.target},segment,action)))}`)
-            throw new BrowserError('SCOPE_DENIED','The segment receipt does not seal the staged publication.');
-        }
         const window=segmentWindowSchema.safeParse({issuedAt:permit.issuedAt,expiresAt:permit.expiresAt});
-        if((action||kind==='capture'||permit.issuedAt!==undefined)&&
-          (!window.success||window.data.expiresAt>Math.min(envelope.deadlineMs,lease.expiresAt)))
+        if(!window.success||window.data.expiresAt>Math.min(envelope.deadlineMs,lease.expiresAt))
           throw new BrowserError('SCOPE_DENIED','The original segment window does not match the lease or operation.');
         const captureFlight=kind==='capture'&&lease.captureFlightVersion===1;
         if(captureFlight&&permit.captureFlightVersion!==1)
           throw new BrowserError('SCOPE_DENIED','The original capture flight was not granted.');
-        const original=window.success?retainSegmentPermit(window.data,assertTimeAndLease,requestExpired,
+        // Anchor the original window before hashing the seal or awaiting a
+        // fresh scope proof. Later wall-clock changes cannot add time to it.
+        const original=retainSegmentPermit(window.data,assertTimeAndLease,requestExpired,
           {identity:{...segment,operationId,target:envelope.target,workspaceId:envelope.workspaceId,connectorId:envelope.connectorId,
             grantId:envelope.grantId,epoch:envelope.epoch,bindingRevision:envelope.bindingRevision,
             ...(action&&typeof permit.planDigest==='string'?{actionIndex:action.index,planDigest:permit.planDigest}:{})},
@@ -1511,10 +1505,18 @@ export class BrowserController {
             ...(kind==='source-publication'&&lease.rootPublicationFenceVersion===1&&envelope.permissions.includes('READ_SOURCE')
               ?{rootPublication:Object.freeze({operationId,segment:Object.freeze({...segment,kind:'source-publication' as const}),
                 window:Object.freeze(window.data)})}:{}),
-            ...(action&&kind==='read-view'&&permit.prestageCompute===true?{prestageCompute:true as const}:{})}):undefined;
+            ...(action&&kind==='read-view'&&permit.prestageCompute===true?{prestageCompute:true as const}:{})});
+        original.assertCurrent(kind);
+        if(action?.publication||action?.filePublication||action?.resultPublication){
+          if(typeof permit.planDigest!=='string'||!versionedOperationDigest.test(permit.planDigest)||
+             permit.stageSeal!==`v2:${await digest(canonicalOperationJson(stagedPublicationPayload({planDigest:permit.planDigest,
+               operationId,target:envelope.target},segment,action)))}`)
+            throw new BrowserError('SCOPE_DENIED','The segment receipt does not seal the staged publication.');
+          original.assertCurrent(kind);
+        }
         trace('SEGMENT_ISSUED',undefined,undefined,segment.sequence);
         await assertCurrent();
-        original?.assertCurrent(kind);
+        original.assertCurrent(kind);
         return original;
       },
       recordStep: async step => {

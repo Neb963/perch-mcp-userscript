@@ -225,6 +225,30 @@
       "description": "Verify the invocation fence checks the current operation immediately before consumption"
     },
     {
+      "id": "AUTH-003:seal-original-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R08 the Controller anchors the original window before hashing the staged publication seal",
+      "description": "Delay seal hashing across a shorter original permit window while the wall clock rolls back."
+    },
+    {
+      "id": "AUTH-003:missing-original-issuance",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R08 a compatibility receipt without its original issuance cannot authorize an invocation",
+      "description": "Reject an expiry-only compatibility reply without invoking the effect."
+    },
+    {
+      "id": "AUTH-003:recover-original-segment",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R08 recovery after possible invocation never acquires another segment",
+      "description": "Lose terminal persistence or acknowledgement and compare the retained segment and invocation count across recovery."
+    },
+    {
       "id": "AUTH-003:local-segment-deadline",
       "clauses": ["AUTH-003"],
       "tier": "Unit",
