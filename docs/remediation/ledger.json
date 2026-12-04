@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "4bb412b93bab8bb9fc548ea8df5bb75d554dc72a",
-    "tree": "4d2f60dac91fed56ce07b15d8878c5a545492aee"
+    "commit": "9300590d9ab0a4ea85e56452d6039dc74638eae2",
+    "tree": "7aa727be20a73cdf830081e6ddac15d1ca9e82ea"
   },
   "release": {
     "merged": false,
@@ -8854,7 +8854,8 @@
         "9fe89aa94b0ea0cee0a6820e454b8e384db429fd",
         "b7d0af713228d3cb8484be20a807ebed73060e0f",
         "c4586c15353a9142e603206937c9a77eb7e6e900",
-        "e54f7fbd79835f54375d94f9f38b94a310e7d0bc"
+        "e54f7fbd79835f54375d94f9f38b94a310e7d0bc",
+        "1256e5e70b78684d9f3881865f52ce61b6ffa9a6"
       ],
       "regression_namespace": "REM-R09",
       "acceptance": "Expire list_files, generator_info, read, verified status and pure compute at each stage; they must not prevent a safe replacement lease or later mutation after plan validation. Expire write, POST, page_eval and Save after possible invocation; Holds must remain. Test mixed batches and viewport parity across every index. Historical rows without sufficient proof must not auto-clear. Test capture privacy denial independently of Hold status, scratch GET/publication, all-read versus mixed batch, and both projection modes. Compare canonical terminal records before and after the policy migration.",
@@ -8884,7 +8885,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 115 sealed-plan and exposure checks passed. Workerd consumed an actual permit and lost its reply. Explicit non-exposure yields REJECTED/NONE and one terminal notice releases the original reservation. Predecessor ambiguity and possibly exposed mutation retain their Holds. The next 141-check run passed shared Hold policy, read-only replacement writer and pure timeout projection, with three native controls and two final focused reruns.  The prior candidate failed both read-only regressions. The static auditor rejected a duplicate case selector and accepted the corrected shared mapping. Prospective Workspaces, Registry notices, Activity prioritization and Operator blockers use the same policy. Dry-run historical proof, append-only reclassification, and complete predecessor projection backfill remain open. The new Registry witness preserves the exact consumed permit and terminal receipt digest in the retained uncertain notice when the original scope matches. The Workerd regression failed at the preceding checkpoint and passed with all 60 focused cases after the repair. Terminal authorization, original outcome and reservation are preserved; Activity receives no witness bytes. Three historical dry-run cases reproduced the missing review on the preceding source. All 73 focused actual Workerd/SQLite and planner tests passed after implementation. Both storage modes paginate 20 retained Holds across two pages, preserve original bytes and the reservation, and reread the same page after restart. An independently seeded original argument snapshot verifies the exact retained receipt and plan while keeping the Hold. Unauthorized and duplicate-cursor requests fail. Typecheck, clean build, verified package contents and Worker dry run passed. The dry run now compares the locally verified original receipt to its matching Registry terminal notice and consumed dispatch witness. All four focused Workerd tests passed. A changed mutation segment reports contradictory proof, and a predecessor notice without a witness reports missing proof. A matching witness still requires the original browser journal. The review did not rewrite the receipt, affect the reservation or activate reclassification. Registry exposes only the exact dispatch identity and canonical segment count and digest for a locally verified historical Hold. Workspace rechecks the original scope, arguments, plan, receipt and unresolved policy after the asynchronous Registry review. Firefox Setup can inspect an exact retained Operation ID and returns only matching receipt, intent, document and segment fingerprints when the original background signature and journal verify. Missing or altered proof, mutation-capable segment evidence and a foreign sender receive no witness. The inspection never creates replacement signing material or changes a Hold. The source Workerd and Firefox tests use separate synthetic fixtures. Append-only classification and cross-authority projection still require an exact combined witness. All 93 exact focused checks, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. The preceding browser fixture attempted to introduce a segment during terminal append and correctly failed. The corrected fixture persists the originally issued read segment before append.",
+        "observed": "All 115 sealed-plan and exposure checks passed. Workerd consumed an actual permit and lost its reply. Explicit non-exposure yields REJECTED/NONE and one terminal notice releases the original reservation. Predecessor ambiguity and possibly exposed mutation retain their Holds. The next 141-check run passed shared Hold policy, read-only replacement writer and pure timeout projection, with three native controls and two final focused reruns.  The prior candidate failed both read-only regressions. The static auditor rejected a duplicate case selector and accepted the corrected shared mapping. Prospective Workspaces, Registry notices, Activity prioritization and Operator blockers use the same policy. Dry-run historical proof, append-only reclassification, and complete predecessor projection backfill remain open. The new Registry witness preserves the exact consumed permit and terminal receipt digest in the retained uncertain notice when the original scope matches. The Workerd regression failed at the preceding checkpoint and passed with all 60 focused cases after the repair. Terminal authorization, original outcome and reservation are preserved; Activity receives no witness bytes. Three historical dry-run cases reproduced the missing review on the preceding source. All 73 focused actual Workerd/SQLite and planner tests passed after implementation. Both storage modes paginate 20 retained Holds across two pages, preserve original bytes and the reservation, and reread the same page after restart. An independently seeded original argument snapshot verifies the exact retained receipt and plan while keeping the Hold. Unauthorized and duplicate-cursor requests fail. Typecheck, clean build, verified package contents and Worker dry run passed. The dry run now compares the locally verified original receipt to its matching Registry terminal notice and consumed dispatch witness. All four focused Workerd tests passed. A changed mutation segment reports contradictory proof, and a predecessor notice without a witness reports missing proof. A matching witness still requires the original browser journal. The review did not rewrite the receipt, affect the reservation or activate reclassification. Registry exposes only the exact dispatch identity and canonical segment count and digest for a locally verified historical Hold. Workspace rechecks the original scope, arguments, plan, receipt and unresolved policy after the asynchronous Registry review. Firefox Setup can inspect an exact retained Operation ID and returns only matching receipt, intent, document and segment fingerprints when the original background signature and journal verify. Missing or altered proof, mutation-capable segment evidence and a foreign sender receive no witness. The inspection never creates replacement signing material or changes a Hold. The source Workerd and Firefox tests use separate synthetic fixtures. Append-only classification and cross-authority projection still require an exact combined witness. All 93 exact focused checks, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. The preceding browser fixture attempted to introduce a segment during terminal append and correctly failed. The corrected fixture persists the originally issued read segment before append. The preceding source reproduced the failure observed in the full 4c31e20 run. A scoped predecessor without a durable exposure marker was incorrectly downgraded after the real Registry parent permit acknowledgement was lost. Both storage authorities now retain the ambiguous predecessor UNKNOWN, Hold and exact reservation. A modern proven unexposed Operation stays REJECTED/NONE with its original receipt and exact release. Unscoped pre-permit cancellation still receives an explicit non-exposure marker. The modern late-Hold decision continues to block the envelope. All 84 exact focused cases, the separate native exposure case, typecheck, clean packaging, static mapping and Worker dry run passed.",
         "runs": [
           {
             "file": "r09-no-exposure-first.tap",
@@ -9162,6 +9163,109 @@
               "skipped": 0,
               "todo": 0,
               "pass": 37
+            }
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "3e6feb91e225229de97e33734125a74d632ed6da7e8f26436611accd27502d5d",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "df6fd519b668f89d96e4ebaab77f122f6aa104a456c14cbce6c73826735ffa07"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "4f9dd5f55818aef618055cc905f0fa8da4358603674088aef57104db7e74922e"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 21407,
+            "sha256": "8127e431c8dcfaca85a683c69da8560f4effe6c79c5143a0b1f56afe7b54f551",
+            "counts": {
+              "tests": 84,
+              "pass": 84,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "native-exposure.log",
+            "bytes": 396,
+            "sha256": "8c0ff4cf23eba296fc80cc416affda8b421594d6a1b244aee5723fadb31fc2c0",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "26ac69fb48ed553bffa1e982a74dda2e43f2717783ec065f22b8f4e295fcf1a4"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "1e217753cd15ddb57a595aefd79bb42d3052f697946b6adeeef5f5bcf7584495"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r09-predecessor-exposure-baseline.log",
+            "bytes": 1138,
+            "sha256": "7b0a737a244fffe47c017fd4c4b433b5ba71f437c4ade8f8c616806a24a27fa3",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-predecessor-exposure-fixed-legacy.log",
+            "bytes": 1981,
+            "sha256": "374f91b9956291409908105e06ec3c3bfb016e88650231f7bb6cf4005f9bfbd9",
+            "counts": {
+              "tests": 8,
+              "pass": 8,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-predecessor-exposure-fixed-native.log",
+            "bytes": 396,
+            "sha256": "03fa40c90823ce4ce5db7d47eb623c920e692d29d12577c00cd688ddc194cd7a",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
             }
           }
         ]
@@ -13837,7 +13941,8 @@
       "status": "partial_local_implementation_verified",
       "commits": [
         "72826615d5c08b2c1acb4ed5f9aa665ae84c7fc6",
-        "4c31e209136ebe608f8361861bcde1143c689d31"
+        "4c31e209136ebe608f8361861bcde1143c689d31",
+        "1256e5e70b78684d9f3881865f52ce61b6ffa9a6"
       ],
       "regression_namespace": "REM-R18",
       "acceptance": "Cancel immediately before RUNNING ACK and assert zero effect invocation; cancel after invocation and assert truthful UNKNOWN/PARTIAL/verified outcome. Exact cancellation replay must be idempotent. A newly cancelled row must not schedule an immediate repair solely because terminal fields were omitted.",
@@ -13869,7 +13974,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Both Workerd authorities now return exact cancellation state and the original deadline with a scoped RUNNING acknowledgement. The controller stops before tool execution or the first permit when that acknowledgement requests cancellation. A proven undispatched cancellation durably stores CANCELLED/NONE, its canonical digest and fixed error code in the original Operation. Admission and the durable permit-attempt write distinguish exact non-exposure from an ambiguous historical attempt. The original controller baseline invoked a tool after the simulated cancellation acknowledgement. Both Workerd baselines omitted the control state. The first repair incorrectly denied a legacy known non-exposure interleave. The corrected regressions verified both the legacy interleave and the historical ambiguous restart. All 142 exact focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. All 1,390 offline case identities and result digests matched the exact manifest independently. The unfiltered run passed 1,388 and failed two cases. The former rollover fixture expected rejection at a now-supported total of 265. An original scoped predecessor with missing exposure metadata was incorrectly treated as proven unexposed after a lost permit acknowledgement. The 30-minute soak completed 6,580 Operations across 20 sessions with no failures. Read p95 was 1,160.0 ms and queue rejection took 26.3 ms. The strict offline audit rejected acceptance.",
+        "observed": "Both Workerd authorities now return exact cancellation state and the original deadline with a scoped RUNNING acknowledgement. The controller stops before tool execution or the first permit when that acknowledgement requests cancellation. A proven undispatched cancellation durably stores CANCELLED/NONE, its canonical digest and fixed error code in the original Operation. Admission and the durable permit-attempt write distinguish exact non-exposure from an ambiguous historical attempt. The original controller baseline invoked a tool after the simulated cancellation acknowledgement. Both Workerd baselines omitted the control state. The first repair incorrectly denied a legacy known non-exposure interleave. The corrected regressions verified both the legacy interleave and the historical ambiguous restart. All 142 exact focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. All 1,390 offline case identities and result digests matched the exact manifest independently. The unfiltered run passed 1,388 and failed two cases. The former rollover fixture expected rejection at a now-supported total of 265. An original scoped predecessor with missing exposure metadata was incorrectly treated as proven unexposed after a lost permit acknowledgement. The 30-minute soak completed 6,580 Operations across 20 sessions with no failures. Read p95 was 1,160.0 ms and queue rejection took 26.3 ms. The strict offline audit rejected acceptance. The preceding source reproduced the failure observed in the full 4c31e20 run. A scoped predecessor without a durable exposure marker was incorrectly downgraded after the real Registry parent permit acknowledgement was lost. Both storage authorities now retain the ambiguous predecessor UNKNOWN, Hold and exact reservation. A modern proven unexposed Operation stays REJECTED/NONE with its original receipt and exact release. Unscoped pre-permit cancellation still receives an explicit non-exposure marker. The modern late-Hold decision continues to block the envelope. All 84 exact focused cases, the separate native exposure case, typecheck, clean packaging, static mapping and Worker dry run passed.",
         "runs": [
           {
             "file": "typecheck.log",
@@ -13985,6 +14090,109 @@
             "file": "strict-offline-recheck.json",
             "bytes": 254324,
             "sha256": "36ccff02e8ead1b7fbb2f3589608cb68ac792a2f23ed12a61af468ac573d00e6"
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "3e6feb91e225229de97e33734125a74d632ed6da7e8f26436611accd27502d5d",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "df6fd519b668f89d96e4ebaab77f122f6aa104a456c14cbce6c73826735ffa07"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "4f9dd5f55818aef618055cc905f0fa8da4358603674088aef57104db7e74922e"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 21407,
+            "sha256": "8127e431c8dcfaca85a683c69da8560f4effe6c79c5143a0b1f56afe7b54f551",
+            "counts": {
+              "tests": 84,
+              "pass": 84,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "native-exposure.log",
+            "bytes": 396,
+            "sha256": "8c0ff4cf23eba296fc80cc416affda8b421594d6a1b244aee5723fadb31fc2c0",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "26ac69fb48ed553bffa1e982a74dda2e43f2717783ec065f22b8f4e295fcf1a4"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "1e217753cd15ddb57a595aefd79bb42d3052f697946b6adeeef5f5bcf7584495"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r09-predecessor-exposure-baseline.log",
+            "bytes": 1138,
+            "sha256": "7b0a737a244fffe47c017fd4c4b433b5ba71f437c4ade8f8c616806a24a27fa3",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-predecessor-exposure-fixed-legacy.log",
+            "bytes": 1981,
+            "sha256": "374f91b9956291409908105e06ec3c3bfb016e88650231f7bb6cf4005f9bfbd9",
+            "counts": {
+              "tests": 8,
+              "pass": 8,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-predecessor-exposure-fixed-native.log",
+            "bytes": 396,
+            "sha256": "03fa40c90823ce4ce5db7d47eb623c920e692d29d12577c00cd688ddc194cd7a",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -19441,7 +19649,8 @@
       ],
       "status": "partial_local_implementation_verified",
       "commits": [
-        "fccbe6a1225034fc500cfda2d502a5f706819f17"
+        "fccbe6a1225034fc500cfda2d502a5f706819f17",
+        "9300590d9ab0a4ea85e56452d6039dc74638eae2"
       ],
       "regression_namespace": "REM-R76",
       "acceptance": "Required workload cases execute with zero unexplained skipped paths and complete raw measurements. Hard bounds and safety must pass. Optimization misses remain visible in machine-readable qualification and remediation tracking. Production latency/hibernation is explicitly Owner evidence, not a fixture claim. Inject a threshold-plus-one hard metric and an independent optimization miss: qualification must distinguish FAIL from UNMET. Report actual effective prepare/native mode and required workload dimensions; omitted workload cannot pass.",
@@ -19476,7 +19685,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "The exact e38af87 offline run reproduced a hard-failing test that treated the 120-read/40-write lifecycle optimization target as mandatory. Replacing it with request-local native checks revealed an actual warm idle breach of 11 reads/0 writes against the 10/0 hard limit. The repair reuses committed maintenance preparation within the same schema generation and keeps fresh dirty, deadline, transition and outbox checks. It measures idle 10/0 before and after restart, active 13/0, status 3/0 and invalid 2/0. Legacy Activity 100 measured 106/0. The clean fccbe6a native benchmark at history zero measured 318 reads/69 writes across Registry and Workspace. The lifecycle, stretch and amortized lower-bound verdicts were UNMET, while standalone and mixed batching exceeded their targets in this sample. Typecheck and static specification mapping passed. Exact full workload, release verdict binding and complete acceptance remain open. The authenticated 7939f66 GitHub cost archive independently matched the exact source and aggregate SQL arithmetic in both modes. Actual 0/150/999/1000 history, 1/5/10/20/30/50 Workspace and 10/20 Connector samples were present. The native lifecycle ranged from 318 to 354 reads and 52 to 69 writes and the legacy lifecycle ranged from 354 to 380 reads and 85 to 99 writes. Both modes reported UNMET lifecycle targets and MET write/mixed batching in those samples. The exact GitHub 30-minute 20-session soak completed 6,820 operations with zero failures, read p95 386.5 ms, queue rejection 10.2 ms and isolation p95 314.6 ms against baseline 479.5 ms. Remaining prepare defaults, workload matrices and qualification binding are open. Authenticated hosted run 47405778518 at exact a32659b published the full native/legacy history-point cost files. An independent recomputation matched the four history points, the 1–50 Workspace and 10–20 Connector samples, and both batching calculations. Native lifecycle measured 318–354 reads and 52–69 writes, with all four targets UNMET. Legacy measured 354–380 reads and 85–99 writes. Both sampled batch savings targets were MET in both modes. Remaining R76 workload and exact latest package qualification are open. The completed official runner passed 1,360 offline cases across 145 files, and the independent checker matched the exact case identities and sealed manifest. The 30-minute soak completed 6,540 Operations across 20 sessions with no failures, read p95 881.4 ms, queue rejection 15.2 ms, baseline p95 722.4 ms and isolated p95 434.6 ms. Native measured lifecycle costs remained UNMET at 269–293 reads and 52–69 writes. Legacy measured 323–340 reads and 85–99 writes. Both batching targets passed in both authorities. The official runner passed 1,367 offline checks across 145 files. An independent checker matched all case identities and sealed evidence. The 30-minute soak completed 6,680 Operations across 20 sessions with no failures. Read p95 was 471.9 ms, queue rejection 19.5 ms, baseline p95 481.1 ms and isolated p95 427.3 ms. Native lifecycle targets remained UNMET at 269–297 reads and 52–69 writes. Legacy measured 323–341 reads and 85–99 writes. Both batching targets passed in both authorities.",
+        "observed": "The exact e38af87 offline run reproduced a hard-failing test that treated the 120-read/40-write lifecycle optimization target as mandatory. Replacing it with request-local native checks revealed an actual warm idle breach of 11 reads/0 writes against the 10/0 hard limit. The repair reuses committed maintenance preparation within the same schema generation and keeps fresh dirty, deadline, transition and outbox checks. It measures idle 10/0 before and after restart, active 13/0, status 3/0 and invalid 2/0. Legacy Activity 100 measured 106/0. The clean fccbe6a native benchmark at history zero measured 318 reads/69 writes across Registry and Workspace. The lifecycle, stretch and amortized lower-bound verdicts were UNMET, while standalone and mixed batching exceeded their targets in this sample. Typecheck and static specification mapping passed. Exact full workload, release verdict binding and complete acceptance remain open. The authenticated 7939f66 GitHub cost archive independently matched the exact source and aggregate SQL arithmetic in both modes. Actual 0/150/999/1000 history, 1/5/10/20/30/50 Workspace and 10/20 Connector samples were present. The native lifecycle ranged from 318 to 354 reads and 52 to 69 writes and the legacy lifecycle ranged from 354 to 380 reads and 85 to 99 writes. Both modes reported UNMET lifecycle targets and MET write/mixed batching in those samples. The exact GitHub 30-minute 20-session soak completed 6,820 operations with zero failures, read p95 386.5 ms, queue rejection 10.2 ms and isolation p95 314.6 ms against baseline 479.5 ms. Remaining prepare defaults, workload matrices and qualification binding are open. Authenticated hosted run 47405778518 at exact a32659b published the full native/legacy history-point cost files. An independent recomputation matched the four history points, the 1–50 Workspace and 10–20 Connector samples, and both batching calculations. Native lifecycle measured 318–354 reads and 52–69 writes, with all four targets UNMET. Legacy measured 354–380 reads and 85–99 writes. Both sampled batch savings targets were MET in both modes. Remaining R76 workload and exact latest package qualification are open. The completed official runner passed 1,360 offline cases across 145 files, and the independent checker matched the exact case identities and sealed manifest. The 30-minute soak completed 6,540 Operations across 20 sessions with no failures, read p95 881.4 ms, queue rejection 15.2 ms, baseline p95 722.4 ms and isolated p95 434.6 ms. Native measured lifecycle costs remained UNMET at 269–293 reads and 52–69 writes. Legacy measured 323–340 reads and 85–99 writes. Both batching targets passed in both authorities. The official runner passed 1,367 offline checks across 145 files. An independent checker matched all case identities and sealed evidence. The 30-minute soak completed 6,680 Operations across 20 sessions with no failures. Read p95 was 471.9 ms, queue rejection 19.5 ms, baseline p95 481.1 ms and isolated p95 427.3 ms. Native lifecycle targets remained UNMET at 269–297 reads and 52–69 writes. Legacy measured 323–341 reads and 85–99 writes. Both batching targets passed in both authorities. An earlier grouped measurement included unrelated actor maintenance in a cumulative SQL counter and failed the configuration query limit. The isolated query passed on the same source. The fixture now measures rows belonging to the exact configuration request and keeps the independent eight-read and zero-write requirements. The exact single-Agent and Activity page controls passed. A full exact offline run was started.",
         "runs": [
           {
             "file": "r76-focused.log",
@@ -19604,6 +19813,32 @@
             "file": "strict-recheck.json",
             "bytes": 249907,
             "sha256": "8bfcf030afba7dddc6a92d4a8f7abdf91ea10a1e745a1b1e220bb70c5c659f77"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 615,
+            "sha256": "c72c32ae175e0cab73f4796d8c5510f841a8772af6a4acfead5e4ebf3dbb7d41",
+            "counts": {
+              "tests": 2,
+              "pass": 2,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r76-config-metric-focused.log",
+            "bytes": 612,
+            "sha256": "1e4d550b99d1437be06bc558e32a170f7a138fc3b540cff9868651c8eabd4615",
+            "counts": {
+              "tests": 2,
+              "pass": 2,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -28607,6 +28842,172 @@
         "worker_zip_sha256": "bbdae7897d9f31f04a13a061a9112aa47664e5810b4f375f37b0602bbf0b8387",
         "knowledge_zip_sha256": "6996c549f2ce4240c2a9085f6989db2346ef46eaf7cb95d2dc0ff19fc5fb0a06"
       }
+    },
+    {
+      "commit": "1256e5e70b78684d9f3881865f52ce61b6ffa9a6",
+      "tree": "7ec0a6ba25a24a7dbeb444a63f9b122da608a324",
+      "name": "preserve_unknown_on_unstamped_predecessor_dispatch",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The preceding source reproduced the failure observed in the full 4c31e20 run. A scoped predecessor without a durable exposure marker was incorrectly downgraded after the real Registry parent permit acknowledgement was lost. Both storage authorities now retain the ambiguous predecessor UNKNOWN, Hold and exact reservation. A modern proven unexposed Operation stays REJECTED/NONE with its original receipt and exact release. Unscoped pre-permit cancellation still receives an explicit non-exposure marker. The modern late-Hold decision continues to block the envelope. All 84 exact focused cases, the separate native exposure case, typecheck, clean packaging, static mapping and Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged acceptance remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1577,
+          "sha256": "3e6feb91e225229de97e33734125a74d632ed6da7e8f26436611accd27502d5d",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "df6fd519b668f89d96e4ebaab77f122f6aa104a456c14cbce6c73826735ffa07"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "4f9dd5f55818aef618055cc905f0fa8da4358603674088aef57104db7e74922e"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 21407,
+          "sha256": "8127e431c8dcfaca85a683c69da8560f4effe6c79c5143a0b1f56afe7b54f551",
+          "counts": {
+            "tests": 84,
+            "pass": 84,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "native-exposure.log",
+          "bytes": 396,
+          "sha256": "8c0ff4cf23eba296fc80cc416affda8b421594d6a1b244aee5723fadb31fc2c0",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "26ac69fb48ed553bffa1e982a74dda2e43f2717783ec065f22b8f4e295fcf1a4"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "1e217753cd15ddb57a595aefd79bb42d3052f697946b6adeeef5f5bcf7584495"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "r09-predecessor-exposure-baseline.log",
+          "bytes": 1138,
+          "sha256": "7b0a737a244fffe47c017fd4c4b433b5ba71f437c4ade8f8c616806a24a27fa3",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r09-predecessor-exposure-fixed-legacy.log",
+          "bytes": 1981,
+          "sha256": "374f91b9956291409908105e06ec3c3bfb016e88650231f7bb6cf4005f9bfbd9",
+          "counts": {
+            "tests": 8,
+            "pass": 8,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r09-predecessor-exposure-fixed-native.log",
+          "bytes": 396,
+          "sha256": "03fa40c90823ce4ce5db7d47eb623c920e692d29d12577c00cd688ddc194cd7a",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "6a3a0a2e4ff014d7c8995376665edc4bf26470bfc34b63435cf183610444bd26",
+        "worker_zip_sha256": "836e0e1c227ba8a71671834bf1e7e5a3b96619f3dae0cbcfa9df94c082f0f6bc",
+        "knowledge_zip_sha256": "e0509ee01013d1210873f2d57e485ffd64fb374d3e70d9c476db404123ee16f9"
+      }
+    },
+    {
+      "commit": "9300590d9ab0a4ea85e56452d6039dc74638eae2",
+      "tree": "7aa727be20a73cdf830081e6ddac15d1ca9e82ea",
+      "name": "measure_exact_agent_config_sql_and_run_full_offline_tier",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "An earlier grouped measurement included unrelated actor maintenance in a cumulative SQL counter and failed the configuration query limit. The isolated query passed on the same source. The fixture now measures rows belonging to the exact configuration request and keeps the independent eight-read and zero-write requirements. The exact single-Agent and Activity page controls passed. A full exact offline run was started."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "The exact packaged suite is still pending."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "focused.log",
+          "bytes": 615,
+          "sha256": "c72c32ae175e0cab73f4796d8c5510f841a8772af6a4acfead5e4ebf3dbb7d41",
+          "counts": {
+            "tests": 2,
+            "pass": 2,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r76-config-metric-focused.log",
+          "bytes": 612,
+          "sha256": "1e4d550b99d1437be06bc558e32a170f7a138fc3b540cff9868651c8eabd4615",
+          "counts": {
+            "tests": 2,
+            "pass": 2,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
     }
   ],
   "finding_inventory": {

@@ -1,6 +1,6 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `4bb412b93bab8bb9fc548ea8df5bb75d554dc72a`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `9300590d9ab0a4ea85e56452d6039dc74638eae2`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
@@ -20,7 +20,7 @@
 - [ ] Complete R16 historical reconciliation and verify exact activation and rollback. Retired-scope retries now confirm exact prior receipts and park unverified bodies for authorized review. Both Workerd modes passed the opt-in source acknowledgement frontier through two lost acknowledgements and two delivery windows. Both Workerd modes enforce terminal and Hold capacity, reserve 8 KiB for versioned notices, drain historical overflow across UTC rollover and reject conflicting receipt digests.
 - [ ] Qualify the targeted dependency updates and remaining G09 parser bounds. The audited full lockfile has zero advisories. All 19 packaged tool descriptors match the pinned fixture. Exact packaged JSON and dedicated compute boundary checks passed. Stale identifiers, allocation and CPU matrices remain open.
 - [ ] Complete exact qualification and all remaining package and Owner gates. Keep failed evidence and the E0.02 amendment visible.
-- [ ] Qualify R18 at each native boundary. Both Workerd modes return exact RUNNING cancellation control and persist known undispatched cancellation receipts.
+- [ ] Qualify R18 at each native boundary. Both Workerd modes return exact RUNNING cancellation control and persist known undispatched cancellation receipts. Scoped predecessors without a durable exposure marker retain UNKNOWN after a lost permit acknowledgement.
 - [ ] Complete R10 current authority and bounded writer-contention retry. Both Workerd modes fenced a Hold before authorization and after exact Registry permit consumption.
 - [ ] Complete R19 privileged local CAS and retention. Both Workerd stores retain the original intent and pending Registry notices across ordinary expiry. Firefox reuses the exact intent key after a lost response. Both Workerd modes passed atomic resolution and exact retry across restarts. Firefox performs exact per-Operation lookup and continues after an unrelated stale journal.
 - [ ] Qualify the R17 separate active and queued limits across the exact combined byte, Hold and rollback matrix. Both Workerd modes passed the real in-flight permit refusal, cancellation and FIFO restart.
