@@ -125,6 +125,7 @@ interface ActiveSession {
   established: VerifiedStorageScope;
   generation: LocalAuthorityGeneration;
 }
+const maxRetainedReleaseConfirmations=128;
 /** An already-established Connector must never be silently changed by the
  * same browser lease. A new explicit bind is required after reassignment.
  */
@@ -141,6 +142,7 @@ function sameEstablishedScope(a:VerifiedStorageScope,b:VerifiedStorageScope):boo
 }
 export class FirefoxStorageLeaseAuthority {
   private readonly sessions=new Map<string,ActiveSession>();
+  private readonly releaseConfirmations=new Map<string,{token:string;confirmation:Promise<void>}>();
   private readonly bindIntents=new Map<string,number>();
   private installationGeneration=new LocalAuthorityGeneration();
   private bindSequence=0;
@@ -296,32 +298,37 @@ export class FirefoxStorageLeaseAuthority {
     if(!authorizeStorageSender(sender,this.extensionId))return Promise.resolve();
     const key=sessionKey(sender);
     const saved=this.sessions.get(key);
-    if(expectedToken!==undefined&&saved?.lifecycleToken!==expectedToken)return Promise.resolve();
+    if(expectedToken!==undefined&&saved?.lifecycleToken!==expectedToken){
+      const recent=this.releaseConfirmations.get(key);
+      return releaseGatewayLease&&recent?.token===expectedToken?recent.confirmation:Promise.resolve();
+    }
     this.bindIntents.delete(key);
     this.invalidate(key);
     // The 10s storage-scope proof cap is shorter than the gateway lease lifetime;
     // release whenever an active session is unbound on unload.
     if(!releaseGatewayLease||!saved)
       return Promise.resolve();
-    return this.fetcher(saved.pairing.origin+"/api/v1/tab/release",{
-      method:"POST",
-      credentials:"omit",
-      redirect:"error",
-      cache:"no-store",
-      referrerPolicy:"no-referrer",
-      headers:{
-        "Content-Type":"application/json",
-        Accept:"application/json",
-        Authorization:"Bearer "+saved.claim.leaseCredential,
-        "Idempotency-Key":crypto.randomUUID(),
-      },
-      body:JSON.stringify({
-        workspaceId:saved.established.workspaceId,
-        epoch:saved.established.epoch,
-        tabInstanceId:saved.claim.tabInstanceId,
-      }),
-      signal:AbortSignal.timeout(3000),
-    }).then(()=>undefined,()=>undefined);
+    const confirmation=this.confirmRelease(saved);
+    this.releaseConfirmations.delete(key);
+    this.releaseConfirmations.set(key,{token:saved.lifecycleToken,confirmation});
+    if(this.releaseConfirmations.size>maxRetainedReleaseConfirmations)
+      this.releaseConfirmations.delete(this.releaseConfirmations.keys().next().value!);
+    return confirmation;
+  }
+  private async confirmRelease(saved:ActiveSession):Promise<void>{
+    try{
+      const response=await this.fetcher(saved.pairing.origin+"/api/v1/tab/release",{
+        method:"POST",credentials:"omit",redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",
+        headers:{"Content-Type":"application/json",Accept:"application/json",
+          Authorization:"Bearer "+saved.claim.leaseCredential,"Idempotency-Key":crypto.randomUUID()},
+        body:JSON.stringify({workspaceId:saved.established.workspaceId,epoch:saved.established.epoch,
+          tabInstanceId:saved.claim.tabInstanceId}),
+        signal:AbortSignal.timeout(3000),
+      });
+      const acceptance=await boundedProofBody(response) as {ok?:unknown}|null;
+      if(response.ok&&acceptance?.ok===true)return;
+    }catch{ /* The local lease is already retired. The Gateway outcome remains unconfirmed. */ }
+    throw new BrowserError('LEASE_RELEASE_UNCONFIRMED','The Gateway did not confirm release of the original lease.');
   }
   clearAll():void {
     this.installationGeneration.invalidate();

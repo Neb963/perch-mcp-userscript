@@ -78,6 +78,8 @@ function harness(){
   };
   const store=new MemoryStore();
   let releaseCalls=0;
+  let releaseReply=()=>Response.json({ok:true});
+  let canAcknowledgeSuppression=true;
   const activation=installPrivilegedExtensionServices(api,store,
     async()=>({width:1,height:1}),async(url,init)=>{
       assert.ok(url==="https://gateway.example/api/v1/tab/storage-scope"||url==="https://gateway.example/api/v1/tab/release",url);
@@ -85,7 +87,7 @@ function harness(){
       const body=JSON.parse(String(init.body));
       assert.equal(body.workspaceId,"ws1");assert.equal(body.epoch,1);assert.equal(body.tabInstanceId,"tab");
       assert.equal((init.headers as Record<string,string>).Authorization,"Bearer "+"q".repeat(64));
-      if(url.endsWith("/api/v1/tab/release")){releaseCalls++;return Response.json({released:true});}
+      if(url.endsWith("/api/v1/tab/release")){releaseCalls++;return releaseReply();}
       if(body.capture){
         captureProofs++;
         if(captureProofs>revokeCaptureAfter)return new Response("{}",{status:403});
@@ -126,7 +128,11 @@ function harness(){
     };
     const hostPort:ExtensionWorkerPort={
       name,sender,
-      postMessage:(m)=>queueMicrotask(()=>{if(!disconnected)clientMsg.forEach(fn=>fn(m));}),
+      postMessage:(m)=>{
+        if(!canAcknowledgeSuppression&&(m as {type?:unknown})?.type==='suppress-release-ack')
+          throw new Error('Synthetic Port delivery failure.');
+        queueMicrotask(()=>{if(!disconnected)clientMsg.forEach(fn=>fn(m));});
+      },
       disconnect:()=>{if(disconnected)return;disconnected=true;queueMicrotask(()=>clientDisc.forEach(fn=>fn()));},
       onMessage:{addListener:(fn)=>{hostMsg.push(fn);}},
       onDisconnect:{addListener:(fn)=>{hostDisc.push(fn);}},
@@ -139,6 +145,8 @@ function harness(){
     setProof:(value:typeof currentProof)=>{currentProof=value;},
     setupOpens:()=>setupOpens,
     revokeCaptureAfter:(n:number)=>{revokeCaptureAfter=n;},captureProofs:()=>captureProofs,
+    setReleaseReply:(reply:typeof releaseReply)=>{releaseReply=reply;},
+    refuseSuppressionAcknowledgement:()=>{canAcknowledgeSuppression=false;},
     releaseCalls:()=>releaseCalls,
     metrics:()=>({captureCalls,pingCalls,pauses})};
 }
@@ -432,4 +440,58 @@ test("LEASE_LIFECYCLE_CHANNEL releases active gateway lease on unexpected port d
     await new Promise(r=>setTimeout(r,30));
     assert.equal(h.releaseCalls(),3);
   }finally{Date.now=realNow;}
+});
+
+test('REM-R01 exact Port and explicit teardown share a failed release acknowledgement',async()=>{
+  for(const unavailable of [()=>Response.json({code:'GATEWAY_DEGRADED'},{status:503}),
+    ()=>Response.json({ok:false}),()=>{throw new Error('Synthetic transport loss.');}]){
+    const h=harness();
+    await h.activation.transition('activate',0,id,ack);
+    const install=await h.store.get<string>('perch:installation-id');
+    const instance=crypto.randomUUID(),origin='https://gateway.example';
+    await h.store.set('perch:pairing',{schemaVersion:1,origin,browserInstallationId:install,
+      pairingInstanceId:instance,adminCredential:'a'.repeat(64),executionCredential:'e'.repeat(64)});
+    assert.equal((await h.send({type:PAIRING_APPROVAL_CHANNEL,action:'approve',requestId:id,
+      expectedOrigin:origin,expectedInstanceId:instance},manager)).ok,true);
+    h.setReleaseReply(unavailable);
+    const claim={workspaceId:'ws1',epoch:1,tabInstanceId:'tab',bindingRevision:1,leaseCredential:'q'.repeat(64)};
+    const client=new BackgroundStateClient({...h.api.runtime,
+      sendMessage:async msg=>{
+        // Let the background Port disconnect callback win the race with explicit unbind.
+        if((msg as {action?:unknown}).action==='unbind')await new Promise<void>(resolve=>setImmediate(resolve));
+        return h.send(msg,editor);
+      },connect:info=>h.connect(info.name,editor).clientPort});
+    await client.bindLease(claim);
+    await assert.rejects(client.unbindLease(true),{code:'LEASE_RELEASE_UNCONFIRMED'});
+    assert.equal(h.releaseCalls(),1);
+    h.setReleaseReply(()=>Response.json({ok:true}));
+    await client.bindLease(claim);
+    await client.unbindLease(true);
+    assert.equal(h.releaseCalls(),2);
+  }
+});
+
+test('REM-R01 a failed suppression acknowledgement leaves exact Port release active',async()=>{
+  const h=harness();
+  await h.activation.transition('activate',0,id,ack);
+  const install=await h.store.get<string>('perch:installation-id');
+  const instance=crypto.randomUUID(),origin='https://gateway.example';
+  await h.store.set('perch:pairing',{schemaVersion:1,origin,browserInstallationId:install,
+    pairingInstanceId:instance,adminCredential:'a'.repeat(64),executionCredential:'e'.repeat(64)});
+  assert.equal((await h.send({type:PAIRING_APPROVAL_CHANNEL,action:'approve',requestId:id,
+    expectedOrigin:origin,expectedInstanceId:instance},manager)).ok,true);
+  const claim={workspaceId:'ws1',epoch:1,tabInstanceId:'tab',bindingRevision:1,leaseCredential:'q'.repeat(64)};
+  const bound=await h.send({type:SCOPE_CHANNEL,action:'bind',requestId:crypto.randomUUID(),lease:claim},editor);
+  assert.equal(bound.ok,true);
+  const port=h.connect(LEASE_LIFECYCLE_CHANNEL,editor).clientPort;
+  const registered=new Promise<unknown>(resolve=>port.onMessage.addListener(resolve));
+  const requestId=crypto.randomUUID();
+  port.postMessage({type:'register',requestId,token:bound.leaseToken});
+  assert.deepEqual(await registered,{type:'register-ack',requestId,token:bound.leaseToken});
+  h.refuseSuppressionAcknowledgement();
+  port.postMessage({type:'suppress-release',requestId:crypto.randomUUID(),token:bound.leaseToken});
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  port.disconnect();
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(h.releaseCalls(),1);
 });

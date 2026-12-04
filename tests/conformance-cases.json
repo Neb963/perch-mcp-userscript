@@ -2,6 +2,22 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "SCOPE-007:background-release-confirmation",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-privileged-runtime.test.ts",
+      "name": "REM-R01 exact Port and explicit teardown share a failed release acknowledgement",
+      "description": "Propagate unavailable and negative Gateway releases when the Port callback wins the original teardown race"
+    },
+    {
+      "id": "SCOPE-007:failed-suppression-ack",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-privileged-runtime.test.ts",
+      "name": "REM-R01 a failed suppression acknowledgement leaves exact Port release active",
+      "description": "Release the original exact lease when the old Port disconnects after acknowledgement delivery fails"
+    },
+    {
       "id": "COMPUTE-003:cached-read-authority",
       "clauses": ["COMPUTE-003"],
       "tier": "Unit",

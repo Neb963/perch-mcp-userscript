@@ -220,8 +220,10 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
             try{port.postMessage({type:'register-ack',requestId,token});}catch{/* Exact disconnect remains authoritative. */}
           }).catch(()=>{});
         }else if(type==='suppress-release'&&token===leaseToken&&!disconnected){
-          suppressed=true;
-          try{port.postMessage({type:'suppress-release-ack',requestId,token});}catch{/* Unacknowledged transfer stays fenced. */}
+          try{
+            port.postMessage({type:'suppress-release-ack',requestId,token});
+            suppressed=true;
+          }catch{/* This Port retains its original release obligation. */}
         }
       });
       port.onDisconnect.addListener(()=>{

@@ -990,9 +990,10 @@ export class BackgroundStateClient implements KeyValueStore {
       const raw=(await this.runtime.sendMessage({
         type:SCOPE_CHANNEL,action:"unbind",requestId,leaseToken,
         ...(releaseGateway?{release:true}:{}),
-      })) as {ok?:unknown;requestId?:unknown}|undefined;
+      })) as {ok?:unknown;requestId?:unknown;code?:unknown}|undefined;
       if(!raw||raw.ok!==true||raw.requestId!==requestId)
-        throw new BrowserError("SCOPE_UNAVAILABLE","Background lease release unconfirmed.");
+        throw new BrowserError(raw?.requestId===requestId&&raw.code==='LEASE_RELEASE_UNCONFIRMED'
+          ?'LEASE_RELEASE_UNCONFIRMED':'SCOPE_UNAVAILABLE',"Background lease release unconfirmed.");
       if(suppressionFailure)throw suppressionFailure;
     }finally{
       try{port?.disconnect();}catch{ /* Ignore. */ }

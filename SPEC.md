@@ -184,6 +184,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **SCOPE-007.08** [Unit] Keep the persisted Gateway credentials in background-only storage. Accept closed Gateway commands from the verified current editor document. Bind authenticated requests to the observed pairing generation and keep pairing and recovery responses private. Cases: `SCOPE-007:background-gateway-control`, `SCOPE-007:private-pairing-keys`.
 - **SCOPE-007.09** [Unit] Expose only current, recognized compatibility aliases through the generic broker. Preserve the stable Binding lifecycle record and retain retired aliases for authenticated recovery. Cases: `SCOPE-007:retired-compatibility`.
 - **SCOPE-007.10** [Integration] Authenticate the versioned Firefox background ingress using the existing installation credentials and lease checks. Keep background requests outside page CORS. Advertise the supported version on public liveness before the XPI sends any credentials. Cases: `SCOPE-007:background-gateway-ingress`.
+- **SCOPE-007.11** [Unit] Share the exact lease-release result between the original Firefox Port and explicit teardown. Require an affirmative Gateway acknowledgement. Report unavailable or negative replies as unconfirmed. Keep release active if the Port cannot send its suppression acknowledgement. Cases: `SCOPE-007:background-release-confirmation`, `SCOPE-007:failed-suppression-ack`.
 
 
 ## Public MCP contract (MCP)
