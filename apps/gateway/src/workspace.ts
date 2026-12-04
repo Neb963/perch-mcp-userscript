@@ -612,11 +612,11 @@ export class Workspace {
   private lease(
     hash: string,
     b: Record<string, unknown>,
-    terminalOnly = false,
+    allowRetired = false,
   ): Lease {
     let l = this.db.get<Lease>("lease");
     if (
-      terminalOnly &&
+      allowRetired &&
       (!l || l.epoch !== b.epoch || l.tabInstanceId !== b.tabInstanceId)
     )
       l = this.db.get<Lease>(
@@ -625,7 +625,7 @@ export class Workspace {
     if (
       !l ||
       hash !== l.secretHash ||
-      l.expiresAt + (terminalOnly ? 86400000 : 0) <= Date.now() ||
+      l.expiresAt + (allowRetired ? 86400000 : 0) <= Date.now() ||
       b.workspaceId !== l.workspaceId ||
       b.epoch !== l.epoch ||
       b.tabInstanceId !== l.tabInstanceId
@@ -1597,11 +1597,28 @@ export class Workspace {
     }
     // Hash asynchronously before reading and validating the current lease.
     // There is no asynchronous gap between the validated read and poll renewal.
+    const release = path === '/api/v1/tab/release';
     const l = this.lease(
       await digest(bearer(request)),
       b,
-      path === "/api/v1/tab/reply" && b.phase !== "RUNNING",
+      release || path === "/api/v1/tab/reply" && b.phase !== "RUNNING",
     );
+    if(release){
+      const current=this.db.get<Lease>('lease');
+      // The exact retained lease can confirm a lost release response without
+      // touching a replacement lease or its connection.
+      if(!current||current.epoch!==l.epoch||current.tabInstanceId!==l.tabInstanceId||current.secretHash!==l.secretHash){
+        maintenance.settled=true;
+        return json({ok:true});
+      }
+      this.db.transaction(()=>{
+        this.expire();
+        this.db.put('retired/'+l.epoch+'/'+l.tabInstanceId,l);
+        this.db.delete('lease');
+      });
+      this.push.close();
+      return json({ok:true});
+    }
     if(path==="/api/v1/tab/storage-scope"){
       // Privileged extension IDB authorization only. Do NOT renew the lease,
       // run expiration/cleanup, read unrelated operation history, or dispatch
@@ -1767,12 +1784,6 @@ export class Workspace {
       return this.operatorRestore(b, l);
     if (path === "/api/v1/tab/image")
       return json(await this.images.handle(b, l));
-    if (path === "/api/v1/tab/release") {
-      this.db.put("retired/" + l.epoch + "/" + l.tabInstanceId, l);
-      this.db.delete("lease");
-      this.push.close();
-      return json({ ok: true });
-    }
     if (path === "/api/v1/tab/heartbeat") {
       let valid:{permissions:string[];storageScope?:{
         workspaceId:string;connectorId:string|null;
