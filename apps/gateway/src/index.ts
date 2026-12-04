@@ -38,6 +38,7 @@ import {
   VERSION,
   gatewayBuildIdentity,
   errorResponse,
+  id,
   json,
   omitDevelopmentResult,
   origin,
@@ -526,7 +527,14 @@ async function route(
     if(!authenticated.ok)return authenticated;
     const current=await authenticated.json() as {revision:number};
     let body:Record<string,unknown>={action:'status'};
-    if(request.method==='POST') {
+    if(request.method==='GET'&&(u.searchParams.has('review')||u.searchParams.has('after'))) {
+      const {searchParams}=u;
+      if(searchParams.getAll('review').length!==1||searchParams.get('review')!=='historical-holds'||
+        searchParams.getAll('after').length>1||[...searchParams.keys()].some(key=>key!=='after'&&key!=='review'))
+        throw new ApiError('INVALID_INPUT','An exact historical Hold review and optional after cursor are required.');
+      const after=searchParams.get('after');
+      body={action:'review-historical-holds',...(after===null?{}:{after:id(after,'after')})};
+    }else if(request.method==='POST') {
       body=await parseBody(request,1024);
       if(Object.keys(body).some(key=>!['action','expectedRevision'].includes(key))||
           !['step','resume','backfill-late-evidence'].includes(String(body.action))||body.expectedRevision!==current.revision)

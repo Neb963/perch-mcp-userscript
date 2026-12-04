@@ -114,6 +114,80 @@ test('REM-R09 uncertain terminal notices retain the consumed dispatch witness wi
   }finally{await h.close();}
 });
 
+for(const native of [false,true])test(`REM-R09 ${native?'native':'legacy'} historical Hold review is bounded and retains uncertain authority`,async()=>{
+  const fixture=await scopedFixture(false,native,1);
+  const {h,f,call:invoke}=fixture;
+  try{
+    const admitted=(await invoke('write',{operationKey:operationKey(),...writeArgs})).structuredContent;
+    const operationId=String(admitted.operationId);
+    const polled=await h.browser(f,'poll',{waitMs:0});
+    assert.equal((polled.operations as {operationId:string}[])[0]?.operationId,operationId);
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    await h.browser(f,'segment',{operationId,segment:{kind:'source-publication',sequence:0,digest:'a'.repeat(64)}});
+    const result={operationId,status:'UNKNOWN',effectState:'POSSIBLE',
+      error:{code:'EFFECT_UNKNOWN',message:'synthetic-held-result',retryable:false,recovery:'Inspect the receipt.'}};
+    await h.browser(f,'reply',{operationId,phase:'UNKNOWN',result});
+    const stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+    const inspect=(action:'seed'|'inspect')=>h.internal(stub,'/__fixture_predecessor_observations',{operationId,action});
+    const current=await inspect('seed');
+    const witness=()=>h.internal(h.registry,'/__fixture_reservation',{
+      generatorId:f.binding.generatorId,workspaceId:f.workspaceId,operationId,
+    });
+    const original=await witness();
+    assert.ok(original.reservation);
+    const path=`${admin}/workspaces/${f.workspaceId}/storage-migration?review=historical-holds`;
+    const denied=await h.mf.dispatchFetch('https://capacity.test'+path,{headers:{Authorization:'Bearer '+'x'.repeat(64)}});
+    assert.equal(denied.status,401);
+    const deniedCursor=await h.mf.dispatchFetch('https://capacity.test'+path+'&after=predecessor-01&after=predecessor-02',{
+      headers:{Authorization:'Bearer '+h.syntheticPairing().adminCredential},
+    });
+    assert.equal(deniedCursor.status,400);
+    const first=await h.get(path);
+    assert.equal(first.dryRun,true);
+    assert.equal(first.examinedRows,16);
+    assert.equal(typeof first.nextAfter,'string');
+    const second=await h.get(path+'&after='+encodeURIComponent(String(first.nextAfter)));
+    assert.equal(second.examinedRows,4);
+    assert.equal(second.nextAfter,null);
+    const rows=[...(first.holds as Record<string,unknown>[]),...(second.holds as Record<string,unknown>[])];
+    assert.equal(new Set(rows.map(row=>row.operationId)).size,20);
+    assert.ok(rows.every(row=>row.phase==='UNKNOWN'&&row.reason==='IMMUTABLE_ARGS_UNAVAILABLE'));
+    assert.ok(rows.some(row=>row.operationId===operationId));
+    assert.doesNotMatch(JSON.stringify(rows),/leaseCredential|dispatchWitness|synthetic-held-result|scratch\/asset/);
+    await h.internal(stub,'/__fixture_restart',{});
+    assert.deepEqual(await h.get(path+'&after='+encodeURIComponent(String(first.nextAfter))),second);
+    assert.deepEqual(await inspect('inspect'),current);
+    assert.deepEqual(await witness(),original);
+  }finally{await h.close();}
+});
+
+test('REM-R09 the dry run verifies immutable arguments without releasing a read-only Hold',async()=>{
+  const {h,f,call:invoke}=await scopedFixture(false,true,1);
+  try{
+    const admitted=(await invoke('read',{operationKey:operationKey(),files:[{path:'main.pjs'}]})).structuredContent;
+    const operationId=String(admitted.operationId);
+    const stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+    const {args}=await h.internal(stub,'/__fixture_hold_proof',{operationId});
+    await h.internal(stub,'/__fixture_exposure',{operationId,predecessor:true});
+    const polled=await h.browser(f,'poll',{waitMs:0});
+    assert.equal((polled.operations as {operationId:string}[])[0]?.operationId,operationId);
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const result={operationId,status:'UNKNOWN',effectState:'POSSIBLE',
+      error:{code:'EFFECT_UNKNOWN',message:'synthetic-held-read',retryable:false,recovery:'Inspect the receipt.'}};
+    await h.browser(f,'reply',{operationId,phase:'UNKNOWN',result});
+    const path=`${admin}/workspaces/${f.workspaceId}/storage-migration?review=historical-holds`;
+    const review=async()=>((await h.get(path)).holds as Record<string,unknown>[]).find(row=>row.operationId===operationId);
+    assert.equal((await review())?.reason,'IMMUTABLE_ARGS_UNAVAILABLE');
+    await h.internal(stub,'/__fixture_hold_proof',{operationId,restoreArgs:{files:[{path:'scratch/changed'}]}});
+    assert.equal((await review())?.reason,'ARGS_DIGEST_MISMATCH');
+    await h.internal(stub,'/__fixture_hold_proof',{operationId,restoreArgs:args});
+    assert.deepEqual(await review(),{operationId,phase:'UNKNOWN',reason:'DISPATCH_AND_JOURNAL_PROOF_REQUIRED'});
+    const terminal=await h.status(f,operationId);
+    assert.equal(terminal.phase,'UNKNOWN');
+    assert.deepEqual(terminal.data,result);
+  }finally{await h.close();}
+});
+
 async function finish(fixture: Awaited<ReturnType<typeof scopedFixture>>, id: string, data: unknown,
   phase: 'SUCCEEDED' | 'PARTIAL' = 'SUCCEEDED', effectState = phase === 'SUCCEEDED' ? 'VERIFIED' : 'PARTIAL') {
   const {h, f} = fixture;

@@ -46,7 +46,7 @@ import { capturePermitPayload, captureProofSchema, completionLifetimeMs, complet
   completionRegistrationSchema, filePublicationPayload, operationKeySchema, segmentActionSchema, segmentRequestSchema, segmentWindowSchema,
   stagedPublicationPayload, stagedPublicationSealSchema, type PreviewIntent } from '../../../packages/contracts/src/operations-v2.js';
 import { keyScope,OperationKeys,type RetiredReceipt } from './operation-keys.js';
-import { encodeTarget } from '../../../packages/contracts/src/target.js';
+import { encodeTarget, parseTarget } from '../../../packages/contracts/src/target.js';
 import type { AuthProps, WorkspaceRecord } from "./registry.js";
 import {operationResultMs,operationRetentionStart,operationSummaryMs} from './operation-retention.js';
 interface TransitionFence { id: string; bindingRevision: number; epoch: number; serial: number; aborted?: true }
@@ -890,9 +890,50 @@ export class Workspace {
     this.db.put(legacyEvidenceMigrationKey,progress);
     return progress;
   }
+  private historicalHoldReview(b:Record<string,unknown>):Record<string,unknown> {
+    const workspaceId=id(b.workspaceId,'workspaceId');
+    const after=b.after===undefined?'':'operation/'+id(b.after,'after');
+    const holds:{operationId:string;phase:'UNKNOWN'|'PARTIAL';reason:string}[]=[];
+    const page=this.db.transaction(()=>this.operations.visitRetainedPage(after,(key,op)=>{
+      if(!['UNKNOWN','PARTIAL'].includes(op.phase)||!blocksNewMutation(op))return;
+      if(op.workspaceId!==workspaceId||key!=='operation/'+id(op.operationId,'operationId')||!op.terminalAt)
+        throw new Error('OPERATION_EVIDENCE_SCOPE_UNVERIFIED');
+      holds.push({operationId:op.operationId,phase:op.phase as 'UNKNOWN'|'PARTIAL',reason:this.historicalHoldReason(op)});
+    }));
+    return {version:1,dryRun:true,examinedRows:page.rows,examinedBytes:page.bytes,
+      nextAfter:page.done?null:page.cursor.slice('operation/'.length),holds};
+  }
+  private historicalHoldReason(op:Operation):string {
+    if(!op.args)return 'IMMUTABLE_ARGS_UNAVAILABLE';
+    if(!op.target||!op.effectPlan||!op.effectPlanDigest||![1,2].includes(op.effectPlan.version))
+      return 'SEALED_PLAN_UNAVAILABLE';
+    try {
+      if(parseTarget(op.target).workspaceId!==op.workspaceId)return 'SEALED_SCOPE_MISMATCH';
+      if(operationReceiptDigest(op.args)!==op.argsDigest||
+        op.argsCanonicalDigest!==undefined&&versionedReceiptDigest(op.args)!==op.argsCanonicalDigest)
+        return 'ARGS_DIGEST_MISMATCH';
+      const digestBytes=op.effectPlan.version===2?(value:string|Uint8Array)=>createHash('sha256').update(value).digest('hex'):undefined;
+      const plan=deriveEffectPlan({tool:op.tool,args:op.args,target:op.target,epoch:op.epoch,
+        permissions:op.effectPlan.permissions,recoveryOnly:op.transferRecoveryOnly},versionedReceiptDigest,digestBytes,digestBytes);
+      if(versionedReceiptDigest(plan)!==op.effectPlanDigest||versionedReceiptDigest(op.effectPlan)!==op.effectPlanDigest)
+        return 'PLAN_DIGEST_MISMATCH';
+      if(effectRiskForPlan(plan)!=='READ_ONLY')return 'RECONSTRUCTED_PLAN_HAS_EFFECTS';
+      if(op.result===undefined||!op.terminalResultDigest)return 'ORIGINAL_RECEIPT_UNAVAILABLE';
+      const receipt=toolResultSchema.safeParse(op.result);
+      if(!receipt.success||receipt.data.operationId!==op.operationId||receipt.data.status!==op.phase)
+        return 'RECEIPT_SCOPE_MISMATCH';
+      if(operationReceiptDigest(op.result)!==op.terminalResultDigest||
+        op.terminalCanonicalDigest!==undefined&&versionedReceiptDigest(op.result)!==op.terminalCanonicalDigest)
+        return 'RECEIPT_DIGEST_MISMATCH';
+    }catch { return 'CANONICAL_EVIDENCE_UNVERIFIABLE'; }
+    // The local reconstruction is one witness. A later migration still has
+    // to prove the exact consumed permit and original browser journal.
+    return 'DISPATCH_AND_JOURNAL_PROOF_REQUIRED';
+  }
   /** Only the Worker admin router may call this fixed migration surface. */
   private migrationAction(b:Record<string,unknown>):Record<string,unknown> {
     const action=b.action??"status";
+    if(action==='review-historical-holds')return this.historicalHoldReview(b);
     if(action==="status") {
       let maintenanceReady:boolean|null=null;
       try{maintenanceReady=this.maintenance.idleReady();}catch{ /* Unknown readiness is explicit. */ }

@@ -211,6 +211,21 @@ class FixtureObject {
       }
       return Response.json({effectRisk:row.effectRisk,dispatchExposure:row.dispatchExposure});
     }
+    if(path==='/__fixture_hold_proof'&&this.kind==='workspace'){
+      const {operationId,restoreArgs}=await request.json() as {operationId:string;restoreArgs?:Record<string,unknown>};
+      if(!/^[a-f0-9-]{36}$/.test(operationId))throw Error('Fixture needs an exact Operation');
+      const journal=new OperationStore(new SqlRecords(this.state.storage),'legacy');
+      const key='operation/'+operationId,row=journal.get(key);
+      if(!row||row.tool!=='read')throw Error('Fixture needs a read Operation');
+      if(restoreArgs===undefined){
+        if(row.phase!=='ADMITTED'||!row.args)throw Error('Fixture needs the immutable admission arguments');
+        return Response.json({args:row.args});
+      }
+      if(row.phase!=='UNKNOWN'||!row.terminalNotified)throw Error('Fixture needs an acknowledged uncertain receipt');
+      // Simulate an older authority that kept its original immutable arguments.
+      journal.put(key,{...row,args:restoreArgs});
+      return Response.json({restored:true});
+    }
     if(path==='/__fixture_reservation'&&this.kind==='registry'){
       const {generatorId,operationId,workspaceId}=await request.json() as {generatorId:string;operationId:string;workspaceId:string};
       if(![generatorId,operationId,workspaceId].every(value=>/^[A-Za-z0-9_-]{1,128}$/.test(value)))
