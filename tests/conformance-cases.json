@@ -610,6 +610,14 @@
       "description": "Derive independent deadlines while retaining unresolved Grant and recovery metadata"
     },
     {
+      "id": "AUTH-006:grant-lifecycle-authority",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 current SDK authority denies provisional and unsealed Grants while preserving pre-hook consent",
+      "description": "Check both authorization paths after cold restart and compare untouched SDK records before exercising compatible refresh."
+    },
+    {
       "id": "AUTH-006:grant-lifecycle-schedule",
       "clauses": ["AUTH-006"],
       "tier": "Integration",

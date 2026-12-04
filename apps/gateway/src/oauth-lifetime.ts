@@ -58,37 +58,49 @@ export function grantReservationDeadline(grant:{authorizationCodeExchangeStarted
   return deadline;
 }
 
-export function grantQuotaProjection(grant:Record<string,unknown>):
-    {state:'provisional'|'exchanging'|'active';expiresAt:number|null;credentialEpoch:number|null}|undefined {
+type GrantPhase='provisional'|'exchanging'|'active';
+type GrantLifecycleFields={state?:unknown;contractVersion?:unknown;expiresAt?:unknown;credentialEpochQuarantined?:unknown;
+  authorizationCodeExchangeStarted?:unknown;authorizationReservationExpiresAt?:unknown;authorizationCodeExpiresAt?:unknown;
+  sdkGrantId?:unknown;sdkTokenGeneration?:unknown};
+
+function grantLifecycle(grant:GrantLifecycleFields):{state:GrantPhase;expiresAt:number|null}|undefined {
   if(grant.state!=='active'||grant.credentialEpochQuarantined===true||!grantLifetimeValid(grant))return undefined;
   const expiresAt=grant.expiresAt as number|null;
+  const reservation=grantReservationDeadline(grant);
+  if(reservation!==undefined){
+    if(reservation<=0)return undefined;
+    return {state:'provisional',expiresAt:Math.min(reservation,expiresAt??Infinity)};
+  }
+  // An explicit pre-exchange record without a deadline cannot stand in for
+  // a pre-hook Grant whose credentials were issued by the compatible SDK.
+  if(grant.authorizationCodeExchangeStarted===false)return undefined;
+  if(grant.sdkGrantId!==undefined){
+    return {state:grantSdkSealValid(grant)?'active':'exchanging',expiresAt};
+  }
+  // A pre-hook exchanged Grant remains valid. The newer reservation marker
+  // denotes a record whose missing seal must not be interpreted as consent.
+  return {state:grant.authorizationReservationExpiresAt===undefined&&grant.sdkTokenGeneration===undefined?'active':'exchanging',expiresAt};
+}
+
+export function grantQuotaProjection(grant:Record<string,unknown>):
+    {state:GrantPhase;expiresAt:number|null;credentialEpoch:number|null}|undefined {
+  const lifecycle=grantLifecycle(grant);
+  if(!lifecycle)return undefined;
   let credentialEpoch:number|null=null;
   if(grant.contractVersion===2||grant.credentialEpoch!==undefined){
     if(typeof grant.credentialEpoch!=='number'||!Number.isSafeInteger(grant.credentialEpoch)||grant.credentialEpoch<1)return undefined;
     credentialEpoch=grant.credentialEpoch;
   }
-  const reservation=grantReservationDeadline(grant);
-  if(reservation!==undefined){
-    if(reservation<=0)return undefined;
-    return {state:'provisional',expiresAt:Math.min(reservation,expiresAt??Infinity),credentialEpoch};
-  }
-  if(grant.sdkGrantId!==undefined){
-    return {state:grantSdkSealValid(grant)?'active':'exchanging',expiresAt,credentialEpoch};
-  }
-  // A pre-hook exchanged Grant remains valid. The newer reservation marker
-  // denotes a record whose missing seal must not be interpreted as consent.
-  return {state:grant.authorizationReservationExpiresAt===undefined?'active':'exchanging',expiresAt,credentialEpoch};
+  return {...lifecycle,credentialEpoch};
 }
 
 export function grantSdkSealValid(grant:{sdkGrantId?:unknown;sdkTokenGeneration?:unknown}):boolean {
   return typeof grant.sdkGrantId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(grant.sdkGrantId)&&
     typeof grant.sdkTokenGeneration==='string'&&versionedOperationDigest.test(grant.sdkTokenGeneration);
 }
-export function grantIsActive(grant: GrantLifetime | null | undefined, now = Date.now()): boolean {
-  if (!grant || grant.state !== 'active' || grant.credentialEpochQuarantined===true || !grantLifetimeValid(grant)) return false;
-  const reservation=grantReservationDeadline(grant);
-  if(reservation!==undefined&&reservation<=now)return false;
-  return grant.expiresAt===null||grant.expiresAt>now;
+export function grantLifecycleState(grant: GrantLifecycleFields | null | undefined, now = Date.now()):GrantPhase|undefined {
+  const lifecycle=grant&&grantLifecycle(grant);
+  if(lifecycle&&(lifecycle.expiresAt===null||lifecycle.expiresAt>now))return lifecycle.state;
 }
 export type GrantDueDimension='reservation'|'consent'|'revoked-retention'|'sdk';
 export function grantDueDates(grant:GrantLifetime|Record<string,unknown>):Array<[GrantDueDimension,number]> {

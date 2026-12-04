@@ -18,7 +18,7 @@ import { validateIngress, OAuthAuditAdmission } from '../../apps/gateway/src/ing
 import { resolveTarget, requireAssignment } from '../../apps/gateway/src/assignments.js';
 import { OperationKeys, keyScope } from '../../apps/gateway/src/operation-keys.js';
 import {
-  AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantIsActive,
+  AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantLifecycleState,
   MAX_ACCESS_TOKEN_TTL_SECONDS, MAX_SINGLE_TIMER_MS, persistentAccessTokenTTL,
 } from '../../apps/gateway/src/oauth-lifetime.js';
 import { validateRegistryCore } from '../../apps/gateway/src/registry-core.js';
@@ -156,11 +156,11 @@ test('AUTH-006 OAuth timing, timer overflow, origin checks and expiry ticks fail
   }
   const exp = 1795000000000;
   const grant = { state: 'active', expiresAt: exp, authorizationCodeExpiresAt: exp + 60_000 };
-  assert.equal(grantIsActive(grant, exp - 1), true);
-  assert.equal(grantIsActive(grant, exp), false);
+  assert.equal(grantLifecycleState(grant, exp - 1), 'provisional');
+  assert.equal(grantLifecycleState(grant, exp), undefined);
   const y2038 = 2_147_483_648_000;
-  assert.equal(grantIsActive({ state: 'active', expiresAt: y2038 }, y2038 - 1), true);
-  assert.equal(grantIsActive({ state: 'active', expiresAt: y2038 }, y2038), false);
+  assert.equal(grantLifecycleState({ state: 'active', expiresAt: y2038 }, y2038 - 1), 'active');
+  assert.equal(grantLifecycleState({ state: 'active', expiresAt: y2038 }, y2038), undefined);
   assert.equal(origin('https://gateway.example/'), 'https://gateway.example');
   assert.equal(origin('http://127.0.0.1:8787/'), 'http://127.0.0.1:8787');
   assert.throws(() => origin('http://gateway.example/'));

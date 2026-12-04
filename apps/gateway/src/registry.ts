@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, LEGACY_ACCESS_TOKEN_TTL_SECONDS,
-  LEGACY_CONSENT_TTL_SECONDS, MAX_PENDING_AUTHORIZATION_CODES, grantCleanupDue, grantEpochStatus, grantIsActive, grantLifetimeValid, grantSdkSealValid,
+  LEGACY_CONSENT_TTL_SECONDS, MAX_PENDING_AUTHORIZATION_CODES, grantCleanupDue, grantEpochStatus, grantLifecycleState, grantLifetimeValid, grantSdkSealValid,
   persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
@@ -129,9 +129,11 @@ function exactGrantScope(key:string,grant:GrantRecord):boolean {
       Number.isSafeInteger(grant.bindingRevision)&&grant.bindingRevision>0);
 }
 function projectGrant(grant:GrantRecord,currentEpoch:number) {
-  const {sdkGrantId:_,sdkTokenGeneration:_generation,sdkReconcileAt:_next,sdkCleanupCheckedAt:_check,...visible}=grant;
+  const {sdkGrantId:_,sdkTokenGeneration:_generation,sdkReconcileAt:_next,sdkCleanupCheckedAt:_check,
+    authorizationCodeExchangeStarted,...visible}=grant;
   const credentialStatus=grant.state==='active'?grantEpochStatus(grant,currentEpoch):undefined;
-  return {...visible,...(credentialStatus?{credentialStatus}:{})};
+  return {...visible,...(authorizationCodeExchangeStarted===true?{authorizationCodeExchangeStarted:true}:{}),
+    ...(credentialStatus?{credentialStatus}:{})};
 }
 const GRANT_RECOVERY_PATH='/api/v1/admin/grants/recovery-metadata';
 const GRANT_RECOVERY_KEY='grant-credential-recovery-progress/v1';
@@ -312,7 +314,7 @@ export class Registry {
       (grant):grant is GrantRecord&{sdkGrantId:string;sdkReconcileAt:number}=>!!grant?.sdkGrantId&&
         Number.isSafeInteger(grant.sdkReconcileAt)&&grant.sdkReconcileAt!<=now&&
         (grant.state==='revoked'?grant.sdkCleanupPending===true:grantEpochStatus(grant,currentEpoch)===undefined&&
-          grant.authorizationCodeExchangeStarted===true&&!grantSdkSealValid(grant))).slice(0,4);
+          grant.authorizationCodeExchangeStarted===true&&grantLifecycleState(grant,now)==='exchanging')).slice(0,4);
     for(const grant of pending){
       let generation:string|undefined, cleanup:{complete:boolean;removed:number}|undefined;
       try {
@@ -325,7 +327,8 @@ export class Registry {
         const key='grant/'+grant.id,current=this.db.get<GrantRecord|undefined>(key);
         if(!current||current.revision!==grant.revision||current.sdkGrantId!==grant.sdkGrantId||
            current.sdkReconcileAt!==grant.sdkReconcileAt||current.state!==grant.state)return;
-        if(current.state==='active'&&grantEpochStatus(current,this.core().credentialEpoch)!==undefined)return;
+        if(current.state==='active'&&(grantEpochStatus(current,this.core().credentialEpoch)!==undefined||
+            grantLifecycleState(current)!=='exchanging'))return;
         if(generation){this.storeSdkSeal(current,grant.sdkGrantId,generation);return;}
         if(cleanup?.complete&&cleanup.removed===0&&current.sdkCleanupCheckedAt!==undefined&&
            now>=current.sdkCleanupCheckedAt+60_000){
@@ -851,11 +854,9 @@ export class Registry {
             if (a.completionRedirect) {
               const grant = a.completionGrantId
                 ? this.db.get<GrantRecord>("grant/" + a.completionGrantId) : null;
-              return grantIsActive(grant)
-                ? grant?.authorizationCodeExchangeStarted===true
-                  ? {state:"exchange_started"}
-                  : { state: "completed", redirectTo: a.completionRedirect }
-                : { state: "revoked" };
+              const phase=grantLifecycleState(grant);
+              if(phase==='provisional')return {state:'completed',redirectTo:a.completionRedirect};
+              return phase?{state:'exchange_started'}:{state:'revoked'};
             }
             return { state: a.completionFailed ? "failed" : a.completionGrantId ? "processing" : "consumed",redirectUri:a.redirectUri };
           }
@@ -883,6 +884,7 @@ export class Registry {
             credentialEpoch:c.credentialEpoch,
             state: "active",
             clientId: a.clientId,
+            authorizationCodeExchangeStarted:false,
             authorizationReservationExpiresAt:a.expiresAt,
             expiresAt: a.contractVersion === 2 ? null : Date.now() + LEGACY_CONSENT_TTL_SECONDS * 1000,
             revision: 1,
@@ -942,7 +944,7 @@ export class Registry {
             received.searchParams.get(key) !== value)
         ) throw new ApiError("INVALID_INPUT", "OAuth callback redirect does not match the approved client.");
         const g = this.db.get<GrantRecord>("grant/" + grantId);
-        if (!grantIsActive(g) || g.agentId !== a.agentId ||
+        if (grantLifecycleState(g)!=='provisional' || g.agentId !== a.agentId ||
             g.workspaceId !== a.workspaceId || g.clientId !== a.clientId)
           throw new ApiError("REVOKED", "OAuth grant was invalidated.", 403);
         a.completionRedirect = redirectTo;
@@ -992,7 +994,9 @@ export class Registry {
         if(!grant||b.userId!=='operator'||grant.clientId!==b.clientId||grant.sdkGrantId&&grant.sdkGrantId!==sdkGrantId)
           throw new ApiError('REVOKED','The original SDK Grant identity is unavailable.',403);
         if(path==='/internal/oauth/exchange-seal'){
-          if(!grantIsActive(grant)||grantEpochStatus(grant,this.core().credentialEpoch)!==undefined||
+          const phase=grantLifecycleState(grant);
+          if((phase!=='active'&&(phase!=='exchanging'||b.grantType!=='authorization_code'))||
+              grantEpochStatus(grant,this.core().credentialEpoch)!==undefined||
               b.grantType==='authorization_code'&&!grant.authorizationCodeExchangeStarted)
             throw new ApiError('REVOKED','The original Grant cannot accept a token seal.',403);
           if(typeof b.generation!=='string'||!/^[a-f0-9]{64}$/.test(b.generation)||
@@ -1038,7 +1042,7 @@ export class Registry {
         const initial=b.authorizationCodeExchange===true;
         const auth=props?.contractVersion === 2
           ?this.authenticateConnector(b,true,initial)
-          :this.authorize(b,{allowUnsealed:initial,renewal:!initial});
+          :this.authorize(b,{initialExchange:initial,renewal:!initial});
         const sdkGrantId=b.sdkGrantId===undefined?undefined:id(b.sdkGrantId);
         if(sdkGrantId&&(b.sdkUserId!=='operator'||auth.grant.clientId!==b.authenticatedClientId||
            auth.grant.sdkGrantId&&auth.grant.sdkGrantId!==sdkGrantId))
@@ -2063,7 +2067,7 @@ export class Registry {
       return latest;
     });
   }
-  private authorize(b: Record<string, unknown>,options: {allowUnsealed?:boolean;renewal?:boolean} = {}): {
+  private authorize(b: Record<string, unknown>,options: {initialExchange?:boolean;renewal?:boolean} = {}): {
     workspace: WorkspaceRecord;
     grant: GrantRecord;
     agent: AgentRecord;
@@ -2085,7 +2089,7 @@ export class Registry {
     const c = this.core(),
       g = this.db.get<GrantRecord>("grant/" + id(props.grantId));
     if (!g || g.contractVersion !== undefined || grantEpochStatus(g,c.credentialEpoch)!==undefined ||
-        !grantIsActive(g) || !options.allowUnsealed&&g.sdkGrantId!==undefined&&!grantSdkSealValid(g))
+        grantLifecycleState(g)!==(options.initialExchange?'provisional':'active'))
       throw new ApiError("REVOKED", "Grant is revoked or expired.", 403);
     const a = this.getAgent(g.agentId),
       w = this.getWorkspace(g.workspaceId);
@@ -2153,7 +2157,7 @@ export class Registry {
     if (this.env.DEVELOPMENT_CONTRACT_V2_ENABLED !== 'true' || core.assignmentContractVersion !== 2)
       throw new ApiError('UPGRADE_REQUIRED', 'The v2 assignment contract is disabled.', 409);
   }
-  private authenticateConnector(b: Record<string, unknown>, renewal = false, allowUnsealed=false): { agent: AgentRecord; grant: GrantRecord; core: Core } {
+  private authenticateConnector(b: Record<string, unknown>, renewal = false, initialExchange=false): { agent: AgentRecord; grant: GrantRecord; core: Core } {
     const props = b.props as AuthProps | undefined;
     const core = this.core();
     if (!renewal) this.requireDevelopmentContract(core);
@@ -2162,8 +2166,7 @@ export class Registry {
     if (!props || props.contractVersion !== 2)
       throw new ApiError('AUTH_REQUIRED', 'A v2 Grant is required.', 401);
     const grant = this.db.get<GrantRecord | undefined>('grant/' + id(props.grantId));
-    if (!grant || grant.contractVersion !== 2 || !grantIsActive(grant) ||
-        !allowUnsealed&&grant.sdkGrantId!==undefined&&!grantSdkSealValid(grant)||
+    if (!grant || grant.contractVersion !== 2 || grantLifecycleState(grant)!==(initialExchange?'provisional':'active') ||
         grant.agentId !== props.agentId || grant.agentId !== b.agentId ||
         grant.credentialEpoch !== core.credentialEpoch || grant.credentialEpoch !== props.credentialEpoch ||
         grant.clientId !== props.clientId || grant.audience !== props.audience ||

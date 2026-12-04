@@ -139,6 +139,23 @@ class FixtureObject {
       });
       return Response.json({updated:true});
     }
+    if(path==='/__fixture_grant_lifecycle_phase'&&this.kind==='registry'){
+      const {grantId,phase}=await request.json() as {grantId:string;phase:'provisional'|'undated'|'exchanging'|'pre-hook'};
+      if(!/^[a-f0-9-]{36}$/.test(grantId)||!['provisional','undated','exchanging','pre-hook'].includes(phase))
+        throw Error('Invalid synthetic Grant lifecycle fixture.');
+      const db=new SqlRecords(this.state.storage),key='grant/'+grantId;
+      db.transaction(()=>{
+        const grant=db.get<Record<string,unknown>>(key);
+        if(grant?.contractVersion!==2||grant.state!=='active')throw Error('An existing synthetic v2 Grant is required.');
+        const {sdkGrantId:_,sdkTokenGeneration:_seal,sdkTokenSealedAt:_sealedAt,sdkReconcileAt:_reconcile,
+          authorizationCodeExpiresAt:_code,authorizationReservationExpiresAt:_reservation,...identity}=grant;
+        const expiry=realNow()+60_000;
+        db.put(key,{...identity,authorizationCodeExchangeStarted:phase==='exchanging'||phase==='pre-hook',
+          ...(phase==='provisional'?{authorizationCodeExpiresAt:expiry}:{}),
+          ...(phase==='provisional'||phase==='exchanging'?{authorizationReservationExpiresAt:expiry}:{})});
+      });
+      return Response.json({updated:true});
+    }
     if(path==='/__fixture_key_alarm'&&this.kind==='workspace'){
       const {retainUntil}=await request.json() as {retainUntil:number};
       const issued=retainUntil-7*86400000;

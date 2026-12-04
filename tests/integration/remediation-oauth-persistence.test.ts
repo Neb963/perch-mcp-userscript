@@ -11,7 +11,7 @@ const base='https://capacity.test';
 
 async function lifecycleFixture(bindings:Record<string,string>={},legacyCount=0){
   const h=await createCapacityHarness(legacyCount,{DEVELOPMENT_CONTRACT_V2_ENABLED:'true',DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:'true',...bindings},
-    {entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
+    {entryPoint:'tests/fixtures/optimization-fault-runtime.ts',provisionLegacyConsent:false});
   try{
     const connector=await h.request(admin+'/connectors',{expectedRevision:(await h.get(admin+'/state')).revision,label:'SDK lifecycle fixture'});
     return {h,fixture:{agentId:String(connector.id),workspaceId:'',binding:{},lease:{},props:{},permissions:[]},
@@ -25,6 +25,49 @@ async function lifecycleFixture(bindings:Record<string,string>={},legacyCount=0)
 const grantRecovery=admin+'/grants/recovery-metadata';
 const sha256=(value:string)=>createHash('sha256').update(value).digest('hex');
 
+test('REM-R23 current SDK authority denies provisional and unsealed Grants while preserving pre-hook consent',async()=>{
+  const {h,fixture,grants,token}=await lifecycleFixture({REGISTRY_GRANT_BUDGET:'1'});
+  try{
+    const original=await authorizeSyntheticOfflineAccess(h,fixture);
+    const [consent]=await grants();
+    assert.ok(consent);
+    const inventory=async()=>{
+      const kv=await h.mf.getKVNamespace('OAUTH_KV');
+      const keys=(await kv.list()).keys.map(key=>key.name).sort();
+      return Promise.all(keys.map(async key=>({key:sha256(key),digest:sha256((await kv.get(key))??'')})));
+    };
+    const before=await inventory();
+    const tools=()=>h.mf.dispatchFetch(original.resource,{method:'POST',headers:{Authorization:'Bearer '+original.accessToken,
+      'Content-Type':'application/json','MCP-Protocol-Version':'2025-11-25',Accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+    const setPhase=async(phase:string)=>{
+      await h.internal(h.registry,'/__fixture_grant_lifecycle_phase',{grantId:consent.id,phase});
+      await h.internal(h.registry,'/__fixture_restart',{});
+    };
+    assert.equal((await tools()).status,200);
+    for(const phase of ['provisional','undated','exchanging']){
+      await setPhase(phase);
+      const denied=await tools();
+      assert.equal(denied.status,403,phase);
+      await denied.text();
+      const refresh=await token({grant_type:'refresh_token',client_id:original.clientId,
+        refresh_token:original.refreshToken,resource:original.resource});
+      assert.equal(refresh.status,400,phase);
+      assert.equal((await refresh.json() as {error?:unknown}).error,'invalid_grant');
+      assert.deepEqual(await inventory(),before,phase);
+      assert.equal((await grants())[0]?.id,consent.id);
+    }
+    await setPhase('pre-hook');
+    assert.equal((await tools()).status,200);
+    assert.deepEqual(await inventory(),before);
+    const refreshed=await refreshSyntheticSession(h,original);
+    assert.equal(refreshed.clientId,original.clientId);
+    const [retained]=await grants();
+    assert.equal(retained?.id,consent.id);
+    assert.equal(retained?.expiresAt,null);
+  }finally{await h.close();}
+});
+
 test('REM-R24 authorized recovery atomically fences real legacy and v2 Grants and retains their consent',async()=>{
   const secret='synthetic-recovery-'.padEnd(64,'r');
   const {h,fixture,grants,token}=await lifecycleFixture({RECOVERY_SECRET:secret,REGISTRY_GRANT_BUDGET:'2'},1);
@@ -32,6 +75,10 @@ test('REM-R24 authorized recovery atomically fences real legacy and v2 Grants an
     const legacy=h.fixtures[0]!;
     let legacySession=await authorizeSyntheticOfflineAccess(h,legacy);
     const v2Session=await authorizeSyntheticOfflineAccess(h,fixture);
+    const authorizedLegacy=(await grants()).find(row=>row.clientId===legacySession.clientId);
+    assert.ok(authorizedLegacy);
+    legacy.props={grantId:authorizedLegacy.id,agentId:authorizedLegacy.agentId,workspaceId:authorizedLegacy.workspaceId,
+      bindingRevision:authorizedLegacy.bindingRevision};
     const workspace=h.wns.get(h.wns.idFromName(legacy.workspaceId));
     await h.internal(workspace,'/__fixture_legacy_seed',{enabled:true});
     const operationId=String((await h.admit(legacy,'write',{path:'fixture.pjs',content:'synthetic'},true,['WRITE_SOURCE'])).operationId);
