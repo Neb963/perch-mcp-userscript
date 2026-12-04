@@ -21,15 +21,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "13d700289bafc311188fd5b56a93152d3e3f84f7",
-    "tree": "723ac49d8752e44389aa9394d070a1727b8b3be9"
+    "commit": "65ae46abf2fa2e9976ed0b3904504f87520aac75",
+    "tree": "0524e2f8daa07b6f92a7c95c80ff1fb44c1cf425"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Exact local 99edffd passed strict offline qualification with 1,344 tests. Its Browser tier finalized one pass and 27 failures in this environment, and strict combined qualification remains unmet. The hosted a32659b qualification uses the extended Browser deadline. Execute exact qualification for the newer source and retain all Owner obligations."
+    "qualification_scope": "Exact local 99edffd passed strict offline qualification with 1,344 tests. Its Browser tier finalized one pass and 27 failures in this environment, and strict combined qualification remains unmet. The hosted a32659b qualification uses the extended Browser deadline. Execute exact qualification for the newer source and retain all Owner obligations. Hosted run 47409887951 was queued on exact 2c9fcf6 with the new two-receipt fixture. The clean source 13d7002 package passed artifact checks."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -9934,7 +9934,8 @@
         "919b682e992a1ef8eaed21c97be59e641fe5e99e",
         "ac32c2973f855c8920ededf76d97a8fcd9c41846",
         "58f562a251ed3051fc792d37236c1d6a4f311688",
-        "a80ea8815ec81ff3a634526b500856b6bafcde78"
+        "a80ea8815ec81ff3a634526b500856b6bafcde78",
+        "65ae46abf2fa2e9976ed0b3904504f87520aac75"
       ],
       "regression_namespace": "REM-R01",
       "acceptance": "Barrier tests must suspend every await, then Stop, replace the lease, navigate to the same URL with a new documentId, or change Binding. Assert one poll owner, zero stale status writes, zero new claims/effects from the old generation, and no release of the replacement lease. Failed preflight must leave an otherwise valid existing VFS usable. Malformed expiry must fail closed. Run Port/restart cases in packaged Firefox. Start 2-20 concurrent broker rebind requests, suspend the first, replace the session, then settle each request and Port callback; exactly one eligible session binds, and the replacement lease is never released.",
@@ -9976,7 +9977,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open. The new controller barriers reproduced a post-retirement claim and a false connecting status across failed overlapping preflights. The repair fences the captured connection generation before the first await and preserves the working status during preflight. All 102 focused controller, background, Port and outbox controls passed. The new controls reproduced missing warnings on a late claim release and a lost unpublished claim when the privileged message sender or pairing changed. The controller now records the original Epoch and leaves replacement status alone. The background sends only the exact old lease credential to its already verified original origin, using a fixed route with redirects rejected. A mismatched receipt causes no release. All 36 combined and seven final focused checks passed, as did typecheck. The new packaged fixture holds the Worker response after it commits the original lease, navigates the original document away, then verifies release and a distinct replacement Epoch. Typecheck passed. Exact Firefox execution remains pending. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted.",
+        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open. The new controller barriers reproduced a post-retirement claim and a false connecting status across failed overlapping preflights. The repair fences the captured connection generation before the first await and preserves the working status during preflight. All 102 focused controller, background, Port and outbox controls passed. The new controls reproduced missing warnings on a late claim release and a lost unpublished claim when the privileged message sender or pairing changed. The controller now records the original Epoch and leaves replacement status alone. The background sends only the exact old lease credential to its already verified original origin, using a fixed route with redirects rejected. A mismatched receipt causes no release. All 36 combined and seven final focused checks passed, as did typecheck. The new packaged fixture holds the Worker response after it commits the original lease, navigates the original document away, then verifies release and a distinct replacement Epoch. Typecheck passed. Exact Firefox execution remains pending. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted. Workerd rejected reattempting a committed original lease release after the response was lost. An exact release now confirms the existing retired lease under its own credential, scope and retention period. Initial release moves lease metadata atomically. Both real Workerd storage authorities demonstrated a 409 baseline, then an exact successful retry and a still-polling replacement. Foreign credentials and stale poll remain denied. All 71 focused tests and typecheck passed.",
         "runs": [
           {
             "file": "r01-current-focused.tap",
@@ -10326,6 +10327,32 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r01-exact-release-baseline-verified-modes.log",
+            "bytes": 2231,
+            "sha256": "5b2c4c850129319d89d917e8e9ac57bbafe0f6ad78830e05012a2883670433b8",
+            "counts": {
+              "tests": 2,
+              "pass": 0,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r01-exact-release-final.log",
+            "bytes": 15378,
+            "sha256": "12cc3621175391ca091dd3c6769cf933aa426f7a15a4d8bbf9cadd0ae79ef593",
+            "counts": {
+              "tests": 71,
+              "pass": 71,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -10533,7 +10560,7 @@
           "requirement": "A stale operation may settle only its original completion evidence. A terminal release/unbind failure remains an explicit recovery warning and cannot publish a connected state.",
           "status": "partial",
           "commit_refs": "R01.commits",
-          "implementation_evidence": "apps/extension/src/controller.ts release diagnostics and apps/extension/src/completion-outbox.ts The background retires a validated unpublished claim only against its captured origin, and the controller reports unconfirmed stale release under the captured Epoch.",
+          "implementation_evidence": "apps/extension/src/controller.ts release diagnostics and apps/extension/src/completion-outbox.ts The background retires a validated unpublished claim only against its captured origin, and the controller reports unconfirmed stale release under the captured Epoch. Gateway exact release retries check the retained original lease and perform no replacement-lease mutation.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R01.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -22864,14 +22891,90 @@
       "tree": "723ac49d8752e44389aa9394d070a1727b8b3be9",
       "offline": {
         "status": "unfinalized",
-        "evidence": "Typecheck and git diff --check passed."
+        "evidence": "Typecheck and git diff --check passed. The clean build, artifact verification and isolated Worker dry run passed."
       },
       "browser": {
         "status": "unfinalized",
-        "evidence": "A new exact Firefox test holds the synthetic native Save response after its only effect. It waits for the real privileged background to submit its recovered UNKNOWN while the original document is still alive, then releases the independent saved-source readback. The fixture verifies both completions have the original scope, Worker retains canonical UNKNOWN, and Firefox retries the later stronger body after its first acknowledgement is lost. Typecheck passed. Qualification still requires execution in a healthy Firefox environment."
+        "evidence": "A new exact Firefox test holds the synthetic native Save response after its only effect. It waits for the real privileged background to submit its recovered UNKNOWN while the original document is still alive, then releases the independent saved-source readback. The fixture verifies both completions have the original scope, Worker retains canonical UNKNOWN, and Firefox retries the later stronger body after its first acknowledgement is lost. Typecheck passed. Qualification still requires execution in a healthy Firefox environment. The focused local run finalized one failure before Setup activation. Firefox content process crashed."
       },
       "release_eligible": false,
-      "name": "packaged_firefox_recovers_primary_then_sends_original_document_save_receipt"
+      "name": "packaged_firefox_recovers_primary_then_sends_original_document_save_receipt",
+      "artifacts": {
+        "xpi_sha256": "3c0d47d0481753e2d77ef3b5183b8d9ebbc5ecd5c575b9809b4dad8cdd5ea713",
+        "worker_zip_sha256": "85044e964a194c34a604d89385d4988988206ca335672f7ceed4e5a0a0d35a8a"
+      },
+      "evidence": [
+        {
+          "file": "release.json",
+          "bytes": 2253,
+          "sha256": "1c6efd1d5833271033dc9483590fd5cf80597fe6cc5627f60be36e220a88a453"
+        },
+        {
+          "file": "artifacts.log",
+          "bytes": 1497,
+          "sha256": "ec0267fe649cbe3bea74c16a137907afa35aa6d0b2a3f21b694e8f4fbf95df57"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2324,
+          "sha256": "74481ad67337ba1426362e8d469b7c88fa450c5bbe4a100b57df53501cb8d143"
+        },
+        {
+          "file": "focused-browser.log",
+          "bytes": 1397,
+          "sha256": "e744450a1cfaaa0873a753c439b1f2d863de565f58174509b424bff3d24edc2b",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
+    },
+    {
+      "commit": "65ae46abf2fa2e9976ed0b3904504f87520aac75",
+      "tree": "0524e2f8daa07b6f92a7c95c80ff1fb44c1cf425",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Workerd rejected reattempting a committed original lease release after the response was lost. An exact release now confirms the existing retired lease under its own credential, scope and retention period. Initial release moves lease metadata atomically. Both real Workerd storage authorities demonstrated a 409 baseline, then an exact successful retry and a still-polling replacement. Foreign credentials and stale poll remain denied. All 71 focused tests and typecheck passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged qualification remains open."
+      },
+      "release_eligible": false,
+      "name": "exact_retired_lease_confirmation_preserves_the_replacement",
+      "evidence": [
+        {
+          "file": "r01-exact-release-baseline-verified-modes.log",
+          "bytes": 2231,
+          "sha256": "5b2c4c850129319d89d917e8e9ac57bbafe0f6ad78830e05012a2883670433b8",
+          "counts": {
+            "tests": 2,
+            "pass": 0,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r01-exact-release-final.log",
+          "bytes": 15378,
+          "sha256": "12cc3621175391ca091dd3c6769cf933aa426f7a15a4d8bbf9cadd0ae79ef593",
+          "counts": {
+            "tests": 71,
+            "pass": 71,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
     }
   ],
   "finding_inventory": {

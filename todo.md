@@ -1,6 +1,6 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `13d700289bafc311188fd5b56a93152d3e3f84f7`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `65ae46abf2fa2e9976ed0b3904504f87520aac75`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
@@ -12,7 +12,7 @@
 - [x] Repair post-Pause claim release warnings and background release of an unpublished claim. Neither repair gives stale work authority over a replacement session or pairing.
 - [x] Use the retained digest in late acknowledgements and preserve owner lookup by earlier digests. Recheck acknowledged bytes before restart projection and preserve conflicting journals without starving independent delivery.
 - [ ] Qualify the exact packaged R14 and R15 deadline, owner archive, two-receipt restart, capacity refusal, and mixed-binary schedules. The local Firefox content process crashed before Setup activation.
-- [ ] Qualify R01 stale preflight, real navigation, Port replacement and receipt-only teardown across restart. The packaged navigation fixture typechecked.
+- [ ] Qualify R01 stale preflight, real navigation, Port replacement and receipt-only teardown across restart. The packaged navigation fixture typechecked. Both Workerd modes confirm an exact release retry while the replacement remains active.
 - [ ] Complete the R09 original browser journal proof and append-only migration. Existing bounded Workspace and Registry reviews preserve Holds when proof is absent or contradictory.
 - [ ] Complete the R66 causal matrix across Pause and restart and the R31 bounded publication and compute view. The deadline trace and exact manifest recheck passed their focused controls.
 - [ ] Extend the R56 prepared Activity reserve beyond the tested 60 bound Workspaces and finish the R76 performance matrix. Current targeted warm SQL checks pass. The measured native lifecycle target is UNMET.
