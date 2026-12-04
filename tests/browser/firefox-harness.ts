@@ -206,6 +206,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
   failCompletion?: (receipt:unknown)=>boolean;
   dropCompletionAcknowledgement?: (acknowledgement:unknown)=>boolean;
   afterCommittedClaim?: (claim:{workspaceId:string;epoch:number;tabInstanceId:string})=>void|Promise<void>;
+  failLeaseRelease?: (release:{workspaceId:string;epoch:number;tabInstanceId:string;gatewayControl:boolean})=>boolean;
   nativeSaveFixture?: boolean;
   servePublicFixture?: (request:{method:string;path:string;body:string;hasCredentials:boolean})=>{
     status:number;type:string;body:string;
@@ -279,6 +280,16 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
           res.writeHead(503,{'Content-Type':'application/json'});
           res.end(JSON.stringify({code:'GATEWAY_DEGRADED'}));
           return;
+        }
+        if(options.failLeaseRelease&&req.method==='POST'&&req.url==='/api/v1/tab/release'){
+          const {workspaceId,epoch,tabInstanceId}=JSON.parse(body?.toString('utf8')??'{}') as
+            {workspaceId:string;epoch:number;tabInstanceId:string};
+          if(options.failLeaseRelease({workspaceId,epoch,tabInstanceId,
+            gatewayControl:req.headers['x-perch-firefox-control']==='1'})){
+            res.writeHead(503,{'Content-Type':'application/json'});
+            res.end(JSON.stringify({code:'GATEWAY_DEGRADED'}));
+            return;
+          }
         }
         const headers: Record<string, string> = {};
         for (const [k, v] of Object.entries(req.headers)) {

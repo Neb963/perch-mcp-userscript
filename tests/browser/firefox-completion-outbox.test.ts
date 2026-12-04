@@ -150,14 +150,22 @@ test('REM-R15 packaged Firefox delivers verified completion after the Worker ret
   {timeout:155_000},()=>retryCompletionAfterRestart(true));
 
 test('REM-R01 packaged Firefox releases a committed claim after the original document navigates away',
-  {timeout:95_000},async()=>{
+  {timeout:130_000},async()=>{
     let armed=false,seen:{workspaceId:string;epoch:number;tabInstanceId:string}|undefined;
+    let activeEpoch:number|undefined;
+    const portReleases:{workspaceId:string;epoch:number;tabInstanceId:string}[]=[];
     let allowReply!:()=>void;
     const gate=new Promise<void>(resolve=>{allowReply=resolve;});
     const h=await createBrowserFixture({packagedWorker:true,afterCommittedClaim(claim){
       if(!armed||seen)return;
       seen=claim;
       return gate;
+    },failLeaseRelease(release){
+      if(release.epoch!==activeEpoch)return false;
+      if(release.gatewayControl)return true;
+      const {workspaceId,epoch,tabInstanceId}=release;
+      portReleases.push({workspaceId,epoch,tabInstanceId});
+      return false;
     }});
     try{
       await h.activateInManager();
@@ -181,7 +189,19 @@ test('REM-R01 packaged Firefox releases a committed claim after the original doc
       while(await currentLease()!==null&&performance.now()<releaseUntil)await delay(100);
       assert.equal(await currentLease(),null,'The background did not release the undelivered original lease');
       await h.openEditor();
-      assert.ok((await h.waitForConnected(15_000,assignment.workspaceId,original.epoch+1)).epoch>original.epoch);
+      const active=await h.waitForConnected(15_000,assignment.workspaceId,original.epoch+1);
+      assert.ok(active.epoch>original.epoch);
+      activeEpoch=active.epoch;
+      await h.marionette('WebDriver:Navigate',{url:'about:blank'});
+      await waitUntil(async()=>portReleases.length>0&&await currentLease()===null,
+        'The registered Firefox Port did not retire the exact lease when the editor release was blocked');
+      assert.equal(portReleases[0]?.workspaceId,assignment.workspaceId);
+      assert.equal(portReleases[0]?.epoch,activeEpoch);
+      assert.notEqual(portReleases[0]?.tabInstanceId,original.tabInstanceId);
+      await h.openEditor();
+      const replacement=await h.waitForConnected(15_000,assignment.workspaceId,active.epoch+1);
+      assert.ok(replacement.epoch>active.epoch);
+      assert.equal((await currentLease() as {epoch:number})?.epoch,replacement.epoch);
     }finally{
       allowReply();
       await h.close();
