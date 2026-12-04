@@ -1,6 +1,6 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `ae2bb93611ab79c595b4c36dac711bba72ad481a`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `db7b2e7ac32dc70558ad20e24414d5a6a2a21869`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
@@ -14,7 +14,7 @@
 - [ ] Qualify the exact packaged R14 and R15 deadline, owner archive, two-receipt restart, capacity refusal, and mixed-binary schedules. The local Firefox content process crashed before Setup activation.
 - [ ] Qualify R01 stale preflight, real navigation, Port replacement and receipt-only teardown across restart. The packaged navigation fixture typechecked. Both Workerd modes confirm an exact release retry while the replacement remains active.
 - [ ] Complete the R09 original browser journal proof and append-only migration. Existing bounded Workspace and Registry reviews preserve Holds when proof is absent or contradictory.
-- [ ] Complete the R66 causal matrix across Pause and restart and the R31 bounded publication and compute view. The deadline trace and exact manifest recheck passed their focused controls.
+- [ ] Complete the R66 causal matrix across Pause and restart and the R31 bounded publication and compute view. The deadline trace, exact manifest recheck and cached compute proof count passed their focused controls.
 - [ ] Extend the R56 prepared Activity reserve beyond the tested 60 bound Workspaces and finish the R76 performance matrix. Current targeted warm SQL checks pass. The measured native lifecycle target is UNMET.
 - [ ] Verify R59 native metadata bounds and the full cost matrix. The Workerd resource schema probe was removed from repeated terminal scheduling. Both storage modes passed original-contract and reservation carry across UTC rollover.
 - [ ] Complete the R16 terminal byte allowance and exact acknowledgement frontier. Both Workerd storage modes enforce terminal and Hold capacity, drain historical overflow and reject conflicting terminal receipt digests.

@@ -21,15 +21,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "ae2bb93611ab79c595b4c36dac711bba72ad481a",
-    "tree": "d926b51e1bb398d0714d0aa648a7bf9a2e385906"
+    "commit": "db7b2e7ac32dc70558ad20e24414d5a6a2a21869",
+    "tree": "bc633678554fac3893fa2076a5c012b4192369a6"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Local 8f526c1 passed all 1,355 offline cases and failed 29 Browser cases during Firefox startup and content crashes. Exact current package verification passed at c9add5c. Remaining package acceptance and all 27 Owner obligations remain open. Run 47418613150 is queued at the dependency and wire checkpoint 08e5ac8. The next code checkpoint d5a2529 includes Hold capacity and exact conformance mappings. Exact build and package verification passed at ae2bb93. Full exact offline qualification for that checkpoint is running locally."
+    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Local 8f526c1 passed all 1,355 offline cases and failed 29 Browser cases during Firefox startup and content crashes. Exact current package verification passed at c9add5c. Remaining package acceptance and all 27 Owner obligations remain open. Run 47418613150 is queued at the dependency and wire checkpoint 08e5ac8. The next code checkpoint d5a2529 includes Hold capacity and exact conformance mappings. Exact build and package verification passed at ae2bb93. Full exact offline qualification for that checkpoint is running locally. Exact build and package verification passed at db7b2e7. Its real Firefox proof-count schedule is unrun."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -13865,14 +13865,15 @@
         "db36ee602ee20e05602be26693f81a7c32a7a594",
         "c63e99c284b5b9a0e4392d5e5610367689efe71c",
         "4d31c9a344ede852f8a15cf784893d8262e662a8",
-        "d75baafb8d9618a1d3850d732077dd3e4c56e594"
+        "d75baafb8d9618a1d3850d732077dd3e4c56e594",
+        "db7b2e7ac32dc70558ad20e24414d5a6a2a21869"
       ],
       "regression_namespace": "REM-R31",
       "acceptance": "Instrument proof calls, IDB requests, bytes decoded and peak memory for 0/1/100/1000 files and 192 KiB/16 MiB files. A range command reads only intersecting chunks plus bounded metadata; adding unrelated file bytes cannot increase decoded payload. One logical broker command uses at most one preflight and one postflight remote proof. Compute with 100 reads performs no per-guest remote proof. Revoke at each boundary and verify no unauthorized bytes escape.",
       "migration_and_rollback": "M2. Introduce compatible typed commands before switching clients. Keep old readers for historical roots. Performance improvements cannot remove pre/post scope checks or transaction fences.",
       "implementation_dependencies_open": [],
       "external_blocker": null,
-      "next_step": "Replace remaining root publication uploads with bounded deltas and add a single declared compute-read view. Prove transaction identity, limits, and previous-root compatibility.",
+      "next_step": "Replace remaining root publication uploads with bounded deltas. Seal all declared compute read content into a single coherent view while preserving metadata-only list operations. Run the new exact packaged proof fan-out comparison.",
       "baseline_source_locations": [
         {
           "path": "apps/extension/src/state-broker.ts",
@@ -13893,7 +13894,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Current private Base64 ranges read only intersecting chunks and verify the versioned manifest. The test on a 16 MiB file and a 1,000-row manifest reads only two exact chunks and retains the original format. The original Operation proof runs before and after the read. The six packaged Firefox cases verified the earlier exact cross-chunk result. A bounded manifest snapshot supplies list pages and preserves legacy cursors. The test uses 0, 1, 100 and 1,000 files, including a root larger than the transport cap, and observes two root metadata reads, zero chunk bytes and two fresh proofs. All 86 final focused checks passed. The earlier failed test used a glob that omitted its directory and the clean-source gate correctly withheld audit. Current private Base64 requests also keep the full manifest in the background. The first verified manifest and local revision pin all requested ranges, including missing-file receipts. Root change or original Grant revocation prevents disclosure. All 87 focused checks and three clean conformance tests passed. Staging quota uses byte/key deltas. Publication deltas, the complete measurement matrix and compute read views remain open. The baseline allowed a manifest page to escape after its canonical pointer changed with the old digest field still retained. Range and manifest commands now compare the exact pointer bytes after the second original-operation authorization. The 1,000-file control retained two proofs, two bounded manifest reads and the expected page size. All 91 focused checks and typecheck passed.",
+        "observed": "Current private Base64 ranges read only intersecting chunks and verify the versioned manifest. The test on a 16 MiB file and a 1,000-row manifest reads only two exact chunks and retains the original format. The original Operation proof runs before and after the read. The six packaged Firefox cases verified the earlier exact cross-chunk result. A bounded manifest snapshot supplies list pages and preserves legacy cursors. The test uses 0, 1, 100 and 1,000 files, including a root larger than the transport cap, and observes two root metadata reads, zero chunk bytes and two fresh proofs. All 86 final focused checks passed. The earlier failed test used a glob that omitted its directory and the clean-source gate correctly withheld audit. Current private Base64 requests also keep the full manifest in the background. The first verified manifest and local revision pin all requested ranges, including missing-file receipts. Root change or original Grant revocation prevents disclosure. All 87 focused checks and three clean conformance tests passed. Staging quota uses byte/key deltas. Publication deltas, the complete measurement matrix and compute read views remain open. The baseline allowed a manifest page to escape after its canonical pointer changed with the old digest field still retained. Range and manifest commands now compare the exact pointer bytes after the second original-operation authorization. The 1,000-file control retained two proofs, two bounded manifest reads and the expected page size. All 91 focused checks and typecheck passed. The independent baseline observed 206 authority checks for 100 guest reads against eight for one. Repeated reads and lists now use local lease and deadline checks on the already authorized view. New content hydration, result delivery and publication retain fresh authority. The isolated guest output fails if authority is revoked before its return. All 166 focused tests, static mapping, typecheck, clean build, packaged compute Worker check and the isolated Worker dry run passed.",
         "runs": [
           {
             "file": "r31-binding-range-focused.tap",
@@ -14093,6 +14094,52 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r31-compute-local-baseline.log",
+            "bytes": 924,
+            "sha256": "8527c6f2d1563574ce172d508e272cefd8c5097dffbe340a0d86ad0945fc0d91",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "skipped": 0,
+              "cancelled": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r31-compute-local-focused.log",
+            "bytes": 37615,
+            "sha256": "2a8522b6225d13bd7fe3dd52f20fde72c33635a532523a54811b4db758b68ee9",
+            "counts": {
+              "tests": 166,
+              "pass": 166,
+              "fail": 0,
+              "skipped": 0,
+              "cancelled": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r31-compute-local-static.json",
+            "bytes": 264431,
+            "sha256": "fea32d64925e136bc39d6e89012e9487a81354e81b440b77dd36e0cebb5e562f"
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "edea384465bb98def45ec640325f96a19fe4fed72e5f9691b3d383d08768d127"
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1498,
+            "sha256": "74343d5fde70448a311c0fbe4865c5cbc15217857c0e533a6db7eaa2266d18d8"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "2b221e9b5edca932b2f97f8c2d0d62338b74816ec95fcc3afe4d42d14f8933f1"
           }
         ]
       },
@@ -14221,12 +14268,12 @@
         {
           "id": "R31.12",
           "requirement": "Do not add a remote proof for every guest read.",
-          "status": "open",
-          "commit_refs": null,
-          "implementation_evidence": null,
+          "status": "partial",
+          "commit_refs": "R31.commits",
+          "implementation_evidence": "The controller serves cached guest reads and declared metadata with local lease and deadline checks. Initial data acquisition and final result/publication retain fresh scope verification. A real packaged Firefox fixture compares actual storage-scope calls for one and 100 reads.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R31.verification",
-          "blocker": "Clause implementation or independent acceptance pending.",
+          "blocker": "Distinct lazy first reads still fetch original data and can require fresh checks. Exact packaged cost witness is pending.",
           "next_step": "R31.next_step"
         }
       ]
@@ -24343,6 +24390,73 @@
         "xpi_sha256": "558456ed9cf4b8468e93f3995f7c6b9086f5303d3a534db0da6503454a4ad21e",
         "worker_zip_sha256": "3c7a01db7e6865cc6bfd0f33a086fe6bbb559462b80c5c2a7159a9b32b2e929f",
         "knowledge_zip_sha256": "a0cde19aa2fa95362bd63353b1cf544ac381240ec648440056a8cc4cfd3db1c4"
+      }
+    },
+    {
+      "commit": "db7b2e7ac32dc70558ad20e24414d5a6a2a21869",
+      "tree": "bc633678554fac3893fa2076a5c012b4192369a6",
+      "name": "serve_repeated_guest_reads_from_the_authorized_view",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The independent baseline observed 206 authority checks for 100 guest reads against eight for one. Repeated reads and lists now use local lease and deadline checks on the already authorized view. New content hydration, result delivery and publication retain fresh authority. The isolated guest output fails if authority is revoked before its return. All 166 focused tests, static mapping, typecheck, clean build, packaged compute Worker check and the isolated Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "The exact packaged Firefox case counts actual Gateway scope proofs during one and 100 guest reads. Typecheck passed. Hosted execution remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "r31-compute-local-baseline.log",
+          "bytes": 924,
+          "sha256": "8527c6f2d1563574ce172d508e272cefd8c5097dffbe340a0d86ad0945fc0d91",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "skipped": 0,
+            "cancelled": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r31-compute-local-focused.log",
+          "bytes": 37615,
+          "sha256": "2a8522b6225d13bd7fe3dd52f20fde72c33635a532523a54811b4db758b68ee9",
+          "counts": {
+            "tests": 166,
+            "pass": 166,
+            "fail": 0,
+            "skipped": 0,
+            "cancelled": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r31-compute-local-static.json",
+          "bytes": 264431,
+          "sha256": "fea32d64925e136bc39d6e89012e9487a81354e81b440b77dd36e0cebb5e562f"
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "edea384465bb98def45ec640325f96a19fe4fed72e5f9691b3d383d08768d127"
+        },
+        {
+          "file": "artifacts.log",
+          "bytes": 1498,
+          "sha256": "74343d5fde70448a311c0fbe4865c5cbc15217857c0e533a6db7eaa2266d18d8"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "2b221e9b5edca932b2f97f8c2d0d62338b74816ec95fcc3afe4d42d14f8933f1"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "bb5fea9abe2ccecc25423bce45d22e2c3de99ca32ea43905f46671c2a04954be",
+        "worker_zip_sha256": "cc4daf9659d765bce379090f2f2d16f0e036b93d3e52ed0ce1d9f9f0aa9548cc",
+        "knowledge_zip_sha256": "24b43b6cfdf5cb80d789f8e7cd5c59b67ef55b0193b54162f0cbf5b346fa043a"
       }
     }
   ],
