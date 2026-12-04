@@ -1,8 +1,10 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import {BoundObjectStore,inspectBoundStage,resolveBindingStorage} from "../../apps/extension/src/binding-storage.js";
+import {acknowledgeHistoricalStage} from "../../apps/extension/src/historical-recovery.js";
 import {FirefoxIndexedDbStore,encodedEntryBytes} from "../../apps/extension/src/indexeddb-store.js";
 import {LocalAuthorityGeneration} from "../../apps/extension/src/local-authority.js";
-import {digest} from "../../apps/extension/src/native-types.js";
+import {bytesToBase64,digest,utf8} from "../../apps/extension/src/native-types.js";
 
 /** Deterministic transactional IDB event fixture. The production adapter's
  * actual oncomplete/onabort and entries+ledger code run; this is NOT a
@@ -451,6 +453,62 @@ test("strict orphan collection marks all retained Epoch roots stages and adoptab
  await store.delete(chunk(1,1));
  await assert.rejects(store.collectBindingOrphans(prefix,2));
  assert.equal(await store.get(chunk(2,50)),"AQ==");
+});
+
+test("orphan collection requires an unchanged stage acknowledgement and preserves both verified manifests",async()=>{
+ const h=transactionalFactory();
+ const scope=await resolveBindingStorage({installationId:"inst",workspaceId:"workspace",assignmentGeneration:1,
+   bindingGeneration:2,epoch:2,generatorId:"fixture",draftId:""},()=>undefined);
+ const stageId="33333333-3333-4333-8333-333333333333";
+ const stageKey=scope.epochPrefix+":stage:"+stageId;
+ const ackKey=scope.epochPrefix+":stage-ack:"+stageId;
+ class RacingStore extends FirefoxIndexedDbStore {
+   corruptOnRead=false;
+   override async get<T>(key:string):Promise<T|undefined>{
+     const value=await super.get<T>(key);
+     if(this.corruptOnRead&&key===ackKey){
+       this.corruptOnRead=false;
+       await this.set(key,{...value,stageDigest:"0".repeat(64)});
+     }
+     return value;
+   }
+ }
+ const store=new RacingStore(h.factory);
+ const objects=new BoundObjectStore(store,scope,4*1024*1024);
+ const rootKey=scope.epochPrefix+":root:local";
+ const prior=Uint8Array.of(1,2,3),intended=Uint8Array.of(4,5,6),unrelated=Uint8Array.of(7,8,9);
+ const chunk=async(bytes:Uint8Array)=>scope.epochPrefix+":chunk:"+await digest(bytes)+":"+bytes.length;
+ const payload=(bytes:Uint8Array)=>utf8.encode(JSON.stringify({version:1,files:{"scratch/file":bytesToBase64(bytes)}}));
+ await objects.put("local",payload(prior));
+ const previous=await store.get(rootKey);
+ await objects.put("local",payload(intended));
+ const stage={objectName:"local",phase:"PUBLISHING",root:await store.get(rootKey),previous};
+ const priorKey=await chunk(prior),intendedKey=await chunk(intended),orphanKey=await chunk(unrelated);
+ await store.set(stageKey,stage);
+ await store.set(orphanKey,bytesToBase64(unrelated));
+ assert.equal(await objects.collectOrphans(),0);
+ const inspection=await inspectBoundStage(store,scope.epochPrefix,stageId);
+ assert.equal(inspection.observedState,"STAGED_ROOT");
+ await acknowledgeHistoricalStage(store,scope.epochPrefix,inspection,"Verified the exact published pointer and both file versions.");
+ const acknowledgement=await store.get(ackKey);
+
+ // Inspection receives the original acknowledgement. The strict transaction
+ // must still observe its replacement and retain the unrelated candidate.
+ store.corruptOnRead=true;
+ assert.equal(await objects.collectOrphans(),0);
+ assert.equal(await store.get(orphanKey),bytesToBase64(unrelated));
+ await store.set(ackKey,acknowledgement);
+ await store.set(priorKey,bytesToBase64(intended));
+ assert.equal(await objects.collectOrphans(),0);
+ assert.equal(await store.get(orphanKey),bytesToBase64(unrelated));
+ await store.set(priorKey,bytesToBase64(prior));
+
+ assert.equal(await objects.collectOrphans(),1);
+ assert.equal(await store.get(orphanKey),undefined);
+ assert.equal(await store.get(priorKey),bytesToBase64(prior));
+ assert.equal(await store.get(intendedKey),bytesToBase64(intended));
+ assert.deepEqual(await store.get(stageKey),stage);
+ assert.deepEqual(await store.get(ackKey),acknowledgement);
 });
 
 

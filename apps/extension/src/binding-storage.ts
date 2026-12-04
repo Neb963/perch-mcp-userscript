@@ -223,7 +223,8 @@ export function bindingOrphanMetadataKeys(keys:readonly string[],bindingPrefix:s
 /** Atomic background mark/sweep plan. Every historical and current root,
  * stage (including its prior manifest) and adoptable byte remains reachable.
  * The transaction reads only candidate chunk entries, not live source bytes. */
-export function planBindingOrphanCollection(keys:readonly string[],metadata:ReadonlyMap<string,unknown>,bindingPrefix:string,epoch:number):string[]{
+export function planBindingOrphanCollection(keys:readonly string[],metadata:ReadonlyMap<string,unknown>,
+  bindingPrefix:string,epoch:number,reconciled?:ReadonlySet<string>):string[]{
   const inventory=bindingInventory(keys,bindingPrefix,epoch);
   const all=new Set(keys),reachable=new Set<string>();
   let currentStage=false;
@@ -241,7 +242,7 @@ export function planBindingOrphanCollection(keys:readonly string[],metadata:Read
       if(!objectNamePattern.test(suffix.slice(5)))throw new BrowserError('STORAGE_CORRUPT','Invalid retained root name.');
       locations=[{root:parseRoot(metadata.get(key),row.epoch),epoch:row.epoch}];
     }else if(suffix.startsWith('stage:')){
-      currentStage ||= row.epoch===epoch;
+      currentStage ||= row.epoch===epoch&&!reconciled?.has(key);
       locations=stageLocations(parseStage(metadata.get(key),row.epoch),row.epoch);
     }
     for(const location of locations)

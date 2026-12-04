@@ -2,6 +2,7 @@ import type { TransactionFence } from './local-authority.js';
 import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
 import {checkpointRetentionKeys,planCheckpointRetirement,checkpointPinKeys,checkpointPinValue} from "./checkpoint-retention.js";
 import {bindingOrphanMetadataKeys,bindingRootPublication,planBindingOrphanCollection} from "./binding-storage.js";
+import {collectReconciledStageProof} from './historical-recovery.js';
 import {transferRetentionKeys,planTransferRetention} from "./transfer-retention.js";
 import {operationRetentionKeys,planOperationRetention,type OperationRetentionPlan} from "./operation-retention.js";
 import {applyPhysicalChanges, bindingPartition, bindingUsageReady, installationPhysicalLimit, prepareBindingUsage, readBindingUsage, StorageQuotaError, updateBindingUsage, type InstallationUsage, type PhysicalChange} from './binding-physical-usage.js';
@@ -379,9 +380,19 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
   }
   async collectBindingOrphans(bindingPrefix:string,epoch:number,fence?:TransactionFence):Promise<number>{
     bindingOrphanMetadataKeys([],bindingPrefix,epoch);
-    return this.maintainBindingRecords(bindingPrefix,
-      keys=>bindingOrphanMetadataKeys(keys,bindingPrefix,epoch),
-      (keys,records)=>({deletes:planBindingOrphanCollection(keys,records,bindingPrefix,epoch),updates:new Map()}),32,1,fence);
+    const bindingKeys=(keys:readonly string[])=>keys.filter(key=>key.startsWith(bindingPrefix+':epoch:')).sort();
+    const snapshot=bindingKeys(await this.list());
+    const proof=await collectReconciledStageProof(this,bindingPrefix+':epoch:'+epoch,snapshot);
+    return this.maintainBindingRecords(bindingPrefix,keys=>{
+      const metadata=bindingOrphanMetadataKeys(keys,bindingPrefix,epoch);
+      if(!proof)return metadata;
+      const present=new Set(keys);
+      return [...new Set([...metadata,...[...proof.values.keys()].filter(key=>present.has(key))])];
+    },(keys,records)=>{
+      const exact=proof&&JSON.stringify(snapshot)===JSON.stringify(bindingKeys(keys))&&
+        [...proof.values].every(([key,value])=>JSON.stringify(records.get(key))===JSON.stringify(value));
+      return {deletes:planBindingOrphanCollection(keys,records,bindingPrefix,epoch,exact?proof.stages:undefined),updates:new Map()};
+    },32,1,fence);
   }
   async pruneBindingOperations(bindingPrefix:string,epoch:number,fence?:TransactionFence):Promise<number>{
     operationRetentionKeys([],bindingPrefix,epoch);
