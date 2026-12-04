@@ -2,6 +2,38 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-002:operator-effect-progress",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R13 operator restore preserves partial and uncertain effects with their fixed causes",
+      "description": "Check the original restore receipt for partial publication, storage uncertainty and a fault after invocation"
+    },
+    {
+      "id": "OP-002:operator-import-non-invocation",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R13 a staged private import reopens only after independently proven non-invocation",
+      "description": "Retain uncertain or verified partial publication under the staged intent and verify storage of its exact Binding identity"
+    },
+    {
+      "id": "OP-002:native-save-cause",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/browser-core.test.ts",
+      "name": "REM-R13 a native Save challenge or conflict retains its cause and never replays",
+      "description": "Keep the original checkpoint, diagnostic cause and uncertain effect after one native invocation"
+    },
+    {
+      "id": "OP-002:controller-save-cause",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R13 the Controller keeps a fixed Save cause alongside the uncertain terminal receipt",
+      "description": "Project the fixed provider challenge alongside the original uncertain terminal outcome"
+    },
+    {
       "id": "OP-002:verified-effect-after-fault",
       "clauses": ["OP-002"],
       "tier": "Unit",

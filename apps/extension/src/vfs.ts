@@ -27,6 +27,7 @@ export interface Journal { id: string; state: 'INTENT' | 'DISPATCHED' | 'SUCCEED
   gatewayOperationId?: string; plannedHash?: string; plannedPaths?: Record<string,string|null>; identity?: NativeIdentity;
   plannedLocalRevision?:string;
   committed?: string[]; uncertainPaths?: string[]; verifiedNativeRevision?: string;
+  causeCode?:string;
   resolvedByReadback?: boolean; resolutionMode?: 'VERIFIED_INTENDED_BYTES'|'ADOPTED_CURRENT_SAVED_SOURCE'|'ADOPTED_CURRENT_DRAFT'|'ADOPTED_CURRENT_IMPORT_CACHE'|'SUPERSEDED_BINDING';
 }
 /** Read only the journal correlated to the exact original transfer publication. */

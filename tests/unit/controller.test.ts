@@ -13,10 +13,12 @@ import { GatewayTransport,TransportError } from "../../apps/extension/src/transp
 import { MemoryStore } from "../../apps/extension/src/storage.js";
 import {
   BrowserError,
+  type FileWrite,
   type KeyValueStore,
   type NativeIdentity,
 } from "../../apps/extension/src/native-types.js";
 import { VirtualFileSystem } from "../../apps/extension/src/vfs.js";
+import type {RestoreIntent} from '../../apps/extension/src/operator-backup.js';
 import type { Permission } from "../../packages/contracts/src/index.js";
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
 import {stagedPublicationPayload,type SegmentAction,type SegmentRequest} from '../../packages/contracts/src/operations-v2.js';
@@ -34,6 +36,7 @@ type Lease = {
   expiresAt: number;
   permissions: string[];
   segmentActionVersion?:2;
+  installationId?:string;
 };
 type Internals = {
   lease: Lease;
@@ -42,6 +45,7 @@ type Internals = {
   vfs: VirtualFileSystem;
   execute(raw: unknown, lease: Lease): Promise<void>;
   renew(lease:Lease,controlOnly?:boolean):Promise<void>;
+  applyFencedRestore(lease:Lease,vfs:VirtualFileSystem,writes:readonly FileWrite[],intent:RestoreIntent):Promise<void>;
 };
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -57,6 +61,7 @@ function harness(
     failAck?: boolean;
     dropTerminalAck?:boolean;
     heartbeatError?:TransportError;
+    operatorHeartbeat?:true;
     receiptAcknowledgement?:'exact'|'mismatched';
     permissions?: string[];
     segmentReply?:(request:{operationId:string;segment:SegmentRequest;action?:SegmentAction})=>Record<string,unknown>;
@@ -88,6 +93,8 @@ function harness(
         throw new Error("ACK transport lost");
       tabCalls.push({ path, body });
       if(path==='/api/v1/tab/heartbeat'&&options.heartbeatError)throw options.heartbeatError;
+      if(path==='/api/v1/tab/heartbeat'&&options.operatorHeartbeat)
+        return {expiresAt:Date.now()+60_000,permissions:['READ_SOURCE','WRITE_SOURCE']};
       if (path === "/api/v1/tab/image") {
         if (body.action === "start") uploadedLen = 0;
         if (body.action === "chunk") uploadedLen += Buffer.from(String(body.data), "base64").length;
@@ -671,6 +678,80 @@ test('REM-R14 terminal receipt fits the original journal without dropping verifi
   assert.equal(new TextEncoder().encode(JSON.stringify(row)).byteLength<384*1024,true);
   assert.deepEqual(h.replies.at(-1)?.result,row.result);
   assert.doesNotMatch(JSON.stringify(row),/confidential-fixture/);
+});
+
+test('REM-R13 operator restore preserves partial and uncertain effects with their fixed causes',async t=>{
+  const cases=[
+    {code:'STALE_REVISION',expected:'REJECTED',effect:'NONE',progress:undefined},
+    {code:'PARTIAL_EFFECT',expected:'PARTIAL',effect:'PARTIAL',progress:undefined},
+    {code:'STORAGE_EFFECT_UNKNOWN',expected:'UNKNOWN',effect:'POSSIBLE',progress:'INVOKED_UNSETTLED'},
+    {code:'LIMIT_EXCEEDED',expected:'PARTIAL',effect:'PARTIAL',progress:'COMMITTED_VERIFIED'},
+  ] as const;
+  for(const {code,expected,effect,progress} of cases)await t.test(code,async()=>{
+    const h=harness(),path='src/archive.txt';
+    const vfs=h.internal.vfs;
+    Object.assign(vfs.scope!,{assignmentGeneration:1,bindingGeneration:1});
+    vfs.writeBatch=async(_writes,_revision,_operationId,assertCurrent,_authorize,observe)=>{
+      await assertCurrent?.();
+      if(progress)observe?.({state:progress,committed:progress==='COMMITTED_VERIFIED'?[path]:[],
+        uncertain:progress==='INVOKED_UNSETTLED'?[path]:[],revision:'1:'+'b'.repeat(64)});
+      throw new BrowserError(code,'Synthetic private provider body.');
+    };
+    const intent={mode:'source-only',archiveSha256:'c'.repeat(64),expectedRevision:'0:'+'a'.repeat(64)} as const;
+    await assert.rejects(h.internal.applyFencedRestore(h.lease,vfs,[{path,bytes:new Uint8Array([1])}],intent),
+      {code:expected==='REJECTED'?code:expected==='PARTIAL'?'PARTIAL_EFFECT':'EFFECT_UNKNOWN'});
+    const outcome=h.replies.at(-1)?.result as {operationId:string;status:string;effectState:string;data:{causeCode:string}};
+    assert.equal(outcome.status,expected);
+    assert.equal(outcome.effectState,effect);
+    assert.equal(outcome.data.causeCode,code);
+    assert.equal(outcome.operationId,h.tabCalls.find(call=>call.body.action==='acquire')?.body.operationId);
+    assert.doesNotMatch(JSON.stringify(outcome),/private provider body/);
+  });
+});
+
+test('REM-R13 a staged private import reopens only after independently proven non-invocation',async t=>{
+  for(const code of ['STALE_REVISION','PARTIAL_EFFECT','STORAGE_EFFECT_UNKNOWN'] as const)await t.test(code,async()=>{
+    const h=harness({operatorHeartbeat:true});
+    const vfs=await VirtualFileSystem.openBound(h.internal.vfs.adapter,h.store,{workspaceId:h.lease.workspaceId,
+      installationId:'installation',assignmentGeneration:1,bindingGeneration:1,epoch:h.lease.epoch,
+      generatorId:'native-id',draftId:''},{assertCurrent:()=>undefined});
+    h.internal.vfs=vfs;
+    h.lease.installationId='installation';
+    let invocations=0;
+    vfs.writeLocalBatch=async(_writes,_revision,_operationId,assertCurrent,_authorize,observe)=>{
+      await assertCurrent?.();
+      invocations++;
+      if(code!=='STALE_REVISION')observe?.({state:code==='PARTIAL_EFFECT'?'COMMITTED_VERIFIED':'INVOKED_UNSETTLED',
+        committed:code==='PARTIAL_EFFECT'?['scratch/fixture']:[],uncertain:code==='STORAGE_EFFECT_UNKNOWN'?['scratch/fixture']:[]});
+      throw new BrowserError(code,'Synthetic private publication fault.');
+    };
+    const bytes=new Uint8Array([0,5,255]);
+    const stage=await h.controller.stagePrivateFile('scratch/fixture',bytes);
+    const {expectedLocalRevision}=await h.controller.previewPrivateFileImport(stage.id);
+    await assert.rejects(h.controller.importPrivateFile(stage.id,expectedLocalRevision),{code});
+    const [retained]=await h.controller.listPrivateFiles();
+    assert.equal(retained?.id,stage.id);
+    assert.equal(retained?.sha256,stage.sha256);
+    assert.equal(retained?.state,code==='STALE_REVISION'?'OPEN':'COMMITTING');
+    const stored=await h.store.get<{scope:Record<string,unknown>}>(`perch:operator-private-stage:installation:${stage.id}`);
+    assert.deepEqual(Object.keys(stored!.scope).sort(),['assignmentGeneration','bindingGeneration','draftId','epoch',
+      'generatorId','installationId','workspaceId']);
+    if(code!=='STALE_REVISION')
+      await assert.rejects(h.controller.importPrivateFile(stage.id,expectedLocalRevision),{code:'EFFECT_UNKNOWN'});
+    assert.equal(invocations,1);
+  });
+});
+
+test('REM-R13 the Controller keeps a fixed Save cause alongside the uncertain terminal receipt',async()=>{
+  const h=harness({callDevelopment:async()=>{
+    throw new BrowserError('EFFECT_UNKNOWN','Synthetic native failure body.','Inspect the saved source.','CHALLENGE_REQUIRED');
+  }});
+  await h.internal.execute(h.envelope({tool:'save_generator'}),h.lease);
+  const result=h.replies.at(-1)?.result as {status:string;effectState:string;data:unknown};
+  assert.equal(result.status,'UNKNOWN');
+  assert.equal(result.effectState,'POSSIBLE');
+  assert.deepEqual(result.data,{causeCode:'CHALLENGE_REQUIRED'});
+  assert.doesNotMatch(JSON.stringify(result),/Synthetic native failure body/);
 });
 
 test("controller preserves partial and unknown effect states cleanly", async () => {

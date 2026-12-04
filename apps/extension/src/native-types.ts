@@ -69,7 +69,11 @@ export interface KeyValueStore {
   list(): Promise<string[]>;
 }
 export class BrowserError extends Error {
-  constructor(public readonly code: string, message: string, public readonly recovery = 'Inspect workspace_status and reconcile before retrying.') { super(message); this.name = 'BrowserError'; }
+  constructor(public readonly code: string, message: string,
+      public readonly recovery = 'Inspect workspace_status and reconcile before retrying.',public readonly causeCode?:string) {
+    super(message);
+    this.name = 'BrowserError';
+  }
 }
 export const utf8 = new TextEncoder();
 export function encodeSourceText(value:string):Uint8Array {

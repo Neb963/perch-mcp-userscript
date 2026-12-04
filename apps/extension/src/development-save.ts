@@ -3,6 +3,7 @@ import { NativeEffectNotInvoked } from './adapter.js';
 import type { DevelopmentContext } from './development-v2.js';
 import type { ActiveSegmentPermit } from './segment-invocation.js';
 import { SavedSourceReader } from './lifecycle.js';
+import {diagnosticReasonCode} from '../../../packages/contracts/src/operation-diagnostics.js';
 
 type Reader = () => Promise<NativeSnapshot>;
 async function contextReader(context: DevelopmentContext): Promise<Reader> {
@@ -87,12 +88,15 @@ export async function saveDevelopment(args: Record<string,unknown>, context: Dev
   } catch (error) {
     if(verified)throw new BrowserError('PARTIAL_EFFECT','The independently verified native Save receipt could not be persisted.');
     const noNativeEffect = error instanceof NativeEffectNotInvoked || !dispatched;
-    const persisted = await context.vfs.persistSaveJournal({...row,state:noNativeEffect?'REJECTED':'UNKNOWN'})
+    const cause=diagnosticReasonCode(!noNativeEffect&&error instanceof BrowserError?error.code:undefined);
+    const persisted = await context.vfs.persistSaveJournal({...row,state:noNativeEffect?'REJECTED':'UNKNOWN',
+      ...(cause?{causeCode:cause}:{})})
       .then(() => true, () => false);
     if (noNativeEffect && persisted) {
       await context.vfs.settleCheckpointRetention().catch(() => undefined);
       throw error instanceof NativeEffectNotInvoked ? error.cause : error;
     }
-    throw new BrowserError('EFFECT_UNKNOWN','Native Save could not persist a conclusive observation. Inspect independent saved source before retrying.');
+    throw new BrowserError('EFFECT_UNKNOWN','Native Save requires an independent saved-source observation.',
+      'Inspect the original Save checkpoint and provider state before considering a new Save.',cause??undefined);
   }
 }

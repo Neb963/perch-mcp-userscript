@@ -28,6 +28,11 @@ function scratchPath(path: string): string {
   return path;
 }
 
+function retainedScope(scope:BindingStorageIdentity):BindingStorageIdentity {
+  const {workspaceId,installationId,assignmentGeneration,bindingGeneration,epoch,generatorId,draftId}=scope;
+  return {workspaceId,installationId,assignmentGeneration,bindingGeneration,epoch,generatorId,draftId};
+}
+
 export class OperatorPrivateFiles {
   private readonly prefix: string;
   constructor(private readonly store: KeyValueStore, installationId: string) {
@@ -74,7 +79,7 @@ export class OperatorPrivateFiles {
     if (active.length >= maxOpen)
       throw new BrowserError('QUOTA_EXCEEDED', 'Private staging is full. Import or resolve existing files first.');
     const row: StageRecord = {version: 1, id: crypto.randomUUID(), path, bytes: content.length,
-      sha256: await digest(content), content: bytesToBase64(content), scope, at: Date.now(), state: 'OPEN'};
+      sha256:await digest(content),content:bytesToBase64(content),scope:scope?retainedScope(scope):null,at:Date.now(),state:'OPEN'};
     const occupied = active.reduce((total, item) => total + utf8.encode(JSON.stringify(item)).length, 0);
     if (occupied + utf8.encode(JSON.stringify(row)).length > maxBytes)
       throw new BrowserError('QUOTA_EXCEEDED', 'Private staged file byte budget would be exceeded.');
@@ -98,7 +103,7 @@ export class OperatorPrivateFiles {
     const current = await this.read(row.id);
     if (JSON.stringify(current) !== JSON.stringify(row) || current.state !== 'OPEN')
       throw new BrowserError('STALE_REVISION', 'The staged file changed before import.');
-    const intent: StageRecord = {...row, scope, expectedLocalRevision, state: 'COMMITTING'};
+    const intent: StageRecord = {...row,scope:retainedScope(scope),expectedLocalRevision,state:'COMMITTING'};
     await this.persist(intent);
     return intent;
   }

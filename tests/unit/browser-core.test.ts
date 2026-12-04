@@ -391,6 +391,26 @@ test('REM-R12 verified Save retains its exact saved revision across terminal rec
     assert.equal(journal.verifiedNativeRevision,committedReceipt?intended.revision:undefined);
   });
 });
+test('REM-R13 a native Save challenge or conflict retains its cause and never replays',async t=>{
+  for(const [status,causeCode] of [['captcha-needed','CHALLENGE_REQUIRED'],['stale','NATIVE_CONFLICT']] as const)
+    await t.test(status,async()=>{
+      const f=fixture({externalWritesVerified:true}),saved=await f.adapter.snapshot();
+      f.manualPjs('original staged Save fixture');
+      const intended=await f.adapter.snapshot(),context=f.devContext('save_generator',{});
+      let invocations=0;
+      f.page.app.saveGenerator=async()=>{invocations++;return {status};};
+      const save=()=>saveDevelopment({intendedSourceRevision:intended.revision,expectedSavedRevision:saved.revision},
+        context,async()=>saved);
+      await assert.rejects(save(),{code:'EFFECT_UNKNOWN',causeCode});
+      const journal=await f.store.get<{state:string;causeCode:string;checkpointId:string}>(f.vfs.prefix+':journal:'+context.envelope.operationId);
+      assert.equal(journal?.state,'UNKNOWN');
+      assert.equal(journal?.causeCode,causeCode);
+      assert.ok(journal?.checkpointId);
+      await assert.rejects(save(),{code:'EFFECT_UNKNOWN'});
+      assert.equal(invocations,1);
+      assert.equal((await f.adapter.snapshot()).revision,intended.revision);
+    });
+});
 
 test('HAR native owner and Save-access predicates are page globals; no fork on nonowner',async()=>{
  const f=fixture();let calls=0;

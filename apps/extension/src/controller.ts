@@ -10,7 +10,7 @@ import { isRetryableGatewayFailure, waitForConnectionRetry } from "./connection-
 import { uploadCaptureImageResult } from "./image-transfer.js";
 import { errorCodes, permissions, ToolError } from "../../../packages/contracts/src/index.js";
 import { canonicalOperationJson, captureElapsedDeadline, versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
-import { OperationTrace, type OperationTraceStage } from '../../../packages/contracts/src/operation-diagnostics.js';
+import {diagnosticReasonCode,OperationTrace,type OperationTraceStage} from '../../../packages/contracts/src/operation-diagnostics.js';
 import { NativeAdapter } from "./adapter.js";
 import { listCheckpointMetadata, readHistoricalCheckpoint, VirtualFileSystem, type CheckpointSummary } from "./vfs.js";
 import { createSourceArchive, inspectSourceArchive, sameBackupBinding,
@@ -36,7 +36,21 @@ import {
   type FileWrite,
   type KeyValueStore,
   type NativeIdentity,
+  type PublicationProgress,
 } from "./native-types.js";
+
+function verifiedPublication(progress:PublicationProgress|undefined):boolean {
+  return progress!==undefined&&(progress.state==='COMMITTED_VERIFIED'||progress.committed.length>0);
+}
+function unsettledPublication(progress:PublicationProgress|undefined):boolean {
+  return progress!==undefined&&(progress.state==='INVOKED_UNSETTLED'||progress.uncertain.length>0);
+}
+function publicationFailure(error:unknown,progress:PublicationProgress|undefined):'PARTIAL'|'UNKNOWN'|'REJECTED' {
+  const code=error instanceof BrowserError?error.code:undefined;
+  if(verifiedPublication(progress)||code==='PARTIAL_EFFECT')return 'PARTIAL';
+  if(unsettledPublication(progress)||code==='EFFECT_UNKNOWN'||code==='STORAGE_EFFECT_UNKNOWN')return 'UNKNOWN';
+  return 'REJECTED';
+}
 
 interface Lease {
   contractVersion?: 2;
@@ -723,7 +737,8 @@ export class BrowserController {
       }
       const result = await vfs.writeBatch(writes, intent.expectedRevision, undefined, () => this.assertOperatorWriter(lease, vfs));
       if (result.status !== 'SUCCEEDED')
-        throw new BrowserError('EFFECT_UNKNOWN', 'Restore requires reconciliation. Inspect its exact local checkpoint and journal.');
+        throw new BrowserError(result.status==='PARTIAL'?'PARTIAL_EFFECT':'EFFECT_UNKNOWN',
+          'Restore requires reconciliation. Inspect its exact local checkpoint and journal.');
     });
   }
 
@@ -744,14 +759,21 @@ export class BrowserController {
     await fence('acquire');
     let phase: 'SUCCEEDED' | 'REJECTED' | 'PARTIAL' | 'UNKNOWN';
     let failure: unknown;
-    let data: Record<string, unknown> | undefined;
+    let progress:PublicationProgress|undefined;
+    let cause:string|null=null;
+    let data:Record<string,unknown>={archiveSha256:intent.archiveSha256};
     try {
-      const result = await vfs.writeBatch([...writes], intent.expectedRevision, operationId, () => fence('check'));
-      phase = result.status;
-      data = {archiveSha256:intent.archiveSha256, revision:result.revision, committedCount:result.committed.length};
+      const result=await vfs.writeBatch([...writes],intent.expectedRevision,operationId,()=>fence('check'),undefined,
+        value=>{progress=value;});
+      phase=result.status==='UNKNOWN'&&verifiedPublication(progress)?'PARTIAL':result.status;
+      cause=diagnosticReasonCode(result.error?.code);
+      data={...data,revision:result.revision,committedCount:result.committed.length};
     } catch (error) {
       failure = error;
-      phase = error instanceof BrowserError && error.code !== 'EFFECT_UNKNOWN' ? 'REJECTED' : 'UNKNOWN';
+      phase=publicationFailure(error,progress);
+      cause=diagnosticReasonCode(error instanceof BrowserError||error instanceof TransportError?error.code:undefined);
+      const observed=progress as PublicationProgress|undefined;
+      if(observed?.revision)data={...data,revision:observed.revision,committedCount:observed.committed.length};
     }
     const error = phase === 'SUCCEEDED' ? undefined : {
       code: phase === 'PARTIAL' ? 'PARTIAL_EFFECT' : phase === 'UNKNOWN' ? 'EFFECT_UNKNOWN' : 'PROVIDER_REJECTED',
@@ -764,15 +786,16 @@ export class BrowserController {
         ...this.ids(lease), operationId, phase,
         result:{operationId,status:phase,
           effectState:phase === 'SUCCEEDED' ? 'VERIFIED' : phase === 'PARTIAL' ? 'PARTIAL' : phase === 'UNKNOWN' ? 'POSSIBLE' : 'NONE',
-          ...(data ? {data} : {}), ...(error ? {error} : {})},
+          data:{...data,...(cause?{causeCode:cause}:{})},...(error?{error}:{})},
       }, lease.leaseCredential);
     } catch {
-      throw new BrowserError('EFFECT_UNKNOWN',
+      throw new BrowserError(phase==='PARTIAL'||phase==='SUCCEEDED'?'PARTIAL_EFFECT':'EFFECT_UNKNOWN',
         `Local Operator restore outcome ${phase}; Gateway acknowledgement for ${operationId} is unavailable. Retained evidence requires reconciliation.`);
     }
     if (phase === 'REJECTED' && failure) throw failure;
     if (phase !== 'SUCCEEDED')
-      throw new BrowserError('EFFECT_UNKNOWN', 'Operator restore requires exact checkpoint and Gateway reconciliation.');
+      throw new BrowserError(phase==='PARTIAL'?'PARTIAL_EFFECT':'EFFECT_UNKNOWN',
+        'Operator restore requires exact checkpoint and Gateway reconciliation.');
   }
 
   async listCheckpoints(scopeId: string): Promise<CheckpointSummary[]> {
@@ -809,12 +832,7 @@ export class BrowserController {
   async stagePrivateFile(path: string, bytes: Uint8Array): Promise<PrivateFileStageSummary> {
     const store = await this.privateStages();
     const scope = !this.stopped && this.lease && this.lease.expiresAt > Date.now() ? this.vfs?.scope : undefined;
-    const exact = scope ? {
-      workspaceId: scope.workspaceId, installationId: scope.installationId,
-      assignmentGeneration: scope.assignmentGeneration, bindingGeneration: scope.bindingGeneration,
-      epoch: scope.epoch, generatorId: scope.generatorId, draftId: scope.draftId,
-    } : null;
-    return store.stage(path, bytes, exact);
+    return store.stage(path,bytes,scope??null);
   }
 
   async listPrivateFiles(): Promise<PrivateFileStageSummary[]> {
@@ -861,15 +879,16 @@ export class BrowserController {
         throw new BrowserError('STALE_REVISION', 'Private Workspace files changed since review.');
       await this.assertOperatorWriter(lease, vfs);
       const intent = await store.begin(row, vfs.scope, expectedLocalRevision);
+      let progress:PublicationProgress|undefined;
       try {
         const revision = await vfs.writeLocalBatch([{path: row.path, bytes}], expectedLocalRevision,
-          undefined, () => this.assertOperatorWriter(lease, vfs));
+          undefined,()=>this.assertOperatorWriter(lease,vfs),undefined,value=>{progress=value;});
         await store.finish(intent, revision.value).catch(() => {
-          throw new BrowserError('EFFECT_UNKNOWN', 'The private file was published but its terminal receipt needs reconciliation.');
+          throw new BrowserError('PARTIAL_EFFECT', 'The private file was published but its terminal receipt needs reconciliation.');
         });
         return {localRevision: revision.value};
       } catch (error) {
-        if (error instanceof BrowserError && error.code !== 'EFFECT_UNKNOWN') await store.reopen(intent);
+        if(publicationFailure(error,progress)==='REJECTED')await store.reopen(intent);
         throw error;
       }
     });
@@ -1537,8 +1556,8 @@ export class BrowserController {
         const segment=intent.segments.at(-1);
         if(!segment||(segment.kind!=='source-publication'&&segment.kind!=='save'))return;
         const before=publicationProgress.get(segment.sequence);
-        const known=before?.known===true||progress.state==='COMMITTED_VERIFIED'||progress.committed.length>0;
-        const uncertain=progress.state==='INVOKED_UNSETTLED'||progress.uncertain.length>0;
+        const known=before?.known===true||verifiedPublication(progress);
+        const uncertain=unsettledPublication(progress);
         publicationProgress.set(segment.sequence,{known,uncertain});
       },
       recordPostResponse:async status=>{
@@ -1608,8 +1627,10 @@ export class BrowserController {
       const status = partial?'PARTIAL':unknown?'UNKNOWN':code==='CANCELLED'?'CANCELLED':'REJECTED';
       const detail = envelope.tool==='capture_page_image' && code==='UNSUPPORTED_INTERFACE' && error instanceof BrowserError
         ? error.message : 'Scoped operation stopped at '+code+'.';
+      const cause=diagnosticReasonCode(fault instanceof BrowserError?fault.causeCode:undefined);
       result = {operationId,status,effectState:status==='PARTIAL'?'PARTIAL':unknown?'POSSIBLE':'NONE',
-        ...(intent.postResponse?{data:{postResponse:{status:intent.postResponse.status}}}:{}),
+        ...(intent.postResponse||cause?{data:{...(intent.postResponse?{postResponse:{status:intent.postResponse.status}}:{}),
+          ...(cause?{causeCode:cause}:{})}}:{}),
         error:{code,message:detail,retryable:false,
           recovery:'Inspect operation status and reconcile before retrying an effect.'}};
     }
