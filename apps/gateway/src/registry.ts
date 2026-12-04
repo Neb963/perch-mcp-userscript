@@ -2458,6 +2458,11 @@ export class Registry {
       return json(this.catalog.activityPage(url.searchParams.get("cursor"),
         url.searchParams.get("status"),url.searchParams.get("workspaceId"),c.revision,url.searchParams.has('offset')));
     }
+    if(path===prefix+'activity/legacy-recovery'){
+      if([...url.searchParams.keys()].some(key=>key!=='cursor')||url.searchParams.getAll('cursor').length>1)
+        throw new ApiError('INVALID_INPUT','Legacy Activity recovery accepts only its exact cursor.');
+      return json(this.catalog.legacyActivityRecovery(url.searchParams.get('cursor'),c.revision));
+    }
     throw new ApiError("NOT_FOUND", "Route not found.", 404);
   }
   private writeAdmin(

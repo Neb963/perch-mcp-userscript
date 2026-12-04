@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { SqlRecords } from "./sql.js";
 import {activityBlocksMutation} from '../../../packages/contracts/src/effect-policy.js';
 import { ApiError } from "./common.js";
@@ -311,6 +312,27 @@ export class RegistryIndex {
       throw new ApiError("STALE_REVISION","Activity changed; restart the list.",409);
     const all=this.activity(offset,status,workspace),end=offset+Math.min(100,all.length);
     return {items:all.slice(0,100),revision,cursor:all.length>100?revision+":"+end:null};
+  }
+  legacyActivityRecovery(raw:string|null,revision:number) {
+    const frozen=this.canonicalActivity?.isNative()===true;
+    const source=frozen?'native':`legacy-${revision}`;
+    const token=raw===null?null:/^(native|legacy-(?:0|[1-9]\d{0,15}))\.(0|[1-9]\d{0,15})$/.exec(raw);
+    const after=token?Number(token[2]):-1;
+    if(raw!==null&&(!token||!Number.isSafeInteger(after)))
+      throw new ApiError('INVALID_INPUT','An exact legacy recovery cursor is required.');
+    if(token&&token[1]!==source)
+      throw new ApiError('STALE_REVISION','Legacy Activity changed; restart exact recovery.',409);
+    // Expose bounded original parts through the owner route even when they
+    // contain malformed JSON. These bytes cannot authorize live Activity.
+    const rows=this.db.query<{part:number;value:string|null}>(`SELECT part,
+      CASE WHEN length(CAST(value AS BLOB))<=96000 AND length(value)<=32000 THEN value END AS value
+      FROM records WHERE key='activity' AND part>? ORDER BY part LIMIT 3`,after);
+    const parts=rows.slice(0,2).map(({part,value})=>{
+      if(!Number.isSafeInteger(part)||part<0||value===null)
+        throw new ApiError('GATEWAY_DEGRADED','A legacy Activity part exceeds the recovery read bound.',503);
+      return {part,value,sha256:createHash('sha256').update(value).digest('hex')};
+    });
+    return {frozen,parts,cursor:rows.length>parts.length?`${source}.${parts.at(-1)!.part}`:null};
   }
   activityMigrationStatus():ActivityMigrationStatus {
     return this.canonicalActivity?.status() ?? {version:2,stage:"LEGACY",authority:"legacy",sequence:0,revision:0,rollback:"legacy-compatible"};

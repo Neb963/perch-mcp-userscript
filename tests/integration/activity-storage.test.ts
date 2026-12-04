@@ -28,6 +28,38 @@ test('REM-R57 active native Activity refuses offset queries and serves the origi
   }finally{await h.close();}
 });
 
+test('REM-R57 explicit admin recovery returns retained legacy Activity separately from live native Activity',async t=>{
+  const persistence=await mkdtemp(join(tmpdir(),'perch-legacy-activity-recovery-'));
+  t.after(()=>rm(persistence,{recursive:true,force:true}));
+  const h=await createCapacityHarness(1,{CANONICAL_STORAGE_MODE:'prepare'},{persistDirectory:persistence});
+  try{
+    const fixture=h.fixtures[0]!,activity='/api/v1/admin/activity',recovery=activity+'/legacy-recovery';
+    const configured=await h.get('/api/v1/admin/storage');
+    assert.equal(configured.mode,'prepare');
+    assert.equal((configured.activity as {authority:string}).authority,'legacy');
+    await h.cycle(fixture);
+    const original=(await h.get(activity)).items as {operationId:string}[];
+    assert.equal(original.length,1);
+    await h.restart({CANONICAL_STORAGE_MODE:'native'});
+    await activateSyntheticNative(h,fixture);
+    await h.cycle(fixture);
+    const current=(await h.get(activity)).items as {operationId:string}[];
+    assert.equal(current.length,2);
+    assert.notEqual(current[0]?.operationId,original[0]?.operationId);
+    const raw=await h.get(recovery);
+    assert.equal(raw.frozen,true);
+    const parts=raw.parts as {part:number;value:string}[];
+    assert.deepEqual(parts.map(({part})=>part),[0]);
+    assert.deepEqual(JSON.parse(parts[0]!.value),original);
+    assert.equal(raw.cursor,null);
+    assert.equal((await h.mf.dispatchFetch('https://capacity.test'+recovery)).status,401);
+    assert.equal((await h.mf.dispatchFetch('https://capacity.test'+recovery+'?offset=0',{
+      headers:{Authorization:'Bearer '+h.syntheticPairing().adminCredential},
+    })).status,400);
+    assert.deepEqual((await h.get(activity)).items,current);
+  }finally{await h.close();}
+});
+
 test('REM-R56 prepared Activity drains with forty real Workspace promises across a Workerd restart', {timeout:120_000},async t=>{
   const persistence=await mkdtemp(join(tmpdir(),'perch-activity-drain-'));
   t.after(()=>rm(persistence,{recursive:true,force:true}));

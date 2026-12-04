@@ -2,6 +2,22 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "STORE-001:legacy-activity-recovery",
+      "clauses": ["STORE-001"],
+      "tier": "Integration",
+      "file": "tests/integration/activity-storage.test.ts",
+      "name": "REM-R57 explicit admin recovery returns retained legacy Activity separately from live native Activity",
+      "description": "Verify prepare and native paths, owner-only recovery access and the exact retained Activity bytes across cutover"
+    },
+    {
+      "id": "STORE-001:bounded-legacy-activity-recovery",
+      "clauses": ["STORE-001"],
+      "tier": "Unit",
+      "file": "tests/unit/registry-index-physical.test.ts",
+      "name": "REM-R57 bounded legacy Activity recovery pages retain malformed parts and reject stale cursors",
+      "description": "Read bounded original parts with zero writes, preserving malformed data while rejecting invalid and stale cursors"
+    },
+    {
       "id": "SCOPE-007:background-release-confirmation",
       "clauses": ["SCOPE-007"],
       "tier": "Unit",
