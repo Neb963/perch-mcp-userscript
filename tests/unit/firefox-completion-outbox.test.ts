@@ -182,6 +182,49 @@ test('REM-R14 restart records UNKNOWN only when the durable start preceded the o
   });
 });
 
+test('REM-R14 a full delivery page of contradictory records cannot starve independent completions',async()=>{
+  const store=new TestStore(),generation=new LocalAuthorityGeneration(),initialProof=verified();
+  let now=1000;
+  const sent:string[]=[];
+  const send=async(_:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body));
+    sent.push(body.operationId);
+    return Response.json({ok:true,operationId:body.operationId,phase:'SUCCEEDED',terminalAccepted:true,
+      receiptDigest:'v2:'+await digest(canonicalOperationJson(body.result))});
+  };
+  const first=new CompletionOutbox(store,send,()=>now),originals=new Map<string,unknown>();
+  for(let i=0;i<8;i++){
+    const proof={...initialProof,operationId:'11111111-1111-4111-8111-'+String(i).padStart(12,'0')};
+    const journal=journalKey(proof),row=initial(proof);
+    await store.set(journal,row);
+    await first.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+    const inconsistent={...row,segments:[{sequence:0,kind:'source-publication',digest:'a'.repeat(64)}]};
+    await store.set(journal,inconsistent);
+    originals.set(journal,inconsistent);
+  }
+  const valid={...initialProof,operationId:'11111111-1111-4111-8111-000000000008'};
+  const journal=journalKey(valid),row=initial(valid);
+  await store.set(journal,row);
+  await first.reserve(valid,'tab-instance',origin,intent,legacy,generation.fence());
+  await first.confirmStart({...valid,phase:'RUNNING'},intent,generation.fence());
+  await first.record(journal,valid.scope,{...row,status:'SUCCEEDED',resultExpiresAt:700_000,
+    result:{operationId:valid.operationId,status:'SUCCEEDED',effectState:'VERIFIED'}});
+  now=initialProof.deadlineMs;
+  assert.equal(await first.drain(),1000);
+  assert.equal(sent.length,0);
+  const restarted=new CompletionOutbox(store,send,()=>now);
+  assert.equal(await restarted.drain(),now+week);
+  assert.deepEqual(sent,[valid.operationId]);
+  for(const [key,evidence] of originals){
+    assert.deepEqual(await store.get(key),evidence);
+    const completion=key.replace(':operation:',':compat:completion:');
+    const retained=await store.get<{dueAt:number;terminal?:unknown;reserve?:string}>(completion);
+    assert.equal(retained?.dueAt,Number.MAX_SAFE_INTEGER);
+    assert.equal(retained?.terminal,undefined);
+    assert.ok(retained?.reserve);
+  }
+});
+
 test('REM-R14 restart preserves independently confirmed effects from the original running journal',async t=>{
   for(const kind of ['post','group','unconfirmed'] as const)await t.test(kind,async()=>{
     const store=new TestStore(),generation=new LocalAuthorityGeneration();

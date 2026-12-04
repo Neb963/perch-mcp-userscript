@@ -2586,6 +2586,14 @@
       "description": "Project the verified host receipt even when the optional tool result reports no effect."
     },
     {
+      "id": "OP-003:completion-owner-hold",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 a full delivery page of contradictory records cannot starve independent completions",
+      "description": "Retain all contradictory journal records while delivering an independent receipt across restart."
+    },
+    {
       "id": "OP-003:restart-outbox",
       "clauses": [
         "OP-003",

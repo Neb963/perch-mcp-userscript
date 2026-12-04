@@ -222,12 +222,12 @@ export class CompletionOutbox {
 
   private async recoverRetained(key:string,row:Row):Promise<number> {
     const previous=await this.store.get<Terminal>(originalJournalKey(key));
-    if(!previous||previous.status!=='RUNNING'||previous.digest!==row.original.legacyIntentDigest)return Infinity;
+    if(!previous||previous.status!=='RUNNING'||previous.digest!==row.original.legacyIntentDigest)return this.holdForOwner(key,row);
     try{validateJournalRead(previous,authority(row.original));}
-    catch(error){if(error instanceof BrowserError&&error.code==='STORAGE_CORRUPT')return Infinity;throw error;}
+    catch(error){if(error instanceof BrowserError&&error.code==='STORAGE_CORRUPT')return this.holdForOwner(key,row);throw error;}
     const {operationId}=row.original;
     const neverStarted=row.startedAt===undefined;
-    if(neverStarted&&((previous.segments as unknown[]).length||(previous.steps as unknown[]).length))return Infinity;
+    if(neverStarted&&((previous.segments as unknown[]).length||(previous.steps as unknown[]).length))return this.holdForOwner(key,row);
     const post=previous.postResponse as {status:number}|undefined;
     const publications=previous.batchPublications as {committed:unknown[]}[]|undefined;
     const verifiedEffect=!!post||publications?.some(receipt=>receipt.committed.length>0);
@@ -248,9 +248,9 @@ export class CompletionOutbox {
     if(!row.terminal||!this.store.compareAndSet)return Infinity;
     const {original,terminal}=row;
     try{
-      if(row.terminalDigest!==undefined&&await digest(JSON.stringify(terminal))!==row.terminalDigest)return Infinity;
+      if(row.terminalDigest!==undefined&&await digest(JSON.stringify(terminal))!==row.terminalDigest)return this.holdForOwner(key,row);
       const credential=await this.credential(key,original);
-      if(await digest(credential)!==row.credentialDigest)return Infinity;
+      if(await digest(credential)!==row.credentialDigest)return this.holdForOwner(key,row);
       const {workspaceId,epoch,tabInstanceId,operationId,documentDigest,intentDigest}=original;
       const phase=String(terminal.status),result=terminal.result;
       const response=await this.send(original.origin+completionReceiptPath,{
@@ -308,6 +308,12 @@ export class CompletionOutbox {
       return await this.store.compareAndSet(key,row,{...row,dueAt})?dueAt:this.now();
     }
     return await this.store.compareAndDelete(key,row)?Infinity:this.now();
+  }
+
+  private async holdForOwner(key:string,row:Row):Promise<number> {
+    // Keep the entire receipt and its provenance. A permanently ambiguous
+    // due row cannot take a delivery slot from independent receipts at every wake.
+    return await this.store.compareAndSet?.(key,row,{...row,dueAt:Number.MAX_SAFE_INTEGER})?Infinity:this.now();
   }
 
   private async defer(key:string,row:Row):Promise<number> {
