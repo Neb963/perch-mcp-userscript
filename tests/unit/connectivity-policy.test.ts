@@ -60,9 +60,12 @@ test("SQL quota still backs off connectivity despite generic mutation retryable:
   assert.ok(f.transport.connectivityRetryDelayMs() >= 299_000);
 });
 test("controller honors explicit permanent connectivity classification without retaining push or retrying", async () => {
-  let requests = 0, socketStops = 0;
-  const transport = { configuration: () => ({ paired: true }), tab: async () => {
-    requests++; throw new TransportError("GATEWAY_DEGRADED", "Fixed readiness failure.", 503, undefined, undefined, false);
+  const requests: { path: string; scope: unknown; credential: string }[] = [];
+  let socketStops = 0;
+  const transport = { configuration: () => ({ paired: true }), tab: async (path: string, scope: unknown, credential: string) => {
+    requests.push({ path, scope, credential });
+    if (path === "/api/v1/tab/release") return { ok: true };
+    throw new TransportError("GATEWAY_DEGRADED", "Fixed readiness failure.", 503, undefined, undefined, false);
   } } as unknown as GatewayTransport;
   const controller = new BrowserController({} as NativeAdapter, new MemoryStore(), transport);
   const lease = { workspaceId: "workspace", epoch: 1, bindingRevision: 1, tabInstanceId: "tab",
@@ -70,8 +73,15 @@ test("controller honors explicit permanent connectivity classification without r
   const internal = controller as unknown as { renew(current: typeof lease): Promise<void> };
   Object.assign(controller, { lease, stopped: false, push: { stop: () => { socketStops++; }, diagnostics: () => ({ state: "stopped" }) } });
   await internal.renew(lease);
-  assert.equal(requests, 1); assert.equal(socketStops, 1);
+  const original = { scope: { workspaceId: "workspace", epoch: 1, tabInstanceId: "tab" }, credential: "fixture" };
+  const expected = [
+    { path: "/api/v1/tab/heartbeat", ...original },
+    { path: "/api/v1/tab/release", ...original },
+  ];
+  assert.deepEqual(requests, expected);
+  assert.equal(socketStops, 1);
   assert.equal(controller.diagnostics().connection, "blocked");
   assert.equal(controller.diagnostics().connectivityRetryable, false);
-  await internal.renew(lease); assert.equal(requests, 1);
+  await internal.renew(lease);
+  assert.deepEqual(requests, expected);
 });
