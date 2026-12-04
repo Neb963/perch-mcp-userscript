@@ -21,15 +21,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "0284a4dfbc19d000f3d18c18ae3f1b51cbb2180a",
-    "tree": "a138bc51c6cb052e20a459abff8e36e3e61c92ee"
+    "commit": "02ff4b89e41e32a5a2edbc96195b7807602fe7e8",
+    "tree": "a7ce3592560a383b963c144ec873db66d6bad522"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Hosted a32659b passed 1,346 offline plus 35 Browser cases. Hosted 7c7ef6d passed 1,360 offline plus 36 Browser cases in run 47414049770. Both older checkouts have independently verified manifests and exact tested policy evidence. Run 47421819406 is in progress at d60558b. Local exact ae2bb93 offline is in progress. At 4c9a356 exact package verification passed and local focused Firefox crashed before Setup. Current full package acceptance and all 27 Owner obligations remain open. Run 47423525809 is queued at the all-packaged Browser fixture checkpoint 9dde44a. Exact package verification passed for the later R01 checkpoint aecae92. Exact build and package verification passed at 0284a4d. The local mixed Firefox smoke failed in both content tabs and is pending hosted execution."
+    "qualification_scope": "Hosted a32659b passed 1,346 offline plus 35 Browser cases. Hosted 7c7ef6d passed 1,360 offline plus 36 Browser cases in run 47414049770. Both older checkouts have independently verified manifests and exact tested policy evidence. Run 47421819406 is in progress at d60558b. Local exact ae2bb93 passed 1,366 offline checks with a verified inventory. At 4c9a356 exact package verification passed and local focused Firefox crashed before Setup. Current full package acceptance and all 27 Owner obligations remain open. Run 47423525809 at 9dde44a was superseded before starting. Exact package verification passed for the later R01 checkpoint aecae92. Exact build and package verification passed at 0284a4d. The local mixed Firefox smoke failed in both content tabs and is pending hosted execution. Run 47425087376 is queued at b0e5eec with mixed package verification. Exact package verification passed for the later Activity recovery checkpoint 02ff4b8."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -16351,7 +16351,9 @@
       ],
       "status": "partial_local_implementation_verified",
       "commits": [
-        "f22d602701647657c85d367c8f947dca2a193c44"
+        "f22d602701647657c85d367c8f947dca2a193c44",
+        "02ff4b89e41e32a5a2edbc96195b7807602fe7e8",
+        "4c9a3565ed0ecf1691065945d511e603e415c9c1"
       ],
       "regression_namespace": "REM-R57",
       "acceptance": "Start from 10k/100k pre-index records and measure the first request and each follow-up step. No full-prefix materialization occurs. Exercise inserts behind the cursor, restart, partial-index authorization and native keyset stale cursors. Compare explicit legacy/prepare/native package configurations.",
@@ -16360,7 +16362,7 @@
         "R56"
       ],
       "external_blocker": null,
-      "next_step": "Complete R56 dependent work and bound Registry canonical bootstrap, interrupted recovery and authorization readiness. Provide the explicit legacy recovery reader and verify packaged prepare defaults separately from native activation.",
+      "next_step": "Complete the R56-dependent Registry index bootstrap, authority readiness and interrupted recovery. Verify full packaged prepare defaults separately from native activation.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/registry-index.ts",
@@ -16381,7 +16383,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "The verified native Activity endpoint previously ignored an explicit offset. The exact Workerd route now rejects offset queries, rejects legacy numeric cursors, and continues serving the identical filtered projection. SQLite and Workerd exercised the keyset bounds, including deep pages, and all 26 Activity checks and typecheck passed.",
+        "observed": "The verified native Activity endpoint previously ignored an explicit offset. The exact Workerd route now rejects offset queries, rejects legacy numeric cursors, and continues serving the identical filtered projection. SQLite and Workerd exercised the keyset bounds, including deep pages, and all 26 Activity checks and typecheck passed. The exact Workerd baseline returned 404 for explicit retained Activity recovery. The authenticated new route returns at most two original bounded record parts and their SHA-256 values. It reads retained legacy bytes after native cutover without merging current events into them. Legacy cursors fail after a revision change, native offset requests still reject, and a malformed legacy page stays readable without interpreting the data as authority. All 33 focused tests, including prepare-to-native Workerd and SQLite read bounds, typecheck, static mapping, clean package verification and the isolated Worker dry run passed.",
         "runs": [
           {
             "file": "r57-native-offset-baseline.log",
@@ -16408,6 +16410,52 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r57-legacy-recovery-baseline.log",
+            "bytes": 1133,
+            "sha256": "0f7686c5ab3e16e879ce60661647f222871bd408696cff552542a9e2b343c57a",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "skipped": 0,
+              "cancelled": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r57-legacy-recovery-exact.log",
+            "bytes": 9714,
+            "sha256": "e14c68c7d2d3e68b4732d8a692951ef092958742ef7e4501ec8b956d39f14a43",
+            "counts": {
+              "tests": 33,
+              "pass": 33,
+              "fail": 0,
+              "skipped": 0,
+              "cancelled": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r57-legacy-recovery-static.json",
+            "bytes": 266234,
+            "sha256": "742da94d1c17c0a4ffca5fe8e478a8a6e8ec44f0845554a7d6d0c8184df25967"
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "0d6f4fcedc848bf6013e851efb84f09afc8bf2711ac16730e73a9780da1e2d13"
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1497,
+            "sha256": "dbfd723363066cae7ab4d2af029218e1729cb261e9bae8ebbc02b0022d9f6e45"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "f5a0ec62cf63e12867c743fd88752dc711915c06de24b9a2369046b499fa6ab8"
           }
         ]
       },
@@ -16448,23 +16496,23 @@
         {
           "id": "R57.04",
           "requirement": "Keep explicit legacy recovery reads separate; reject offsets on the qualified native endpoint.",
-          "status": "partial",
+          "status": "implemented",
           "commit_refs": "R57.commits",
-          "implementation_evidence": "Registry native Activity route rejects explicit offsets and legacy cursors; independent legacy recovery route remains pending.",
-          "verification_status": "pending_independent_acceptance",
+          "implementation_evidence": "The authenticated admin legacy recovery endpoint is separate from the native keyset Activity feed. Workerd returns the exact retained parts after native cutover and rejects offset queries and unauthorized reads.",
+          "verification_status": "verified",
           "verification_refs": "R57.verification",
-          "blocker": "Separate legacy recovery surface and exact packaged qualification remain open.",
+          "blocker": null,
           "next_step": "R57.next_step"
         },
         {
           "id": "R57.05",
           "requirement": "Expose effective storage mode and migration stage in diagnostics/release evidence.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R56",
+          "status": "implemented",
+          "commit_refs": "R57.commits",
+          "implementation_evidence": "Admin storage and Workspace migration diagnostics report configured mode and effective authority/stage. The archived Worker fixture reports its exact prepare-mode public settings alongside the release and package identity.",
+          "verification_status": "verified",
+          "verification_refs": "R57.verification",
+          "blocker": null,
           "next_step": "R57.next_step"
         },
         {
@@ -24565,8 +24613,11 @@
       "tree": "d926b51e1bb398d0714d0aa648a7bf9a2e385906",
       "name": "retain_unverified_compacted_receipt_and_exercise_historical_drain",
       "offline": {
-        "status": "unfinalized",
-        "evidence": "Firefox previously deleted the compacted terminal metadata when the journal disappeared and the retained acknowledgement digest was malformed. The regression failed before the repair. The reader now validates the exact acknowledgement representation and retains unverified summaries without redelivering them. An inherited 129-notice backlog in both Workerd authorities refused new admission after restart, kept the promised real Operation able to settle while Registry acknowledgements were unavailable, drained across Registry restart and reopened the same denied key. Activity exposed the promised terminal exactly once. An initial native fixture inherited an unrelated legacy digest and correctly failed to change the row. The corrected synthetic fixture computes both digest versions from its own exact receipt. All 110 focused cases, static mapping, typecheck, clean build, artifact verification, packaged compute Worker and isolated Worker dry run passed. Full exact local offline qualification is in progress."
+        "status": "passed",
+        "evidence": "Firefox previously deleted the compacted terminal metadata when the journal disappeared and the retained acknowledgement digest was malformed. The regression failed before the repair. The reader now validates the exact acknowledgement representation and retains unverified summaries without redelivering them. An inherited 129-notice backlog in both Workerd authorities refused new admission after restart, kept the promised real Operation able to settle while Registry acknowledgements were unavailable, drained across Registry restart and reopened the same denied key. Activity exposed the promised terminal exactly once. An initial native fixture inherited an unrelated legacy digest and correctly failed to change the row. The corrected synthetic fixture computes both digest versions from its own exact receipt. All 110 focused cases, static mapping, typecheck, clean build, artifact verification, packaged compute Worker and isolated Worker dry run passed. The strict exact local offline run passed all 1,366 checks across 145 files. A separate inventory audit matched the original launcher cases and evidence. The 30-minute soak completed 6,640 Operations across 20 sessions with zero failures, read p95 789.7 ms and queue rejection 14.7 ms.",
+        "tests": 1366,
+        "passed": 1366,
+        "failed": 0
       },
       "browser": {
         "status": "unfinalized",
@@ -24645,6 +24696,26 @@
           "file": "dry-run.log",
           "bytes": 2156,
           "sha256": "2b221e9b5edca932b2f97f8c2d0d62338b74816ec95fcc3afe4d42d14f8933f1"
+        },
+        {
+          "file": "offline.json",
+          "bytes": 439954,
+          "sha256": "b76611b240f858e1d4784153ae87839e7812095a50bd59d5664455a561d75a23"
+        },
+        {
+          "file": "offline-manifest.json",
+          "bytes": 476089,
+          "sha256": "24a1ff2e377c422957a77105397298ba35e4a519b944c49a96aed619257365fe"
+        },
+        {
+          "file": "offline-strict.json",
+          "bytes": 251541,
+          "sha256": "b4c5673bbbfdc1cd002c4edc49250873b7aea290f8c9efc18c40786d2f11a86b"
+        },
+        {
+          "file": "independent-offline.json",
+          "bytes": 438,
+          "sha256": "7c007edbb338565660ca98dea04266d2a82a6287306b42600d08920409850d79"
         }
       ],
       "artifacts": {
@@ -25143,6 +25214,73 @@
         "xpi_sha256": "92e7398d30ebed30dbe5e69cf6ae9a66ca0e07e3f582306480cf1e8baa974b4b",
         "worker_zip_sha256": "75951c9cae27676c280ab08b34584279f1fb864d94db13f3cbc01b98b17d59ec",
         "knowledge_zip_sha256": "4454ebd35c16d7bc67685f844991e5359b40b73f5cade2bc82b36ca78e993b72"
+      }
+    },
+    {
+      "commit": "02ff4b89e41e32a5a2edbc96195b7807602fe7e8",
+      "tree": "a7ce3592560a383b963c144ec873db66d6bad522",
+      "name": "keep_bounded_legacy_activity_recovery_separate_from_native",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The exact Workerd baseline returned 404 for explicit retained Activity recovery. The authenticated new route returns at most two original bounded record parts and their SHA-256 values. It reads retained legacy bytes after native cutover without merging current events into them. Legacy cursors fail after a revision change, native offset requests still reject, and a malformed legacy page stays readable without interpreting the data as authority. All 33 focused tests, including prepare-to-native Workerd and SQLite read bounds, typecheck, static mapping, clean package verification and the isolated Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged Firefox qualification remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "r57-legacy-recovery-baseline.log",
+          "bytes": 1133,
+          "sha256": "0f7686c5ab3e16e879ce60661647f222871bd408696cff552542a9e2b343c57a",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "skipped": 0,
+            "cancelled": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r57-legacy-recovery-exact.log",
+          "bytes": 9714,
+          "sha256": "e14c68c7d2d3e68b4732d8a692951ef092958742ef7e4501ec8b956d39f14a43",
+          "counts": {
+            "tests": 33,
+            "pass": 33,
+            "fail": 0,
+            "skipped": 0,
+            "cancelled": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r57-legacy-recovery-static.json",
+          "bytes": 266234,
+          "sha256": "742da94d1c17c0a4ffca5fe8e478a8a6e8ec44f0845554a7d6d0c8184df25967"
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "0d6f4fcedc848bf6013e851efb84f09afc8bf2711ac16730e73a9780da1e2d13"
+        },
+        {
+          "file": "artifacts.log",
+          "bytes": 1497,
+          "sha256": "dbfd723363066cae7ab4d2af029218e1729cb261e9bae8ebbc02b0022d9f6e45"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "f5a0ec62cf63e12867c743fd88752dc711915c06de24b9a2369046b499fa6ab8"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "a91f00e658c3ffaf00487ceb6c4831da2907ab8c2888308b95d02fd9ae18f644",
+        "worker_zip_sha256": "866e9f3e4bae4c5f4cd98e9cc6931c14792483e206d20b1a9249c8dcd0070a81",
+        "knowledge_zip_sha256": "26c5709b145cd28d6eb4115edb6b15f0b0b3c2f5a59cacf98d43a71c8abc8c14"
       }
     }
   ],
