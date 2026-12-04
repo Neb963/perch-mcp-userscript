@@ -35,7 +35,8 @@ test('Binding objects deduplicate unchanged binary chunks and preserve bytes, in
   assert.equal((await view.read('scratch/empty.txt')).length, 0);
   assert.equal((await store.list()).filter((key) => key.includes(':chunk:')).length, 2);
   await objects.delete(checkpoint2);
-  assert.equal(await objects.collectOrphans(), 1);
+  assert.equal(await objects.collectOrphans(), 0);
+  assert.equal((await store.list()).filter(key=>key.includes(':chunk:')).length,2);
   assert.deepEqual(await objects.get(checkpoint1), local);
 });
 
@@ -245,7 +246,7 @@ test('Invalidated Epoch cannot publish; lost pointer acknowledgement verifies wi
   await assert.rejects(constrained.put('local', source), /physical storage/);
 });
 
-test('GC deletes at most 32 orphan chunks and retains unknown publication evidence', async () => {
+test('REM-R34 fallback Binding collection preserves exact bytes even after the stage disappears', async () => {
   const store = new MemoryStore();
   const scope = await resolveBindingStorage(tuple, () => undefined);
   const objects = new BoundObjectStore(store, scope, 4 * 1024 * 1024);
@@ -256,10 +257,12 @@ test('GC deletes at most 32 orphan chunks and retains unknown publication eviden
   const root = await store.get(scope.epochPrefix + ':root:' + checkpoint1);
   await store.set(scope.epochPrefix + ':stage:unknown', {root});
   await objects.delete(checkpoint1);
+  const retained=(await store.list()).filter(key=>key.includes(':chunk:')).sort();
+  assert.equal(retained.length,35);
   assert.equal(await objects.collectOrphans(), 0);
   await store.delete(scope.epochPrefix + ':stage:unknown'); // Operator reconciled this synthetic intent.
-  assert.equal(await objects.collectOrphans(), 32);
-  assert.equal(await objects.collectOrphans(), 3);
+  assert.equal(await objects.collectOrphans(), 0);
+  assert.deepEqual((await store.list()).filter(key=>key.includes(':chunk:')).sort(),retained);
 });
 
 test('historical stage acknowledgement requires both retained manifests and rechecks their bytes', async () => {

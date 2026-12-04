@@ -417,9 +417,6 @@ export class BoundObjectStore {
     await this.checkRoom(additionalBytes,additionalRecords);
   }
   private get adoptableKey() { return this.prefix + 'adoptable'; }
-  private async retainedAdoptable(): Promise<Set<string>> {
-    return parseAdoptable(await this.store.get(this.adoptableKey));
-  }
   async put(name: string, input: Uint8Array, beforePublish?: () => void | Promise<void>,
     beforeInvoke?:()=>RootPublicationClaim|void,operationId?:string): Promise<void> {
     await this.writable();
@@ -641,18 +638,11 @@ export class BoundObjectStore {
     return {...base, observedRootDigest, observedSourceHash:root.sourceHash, observedState};
   }
   async collectOrphans(): Promise<number> {
+    // Snapshot enumeration followed by per-key deletes cannot prove that a
+    // concurrent writer did not publish a root referring to one of the keys.
+    if(!this.store.collectBindingOrphans)return 0;
     await this.writable();
-    if(this.store.collectBindingOrphans)
-      return this.store.collectBindingOrphans(this.scope.bindingPrefix,this.scope.epoch);
-    const keys = (await this.keys()).filter(key => key.startsWith(this.prefix));
-    const reachable = new Set(await boundEpochChunkKeys(this.store, this.scope.epochPrefix, keys));
-    for (const suffix of await this.retainedAdoptable()) reachable.add(this.prefix + 'chunk:' + suffix);
-    const orphaned = keys.filter((key) => key.startsWith(this.prefix + 'chunk:') && !reachable.has(key)).slice(0, 32);
-    for (const key of orphaned) {
-      await this.writable();
-      await this.store.delete(key);
-    }
-    return orphaned.length;
+    return this.store.collectBindingOrphans(this.scope.bindingPrefix,this.scope.epoch);
   }
 }
 
