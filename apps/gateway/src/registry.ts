@@ -52,6 +52,7 @@ import { capturePermitPayload, captureProofSchema, MAX_SEGMENT_LIFETIME_MS, prev
   type SegmentRequest, type SegmentWindow } from '../../../packages/contracts/src/operations-v2.js';
 import { carriesAdmittedIntent, dispatchIdentityPayload, dispatchIntentSchema, type DispatchIntent } from '../../../packages/contracts/src/effect-plan.js';
 import { versionedReceiptDigest } from './operation-store.js';
+import { operationSummaryMs } from './operation-retention.js';
 import { MAX_QUEUED_WORKSPACE_OPERATIONS, TERMINAL_NOTICE_BYTES, TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
 import { acknowledgeTerminalSequence, terminalAcceptanceMatches, terminalDeliveryDigest, terminalDeliverySequence,
   terminalFrontier, terminalSequenceSettled, type TerminalDeliveryAcceptance } from './terminal-delivery.js';
@@ -194,6 +195,18 @@ type ResolutionIntent = {
 };
 type ResolutionRecord={resolvedByOperator:boolean;observedRevision:string;observedDigest:string;evidence:string;
   epoch?:number;bindingRevision?:number;timestamp:number;workspaceAppliedAt?:number;intent?:ResolutionIntent};
+type TerminalResolutionClock={
+  expires?:number;
+  resolutionRetentionUntil?:number;
+  delivery?:TerminalDeliveryAcceptance;
+  sourceAcknowledgedAt?:number;
+};
+function resolutionNoticeClock<T extends TerminalResolutionClock>(notice:T,retainUntil:number,awaitingApplication:boolean):T {
+  const deadline=Math.max(notice.expires??0,notice.resolutionRetentionUntil??0,retainUntil);
+  if(awaitingApplication||notice.delivery&&notice.sourceAcknowledgedAt===undefined)
+    return {...notice,expires:undefined,resolutionRetentionUntil:deadline};
+  return {...notice,expires:deadline,resolutionRetentionUntil:undefined};
+}
 const resolutionAdminPath=/^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/resolve$/;
 function resolutionEvidence(record:ResolutionRecord):Omit<ResolutionRecord,'workspaceAppliedAt'|'intent'> {
   const {workspaceAppliedAt:_,intent:__,...original}=record;
@@ -276,17 +289,24 @@ export class Registry {
         this.db.delete(key);
     }
     for (const key of this.catalog.due("terminal-notice",now)) {
-      const notice = this.db.get<{
-        expires: number;
+      const notice = this.db.get<TerminalResolutionClock&{
         phase: string;
         event?: { resolution?: unknown; tool?: unknown;
           workspaceId?: unknown; operationId?: unknown; bindingRevision?: unknown;
           phase?: unknown; epoch?: unknown;effectRisk?:unknown;timestamp?:unknown };
       }>(key);
       if (
-        notice.expires < now &&
+        notice.expires!==undefined&&notice.expires < now &&
         !activityBlocksMutation({...notice.event,phase:notice.phase})
       ) {
+        const resolutionKey=key.replace('terminal-notice/','resolution/');
+        const resolution=notice.event?.resolution?this.db.get<ResolutionRecord>(resolutionKey):undefined;
+        if(resolution&&resolution.workspaceAppliedAt===undefined){
+          // A predecessor may already have scheduled this notice. Remove the
+          // expired due entry until exact Workspace evidence is acknowledged.
+          this.db.put(key,resolutionNoticeClock(notice,resolution.timestamp+operationSummaryMs,true));
+          continue;
+        }
         // Retention must not erase the only evidence needed to release a
         // v0.1.4 legacy viewport reservation. Reap by exact identity first.
         const event=notice.event;
@@ -305,8 +325,7 @@ export class Registry {
             this.db.delete(key);
         }
         this.db.delete(key);
-        if (notice.event?.resolution)
-          this.db.delete(key.replace("terminal-notice/", "resolution/"));
+        if (resolution)this.db.delete(resolutionKey);
       }
     }
     for (const key of this.catalog.due("idempotency",now))
@@ -525,7 +544,7 @@ export class Registry {
       if(response.ok && ((path.startsWith("/api/v1/admin/")&&request.method!=="GET") ||
          (path==='/internal/oauth/pending'&&!response.headers.has('X-Perch-Approval-Reused')) ||
          ["/internal/oauth/consume","/internal/oauth/redirect-commit","/internal/oauth/abort-completion",
-          "/internal/oauth/revoke-before","/internal/oauth/revoke-after","/internal/terminal","/internal/terminal-ack"].includes(path) ||
+          "/internal/oauth/revoke-before","/internal/oauth/revoke-after","/internal/terminal","/internal/terminal-ack","/internal/resolution-applied"].includes(path) ||
          (path==='/internal/oauth/token-authorize'&&response.headers.has('X-Perch-Sdk-Reconcile')) ||
          (this.env.CANONICAL_STORAGE_MODE!==undefined&&this.env.CANONICAL_STORAGE_MODE!=="legacy"&&
            !this.storageWakeScheduled))) {
@@ -1705,7 +1724,12 @@ export class Registry {
         if(!stored||stored.epoch!==b.epoch||stored.bindingRevision!==b.bindingRevision||
           versionedReceiptDigest(resolutionEvidence(stored))!==b.resolutionDigest)
           throw new ApiError('CONFLICT','Workspace acknowledgement differs from the original Registry resolution.',409);
-        if(stored.workspaceAppliedAt===undefined)this.db.put(key,{...stored,workspaceAppliedAt:Date.now()});
+        if(stored.workspaceAppliedAt===undefined){
+          this.db.put(key,{...stored,workspaceAppliedAt:Date.now()});
+          const noticeKey='terminal-notice/'+workspaceId+'/'+operationId;
+          const notice=this.db.get<TerminalResolutionClock>(noticeKey);
+          if(notice)this.db.put(noticeKey,resolutionNoticeClock(notice,stored.timestamp+operationSummaryMs,false));
+        }
       });
       return json({ok:true});
     }
@@ -1721,7 +1745,7 @@ export class Registry {
       const delivery={sequence,digest:hash};
       return json(this.db.transaction(()=>{
         const key='terminal-notice/'+workspaceId+'/'+operationId;
-        const notice=this.db.get<{delivery?:TerminalDeliveryAcceptance;sourceAcknowledgedAt?:number;expires?:number}>(key);
+        const notice=this.db.get<TerminalResolutionClock&{event?:{resolution?:unknown}}>(key);
         if(!notice&&terminalSequenceSettled(terminalFrontier(this.db,workspaceId),sequence))
           return {ok:true,compactedSequence:sequence};
         if(!notice||!terminalAcceptanceMatches(notice.delivery,delivery))
@@ -1732,7 +1756,10 @@ export class Registry {
             throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','The original delivery sequence requires reconciliation.',409);
           acknowledgeTerminalSequence(this.db,workspaceId,sequence);
           const now=Date.now();
-          this.db.put(key,{...notice,sourceAcknowledgedAt:now,expires:now+7*86400000});
+          const resolution=notice.event?.resolution?this.db.get<ResolutionRecord>('resolution/'+workspaceId+'/'+operationId):undefined;
+          const acknowledged={...notice,sourceAcknowledgedAt:now};
+          this.db.put(key,resolutionNoticeClock(acknowledged,now+operationSummaryMs,
+            resolution!==undefined&&resolution.workspaceAppliedAt===undefined));
           this.db.delete(reservation);
         }
         return {ok:true,delivery};
@@ -1853,13 +1880,15 @@ export class Registry {
           ...(b.errorCode ? { errorCode: b.errorCode } : {}),
           ...(resolution?{resolution}:{}),
         };
-        this.db.put(key, {
+        const terminal = {
           phase: b.status,
           event,
-          ...(delivery?{delivery}:{expires:Date.now()+7*86400000}),
+          ...(delivery?{delivery}:{expires:Date.now()+operationSummaryMs}),
           ...(digest===undefined?{}:{receiptDigest:digest}),
           ...(dispatchWitness?{dispatchWitness}:{}),
-        });
+        };
+        this.db.put(key,storedResolution&&storedResolution.workspaceAppliedAt===undefined
+          ?resolutionNoticeClock(terminal,storedResolution.timestamp+operationSummaryMs,true):terminal);
         this.catalog.appendActivity(event);
         this.bump(this.core());
         return digest;
@@ -2898,17 +2927,13 @@ export class Registry {
       this.db.put("resolution/" + w.id + "/" + operationId,{...resolution,intent:resolutionIntent});
       this.catalog.resolveActivity(w.id,operationId,resolution);
       const noticeKey = "terminal-notice/" + w.id + "/" + operationId,
-        notice = this.db.get<{
+        notice = this.db.get<TerminalResolutionClock&{
           phase: string;
           event?: Record<string, unknown>;
-          expires?: number;
-          delivery?: TerminalDeliveryAcceptance;
-          sourceAcknowledgedAt?: number;
         }>(noticeKey);
       if (notice?.event) {
         notice.event.resolution = resolution;
-        if(!notice.delivery||notice.sourceAcknowledgedAt!==undefined)notice.expires = Date.now() + 7 * 86400000;
-        this.db.put(noticeKey, notice);
+        this.db.put(noticeKey,resolutionNoticeClock(notice,resolution.timestamp+operationSummaryMs,true));
       }
       return {
         workspaceId: w.id,

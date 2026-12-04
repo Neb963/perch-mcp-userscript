@@ -636,6 +636,50 @@ for(const native of [false,true])test(`REM-R19 ${native?'native':'legacy'} appli
     }finally{await h.close();}
   });
 
+for(const native of [false,true])test(`REM-R19 ${native?'native':'legacy'} retains a pending resolution and exact terminal notice beyond the ordinary window`,
+  {timeout:30000},async()=>{
+    const {h,f,call:invoke,fault}=await scopedFixture(false,native,1);
+    try {
+      const admitted=(await invoke('write',{operationKey:operationKey(),...writeArgs})).structuredContent;
+      const operationId=String(admitted.operationId);
+      await h.browser(f,'poll',{waitMs:0});
+      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+      const result={operationId,status:'UNKNOWN',effectState:'POSSIBLE',
+        error:{code:'EFFECT_UNKNOWN',message:'Original synthetic result.',retryable:false,recovery:'Inspect the receipt.'}};
+      await h.browser(f,'reply',{operationId,phase:'UNKNOWN',result});
+      const path=admin+'/workspaces/'+f.workspaceId;
+      const resolution={operationId,expectedRevision:(await h.get(path)).revision,
+        epoch:f.lease.epoch,bindingRevision:f.lease.bindingRevision,observedRevision:'checked-source',
+        observedDigest:'b'.repeat(64),evidence:'Owner inspected the synthetic source.',acknowledgeUncertainty:true};
+      const key=crypto.randomUUID();
+      const post=()=>h.request(path+'/resolve',resolution,undefined,'POST',key);
+      const exact=()=>h.get(path+'/resolutions/'+operationId);
+      const witness=()=>h.internal(h.registry,'/__fixture_reservation',{
+        workspaceId:f.workspaceId,generatorId:f.binding.generatorId,operationId,
+      });
+      await fault({failBeforePath:'/internal/resolve'});
+      await assert.rejects(post(),{status:503});
+      const original=await exact(),originalNotice=(await witness()).notice as {receiptDigest:string;phase:string};
+      assert.equal(original.workspaceApplied,false);
+      assert.equal(originalNotice.phase,'UNKNOWN');
+      assert.deepEqual((await h.status(f,operationId)).data,result);
+      const future=Date.now()+8*86400000;
+      await h.internal(h.registry,'/__fixture_faults',{now:future});
+      await h.internal(h.registry,'/__fixture_alarm',{});
+      await h.internal(h.registry,'/__fixture_restart',{});
+      assert.deepEqual(await exact(),original);
+      const retained=(await witness()).notice as {receiptDigest:string;phase:string};
+      assert.equal(retained.receiptDigest,originalNotice.receiptDigest);
+      assert.equal(retained.phase,'UNKNOWN');
+      const resolved=await post();
+      assert.deepEqual(resolved.resolution,original.resolution);
+      assert.equal((await exact()).workspaceApplied,true);
+      await h.internal(h.registry,'/__fixture_alarm',{});
+      await assert.rejects(h.request(path+'/resolutions/'+operationId,undefined,undefined,'GET'),{status:404});
+      assert.equal((await witness()).notice,null);
+    } finally {await h.close();}
+  });
+
 test('REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold',async()=>{
   const {h,f,call:invoke}=await scopedFixture(false,false,1);
   try{
