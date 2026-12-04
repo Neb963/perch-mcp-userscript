@@ -9,6 +9,7 @@ import type { ExtensionSender } from "./state-broker.js";
 import type { OperatorRuntime } from "./activation-handler.js";
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import {exportLegacyArtifactInventory,listLegacyArtifactInventory} from './legacy-artifact-recovery.js';
+import {exportBindingReachability} from './binding-reachability.js';
 
 export const RECOVERY_CHANNEL="PERCH_EXTENSION_RECOVERY_V1" as const;
 const sha=/^[a-f0-9]{64}$/;
@@ -55,7 +56,7 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
         const journalAck=raw.action==="acknowledge-journal";
         const fields=["type","requestId","action",...(raw.action==="list"?[]:["scopeId"]),
           ...(acknowledging?[journalAck?"journalId":"stageId","inspection","activationRevision","evidence"]:[])];
-        if(!requestId||!["list","inspect","export","acknowledge-stage","acknowledge-journal"].includes(String(raw.action))||
+        if(!requestId||!["list","inspect","export","export-reachability","acknowledge-stage","acknowledge-journal"].includes(String(raw.action))||
            Object.keys(raw).length!==fields.length||Object.keys(raw).some(k=>!fields.includes(k))||
            (raw.action!=="list"&&(typeof raw.scopeId!=="string"||!sha.test(raw.scopeId)))||
            (acknowledging&&((journalAck?(typeof raw.journalId!=="string"||!journalIdPattern.test(raw.journalId)):
@@ -119,9 +120,9 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
             "Too many historical scopes for a single manager view.");
           return {ok:true,requestId,scopes};
         }
-        if(raw.action==="export"){
+        if(raw.action==="export"||raw.action==="export-reachability"){
           const scopeId=raw.scopeId as string;
-          const archive=await exportHistoricalRecovery(store,scopeId);
+          const archive=raw.action==="export"?await exportHistoricalRecovery(store,scopeId):await exportBindingReachability(store,scopeId);
           return {ok:true,requestId,scopeId,archive,sha256:await digest(archive)};
         }
         const selected=await requireHistoricalRecoveryScope(store,raw.scopeId as string);

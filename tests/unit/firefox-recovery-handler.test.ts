@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bytesToBase64,digest,utf8 } from "../../apps/extension/src/native-types.js";
-import { BoundObjectStore,resolveBindingStorage } from "../../apps/extension/src/binding-storage.js";
+import { BrowserError,bytesToBase64,digest,utf8 } from "../../apps/extension/src/native-types.js";
+import { BoundObjectStore,inspectBoundStage,resolveBindingStorage } from "../../apps/extension/src/binding-storage.js";
+import { acknowledgeHistoricalStage } from '../../apps/extension/src/historical-recovery.js';
 import { ExtensionActivation } from "../../apps/extension/src/activation.js";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { installExtensionRecoveryReader,RECOVERY_CHANNEL } from "../../apps/extension/src/recovery-handler.js";
@@ -162,6 +163,79 @@ test("only the operator manager can export exact quarantined legacy attachments 
   assert.equal((await h.send({...exportRequest,key:"perch:pairing"})).code,"INVALID_INPUT");
   assert.equal((await h.send({...exportRequest,scopeId:"a".repeat(64)})).code,"FILE_NOT_FOUND");
   assert.deepEqual(await Promise.all((await h.store.list()).sort().map(async key=>[key,await h.store.get(key)])),original);
+});
+
+test('REM-R34 operator retention report verifies exact Binding candidates and quarantines corrupt or changing bytes',async t=>{
+  const h=fixture();
+  await h.store.set('perch:installation-id',installation);
+  const bindingPrefix=scopePrefix.slice(0,scopePrefix.lastIndexOf(':epoch:'));
+  const objects=new BoundObjectStore(h.store,{bindingPrefix,epochPrefix:scopePrefix,epoch:7,readOnly:false,assertCurrent:()=>undefined},64*1024*1024);
+  const retainedBytes=utf8.encode('private fixture source');
+  await objects.put('local',utf8.encode(JSON.stringify({version:1,files:{'scratch/fixture':bytesToBase64(retainedBytes)},lastHash:'',generation:1})));
+  const unrelated=Uint8Array.of(42),orphan=scopePrefix+':chunk:'+await digest(unrelated)+':1';
+  await h.store.set(orphan,bytesToBase64(unrelated));
+  const foreign=orphan.replace(':workspaceA:',':workspaceB:');
+  await h.store.set(foreign,'foreign raw value');
+  const secret=scopePrefix+':compat:backup-signing-key:'+installation;
+  await h.store.set(secret,'fixture signing secret');
+  const command={type:RECOVERY_CHANNEL,action:'export-reachability',requestId,scopeId:await digest(scopePrefix)};
+  assert.equal((await h.send(command,{...sender,url:'https://perchance.org/fixture#edit'})).code,'SENDER_DENIED');
+  const keys=(await h.store.list()).sort();
+  const response=await h.send(command);
+  assert.equal(response.ok,true);
+  assert.equal(await digest(response.archive),response.sha256);
+  const report=JSON.parse(response.archive);
+  assert.equal(report.format,'perch-binding-reachability-v1');
+  assert.equal(report.status,'VERIFIED');
+  assert.equal(report.physicalChunks,2);
+  assert.equal(report.reachableChunks,1);
+  assert.deepEqual(report.proposedOrphanRemoval,[orphan]);
+  assert.ok(report.references.some((row:{record:string})=>row.record===scopePrefix+':root:local'));
+  assert.doesNotMatch(response.archive,/private fixture source|foreign raw value|fixture signing secret/);
+  assert.ok(!response.archive.includes(bytesToBase64(retainedBytes)));
+  assert.deepEqual((await h.store.list()).sort(),keys);
+  assert.equal(await h.store.get(orphan),'Kg==');
+
+  await h.store.set(orphan,'Kw==');
+  let blocked=JSON.parse((await h.send(command)).archive);
+  assert.equal(blocked.status,'QUARANTINED');
+  assert.equal(blocked.code,'STORAGE_CORRUPT');
+  assert.deepEqual(blocked.proposedOrphanRemoval,[]);
+  assert.equal(await h.store.get(orphan),'Kw==');
+
+  await h.store.set(orphan,'Kg==');
+  const get=h.store.get.bind(h.store);
+  let reads=0;
+  t.mock.method(h.store,'get',async<T>(key:string):Promise<T|undefined>=>{
+    if(key===orphan&&++reads===2)await h.store.set(orphan,'Kw==');
+    return get<T>(key);
+  });
+  blocked=JSON.parse((await h.send(command)).archive);
+  assert.equal(blocked.status,'QUARANTINED');
+  assert.equal(blocked.code,'STALE_REVISION');
+  assert.deepEqual(blocked.proposedOrphanRemoval,[]);
+  assert.equal(await get(orphan),'Kw==');
+  assert.deepEqual(await (await objects.localView()).read('scratch/fixture'),retainedBytes);
+  t.mock.restoreAll();
+
+  await h.store.set(orphan,'Kg==');
+  const checkpoint='checkpoint:'+crypto.randomUUID();
+  const interrupted=utf8.encode(JSON.stringify({version:1,files:{'main.pjs':bytesToBase64(utf8.encode('output'))}}));
+  await assert.rejects(objects.put(checkpoint,interrupted,undefined,()=>{
+    throw new BrowserError('TIMEOUT','Fixture retains an uncommitted checkpoint stage.');
+  }),{code:'TIMEOUT'});
+  const pending=(await h.store.list()).find(key=>key.startsWith(scopePrefix+':stage:'))!;
+  const stage=await inspectBoundStage(h.store,scopePrefix,pending.slice(pending.lastIndexOf(':')+1));
+  assert.equal(stage.observedState,'MISSING_ROOT');
+  const beforeAck=JSON.parse((await h.send(command)).archive);
+  assert.equal(beforeAck.unresolvedCurrentStages,true);
+  assert.deepEqual(beforeAck.proposedOrphanRemoval,[]);
+  await acknowledgeHistoricalStage(h.store,scopePrefix,stage,'Inspected exact absent root and original checkpoint bytes.');
+  const afterAck=JSON.parse((await h.send(command)).archive);
+  assert.equal(afterAck.status,'VERIFIED');
+  assert.equal(afterAck.unresolvedCurrentStages,false);
+  assert.deepEqual(afterAck.proposedOrphanRemoval,[orphan]);
+  assert.ok(await h.store.get(pending));
 });
 
 

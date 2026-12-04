@@ -35,6 +35,7 @@ const recoveryDetails=element<HTMLElement>("recovery-details");
 const recoveryError=element<HTMLElement>("recovery-error");
 const recoveryScope=element<HTMLSelectElement>("recovery-scope");
 const recoveryExport=element<HTMLButtonElement>("recovery-export");
+const recoveryReachability=element<HTMLButtonElement>("recovery-reachability");
 const recoveryScopeInspect=element<HTMLButtonElement>("recovery-scope-inspect");
 const recoveryStageDetails=element<HTMLElement>("recovery-stage-details");
 const recoveryStage=element<HTMLSelectElement>("recovery-stage");
@@ -180,7 +181,7 @@ pairingRefresh.addEventListener("click",()=>{void pairingAction("status");});
 pairingApprove.addEventListener("click",()=>{void pairingAction("approve");});
 async function inspectRecovery():Promise<void>{
   if(recoveryBusy)return;
-  recoveryBusy=true;recoveryInspect.disabled=true;recoveryExport.disabled=true;
+  recoveryBusy=true;recoveryInspect.disabled=true;recoveryExport.disabled=recoveryReachability.disabled=true;
   recoveryScope.disabled=true;recoveryScopeInspect.disabled=true;resetStageInspection();recoveryScope.replaceChildren();recoveryScopeIds.clear();
   recoveryError.textContent="";
   try{
@@ -229,18 +230,18 @@ async function inspectRecovery():Promise<void>{
     lastFailure={stage:"recovery",code};
     recoveryError.textContent="Historical inspection unavailable ("+code+
       "); data was not modified.";
-  }finally{recoveryBusy=false;recoveryInspect.disabled=false;recoveryScope.disabled=recoveryScopeIds.size===0;recoveryExport.disabled=true;}
+  }finally{recoveryBusy=false;recoveryInspect.disabled=false;recoveryScope.disabled=recoveryScopeIds.size===0;recoveryExport.disabled=recoveryReachability.disabled=true;}
 }
 recoveryInspect.addEventListener("click",event=>{if(event.isTrusted)void inspectRecovery();});
 
 recoveryScope.addEventListener("change",()=>{
   resetStageInspection();
-  recoveryExport.disabled=recoveryScopeInspect.disabled=recoveryBusy||!recoveryScopeIds.has(recoveryScope.value);
+  recoveryExport.disabled=recoveryReachability.disabled=recoveryScopeInspect.disabled=recoveryBusy||!recoveryScopeIds.has(recoveryScope.value);
 });
 recoveryScopeInspect.addEventListener("click",event=>{
   if(!event.isTrusted||recoveryBusy||!recoveryScopeIds.has(recoveryScope.value))return;
   const scopeId=recoveryScope.value;resetStageInspection();recoveryBusy=true;
-  recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryScope.disabled=true;
+  recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryReachability.disabled=recoveryScope.disabled=true;
   void (async()=>{
     try{
       const requestId=crypto.randomUUID();
@@ -274,7 +275,7 @@ recoveryScopeInspect.addEventListener("click",event=>{
       recoveryEvidence.disabled=recoveryStage.disabled;
       recoveryError.textContent=recoveryStage.disabled?"No eligible acknowledgement. Retain the evidence; native journals require exact idle readback or original Gateway recovery.":"Inspect the stored and observed digests before acknowledgement. Original effect remains unchanged.";
     }catch(error){resetStageInspection();recoveryError.textContent="Historical scope inspection failed ("+(error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE")+").";}
-    finally{recoveryBusy=false;recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryScope.disabled=false;stageEligibility();}
+    finally{recoveryBusy=false;recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryReachability.disabled=recoveryScope.disabled=false;stageEligibility();}
   })();
 });
 recoveryStage.addEventListener("change",stageEligibility);
@@ -285,7 +286,7 @@ recoveryAcknowledge.addEventListener("click",event=>{
   const evidence=recoveryEvidence.value.trim();
   if(!event.isTrusted||recoveryBusy||!inspected||!stage?.inspection||!evidence||
      inspected.scopeId!==recoveryScope.value)return;
-  recoveryBusy=true;recoveryAcknowledge.disabled=recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryScope.disabled=true;
+  recoveryBusy=true;recoveryAcknowledge.disabled=recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryReachability.disabled=recoveryScope.disabled=true;
   void (async()=>{
     try{
       const requestId=crypto.randomUUID();
@@ -297,33 +298,36 @@ recoveryAcknowledge.addEventListener("click",event=>{
         throw new BrowserError(reply?.code??"EFFECT_UNKNOWN","Acknowledgement not verified.");
       recoveryError.textContent="Verified historical acknowledgement recorded. Original source, stage, root and effect remain unchanged.";
     }catch(error){recoveryError.textContent="Acknowledgement not verified ("+(error instanceof BrowserError?error.code:"EFFECT_UNKNOWN")+"). Inspect the original evidence again; do not replay automatically.";}
-    finally{resetStageInspection();recoveryBusy=false;recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryScope.disabled=false;}
+    finally{resetStageInspection();recoveryBusy=false;recoveryScopeInspect.disabled=recoveryInspect.disabled=recoveryExport.disabled=recoveryReachability.disabled=recoveryScope.disabled=false;}
   })();
 });
-recoveryExport.addEventListener("click",event=>{
+recoveryExport.addEventListener("click",event=>downloadRecovery(event,"export"));
+recoveryReachability.addEventListener("click",event=>downloadRecovery(event,"export-reachability"));
+function downloadRecovery(event:Event,action:"export"|"export-reachability"):void{
   if(!event.isTrusted||recoveryBusy||!recoveryScopeIds.has(recoveryScope.value))return;
   const scopeId=recoveryScope.value;
-  recoveryBusy=true;recoveryInspect.disabled=true;recoveryScope.disabled=true;recoveryExport.disabled=true;recoveryScopeInspect.disabled=true;resetStageInspection();
+  recoveryBusy=true;recoveryInspect.disabled=true;recoveryScope.disabled=true;recoveryExport.disabled=recoveryReachability.disabled=true;recoveryScopeInspect.disabled=true;resetStageInspection();
   recoveryError.textContent="";
   void (async()=>{
     try{
       const requestId=crypto.randomUUID();
-      const response=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,action:"export",requestId,scopeId}) as
+      const response=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,action,requestId,scopeId}) as
         {ok?:boolean;requestId?:string;scopeId?:string;archive?:string;sha256?:string;code?:string}|undefined;
       if(!response||response.ok!==true||response.requestId!==requestId||response.scopeId!==scopeId||
          typeof response.archive!=="string"||typeof response.sha256!=="string"||
          response.archive.length>64*1024*1024||await digest(response.archive)!==response.sha256)
         throw new BrowserError(response?.code??"INVALID_RESPONSE","Historical export not verified.");
       const url=URL.createObjectURL(new Blob([response.archive],{type:"application/json"}));
-      const link=document.createElement("a");link.href=url;link.download="perch-historical-"+scopeId.slice(0,16)+".json";
+      const label=action==="export"?"historical":"binding-reachability";
+      const link=document.createElement("a");link.href=url;link.download="perch-"+label+"-"+scopeId.slice(0,16)+".json";
       try{document.body.append(link);link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),60_000);}
-      recoveryError.textContent="Archive prepared for download. SHA-256: "+response.sha256;
+      recoveryError.textContent=(action==="export"?"Archive":"Retention report")+" prepared for download. SHA-256: "+response.sha256;
     }catch(error){
       const code=error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE";
       lastFailure={stage:"recovery",code};recoveryError.textContent="Historical export unavailable ("+code+"). Stored evidence was not modified.";
-    }finally{recoveryBusy=false;recoveryInspect.disabled=false;recoveryScope.disabled=false;recoveryExport.disabled=recoveryScopeInspect.disabled=!recoveryScopeIds.has(recoveryScope.value);}
+    }finally{recoveryBusy=false;recoveryInspect.disabled=false;recoveryScope.disabled=false;recoveryExport.disabled=recoveryReachability.disabled=recoveryScopeInspect.disabled=!recoveryScopeIds.has(recoveryScope.value);}
   })();
-});
+}
 
 const legacyAttachmentScopes=new Set<string>();
 let legacyAttachmentsBusy=false;

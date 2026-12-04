@@ -3758,6 +3758,22 @@
       "description": "Unit conformance verification for STORE-003:exact-offline-export"
     },
     {
+      "id": "STORE-003:reachability-dry-run",
+      "clauses": ["STORE-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-recovery-handler.test.ts",
+      "name": "REM-R34 operator retention report verifies exact Binding candidates and quarantines corrupt or changing bytes",
+      "description": "Verify both reachability walks and quarantine invalid bytes without changing the inventory."
+    },
+    {
+      "id": "STORE-003:firefox-reachability-report",
+      "clauses": ["STORE-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-retention-report.test.ts",
+      "name": "REM-R34 Firefox Setup downloads the verified Binding retention report and preserves both chunks",
+      "description": "Verify the actual private report and unchanged Firefox bytes after restart."
+    },
+    {
       "id": "STORE-003:historical-hold",
       "clauses": [
         "STORE-003"
