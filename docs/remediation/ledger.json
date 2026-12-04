@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "65255491aedb13a3819e2ebfa585c3425eca926b",
-    "tree": "005597a4549cd2acf40579975f24dd4b5f86c097"
+    "commit": "d9864f82086eea0b8d2d6b89cc90bc989669c336",
+    "tree": "24c3c027e40a0f7f597a4a28fe130d1262011055"
   },
   "release": {
     "merged": false,
@@ -14745,14 +14745,15 @@
       "status": "partial_local_implementation_verified",
       "commits": [
         "625a759c4018df110b1ab51c6bda0bfaaf11317b",
-        "1c4336d81730c52a4e594a467e2bc8279bd3cd9a"
+        "1c4336d81730c52a4e594a467e2bc8279bd3cd9a",
+        "d9864f82086eea0b8d2d6b89cc90bc989669c336"
       ],
       "regression_namespace": "REM-R56",
       "acceptance": "Continuously append/resolve terminal events while migrating 0/150/1000/100000 historical rows. Migration must converge within work proportional to initial rows plus bounded deltas, with no duplicate/lost events. Crash every stage, mutate behind the cursor and inject corruption; authority and evidence remain correct.",
       "migration_and_rollback": "M1/M4. Reader and delta-capture support deploy first, then prepare/backfill/verify, then explicit cutover. Never delete legacy source until a separately authorized retention phase verifies export/rollback requirements.",
       "implementation_dependencies_open": [],
       "external_blocker": null,
-      "next_step": "Verify sustained prepared-mode terminal traffic in a populated multi-Workspace Workerd fixture, including large true outstanding cohorts and restart near the drain boundary. Workspaces outside the bounded census stay conservatively reserved.",
+      "next_step": "Verify the reserve under larger configured populations and the exact packaged prepare and independently activated native candidates. Workspaces outside the bounded census stay conservatively reserved. Keep the 60-Workspace restart acceptance as a separate observation.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/activity-storage.ts",
@@ -14765,7 +14766,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "An additive copy-on-change snapshot protects the original raw prefix while current appends and resolutions collect versioned exact deltas. The migration verifies original row counts, source digest chains, replay payload digests, effective rows and final generation before sealing native authority. The four steady-writer fixtures covered 0, 150, 1000 and 100000 rows. SQL interruption and same-length delta corruption retained original evidence. The exact Registry drain test used the real workspace count and 60 Workspaces, stayed latched across restart, delivered a prior completion and reopened after cutover. All 25 clean unit/conformance and 93 pinned Workerd tests passed. The first SQLite fixture exposed a conflict policy inherited by a nested INSERT trigger, corrected with explicit ON CONFLICT DO NOTHING. A later fixture needed the existing admin idempotency header. The fixed capture reserve is proved for the tested bounds and preserves legacy delivery on overflow. A complete reservation proof for larger configured Workspace populations remains open. The prepared Activity regression reproduced a false 503 with 95 never-bound Workspaces and 60 previously bound Workspaces. The bounded canonical check now excludes only proven never-bound rows, including a negative control for a detached Workspace. Both focused admission cases passed, as did eight R56 cases including the 100,000-row corpus.",
+        "observed": "An additive copy-on-change snapshot protects the original raw prefix while current appends and resolutions collect versioned exact deltas. The migration verifies original row counts, source digest chains, replay payload digests, effective rows and final generation before sealing native authority. The four steady-writer fixtures covered 0, 150, 1000 and 100000 rows. SQL interruption and same-length delta corruption retained original evidence. The exact Registry drain test used the real workspace count and 60 Workspaces, stayed latched across restart, delivered a prior completion and reopened after cutover. All 25 clean unit/conformance and 93 pinned Workerd tests passed. The first SQLite fixture exposed a conflict policy inherited by a nested INSERT trigger, corrected with explicit ON CONFLICT DO NOTHING. A later fixture needed the existing admin idempotency header. The fixed capture reserve is proved for the tested bounds and preserves legacy delivery on overflow. A complete reservation proof for larger configured Workspace populations remains open. The prepared Activity regression reproduced a false 503 with 95 never-bound Workspaces and 60 previously bound Workspaces. The bounded canonical check now excludes only proven never-bound rows, including a negative control for a detached Workspace. Both focused admission cases passed, as did eight R56 cases including the 100,000-row corpus. A persistent Workerd fixture bound 60 Workspaces and admitted 40 real Operations across five of them. The 32nd delivery latched prepare drain, new admission returned 503, and restart retained the latch. All eight outstanding terminal receipts still settled and projected exactly once. Native verification reopened admission and the 41st Operation settled. All 25 Activity cases passed, including the 100,000-row corpus and typecheck.",
         "runs": [
           {
             "file": "r56-stable-prefix-first.tap",
@@ -14906,6 +14907,19 @@
             "counts": {
               "tests": 2,
               "pass": 2,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r56-sustained-workerd-final.log",
+            "bytes": 7782,
+            "sha256": "2b1bd4870396f54d01a3b78a28e11929b72f5ed562af88f46e52786009f0a139",
+            "counts": {
+              "tests": 25,
+              "pass": 25,
               "fail": 0,
               "cancelled": 0,
               "skipped": 0,
@@ -22639,6 +22653,35 @@
       "artifacts": {
         "xpi_sha256": "8cf49af1418589b1a9a5e92982a6f775b7deb931b1ec007bd50613d8d73a2c08"
       }
+    },
+    {
+      "commit": "d9864f82086eea0b8d2d6b89cc90bc989669c336",
+      "tree": "24c3c027e40a0f7f597a4a28fe130d1262011055",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "A persistent Workerd fixture bound 60 Workspaces and admitted 40 real Operations across five of them. The 32nd delivery latched prepare drain, new admission returned 503, and restart retained the latch. All eight outstanding terminal receipts still settled and projected exactly once. Native verification reopened admission and the 41st Operation settled. All 25 Activity cases passed, including the 100,000-row corpus and typecheck."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged qualification remains open."
+      },
+      "release_eligible": false,
+      "name": "prepared_activity_actual_outstanding_receipts_across_restart",
+      "evidence": [
+        {
+          "file": "r56-sustained-workerd-final.log",
+          "bytes": 7782,
+          "sha256": "2b1bd4870396f54d01a3b78a28e11929b72f5ed562af88f46e52786009f0a139",
+          "counts": {
+            "tests": 25,
+            "pass": 25,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
     }
   ],
   "finding_inventory": {
