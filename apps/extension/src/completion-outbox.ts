@@ -335,6 +335,10 @@ export class CompletionOutbox {
       terminalAccepted?:unknown;observationAccepted?:unknown;code?:unknown}|null;
     if(!response.ok){
       this.observe(original,'FAILURE',{started,causeCode:diagnosticReasonCode(ack?.code)??`SCOPE_HTTP_${response.status}`});
+      // This fixed route checks the original completion credential and
+      // document. Preserve a denied receipt for recovery without resending it.
+      // An absent route may be an older compatible package and stays retryable.
+      if(response.status===403&&ack?.code==='SCOPE_DENIED')return denied();
       throw new BrowserError('SCOPE_UNAVAILABLE','Completion delivery was unconfirmed.');
     }
     this.observe(original,'TERMINAL_DELIVERED',{started});

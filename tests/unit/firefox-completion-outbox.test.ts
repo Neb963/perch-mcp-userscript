@@ -120,6 +120,52 @@ test('REM-R14 restart does not project an acknowledged body that changed while r
     event.receiptId===accepted.acceptance.receiptDigest));
 });
 
+test('REM-R14 an explicit completion-scope denial preserves the body for owner recovery without repeated delivery',async()=>{
+  const store=new TestStore(),base=verified(),generation=new LocalAuthorityGeneration();
+  const attempts:string[]=[];
+  let now=1000,compatibleRouteRestored=false;
+  const send=async(_:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body)) as {operationId:string;phase:string;result:unknown};
+    attempts.push(body.operationId);
+    const index=Number(body.operationId.slice(-2));
+    if(index<8)return Response.json({code:'SCOPE_DENIED'},{status:403});
+    if(index===8&&!compatibleRouteRestored)return Response.json({code:'NOT_FOUND'},{status:404});
+    return Response.json({ok:true,operationId:body.operationId,phase:body.phase,terminalAccepted:true,
+      receiptDigest:'v2:'+await digest(canonicalOperationJson(body.result))});
+  };
+  const outbox=new CompletionOutbox(store,send,()=>now);
+  const rows=[];
+  for(let index=0;index<10;index++){
+    const operationId='11111111-1111-4111-8111-'+String(index).padStart(12,'0');
+    const proof={...base,operationId},journal=journalKey(proof),original=initial(proof);
+    await store.set(journal,original);
+    await outbox.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+    await outbox.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+    const terminal={...original,status:'SUCCEEDED',resultExpiresAt:700_000,
+      result:{operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:'original-exact-result'}};
+    const key=await outbox.record(journal,proof.scope,terminal);
+    rows.push({operationId,key,journal,terminal});
+  }
+  await outbox.drain();
+  now=2000;
+  const restarted=new CompletionOutbox(store,send,()=>now);
+  await restarted.drain();
+  for(const entry of rows.slice(0,8)){
+    const row=await store.get<{terminal:unknown;dueAt:number;acceptance?:unknown}>(entry.key);
+    assert.deepEqual(row?.terminal,entry.terminal);
+    assert.equal(row?.acceptance,undefined);
+    assert.equal(row?.dueAt,Number.MAX_SAFE_INTEGER);
+    assert.equal(attempts.filter(id=>id===entry.operationId).length,1);
+  }
+  const [unavailable,independent]=rows.slice(8);
+  assert.ok(unavailable&&independent);
+  assert.equal((await store.get<{gatewayAcceptedAt?:number}>(independent.journal))?.gatewayAcceptedAt,2000);
+  compatibleRouteRestored=true;
+  now=3000;
+  await restarted.drain();
+  assert.equal((await store.get<{gatewayAcceptedAt?:number}>(unavailable.journal))?.gatewayAcceptedAt,3000);
+});
+
 test('REM-R14 background serializes earlier alarm replacements and retries a lost registration once',async t=>{
   let now=1000;
   t.mock.method(Date,'now',()=>now);
