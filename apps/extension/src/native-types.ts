@@ -2,6 +2,7 @@ import type { BackupProof } from './backup-signing.js';
 import type { BindingPhysicalCapacity } from './binding-physical-usage.js';
 import type { TransactionFence } from './local-authority.js';
 import type { RootPublicationClaim } from '../../../packages/contracts/src/operations-v2.js';
+import type { Transfer } from './transfer-state.js';
 import { isWellFormedUnicode } from '../../../packages/contracts/src/canonical-operation.js';
 import { canonicalPath as validatePath } from '../../../packages/contracts/src/paths.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
@@ -26,7 +27,7 @@ export interface KeyValueStore {
   compareAndSet?<T>(key:string,expected:unknown,value:T,fence?:TransactionFence):Promise<boolean>;
   compareAndDelete?(key:string,expected:unknown,fence?:TransactionFence):Promise<boolean>;
   publishBindingRoot?(prefix:string,epoch:number,name:string,stageId:string,digest:string,
-    fence?:TransactionFence,claim?:RootPublicationClaim):Promise<boolean>;
+    fence?:TransactionFence,claim?:RootPublicationClaim,transfer?:{id:string;stage?:Transfer}):Promise<boolean>;
   stageTransfer?(journalKey:string,args:unknown):Promise<unknown>;
   privateCompute?(journalKey:string,args:unknown):Promise<unknown>;
   writePrivate?(journalKey:string,args:unknown):Promise<unknown>;

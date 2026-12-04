@@ -9,6 +9,8 @@ import type {VerifiedStorageScope} from "../../apps/extension/src/storage-scope.
 import {BoundObjectStore} from '../../apps/extension/src/binding-storage.js';
 import {LocalAuthorityGeneration,type TransactionFence} from '../../apps/extension/src/local-authority.js';
 import type {RootPublicationClaim} from '../../packages/contracts/src/operations-v2.js';
+import {encodeTarget} from '../../packages/contracts/src/target.js';
+import type {Transfer} from '../../apps/extension/src/transfer-state.js';
 const installation="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const sender:ExtensionSender={
  id:"perch-mcp@neb963.local",frameId:0,
@@ -94,6 +96,78 @@ test('REM-R08 the ordinary root broker retains the original publication fence wh
   assert.deepEqual(await store.get(key()),before);
   assert.deepEqual(await store.get(stage.path),stage.value);
 });
+
+test('REM-R30 the root broker atomically binds scratch publication to the original live transfer',async t=>{
+  let wall=Date.now(),elapsed=0;
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>elapsed);
+  const store=new MemoryStore({atomicBindingRoots:true});
+  await store.set('perch:installation-id',installation);
+  const epochPrefix=key().slice(0,-':root:local'.length),bindingPrefix=epochPrefix.split(':epoch:')[0]!;
+  const objects=new BoundObjectStore(store,{epochPrefix,bindingPrefix,epoch:scope.epoch,readOnly:false,assertCurrent:()=>undefined},64*1024*1024);
+  const payload=(content:string,generation:number)=>utf8.encode(JSON.stringify({version:1,files:{'scratch/a':content},lastHash:'',generation}));
+  await objects.put('local',payload('b2xk',1));
+  const before=await store.get(key());
+  const operationId=crypto.randomUUID(),transferId=crypto.randomUUID(),grantId=crypto.randomUUID();
+  await assert.rejects(objects.put('local',payload('bmV3',2),undefined,()=>{
+    throw new BrowserError('TIMEOUT','Fixture retains the original staged root.');
+  },operationId),{code:'TIMEOUT'});
+  const stageKey=(await store.list()).find(candidate=>candidate.startsWith(epochPrefix+':stage:'))!;
+  const rootStage=await store.get<{operationId:string}>(stageKey);
+  assert.equal(rootStage?.operationId,operationId);
+  const stageId=stageKey.slice(stageKey.lastIndexOf(':')+1),stageDigest=await digest(JSON.stringify(rootStage));
+  const operationKey='k2.'+wall+'.'+crypto.randomUUID(),transferKey=epochPrefix+':transfer:'+transferId+':meta';
+  const data=utf8.encode('new'),sha256=await digest(data);
+  const original:Transfer={version:2,transitionId:crypto.randomUUID(),target:encodeTarget(scope),grantId,path:'scratch/a',
+    encoding:'utf8',totalBytes:data.length,sha256,expiresAt:wall+10,cursor:data.length,state:'DISPATCHED',
+    chunks:[{offset:0,bytes:data.length,sha256}],commit:{operationId,operationKey}};
+  await store.set(transferKey,original);
+  await store.set(transferKey.replace(/:meta$/,':chunk:0'),'bmV3');
+  const claim:RootPublicationClaim={operationId,segment:{sequence:2,kind:'source-publication',digest:'a'.repeat(64)},
+    window:{issuedAt:wall,expiresAt:wall+5_000}};
+  const generation={installation:new LocalAuthorityGeneration(),session:new LocalAuthorityGeneration()};
+  const exactScope={...scope,rootPublicationFenceVersion:1 as const,expiresAt:wall+60_000};
+  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:handler=>listeners.push(handler)},
+    sendMessage:async message=>listeners[0]!(message,sender)};
+  let explicitId:string|undefined=transferId;
+  const argsDigest=await digest(canonicalOperationValue({mode:'commit',transferId}));
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>exactScope,async()=>null,async (_sender,id)=>({
+    scope:exactScope,operationId:id,grantId,phase:'RUNNING',mayProgress:true,tool:'write',
+    deadlineMs:claim.window.expiresAt+20_000,terminalDigest:null,rootPublication:claim,rootPublicationObservedAt:claim.window.issuedAt,
+    staging:{argsDigest,operationKey,recoveryOnly:false,...(explicitId?{commitTransferId:explicitId}:{})},
+  }),()=>generation);
+  const atomic=store.publishBindingRoot!;
+  let fault:'clock'|'replace'|undefined='clock';
+  const replacement={...original,transitionId:crypto.randomUUID()};
+  Object.assign(store,{publishBindingRoot:async(...args:Parameters<NonNullable<KeyValueStore['publishBindingRoot']>>)=>{
+    assert.deepEqual(args[7],{id:transferId,stage:original});
+    await Promise.resolve();
+    if(fault==='clock'){wall-=3_000;elapsed+=10;}
+    if(fault==='replace')await store.set(transferKey,replacement);
+    return atomic(...args);
+  }});
+  const send=(suppliedId?:string)=>runtime.sendMessage({type:'PERCH_EXTENSION_STORE_V1',op:'publish_root',
+    key:epochPrefix,requestId:crypto.randomUUID(),value:{name:'local',stageId,digest:stageDigest,claim,...(suppliedId?{transferId:suppliedId}:{})}}) as
+    Promise<{ok:boolean;code?:string}>;
+  assert.equal((await send(crypto.randomUUID())).code,'SCOPE_DENIED');
+  assert.equal((await send()).code,'RESULT_EXPIRED');
+  assert.deepEqual(await store.get(key()),before);
+  assert.deepEqual(await store.get(stageKey),rootStage);
+  assert.deepEqual(await store.get(transferKey),original);
+  assert.equal(await store.get(transferKey.replace(/:meta$/,':chunk:0')),'bmV3');
+  wall=claim.window.issuedAt;
+  fault='replace';
+  explicitId=undefined; // Historical Gateway proves commit mode by its existing argument digest.
+  assert.equal((await send(transferId)).code,'STALE_REVISION');
+  assert.deepEqual(await store.get(key()),before);
+  assert.deepEqual(await store.get(transferKey),replacement);
+  await store.set(transferKey,original);
+  fault=undefined;
+  assert.equal((await send(transferId)).ok,true);
+  assert.deepEqual(await (await objects.localView()).read('scratch/a'),data);
+});
+
 test("broker denies foreign get/set/delete/list and retains current functionality and old Epoch Holds",async()=>{
  const store=new MemoryStore();
  await store.set("perch:installation-id",installation);

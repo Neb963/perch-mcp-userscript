@@ -2,6 +2,7 @@ import { validGeneration } from '../../../packages/contracts/src/target.js';
 import type { RootPublicationClaim } from '../../../packages/contracts/src/operations-v2.js';
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, utf8, type KeyValueStore } from './native-types.js';
+import type { TransferPublication } from './transfer-state.js';
 
 const hexDigest = /^[a-f0-9]{64}$/;
 const opaqueId = /^[A-Za-z0-9_-]{1,128}$/;
@@ -49,8 +50,9 @@ interface StagingRoot {
 }
 /** The exact unchanged previous pointer and all retained bytes were independently read back. */
 export class BindingPublicationRejected extends BrowserError {
-  constructor(quota: boolean,timedOut=false) {
-    super(timedOut?'TIMEOUT':quota?'QUOTA_EXCEEDED':'STORAGE_UNAVAILABLE',
+  constructor(code:unknown) {
+    super(code==='TIMEOUT'||code==='RESULT_EXPIRED'?code:
+      code==='QUOTA_EXCEEDED'||code==='STORAGE_QUOTA'?'QUOTA_EXCEEDED':'STORAGE_UNAVAILABLE',
       'Binding manifest publication did not commit; the previous pointer and bytes are verified.');
   }
 }
@@ -430,7 +432,7 @@ export class BoundObjectStore {
   }
   private get adoptableKey() { return this.prefix + 'adoptable'; }
   async put(name: string, input: Uint8Array, beforePublish?: () => void | Promise<void>,
-    beforeInvoke?:()=>RootPublicationClaim|void,operationId?:string): Promise<void> {
+    beforeInvoke?:()=>RootPublicationClaim|void,operationId?:string,transfer?:TransferPublication): Promise<void> {
     await this.writable();
     const key = this.rootKey(name);
     if (input.length > this.maxBytes) throw new BrowserError('QUOTA_EXCEEDED', 'Binding object exceeds capacity.');
@@ -528,15 +530,16 @@ export class BoundObjectStore {
       if (!samePointer(await this.store.get(key),previousPhysical))
         throw new BrowserError('STALE_REVISION','Binding manifest changed before publication.');
       const claim=beforeInvoke?.();
+      transfer?.fence.check();
       rootAttempted = true;
       let failure: unknown;
       let writeFailed = false;
       try {
         if(this.store.publishBindingRoot) {
           const committed=await this.store.publishBindingRoot(this.scope.bindingPrefix,this.scope.epoch,
-            name,stageId,stageDigest!,undefined,claim||undefined);
+            name,stageId,stageDigest!,transfer?.fence,claim||undefined,transfer?{id:transfer.id}:undefined);
           if(!committed)throw new BrowserError('STALE_REVISION','Binding manifest changed before atomic publication.');
-        } else await this.store.set(key, root);
+        } else await this.store.set(key, root,transfer?.fence);
       }
       catch (error) { failure=error; writeFailed=true; }
       if(failure instanceof BrowserError&&failure.code==='STALE_REVISION') {
@@ -567,15 +570,14 @@ export class BoundObjectStore {
         if (!samePointer(await this.store.get(key),previousPhysical))
           throw new BrowserError('EFFECT_UNKNOWN','Binding pointer changed during failed publication readback.');
         rootAttempted=false;
-        const timedOut=failure instanceof BrowserError&&failure.code==='TIMEOUT';
-        preserveStage ||= timedOut||!!claim&&failure instanceof BrowserError&&
-          ['SCOPE_DENIED','REVOKED','CANCELLED'].includes(failure.code);
-        throw new BindingPublicationRejected(failure instanceof BrowserError &&
-          ['QUOTA_EXCEEDED','STORAGE_QUOTA'].includes(failure.code),timedOut);
+        const code=failure instanceof BrowserError?failure.code:undefined;
+        preserveStage ||= code==='TIMEOUT'||code==='RESULT_EXPIRED'||!!claim&&
+          (code==='SCOPE_DENIED'||code==='REVOKED'||code==='CANCELLED');
+        throw new BindingPublicationRejected(code);
       }
       throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication could not be verified. Preserve its staged evidence.');
     } catch (error) {
-      if(error instanceof BrowserError&&(error.code==='STALE_REVISION'||beforeInvoke&&['TIMEOUT','CANCELLED','REVOKED'].includes(error.code)))
+      if(error instanceof BrowserError&&(error.code==='STALE_REVISION'||beforeInvoke&&['TIMEOUT','RESULT_EXPIRED','CANCELLED','REVOKED'].includes(error.code)))
         preserveStage=true;
       if (rootAttempted)
         throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication requires exact readback reconciliation.');

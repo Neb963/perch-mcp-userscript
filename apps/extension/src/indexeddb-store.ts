@@ -1,5 +1,7 @@
 import type { TransactionFence } from './local-authority.js';
 import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
+import type { RootPublicationClaim } from '../../../packages/contracts/src/operations-v2.js';
+import type { Transfer } from './transfer-state.js';
 import {checkpointRetentionKeys,planCheckpointRetirement,checkpointPinKeys,checkpointPinValue} from "./checkpoint-retention.js";
 import {bindingOrphanMetadataKeys,bindingRootPublication,planBindingOrphanCollection,verifyBindingChunk} from "./binding-storage.js";
 import {collectReconciledStageProof} from './historical-recovery.js';
@@ -286,11 +288,12 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
   /** All checks, reference updates, stage receipt and quota deltas commit
    * with the root. Proof acquisition and hashing happen before the transaction. */
   async publishBindingRoot(prefix:string,epoch:number,name:string,stageId:string,stageDigest:string,
-      fence?:TransactionFence):Promise<boolean> {
+      fence?:TransactionFence,_claim?:RootPublicationClaim,transfer?:{id:string;stage?:Transfer}):Promise<boolean> {
     const stageKey=`${prefix}:epoch:${epoch}:stage:${stageId}`;
     const raw=await this.get(stageKey);
     if(raw===undefined||await digest(JSON.stringify(raw))!==stageDigest)return false;
     const {expected,updates}=bindingRootPublication(prefix,epoch,name,stageId,raw);
+    if(transfer?.stage)expected.set(`${prefix}:epoch:${epoch}:transfer:${transfer.id}:meta`,transfer.stage);
     const db=await this.scopedDb(stageKey);
     return new Promise((resolve,reject)=>{
       const tx=strictWrite(db,fence);

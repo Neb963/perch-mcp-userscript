@@ -438,7 +438,8 @@ export class FirefoxStorageLeaseAuthority {
         proof.phase!=='RUNNING'||!proof.mayProgress||!['READ_SOURCE','WRITE_SOURCE'].every(p=>proof.permissions!.includes(p))))return null;
       const staging=proof.staging;
       if(staging!==undefined&&(!staging||proof.tool!=='write'||! /^[a-f0-9]{64}$/.test(staging.argsDigest)||
-        !operationKeySchema.safeParse(staging.operationKey).success||typeof staging.recoveryOnly!=='boolean'))return null;
+        !operationKeySchema.safeParse(staging.operationKey).success||typeof staging.recoveryOnly!=='boolean'||
+        (staging.commitTransferId!==undefined&&(!isCanonicalUuid(staging.commitTransferId)||!proof.mayProgress))))return null;
       const computePublication=proof.computePublication;
       if(computePublication!==undefined&&(!computePublication||
         Object.keys(computePublication).some(key=>!['argsDigest','segment','seal','window','prestage'].includes(key))||

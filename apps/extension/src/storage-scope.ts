@@ -34,7 +34,7 @@ export interface VerifiedOperationJournal {
   terminalDigest: string|null;
   argsCanonicalDigest?: string;
   terminalCanonicalDigest?: string;
-  staging?: {argsDigest:string;operationKey:string;recoveryOnly:boolean};
+  staging?: {argsDigest:string;operationKey:string;recoveryOnly:boolean;commitTransferId?:string};
   /** Evidence of the latest consumed segment for restricted direct compute.
    * This does not itself authorize a storage effect or disclose source. */
   computePublication?: {argsDigest:string;segment:SegmentRequest;seal?:StagedPublicationSeal;window?:SegmentWindow;prestage?:true};

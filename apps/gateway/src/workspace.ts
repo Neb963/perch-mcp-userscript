@@ -1480,6 +1480,8 @@ export class Workspace {
         const rootPublication=l.rootPublicationFenceVersion===1&&progress&&phase==='RUNNING'&&op.mutating&&
           !op.transferRecoveryOnly&&root.success&&root.data.kind==='source-publication'&&publicationWindow
           ?{operationId,segment:root.data,window:publicationWindow}:undefined;
+        const commitTransferId=progress&&current.args?.mode==='commit'&&isCanonicalUuid(current.args.transferId)
+          ?current.args.transferId:undefined;
         return json({...journalProof,phase,tool:op.tool,deadlineMs:op.deadlineMs,terminalDigest,mayProgress:progress,expiresAt,
           ...(l.rootPublicationFenceVersion===1?{rootPublicationFenceVersion:1}:{}),
           ...(rootPublication?{rootPublication,rootPublicationObservedAt:Date.now()}:{}),
@@ -1488,7 +1490,7 @@ export class Workspace {
           ...(computePublication?{computePublication}:{}),
           ...(writePublication?{writePublication}:{}),
           ...(op.tool==='write'&&op.operationKey?{staging:{argsDigest:op.argsDigest,operationKey:op.operationKey,
-            recoveryOnly:op.transferRecoveryOnly===true}}:{})});
+            recoveryOnly:op.transferRecoveryOnly===true,...(commitTransferId?{commitTransferId}:{})}}:{})});
       }
       if(b.capture!==undefined){
         // A claim fences one acquisition. Verification never consumes another

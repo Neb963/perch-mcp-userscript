@@ -4,7 +4,7 @@ import { filePublicationPayload, type FilePublication } from '../../../packages/
 import { assertNoFilePathConflicts, assertNoPathCollisions } from '../../../packages/contracts/src/paths.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, encodeSourceText, equalBytes, utf8,
   type FileWrite, type PublicationProgress } from './native-types.js';
-import {checkTransfer,assertOpenTransferPrefix,transferDeadlineFence,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation} from './transfer-state.js';
+import {checkTransfer,assertOpenTransferPrefix,transferDeadlineFence,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation,type TransferPublication} from './transfer-state.js';
 import type { VirtualFileSystem, WorkspaceSnapshot } from './vfs.js';
 import type { ActiveSegmentPermit } from './segment-invocation.js';
 import type { TransactionFence } from './local-authority.js';
@@ -31,8 +31,7 @@ export interface FilesystemCallScope {
   transferRecoveryOnly?: true;
   assertCurrent: () => void | Promise<void>;
   filePublication?:true;
-  transferId?:string;
-  assertPublicationWindow?: () => void;
+  transferPublication?:TransferPublication;
   beforePublication?: () => Promise<void>;
   authorizePublication: (value: {digest: string; paths: string[]; expectedSourceRevision?: string;
     expectedLocalRevision?: string; publication?:FilePublication}) => Promise<ActiveSegmentPermit|void>;
@@ -315,7 +314,7 @@ export class FilesystemV2 {
     const writeDigests = await Promise.all(writes.map(async (write):Promise<FilePublication['writes'][number]> =>
       [write.path, write.bytes === null ? null : await digest(write.bytes)]));
     const prepared:FilePublication={writes:writeDigests,...(before?.nativeRevision?{expectedSourceRevision:before.nativeRevision}:{}),
-      expectedLocalRevision:localRevisionValue,...(scope.transferId?{transferId:scope.transferId}:{})};
+      expectedLocalRevision:localRevisionValue,...(scope.transferPublication?{transferId:scope.transferPublication.id}:{})};
     const writeSetDigest = await digest(filePublicationPayload(name,prepared));
     const authorizePublication = async () => {
       await scope.assertCurrent();
@@ -332,11 +331,11 @@ export class FilesystemV2 {
     };
     if (!native) {
       const localRevision=await this.vfs.writeLocalBatch(writes,localRevisionValue,scope.operationId,scope.assertCurrent,
-        authorizePublication,observePublication,scope.assertPublicationWindow);
+        authorizePublication,observePublication,scope.transferPublication);
       return {status: 'SUCCEEDED', committed: writes.map(write => write.path), localRevision};
     }
     const result=await this.vfs.writeBatch(writes,before!.revision,scope.operationId,scope.assertCurrent,
-      authorizePublication,observePublication,scope.assertPublicationWindow);
+      authorizePublication,observePublication,scope.transferPublication);
     const localRevision = result.status === 'SUCCEEDED'
       ? await this.vfs.localView().then(view => view.revision, () => ({value: null, verified: false, reason: 'READBACK_UNAVAILABLE'}))
       : undefined;
@@ -593,7 +592,7 @@ export class TransferSession {
     const content = stage.encoding === 'base64' ? bytesToBase64(bytes) : text(bytes);
     await scope.assertCurrent();
     let durable = await this.persistTransfer(key, {...stage, state: 'VERIFYING', commit: transferOperation(scope)},stageWindow);
-    const publication = {...scope,transferId,assertPublicationWindow:stageWindow.check,assertCurrent:async()=>{
+    const publication = {...scope,transferPublication:{id:transferId,fence:stageWindow},assertCurrent:async()=>{
       await scope.assertCurrent();
       stageWindow.check();
     },beforePublication: async () => {

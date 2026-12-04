@@ -7,6 +7,7 @@ import { unresolvedHistoricalStages } from './historical-recovery.js';
 import { ChunkStore } from './storage.js';
 import type { ActiveSegmentPermit } from './segment-invocation.js';
 import type { PublicationProgress } from './native-types.js';
+import type { TransferPublication } from './transfer-state.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes, equalIdentity, isUint8Array, snapshotRevision, utf8, type FileWrite, type KeyValueStore, type MutationResult, type NativeIdentity, type NativeSnapshot } from './native-types.js';
 export interface WorkspaceSnapshot extends NativeSnapshot { nativeRevision: string; generation: number }
 interface StoredSource { version: 1; identity: NativeIdentity; files: Record<string, string>; revision: string; createdAt: number; label: string; pinned: boolean }
@@ -355,7 +356,7 @@ export async function publishBoundImportedFiles(
  * caller may supply the exact Binding object store and final effect fence. */
 export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:FileWrite[],expectedLocalRevision:string,
     gatewayOperationId:string|undefined,kind:'SOURCE'|'IMPORT',assertOperationCurrent?:AssertOperationCurrent,
-    authorizePublication?:AuthorizePublication,observePublication?:ObservePublication,assertPublicationWindow?:()=>void){
+    authorizePublication?:AuthorizePublication,observePublication?:ObservePublication,transfer?:TransferPublication){
   const {store,scope}=chunks;
   if(scope.readOnly)throw new BrowserError('SCOPE_DENIED','Binding storage is read-only.');
   await scope.assertCurrent();
@@ -403,12 +404,12 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
         throw new BrowserError('STALE_REVISION', 'Private files changed before publication.');
       permit=await authorizePublication?.();
     },()=>{
-      assertPublicationWindow?.();
+      transfer?.fence.check();
       permit?.consume();
       started = true;
       observePublication?.({state:'INVOKED_UNSETTLED',committed:[],uncertain:journal.paths});
       return permit?.rootPublication;
-    },authorizePublication?gatewayOperationId:undefined);
+    },authorizePublication?gatewayOperationId:undefined,transfer);
     const updated = await chunks.localView();
     if (updated.revision.value !== expectedResultRevision)
       throw new BrowserError('EFFECT_UNKNOWN', 'Binding local readback differs from the complete planned manifest.');
@@ -527,9 +528,9 @@ export class VirtualFileSystem {
   async read(path: string): Promise<Uint8Array> { canonicalPath(path); const bytes = (await this.snapshot()).files[path]; if (!bytes) throw new BrowserError('FILE_NOT_FOUND', 'File does not exist in assigned Workspace.'); return bytes.slice(); }
   async writeLocalBatch(writes: FileWrite[], expectedLocalRevision: string, gatewayOperationId?: string,
       assertOperationCurrent?: AssertOperationCurrent,authorizePublication?:AuthorizePublication,observePublication?:ObservePublication,
-      assertPublicationWindow?:()=>void) {
+      transfer?:TransferPublication) {
     return this.writePrivateFiles(writes, expectedLocalRevision, gatewayOperationId, 'SOURCE',
-      assertOperationCurrent,authorizePublication,observePublication,assertPublicationWindow);
+      assertOperationCurrent,authorizePublication,observePublication,transfer);
   }
   async publishImportedFiles(slugs: readonly string[], files: Record<string,Uint8Array>, expectedLocalRevision: string,
       gatewayOperationId: string, assertOperationCurrent?: AssertOperationCurrent,authorizePublication?:AuthorizePublication) {
@@ -543,26 +544,26 @@ export class VirtualFileSystem {
   }
   private writePrivateFiles(writes:FileWrite[],expectedLocalRevision:string,gatewayOperationId:string|undefined,
       kind:'SOURCE'|'IMPORT',assertOperationCurrent?:AssertOperationCurrent,authorizePublication?:AuthorizePublication,
-      observePublication?:ObservePublication,assertPublicationWindow?:()=>void){
+      observePublication?:ObservePublication,transfer?:TransferPublication){
     return this.serial(async()=>{
       if(!this.scope||!(this.chunks instanceof BoundObjectStore))
         throw new BrowserError('INCOMPATIBLE_VERSION','Binding-local write requires a scoped store.');
       const revision=await publishBoundPrivateFiles(this.chunks,writes,expectedLocalRevision,gatewayOperationId,kind,
-        assertOperationCurrent,authorizePublication,observePublication,assertPublicationWindow);
+        assertOperationCurrent,authorizePublication,observePublication,transfer);
       this.scheduleRetentionMaintenance();
       return revision;
     });
   }
   async writeBatch(writes: FileWrite[], expectedRevision?: string, gatewayOperationId?: string,
       assertOperationCurrent?: AssertOperationCurrent,authorizePublication?:AuthorizePublication,
-      observePublication?:ObservePublication,assertPublicationWindow?:()=>void): Promise<MutationResult> {
+      observePublication?:ObservePublication,transfer?:TransferPublication): Promise<MutationResult> {
     return this.serial(() => this.commit(writes, expectedRevision, gatewayOperationId,
-      assertOperationCurrent,authorizePublication,observePublication,assertPublicationWindow));
+      assertOperationCurrent,authorizePublication,observePublication,transfer));
   }
   private serial<T>(fn: () => Promise<T>): Promise<T> { const next = this.tail.then(fn, fn); this.tail = next.catch(() => undefined); return next; }
   private async commit(writes: FileWrite[], expectedRevision?: string, gatewayOperationId?: string,
       assertOperationCurrent?: AssertOperationCurrent,authorizePublication?:AuthorizePublication,
-      observePublication?:ObservePublication,assertPublicationWindow?:()=>void): Promise<MutationResult> {
+      observePublication?:ObservePublication,transfer?:TransferPublication): Promise<MutationResult> {
     await this.assertPublication();
     await this.reconcileRetainedUnlocked();
     // An old uncertain operation is *not* a Workspace-wide lock. The current
@@ -603,7 +604,7 @@ export class VirtualFileSystem {
         await this.store.set(key,{...journal,state:'DISPATCHED'});
         journal.state='DISPATCHED'; dispatched = true;
       }, assertNativeEffect,alreadyInvoked=>{
-        assertPublicationWindow?.();
+        transfer?.fence.check();
         if(alreadyInvoked)permit?.assertCurrent();
         else{
           permit?.consume();
@@ -675,13 +676,13 @@ export class VirtualFileSystem {
           await this.chunks.put('local', expectedLocal, async () => {
             await assertOperationCurrent?.();
           },()=>{
-            assertPublicationWindow?.();
+            transfer?.fence.check();
             permit?.assertCurrent();
             privatePublicationAttempted = true;
             observePublication?.({state:nativeResult.committed.length?'PARTIAL_PREFIX':'INVOKED_UNSETTLED',
               committed:nativeResult.committed,uncertain:privatePaths,revision:nativeResult.revision});
             return permit?.rootPublication;
-          },authorizePublication?gatewayOperationId:undefined);
+          },authorizePublication?gatewayOperationId:undefined,transfer);
         } else {
           privatePublicationAttempted = true;
           await this.chunks.put('local', expectedLocal);

@@ -3,6 +3,8 @@ import { LocalAuthorityGeneration } from '../../apps/extension/src/local-authori
 import { digest } from '../../apps/extension/src/native-types.js';
 import { installExtensionStateBroker, type ExtensionRuntime, type ExtensionSender } from '../../apps/extension/src/state-broker.js';
 import type { RootPublicationClaim } from '../../packages/contracts/src/operations-v2.js';
+import { legacyOperationJson } from '../../packages/contracts/src/canonical-operation.js';
+import type { Transfer } from '../../apps/extension/src/transfer-state.js';
 
 const key = 'perch:test-fence';
 const prefix = 'perch:binding-v2:fixture:workspace:1:1:' + 'a'.repeat(64);
@@ -64,7 +66,7 @@ export async function run(databaseName: string, inspect?: string[]) {
   return { retained, outcome, ids, commits, durability: blocker.durability };
 }
 
-export async function runPublicationExpiry(databaseName:string){
+export async function runPublicationExpiry(databaseName:string,expiring:'permit'|'transfer'='permit'){
   let database!:IDBDatabase;
   const factory={open(_name:string,version:number){
     const request=indexedDB.open(databaseName,version);
@@ -81,8 +83,20 @@ export async function runPublicationExpiry(databaseName:string){
   await store.set(stagedKey,stage);
   const stageDigest=await digest(JSON.stringify(stage));
   const issuedAt=Date.now();
+  const transferId=crypto.randomUUID(),transferKey=publicationPrefix+':transfer:'+transferId+':meta';
+  const operationKey='k2.'+issuedAt+'.'+crypto.randomUUID();
+  const expected:Transfer={version:2,transitionId:crypto.randomUUID(),target:'w2.workspace.1.1',grantId:'grant',
+    state:'DISPATCHED',path:'scratch/fixture',encoding:'base64',totalBytes:1,cursor:1,
+    expiresAt:issuedAt+1500,sha256:await digest(Uint8Array.of(42)),chunks:[],commit:{operationId,operationKey}};
+  expected.chunks=[{offset:0,bytes:1,sha256:expected.sha256}];
+  const staging=expiring==='transfer'?{argsDigest:await digest(legacyOperationJson({mode:'commit',transferId})),
+    operationKey,recoveryOnly:false,commitTransferId:transferId}:undefined;
+  if(staging){
+    await store.set(transferKey,expected);
+    await store.set(transferKey.replace(/:meta$/,':chunk:0'),'Kg==');
+  }
   const claim:RootPublicationClaim={operationId,segment:{kind:'source-publication',sequence:0,digest:'b'.repeat(64)},
-    window:{issuedAt,expiresAt:issuedAt+1500}};
+    window:{issuedAt,expiresAt:issuedAt+(staging?5000:1500)}};
   const url='https://perchance.org/fixture#edit',sender:ExtensionSender={id:'fixture@extension',frameId:0,
     documentId:crypto.randomUUID(),documentLifecycle:'active',url,origin:'https://perchance.org',tab:{id:1,url}};
   const scope={installationId,nativeIdentityDigest,pairingInstanceId:'pair',workspaceId:'workspace',connectorId:'connector',
@@ -91,10 +105,11 @@ export async function runPublicationExpiry(databaseName:string){
   const listeners:Array<(message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined>=[];
   const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:listener=>listeners.push(listener)},
     sendMessage:message=>Promise.resolve(listeners[0]!(message,sender))};
+  const generation={installation:new LocalAuthorityGeneration(),session:new LocalAuthorityGeneration()};
   installExtensionStateBroker(runtime,store,async()=>true,async()=>scope,async()=>null,async (_sender,id)=>({scope,
     operationId:id,grantId:'grant',phase:'RUNNING',tool:'write',deadlineMs:issuedAt+10_000,mayProgress:true,
-    terminalDigest:null,rootPublication:claim,rootPublicationObservedAt:Date.now(),
-  }));
+    terminalDigest:null,rootPublication:claim,rootPublicationObservedAt:Date.now(),...(staging?{staging}:{}),
+  }),()=>generation);
   let blocker:IDBTransaction|undefined,released=false,registered=false;
   const transaction=database.transaction.bind(database);
   database.transaction=(stores,mode,options)=>{
@@ -110,11 +125,14 @@ export async function runPublicationExpiry(databaseName:string){
   const releaseTimer=setTimeout(()=>{released=true;},2000);
   try{
     const reply=await runtime.sendMessage({type:'PERCH_EXTENSION_STORE_V1',op:'publish_root',key:publicationPrefix,
-      requestId:crypto.randomUUID(),value:{name:'local',stageId,digest:stageDigest,claim}}) as {ok:boolean;code?:string};
+      requestId:crypto.randomUUID(),value:{name:'local',stageId,digest:stageDigest,claim,...(staging?{transferId}:{})}}) as {ok:boolean;code?:string};
     const outcome=reply.ok?'COMMITTED':reply.code;
     released=true;
     const root=await store.get(publicationPrefix+':root:local'),retained=await store.get(stagedKey);
-    return {outcome,registered,durability:blocker?.durability,check:{root:root??null,stage:retained}};
+    const transfer=staging?await store.get(transferKey):undefined;
+    const chunk=staging?await store.get(transferKey.replace(/:meta$/,':chunk:0')):undefined;
+    return {outcome,registered,durability:blocker?.durability,check:{root:root??null,stage:retained,
+      ...(staging?{transferUnchanged:JSON.stringify(transfer)===JSON.stringify(expected),chunk}: {})}};
   }finally{clearTimeout(releaseTimer);released=true;database.transaction=transaction;}
 }
 

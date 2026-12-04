@@ -1,9 +1,9 @@
 import {backupSigningProof,type BackupProof} from './backup-signing.js';
 import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
 import { FirefoxIndexedDbStore, encodedEntryBytes } from "./indexeddb-store.js";
-import { withTransactionFence, type LocalAuthorityGeneration, type TransactionFence } from "./local-authority.js";
+import { combineTransactionFences,withTransactionFence, type LocalAuthorityGeneration, type TransactionFence } from "./local-authority.js";
 import { classifyScopedKey, filterScopedKeys, historicalFenceEpoch, type VerifiedStorageScope, type VerifiedOperationJournal } from "./storage-scope.js";
-import { journalKey,journalOperationId,validateJournalRead,validateJournalWrite } from "./operation-journal-access.js";
+import { journalKey,journalOperationId,operationDigestMatches,validateJournalRead,validateJournalWrite } from "./operation-journal-access.js";
 import { SCOPE_CHANNEL, LEASE_LIFECYCLE_CHANNEL, COMPLETION_CHANNEL } from "./protocol.js";
 import { executePrivateStaging } from "./private-staging.js";
 import { pinPublicationWindow, RestrictedPrivateCompute } from "./private-compute.js";
@@ -16,6 +16,8 @@ import {physicalLocalKey,logicalLocalKey,
 import type { WorkspaceTransitionReceipt } from './editor-manager.js';
 import {isCanonicalUuid,isRetainedUuidText} from '../../../packages/contracts/src/uuid.js';
 import {completionRegistrationSchema,rootPublicationClaimSchema,type RootPublicationClaim} from '../../../packages/contracts/src/operations-v2.js';
+import {encodeTarget} from '../../../packages/contracts/src/target.js';
+import {checkTransfer,transferDeadlineFence,type Transfer} from './transfer-state.js';
 
 /** Narrow extension-internal storage message contract. No arbitrary browser
  * or page API dispatch, no code execution, no screenshot and no external RPC.
@@ -172,15 +174,16 @@ function validRoomRequest(value:unknown):value is RoomRequest{
     typeof row.additionalRecords==="number"&&Number.isSafeInteger(row.additionalRecords)&&row.additionalRecords>=0&&row.additionalRecords<=4096&&
     typeof row.maxBytes==="number"&&Number.isSafeInteger(row.maxBytes)&&row.maxBytes>0&&row.maxBytes<=64*1024*1024;
 }
-interface RootPublicationRequest {name:string;stageId:string;digest:string;claim?:RootPublicationClaim}
+interface RootPublicationRequest {name:string;stageId:string;digest:string;claim?:RootPublicationClaim;transferId?:string}
 function validRootPublication(value:unknown):value is RootPublicationRequest{
   if(!value||typeof value!=="object"||Array.isArray(value))return false;
   const row=value as Record<string,unknown>;
-  return Object.keys(row).every(key=>['digest','name','stageId','claim'].includes(key))&&
+  return Object.keys(row).every(key=>['digest','name','stageId','claim','transferId'].includes(key))&&
     typeof row.name==="string"&&row.name.length>0&&row.name.length<=96&&
     isCanonicalUuid(row.stageId,4)&&
     typeof row.digest==="string"&&/^[a-f0-9]{64}$/.test(row.digest)&&
-    (row.claim===undefined||rootPublicationClaimSchema.safeParse(row.claim).success);
+    (row.claim===undefined||rootPublicationClaimSchema.safeParse(row.claim).success)&&
+    (row.transferId===undefined||isCanonicalUuid(row.transferId));
 }
 function validBackupRequest(value:unknown):value is {digest:string;signature?:string}{
   if(!value||typeof value!=='object'||Array.isArray(value))return false;
@@ -556,35 +559,61 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           if(req.op==="publish_root"){
             if(!scopedStore.publishBindingRoot||!validRootPublication(req.value))
               throw new BrowserError("STORAGE_UNSUPPORTED","Atomic Binding root publication unavailable.");
-            const {name,stageId,digest,claim}=req.value;
+            const {name,stageId,digest,claim,transferId}=req.value;
             let permitFence:TransactionFence|undefined;
-            if(verified.rootPublicationFenceVersion===1){
+            let transfer:{id:string;stage:Transfer}|undefined;
+            if(claim&&verified.rootPublicationFenceVersion!==1)
+              throw new BrowserError('SCOPE_DENIED','Root publication permits were not negotiated.');
+            if(verified.rootPublicationFenceVersion===1||transferId!==undefined){
+              const stageWall=Date.now(),stageElapsed=performance.now();
               const stage=await store.get<{operationId?:unknown}>(key+':stage:'+stageId);
               if(stage?.operationId!==undefined&&!isCanonicalUuid(stage.operationId))
                 throw new BrowserError('STORAGE_CORRUPT','The staged root has an invalid Operation identity.');
-              if(stage?.operationId!==claim?.operationId)
+              if(verified.rootPublicationFenceVersion===1&&stage?.operationId!==claim?.operationId)
                 throw new BrowserError('SCOPE_DENIED','The original staged root Operation is required.');
-              if(claim){
-                if(name!=='local')throw new BrowserError('SCOPE_DENIED','The Operation permit authorizes only its local publication.');
-                const original=rootPublicationClaimSchema.parse(claim);
+              if(claim||transferId!==undefined){
+                if(name!=='local'||!isCanonicalUuid(stage?.operationId))
+                  throw new BrowserError('SCOPE_DENIED','The Operation authorizes only its exact staged local publication.');
                 await postflight(false);
                 const started=performance.now();
-                const proof=await operationJournal(sender,original.operationId);
-                const retained=proof?.rootPublication;
-                if(!proof||proof.operationId!==original.operationId||proof.phase!=='RUNNING'||!proof.mayProgress||
+                const proof=await operationJournal(sender,stage.operationId);
+                if(!proof||proof.operationId!==stage.operationId||proof.phase!=='RUNNING'||!proof.mayProgress||
                   !sameStorageAuthority({...verified,permissions:proof.scope.permissions},proof.scope)||
-                  !['READ_SOURCE','WRITE_SOURCE'].every(permission=>proof.scope.permissions.includes(permission))||
-                  !retained||retained.operationId!==original.operationId||retained.segment.kind!==original.segment.kind||
-                  retained.segment.sequence!==original.segment.sequence||retained.segment.digest!==original.segment.digest||
-                  retained.window.issuedAt!==original.window.issuedAt||retained.window.expiresAt!==original.window.expiresAt||
-                  !Number.isSafeInteger(proof.rootPublicationObservedAt))
-                  throw new BrowserError('SCOPE_DENIED','The original root publication permit is unavailable.');
-                const ceiling=original.window.expiresAt-proof.rootPublicationObservedAt!-(performance.now()-started);
-                permitFence=pinPublicationWindow(original.window,ceiling)?.fence;
-                permitFence?.check();
+                  !['READ_SOURCE','WRITE_SOURCE'].every(permission=>proof.scope.permissions.includes(permission)))
+                  throw new BrowserError('SCOPE_DENIED','The original root publication authority is unavailable.');
+                if(claim){
+                  const retained=proof.rootPublication;
+                  if(!retained||retained.operationId!==claim.operationId||retained.segment.kind!==claim.segment.kind||
+                    retained.segment.sequence!==claim.segment.sequence||retained.segment.digest!==claim.segment.digest||
+                    retained.window.issuedAt!==claim.window.issuedAt||retained.window.expiresAt!==claim.window.expiresAt||
+                    !Number.isSafeInteger(proof.rootPublicationObservedAt))
+                    throw new BrowserError('SCOPE_DENIED','The original root publication permit is unavailable.');
+                  const ceiling=claim.window.expiresAt-proof.rootPublicationObservedAt!-(performance.now()-started);
+                  permitFence=pinPublicationWindow(claim.window,ceiling)?.fence;
+                  permitFence?.check();
+                }
+                const admitted=proof.staging?.commitTransferId;
+                const id=admitted??transferId;
+                if(id!==undefined){
+                  if(transferId!==undefined&&transferId!==id||proof.tool!=='write'||!proof.staging||proof.staging.recoveryOnly||
+                    !await operationDigestMatches({mode:'commit',transferId:id},proof.staging.argsDigest,proof.argsCanonicalDigest))
+                    throw new BrowserError('SCOPE_DENIED','The original transfer commit authority is unavailable.');
+                  const retained=await store.get<Transfer>(key+':transfer:'+id+':meta');
+                  if(!retained||retained.target!==encodeTarget(proof.scope)||retained.grantId!==proof.grantId||
+                    retained.commit?.operationId!==proof.operationId||retained.commit.operationKey!==proof.staging.operationKey)
+                    throw new BrowserError('SCOPE_DENIED','The original transfer commit is unavailable.');
+                  const row=checkTransfer(retained);
+                  if(row.state!=='DISPATCHED'||!row.path.startsWith('scratch/')||row.cursor!==row.totalBytes)
+                    throw new BrowserError('STALE_REVISION','The original transfer is no longer ready for local publication.');
+                  transfer={id,stage:row};
+                  const original=transferDeadlineFence(row.expiresAt,stageWall,stageElapsed);
+                  const freshProof=generation?.session?.fence(proof.scope.expiresAt);
+                  const deadline=combineTransactionFences(original,freshProof);
+                  permitFence=permitFence?combineTransactionFences(permitFence,deadline):deadline;
+                }
               }
-            }else if(claim)throw new BrowserError('SCOPE_DENIED','Root publication permits were not negotiated.');
-            const committed=await scopedStore.publishBindingRoot(prefix,verified.epoch,name,stageId,digest,permitFence);
+            }
+            const committed=await scopedStore.publishBindingRoot(prefix,verified.epoch,name,stageId,digest,permitFence,undefined,transfer);
             if(!committed)throw new BrowserError("STALE_REVISION","Exact staged root changed before publication.");
             await postflight(true);
             return {ok:true,requestId};
@@ -947,11 +976,12 @@ export class BackgroundStateClient implements KeyValueStore {
     return response.value;
   }
   async publishBindingRoot(prefix:string,epoch:number,name:string,stageId:string,digest:string,
-      _fence?:TransactionFence,claim?:RootPublicationClaim):Promise<boolean>{
+      fence?:TransactionFence,claim?:RootPublicationClaim,transfer?:{id:string}):Promise<boolean>{
     const key=prefix+":epoch:"+epoch;
     if(this.alias?.epochPrefix!==key)
       throw new BrowserError("BINDING_MISMATCH","Root publication requires the exact current Binding.");
-    await this.ask("publish_root",key,{name,stageId,digest,...(claim?{claim}:{})});
+    fence?.check();
+    await this.ask("publish_root",key,{name,stageId,digest,...(claim?{claim}:{}),...(transfer?{transferId:transfer.id}:{})});
     return true;
   }
   async privateCompute(key:string,args:unknown):Promise<unknown>{

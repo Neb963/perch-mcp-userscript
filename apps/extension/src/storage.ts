@@ -8,10 +8,11 @@ export class MemoryStore implements KeyValueStore {
   private values = new Map<string, unknown>();
   readonly publishBindingRoot?:KeyValueStore['publishBindingRoot'];
   constructor(options:{atomicBindingRoots?:boolean}={}){
-    if(options.atomicBindingRoots)this.publishBindingRoot=async(prefix,epoch,name,stageId,checksum,fence)=>{
+    if(options.atomicBindingRoots)this.publishBindingRoot=async(prefix,epoch,name,stageId,checksum,fence,_claim,transfer)=>{
       const raw=this.values.get(prefix+':epoch:'+epoch+':stage:'+stageId);
       if(raw===undefined||await digest(JSON.stringify(raw))!==checksum)return false;
       const {expected,updates}=bindingRootPublication(prefix,epoch,name,stageId,raw);
+      if(transfer?.stage)expected.set(`${prefix}:epoch:${epoch}:transfer:${transfer.id}:meta`,transfer.stage);
       fence?.check();
       for(const [key,value] of expected)
         if(JSON.stringify(this.values.get(key))!==JSON.stringify(value))return false;

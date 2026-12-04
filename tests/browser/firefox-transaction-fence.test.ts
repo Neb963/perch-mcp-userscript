@@ -52,6 +52,27 @@ test('REM-R08 Firefox expires the original publication permit inside a queued st
     }finally{await harness.close();}
   });
 
+test('REM-R30 Firefox expires an original transfer inside the strict scratch root transaction',
+  {timeout:60_000},async()=>{
+    const bundle=await build({entryPoints:['tests/fixtures/firefox-transaction-fence.ts'],bundle:true,write:false,
+      format:'iife',globalName:'perchFenceFixture',target:'firefox153'});
+    const harness=await createBrowserFixture();
+    try{
+      await harness.openManager();
+      const database=JSON.stringify('perch-transfer-expiry-fixture-'+crypto.randomUUID());
+      const result=await harness.evalPage<{outcome:string;registered:boolean;durability:string;
+        check:{root:unknown;stage:{phase:string};transferUnchanged:boolean;chunk:string}}>(bundle.outputFiles[0]!.text+
+        '\nreturn perchFenceFixture.runPublicationExpiry('+database+',"transfer");');
+      assert.equal(result.outcome,'RESULT_EXPIRED');
+      assert.equal(result.registered,true);
+      assert.equal(result.durability,'strict');
+      assert.equal(result.check.root,null);
+      assert.equal(result.check.stage.phase,'PUBLISHING');
+      assert.equal(result.check.transferUnchanged,true);
+      assert.equal(result.check.chunk,'Kg==');
+    }finally{await harness.close();}
+  });
+
 test('REM-R33 packaged Firefox records physical usage and completes another Binding at ordinary capacity',
   { timeout: 120_000 }, async () => {
     const bundle=await build({

@@ -1790,6 +1790,46 @@
       "description": "Packaged Firefox verification for FS-005:packaged-transfer"
     },
     {
+      "id": "FS-005:original-chunk-expiry",
+      "clauses": ["FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R30 the original transfer expires after chunk quota reads despite a backward wall jump",
+      "description": "Reject after quota read with the original metadata and no new bytes."
+    },
+    {
+      "id": "FS-005:queued-chunk-expiry",
+      "clauses": ["FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R30 private chunk transactions compose fresh Operation proof with original stage expiry",
+      "description": "Independently verify proof and expiry inside the queued chunk mutation."
+    },
+    {
+      "id": "FS-005:original-native-expiry",
+      "clauses": ["FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R30 expiry after durable native dispatch leaves an exact rejection with no native setter",
+      "description": "Observe the live permit and durable dispatch marker, then expire only the original transfer."
+    },
+    {
+      "id": "FS-005:original-scratch-expiry",
+      "clauses": ["FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R30 the root broker atomically binds scratch publication to the original live transfer",
+      "description": "Reject foreign, expired or changed transfer metadata and accept the exact compatible commit."
+    },
+    {
+      "id": "FS-005:strict-scratch-expiry",
+      "clauses": ["FS-005"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-transaction-fence.test.ts",
+      "name": "REM-R30 Firefox expires an original transfer inside the strict scratch root transaction",
+      "description": "Confirm the strict transaction abort and exact retained stage and chunk in Firefox."
+    },
+    {
       "id": "FS-005:pre-effect-restart",
       "clauses": [
         "FS-005"

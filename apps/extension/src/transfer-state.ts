@@ -20,6 +20,11 @@ export function transferDeadlineFence(expiresAt:number,wall=Date.now(),elapsed=p
   }};
 }
 
+export interface TransferPublication {
+  id:string;
+  fence:TransactionFence;
+}
+
 type Preconditions = {expectedSourceRevision?:string; expectedLocalRevision?:string};
 interface FileCondition {ifSha256?:string; ifAbsent?:true}
 export type TransferState = 'OPEN' | 'VERIFYING' | 'DISPATCHED' | 'COMMITTED' | 'REJECTED' | 'HOLD' | 'ABORTED';
