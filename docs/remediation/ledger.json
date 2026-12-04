@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "02ff4b89e41e32a5a2edbc96195b7807602fe7e8",
-    "tree": "a7ce3592560a383b963c144ec873db66d6bad522"
+    "commit": "0f13eca29d0c5c58c2a6ee387d3c53593c350655",
+    "tree": "82c994959530085ed4d295cb650127c47384f414"
   },
   "release": {
     "merged": false,
@@ -233,10 +233,57 @@
             "bytes": 218024
           }
         },
-        "exact_wire_checkpoint": "c9add5c280975b662724a7066f38a43969dd18ee"
+        "exact_wire_checkpoint": "c9add5c280975b662724a7066f38a43969dd18ee",
+        "packaged_bounds_checkpoint": {
+          "commit": "0f13eca29d0c5c58c2a6ee387d3c53593c350655",
+          "tree": "82c994959530085ed4d295cb650127c47384f414",
+          "observed": "The exact packaged Worker accepted and rejected eight synthetic JSON bodies at the intended 512 KiB boundaries with no pairing state created. The actual bundled compute Worker rejected malformed startup and read frames, passed its existing time and memory controls, and accepted a valid rerun. Twelve archive checks cover truncation prefixes and a valid control. Source Worker integration, typecheck, static mapping, clean package verification and the isolated Worker dry run passed.",
+          "runs": [
+            {
+              "file": "g09-bounded-packaged-typecheck.log",
+              "bytes": 253,
+              "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+            },
+            {
+              "file": "g09-bounded-packaged-source-worker.log",
+              "bytes": 366,
+              "sha256": "1bbccc25a35eb952b9502a836240a8c4c9972bea1223c3b2f5d1e95c6e3118fb"
+            },
+            {
+              "file": "g09-bounded-archive.log",
+              "bytes": 2044,
+              "sha256": "1c604c791b51446f2e811c3d4f0913c5382f10e0ea0c5f51ffd1897397408c81"
+            },
+            {
+              "file": "g09-bounded-packaged-static.json",
+              "bytes": 266234,
+              "sha256": "6f8f346f64d8f09482ae0fcf0e8e3a8f75877c8b6ef74ea6f19b0120a51383f2"
+            },
+            {
+              "file": "release.json",
+              "bytes": 2251,
+              "sha256": "3ab50965542445a21226d0af4edd1da8b404f18b276dbfd5ac0900db59660262"
+            },
+            {
+              "file": "artifacts.log",
+              "bytes": 1577,
+              "sha256": "42e7cb14557a0ca03c203ee1d8dce3c3d4b2d83bbdcdfec9bcde81ce8d2d89ee"
+            },
+            {
+              "file": "dry-run.log",
+              "bytes": 2156,
+              "sha256": "f5a0ec62cf63e12867c743fd88752dc711915c06de24b9a2369046b499fa6ab8"
+            }
+          ],
+          "artifacts": {
+            "xpi_sha256": "2ae6243fb6912b2e8ec869a110243660b4c4efb151dbc07d84c77111ed9fbe3d",
+            "worker_zip_sha256": "8237773f5c7ea73d923056c12907dfb44138ff4aa47bb3dd8d876bf439d825e4",
+            "knowledge_zip_sha256": "83c700915b0495ff68715ca5e8d1d68727d48eb2aaa56cfc4884949049a9718e"
+          }
+        }
       },
       "blocker": "Required exact-gate evidence or separate acceptance is outstanding.",
-      "next_step": "Complete the budgeted parser fuzz and stale-ID matrix through the exact packaged binaries, with allocation and CPU observations. The lock and full advisory audit identify the zero-advisory dependency graph."
+      "next_step": "Complete the exact stale-ID, allocation and CPU matrices across the packaged surfaces. Retain the verified JSON and dedicated compute boundaries and the audited zero-advisory dependency graph."
     }
   ],
   "packages": [
@@ -25281,6 +25328,62 @@
         "xpi_sha256": "a91f00e658c3ffaf00487ceb6c4831da2907ab8c2888308b95d02fd9ae18f644",
         "worker_zip_sha256": "866e9f3e4bae4c5f4cd98e9cc6931c14792483e206d20b1a9249c8dcd0070a81",
         "knowledge_zip_sha256": "26c5709b145cd28d6eb4115edb6b15f0b0b3c2f5a59cacf98d43a71c8abc8c14"
+      }
+    },
+    {
+      "commit": "0f13eca29d0c5c58c2a6ee387d3c53593c350655",
+      "tree": "82c994959530085ed4d295cb650127c47384f414",
+      "name": "qualify_packaged_json_compute_and_archive_boundaries",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The exact packaged Worker accepted and rejected eight synthetic JSON bodies at the intended 512 KiB boundaries with no pairing state created. The actual bundled compute Worker rejected malformed startup and read frames, passed its existing time and memory controls, and accepted a valid rerun. Twelve archive checks cover truncation prefixes and a valid control. Source Worker integration, typecheck, static mapping, clean package verification and the isolated Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged Firefox qualification remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "g09-bounded-packaged-typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "g09-bounded-packaged-source-worker.log",
+          "bytes": 366,
+          "sha256": "1bbccc25a35eb952b9502a836240a8c4c9972bea1223c3b2f5d1e95c6e3118fb"
+        },
+        {
+          "file": "g09-bounded-archive.log",
+          "bytes": 2044,
+          "sha256": "1c604c791b51446f2e811c3d4f0913c5382f10e0ea0c5f51ffd1897397408c81"
+        },
+        {
+          "file": "g09-bounded-packaged-static.json",
+          "bytes": 266234,
+          "sha256": "6f8f346f64d8f09482ae0fcf0e8e3a8f75877c8b6ef74ea6f19b0120a51383f2"
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "3ab50965542445a21226d0af4edd1da8b404f18b276dbfd5ac0900db59660262"
+        },
+        {
+          "file": "artifacts.log",
+          "bytes": 1577,
+          "sha256": "42e7cb14557a0ca03c203ee1d8dce3c3d4b2d83bbdcdfec9bcde81ce8d2d89ee"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "f5a0ec62cf63e12867c743fd88752dc711915c06de24b9a2369046b499fa6ab8"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "2ae6243fb6912b2e8ec869a110243660b4c4efb151dbc07d84c77111ed9fbe3d",
+        "worker_zip_sha256": "8237773f5c7ea73d923056c12907dfb44138ff4aa47bb3dd8d876bf439d825e4",
+        "knowledge_zip_sha256": "83c700915b0495ff68715ca5e8d1d68727d48eb2aaa56cfc4884949049a9718e"
       }
     }
   ],
