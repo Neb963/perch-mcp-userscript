@@ -1447,6 +1447,12 @@ export class BrowserController {
       return;
     }
     let result: Record<string,unknown>;
+    let verifiedResultEffect=false;
+    const publicationProgress=new Map<number,{known:boolean;uncertain:boolean}>();
+    const knownEffect=()=>!!intent.postResponse||intent.batchPublications?.some(receipt=>receipt.committed.length>0)||
+      [...publicationProgress.values()].some(progress=>progress.known);
+    const uncertainEffect=()=>intent.batchPublications?.some(receipt=>receipt.uncertain.length>0)||
+      [...publicationProgress.values()].some(progress=>progress.uncertain);
     const transferCapture=(data:unknown,index=0)=>uploadCaptureImageResult(data,{
       operation:{operationId,workspaceId:lease.workspaceId,epoch:lease.epoch,
         bindingRevision:lease.bindingRevision,tabInstanceId:this.tabInstanceId},
@@ -1516,6 +1522,14 @@ export class BrowserController {
         await writeJournal(intent);
         trace('EFFECT_PROGRESS');
       },
+      observePublication: progress=>{
+        const segment=intent.segments.at(-1);
+        if(!segment||(segment.kind!=='source-publication'&&segment.kind!=='save'))return;
+        const before=publicationProgress.get(segment.sequence);
+        const known=before?.known===true||progress.state==='COMMITTED_VERIFIED'||progress.committed.length>0;
+        const uncertain=progress.state==='INVOKED_UNSETTLED'||progress.uncertain.length>0;
+        publicationProgress.set(segment.sequence,{known,uncertain});
+      },
       recordPostResponse:async status=>{
         const segment=intent.segments.at(-1);
         if(envelope.tool!=='fetch_url'||segment?.kind!=='public-post'||!Number.isInteger(status)||status<200||status>299)
@@ -1544,9 +1558,10 @@ export class BrowserController {
     try {
       trace('EXECUTION_STARTED');
       let data = await (this.tools?.callDevelopment ? this.tools.callDevelopment(context) : executeDevelopment(context));
-      if(envelope.tool==='workspace_status_verified'||envelope.tool==='generator_info'&&envelope.args.verifySource===true)
+      if(envelope.tool==='workspace_status_verified'||envelope.tool==='generator_info'&&envelope.args.verifySource===true){
         this.sourceReadback={state:'verified',observedAt:Date.now()};
         this.sourceReadbackElapsed=performance.now();
+      }
       if (envelope.tool === 'capture_page_image') {
         // The v2 terminal cannot hold raw image base64. Transfer exactly one
         // bounded screenshot through the original durable 192KiB gateway
@@ -1556,11 +1571,11 @@ export class BrowserController {
       const reported = data as {status?:string; effectState?:string};
       const failure=reported?.status==='PARTIAL'||reported?.status==='UNKNOWN'||reported?.status==='REJECTED'||reported?.status==='CANCELLED'
         ?reported.status:undefined;
-      const knownEffect=intent.postResponse||intent.batchPublications?.some(receipt=>receipt.committed.length>0);
-      const status = failure ? knownEffect?'PARTIAL':failure : 'SUCCEEDED';
+      const status = failure ? knownEffect()?'PARTIAL':uncertainEffect()?'UNKNOWN':failure : 'SUCCEEDED';
       const effectState = status==='PARTIAL'?'PARTIAL':status==='UNKNOWN'?'POSSIBLE':
         status==='REJECTED'||status==='CANCELLED'||envelope.transferRecoveryOnly&&reported?.effectState==='NONE'||
         successfulDevelopmentEffect(envelope.tool,envelope.args,data)==='NONE'?'NONE':'VERIFIED';
+      verifiedResultEffect=effectState==='VERIFIED'||effectState==='PARTIAL';
       result = {operationId,status,effectState,data:new TextEncoder().encode(JSON.stringify(data)).length <= 240_000 ?
         data : {resultAvailability:'TOO_LARGE'}};
       if (status!=='SUCCEEDED') result.error = {code:status==='PARTIAL'?'PARTIAL_EFFECT':status==='UNKNOWN'?'EFFECT_UNKNOWN':status==='CANCELLED'?'CANCELLED':'PROVIDER_REJECTED',
@@ -1572,10 +1587,10 @@ export class BrowserController {
       // Internal storage acknowledgement uncertainty is an unknown effect,
       // not a provider rejection or proof of no mutation.
       const effect=fault instanceof ExecutionError?fault.effectState:undefined;
-      const partial=!!intent.postResponse||intent.batchPublications?.some(receipt=>receipt.committed.length>0)||effect==='PARTIAL';
+      const partial=knownEffect()||verifiedResultEffect||effect==='PARTIAL'||fault instanceof BrowserError&&fault.code==='PARTIAL_EFFECT';
       const code = partial?'PARTIAL_EFFECT':fault?.code==='STORAGE_EFFECT_UNKNOWN'?'EFFECT_UNKNOWN':
         errorCodes.includes(fault?.code as (typeof errorCodes)[number]) ? fault!.code : 'PROVIDER_REJECTED';
-      const unknown = effect==='UNKNOWN'||code==='EFFECT_UNKNOWN'||intent.batchPublications?.some(receipt=>receipt.uncertain.length>0);
+      const unknown = effect==='UNKNOWN'||code==='EFFECT_UNKNOWN'||uncertainEffect();
       const status = partial?'PARTIAL':unknown?'UNKNOWN':code==='CANCELLED'?'CANCELLED':'REJECTED';
       const detail = envelope.tool==='capture_page_image' && code==='UNSUPPORTED_INTERFACE' && error instanceof BrowserError
         ? error.message : 'Scoped operation stopped at '+code+'.';

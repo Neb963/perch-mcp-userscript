@@ -35,6 +35,7 @@ export interface FilesystemCallScope {
   filePublication?:true;
   transferPublication?:TransferPublication;
   beforePublication?: () => Promise<void>;
+  observePublication?: (progress:PublicationProgress)=>void;
   authorizePublication: (value: {digest: string; paths: string[]; expectedSourceRevision?: string;
     expectedLocalRevision?: string; publication?:FilePublication}) => Promise<ActiveSegmentPermit|void>;
 }
@@ -362,6 +363,10 @@ export class FilesystemV2 {
     const prepared:FilePublication={writes:writeDigests,...(before?.nativeRevision?{expectedSourceRevision:before.nativeRevision}:{}),
       expectedLocalRevision:localRevisionValue,...(scope.transferPublication?{transferId:scope.transferPublication.id}:{})};
     const writeSetDigest = await digest(filePublicationPayload(name,prepared));
+    const observe=(progress:PublicationProgress)=>{
+      scope.observePublication?.(progress);
+      observePublication?.(progress);
+    };
     const authorizePublication = async () => {
       await scope.assertCurrent();
       const permit=await scope.authorizePublication({digest:writeSetDigest,paths:writes.map(write=>write.path),
@@ -377,11 +382,11 @@ export class FilesystemV2 {
     };
     if (!native) {
       const localRevision=await this.vfs.writeLocalBatch(writes,localRevisionValue,scope.operationId,scope.assertCurrent,
-        authorizePublication,observePublication,scope.transferPublication);
+        authorizePublication,observe,scope.transferPublication);
       return {status: 'SUCCEEDED', committed: writes.map(write => write.path), localRevision};
     }
     const result=await this.vfs.writeBatch(writes,before!.revision,scope.operationId,scope.assertCurrent,
-      authorizePublication,observePublication,scope.transferPublication);
+      authorizePublication,observe,scope.transferPublication);
     const localRevision = result.status === 'SUCCEEDED'
       ? await this.vfs.localView().then(view => view.revision, () => ({value: null, verified: false, reason: 'READBACK_UNAVAILABLE'}))
       : undefined;

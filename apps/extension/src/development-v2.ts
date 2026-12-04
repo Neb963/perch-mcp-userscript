@@ -9,7 +9,8 @@ import {compactImportPublication} from '../../../packages/contracts/src/import-p
 import { NativeEffectNotInvoked } from './adapter.js';
 import { ExecutionError, type ComputeWorkerClient, type ComputeWrite, type ComputeResult } from './compute.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
-import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes, type NativeIdentity, type NativeSnapshot } from './native-types.js';
+import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes,
+  type NativeIdentity, type NativeSnapshot, type PublicationProgress } from './native-types.js';
 import type { VirtualFileSystem } from './vfs.js';
 import { fetchPublic, validatePublicFetchUrl } from './public-fetch.js';
 import { readPublicGenerator } from './public-generator.js';
@@ -25,6 +26,7 @@ export interface DevelopmentContext {
   assertCurrent: () => Promise<void>;
   permit(kind: SegmentRequest['kind'], digest: string, action?:Partial<SegmentAction>): Promise<ActiveSegmentPermit|void>;
   recordStep(step: Omit<BatchStep, 'result'>): Promise<void>;
+  observePublication?(progress:PublicationProgress):void;
   recordPostResponse?(status:number):Promise<void>;
   recordBatchPublication?(receipt:Omit<BatchPublicationReceipt,'sequence'>):Promise<void>;
   transferCapture?(result:unknown,index:number):Promise<unknown>;
@@ -121,6 +123,7 @@ export async function publishViaRestrictedChannel(opts: {
     await assertCurrent();
     permit?.consume('source-publication');
     onStartPublication();
+    context.observePublication?.({state:'INVOKED_UNSETTLED',committed:[],uncertain:paths});
     let result:{revision?:unknown}|null;
     try {result=await channel(key,{action:'publish',token}) as {revision?:unknown}|null;}
     catch(error){
@@ -130,6 +133,7 @@ export async function publishViaRestrictedChannel(opts: {
     }
     if (typeof result?.revision !== 'string' || !/^\d+:[a-f0-9]{64}$/.test(result.revision))
       throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication acknowledgement is invalid.', 'UNKNOWN');
+    context.observePublication?.({state:'COMMITTED_VERIFIED',committed:paths,uncertain:[],revision:result.revision});
     try { await assertCurrent(); } catch { throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication lost delivery authority.', 'UNKNOWN'); }
     return { revision: result.revision, committed: paths };
   }
@@ -155,7 +159,10 @@ export async function publishViaRestrictedChannel(opts: {
       dispatchConfirmed = true;
     },assertCurrent,alreadyInvoked=>{
       if(alreadyInvoked)permit?.assertCurrent('source-publication');
-      else permit?.consume('source-publication');
+      else {
+        permit?.consume('source-publication');
+        context.observePublication?.({state:'INVOKED_UNSETTLED',committed:[],uncertain:nativeWrites.map(write=>write.path)});
+      }
     });
   } catch (error) {
     if (dispatched && !dispatchConfirmed) {
@@ -176,6 +183,11 @@ export async function publishViaRestrictedChannel(opts: {
       uncertainPaths: nativeWrites.map(w => w.path) }).catch(() => undefined);
     throw new ExecutionError('EFFECT_UNKNOWN', 'Native effect was dispatched; inspect current bytes before retrying.', 'UNKNOWN');
   }
+  if(nativeResult.committed.length){
+    const complete=nativeResult.status==='SUCCEEDED'&&nativeWrites.length===writes.length;
+    context.observePublication?.({state:complete?'COMMITTED_VERIFIED':'PARTIAL_PREFIX',committed:nativeResult.committed,
+      uncertain:nativeResult.uncertainPaths??[],revision:nativeResult.revision});
+  }
   onStartPublication();
   const settleAfterNative = async (allowUncertain?: 'PARTIAL' | 'UNKNOWN', committed?: string[], uncertainPaths?: string[]) => {
     const afterNative = await context.vfs.adapter.snapshot().catch(() => null);
@@ -195,6 +207,7 @@ export async function publishViaRestrictedChannel(opts: {
     if (opts.allowUncertainReadback && nativeWrites.length === writes.length) {
       const settled = await settleAfterNative(nativeResult.status, nativeResult.committed, nativeResult.uncertainPaths).catch(() => null);
       if (settled?.status === 'SUCCEEDED' && typeof settled.revision === 'string' && /^\d+:[a-f0-9]{64}$/.test(settled.revision)) {
+        context.observePublication?.({state:'COMMITTED_VERIFIED',committed:paths,uncertain:[],revision:settled.revision});
         try { await assertCurrent(); } catch { throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication lost delivery authority.', 'UNKNOWN'); }
         return { revision: settled.revision, nativeRevision: settled.nativeRevision, committed: paths };
       }
@@ -216,6 +229,7 @@ export async function publishViaRestrictedChannel(opts: {
     const status = published?.status === 'UNKNOWN' ? 'UNKNOWN' : 'PARTIAL';
     throw new ExecutionError('PARTIAL_EFFECT', 'Native bytes or durable scratch/journal record could not be verified.', status);
   }
+  context.observePublication?.({state:'COMMITTED_VERIFIED',committed:paths,uncertain:[],revision:published.revision});
   try { await assertCurrent(); } catch { throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication lost delivery authority.', 'UNKNOWN'); }
   return { revision: published.revision, nativeRevision: published.nativeRevision, committed: paths };
 }
@@ -237,7 +251,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     ?await context.permit('read-view',await digest(readViewPermitPayload(context.envelope.target,args.access,pins,stepIndex)))
     :undefined;
   await context.assertCurrent();
-  viewPermit?.consume();
+  viewPermit?.consume('read-view');
   // Pure computation and native read-only access do not authorize a private manifest read.
   // Publication needs the local revision, including for native writes.
   const needsLocalView = writeRules.length > 0 || viewRules.some(rule=>!native(rule));
@@ -474,8 +488,10 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   }catch(error){
     // Only immutable local staging was possible. A Worker-reported effect
     // describes its staging acknowledgement, not a committed Workspace effect.
-    if(error instanceof ExecutionError)
-      throw new ExecutionError(error.code,error.message);
+    if((error instanceof ExecutionError||error instanceof BrowserError)&&
+      ['EFFECT_UNKNOWN','PARTIAL_EFFECT','STORAGE_EFFECT_UNKNOWN'].includes(error.code))
+      throw new ExecutionError('COMPUTE_GUEST_ERROR','Compute ended before the host published any staged writes.');
+    if(error instanceof ExecutionError)throw new ExecutionError(error.code,error.message);
     throw error;
   }finally{staged.closed=true;}
   await assertComputeCurrent();
@@ -540,12 +556,14 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     };
     await assertComputeCurrent();
     if(before){
-      const result=await context.vfs.writeBatch(writes,before.revision,context.envelope.operationId,assertComputeCurrent,authorizePublication);
+      const result=await context.vfs.writeBatch(writes,before.revision,context.envelope.operationId,assertComputeCurrent,
+        authorizePublication,context.observePublication);
       if(result.status!=='SUCCEEDED')
         throw new ExecutionError(result.error?.code??'EFFECT_UNKNOWN','Guest publication requires reconciliation.',result.status);
       revision=result.revision;
     }else{
-      const result=await context.vfs.writeLocalBatch(writes,publicationView,context.envelope.operationId,assertComputeCurrent,authorizePublication);
+      const result=await context.vfs.writeLocalBatch(writes,publicationView,context.envelope.operationId,assertComputeCurrent,
+        authorizePublication,context.observePublication);
       revision=result.value;
     }
   }
@@ -801,7 +819,7 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
     args.generators):undefined;
   const revision = await context.vfs.publishImportedFiles(names, imports, local!.revision.value,
     context.envelope.operationId,context.assertCurrent,
-    ()=>context.permit('source-publication',publicationDigest,resultPublication?{resultPublication}:undefined));
+    ()=>context.permit('source-publication',publicationDigest,resultPublication?{resultPublication}:undefined),context.observePublication);
   return {imports:revisions,localRevision:revision};
   } finally {
     if (writePrivate && privateKey && privateToken && !publicationStarted)
@@ -816,10 +834,11 @@ export function successfulDevelopmentEffect(tool:string,args:Record<string,unkno
   if(!Object.hasOwn(developmentToolArgs,tool))return 'KNOWN';
   if(!hasEffectV2(tool as keyof typeof developmentToolArgs,args))return 'NONE';
   if(result&&typeof result==='object'){
-    const receipt=result as {effectState?:unknown;filesWritten?:unknown;effects?:unknown};
+    const receipt=result as {effectState?:unknown;filesWritten?:unknown;effects?:unknown;committed?:unknown};
     if(tool==='batch'&&receipt.effectState==='NONE')return 'NONE';
     if(tool==='execute_js'&&Array.isArray(receipt.filesWritten)&&receipt.filesWritten.length===0&&
       Array.isArray(receipt.effects)&&receipt.effects.length===0)return 'NONE';
+    if(tool==='save_generator'&&Array.isArray(receipt.committed)&&receipt.committed.length===0)return 'NONE';
   }
   return 'KNOWN';
 }
@@ -875,6 +894,7 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     operationKey:operation.operationKey,
     transferRecoveryOnly: operation.transferRecoveryOnly,
     assertCurrent:context.assertCurrent,
+    observePublication:action.observePublication,
     ...(publication==='file'&&operation.filePublicationVersion===1||
       publication==='result'&&operation.resultPublicationVersion===1?{filePublication:true}:{}),
     authorizePublication: input=>action.permit('source-publication',input.digest,
@@ -932,7 +952,8 @@ function stepFailure(error: unknown, effectCapable = false): Pick<BatchStep, 'st
   const typed = error instanceof BrowserError || error instanceof ExecutionError;
   const rawCode = typed ? error.code : 'PROVIDER_REJECTED';
   const code = rawCode === 'STORAGE_EFFECT_UNKNOWN' ? 'EFFECT_UNKNOWN' : rawCode;
-  if (error instanceof ExecutionError && error.effectState === 'PARTIAL') {
+  if (error instanceof ExecutionError && error.effectState === 'PARTIAL' ||
+      error instanceof BrowserError && code==='PARTIAL_EFFECT') {
     return {status: 'PARTIAL', effectState: 'PARTIAL', code};
   }
   if (error instanceof ExecutionError && error.effectState === 'UNKNOWN' ||

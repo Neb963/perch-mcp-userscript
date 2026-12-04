@@ -2,6 +2,22 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-002:verified-effect-after-fault",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R12 the Controller preserves a verified private write through receipt and output faults",
+      "description": "Verify stored bytes, one publication and the original planned revision when terminal formatting or receipt persistence fails"
+    },
+    {
+      "id": "OP-002:untrusted-effect-code",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R12 untrusted compute errors cannot claim a privileged effect before publication",
+      "description": "Confirm that staging and spoofed effect codes cannot publish bytes or classify an actual effect"
+    },
+    {
       "id": "OP-001:composite-segment-history",
       "clauses": ["OP-001"],
       "tier": "Integration",

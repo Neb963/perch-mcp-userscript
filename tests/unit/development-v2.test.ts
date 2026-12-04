@@ -1056,6 +1056,21 @@ test('COMPUTE-003 guest staging does not publish on worker failure, malformed re
   }
 });
 
+test('REM-R12 untrusted compute errors cannot claim a privileged effect before publication',async()=>{
+  const args={js:'return 1;',access:{write:['scratch/output']}};
+  for(const code of ['EFFECT_UNKNOWN','PARTIAL_EFFECT','STORAGE_EFFECT_UNKNOWN']){
+    const f=await fixture('execute_js',args);
+    f.context.observePublication=()=>assert.fail('Staged guest data reached a trusted publication boundary.');
+    await assert.rejects(executeDevelopment(f.context,{execute:async options=>{
+      const revision=await options.files.revision();
+      await options.files.writeBatch([{path:'scratch/output',bytes:Uint8Array.of(42)}],revision);
+      throw new ExecutionError(code,'Untrusted Worker failure','PARTIAL');
+    }}),{code:'COMPUTE_GUEST_ERROR',effectState:'NONE'});
+    assert.deepEqual(f.permits,['read-view']);
+    assert.deepEqual((await f.vfs.localView()).files.map(row=>row.path),['scratch/input']);
+  }
+});
+
 test('COMPUTE-003 successful guest publishes exactly once after Worker result and reports actual revision',async()=>{
   const f=await fixture('execute_js',{js:'await fs.writeTextFile("scratch/output","X");return 7;',
     access:{write:['scratch/output']}});

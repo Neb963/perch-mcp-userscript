@@ -5,6 +5,7 @@ import {
   type AdditionalTools,
 } from "../../apps/extension/src/controller.js";
 import { RuntimeTools } from "../../apps/extension/src/runtime-tools.js";
+import { executeDevelopment } from '../../apps/extension/src/development-v2.js';
 import { ExecutionError } from "../../apps/extension/src/compute.js";
 import { NativeAdapter } from "../../apps/extension/src/adapter.js";
 import { GatewayTransport } from "../../apps/extension/src/transport.js";
@@ -419,6 +420,49 @@ test("controller preserves explicit no-effect timeout without falsely assuming u
   };
   assert.equal(result.status, "REJECTED");
   assert.equal(result.effectState, "NONE");
+});
+
+test('REM-R12 the Controller preserves a verified private write through receipt and output faults',async()=>{
+  for(const fault of ['receipt','format'] as const){
+    class ObservedStore extends MemoryStore {
+      rootWrites=0;
+      override async set<T>(key:string,value:T):Promise<void>{
+        if(fault==='receipt'&&key.includes(':journal:')&&value&&typeof value==='object'&&'state' in value&&value.state==='SUCCEEDED')
+          throw new Error('Synthetic loss of the file journal write after readback.');
+        if(key.endsWith(':root:local'))this.rootWrites++;
+        await super.set(key,value);
+      }
+    }
+    const store=new ObservedStore();
+    const h=harness({store,callDevelopment:async context=>{
+      const verified=await executeDevelopment(context);
+      return fault==='format'?{...verified as object,toJSON(){throw new Error('Synthetic result formatting failure.');}}:verified;
+    }});
+    const vfs=await VirtualFileSystem.openBound(h.internal.vfs.adapter,store,{workspaceId:h.lease.workspaceId,
+      installationId:'installation',assignmentGeneration:1,bindingGeneration:1,epoch:h.lease.epoch,
+      generatorId:'native-id',draftId:''},{assertCurrent:()=>undefined});
+    h.internal.vfs=vfs;
+    const operationId=crypto.randomUUID(),path='scratch/effect.txt',content='verified fixture bytes';
+    await h.internal.execute(h.envelope({operationId,tool:'write',permissions:['READ_SOURCE','WRITE_SOURCE'],
+      args:{files:[{path,encoding:'utf8',content,ifAbsent:true}]}}),h.lease);
+    const result=h.replies.at(-1)?.result as {status:string;effectState:string;error?:{code:string}};
+    assert.equal(result.status,'PARTIAL');
+    assert.equal(result.effectState,'PARTIAL');
+    assert.equal(result.error?.code,'PARTIAL_EFFECT');
+    assert.equal(store.rootWrites,1);
+    const view=await vfs.localView();
+    assert.equal(new TextDecoder().decode(await view.read(path)),content);
+    const [journalKey]=await store.list().then(keys=>keys.filter(key=>key.startsWith(`${vfs.prefix}:journal:`)));
+    assert.ok(journalKey);
+    const publication=await store.get<{state:string;plannedLocalRevision:string;gatewayOperationId:string}>(journalKey);
+    assert.equal(publication?.gatewayOperationId,operationId);
+    assert.equal(publication?.plannedLocalRevision,view.revision.value);
+    assert.equal(publication?.state,fault==='receipt'?'INTENT':'SUCCEEDED');
+    const retained=await store.get<{status:string;segments:unknown[]}>(`${vfs.prefix}:operation:${operationId}`);
+    assert.equal(retained?.status,'PARTIAL');
+    assert.equal(retained?.segments.length,1);
+    assert.equal(h.tabCalls.filter(call=>call.path==='/api/v1/tab/segment').length,1);
+  }
 });
 
 test("controller preserves partial and unknown effect states cleanly", async () => {

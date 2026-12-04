@@ -25,6 +25,7 @@ function validatePublicationManifest(files:Record<string,unknown>):void {
 }
 export interface Journal { id: string; state: 'INTENT' | 'DISPATCHED' | 'SUCCEEDED' | 'PARTIAL' | 'UNKNOWN' | 'REJECTED'; paths: string[]; baseRevision: string; checkpointId?: string; kind?: 'SOURCE'|'IMPORT'|'SAVE'; createdAt: number; resolvedByOperator?: boolean; inspectedRevision?: string; resolvedAt?: number; operatorEvidence?: string;
   gatewayOperationId?: string; plannedHash?: string; plannedPaths?: Record<string,string|null>; identity?: NativeIdentity;
+  plannedLocalRevision?:string;
   committed?: string[]; uncertainPaths?: string[]; verifiedNativeRevision?: string;
   resolvedByReadback?: boolean; resolutionMode?: 'VERIFIED_INTENDED_BYTES'|'ADOPTED_CURRENT_SAVED_SOURCE'|'ADOPTED_CURRENT_DRAFT'|'ADOPTED_CURRENT_IMPORT_CACHE'|'SUPERSEDED_BINDING';
 }
@@ -320,6 +321,7 @@ export async function publishBoundImportedFiles(
   gatewayOperationId: string | undefined,
   assertOperationCurrent?: AssertOperationCurrent,
   authorizePublication?:AuthorizePublication,
+  observePublication?:ObservePublication,
 ) {
   const prefixes = slugs.map(slug => {
     if (!/^[a-z0-9][a-z0-9-]{0,119}$/.test(slug)) throw new BrowserError('INVALID_INPUT', 'Invalid import Slug.');
@@ -349,7 +351,8 @@ export async function publishBoundImportedFiles(
     }
     writes.push({ path, bytes });
   }
-  return publishBoundPrivateFiles(chunks, writes, expectedLocalRevision, gatewayOperationId, 'IMPORT', assertOperationCurrent,authorizePublication);
+  return publishBoundPrivateFiles(chunks,writes,expectedLocalRevision,gatewayOperationId,'IMPORT',
+    assertOperationCurrent,authorizePublication,observePublication);
 }
 
 /** Internal publication primitive. Only an independently authorized, serialized
@@ -390,10 +393,11 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
   const expectedResultRevision = local.generation + ':' + expectedHash;
   const journal: Journal = {id: crypto.randomUUID(), kind, state: 'INTENT',
     paths: writes.map(write => write.path), baseRevision: expectedLocalRevision, createdAt: Date.now(),
-    gatewayOperationId};
+    gatewayOperationId,plannedLocalRevision:expectedResultRevision};
   const key = scope.epochPrefix + ':journal:' + journal.id;
   await store.set(key, journal);
   let started = false;
+  let verified=false;
   let permit:ActiveSegmentPermit|void;
   try {
     await chunks.put('local', utf8.encode(JSON.stringify(local)), async () => {
@@ -418,6 +422,7 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
       if (write.bytes === null ? file !== undefined : file?.sha256 !== await digest(write.bytes))
         throw new BrowserError('EFFECT_UNKNOWN', 'Binding local readback differs from planned bytes.');
     }
+    verified=true;
     observePublication?.({state:'COMMITTED_VERIFIED',committed:journal.paths,uncertain:[],revision:updated.revision.value});
     const terminal: Journal = {...journal, state: 'SUCCEEDED', inspectedRevision: updated.revision.value};
     try { await store.set(key, terminal); }
@@ -428,7 +433,9 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
     }
     return updated.revision;
   } catch (error) {
+    if(verified)throw new BrowserError('PARTIAL_EFFECT','The independently verified private publication receipt could not be persisted.');
     const known = !started || error instanceof BindingPublicationRejected;
+    if(known)observePublication?.({state:'NOT_INVOKED',committed:[],uncertain:[]});
     if(known)observePublication?.({state:'NOT_INVOKED',committed:[],uncertain:[]});
     const persisted = await store.set(key, {...journal, state: known ? 'REJECTED' : 'UNKNOWN'})
       .then(() => true, () => false);
@@ -533,11 +540,13 @@ export class VirtualFileSystem {
       assertOperationCurrent,authorizePublication,observePublication,transfer);
   }
   async publishImportedFiles(slugs: readonly string[], files: Record<string,Uint8Array>, expectedLocalRevision: string,
-      gatewayOperationId: string, assertOperationCurrent?: AssertOperationCurrent,authorizePublication?:AuthorizePublication) {
+      gatewayOperationId: string, assertOperationCurrent?: AssertOperationCurrent,authorizePublication?:AuthorizePublication,
+      observePublication?:ObservePublication) {
     return this.serial(async()=>{
       if(!this.scope||!(this.chunks instanceof BoundObjectStore))
         throw new BrowserError('INCOMPATIBLE_VERSION','Binding-local write requires a scoped store.');
-      const revision=await publishBoundImportedFiles(this.chunks,slugs,files,expectedLocalRevision,gatewayOperationId,assertOperationCurrent,authorizePublication);
+      const revision=await publishBoundImportedFiles(this.chunks,slugs,files,expectedLocalRevision,gatewayOperationId,
+        assertOperationCurrent,authorizePublication,observePublication);
       this.scheduleRetentionMaintenance();
       return revision;
     });
@@ -702,6 +711,10 @@ export class VirtualFileSystem {
       return { status: 'SUCCEEDED', revision: after.revision, committed: writes.map(w => w.path),
         ...(this.scope?{nativeRevision:after.nativeRevision}:{}) };
     } catch (error) {
+      if(privatePublicationVerified)return {status:'PARTIAL',revision:journal.inspectedRevision??before.revision,
+        committed:journal.paths,...(this.scope?{nativeRevision:journal.verifiedNativeRevision}:{}),
+        error:{code:'PARTIAL_EFFECT',message:'The verified publication receipt could not be persisted.',
+          recovery:'Keep the original checkpoint and verify the current Workspace before making another change.'}};
       const privateRejected = error instanceof BindingPublicationRejected;
       if (privateRejected && !nativeWrites.length) {
         journal.state='REJECTED';
@@ -710,11 +723,11 @@ export class VirtualFileSystem {
         throw error; // Native MutationResult describes dispatched effects only.
       }
       journal.state = nativeWrites.length ? 'PARTIAL' : 'UNKNOWN';
-      journal.committed = privatePublicationVerified ? [...nativeResult.committed, ...privatePaths] : nativeResult.committed;
-      journal.uncertainPaths = privatePublicationAttempted && !privatePublicationVerified && !privateRejected ? privatePaths : undefined;
+      journal.committed = nativeResult.committed;
+      journal.uncertainPaths = privatePublicationAttempted && !privateRejected ? privatePaths : undefined;
       await this.store.set(key,journal).catch(() => undefined);
       return { status: journal.state, revision: before.revision,
-        committed: privatePublicationVerified ? [...nativeResult.committed, ...privatePaths] : nativeResult.committed,
+        committed: nativeResult.committed,
         ...(journal.uncertainPaths ? {uncertainPaths: journal.uncertainPaths} : {}),
         error: { code: 'PARTIAL_EFFECT', message: 'Native bytes or durable terminal record could not be verified.',
           recovery: 'The journal retains planned byte hashes. Read-only reconciliation can settle an exact match.' } };

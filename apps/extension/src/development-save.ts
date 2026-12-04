@@ -55,7 +55,7 @@ export async function saveDevelopment(args: Record<string,unknown>, context: Dev
   const row = await context.vfs.prepareSaveCheckpoint({id:operationId,gatewayOperationId:operationId,
     state:'INTENT',kind:'SAVE',paths:Object.keys(intended.files),baseRevision:intended.revision,
     createdAt:Date.now(),identity:intended.identity,plannedHash:intended.revision});
-  let dispatched = false;
+  let dispatched = false,verified=false;
   let permit:ActiveSegmentPermit|void;
   try {
     const result = await adapter.save(intended.revision,{
@@ -68,13 +68,21 @@ export async function saveDevelopment(args: Record<string,unknown>, context: Dev
         await context.vfs.persistSaveJournal({...row,state:'DISPATCHED'});
         dispatched = true;
       },
-      beforeInvoke:()=>permit?.consume('save'),
+      beforeInvoke:()=>{
+        permit?.consume('save');
+        context.observePublication?.({state:'INVOKED_UNSETTLED',committed:[],uncertain:row.paths});
+      },
     });
+    if(result.status==='SUCCEEDED'&&result.committed.length){
+      verified=true;
+      context.observePublication?.({state:'COMMITTED_VERIFIED',committed:result.committed,uncertain:[],revision:result.revision});
+    }
     await context.vfs.persistSaveJournal({...row,state:result.status});
     if (result.status === 'SUCCEEDED') await context.vfs.settleCheckpointRetention().catch(() => undefined);
     return {...result,sourceRevision:{value:intended.revision,verified:true},
       savedRevision:{value:result.status==='SUCCEEDED'?result.revision:null,verified:result.status==='SUCCEEDED'}};
   } catch (error) {
+    if(verified)throw new BrowserError('PARTIAL_EFFECT','The independently verified native Save receipt could not be persisted.');
     const noNativeEffect = error instanceof NativeEffectNotInvoked || !dispatched;
     const persisted = await context.vfs.persistSaveJournal({...row,state:noNativeEffect?'REJECTED':'UNKNOWN'})
       .then(() => true, () => false);
