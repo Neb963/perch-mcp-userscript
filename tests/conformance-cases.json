@@ -3491,6 +3491,22 @@
       "description": "Integration conformance verification for SCOPE-006:lease-fencing"
     },
     {
+      "id": "SCOPE-006:preflight-generation",
+      "clauses": ["SCOPE-006"],
+      "tier": "Unit",
+      "file": "tests/unit/connection-claim.test.ts",
+      "name": "REM-R01 in-flight preflight cannot claim after the captured connection retires",
+      "description": "Release a suspended native preflight after the original poll retires and assert no new claim or connection status publication."
+    },
+    {
+      "id": "SCOPE-006:preserve-working-connection",
+      "clauses": ["SCOPE-006"],
+      "tier": "Unit",
+      "file": "tests/unit/connection-claim.test.ts",
+      "name": "REM-R01 failed preflight leaves the original working generation and lease in place",
+      "description": "Queue overlapping native preflights and ensure the replacement failure retains the original connection status and lease."
+    },
+    {
       "id": "SCOPE-007:background-workspace-stop",
       "clauses": ["SCOPE-007"],
       "tier": "Unit",

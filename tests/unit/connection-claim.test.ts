@@ -171,7 +171,7 @@ test('REM-R01 malformed claim expiry, revision and permissions cannot publish a 
  }
 });
 
-test('REM-R01 failed preflight leaves the original working generation and lease in place',async()=>{
+test('REM-R01 failed preflight leaves the original working generation and lease in place',async t=>{
  const f=fixture(false);
  const lease={workspaceId:'old-workspace',epoch:7,bindingRevision:2,tabInstanceId:f.controller.tabInstanceId,
    leaseCredential:'old-lease',expiresAt:Date.now()+120000,permissions:['READ_SOURCE']};
@@ -179,7 +179,14 @@ test('REM-R01 failed preflight leaves the original working generation and lease 
    updateStatus(state:{connection:string;workspace:string}):void};
  internal.lease=lease;internal.stopped=false;internal.connectionGeneration=7;
  internal.updateStatus({connection:'connected',workspace:'old-workspace'});
+ let completeObsolete!:()=>void;
+ const obsoleteProbe=new Promise<{ready:boolean}>(resolve=>{completeObsolete=()=>resolve({ready:false});});
+ t.mock.method(f.controller.adapter,'probe',()=>obsoleteProbe);
+ const obsolete=f.controller.attach(f.workspace);
+ t.mock.method(f.controller.adapter,'probe',async()=>({ready:false}));
  await assert.rejects(f.controller.attach(f.workspace),{code:'NATIVE_EDITOR_NOT_READY'});
+ completeObsolete();
+ await obsolete;
  assert.equal(internal.connectionGeneration,7);
  assert.equal(internal.lease,lease);
  assert.equal(internal.stopped,false);
@@ -229,6 +236,43 @@ test('REM-R01 a stale poll cannot publish state or fetch with the replacement le
  assert.deepEqual(f.paths,['/api/v1/tab/poll']);
  assert.deepEqual(f.states,[]);
  assert.equal(newer.expiresAt,old.expiresAt);
+});
+
+test('REM-R01 in-flight preflight cannot claim after the captured connection retires',async t=>{
+ const f=fixture();
+ let rejectPoll!:(error:TransportError)=>void;
+ const poll=new Promise<never>((_,reject)=>{rejectPoll=reject;});
+ let released!:()=>void;
+ const originalReleased=new Promise<void>(resolve=>{released=resolve;});
+ const claims:string[]=[];
+ f.transport.tab=async(path,_body,credential)=>{
+   if(path==='/api/v1/tab/claim'){
+     claims.push(path);
+     if(claims.length>1)throw new TransportError('TAB_BUSY','The fixture admits only the original claim.',409);
+     return {workspaceId:'w',epoch:1,bindingRevision:1,tabInstanceId:f.controller.tabInstanceId,
+       leaseCredential:'original',expiresAt:Date.now()+120000,permissions:['READ_SOURCE']};
+   }
+   if(path==='/api/v1/tab/poll')return poll;
+   assert.equal(path,'/api/v1/tab/release');
+   assert.equal(credential,'original');
+   released();
+   return {ok:true};
+ };
+ await f.controller.attach(f.workspace);
+ const ready=await f.controller.adapter.probe();
+ let finishProbe!:(value:Awaited<ReturnType<NativeAdapter['probe']>>)=>void;
+ const probe=new Promise<Awaited<ReturnType<NativeAdapter['probe']>>>(resolve=>{finishProbe=resolve;});
+ t.mock.method(f.controller.adapter,'probe',()=>probe);
+ const candidate=f.controller.attach(f.workspace);
+ rejectPoll(new TransportError('REVOKED','Original session retired.',403));
+ await originalReleased;
+ const offline=f.states.at(-1);
+ assert.equal(offline?.connection,'offline');
+ finishProbe(ready);
+ await candidate;
+ assert.equal(claims.length,1);
+ assert.equal(f.states.at(-1),offline);
+ assert.equal(f.controller.diagnostics().leasePresent,false);
 });
 
 test('REM-R01 an obsolete renewal neither blocks nor clears a replacement renewal',async()=>{

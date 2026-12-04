@@ -207,18 +207,16 @@ export class BrowserController {
       throw Object.assign(new Error("Finish the active operation before changing the editor connection."), {code: "TAB_BUSY"});
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId))
       throw Object.assign(new Error("Choose a valid Workspace."), {code: "INVALID_INPUT"});
-    const previousStatus = this.currentStatus;
     const working=this.lease,workingIdentity=this.identity;
     const attempt = ++this.attachGeneration;
-    let claimGeneration:number|undefined;
+    let claimGeneration=this.connectionGeneration;
     let provisional:Lease|undefined;
     let published=false;
-    const currentAttempt=()=>!signal?.aborted&&attempt===this.attachGeneration&&
-      (claimGeneration===undefined||this.connectionGeneration===claimGeneration);
+    const currentAttempt=()=>!signal?.aborted&&attempt===this.attachGeneration&&this.connectionGeneration===claimGeneration;
     let stage = "NATIVE_EDITOR";
     this.lastAttachCode = null;
     this.lastAttachStage = stage;
-    this.updateStatus({connection: "connecting", workspace: workspaceId,
+    if(!working)this.updateStatus({connection: "connecting", workspace: workspaceId,
       reason: "Checking current native editor before acquiring its lease."});
     try {
       // Read-only preflight BEFORE releasing any existing lease: a missing
@@ -464,7 +462,7 @@ export class BrowserController {
       // A failed preflight never evicts an unrelated healthy lease.
       const failedStatus:ControllerStatus={connection:blocked?"blocked":"offline",workspace:workspaceId,reason};
       if(published)await this.retireConnection(false,failedStatus);
-      else this.updateStatus(this.lease?{...previousStatus,reason}:failedStatus);
+      else this.updateStatus(this.lease?{...this.currentStatus,reason}:failedStatus);
       throw error;
     }
   }
