@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "b7d0af713228d3cb8484be20a807ebed73060e0f",
-    "tree": "96bcc6bad9513bc722498f7452066fae909edb87"
+    "commit": "c4586c15353a9142e603206937c9a77eb7e6e900",
+    "tree": "5d60e5d10c7191a9f6e5af89d842164c7087b040"
   },
   "release": {
     "merged": false,
@@ -8259,7 +8259,8 @@
         "b020f6b2c241a583d2f18d4fdb538334fa6ec03d",
         "5f916c38d19e34a5fc739ded650c9690f37e50ab",
         "9fe89aa94b0ea0cee0a6820e454b8e384db429fd",
-        "b7d0af713228d3cb8484be20a807ebed73060e0f"
+        "b7d0af713228d3cb8484be20a807ebed73060e0f",
+        "c4586c15353a9142e603206937c9a77eb7e6e900"
       ],
       "regression_namespace": "REM-R09",
       "acceptance": "Expire list_files, generator_info, read, verified status and pure compute at each stage; they must not prevent a safe replacement lease or later mutation after plan validation. Expire write, POST, page_eval and Save after possible invocation; Holds must remain. Test mixed batches and viewport parity across every index. Historical rows without sufficient proof must not auto-clear. Test capture privacy denial independently of Hold status, scratch GET/publication, all-read versus mixed batch, and both projection modes. Compare canonical terminal records before and after the policy migration.",
@@ -8268,7 +8269,7 @@
         "R15"
       ],
       "external_blocker": null,
-      "next_step": "Complete the Registry consumed-witness and original browser journal proof checks for a locally verified dry-run row. Missing or contradictory authority keeps the original Hold and reservation. Prove an append-only policy record, exact reservation release and refresh of both index authorities and Activity before activating any migration.",
+      "next_step": "Complete the original browser journal proof checks for a locally and Registry-verified dry-run row. Missing or contradictory authority keeps the original Hold and reservation. Prove an append-only policy record, exact reservation release and refresh of both index authorities and Activity before activating any migration.",
       "baseline_source_locations": [
         {
           "path": "packages/contracts/src/effect-policy.ts",
@@ -8289,7 +8290,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 115 sealed-plan and exposure checks passed. Workerd consumed an actual permit and lost its reply. Explicit non-exposure yields REJECTED/NONE and one terminal notice releases the original reservation. Predecessor ambiguity and possibly exposed mutation retain their Holds. The next 141-check run passed shared Hold policy, read-only replacement writer and pure timeout projection, with three native controls and two final focused reruns.  The prior candidate failed both read-only regressions. The static auditor rejected a duplicate case selector and accepted the corrected shared mapping. Prospective Workspaces, Registry notices, Activity prioritization and Operator blockers use the same policy. Dry-run historical proof, append-only reclassification, and complete predecessor projection backfill remain open. The new Registry witness preserves the exact consumed permit and terminal receipt digest in the retained uncertain notice when the original scope matches. The Workerd regression failed at the preceding checkpoint and passed with all 60 focused cases after the repair. Terminal authorization, original outcome and reservation are preserved; Activity receives no witness bytes. Three historical dry-run cases reproduced the missing review on the preceding source. All 73 focused actual Workerd/SQLite and planner tests passed after implementation. Both storage modes paginate 20 retained Holds across two pages, preserve original bytes and the reservation, and reread the same page after restart. An independently seeded original argument snapshot verifies the exact retained receipt and plan while keeping the Hold. Unauthorized and duplicate-cursor requests fail. Typecheck, clean build, verified package contents and Worker dry run passed.",
+        "observed": "All 115 sealed-plan and exposure checks passed. Workerd consumed an actual permit and lost its reply. Explicit non-exposure yields REJECTED/NONE and one terminal notice releases the original reservation. Predecessor ambiguity and possibly exposed mutation retain their Holds. The next 141-check run passed shared Hold policy, read-only replacement writer and pure timeout projection, with three native controls and two final focused reruns.  The prior candidate failed both read-only regressions. The static auditor rejected a duplicate case selector and accepted the corrected shared mapping. Prospective Workspaces, Registry notices, Activity prioritization and Operator blockers use the same policy. Dry-run historical proof, append-only reclassification, and complete predecessor projection backfill remain open. The new Registry witness preserves the exact consumed permit and terminal receipt digest in the retained uncertain notice when the original scope matches. The Workerd regression failed at the preceding checkpoint and passed with all 60 focused cases after the repair. Terminal authorization, original outcome and reservation are preserved; Activity receives no witness bytes. Three historical dry-run cases reproduced the missing review on the preceding source. All 73 focused actual Workerd/SQLite and planner tests passed after implementation. Both storage modes paginate 20 retained Holds across two pages, preserve original bytes and the reservation, and reread the same page after restart. An independently seeded original argument snapshot verifies the exact retained receipt and plan while keeping the Hold. Unauthorized and duplicate-cursor requests fail. Typecheck, clean build, verified package contents and Worker dry run passed. The dry run now compares the locally verified original receipt to its matching Registry terminal notice and consumed dispatch witness. All four focused Workerd tests passed. A changed mutation segment reports contradictory proof, and a predecessor notice without a witness reports missing proof. A matching witness still requires the original browser journal. The review did not rewrite the receipt, affect the reservation or activate reclassification.",
         "runs": [
           {
             "file": "r09-no-exposure-first.tap",
@@ -8473,6 +8474,19 @@
             "file": "r09-dry-review-worker.log",
             "bytes": 2264,
             "sha256": "d0fc6020dfd195492daa67826914211807071fbb303dd3428f765dfbb2e00620"
+          },
+          {
+            "file": "r09-registry-proof-final.log",
+            "bytes": 1097,
+            "sha256": "fe20ec0d25f88b8907a4693293d9a86f4b243483b30f6ec4d70ea784b21bd0f7",
+            "counts": {
+              "tests": 4,
+              "pass": 4,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -8559,10 +8573,10 @@
           "requirement": "For historical read-only Holds, reclassify only when immutable tool/args, plan reconstruction and all available segment/journal evidence prove no mutation-capable segment.",
           "status": "partial",
           "commit_refs": "R09.commits",
-          "implementation_evidence": "The authenticated storage-migration review scans a bounded canonical page in either SQLite authority and checks immutable arguments, reconstructed effect plan and the exact terminal receipt. Missing or contradictory data preserves the Hold.",
+          "implementation_evidence": "The authenticated storage-migration review scans a bounded canonical page in either SQLite authority and checks immutable arguments, reconstructed effect plan and the exact terminal receipt. Missing or contradictory data preserves the Hold. Local matches also verify the original Registry receipt, consumed permit and recorded segment kinds before reporting that browser journal proof is required.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R09.verification",
-          "blocker": "Registry witness and browser journal proof, durable reclassification and projection verification remain open.",
+          "blocker": "Original browser journal proof, durable reclassification and projection verification remain open.",
           "next_step": "R09.next_step"
         },
         {
@@ -8581,10 +8595,10 @@
           "requirement": "Missing/contradictory evidence keeps the Hold.",
           "status": "partial",
           "commit_refs": "R09.commits",
-          "implementation_evidence": "The authenticated storage-migration review scans a bounded canonical page in either SQLite authority and checks immutable arguments, reconstructed effect plan and the exact terminal receipt. Missing or contradictory data preserves the Hold.",
+          "implementation_evidence": "The authenticated storage-migration review scans a bounded canonical page in either SQLite authority and checks immutable arguments, reconstructed effect plan and the exact terminal receipt. Missing or contradictory data preserves the Hold. Local matches also verify the original Registry receipt, consumed permit and recorded segment kinds before reporting that browser journal proof is required.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R09.verification",
-          "blocker": "Registry witness and browser journal proof, durable reclassification and projection verification remain open.",
+          "blocker": "Original browser journal proof, durable reclassification and projection verification remain open.",
           "next_step": "R09.next_step"
         },
         {
@@ -21905,6 +21919,35 @@
         "xpi_sha256": "62257ac4eab463b9cecf3674e7fab5eafc03e4494bd45278b5bd341123396317",
         "worker_zip_sha256": "3791f48928ca86723dcea0d47393946cfe93a46c2daf86283b4566932f1e61e8"
       }
+    },
+    {
+      "commit": "c4586c15353a9142e603206937c9a77eb7e6e900",
+      "tree": "5d60e5d10c7191a9f6e5af89d842164c7087b040",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "r09-registry-proof-final.log"
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact Browser inventory pending"
+      },
+      "release_eligible": false,
+      "name": "historical_hold_registry_witness_review",
+      "evidence": [
+        {
+          "file": "r09-registry-proof-final.log",
+          "bytes": 1097,
+          "sha256": "fe20ec0d25f88b8907a4693293d9a86f4b243483b30f6ec4d70ea784b21bd0f7",
+          "counts": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
     }
   ]
 }
