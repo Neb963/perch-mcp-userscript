@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "a80ea8815ec81ff3a634526b500856b6bafcde78",
-    "tree": "0cf6ea1f3256476dbe3b445d0c26d6a0f2cdd7bc"
+    "commit": "dc92143a0b13c964d822bbad34e0bb136d352092",
+    "tree": "e610d89fb4410018dce9053cbbb02644d3f1299a"
   },
   "release": {
     "merged": false,
@@ -1879,7 +1879,8 @@
         "5bcc4d9f8a7858ebb99fa284b96a6fbbaa1aef98",
         "f2ea4cc7c8d5fb9ecca084fdac13fe69066d29bc",
         "ca856f3aba695b5df2017e5042a2f145b0739410",
-        "c3612cc885f1f61de1250f5dabd55019066b3823"
+        "c3612cc885f1f61de1250f5dabd55019066b3823",
+        "dc92143a0b13c964d822bbad34e0bb136d352092"
       ],
       "regression_namespace": "REM-R66",
       "acceptance": "Inject one failure at each boundary and reconstruct its causal path from sanitized export without a debugger. Verify LOCAL_STOPPED and all v2 error codes survive. Redaction fixtures containing credentials/source/pixels must never appear. Telemetry failure cannot change the canonical result.",
@@ -1911,7 +1912,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Focused controls passed for redaction, bounded traces, export, durable-stage correlation and strict durability errors. The segment sequence correlates the issued authority with its single invocation. Fifty-five additional checks verify fixed Stop, unload, binding mismatch and revocation causes, an exact shared canonical receipt digest and the Workerd Activity acknowledgement fault retaining one durable terminal outcome. The full failure-path matrix, including privileged background completion diagnostics, remains open. Missing A01 incident inputs cannot establish its historical initiating cause. The privileged Firefox outbox now records its original Operation and session, fixed receipt failure causes, bounded recovery decisions, and the verified acknowledgement before and after the acknowledgement commit. Setup exports the bounded observed trace under the existing owner sender check. The new trace regression failed at the previous source and passed with the R14 and R01 controls in the 60-case focused run.",
+        "observed": "Focused controls passed for redaction, bounded traces, export, durable-stage correlation and strict durability errors. The segment sequence correlates the issued authority with its single invocation. Fifty-five additional checks verify fixed Stop, unload, binding mismatch and revocation causes, an exact shared canonical receipt digest and the Workerd Activity acknowledgement fault retaining one durable terminal outcome. The full failure-path matrix, including privileged background completion diagnostics, remains open. Missing A01 incident inputs cannot establish its historical initiating cause. The privileged Firefox outbox now records its original Operation and session, fixed receipt failure causes, bounded recovery decisions, and the verified acknowledgement before and after the acknowledgement commit. Setup exports the bounded observed trace under the existing owner sender check. The new trace regression failed at the previous source and passed with the R14 and R01 controls in the 60-case focused run. The baseline deadline alarm left only an Activity acknowledgement trace. The repaired alarm records the exact canonical terminal receipt and fixed cause after commit, sharing request correlation when a scoped route settles the deadline. The injected rolled-back write produced no terminal event. The retry produced one terminal event and one matching acknowledgement. All 74 focused checks and typecheck passed.",
         "runs": [
           {
             "file": "r66-diagnostics.tap",
@@ -2023,6 +2024,32 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r66-alarm-trace-baseline.log",
+            "bytes": 1177,
+            "sha256": "53351ebaf3b75fd28948c5f365b087bb5d2775d76de09e337c0c6ad5d802bee7",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r66-alarm-trace-final.log",
+            "bytes": 14279,
+            "sha256": "8b0ec4d79a5f2f271db0ca9753f9910f70d3764e07637e83212acf54efd4fb0f",
+            "counts": {
+              "tests": 74,
+              "pass": 74,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -2043,7 +2070,7 @@
           "requirement": "Emit structured events for admission, dispatch exposure, intent persistence, segment issuance/invocation, effect progress, terminal persistence/delivery/ACK, session loss and recovery decision.",
           "status": "partial",
           "commit_refs": "R66.commits",
-          "implementation_evidence": "apps/extension/src/controller.ts and apps/gateway/src/workspace.ts; apps/extension/src/completion-outbox.ts and apps/extension/src/diagnostic-report.ts",
+          "implementation_evidence": "apps/extension/src/controller.ts and apps/gateway/src/workspace.ts; apps/extension/src/completion-outbox.ts and apps/extension/src/diagnostic-report.ts Gateway deadline tracing records the exact committed terminal digest before Activity acknowledgement and skips a rolled-back write.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R66.verification",
           "blocker": "Focused privileged outbox and Setup export checks passed. The full actual native and storage causal matrix remains pending.",
@@ -22265,6 +22292,48 @@
       },
       "release_eligible": false,
       "name": "packaged_unpublished_claim_navigation"
+    },
+    {
+      "commit": "dc92143a0b13c964d822bbad34e0bb136d352092",
+      "tree": "e610d89fb4410018dce9053cbbb02644d3f1299a",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "74 focused Workerd and Firefox module tests passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact package checks pending"
+      },
+      "release_eligible": false,
+      "name": "deadline_terminal_trace_after_durable_commit",
+      "evidence": [
+        {
+          "file": "r66-alarm-trace-baseline.log",
+          "bytes": 1177,
+          "sha256": "53351ebaf3b75fd28948c5f365b087bb5d2775d76de09e337c0c6ad5d802bee7",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r66-alarm-trace-final.log",
+          "bytes": 14279,
+          "sha256": "8b0ec4d79a5f2f271db0ca9753f9910f70d3764e07637e83212acf54efd4fb0f",
+          "counts": {
+            "tests": 74,
+            "pass": 74,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
     }
   ]
 }
