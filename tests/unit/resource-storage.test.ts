@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import { ResourceLibrary, type LibraryState, type ResourceInput } from '../../packages/resource-library/src/index.js';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
-import { NativeResourceLibrary, resourceStorageMaintenance, resourceStorageStatus, resourceLibraryRevision } from '../../apps/gateway/src/resource-storage.js';
+import { NativeResourceLibrary, resourceStorageMaintenance, resourceStorageNeedsMaintenance, resourceStorageStatus, resourceLibraryRevision } from '../../apps/gateway/src/resource-storage.js';
 import { loadLibrary, resourceAdmin } from '../../apps/gateway/src/resources.js';
 
 function fixture() {
@@ -339,6 +339,30 @@ test('Resource schema presence cache excludes transactional installs and observe
     migrate(f.db);
     assert.equal(resourceStorageStatus(f.db).phase,'NATIVE');
     assert.equal(new NativeResourceLibrary(f.db).get('child').body,'second');
+  }finally{f.close();}
+});
+
+test('REM-R59 retired Resource scheduling probes absent SQLite tables once and rechecks adoption',async()=>{
+  const f=fixture();try {
+    const probes=()=>f.queries.filter(q=>q.sql.includes('sqlite_master')&&q.args.includes('resource_storage_v2')).length;
+    for(let n=0;n<12;n++)assert.equal(resourceStorageNeedsMaintenance(f.db,'prepare'),false);
+    assert.equal(probes(),1);
+    const restarted=f.reopen();
+    assert.equal(resourceStorageNeedsMaintenance(restarted,'prepare'),false);
+    assert.equal(probes(),2,'A new storage generation must verify its schema.');
+    const original=await source();
+    f.db.put('library',original);
+    assert.equal(resourceStorageNeedsMaintenance(f.db,'legacy'),false);
+    assert.equal(resourceStorageNeedsMaintenance(f.db,'prepare'),true,'A newly retained legacy Library still requires adoption.');
+    assert.throws(()=>f.db.transaction(()=>{
+      assert.notEqual(resourceStorageMaintenance(f.db,'prepare',1).phase,'LEGACY');
+      throw new Error('Synthetic Resource schema rollback.');
+    }),/schema rollback/);
+    assert.equal(resourceStorageStatus(f.db).phase,'LEGACY');
+    migrate(f.db);
+    assert.equal(resourceStorageNeedsMaintenance(f.db,'native'),false);
+    assert.equal(resourceStorageStatus(restarted).phase,'NATIVE');
+    assert.deepEqual(f.db.get('library'),original);
   }finally{f.close();}
 });
 
