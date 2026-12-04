@@ -2,6 +2,7 @@ import { z } from 'zod/v4';
 import { assertNoFilePathConflicts, canonicalPath } from './paths.js';
 import { ToolError } from './errors.js';
 import {isCanonicalUuid} from './uuid.js';
+import {toV2WireInputSchema} from './wire-json-schema.js';
 
 const filePath = z.string().min(1).max(512).refine((path) => {
   try { return canonicalPath(path) === path; } catch { return false; }
@@ -80,7 +81,7 @@ export function fileListingSelector(query:FileListingQuery,after:string) {
 }
 
 export const filesystemV2JsonSchemas = Object.fromEntries(Object.entries(filesystemV2Schemas).map(([name, schema]) => [
-  name, z.toJSONSchema(schema, {target: 'draft-7', io: 'input'}),
+  name, toV2WireInputSchema(schema),
 ]));
 export const filesystemInlineWriteSchema = inline;
 

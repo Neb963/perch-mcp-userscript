@@ -8,6 +8,7 @@ import { parsePublicFetchDestination } from './public-fetch.js';
 import { ToolError } from './errors.js';
 import { MAX_SCOPED_SCRIPT_CODE_UNITS, MAX_SCOPED_SCRIPT_UTF8_BYTES, moduleSpecifierPattern } from './compute.js';
 import { isWellFormedUnicode } from './canonical-operation.js';
+import { toV2WireInputSchema } from './wire-json-schema.js';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const computeModule = z.strictObject({
@@ -356,15 +357,14 @@ function closedWireAlternatives(branches:Record<string,unknown>[]):Record<string
 
 function toolInputSchema(name: DevelopmentTool): Record<string, unknown> {
   if(name==='workspace_status'){
-    const schema=z.toJSONSchema(workspaceStatusV2Schema,{target:'draft-7',io:'input'});
+    const schema=toV2WireInputSchema(workspaceStatusV2Schema);
     return closedWireAlternatives(schema.anyOf as Record<string,unknown>[]);
   }
   if (Object.hasOwn(special, name))
-    return z.toJSONSchema(special[name as keyof typeof special], {target:'draft-7',io:'input'});
+    return toV2WireInputSchema(special[name as keyof typeof special]);
   const tool = name as keyof typeof developmentToolArgs;
-  const generated = z.toJSONSchema(developmentToolArgs[tool], {target:'draft-7',io:'input'});
-  const base = z.toJSONSchema(z.strictObject({...deliveryFields, operationKey: operationKeySchema.optional()}),
-    {target:'draft-7',io:'input'});
+  const generated = toV2WireInputSchema(developmentToolArgs[tool]);
+  const base = toV2WireInputSchema(z.strictObject({...deliveryFields, operationKey: operationKeySchema.optional()}));
   const extend = (shape: Record<string, unknown>) => {
     const required = ['target', ...shape.required as string[] ?? []];
     if (!['read','list_files','preview_diagnostics','generator_info','capture_page_image','execute_js','batch'].includes(name))

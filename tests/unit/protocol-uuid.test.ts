@@ -15,7 +15,7 @@ test('REM-R67 UUID-only inputs reject nil, noncanonical case and invalid groups 
   }
   assert.equal(isCanonicalUuid(v4,4),true);
   assert.equal(parseStateRequest({...message,requestId:v4}).requestId,v4);
-  const invalid=['-'.repeat(36),'00000000-0000-0000-0000-000000000000','deadbeef-beef-4444-1888-111111111111',
+  const invalid=['-'.repeat(36),'00000000-0000-0000-0000-000000000000','ffffffff-ffff-ffff-ffff-ffffffffffff','deadbeef-beef-4444-1888-111111111111',
     'deadbeef-beef-9444-8888-111111111111','deadbeefbeef-4444-8888-111111111111',v4.toUpperCase(),v4+'\n'];
   for(const requestId of invalid){
     assert.equal(isCanonicalUuid(requestId),false);
