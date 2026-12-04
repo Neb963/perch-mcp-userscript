@@ -5,6 +5,7 @@ import type { DurableObjectState, DurableObjectStorage } from '@cloudflare/worke
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { Workspace } from '../../apps/gateway/src/workspace.js';
 import {OperationKeys} from '../../apps/gateway/src/operation-keys.js';
+import {versionedReceiptDigest} from '../../apps/gateway/src/operation-store.js';
 import { digest, type Env } from '../../apps/gateway/src/common.js';
 
 function fixture(onRpc: (path: string) => Promise<Response> = async () => Response.json({ ok: true })) {
@@ -284,4 +285,33 @@ test('REM-R20 alarm storage failure leaves durable retry work and re-arms from t
     assert.equal(f.records.get<{terminalNotified:boolean}>('operation/terminal').terminalNotified,false);
     assert.ok(f.records.get<number>('outbox-retry-at')>Date.now());
   } finally { f.close(); }
+});
+
+test('REM-R16 Workspace retains the original receipt until Registry acknowledges its exact digest',async()=>{
+  const result={operationId:'terminal',status:'SUCCEEDED',effectState:'NONE',data:{fixture:true}};
+  const originalDigest=versionedReceiptDigest(result);
+  let receiptDigest='v2:'+'f'.repeat(64),notices=0;
+  const f=fixture(async path=>{
+    assert.equal(path,'/internal/terminal');
+    notices++;
+    return Response.json({ok:true,receiptDigest});
+  });
+  try{
+    const record={...operation('terminal','SUCCEEDED'),terminalAt:Date.now(),terminalNotified:false,
+      terminalCanonicalDigest:originalDigest,result,args:undefined};
+    f.records.put('operation/terminal',record);
+    const load=()=>f.records.get<typeof record>('operation/terminal');
+    await new Workspace(f.state,f.env).alarm();
+    assert.equal(notices,1);
+    assert.equal(load().terminalNotified,false);
+    assert.deepEqual(load().result,result);
+    assert.equal(load().terminalCanonicalDigest,originalDigest);
+    receiptDigest=originalDigest;
+    f.records.put('outbox-retry-at',Date.now()-1);
+    await new Workspace(f.state,f.env).alarm();
+    assert.equal(notices,2);
+    assert.equal(load().terminalNotified,true);
+    assert.deepEqual(load().result,result);
+    assert.equal(load().terminalCanonicalDigest,originalDigest);
+  }finally{f.close();}
 });

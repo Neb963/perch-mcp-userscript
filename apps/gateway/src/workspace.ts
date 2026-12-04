@@ -436,7 +436,7 @@ export class Workspace {
       const requestTrace={requestId:crypto.randomUUID(),started:performance.now()};
       const receiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest;
       try {
-        await rpc(registry(this.env), "/internal/terminal", {
+        const acceptance=await rpc<{receiptDigest?:string}>(registry(this.env), "/internal/terminal", {
           workspaceId: op.workspaceId,
           operationId: op.operationId,
           tool: op.tool,
@@ -446,15 +446,19 @@ export class Workspace {
           traceId: op.traceId,
           timestamp: op.terminalAt,
           durationMs: Math.max(0, op.terminalAt! - op.createdAt),
+          ...(receiptDigest?{receiptDigest}:{}),
           ...(['UNKNOWN','PARTIAL'].includes(op.phase)&&op.target&&op.effectPlanDigest&&receiptDigest?
-            {target:op.target,grantId:op.props.grantId,connectorId:op.agentId,planDigest:op.effectPlanDigest,receiptDigest}:{}),
+            {target:op.target,grantId:op.props.grantId,connectorId:op.agentId,planDigest:op.effectPlanDigest}:{}),
           ...(op.effectRisk?{effectRisk:op.effectRisk}:{}),
           ...(errorCode ? { errorCode } : {}),
           ...(op.resolution ? { resolution: op.resolution } : {}),
         });
+        if(acceptance.receiptDigest!==undefined&&acceptance.receiptDigest!==receiptDigest)
+          throw new ApiError('CONFLICT','Registry acknowledgement differs from the original terminal receipt.',409);
         this.db.transaction(() => {
           const current = this.operations.get("operation/" + op.operationId);
           if (current && current.phase === op.phase && current.terminalAt === op.terminalAt &&
+              (current.terminalCanonicalDigest??current.terminalResultDigest)===receiptDigest&&
               canonical(current.resolution) === canonical(op.resolution) && !current.terminalNotified) {
             current.terminalNotified = true;
             this.putOperation("operation/" + current.operationId, current);

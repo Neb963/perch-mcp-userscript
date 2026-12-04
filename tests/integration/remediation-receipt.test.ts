@@ -116,6 +116,35 @@ for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} termi
     }finally{await h.close();}
   });
 
+for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} Registry rejects a different digest for the same terminal phase`,
+  {timeout:25_000},async()=>{
+    const {h,f,call:invoke}=await scopedFixture(false,native);
+    try{
+      const admission=(await invoke('read',{operationKey:operationKey(),files:[{path:'main.pjs'}]})).structuredContent;
+      assert.equal(admission.phase,'ADMITTED');
+      const operationId=String(admission.operationId);
+      const {operations}=await h.browser(f,'poll',{waitMs:0});
+      const [envelope]=operations as Record<string,unknown>[];
+      assert.equal(envelope?.operationId,operationId);
+      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+      const result={operationId,status:'SUCCEEDED',effectState:'NONE',data:{sample:'original'}};
+      await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result});
+      const receiptDigest='v2:'+createHash('sha256').update(canonicalOperationJson(result)).digest('hex');
+      const notice={workspaceId:f.workspaceId,operationId,status:'SUCCEEDED',tool:'read',epoch:envelope.epoch,
+        bindingRevision:envelope.bindingRevision,traceId:envelope.traceId,receiptDigest};
+      const send=(change:Record<string,unknown>)=>h.internal(h.registry,'/internal/terminal',{...notice,...change});
+      const activity=async()=>((await h.get(admin+'/activity')).items as {operationId:string}[]).filter(row=>row.operationId===operationId);
+      const originalActivity=await activity();
+      assert.equal(originalActivity.length,1);
+      assert.deepEqual(await send({}),{ok:true,receiptDigest});
+      await assert.rejects(send({receiptDigest:'v2:'+'f'.repeat(64)}),{status:409});
+      await assert.rejects(send({epoch:Number(envelope.epoch)+1}),{status:409});
+      await assert.rejects(send({receiptDigest:'invalid'}),{status:400});
+      assert.deepEqual(await activity(),originalActivity);
+      assert.deepEqual((await h.status(f,operationId)).data,result);
+    }finally{await h.close();}
+  });
+
 test('REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold',async()=>{
   const {h,f,call:invoke}=await scopedFixture(false,false,1);
   try{

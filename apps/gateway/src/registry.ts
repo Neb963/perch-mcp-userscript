@@ -1668,7 +1668,10 @@ export class Registry {
     }
     if (path === "/internal/terminal") {
       const b = await parseBody(request);
-      this.db.transaction(() => {
+      const digest=b.receiptDigest;
+      if(digest!==undefined&&(typeof digest!=='string'||!/^(v2:)?[a-f0-9]{64}$/.test(digest)))
+        throw new ApiError('INVALID_INPUT','Terminal notice receipt digest is malformed.');
+      const acceptedDigest=this.db.transaction(() => {
         const w = this.getWorkspace(id(b.workspaceId)),
           operationId = id(b.operationId);
         if (
@@ -1685,20 +1688,26 @@ export class Registry {
             "Terminal notice status required.",
           );
         const key = "terminal-notice/" + w.id + "/" + operationId,
-          prior = this.db.get<{ phase: string }>(key);
+          prior = this.db.get<{phase:string;receiptDigest?:string;dispatchWitness?:{receiptDigest:string};
+            event?:{epoch?:unknown;bindingRevision?:unknown;tool?:unknown;traceId?:unknown}}>(key);
         if (prior) {
-          if (prior.phase !== b.status)
+          const retainedDigest=prior.receiptDigest??prior.dispatchWitness?.receiptDigest;
+          // A predecessor may have stored only the terminal projection. It
+          // cannot attest a new digest; retain its original representations.
+          if (prior.phase !== b.status||retainedDigest!==undefined&&retainedDigest!==digest||
+              prior.event&&(prior.event.epoch!==b.epoch||prior.event.bindingRevision!==b.bindingRevision||
+                prior.event.tool!==b.tool||prior.event.traceId!==b.traceId))
             throw new ApiError(
               "CONFLICT",
-              "Terminal notice cannot rewrite the original outcome.",
+              "Terminal notice differs from the original receipt.",
               409,
             );
-          return;
+          return retainedDigest;
         }
         const terminalBinding=w.binding??w.recoveryBinding?.binding;
         const proposedRisk=isEffectRisk(b.effectRisk)?b.effectRisk:undefined;
         const uncertain=['UNKNOWN','PARTIAL'].includes(String(b.status));
-        const hasReceiptDigest=typeof b.receiptDigest==='string'&&/^(v2:)?[a-f0-9]{64}$/.test(b.receiptDigest);
+        const hasReceiptDigest=digest!==undefined;
         const parent=uncertain&&(proposedRisk||hasReceiptDigest)?this.db.get<{
           workspaceId:string;epoch:number;state:string;effectRisk?:EffectRisk;dispatchIdentity?:string;
           target?:string;grantId?:string;planDigest?:string;dispatchScope?:{bindingRevision:number;connectorId:string};
@@ -1711,7 +1720,7 @@ export class Registry {
           parent.dispatchScope&&parent.dispatchScope.bindingRevision===b.bindingRevision&&parent.dispatchScope.connectorId===b.connectorId&&
           typeof parent.target==='string'&&parent.target===b.target&&typeof parent.grantId==='string'&&parent.grantId===b.grantId&&parent.planDigest===b.planDigest&&
           versionedOperationDigest.test(parent.planDigest??'')&&versionedOperationDigest.test(parent.dispatchIdentity??'')&&
-          serializedBytes(JSON.stringify(parent))<=64*1024?{version:1,receiptDigest:b.receiptDigest,permit:parent}:undefined;
+          serializedBytes(JSON.stringify(parent))<=64*1024?{version:1,receiptDigest:digest,permit:parent}:undefined;
         if(terminalBinding&&!activityBlocksMutation({phase:b.status,tool:b.tool,effectRisk,timestamp:b.timestamp??Date.now()})){
           const reservedKey = "reservation/" + terminalBinding.generatorId,
             existing=this.db.get<{operationId:string;workspaceId:string;epoch:number}>(reservedKey);
@@ -1749,12 +1758,14 @@ export class Registry {
           phase: b.status,
           event,
           expires: Date.now() + 7 * 86400000,
+          ...(digest===undefined?{}:{receiptDigest:digest}),
           ...(dispatchWitness?{dispatchWitness}:{}),
         });
         this.catalog.appendActivity(event);
         this.bump(this.core());
+        return digest;
       });
-      return json({ ok: true });
+      return json({ok:true,...(acceptedDigest===undefined?{}:{receiptDigest:acceptedDigest})});
     }
     if (!path.startsWith("/api/v1/admin/"))
       throw new ApiError("NOT_FOUND", "Route not found.", 404);
