@@ -21,15 +21,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "2216cc58c257664d9497d406d64dfa04dd0c036a",
-    "tree": "3f1fcd329b26af1b50433ebfce24c069cae8b0f8"
+    "commit": "6bec9734b450fe46403ad637473809269b069b56",
+    "tree": "bbdd26454d73d85b1c6dd30ed92722f151a83888"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Exact local 99edffd passed strict offline qualification with 1,344 tests. Its Browser tier finalized one pass and 27 failures in this environment, and strict combined qualification remains unmet. The hosted a32659b qualification uses the extended Browser deadline. Execute exact qualification for the newer source and retain all Owner obligations. Hosted run 47412054037 is queued on exact d96f0d9 and superseded queued run 47409887951 before it started. The clean source 13d7002 package passed artifact checks. Full local offline and Browser verification was started for exact code 8f526c1."
+    "qualification_scope": "Exact local 99edffd passed strict offline qualification with 1,344 tests. Its Browser tier finalized one pass and 27 failures in this environment, and strict combined qualification remains unmet. The hosted a32659b qualification uses the extended Browser deadline. Execute exact qualification for the newer source and retain all Owner obligations. Hosted run 47414049770 is queued on exact 7c7ef6d, superseding 47412054037 before it started. The clean source 13d7002 package passed artifact checks. Full local offline and Browser verification was started for exact code 8f526c1."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -7956,7 +7956,8 @@
         "a48727bfe406d8a7393294e1a0c53b353d2cabdc",
         "99edffd978c2994312ee5ea1593421d57434abad",
         "13d700289bafc311188fd5b56a93152d3e3f84f7",
-        "06a2050fdde70d8c994f80caa151c2d3d5ac8695"
+        "06a2050fdde70d8c994f80caa151c2d3d5ac8695",
+        "6bec9734b450fe46403ad637473809269b069b56"
       ],
       "regression_namespace": "REM-R15",
       "acceptance": "Send success, failure and contradictory late receipts in every order after UNKNOWN, including duplicate requests and concurrent delivery. All distinct retained evidence survives restart/export; original phase never changes. Exercise byte/key quota boundaries and verify completion cannot consume another Binding's reserved capacity. Exhaust the late-observation body budget and verify that the original and prior observations survive, an explicit conflict marker is recorded, and the sender keeps its unacknowledged body. Verify canonical-time retention boundaries.",
@@ -7982,7 +7983,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The original status projection returned the first late receipt body to the original Grant. The verified projection returns metadata and leaves exact body retrieval on the administrator route. All 28 focused checks passed. The clean packaged Worker rollback test passed in both storage authorities using 9aafaae and the 5f916c3 storage predecessor. That predecessor is a storage compatibility fixture under the later projection requirement. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The preceding source reproduced an owner 404 when resolving the digest returned in a successful late acknowledgement. The completion acknowledgement now uses the persisted canonical observation digest. An authenticated bounded compatibility lookup recovers the unprefixed earlier digest when it matches one retained observation. Duplicate observations validate the original scope. The 142-case suite passed, including UNKNOWN and PARTIAL, duplicate and conflicting receipts, capacity, and both Workerd storage authorities. Versioned acknowledgement validation is present in the compatible preceding Firefox reader. Exact Browser acceptance remains open. The exact 99edffd packaged Worker preserved canonical terminal bytes and the original scoped recovery copy across switching to the earlier compatible storage reader and back in both storage authorities. This is a local storage compatibility test, with no production rollback eligibility. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted. GitHub run 47397230240 at exact 7939f66 logged passes for both the original R14 Pause, Grant revocation and restart receipt and the R15 Firefox late verified receipt following the Worker deadline UNKNOWN, including loss of the first observation acknowledgement. The run hit the old outer deadline before complete Browser inventory. The later owner archive, two-receipt schedule and exact final package pair remain open. A new exact Firefox test holds the synthetic native Save response after its only effect. It waits for the real privileged background to submit its recovered UNKNOWN while the original document is still alive, then releases the independent saved-source readback. The fixture verifies both completions have the original scope, Worker retains canonical UNKNOWN, and Firefox retries the later stronger body after its first acknowledgement is lost. Typecheck passed. Qualification still requires execution in a healthy Firefox environment. The two-receipt packaged test now blocks every late retry after the first committed acknowledgement is lost. It reopens that delivery path only after Firefox stops and requires an actual post-restart request and acknowledgement. Typecheck passed. Hosted execution remains necessary. The clean 8f526c1 package retained exact bodies and the original canonical terminal across the 5f916c3 storage compatibility fixture and back in both storage authorities. This supplies Worker compatibility evidence for the tested records.",
+        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The original status projection returned the first late receipt body to the original Grant. The verified projection returns metadata and leaves exact body retrieval on the administrator route. All 28 focused checks passed. The clean packaged Worker rollback test passed in both storage authorities using 9aafaae and the 5f916c3 storage predecessor. That predecessor is a storage compatibility fixture under the later projection requirement. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The preceding source reproduced an owner 404 when resolving the digest returned in a successful late acknowledgement. The completion acknowledgement now uses the persisted canonical observation digest. An authenticated bounded compatibility lookup recovers the unprefixed earlier digest when it matches one retained observation. Duplicate observations validate the original scope. The 142-case suite passed, including UNKNOWN and PARTIAL, duplicate and conflicting receipts, capacity, and both Workerd storage authorities. Versioned acknowledgement validation is present in the compatible preceding Firefox reader. Exact Browser acceptance remains open. The exact 99edffd packaged Worker preserved canonical terminal bytes and the original scoped recovery copy across switching to the earlier compatible storage reader and back in both storage authorities. This is a local storage compatibility test, with no production rollback eligibility. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted. GitHub run 47397230240 at exact 7939f66 logged passes for both the original R14 Pause, Grant revocation and restart receipt and the R15 Firefox late verified receipt following the Worker deadline UNKNOWN, including loss of the first observation acknowledgement. The run hit the old outer deadline before complete Browser inventory. The later owner archive, two-receipt schedule and exact final package pair remain open. A new exact Firefox test holds the synthetic native Save response after its only effect. It waits for the real privileged background to submit its recovered UNKNOWN while the original document is still alive, then releases the independent saved-source readback. The fixture verifies both completions have the original scope, Worker retains canonical UNKNOWN, and Firefox retries the later stronger body after its first acknowledgement is lost. Typecheck passed. Qualification still requires execution in a healthy Firefox environment. The two-receipt packaged test now blocks every late retry after the first committed acknowledgement is lost. It reopens that delivery path only after Firefox stops and requires an actual post-restart request and acknowledgement. Typecheck passed. Hosted execution remains necessary. The clean 8f526c1 package retained exact bodies and the original canonical terminal across the 5f916c3 storage compatibility fixture and back in both storage authorities. This supplies Worker compatibility evidence for the tested records. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test.",
         "runs": [
           {
             "file": "r15-append-first.tap",
@@ -8333,6 +8334,19 @@
               "fail": 0,
               "skipped": 0,
               "cancelled": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "worker-rollback-exact.log",
+            "bytes": 828,
+            "sha256": "e54bfe8e3684b1736fd18f8bb7572139ef93781ad9bdafa5aae1a72be593e2ed",
+            "counts": {
+              "tests": 3,
+              "pass": 3,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
               "todo": 0
             }
           }
@@ -9027,7 +9041,8 @@
       "commits": [
         "8f526c1ac26d5d1b824bb46b779f2b509364363b",
         "0399881ff97093a441e9b8617df2bf2062cd6459",
-        "2216cc58c257664d9497d406d64dfa04dd0c036a"
+        "2216cc58c257664d9497d406d64dfa04dd0c036a",
+        "6bec9734b450fe46403ad637473809269b069b56"
       ],
       "regression_namespace": "REM-R16",
       "acceptance": "Start with an admitted cohort whose pending-plus-reserved total is 128, finish all, and verify the hard bound cannot be exceeded. Separately seed a pre-migration backlog with 127 pending receipts and additional active/queued obligations; migration must preserve and drain it without accepting new work. Drop every ACK, run beyond seven days, restart both DOs and deliver out of order: each terminal event has one Registry effect. Repeated obsolete notices below the settled watermark acknowledge or reject without reapplying effects. No payload is deleted to satisfy the cap. At 127 pending receipts with zero outstanding reservations, admit at most one more Operation; at 127 Holds with zero reserved Holds, admit at most one further Hold-capable Operation, subject to other bounds. Seed a historical over-cap fixture separately and verify drain-only behavior. Check reservation conservation on admission rejection, pre-exposure cancellation, ordinary completion and uncertain completion.",
@@ -9063,7 +9078,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed.",
+        "observed": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test.",
         "runs": [
           {
             "file": "r16-terminal-reserve-baseline.log",
@@ -9150,6 +9165,19 @@
             "counts": {
               "tests": 1,
               "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "worker-rollback-exact.log",
+            "bytes": 828,
+            "sha256": "e54bfe8e3684b1736fd18f8bb7572139ef93781ad9bdafa5aae1a72be593e2ed",
+            "counts": {
+              "tests": 3,
+              "pass": 3,
               "fail": 0,
               "cancelled": 0,
               "skipped": 0,
@@ -14973,7 +15001,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "An additive copy-on-change snapshot protects the original raw prefix while current appends and resolutions collect versioned exact deltas. The migration verifies original row counts, source digest chains, replay payload digests, effective rows and final generation before sealing native authority. The four steady-writer fixtures covered 0, 150, 1000 and 100000 rows. SQL interruption and same-length delta corruption retained original evidence. The exact Registry drain test used the real workspace count and 60 Workspaces, stayed latched across restart, delivered a prior completion and reopened after cutover. All 25 clean unit/conformance and 93 pinned Workerd tests passed. The first SQLite fixture exposed a conflict policy inherited by a nested INSERT trigger, corrected with explicit ON CONFLICT DO NOTHING. A later fixture needed the existing admin idempotency header. The fixed capture reserve is proved for the tested bounds and preserves legacy delivery on overflow. A complete reservation proof for larger configured Workspace populations remains open. The prepared Activity regression reproduced a false 503 with 95 never-bound Workspaces and 60 previously bound Workspaces. The bounded canonical check now excludes only proven never-bound rows, including a negative control for a detached Workspace. Both focused admission cases passed, as did eight R56 cases including the 100,000-row corpus. A persistent Workerd fixture bound 60 Workspaces and admitted 40 real Operations across five of them. The 32nd delivery latched prepare drain, new admission returned 503, and restart retained the latch. All eight outstanding terminal receipts still settled and projected exactly once. Native verification reopened admission and the 41st Operation settled. All 25 Activity cases passed, including the 100,000-row corpus and typecheck.",
+        "observed": "An additive copy-on-change snapshot protects the original raw prefix while current appends and resolutions collect versioned exact deltas. The migration verifies original row counts, source digest chains, replay payload digests, effective rows and final generation before sealing native authority. The four steady-writer fixtures covered 0, 150, 1000 and 100000 rows. SQL interruption and same-length delta corruption retained original evidence. The exact Registry drain test used the real workspace count and 60 Workspaces, stayed latched across restart, delivered a prior completion and reopened after cutover. All 25 clean unit/conformance and 93 pinned Workerd tests passed. The first SQLite fixture exposed a conflict policy inherited by a nested INSERT trigger, corrected with explicit ON CONFLICT DO NOTHING. A later fixture needed the existing admin idempotency header. The fixed capture reserve is proved for the tested bounds and preserves legacy delivery on overflow. A complete reservation proof for larger configured Workspace populations remains open. The prepared Activity regression reproduced a false 503 with 95 never-bound Workspaces and 60 previously bound Workspaces. The bounded canonical check now excludes only proven never-bound rows, including a negative control for a detached Workspace. Both focused admission cases passed, as did eight R56 cases including the 100,000-row corpus. A persistent Workerd fixture bound 60 Workspaces and admitted 40 real Operations across five of them. The 32nd delivery latched prepare drain, new admission returned 503, and restart retained the latch. All eight outstanding terminal receipts still settled and projected exactly once. Verification of the prepared native generation reopened admission and the 41st Operation settled under legacy Activity authority. All 25 Activity cases passed, including the 100,000-row corpus and typecheck.",
         "runs": [
           {
             "file": "r56-stable-prefix-first.tap",
@@ -22997,7 +23025,7 @@
       "tree": "24c3c027e40a0f7f597a4a28fe130d1262011055",
       "offline": {
         "status": "unfinalized",
-        "evidence": "A persistent Workerd fixture bound 60 Workspaces and admitted 40 real Operations across five of them. The 32nd delivery latched prepare drain, new admission returned 503, and restart retained the latch. All eight outstanding terminal receipts still settled and projected exactly once. Native verification reopened admission and the 41st Operation settled. All 25 Activity cases passed, including the 100,000-row corpus and typecheck."
+        "evidence": "A persistent Workerd fixture bound 60 Workspaces and admitted 40 real Operations across five of them. The 32nd delivery latched prepare drain, new admission returned 503, and restart retained the latch. All eight outstanding terminal receipts still settled and projected exactly once. Verification of the prepared native generation reopened admission and the 41st Operation settled under legacy Activity authority. All 25 Activity cases passed, including the 100,000-row corpus and typecheck."
       },
       "browser": {
         "status": "unfinalized",
@@ -23495,7 +23523,7 @@
       "tree": "3f1fcd329b26af1b50433ebfce24c069cae8b0f8",
       "offline": {
         "status": "unfinalized",
-        "evidence": "Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed."
+        "evidence": "Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed. Clean build, artifacts, static conformance mapping, isolated Worker dry run and packaged storage compatibility passed."
       },
       "browser": {
         "status": "unfinalized",
@@ -23537,6 +23565,72 @@
           "counts": {
             "tests": 1,
             "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2253,
+          "sha256": "aac54b7d2ca4c5fc5d201fc263eb21d81566a729abe4581eb8d5f6cd0ea176e6"
+        },
+        {
+          "file": "artifacts.log",
+          "bytes": 1498,
+          "sha256": "5775d534e03009ca1d1d4888536a5cc300aea83e6214b4c834eb22ae652116f3"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2324,
+          "sha256": "05baed64559885a6e3e1461a40b69fa817e0aa7e4396eb919e77c7d40be301e8"
+        },
+        {
+          "file": "static-conformance.json",
+          "bytes": 260659,
+          "sha256": "a6fb5e48bae4c2a7d5a365e296ec217c9f61eaa78ed87009964aca044ab204bc"
+        },
+        {
+          "file": "worker-rollback-exact.log",
+          "bytes": 828,
+          "sha256": "e54bfe8e3684b1736fd18f8bb7572139ef93781ad9bdafa5aae1a72be593e2ed",
+          "counts": {
+            "tests": 3,
+            "pass": 3,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "27031dbb640c2522caedaba81c3c22c03666e9b8a84efc462488273c2b9a4a11",
+        "worker_zip_sha256": "f38e3b2cc11651cbd960ba6475b7f393742a4a26793e7fcb8f8efc42f77e9b22"
+      }
+    },
+    {
+      "commit": "6bec9734b450fe46403ad637473809269b069b56",
+      "tree": "bbdd26454d73d85b1c6dd30ed92722f151a83888",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged qualification remains open."
+      },
+      "release_eligible": false,
+      "name": "packaged_worker_round_trip_preserves_exact_receipt_identity",
+      "evidence": [
+        {
+          "file": "worker-rollback-exact.log",
+          "bytes": 828,
+          "sha256": "e54bfe8e3684b1736fd18f8bb7572139ef93781ad9bdafa5aae1a72be593e2ed",
+          "counts": {
+            "tests": 3,
+            "pass": 3,
             "fail": 0,
             "cancelled": 0,
             "skipped": 0,
