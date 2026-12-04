@@ -421,6 +421,74 @@ for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} retir
     }finally{await h.close();}
   });
 
+for(const native of [false,true])for(const duringAuthorization of [false,true])
+test(`REM-R10 ${native?'native':'legacy'} leaves an admitted mutation blocked by a Hold ${duringAuthorization?'after permit consumption':'before authorization'}`,
+  {timeout:30000},async()=>{
+    const {h,f,call:invoke,fault}=await scopedFixture(false,native,1);
+    const gate=(action:string)=>h.internal(h.registry,'/__fixture_dispatch_gate',{action});
+    let flight:ReturnType<typeof h.browser>|undefined;
+    try {
+      const first=(await (duringAuthorization
+        ?invoke('read',{operationKey:operationKey(),files:[{path:'main.pjs'}]})
+        :invoke('write',{operationKey:operationKey(),...writeArgs}))).structuredContent;
+      const key=operationKey();
+      const second=(await invoke('write',{operationKey:key,...writeArgs})).structuredContent;
+      assert.equal(first.phase,'ADMITTED');
+      assert.equal(second.phase,'ADMITTED');
+      const firstId=String(first.operationId),operationId=String(second.operationId);
+      const firstPoll=await h.browser(f,'poll',{waitMs:0});
+      assert.deepEqual((firstPoll.operations as Array<{operationId:string}>).map(row=>row.operationId),[firstId]);
+      await h.browser(f,'reply',{operationId:firstId,phase:'RUNNING'});
+      const phase=duringAuthorization?'SUCCEEDED':'UNKNOWN';
+      await h.browser(f,'reply',{operationId:firstId,phase,
+        result:{operationId:firstId,status:phase,effectState:duringAuthorization?'NONE':'POSSIBLE',
+          ...(duringAuthorization?{}:{error:{code:'EFFECT_UNKNOWN',message:'Synthetic effect could not be verified.',
+            retryable:false,recovery:'Inspect the original receipt.'}})}});
+      const ws=h.wns.get(h.wns.idFromName(f.workspaceId));
+      const registryWitness=()=>h.internal(h.registry,'/__fixture_reservation',{
+        workspaceId:f.workspaceId,generatorId:f.binding.generatorId,operationId,
+      });
+      if(duringAuthorization){
+        await gate('arm-after-authorization');
+        flight=h.browser(f,'poll',{waitMs:0});
+        const checkUntil=Date.now()+2500;
+        while(!(await gate('status')).arrived){
+          assert.ok(Date.now()<checkUntil,'Registry did not consume the exact parent permit.');
+          await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        assert.equal(((await registryWitness()).permit as {state:string}).state,'consumed');
+        assert.equal((await h.internal(ws,'/__fixture_dispatch_hold',{settledOperationId:firstId})).holds,true);
+        await gate('release');
+      }
+      const response=await (flight??h.browser(f,'poll',{waitMs:0}));
+      assert.deepEqual(response.operations,[]);
+      const held=(await invoke('operation_status',{operationId})).structuredContent;
+      assert.equal(held.phase,'ADMITTED');
+      assert.equal(held.effectState,'NONE');
+      assert.equal(held.dispatchBlockedReason,'UNRESOLVED_EFFECT');
+      if(!duringAuthorization){
+        const before=await registryWitness();
+        assert.equal(before.permit,null);
+        assert.equal((await invoke('write',{operationKey:key,...writeArgs})).structuredContent.operationId,operationId);
+      }
+      await h.internal(ws,'/__fixture_restart',{});
+      if(duringAuthorization)await fault({now:Date.now()+6500});
+      assert.deepEqual((await h.browser(f,'poll',{waitMs:0})).operations,[]);
+      assert.equal((await invoke('operation_status',{operationId})).structuredContent.phase,'ADMITTED');
+      const cancelled=(await invoke('cancel_operation',{operationId})).structuredContent;
+      assert.equal(cancelled.phase,'CANCELLED');
+      assert.equal(cancelled.effectState,'NONE');
+      const after=await registryWitness();
+      if(duringAuthorization)assert.equal(after.reservation,null);
+      else assert.equal((after.reservation as {operationId:string}).operationId,firstId);
+      assert.equal((await h.status(f,firstId)).phase,phase);
+    } finally {
+      await gate('release').catch(()=>undefined);
+      await flight?.catch(()=>undefined);
+      await h.close();
+    }
+  });
+
 for(const native of [false,true])test(`REM-R17 ${native?'native':'legacy'} reserves eight queue slots beside one executing Operation`,
   {timeout:30000},async()=>{
     const {h,f,call:invoke}=await scopedFixture(false,native);

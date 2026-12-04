@@ -56,7 +56,7 @@ class FixtureObject {
   private legacySeed=false;
   private cumulativeMetrics:Record<string,number>={};
   private grantRevocation?: {beforeAuthorization: number; grantId: string; revision: number; adminCredential: string};
-  private dispatchGate?:{arrived:boolean;waiting:Promise<void>;release:()=>void};
+  private dispatchGate?:{arrived:boolean;afterAuthorization:boolean;waiting:Promise<void>;release:()=>void};
   constructor(state:DurableObjectState,private readonly env:Env,private readonly kind:'registry'|'workspace') {
     this.state=stateWithFaults(state,this.plan);
     this.inner=this.create();
@@ -68,17 +68,17 @@ class FixtureObject {
     const path=new URL(request.url).pathname;
     if(path==='/__fixture_dispatch_gate'&&this.kind==='registry'){
       const {action}=await request.json() as {action:string};
-      if(action==='arm'){
+      if(action==='arm'||action==='arm-after-authorization'){
         let release!:()=>void;
         const waiting=new Promise<void>(resolve=>{release=resolve;});
-        this.dispatchGate={arrived:false,waiting,release};
+        this.dispatchGate={arrived:false,afterAuthorization:action==='arm-after-authorization',waiting,release};
       }else if(action==='release'){
         this.dispatchGate?.release();
         this.dispatchGate=undefined;
       }
       return Response.json({arrived:this.dispatchGate?.arrived??false});
     }
-    if(path==='/internal/dispatch'&&this.dispatchGate){
+    if(path==='/internal/dispatch'&&this.dispatchGate&&!this.dispatchGate.afterAuthorization){
       this.dispatchGate.arrived=true;
       await this.dispatchGate.waiting;
     }
@@ -250,6 +250,24 @@ class FixtureObject {
       }
       return Response.json({effectRisk:row.effectRisk,dispatchExposure:row.dispatchExposure});
     }
+    if(path==='/__fixture_dispatch_hold'&&this.kind==='workspace'){
+      const {settledOperationId}=await request.json() as {settledOperationId:string};
+      if(!/^[a-f0-9-]{36}$/.test(settledOperationId))throw Error('Fixture needs an exact settled Operation');
+      const db=new SqlRecords(this.state.storage);
+      const journal=new OperationStore<StoredOperation&{operationId:string;mutating:boolean;evidenceReserved?:true}>(db,'legacy');
+      db.transaction(()=>{
+        const original=journal.get('operation/'+settledOperationId);
+        if(original?.tool!=='read'||original.phase!=='SUCCEEDED'||!original.terminalNotified)
+          throw Error('Fixture requires an acknowledged read terminal.');
+        const {evidenceReserved:_,...row}=original;
+        const operationId=crypto.randomUUID(),sequence=db.get<number>('sequence',0)+1;
+        const result={operationId,status:'UNKNOWN',effectState:'POSSIBLE'};
+        journal.put('operation/'+operationId,{...row,operationId,sequence,phase:'UNKNOWN',tool:'write',
+          mutating:true,effectRisk:'MUTATION',result,terminalResultDigest:operationReceiptDigest(result)});
+        db.put('sequence',sequence);
+      });
+      return Response.json({holds:journal.holds()});
+    }
     if(path==='/__fixture_hold_proof'&&this.kind==='workspace'){
       const {operationId,restoreArgs}=await request.json() as {operationId:string;restoreArgs?:Record<string,unknown>};
       if(!/^[a-f0-9-]{36}$/.test(operationId))throw Error('Fixture needs an exact Operation');
@@ -374,6 +392,10 @@ class FixtureObject {
     }
     const run=()=>this.inner.fetch(request);
     const response=await (this.plan.now===undefined?run():clocks.run(this.plan.now,run));
+    if(path==='/internal/dispatch'&&response.ok&&this.dispatchGate?.afterAuthorization){
+      this.dispatchGate.arrived=true;
+      await this.dispatchGate.waiting;
+    }
     if(response.ok&&path===this.plan.dropAckPath&&this.plan.dropAcks>0) {
       this.plan.dropAcks--;this.plan.droppedAcks++;
       return Response.json({code:'GATEWAY_DEGRADED',message:'Synthetic lost acknowledgement'},{status:503});

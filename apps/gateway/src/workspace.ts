@@ -108,6 +108,7 @@ interface Operation {
   effectPlanDigest?: string;
   effectRisk?:EffectRisk;
   dispatchExposure?:'UNEXPOSED'|'POSSIBLY_EXPOSED';
+  dispatchBlockedReason?: 'UNRESOLVED_EFFECT';
   segmentActionVersion?: 2;
   captureFlightVersion?:1;
   previewIntentVersion?:1;
@@ -875,6 +876,7 @@ export class Workspace {
       bindingRevision: op.bindingRevision,
       ...(exposedReadTimeout(op)&&result?.error?{executionError:result.error}:{}),
       ...(op.resolution ? { resolution: op.resolution } : {}),
+      ...(op.phase==='ADMITTED'&&op.dispatchBlockedReason ? {dispatchBlockedReason:op.dispatchBlockedReason} : {}),
       ...(evidence?{lateEvidence:{observations:evidence.observations,
         verifiedOutcome:evidence.observations.some(observation=>observation.phase==='SUCCEEDED'),
         verifiedEffect:op.mutating&&evidence.observations.some(observation=>observation.effectState==='VERIFIED'),
@@ -1477,7 +1479,7 @@ export class Workspace {
       if (this.db.transaction(() => this.expireOperation(authorizedOperation, Date.now(), false, maintenance)))
         throw new ApiError("NOT_FOUND", "Operation retention expired.", 404);
       if (path === "/internal/cancel") {
-        if (definitelyUnexposed(op) && (!op.dispatchAttempt || !scoped)) {
+        if (definitelyUnexposed(op) && (!op.dispatchAttempt || !scoped || op.dispatchBlockedReason==='UNRESOLVED_EFFECT')) {
           this.db.transaction(() => this.cancelUndispatched(authorizedOperation, 'Queued operation cancelled before dispatch.'));
           maintenance.operationEffect=true;
         } else if (!op.terminalAt && scoped) {
@@ -2004,47 +2006,68 @@ export class Workspace {
         return json({operations:[],expiresAt:l.expiresAt,idleWaitMs:idleFor>=120000?15000:5000});
       }
       this.expire();
-      if(this.journal.running())return json({operations:[],expiresAt:l.expiresAt,idleWaitMs:5000});
-      const op=this.journal.nextAdmitted();
-      if(!op){
+      const emptyPoll=()=>json({operations:[],expiresAt:l.expiresAt,idleWaitMs:5000});
+      const transitionBlocked=()=>{
+        const current=l.contractVersion===2?this.db.get<TransitionFence>('binding-transition/v2'):undefined;
+        return current&&!current.aborted&&current.bindingRevision===l.bindingRevision;
+      };
+      const matchesLease=(active:Lease|undefined)=>active&&active.workspaceId===l.workspaceId&&active.epoch===l.epoch&&
+        active.bindingRevision===l.bindingRevision&&active.tabInstanceId===l.tabInstanceId&&
+        active.secretHash===l.secretHash&&active.expiresAt>Date.now();
+      const selected=this.db.transaction(()=>{
+        if(!matchesLease(this.db.get<Lease>('lease')))
+          throw new ApiError('STALE_EPOCH','Lease changed before choosing a dispatch.',409);
+        if(this.journal.running())return null;
+        const op=this.journal.nextAdmitted();
+        if(!op)return undefined;
+        if(op.dispatchAttempt||transitionBlocked())return null;
+        if(op.mutating&&!op.transferRecoveryOnly&&this.journal.holds()){
+          if(!op.dispatchBlockedReason){
+            op.dispatchBlockedReason='UNRESOLVED_EFFECT';
+            this.putOperation('operation/'+op.operationId,op);
+          }
+          return null;
+        }
+        const attempt:NonNullable<Operation['dispatchAttempt']>={id:crypto.randomUUID(),reconcileAt:Date.now()+5000};
+        let dispatchIdentity:string|undefined;
+        if(op.effectPlan||op.effectPlanDigest){
+          if(!op.target||!op.effectPlan||![1,2].includes(op.effectPlan.version)||op.effectPlan.target!==op.target||
+             op.effectPlan.epoch!==op.epoch||versionedReceiptDigest(op.effectPlan)!==op.effectPlanDigest||
+             (op.effectRisk!==undefined&&op.effectRisk!==effectRiskForPlan(op.effectPlan))||
+             op.policyRevision===undefined||op.permissionRevision===undefined)
+            throw new ApiError('GATEWAY_DEGRADED','The retained effect plan could not be verified.',503);
+          const dispatch={attemptId:attempt.id,reconcileAt:attempt.reconcileAt,deadlineMs:op.deadlineMs,
+            planDigest:op.effectPlanDigest,permissions:[...op.effectPlan.permissions],
+            policyRevision:op.policyRevision,permissionRevision:op.permissionRevision};
+          attempt.intent=op.effectPlan.version===2?l.segmentActionVersion===2
+            ?{...dispatch,version:4,steps:effectPlanSteps(op.effectPlan,{captureFlightVersion:l.captureFlightVersion,
+              previewIntentVersion:op.effectPlan.previewIntentVersion===1?l.previewIntentVersion:undefined,
+              filePublicationVersion:op.effectPlan.filePublicationVersion===1?l.filePublicationVersion:undefined,
+              resultPublicationVersion:l.resultPublicationVersion}),
+              ...(l.captureFlightVersion===1?{captureFlightVersion:1 as const}:{})}
+            :{...dispatch,version:3,boundary:effectPlanBoundary(op.effectPlan)}:
+            {...dispatch,version:2,
+              allowedKinds:[...new Set(op.effectPlan.actions.flatMap(action=>action.segments.map(segment=>segment.kind)))].sort()};
+          dispatchIdentity=versionedReceiptDigest(dispatchIdentityPayload({operationId:op.operationId,target:op.target,
+            workspaceId:op.workspaceId,connectorId:op.agentId,grantId:op.props.grantId,bindingRevision:op.bindingRevision,
+            epoch:op.epoch},attempt.intent));
+        }
+        if(!definitelyUnexposed(op))
+          throw new ApiError('CONFLICT','A prior dispatch exposure needs reconciliation.',409);
+        delete op.dispatchBlockedReason;
+        op.dispatchExposure='UNEXPOSED';
+        op.dispatchAttempt=attempt;
+        this.putOperation('operation/'+op.operationId,op);
+        return {op,attempt,dispatchIdentity};
+      });
+      if(selected===null)return emptyPoll();
+      if(!selected){
         const idleFor=Date.now()-Math.max(refreshed.claimedAt??Date.now(),this.journal.lastActivityAt());
         return json({operations:[],expiresAt:l.expiresAt,idleWaitMs:idleFor>=120000?15000:5000});
       }
-      if(op.dispatchAttempt)return json({operations:[],expiresAt:l.expiresAt,idleWaitMs:5000});
+      const {op,attempt,dispatchIdentity}=selected;
       maintenance.operation=op;
-      const attempt:NonNullable<Operation['dispatchAttempt']>={id:crypto.randomUUID(),reconcileAt:Date.now()+5000};
-      let dispatchIdentity:string|undefined;
-      if(op.effectPlan||op.effectPlanDigest){
-        if(!op.target||!op.effectPlan||![1,2].includes(op.effectPlan.version)||op.effectPlan.target!==op.target||
-           op.effectPlan.epoch!==op.epoch||versionedReceiptDigest(op.effectPlan)!==op.effectPlanDigest||
-           (op.effectRisk!==undefined&&op.effectRisk!==effectRiskForPlan(op.effectPlan))||
-           op.policyRevision===undefined||op.permissionRevision===undefined)
-          throw new ApiError('GATEWAY_DEGRADED','The retained effect plan could not be verified.',503);
-        const dispatch={attemptId:attempt.id,reconcileAt:attempt.reconcileAt,deadlineMs:op.deadlineMs,
-          planDigest:op.effectPlanDigest,permissions:[...op.effectPlan.permissions],
-          policyRevision:op.policyRevision,permissionRevision:op.permissionRevision};
-        attempt.intent=op.effectPlan.version===2?l.segmentActionVersion===2
-          ?{...dispatch,version:4,steps:effectPlanSteps(op.effectPlan,{captureFlightVersion:l.captureFlightVersion,
-            previewIntentVersion:op.effectPlan.previewIntentVersion===1?l.previewIntentVersion:undefined,
-            filePublicationVersion:op.effectPlan.filePublicationVersion===1?l.filePublicationVersion:undefined,
-            resultPublicationVersion:l.resultPublicationVersion}),
-            ...(l.captureFlightVersion===1?{captureFlightVersion:1 as const}:{})}
-          :{...dispatch,version:3,boundary:effectPlanBoundary(op.effectPlan)}:
-          {...dispatch,version:2,
-            allowedKinds:[...new Set(op.effectPlan.actions.flatMap(action=>action.segments.map(segment=>segment.kind)))].sort()};
-        dispatchIdentity=versionedReceiptDigest(dispatchIdentityPayload({operationId:op.operationId,target:op.target,
-          workspaceId:op.workspaceId,connectorId:op.agentId,grantId:op.props.grantId,bindingRevision:op.bindingRevision,
-          epoch:op.epoch},attempt.intent));
-      }
       const dispatchExpired=captureElapsedDeadline(Math.min(op.deadlineMs,attempt.reconcileAt,l.expiresAt));
-      this.db.transaction(()=>{
-        const fresh=this.operations.get("operation/"+op.operationId);
-        if(!fresh||!definitelyUnexposed(fresh)||fresh.dispatchAttempt)
-          throw new ApiError("CONFLICT","Operation dispatch is already in progress.",409);
-        fresh.dispatchExposure='UNEXPOSED';
-        fresh.dispatchAttempt=attempt;
-        this.putOperation("operation/"+fresh.operationId,fresh);
-      });
       let dispatchPermissions=op.permissions;
       try {
         // Persisted recovery precedes permit consumption. A crash after the
@@ -2052,8 +2075,12 @@ export class Workspace {
         await this.scheduleAlarm();
         const before=this.operations.get("operation/"+op.operationId),lease=this.db.get<Lease>("lease");
         if(!before||before.phase!=="ADMITTED"||before.dispatchAttempt?.id!==attempt.id||
-            !lease||lease.expiresAt<=Date.now()||lease.epoch!==op.epoch||lease.tabInstanceId!==op.tabInstanceId||lease.secretHash!==l.secretHash)
+            !matchesLease(lease)||lease?.epoch!==op.epoch||transitionBlocked())
           throw new ApiError("STALE_EPOCH","Dispatch was cancelled or its lease changed.",409);
+        if(before.cancelRequested){
+          this.db.transaction(()=>this.cancelUndispatched(before,'Operation was cancelled before the browser received dispatch.'));
+          return emptyPoll();
+        }
         if(dispatchExpired()||this.operationExpired(before))
           throw new ApiError('TIMEOUT','The elapsed dispatch deadline expired before permit issuance.',409);
         const authority=await rpc<{workspace:{permissions:string[]};grant:{permissions:string[]};dispatchIdentity?:string}>(registry(this.env), "/internal/dispatch", {
@@ -2102,9 +2129,8 @@ export class Workspace {
       const dispatched = this.db.transaction(() => {
         const active = this.db.get<Lease>("lease");
         const fresh = this.operations.get("operation/" + op.operationId);
-        if (!active || active.expiresAt <= Date.now() || active.epoch !== op.epoch ||
-            active.bindingRevision !== op.bindingRevision || active.tabInstanceId !== op.tabInstanceId ||
-            active.secretHash !== l.secretHash)
+        if (!matchesLease(active) || active?.epoch!==op.epoch || transitionBlocked() ||
+            canonical(active.permissions)!==canonical(l.permissions))
           throw new ApiError("STALE_EPOCH", "Lease changed before dispatch.", 409);
         if (!fresh || fresh.phase !== "ADMITTED" || fresh.epoch !== op.epoch ||
             fresh.bindingRevision !== op.bindingRevision || fresh.tabInstanceId !== op.tabInstanceId || fresh.dispatchAttempt?.id!==attempt.id)
@@ -2117,6 +2143,14 @@ export class Workspace {
         }
         if (dispatchExpired() || this.operationExpired(fresh) || attempt.reconcileAt<=Date.now()) {
           this.expireOperation(fresh, Date.now(), true, maintenance);
+          return;
+        }
+        if(fresh.mutating&&!fresh.transferRecoveryOnly&&this.journal.holds()){
+          // Registry may already own the exact permit. Keep that identity
+          // until a truthful cancellation or the original Operation deadline.
+          fresh.dispatchBlockedReason='UNRESOLVED_EFFECT';
+          fresh.dispatchAttempt={...fresh.dispatchAttempt,reconcileAt:fresh.deadlineMs};
+          this.putOperation('operation/'+fresh.operationId,fresh);
           return;
         }
         fresh.phase = "DISPATCHED";
