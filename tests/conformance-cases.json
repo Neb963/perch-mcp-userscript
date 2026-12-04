@@ -177,6 +177,30 @@
       "description": "Verify the original segment authority expires on time and may be spent only once"
     },
     {
+      "id": "AUTH-003:local-segment-identity",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/segment-invocation.test.ts",
+      "name": "REM-R08 an original permit preserves its full scope and cannot be consumed by another effect kind",
+      "description": "Verify that invocation checks the frozen admitted identity and effect kind"
+    },
+    {
+      "id": "AUTH-003:post-capture-authority",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-grant-return.test.ts",
+      "name": "REM-R08 capture revalidates the original permit without reacquiring after Firefox pixels",
+      "description": "Verify the post-pixel Grant and scope checks do not request another segment"
+    },
+    {
+      "id": "AUTH-003:post-capture-deadline",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-grant-return.test.ts",
+      "name": "REM-R08 post-capture readback cannot extend the original five-second window",
+      "description": "Verify that the original elapsed deadline fences pixel disclosure during final Grant revalidation"
+    },
+    {
       "id": "AUTH-003:local-native-publication-deadline",
       "clauses": ["AUTH-003"],
       "tier": "Unit",

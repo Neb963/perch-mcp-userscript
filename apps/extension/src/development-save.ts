@@ -64,11 +64,11 @@ export async function saveDevelopment(args: Record<string,unknown>, context: Dev
         const inputDigest = await digest(JSON.stringify([context.envelope.target,intended.revision,previousSavedSnapshot.revision]));
         permit=await context.permit('save',inputDigest);
         await context.assertCurrent();
-        permit?.assertCurrent();
+        permit?.assertCurrent('save');
         await context.vfs.persistSaveJournal({...row,state:'DISPATCHED'});
         dispatched = true;
       },
-      beforeInvoke:()=>permit?.consume(),
+      beforeInvoke:()=>permit?.consume('save'),
     });
     await context.vfs.persistSaveJournal({...row,state:result.status});
     if (result.status === 'SUCCEEDED') await context.vfs.settleCheckpointRetention().catch(() => undefined);

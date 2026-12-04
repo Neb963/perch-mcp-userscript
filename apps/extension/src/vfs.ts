@@ -405,7 +405,7 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
       permit=await authorizePublication?.();
     },()=>{
       transfer?.fence.check();
-      permit?.consume();
+      permit?.consume('source-publication');
       started = true;
       observePublication?.({state:'INVOKED_UNSETTLED',committed:[],uncertain:journal.paths});
       return permit?.rootPublication;
@@ -605,9 +605,9 @@ export class VirtualFileSystem {
         journal.state='DISPATCHED'; dispatched = true;
       }, assertNativeEffect,alreadyInvoked=>{
         transfer?.fence.check();
-        if(alreadyInvoked)permit?.assertCurrent();
+        if(alreadyInvoked)permit?.assertCurrent('source-publication');
         else{
-          permit?.consume();
+          permit?.consume('source-publication');
           observePublication?.({state:'INVOKED_UNSETTLED',committed:[],uncertain:nativeWrites.map(write=>write.path)});
         }
       });
@@ -677,7 +677,7 @@ export class VirtualFileSystem {
             await assertOperationCurrent?.();
           },()=>{
             transfer?.fence.check();
-            permit?.assertCurrent();
+            permit?.assertCurrent('source-publication');
             privatePublicationAttempted = true;
             observePublication?.({state:nativeResult.committed.length?'PARTIAL_PREFIX':'INVOKED_UNSETTLED',
               committed:nativeResult.committed,uncertain:privatePaths,revision:nativeResult.revision});

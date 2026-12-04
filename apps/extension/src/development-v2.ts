@@ -119,7 +119,7 @@ export async function publishViaRestrictedChannel(opts: {
     if(opts.prestageCompute||prestageLocalWrite)permit=await acquire();
     if(prestageLocalWrite&&!permit)throw new BrowserError('SCOPE_DENIED','The original publication window is unavailable.');
     await assertCurrent();
-    permit?.consume();
+    permit?.consume('source-publication');
     onStartPublication();
     let result:{revision?:unknown}|null;
     try {result=await channel(key,{action:'publish',token}) as {revision?:unknown}|null;}
@@ -154,8 +154,8 @@ export async function publishViaRestrictedChannel(opts: {
       if (ack?.dispatched !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted dispatch record was not acknowledged.');
       dispatchConfirmed = true;
     },assertCurrent,alreadyInvoked=>{
-      if(alreadyInvoked)permit?.assertCurrent();
-      else permit?.consume();
+      if(alreadyInvoked)permit?.assertCurrent('source-publication');
+      else permit?.consume('source-publication');
     });
   } catch (error) {
     if (dispatched && !dispatchConfirmed) {
@@ -633,7 +633,8 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
   try {
     await context.assertCurrent();
     const effect = await digest(JSON.stringify(args.requests));
-    const permit=await context.permit(post ? 'public-post' : 'public-get', effect);
+    const kind=post?'public-post':'public-get';
+    const permit=await context.permit(kind,effect);
     let invoked=false;
     for (const request of args.requests) {
       await context.assertCurrent();
@@ -649,8 +650,8 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
           return context.recordPostResponse?.(status);
         }}:{}),
         beforeInvoke:()=>{
-          if(invoked)permit?.assertCurrent();
-          else permit?.consume();
+          if(invoked)permit?.assertCurrent(kind);
+          else permit?.consume(kind);
           invoked=true;
         },
       });
@@ -717,8 +718,8 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
   const permit=await context.permit('public-get', await digest(JSON.stringify(args.generators)));
   let invoked=false;
   const fetchAuthorized:typeof fetch=(...request)=>{
-    if(invoked)permit?.assertCurrent();
-    else permit?.consume();
+    if(invoked)permit?.assertCurrent('public-get');
+    else permit?.consume('public-get');
     invoked=true;
     return (fetchImpl??fetch)(...request);
   };

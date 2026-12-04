@@ -28,7 +28,7 @@ export interface PreviewCapturePort {
     maxWidth?: number;
     maxHeight?: number;
     signal: AbortSignal;
-    captureAuthority?:{sequence:number;expiresAt:number};
+    captureAuthority?:{sequence?:number;expiresAt:number};
     verifyCurrent: () => Promise<void>;
   }): Promise<EncodedCapture & {capturedAt:number;region:PreviewPixelRegion}>;
 }
@@ -152,9 +152,8 @@ export class DevelopmentPreview {
       const permit=await context.permit('capture',proofDigest,{capture:{scope,maxDimension}});
       await context.assertCurrent();
       if (context.signal.aborted) throw new BrowserError('CANCELLED','Screenshot request was cancelled.');
-      const captureAuthority=permit?.captureSequence===undefined?undefined:
-        {sequence:permit.captureSequence,expiresAt:permit.expiresAt};
-      permit?.consume();
+      const captureAuthority=permit?{sequence:permit.captureSequence,expiresAt:permit.expiresAt}:undefined;
+      permit?.consume('capture');
       const pixels=await this.capturePort.capture({
         envelope:context.envelope,identity,frame,document:this.document,
         sourceRevision,previewRevision,previewEpoch,
@@ -163,6 +162,7 @@ export class DevelopmentPreview {
           await context.assertCurrent();
           if (context.signal.aborted)
             throw new BrowserError('CANCELLED','Screenshot Grant revalidation was cancelled.');
+          permit?.assertCurrent('capture');
           const latest=await this.preview.freshness();
           const native=await context.vfs.adapter.identity();
           if (this.preview.currentEpoch()!==previewEpoch ||
@@ -173,12 +173,14 @@ export class DevelopmentPreview {
             requireExactPreviewForCapture(latest)!==previewRevision)
             throw new BrowserError('STALE_REVISION',
               'Native SourceRevision or PreviewRevision changed during screenshot.');
+          permit?.assertCurrent('capture');
         },
       });
       // Retain no pixels if any external authorization, native identity,
       // original frame or source/preview generation changed during capture.
       await context.assertCurrent();
       if (context.signal.aborted) throw new BrowserError('CANCELLED','Screenshot was cancelled.');
+      permit?.assertCurrent('capture');
       const after=await this.preview.freshness();
       if (this.preview.currentEpoch()!==previewEpoch ||
           this.document.querySelector('#outputIframeEl')!==frame ||
@@ -188,10 +190,10 @@ export class DevelopmentPreview {
           requireExactPreviewForCapture(after)!==previewRevision)
         throw new BrowserError('STALE_EPOCH',
           'Preview or native generator changed during screenshot; pixels discarded.');
-      // Negotiated peers verify one durable capture flight before and after the pixels.
-      if(captureAuthority)permit?.assertCurrent();
-      else await context.permit('capture',proofDigest);
+      // The background verifies the same acquisition before and after the pixels.
+      permit?.assertCurrent('capture');
       await context.assertCurrent();
+      permit?.assertCurrent('capture');
       const publication=await this.preview.freshness();
       if (this.preview.currentEpoch()!==previewEpoch ||
           this.document.querySelector('#outputIframeEl')!==frame ||
@@ -203,7 +205,7 @@ export class DevelopmentPreview {
           'Source or preview changed during post-capture Grant validation; pixels discarded.');
       if (context.signal.aborted)
         throw new BrowserError('CANCELLED','Screenshot was cancelled during Grant validation.');
-      if(captureAuthority)permit?.assertCurrent();
+      permit?.assertCurrent('capture');
       if (!pixels || pixels.content?.length!==1 ||
           pixels.content[0]?.type!=='image' ||
           pixels.content[0].mimeType!==('image/'+format) ||
@@ -333,7 +335,7 @@ export class DevelopmentPreview {
           signal,
           assertCurrent: async () => {
             await assertActive();
-            permit?.assertCurrent();
+            permit?.assertCurrent('preview-effect');
             if ((await context.vfs.adapter.snapshot()).revision !== expected.revision)
               throw new BrowserError('STALE_REVISION','Native draft changed before preview dispatch.');
             await assertActive();
@@ -343,7 +345,7 @@ export class DevelopmentPreview {
           onDispatch: () => {
             if(preview&&initialEpoch!==this.observeEpoch())
               throw new BrowserError('STALE_EPOCH','Preview document changed before invocation.');
-            permit?.consume();
+            permit?.consume('preview-effect');
             dispatched = true;
           },
         }) as Record<string,unknown>;

@@ -1490,13 +1490,17 @@ export class BrowserController {
             throw new BrowserError('SCOPE_DENIED','The segment receipt does not seal the staged publication.');
         }
         const window=segmentWindowSchema.safeParse({issuedAt:permit.issuedAt,expiresAt:permit.expiresAt});
-        if((action||permit.issuedAt!==undefined)&&(!window.success||window.data.expiresAt>Math.min(envelope.deadlineMs,lease.expiresAt)))
+        if((action||kind==='capture'||permit.issuedAt!==undefined)&&
+          (!window.success||window.data.expiresAt>Math.min(envelope.deadlineMs,lease.expiresAt)))
           throw new BrowserError('SCOPE_DENIED','The original segment window does not match the lease or operation.');
         const captureFlight=kind==='capture'&&lease.captureFlightVersion===1;
         if(captureFlight&&permit.captureFlightVersion!==1)
           throw new BrowserError('SCOPE_DENIED','The original capture flight was not granted.');
         const original=window.success?retainSegmentPermit(window.data,assertTimeAndLease,requestExpired,
-          {onConsume:()=>trace('SEGMENT_INVOKED',undefined,undefined,segment.sequence),
+          {identity:{...segment,operationId,target:envelope.target,workspaceId:envelope.workspaceId,connectorId:envelope.connectorId,
+            grantId:envelope.grantId,epoch:envelope.epoch,bindingRevision:envelope.bindingRevision,
+            ...(action&&typeof permit.planDigest==='string'?{actionIndex:action.index,planDigest:permit.planDigest}:{})},
+            onConsume:()=>trace('SEGMENT_INVOKED',undefined,undefined,segment.sequence),
             ...(captureFlight?{captureSequence:segment.sequence}:{}),
             ...(kind==='source-publication'&&lease.rootPublicationFenceVersion===1&&envelope.permissions.includes('READ_SOURCE')
               ?{rootPublication:Object.freeze({operationId,segment:Object.freeze({...segment,kind:'source-publication' as const}),
@@ -1504,7 +1508,7 @@ export class BrowserController {
             ...(action&&kind==='read-view'&&permit.prestageCompute===true?{prestageCompute:true as const}:{})}):undefined;
         trace('SEGMENT_ISSUED',undefined,undefined,segment.sequence);
         await assertCurrent();
-        original?.assertCurrent();
+        original?.assertCurrent(kind);
         return original;
       },
       recordStep: async step => {

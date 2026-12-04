@@ -89,7 +89,7 @@ export function createFirefoxPreviewCapturePort(
     const request=parseCaptureRequest({
       type:"PERCH_PREVIEW_CAPTURE_V1",requestId:crypto.randomUUID(),
       scope,region,maxDimension,
-      ...(input.captureAuthority?{captureSequence:input.captureAuthority.sequence}:{}),
+      ...(input.captureAuthority?.sequence===undefined?{}:{captureSequence:input.captureAuthority.sequence}),
     });
     let raw:unknown;
     flights.set(request.requestId,{request,input});

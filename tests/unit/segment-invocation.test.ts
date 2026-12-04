@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {retainSegmentPermit} from '../../apps/extension/src/segment-invocation.js';
+import {retainSegmentPermit,type SegmentInvocationIdentity} from '../../apps/extension/src/segment-invocation.js';
 import {BrowserError} from '../../apps/extension/src/native-types.js';
 import {OperationTrace,redactOperationTrace} from '../../packages/contracts/src/operation-diagnostics.js';
 
@@ -35,6 +35,26 @@ test('REM-R08 the final synchronous invocation rechecks cancellation and the acq
   revoked=false;
   requestExpired=true;
   assert.throws(()=>original.consume(),{code:'TIMEOUT'});
+});
+
+test('REM-R08 an original permit preserves its full scope and cannot be consumed by another effect kind',()=>{
+  const identity:SegmentInvocationIdentity={operationId:crypto.randomUUID(),target:'w2.fixture.1.1',workspaceId:'fixture',
+    connectorId:'connector',grantId:'grant',bindingRevision:1,epoch:2,kind:'save',sequence:3,
+    digest:'a'.repeat(64),actionIndex:1,planDigest:'v2:'+'b'.repeat(64)};
+  const expected={...identity};
+  const now=Date.now();
+  let invoked=0;
+  const permit=retainSegmentPermit({issuedAt:now,expiresAt:now+5_000},()=>undefined,()=>false,
+    {identity,onConsume:()=>invoked++});
+  identity.bindingRevision=2;
+  identity.kind='public-post';
+  assert.deepEqual(permit.identity,expected);
+  assert.equal(Object.isFrozen(permit.identity),true);
+  assert.throws(()=>permit.consume('public-post'),{code:'SCOPE_DENIED'});
+  assert.equal(invoked,0);
+  permit.consume('save');
+  assert.equal(invoked,1);
+  assert.throws(()=>permit.consume('save'),{code:'CONFLICT'});
 });
 
 test('REM-R66 segment consumption emits one redacted invocation without changing permit authority',()=>{
