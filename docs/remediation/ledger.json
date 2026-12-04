@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "ac32c2973f855c8920ededf76d97a8fcd9c41846",
-    "tree": "dc732ed4864bdb25ea46726fd0e3c807c57c99fe"
+    "commit": "9fe89aa94b0ea0cee0a6820e454b8e384db429fd",
+    "tree": "9e9218d90c51a35e5c9e15ad61c84c8e74346619"
   },
   "release": {
     "merged": false,
@@ -8191,7 +8191,8 @@
       "status": "partial_local_implementation_verified",
       "commits": [
         "b020f6b2c241a583d2f18d4fdb538334fa6ec03d",
-        "5f916c38d19e34a5fc739ded650c9690f37e50ab"
+        "5f916c38d19e34a5fc739ded650c9690f37e50ab",
+        "9fe89aa94b0ea0cee0a6820e454b8e384db429fd"
       ],
       "regression_namespace": "REM-R09",
       "acceptance": "Expire list_files, generator_info, read, verified status and pure compute at each stage; they must not prevent a safe replacement lease or later mutation after plan validation. Expire write, POST, page_eval and Save after possible invocation; Holds must remain. Test mixed batches and viewport parity across every index. Historical rows without sufficient proof must not auto-clear. Test capture privacy denial independently of Hold status, scratch GET/publication, all-read versus mixed batch, and both projection modes. Compare canonical terminal records before and after the policy migration.",
@@ -8200,7 +8201,7 @@
         "R15"
       ],
       "external_blocker": null,
-      "next_step": "Add the bounded dry-run historical Hold proof, exact append-only reclassification and predecessor Workspace, Registry and Activity projection refresh. Keep missing or contradictory original evidence and reservations intact.",
+      "next_step": "Implement the bounded dry-run historical Hold classifier using the retained permit witness where available, immutable arguments and all verified journals. An earlier notice lacking the original witness remains conservative. Prove append-only policy and projection refresh before allowing activation.",
       "baseline_source_locations": [
         {
           "path": "packages/contracts/src/effect-policy.ts",
@@ -8221,7 +8222,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 115 sealed-plan and exposure checks passed. Workerd consumed an actual permit and lost its reply. Explicit non-exposure yields REJECTED/NONE and one terminal notice releases the original reservation. Predecessor ambiguity and possibly exposed mutation retain their Holds. The next 141-check run passed shared Hold policy, read-only replacement writer and pure timeout projection, with three native controls and two final focused reruns.  The prior candidate failed both read-only regressions. The static auditor rejected a duplicate case selector and accepted the corrected shared mapping. Prospective Workspaces, Registry notices, Activity prioritization and Operator blockers use the same policy. Dry-run historical proof, append-only reclassification, and complete predecessor projection backfill remain open.",
+        "observed": "All 115 sealed-plan and exposure checks passed. Workerd consumed an actual permit and lost its reply. Explicit non-exposure yields REJECTED/NONE and one terminal notice releases the original reservation. Predecessor ambiguity and possibly exposed mutation retain their Holds. The next 141-check run passed shared Hold policy, read-only replacement writer and pure timeout projection, with three native controls and two final focused reruns.  The prior candidate failed both read-only regressions. The static auditor rejected a duplicate case selector and accepted the corrected shared mapping. Prospective Workspaces, Registry notices, Activity prioritization and Operator blockers use the same policy. Dry-run historical proof, append-only reclassification, and complete predecessor projection backfill remain open. The new Registry witness preserves the exact consumed permit and terminal receipt digest in the retained uncertain notice when the original scope matches. The Workerd regression failed at the preceding checkpoint and passed with all 60 focused cases after the repair. Terminal authorization, original outcome and reservation are preserved; Activity receives no witness bytes.",
         "runs": [
           {
             "file": "r09-no-exposure-first.tap",
@@ -8335,6 +8336,32 @@
             "file": "github-remediation-remote-head-5f916c3.log",
             "bytes": 117,
             "sha256": "f336d0844ea2f0195b393ee3531fd085328caae909119fef59a39b126a02da31"
+          },
+          {
+            "file": "r09-dispatch-witness-baseline.tap",
+            "bytes": 3976,
+            "sha256": "96fe4d10c04d84349fdc75427be8a7eec1207874dff01481712573931ebed51a",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-dispatch-witness-final.tap",
+            "bytes": 13348,
+            "sha256": "11a8501c6b96997e33f80ac638630fb45763449e4d65e5791396d334093d0a5e",
+            "counts": {
+              "tests": 60,
+              "pass": 60,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -21338,6 +21365,35 @@
           "counts": {
             "tests": 102,
             "pass": 102,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
+    },
+    {
+      "commit": "9fe89aa94b0ea0cee0a6820e454b8e384db429fd",
+      "tree": "9e9218d90c51a35e5c9e15ad61c84c8e74346619",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "r09-dispatch-witness-final.tap"
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact package tests pending"
+      },
+      "release_eligible": false,
+      "name": "uncertain_terminal_dispatch_witness",
+      "evidence": [
+        {
+          "file": "r09-dispatch-witness-final.tap",
+          "bytes": 13348,
+          "sha256": "11a8501c6b96997e33f80ac638630fb45763449e4d65e5791396d334093d0a5e",
+          "counts": {
+            "tests": 60,
+            "pass": 60,
             "fail": 0,
             "cancelled": 0,
             "skipped": 0,
