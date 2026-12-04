@@ -1,6 +1,6 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `3a9c359e427882b69f910047035ebd595eb3d2a3`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `5de57228e06cd7b32989731dde010b73df5b2414`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
@@ -17,7 +17,7 @@
 - [ ] Complete the R66 causal matrix across Pause and restart and the R31 bounded publication and compute view. The deadline trace, exact manifest recheck and cached compute proof count passed their focused controls.
 - [ ] Extend the R56 prepared Activity reserve beyond the tested 60 bound Workspaces and finish the R76 performance matrix. Current targeted warm SQL checks pass. Owner legacy Activity recovery now has a separate bounded read route. The measured native lifecycle target is UNMET.
 - [ ] Verify R59 native metadata bounds and the full cost matrix. The Workerd resource schema probe was removed from repeated terminal scheduling. Both storage modes passed original-contract and reservation carry across UTC rollover.
-- [ ] Complete the R16 exact acknowledgement frontier and retired-scope reconciliation. Both Workerd modes enforce terminal and Hold capacity, reserve 8 KiB for versioned notices, drain historical overflow across UTC rollover and reject conflicting receipt digests.
+- [ ] Complete R16 retired-scope and historical reconciliation and verify exact activation and rollback. Both Workerd modes passed the opt-in source acknowledgement frontier through two lost acknowledgements and two delivery windows. Both Workerd modes enforce terminal and Hold capacity, reserve 8 KiB for versioned notices, drain historical overflow across UTC rollover and reject conflicting receipt digests.
 - [ ] Qualify the targeted dependency updates and remaining G09 parser bounds. The audited full lockfile has zero advisories. All 19 packaged tool descriptors match the pinned fixture. Exact packaged JSON and dedicated compute boundary checks passed. Stale identifiers, allocation and CPU matrices remain open.
 - [ ] Complete exact qualification and all remaining package and Owner gates. Keep failed evidence and the E0.02 amendment visible.
 
