@@ -144,6 +144,38 @@ function sendComputeFrames(value:Uint8Array,send:(offset:number,part:Uint8Array,
     send(offset,value.slice(offset,end),end===value.byteLength);
   }
 }
+function stagedByteLimit(options:Pick<ComputeOptions,'maxStagedBytes'>):number {
+  const limit=options.maxStagedBytes??2*1024*1024;
+  if(!Number.isSafeInteger(limit)||limit<1||limit>MAX_FILE_BYTES)
+    throw new ExecutionError('INVALID_INPUT','Compute staging budget must be 1 byte–16 MiB.');
+  return limit;
+}
+function declaredWriteTransfer(id:number,args:unknown[],access:ComputeFileAccess|undefined,limit:number) {
+  if(args.length!==2||!Array.isArray(args[0])||args[0].length<1||args[0].length>(access?.maxWrites??500)||
+    typeof args[1]!=='string'||args[1].length>512)
+    throw new ExecutionError('INVALID_INPUT','Invalid compute write declaration.');
+  const revision=args[1];
+  let total=0;
+  const files=args[0].map((item:{path?:unknown;size?:unknown})=>{
+    if(!item||typeof item!=='object'||Array.isArray(item)||Object.keys(item).sort().join(',')!=='path,size')
+      throw new ExecutionError('INVALID_INPUT','Malformed staged file declaration.');
+    const selected=path(item.path,true),size=item.size;
+    if(access&&!pathMatchesRules(selected,access.write))throw new ExecutionError('SCOPE_DENIED','Worker write exceeds declared access.');
+    if(size===null){
+      if(access&&(selected==='main.pjs'||selected==='index.html'))
+        throw new ExecutionError('PATH_DENIED','Guest computation cannot delete native panels.');
+    }else{
+      if(typeof size!=='number'||!Number.isSafeInteger(size)||size<0||size>limit-total)
+        throw new ExecutionError('LIMIT_EXCEEDED','Compute staged byte declaration exceeds its budget.');
+      total+=size;
+    }
+    return {path:selected,size};
+  });
+  assertNoPathCollisions(files.map(file=>file.path));
+  assertNoFilePathConflicts(files.filter(file=>file.size!==null).map(file=>file.path));
+  return {id,revision,files:files.map(file=>({path:file.path,
+    stream:file.size===null?null:new ComputeByteStream(file.size,limit)}))};
+}
 const bootstrap = (scoped: boolean) => `
 (() => {
   const nativeBroker = __perchBroker, nativeLog = __perchLog;
@@ -194,8 +226,7 @@ export async function executeCompute(options: ComputeOptions): Promise<ComputeRe
     throw new ExecutionError('INVALID_INPUT', 'Compute source or timeout exceeds the documented limit.');
   const memoryLimit = options.memoryLimitBytes ?? 32 * 1024 * 1024;
   if (!Number.isInteger(memoryLimit) || memoryLimit < 1_048_576 || memoryLimit > 64 * 1024 * 1024) throw new ExecutionError('INVALID_INPUT', 'Compute memory must be 1–64 MiB.');
-  const maxStaged = options.maxStagedBytes ?? 2 * 1024 * 1024;
-  if (!Number.isInteger(maxStaged) || maxStaged < 1 || maxStaged > 16 * 1024 * 1024) throw new ExecutionError('INVALID_INPUT', 'Compute staging budget must be 1 byte–16 MiB.');
+  const maxStaged=stagedByteLimit(options);
   const readView=new ComputeReadView(readByteLimit(options),!!access);
   const modules = options.modules ?? {};
   if (access && options.tools)
@@ -571,10 +602,19 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
   let nextId = 0;
   let maxRead=0;
   const pending = new Map<number, WorkerPending>();
-  const request = (kind: string, name: string, args: unknown[]): Promise<unknown> => new Promise((resolve, reject) => {
+  const request = (kind: string, name: string, args: unknown[],writes?:ComputeWrite[]): Promise<unknown> => new Promise((resolve, reject) => {
     const id = ++nextId;
     pending.set(id,{resolve,reject,read:kind==='fs'&&name==='read'});
-    try { endpoint.postMessage({type:'broker',runId,id,kind,name,args}); }
+    try {
+      endpoint.postMessage({type:'broker',runId,id,kind,name,args});
+      if(writes){
+        for(const [index,write] of writes.entries()){
+          if(write.bytes)sendComputeFrames(write.bytes,(offset,part)=>
+            endpoint.postMessage({type:'write-frame',runId,id,index,offset,bytes:part}));
+        }
+        endpoint.postMessage({type:'write-end',runId,id});
+      }
+    }
     catch {
       pending.delete(id);
       reject(new ExecutionError('UNSUPPORTED_INTERFACE','The compute controller could not receive its broker request.'));
@@ -614,7 +654,8 @@ export function runComputeWorker(endpoint: ComputeWorkerEndpoint): void {
       revision: () => request('fs', 'revision', []) as Promise<string>,
       read: p => request('fs', 'read', [p]) as Promise<Uint8Array>,
       list: () => request('fs', 'list', []) as Promise<string[]>,
-      writeBatch: (writes, revision) => request('fs', 'writeBatch', [writes.map(w => ({ path: w.path, bytes: w.bytes === null ? null : Array.from(w.bytes) })), revision]) as Promise<{ revision: string }>,
+      writeBatch: (writes,revision)=>request('fs','writeBatch',
+        [writes.map(w=>({path:w.path,size:w.bytes?.byteLength??null})),revision],writes) as Promise<{revision:string}>,
     };
     const tools: ComputeToolBroker = { call: (name, args) => request('tool', name, [args]) };
     const finish = (terminal:Record<string,unknown>) => {
@@ -662,13 +703,17 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
     const deadline = Date.now() + timeout;
     const expired = captureElapsedDeadline(deadline);
     const maxRead=readByteLimit(options),readView=new ComputeReadView(maxRead,!!options.fileAccess);
+    const maxStaged=stagedByteLimit(options);
     let hostReads=0;
+    let writeSeen=false;
+    let stagedTransfer:ReturnType<typeof declaredWriteTransfer>|undefined;
     let lastRequestId=0;
     const finish = (error?: ExecutionError, value?: ComputeResult) => {
       if (done) return; done = true; clearTimeout(timer); options.signal?.removeEventListener('abort', abort); controller.abort();
       worker.onmessage=null;worker.onerror=null;
       pending.clear();
       active.clear();
+      stagedTransfer=undefined;
       try{worker.terminate();}catch{ /* Cleanup must preserve the primary outcome. */ }
       error ? reject(error) : resolve(value!);
     };
@@ -696,6 +741,27 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
         stop('INVALID_INPUT','Compute Worker sent a malformed message.');return;
       }
       if(message.runId!==runId)return;
+      if(message.type==='write-frame'||message.type==='write-end'){
+        const transfer=stagedTransfer;
+        try{
+          if(!transfer||message.id!==transfer.id)
+            throw new ExecutionError('INVALID_INPUT','Compute write message has no matching staged transfer.');
+          if(message.type==='write-frame'){
+            const index=message.index;
+            const first=transfer.files.findIndex(file=>file.stream!==null&&!file.stream.complete);
+            if(typeof index!=='number'||index<0||index!==first)
+              throw new ExecutionError('INVALID_INPUT','Compute write frame is out of file order.');
+            transfer.files[index]!.stream!.append(message.offset,message.bytes);
+            return;
+          }
+          if(transfer.files.some(file=>file.stream!==null&&!file.stream.complete))
+            throw new ExecutionError('INVALID_INPUT','Compute write transfer ended before every declared byte arrived.');
+          stagedTransfer=undefined;
+          queueBroker(transfer.id,'fs','writeBatch',
+            [transfer.files.map(file=>({path:file.path,bytes:file.stream?.value??null})),transfer.revision]);
+        }catch(error){const failure=safeError(error);stop(failure.code,failure.message);}
+        return;
+      }
       if((message.type==='result'||message.type==='error')&&pending.size){
         stop('INVALID_INPUT','Compute Worker returned before its broker requests settled.');return;
       }
@@ -735,14 +801,26 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
         stop('LIMIT_EXCEEDED','Compute Worker exceeded its broker protocol budget.');return;
       }
       lastRequestId=id;
+      if(pending.size){stop('INVALID_INPUT','Compute Worker sent overlapping broker requests.');return;}
       pending.add(id);
+      if(message.kind==='fs'&&name==='writeBatch'){
+        try{
+          if(options.fileAccess&&writeSeen)throw new ExecutionError('SCOPE_DENIED','Compute Worker already declared a staged write set.');
+          stagedTransfer=declaredWriteTransfer(id,args,options.fileAccess,maxStaged);
+          writeSeen=true;
+        }catch(error){const failure=safeError(error);stop(failure.code,failure.message);}
+        return;
+      }
+      queueBroker(id,message.kind,name,args);
+    };
+    function queueBroker(id:number,kind:unknown,name:string,args:unknown[]):void {
       // A message can be queued before cancellation but dispatched after it.
       // Only an actually started broker request can contribute an uncertain effect.
       Promise.resolve().then(async () => {
         if (done) return;
         if (expired()) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker dispatch.'); return; }
         let value: unknown;
-        if (message.kind === 'fs') {
+        if (kind === 'fs') {
           if((name==='read'||name==='list')&&options.fileAccess&&++hostReads>options.fileAccess.maxReads)
             throw new ExecutionError('LIMIT_EXCEEDED','Compute Worker exceeded its declared read count.');
           switch (name) {
@@ -756,29 +834,10 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
             case 'list': value = options.fileAccess?.read.length===0?[]:(await options.files.list()).filter(file=>!options.fileAccess||
               pathMatchesRules(path(file),options.fileAccess.read)); break;
             case 'writeBatch': {
-              const access=options.fileAccess;
-              if (!Array.isArray(args[0]) || args[0].length > (access?.maxWrites??500) || typeof args[1] !== 'string')
-                throw new ExecutionError('INVALID_INPUT', 'Invalid compute write batch.');
-              let size=0;
-              const writes = args[0].map((item: { path?: unknown; bytes?: unknown }) => {
-                if(!item||typeof item!=='object'||Array.isArray(item))throw new ExecutionError('INVALID_INPUT','Malformed staged file.');
-                const selected=path(item.path,true);
-                if(access&&!pathMatchesRules(selected,access.write))throw new ExecutionError('SCOPE_DENIED','Worker write exceeds declared access.');
-                if(item.bytes===null){
-                  if(access&&(selected==='main.pjs'||selected==='index.html'))
-                    throw new ExecutionError('PATH_DENIED','Guest computation cannot delete native panels.');
-                  return {path:selected,bytes:null};
-                }
-                if(!Array.isArray(item.bytes))throw new ExecutionError('INVALID_INPUT','Malformed staged bytes.');
-                size+=item.bytes.length;
-                if(size>(options.maxStagedBytes??2*1024*1024))throw new ExecutionError('LIMIT_EXCEEDED','Worker staging exceeds its byte budget.');
-                return {path:selected,bytes:bytes(item.bytes)};
-              });
+              const writes=args[0] as ComputeWrite[];
               const paths=writes.map(write=>write.path);
-              assertNoPathCollisions(paths);
-              assertNoFilePathConflicts(writes.filter(write=>write.bytes!==null).map(write=>write.path));
               active.set(id,{kind:'files',paths,outcome:'unknown'});
-              const receipt=await options.files.writeBatch(writes,args[1]);
+              const receipt=await options.files.writeBatch(writes,args[1] as string);
               if(done)return;
               if(typeof receipt?.revision!=='string'||receipt.revision.length>512)
                 throw new ExecutionError('EFFECT_UNKNOWN','Worker did not receive a verified file receipt.','UNKNOWN');
@@ -789,7 +848,7 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
             default: throw new ExecutionError('SCOPE_DENIED', 'Compute Worker requested an unknown file capability.');
           }
         } else {
-          if (options.fileAccess || message.kind !== 'tool' || !CHILD_TOOLS.has(name) || !options.tools || !args[0] || typeof args[0] !== 'object' || Array.isArray(args[0])) throw new ExecutionError('SCOPE_DENIED', 'Compute child tool denied.');
+          if (options.fileAccess || kind !== 'tool' || !CHILD_TOOLS.has(name) || !options.tools || !args[0] || typeof args[0] !== 'object' || Array.isArray(args[0])) throw new ExecutionError('SCOPE_DENIED', 'Compute child tool denied.');
           const invoked:ComputeEffect={kind:'tool',tool:name,outcome:'unknown'};
           active.set(id,invoked);
           value = await options.tools.call(name, args[0] as Record<string, unknown>, { signal: controller.signal, deadline });
@@ -804,7 +863,7 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
         if (!done) {
           if (expired()) { stop('TIMEOUT','Compute Worker exceeded its deadline before broker reply.'); return; }
           try {
-            if(message.kind==='fs'&&name==='read'&&isUint8Array(value)){
+            if(kind==='fs'&&name==='read'&&isUint8Array(value)){
               if(!value.byteLength)pending.delete(id);
               worker.postMessage({type:'reply',runId,id,ok:true,byteLength:value.byteLength});
               sendComputeFrames(value,(offset,part,last)=>{
@@ -830,10 +889,10 @@ export function createComputeWorkerClient(source: string, createWorker?: (source
         try { worker.postMessage({ type: 'reply', runId, id, ok: false, ...failure }); }
         catch { stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its broker error reply.'); }
       });
-    };
+    }
     try{
       worker.postMessage({ type: 'start', runId, js: options.js, timeoutMs: timeout, modules: options.modules ?? {}, allowTools: !!options.tools, fileAccess: options.fileAccess, memoryLimitBytes: options.memoryLimitBytes ?? 32 * 1024 * 1024,
-        maxReadBytes:maxRead,maxStagedBytes: options.maxStagedBytes ?? 2 * 1024 * 1024 });
+        maxReadBytes:maxRead,maxStagedBytes:maxStaged });
     }catch{stop('UNSUPPORTED_INTERFACE','Compute Worker could not receive its startup message.');}
   }) };
 }

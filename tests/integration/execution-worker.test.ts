@@ -51,6 +51,17 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
   assert.deepEqual(observed.result,[longRead.length,longRead[196607],longRead[196608],longRead.at(-1)]);
   assert.deepEqual(readFrames,[192*1024,192*1024,128*1024]);
   assert.equal(longReads,2,'each logical guest request reads the host file once');
+  let longPublications=0;
+  const writeOnce={js:'const b=await fs.readFile("scratch/binary");await fs.writeFile("scratch/large-out",b);return b.length;',
+    files:{...readOnce.files,writeBatch:async(writes:Parameters<ComputeFileBroker['writeBatch']>[0],revision:string)=>{
+      longPublications++;assert.equal(revision,'r1');
+      assert.deepEqual(writes,[{path:'scratch/large-out',bytes:longRead}]);return {revision:'r2'};
+    }},
+    fileAccess:{...readOnce.fileAccess,write:['scratch/large-out'],maxWrites:1},maxReadBytes:longRead.length};
+  await assert.rejects(client.execute({...writeOnce,maxStagedBytes:longRead.length-1}),{code:'LIMIT_EXCEEDED',effectState:'NONE'});
+  assert.equal(longPublications,0);
+  assert.equal((await client.execute({...writeOnce,maxStagedBytes:longRead.length})).result,longRead.length);
+  assert.equal(longPublications,1,'file frames must produce one exact host publication');
   const access={read:[],write:[],maxReads:0,maxWrites:0};
   assert.equal((await client.execute({js:'return 6*7;',files:{...broker,
     read:async()=>assert.fail('Pure guest read source'),list:async()=>assert.fail('Pure guest listed source'),

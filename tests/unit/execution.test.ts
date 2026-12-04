@@ -326,6 +326,32 @@ test('COMPUTE-001 failed Worker startup message terminates immediately and repor
 });
 
 
+function fixtureWrite(runId:string,send:(message:Record<string,unknown>)=>void):void {
+  send({type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',size:1}],'1']});
+  send({type:'write-frame',runId,id:1,index:0,offset:0,bytes:Uint8Array.of(42)});
+  send({type:'write-end',runId,id:1});
+}
+
+test('REM-R49 incomplete and mismatched write frames never invoke their host publication',async()=>{
+  for(const mode of ['partial','wrong-offset','wrong-run','terminal-before-end'] as const){
+    const f=fixture();
+    f.broker.writeBatch=async()=>assert.fail('Unverified staged bytes reached the broker.');
+    const client=createComputeWorkerClient('fixed',()=>{
+      const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null,terminate(){},postMessage(raw:unknown){
+        const {runId}=raw as {runId:string};
+        const send=(data:Record<string,unknown>)=>worker.onmessage?.({data} as MessageEvent);
+        send({type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',size:1}],'1']});
+        if(mode==='terminal-before-end')send({type:'result',runId,result:0,consoleOutput:[]});
+        if(mode==='wrong-offset'||mode==='wrong-run')send({type:'write-frame',
+          runId:mode==='wrong-run'?crypto.randomUUID():runId,id:1,index:0,offset:mode==='wrong-offset'?1:0,bytes:Uint8Array.of(42)});
+        send({type:'write-end',runId,id:1});
+      }};
+      return worker;
+    });
+    await assert.rejects(client.execute({js:'return 1;',files:f.broker}),{code:'INVALID_INPUT',effectState:'NONE'});
+  }
+});
+
 test('COMPUTE-001 cancellation before queued broker dispatch prevents invocation and reports no effect',async()=>{
   const f=fixture(),abort=new AbortController();
   let invoked=0,terminated=0;
@@ -335,7 +361,7 @@ test('COMPUTE-001 cancellation before queued broker dispatch prevents invocation
       postMessage(message:unknown){
         const {type,runId}=message as {type:string;runId:string};
         if(type==='start'){
-          worker.onmessage?.({data:{type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+          fixtureWrite(runId,message=>worker.onmessage?.({data:message} as MessageEvent));
           abort.abort();
         }
       },terminate(){terminated++;}};
@@ -379,7 +405,7 @@ test('COMPUTE-001 deadline before queued broker dispatch prevents invocation and
         postMessage(message:unknown){
           const {type,runId}=message as {type:string;runId:string};
           if(type==='start'){
-            worker.onmessage?.({data:{type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+            fixtureWrite(runId,message=>worker.onmessage?.({data:message} as MessageEvent));
             clock+=1000;
           }
         },terminate(){terminated++;}};
@@ -409,7 +435,7 @@ test('COMPUTE-001 terminal success cannot bypass deadline or unsettled broker wo
             if(type!=='start'){replies++;return;}
             const success=()=>worker.onmessage?.({data:{type:'result',runId,result:1,consoleOutput:[]}} as MessageEvent);
             if(mode==='deadline'){clock+=1000;success();return;}
-            worker.onmessage?.({data:{type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+            fixtureWrite(runId,message=>worker.onmessage?.({data:message} as MessageEvent));
             if(mode==='queued')success();
             if(mode==='active')queueMicrotask(success);
           },terminate(){terminated++;}};
@@ -494,7 +520,7 @@ test('REM-R49 a Worker error cannot erase queued, invoked or committed host publ
           const failure=()=>worker.onmessage?.({data:{type:'error',runId,code:'LIMIT_EXCEEDED',message:'Synthetic terminal.',
             effectState:'NONE',effects:[]}} as MessageEvent);
           if(type==='reply'){failure();return;}
-          worker.onmessage?.({data:{type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+          fixtureWrite(runId,message=>worker.onmessage?.({data:message} as MessageEvent));
           if(progress==='queued')failure();
           if(progress==='invoked')queueMicrotask(failure);
         },terminate(){terminated++;throw new Error('Synthetic termination failure.');}};
