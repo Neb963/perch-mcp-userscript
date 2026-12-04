@@ -257,6 +257,7 @@ Contracts (`packages/contracts/src/`): envelopes, target, operations-v2, filesys
 - **OP-006.01** [Integration] Bind plan scope/ceiling/digest/deadline (`sequence 0-127`, 5s consume window); 1-use read-view permit avoids N gateway calls while every native publish, effectful preview, POST, capture & Save uses fresh revalidated permit (I2). Cases: `OP-006:lost-permit-ack`.
 - **OP-006.02** [Browser] Revoked/expired mid-compute permits discard staged writes keeping prior committed steps. Cases: `COMPUTE-003:packaged-publication`.
 - **OP-006.03** [Integration] Persist possible browser exposure at the durable dispatch boundary. A lost Registry permit acknowledgement before that boundary under explicit non-exposure proof produces a no-effect terminal rejection and releases the exact reservation through normal completion. Missing historical evidence or possible exposure preserves the original unresolved effect. Cases: `OP-006:lost-permit-ack`, `OP-006:exposed-hold-restart`.
+- **OP-006.04** [Integration] Retain the exact consumed permit and terminal receipt digest with an uncertain terminal notice when its original Workspace, Target, Connector, Grant, Binding revision, Epoch and sealed plan agree. Keep the witness outside Activity and preserve the original outcome and reservation. Cases: `OP-006:uncertain-dispatch-witness`.
 
 
 ## Filesystem and native consistency (FS)

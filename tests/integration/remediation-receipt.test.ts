@@ -79,6 +79,41 @@ async function call(h: Harness, f: CapacityFixture, token: string, name: string,
   return body.result;
 }
 
+test('REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold',async()=>{
+  const {h,f,call:invoke}=await scopedFixture(false,false,1);
+  try{
+    const admitted=(await invoke('write',{operationKey:operationKey(),...writeArgs})).structuredContent;
+    const operationId=String(admitted.operationId);
+    assert.equal(admitted.phase,'ADMITTED');
+    const polled=await h.browser(f,'poll',{waitMs:0});
+    assert.equal((polled.operations as {operationId:string}[])[0]?.operationId,operationId);
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const segment={kind:'source-publication',sequence:0,digest:'a'.repeat(64)};
+    await h.browser(f,'segment',{operationId,segment});
+    const witness=()=>h.internal(h.registry,'/__fixture_reservation',{
+      generatorId:f.binding.generatorId,workspaceId:f.workspaceId,operationId,
+    });
+    const before=await witness();
+    assert.equal((before.permit as {state:string}).state,'consumed');
+    assert.deepEqual((before.permit as {segments:unknown[]}).segments,[segment]);
+    assert.ok(before.reservation);
+    const result={operationId,status:'UNKNOWN',effectState:'POSSIBLE',
+      error:{code:'EFFECT_UNKNOWN',message:'The synthetic original effect is unresolved.',retryable:false,recovery:'Inspect the receipt.'}};
+    const acknowledged=await h.browser(f,'reply',{operationId,phase:'UNKNOWN',result});
+    const after=await witness();
+    const notice=after.notice as {phase:string;dispatchWitness?:{version:number;receiptDigest:string;permit:unknown}};
+    assert.equal(notice.phase,'UNKNOWN');
+    assert.deepEqual(notice.dispatchWitness,{version:1,receiptDigest:acknowledged.receiptDigest,permit:before.permit});
+    assert.deepEqual(after.reservation,before.reservation);
+    assert.equal((after.permit as {state:string}).state,'terminal');
+    await h.internal(h.registry,'/__fixture_restart',{});
+    assert.deepEqual(await witness(),after);
+    const activity=await h.get(admin+'/activity');
+    assert.equal((activity.items as Record<string,unknown>[]).find(row=>row.operationId===operationId)?.phase,'UNKNOWN');
+    assert.doesNotMatch(JSON.stringify(activity),/dispatchWitness|leaseCredential|dispatchIdentity/);
+  }finally{await h.close();}
+});
+
 async function finish(fixture: Awaited<ReturnType<typeof scopedFixture>>, id: string, data: unknown,
   phase: 'SUCCEEDED' | 'PARTIAL' = 'SUCCEEDED', effectState = phase === 'SUCCEEDED' ? 'VERIFIED' : 'PARTIAL') {
   const {h, f} = fixture;

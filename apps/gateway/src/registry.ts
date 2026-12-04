@@ -8,6 +8,7 @@ import { appendOAuthDiagnostic, readOAuthDiagnostics } from "./oauth-diagnostics
 import { inspectSdkExchange, removeRevokedSdkRecords } from './oauth-lifecycle-evidence.js';
 import { approvalHandle, OAUTH_APPROVAL_ADMISSION_KEY, reserveOAuthApproval, type OAuthApprovalAdmissionState } from './oauth-approval-admission.js';
 import { versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
+import {serializedBytes} from './serialized-bytes.js';
 import { isCanonicalUuid } from '../../../packages/contracts/src/uuid.js';
 import { resourceStorageMaintenance, resourceStorageNeedsMaintenance, resourceStorageStatus, resourceLibraryIsNative, resourceLibraryRevision } from "./resource-storage.js";
 import { ResourceError } from "../../../packages/resource-library/src/index.js";
@@ -1648,10 +1649,20 @@ export class Registry {
         const terminalBinding=w.binding??w.recoveryBinding?.binding;
         const proposedRisk=isEffectRisk(b.effectRisk)?b.effectRisk:undefined;
         const uncertain=['UNKNOWN','PARTIAL'].includes(String(b.status));
-        const parent=uncertain&&proposedRisk?this.db.get<{workspaceId:string;epoch:number;effectRisk?:EffectRisk;
-          dispatchScope?:{bindingRevision:number}}>('permit/'+operationId):undefined;
+        const hasReceiptDigest=typeof b.receiptDigest==='string'&&/^(v2:)?[a-f0-9]{64}$/.test(b.receiptDigest);
+        const parent=uncertain&&(proposedRisk||hasReceiptDigest)?this.db.get<{
+          workspaceId:string;epoch:number;state:string;effectRisk?:EffectRisk;dispatchIdentity?:string;
+          target?:string;grantId?:string;planDigest?:string;dispatchScope?:{bindingRevision:number;connectorId:string};
+        }>('permit/'+operationId):undefined;
         const effectRisk=uncertain&&(!parent||parent.workspaceId!==w.id||parent.epoch!==b.epoch||
           parent.dispatchScope?.bindingRevision!==b.bindingRevision||parent.effectRisk!==proposedRisk)?undefined:proposedRisk;
+        // The terminal permit cannot issue any more segments. Preserve its
+        // exact prior witness with the receipt, outside the Activity projection.
+        const dispatchWitness=hasReceiptDigest&&parent?.state==='consumed'&&parent.workspaceId===w.id&&parent.epoch===b.epoch&&
+          parent.dispatchScope&&parent.dispatchScope.bindingRevision===b.bindingRevision&&parent.dispatchScope.connectorId===b.connectorId&&
+          typeof parent.target==='string'&&parent.target===b.target&&typeof parent.grantId==='string'&&parent.grantId===b.grantId&&parent.planDigest===b.planDigest&&
+          versionedOperationDigest.test(parent.planDigest??'')&&versionedOperationDigest.test(parent.dispatchIdentity??'')&&
+          serializedBytes(JSON.stringify(parent))<=64*1024?{version:1,receiptDigest:b.receiptDigest,permit:parent}:undefined;
         if(terminalBinding&&!activityBlocksMutation({phase:b.status,tool:b.tool,effectRisk,timestamp:b.timestamp??Date.now()})){
           const reservedKey = "reservation/" + terminalBinding.generatorId,
             existing=this.db.get<{operationId:string;workspaceId:string;epoch:number}>(reservedKey);
@@ -1689,6 +1700,7 @@ export class Registry {
           phase: b.status,
           event,
           expires: Date.now() + 7 * 86400000,
+          ...(dispatchWitness?{dispatchWitness}:{}),
         });
         this.catalog.appendActivity(event);
         this.bump(this.core());

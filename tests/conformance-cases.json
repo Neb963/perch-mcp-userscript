@@ -26,6 +26,14 @@
       "description": "Verify possible exposure and the original generator reservation across Workerd restart and exact expiry"
     },
     {
+      "id": "OP-006:uncertain-dispatch-witness",
+      "clauses": ["OP-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold",
+      "description": "Check the exact original permit and terminal receipt digest survive Registry restart without disclosing the retained witness through Activity."
+    },
+    {
       "id": "OP-002:owner-export-late-body",
       "clauses": ["OP-002"],
       "tier": "Unit",

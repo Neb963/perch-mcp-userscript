@@ -434,6 +434,7 @@ export class Workspace {
                 ? "CANCELLED"
                 : undefined);
       const requestTrace={requestId:crypto.randomUUID(),started:performance.now()};
+      const receiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest;
       try {
         await rpc(registry(this.env), "/internal/terminal", {
           workspaceId: op.workspaceId,
@@ -445,6 +446,8 @@ export class Workspace {
           traceId: op.traceId,
           timestamp: op.terminalAt,
           durationMs: Math.max(0, op.terminalAt! - op.createdAt),
+          ...(['UNKNOWN','PARTIAL'].includes(op.phase)&&op.target&&op.effectPlanDigest&&receiptDigest?
+            {target:op.target,grantId:op.props.grantId,connectorId:op.agentId,planDigest:op.effectPlanDigest,receiptDigest}:{}),
           ...(op.effectRisk?{effectRisk:op.effectRisk}:{}),
           ...(errorCode ? { errorCode } : {}),
           ...(op.resolution ? { resolution: op.resolution } : {}),
