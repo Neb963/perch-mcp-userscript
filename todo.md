@@ -1,6 +1,6 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `db7b2e7ac32dc70558ad20e24414d5a6a2a21869`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `91f02bbdbe2e96f96b37e7ecae6884926a231184`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.

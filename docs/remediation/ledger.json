@@ -21,15 +21,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "db7b2e7ac32dc70558ad20e24414d5a6a2a21869",
-    "tree": "bc633678554fac3893fa2076a5c012b4192369a6"
+    "commit": "91f02bbdbe2e96f96b37e7ecae6884926a231184",
+    "tree": "97ee4ba05a3a9e7f6c8324db297a51f03727d772"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Local 8f526c1 passed all 1,355 offline cases and failed 29 Browser cases during Firefox startup and content crashes. Exact current package verification passed at c9add5c. Remaining package acceptance and all 27 Owner obligations remain open. Run 47418613150 is queued at the dependency and wire checkpoint 08e5ac8. The next code checkpoint d5a2529 includes Hold capacity and exact conformance mappings. Exact build and package verification passed at ae2bb93. Full exact offline qualification for that checkpoint is running locally. Exact build and package verification passed at db7b2e7. Its real Firefox proof-count schedule is unrun."
+    "qualification_scope": "Hosted a32659b passed 1,346 offline and 35 Browser checks with independently verified inventories, package digests and qualification seal. Newer exact GitHub run 47414049770 is in progress at 7c7ef6d. Local 8f526c1 passed all 1,355 offline cases and failed 29 Browser cases during Firefox startup and content crashes. Exact current package verification passed at c9add5c. Remaining package acceptance and all 27 Owner obligations remain open. Run 47418613150 is queued at the dependency and wire checkpoint 08e5ac8. The next code checkpoint d5a2529 includes Hold capacity and exact conformance mappings. Exact build and package verification passed at ae2bb93. Full exact offline qualification for that checkpoint is running locally. Exact build and package verification passed at db7b2e7. Its real Firefox proof-count schedule is unrun. Exact bundle verification and reproducible builds passed at 91f02bb. Full exact Browser verification of that source remains open."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -17408,8 +17408,10 @@
         "R70",
         "R72"
       ],
-      "status": "waiting_for_prerequisites",
-      "commits": [],
+      "status": "partial_local_implementation_verified",
+      "commits": [
+        "91f02bbdbe2e96f96b37e7ecae6884926a231184"
+      ],
       "regression_namespace": "REM-R74",
       "acceptance": "A deliberately changed Worker package must fail the pair identity check even when source tests pass. Run all mandatory wire/lifecycle/browser cases on package defaults and the qualified native configuration. Two clean builds must agree under the documented reproducibility rule.",
       "migration_and_rollback": "M0. Preserve the existing verified artifacts; the new run produces a new identified candidate, not a rewritten historical package.",
@@ -17417,7 +17419,7 @@
         "R70"
       ],
       "external_blocker": null,
-      "next_step": "Complete dependent portions after R70. Inspect the listed authority and test boundaries. Implement the outstanding clauses and execute the package acceptance and negative controls.",
+      "next_step": "Load and validate the Worker ZIP configuration in the Browser harness with explicit offline substitutions. Record the effective variables, fixture identity and pinned runtime provenance. Keep live provider correlation separate.",
       "baseline_source_locations": [
         {
           "path": "tests/browser/firefox-harness.ts",
@@ -17433,9 +17435,71 @@
         }
       ],
       "verification": {
-        "status": "historical_baseline_pair_and_rebuild_verified",
-        "observed": "Both pinned-commit builds reproduced all three archived byte streams. Unchanged Browser test files passed on the exact XPI and worker.mjs using packaged prepare variables in an independent local fixture.",
-        "runs": []
+        "status": "partial_local_implementation_verified",
+        "observed": "The previous Browser inventory accepted a substituted Worker ZIP. The launcher now verifies size, exact digest and manifest identity for the XPI, Worker and knowledge ZIPs before and after Browser execution. The hosted check records and rechecks all three package digests. Negative controls rejected each substituted file. Five focused conformance tests and typecheck passed. Two clean builds from identical Node 22.23.5 and the locked dependency inputs produced byte-identical release metadata and all three archives. Artifact verification and isolated Worker dry run passed.",
+        "runs": [
+          {
+            "file": "r74-package-binding-baseline.log",
+            "bytes": 1029,
+            "sha256": "62fa02b83068c53092aef57f5706b96013918cd4c15f0209aed46530fad8b6e1",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "skipped": 0,
+              "cancelled": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r74-package-binding-clean.log",
+            "bytes": 1369,
+            "sha256": "b0e9d1b843dcf6785ccaf2044ffa095687695509c50b4d9eb0cebc96e0db4a4b",
+            "counts": {
+              "tests": 5,
+              "pass": 5,
+              "fail": 0,
+              "skipped": 0,
+              "cancelled": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "5d6ec78a2fa4c7aa67eb8bdd42232a6962aa97f96a24fbc9e089dcac04af42b9"
+          },
+          {
+            "file": "first.sha256",
+            "bytes": 370,
+            "sha256": "11b06c04f0b70de6aefdd2e38f73a0df93cfd10a6893f407f55d941acdd2db34"
+          },
+          {
+            "file": "second.sha256",
+            "bytes": 370,
+            "sha256": "11b06c04f0b70de6aefdd2e38f73a0df93cfd10a6893f407f55d941acdd2db34"
+          },
+          {
+            "file": "lock-before.sha256",
+            "bytes": 84,
+            "sha256": "9937a1477ccc000198a038b1acc7fc0094f023efc9abc445b1d412b3614198a1"
+          },
+          {
+            "file": "qualification-context.json",
+            "bytes": 2489,
+            "sha256": "62c3605d680c8987cec38c3c24a81f667831a05c115dbd2f7b6b7b2f7a5567a1"
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1498,
+            "sha256": "779d9e928f6b94e0c56436e214c42c1a6250443b7f8a7d071999d26d6e778352"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "2b221e9b5edca932b2f97f8c2d0d62338b74816ec95fcc3afe4d42d14f8933f1"
+          }
+        ]
       },
       "requirements": [
         {
@@ -17474,23 +17538,23 @@
         {
           "id": "R74.04",
           "requirement": "Record XPI/Worker/knowledge SHA-256, source/tree, runtime, effective variables and fixture identity in the package-pair result.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R70",
+          "status": "partial",
+          "commit_refs": "R74.commits",
+          "implementation_evidence": "The browser launcher seals the exact XPI, Worker ZIP, knowledge ZIP and release manifest digests, pinned runtime and git tree. Fixture identity includes the exact tracked test inventory. Effective packaged Worker variables remain to be captured.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R74.verification",
+          "blocker": "Effective Worker configuration and hosted exact execution are pending.",
           "next_step": "R74.next_step"
         },
         {
           "id": "R74.05",
           "requirement": "Build twice from clean identical locked inputs and compare reproducible member manifests/bytes, normalizing only documented nondeterministic archive metadata.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "historical_baseline_independent_rebuilds_equal",
-          "verification_refs": null,
-          "blocker": "R70",
+          "status": "implemented",
+          "commit_refs": "R74.commits",
+          "implementation_evidence": "Two clean sequential builds with locked inputs produced byte-identical archives and release metadata. Byte equality required no normalization.",
+          "verification_status": "verified",
+          "verification_refs": "R74.verification",
+          "blocker": null,
           "next_step": "R74.next_step"
         },
         {
@@ -24457,6 +24521,88 @@
         "xpi_sha256": "bb5fea9abe2ccecc25423bce45d22e2c3de99ca32ea43905f46671c2a04954be",
         "worker_zip_sha256": "cc4daf9659d765bce379090f2f2d16f0e036b93d3e52ed0ce1d9f9f0aa9548cc",
         "knowledge_zip_sha256": "24b43b6cfdf5cb80d789f8e7cd5c59b67ef55b0193b54162f0cbf5b346fa043a"
+      }
+    },
+    {
+      "commit": "91f02bbdbe2e96f96b37e7ecae6884926a231184",
+      "tree": "97ee4ba05a3a9e7f6c8324db297a51f03727d772",
+      "name": "verify_all_release_bundles_and_rebuild_exact_candidate",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The previous Browser inventory accepted a substituted Worker ZIP. The launcher now verifies size, exact digest and manifest identity for the XPI, Worker and knowledge ZIPs before and after Browser execution. The hosted check records and rechecks all three package digests. Negative controls rejected each substituted file. Five focused conformance tests and typecheck passed. Two clean builds from identical Node 22.23.5 and the locked dependency inputs produced byte-identical release metadata and all three archives. Artifact verification and isolated Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "The qualification context verified all three real archive digests and the pinned Firefox version. Full hosted browser execution remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "r74-package-binding-baseline.log",
+          "bytes": 1029,
+          "sha256": "62fa02b83068c53092aef57f5706b96013918cd4c15f0209aed46530fad8b6e1",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "skipped": 0,
+            "cancelled": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r74-package-binding-clean.log",
+          "bytes": 1369,
+          "sha256": "b0e9d1b843dcf6785ccaf2044ffa095687695509c50b4d9eb0cebc96e0db4a4b",
+          "counts": {
+            "tests": 5,
+            "pass": 5,
+            "fail": 0,
+            "skipped": 0,
+            "cancelled": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "5d6ec78a2fa4c7aa67eb8bdd42232a6962aa97f96a24fbc9e089dcac04af42b9"
+        },
+        {
+          "file": "first.sha256",
+          "bytes": 370,
+          "sha256": "11b06c04f0b70de6aefdd2e38f73a0df93cfd10a6893f407f55d941acdd2db34"
+        },
+        {
+          "file": "second.sha256",
+          "bytes": 370,
+          "sha256": "11b06c04f0b70de6aefdd2e38f73a0df93cfd10a6893f407f55d941acdd2db34"
+        },
+        {
+          "file": "lock-before.sha256",
+          "bytes": 84,
+          "sha256": "9937a1477ccc000198a038b1acc7fc0094f023efc9abc445b1d412b3614198a1"
+        },
+        {
+          "file": "qualification-context.json",
+          "bytes": 2489,
+          "sha256": "62c3605d680c8987cec38c3c24a81f667831a05c115dbd2f7b6b7b2f7a5567a1"
+        },
+        {
+          "file": "artifacts.log",
+          "bytes": 1498,
+          "sha256": "779d9e928f6b94e0c56436e214c42c1a6250443b7f8a7d071999d26d6e778352"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "2b221e9b5edca932b2f97f8c2d0d62338b74816ec95fcc3afe4d42d14f8933f1"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "6013837c2b550db51e13bb022f5104f5a342ef1e7edcc546b26d1df537d79598",
+        "worker_zip_sha256": "342ed2d221c5efecb78dcf9f064f3ed005e7a128ed41447366fe01bfa6211b19",
+        "knowledge_zip_sha256": "cbeb427889ad9e6684d309caa869f53ad8b2a66e9396575e54d59fadbc2aa2ca"
       }
     }
   ],
