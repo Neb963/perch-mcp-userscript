@@ -52,7 +52,7 @@ The clean `b7d0af7` XPI SHA-256 is `62257ac4eab463b9cecf3674e7fab5eafc03e4494bd4
 
 The clean `99edffd` XPI SHA-256 is `b4edb6d9fd72ec42f78df9f964f2dd5a237e92e8b81eb8f4503b9a507f5a77e6` and its Worker ZIP SHA-256 is `d9f6e2959c300e1d375c2f06516df41ce92cee5163111121e4b514c65b3fe50d`. The packaged Worker passed the three persistent rollback tests through the `5f916c3` storage fixture. Full exact local qualification for `99edffd` is running.
 
-The clean `6525549` XPI SHA-256 is `83006c9e3852782e0060ef55936810545cafb037ca05cba4ac3a9e6edff89688` and its Worker ZIP SHA-256 is `f7c422e3446aa41344170efe1d4a81578ddfc15e73b3645fa39558f43b33a4f0`. The artifact check ran the dedicated compute Worker.
+The two targeted local Firefox cases at `6525549` reached Marionette but crashed in the initial content process before Setup activated. The full Browser tier still requires exact GitHub execution. The clean `6525549` XPI SHA-256 is `83006c9e3852782e0060ef55936810545cafb037ca05cba4ac3a9e6edff89688` and its Worker ZIP SHA-256 is `f7c422e3446aa41344170efe1d4a81578ddfc15e73b3645fa39558f43b33a4f0`. The artifact check ran the dedicated compute Worker.
 
 The package defaults use `prepare`. The predecessor migration uses the existing administrator storage-migration endpoint with the `backfill-late-evidence` action, current Workspace revision, and an exact idempotency key. A step reads up to 16 canonical records and a bounded byte window. The progress and verified copies commit together. An exhausted evidence allocation aborts the step, preserving the original observation and prior checkpoint. The pinned predecessor stored only the observation result, so the import computes its digest from the retained bytes and keeps the observation time unknown.
 

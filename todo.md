@@ -1,19 +1,21 @@
 # Remediation branch checkpoint
 
-Branch `codex/perch-remediation` continues from main at `25c035e895cf04173199be1a6a4e02d3a145842d`. Main and the pinned audit commit have the same baseline tree. The attachment digest and authorized E0.02 amendment are recorded in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `65255491aedb13a3819e2ebfa585c3425eca926b`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
-- [Atomic requirement ledger](docs/remediation/ledger.json) records every package, dependency, qualification gate and retained evidence summary.
-- [Session handover](docs/remediation/HANDOVER.md) records the source and artifact identities, recent observations, and executable resume steps.
-- [Historical checkpoint notes](https://github.com/Neb963/perch-mcp-userscript/blob/81f07a985e61bd7e6564f63dcb7591a608382e8d/todo.md) preserve the earlier remediation and consolidation notes.
+- [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
+- [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
+- [Historical checkpoint notes](https://github.com/Neb963/perch-mcp-userscript/blob/81f07a985e61bd7e6564f63dcb7591a608382e8d/todo.md) preserve earlier remediation and consolidation notes.
 
 ## Active work
 
-- [x] Inventory original predecessor late observations under both Workspace storage authorities. Preserve exact bodies, original receipts, and the last verified cursor across fault and restart. Code checkpoint `ab538d5` passed the focused Workerd and SQLite checks.
-- [ ] Execute the packaged deadline, restart, and lost late acknowledgement fixture from `22c891f`. Qualify the R14 and R15 Firefox-synthesized two-receipt schedule, capacity refusal and mixed-version delivery separately.
-- [ ] Qualify R01 stale preflight, lifecycle Port replacement and receipt-only teardown across Firefox and Worker restart. The two controller preflight repairs passed at `ac32c29`.
-- [ ] Complete the R66 native and storage causal matrix across Pause and restart. The privileged outbox and Setup trace controls passed at `c3612cc`.
-- [ ] Implement the bounded R09 predecessor Hold proof. Evidence gaps retain the original Hold and reservation.
-- [ ] Finish R56 sustained prepared Activity checks. The bounded never-bound Workspace reserve control passed at `1c4336d`.
-- [ ] Work through remaining package dependencies and independent conformance gates using the atomic ledger.
+- [x] Inventory predecessor late observations in both storage authorities. Preserve the exact receipts and last safe cursor across restart. The tested Worker storage predecessor can still read the retained state.
+- [x] Repair post-Pause claim release warnings and background release of an unpublished claim. Neither repair gives stale work authority over a replacement session or pairing.
+- [x] Use the retained digest in late acknowledgements and preserve owner lookup by earlier digests. Prevent acknowledged receipts with missing journals from starving independent delivery.
+- [ ] Qualify the exact packaged R14 and R15 deadline, owner archive, two-receipt restart, capacity refusal, and mixed-binary schedules. The local Firefox content process crashed before Setup activation.
+- [ ] Qualify R01 stale preflight, real navigation, Port replacement and receipt-only teardown across restart. The packaged navigation fixture typechecked.
+- [ ] Complete the R09 original browser journal proof and append-only migration. Existing bounded Workspace and Registry reviews preserve Holds when proof is absent or contradictory.
+- [ ] Complete the R66 causal matrix across Pause and restart and the R31 bounded publication and compute view. The deadline trace and exact manifest recheck passed their focused controls.
+- [ ] Complete the R56 sustained prepared Activity workload and the R76 full performance matrix. Current targeted warm SQL checks pass. The measured native lifecycle target is UNMET.
+- [ ] Complete exact qualification and all remaining package and Owner gates. Keep failed evidence and the E0.02 amendment visible.
 
-The local baseline Firefox reached Marionette after redirecting temporary and XDG directories to the workspace, then its first content tab crashed. Full offline and packaged qualification for the current candidate remain open. No merge, deployment, live migration, credential change or Owner acceptance is authorized for this branch.
+A clean build, artifact verification, static mapping and Worker dry run passed at `6525549`. The earlier exact local offline run passed 1,328 cases and failed two cases tied to the former SQL assertion. The 30-minute soak completed 6,660 operations across 20 sessions with zero soak failures. Full local qualification of `99edffd` is underway. No merge, deployment, live migration, credential rotation or Owner acceptance is authorized for this branch.

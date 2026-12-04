@@ -28,7 +28,7 @@
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Exact candidate qualification remains open. Local e38af87 completed with 1,328 offline passes and two failures, and one Browser pass and 27 failures. Full local qualification is running for code checkpoint 99edffd. GitHub run 47397230240 is executing at 7939f66. Run 47403534365 is queued at 39191bc and superseded the former queued run 47400049573."
+    "qualification_scope": "Exact candidate qualification remains open. Local 99edffd full qualification is running. The clean 6525549 build and package checks passed. Its focused Firefox R01 and R15 cases failed at content startup. GitHub run 47397230240 is collecting earlier packaged evidence."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -7910,7 +7910,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The original status projection returned the first late receipt body to the original Grant. The verified projection returns metadata and leaves exact body retrieval on the administrator route. All 28 focused checks passed. The clean packaged Worker rollback test passed in both storage authorities using 9aafaae and the 5f916c3 storage predecessor. That predecessor is a storage compatibility fixture under the later projection requirement. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The preceding source reproduced an owner 404 when resolving the digest returned in a successful late acknowledgement. The completion acknowledgement now uses the persisted canonical observation digest. An authenticated bounded compatibility lookup recovers the unprefixed earlier digest when it matches one retained observation. Duplicate observations validate the original scope. The 142-case suite passed, including UNKNOWN and PARTIAL, duplicate and conflicting receipts, capacity, and both Workerd storage authorities. Versioned acknowledgement validation is present in the compatible preceding Firefox reader. Exact Browser acceptance remains open. The exact 99edffd packaged Worker preserved canonical terminal bytes and the original scoped recovery copy across switching to the earlier compatible storage reader and back in both storage authorities. This is a local storage compatibility test, with no production rollback eligibility.",
+        "observed": "All 72 initial Workerd and SQLite checks passed. Exact repeats are acknowledged before considering late evidence. Contradictory receipts retain original scope, order and canonical output through restart. Workspace reservations contain a bounded body allowance and first rejected digest slot. Owner recovery can export one accepted body by digest. The following 162-case run verifies signed late delivery and preservation of unacknowledged bodies. The 21 setup and outbox controls verified owner archive export of the exact unacknowledged body after capacity rejection without exporting its credential. The 107-case retention run verified Workerd terminal and resolution time boundaries in both authorities, bounded predecessor projection repair and original canonical bytes. The baseline failed in both modes. Legacy observations migrate on their first additional observation while preserving raw material and its unavailable time. The bounded administrator inventory now scans the canonical Workspace in both storage authorities, preserves the raw predecessor field and exact terminal record, and verifies a separately retained recovery copy before committing its cursor. Both Workerd modes rejected the new regression at the baseline and passed after the repair with injected SQL failure and restarts. The focused run passed 82 checks and the final hardened regression passed all three TAP checks. The packaged acceptance and rollback matrix remain open. The new packaged fixture covers the Worker deadline UNKNOWN, real Firefox restart, exact recovery export, and a lost acknowledgement of an already accepted late body. It is typechecked and its Browser result is pending. The original status projection returned the first late receipt body to the original Grant. The verified projection returns metadata and leaves exact body retrieval on the administrator route. All 28 focused checks passed. The clean packaged Worker rollback test passed in both storage authorities using 9aafaae and the 5f916c3 storage predecessor. That predecessor is a storage compatibility fixture under the later projection requirement. The new packaged fixture selects the original Workspace and Epoch in Firefox Setup while its exact completion is undelivered after Pause and Grant revocation. It compares the downloaded body and both digests before restart, then proceeds through the lost acknowledgement schedule. The fixture typechecked. Packaged execution is pending. The preceding source reproduced an owner 404 when resolving the digest returned in a successful late acknowledgement. The completion acknowledgement now uses the persisted canonical observation digest. An authenticated bounded compatibility lookup recovers the unprefixed earlier digest when it matches one retained observation. Duplicate observations validate the original scope. The 142-case suite passed, including UNKNOWN and PARTIAL, duplicate and conflicting receipts, capacity, and both Workerd storage authorities. Versioned acknowledgement validation is present in the compatible preceding Firefox reader. Exact Browser acceptance remains open. The exact 99edffd packaged Worker preserved canonical terminal bytes and the original scoped recovery copy across switching to the earlier compatible storage reader and back in both storage authorities. This is a local storage compatibility test, with no production rollback eligibility. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted.",
         "runs": [
           {
             "file": "r15-append-first.tap",
@@ -8233,6 +8233,19 @@
               "tests": 3,
               "pass": 3,
               "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "browser-focused.log",
+            "bytes": 2561,
+            "sha256": "7585c8ed5ff2a2d1c5bf499ef9623154d9341d2551c3452c1f158134e0fb5109",
+            "counts": {
+              "tests": 2,
+              "pass": 0,
+              "fail": 2,
               "cancelled": 0,
               "skipped": 0,
               "todo": 0
@@ -9933,7 +9946,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open. The new controller barriers reproduced a post-retirement claim and a false connecting status across failed overlapping preflights. The repair fences the captured connection generation before the first await and preserves the working status during preflight. All 102 focused controller, background, Port and outbox controls passed. The new controls reproduced missing warnings on a late claim release and a lost unpublished claim when the privileged message sender or pairing changed. The controller now records the original Epoch and leaves replacement status alone. The background sends only the exact old lease credential to its already verified original origin, using a fixed route with redirects rejected. A mismatched receipt causes no release. All 36 combined and seven final focused checks passed, as did typecheck. The new packaged fixture holds the Worker response after it commits the original lease, navigates the original document away, then verifies release and a distinct replacement Epoch. Typecheck passed. Exact Firefox execution remains pending.",
+        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open. The new controller barriers reproduced a post-retirement claim and a false connecting status across failed overlapping preflights. The repair fences the captured connection generation before the first await and preserves the working status during preflight. All 102 focused controller, background, Port and outbox controls passed. The new controls reproduced missing warnings on a late claim release and a lost unpublished claim when the privileged message sender or pairing changed. The controller now records the original Epoch and leaves replacement status alone. The background sends only the exact old lease credential to its already verified original origin, using a fixed route with redirects rejected. A mismatched receipt causes no release. All 36 combined and seven final focused checks passed, as did typecheck. The new packaged fixture holds the Worker response after it commits the original lease, navigates the original document away, then verifies release and a distinct replacement Epoch. Typecheck passed. Exact Firefox execution remains pending. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted.",
         "runs": [
           {
             "file": "r01-current-focused.tap",
@@ -10266,6 +10279,19 @@
               "tests": 7,
               "pass": 7,
               "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "browser-focused.log",
+            "bytes": 2561,
+            "sha256": "7585c8ed5ff2a2d1c5bf499ef9623154d9341d2551c3452c1f158134e0fb5109",
+            "counts": {
+              "tests": 2,
+              "pass": 0,
+              "fail": 2,
               "cancelled": 0,
               "skipped": 0,
               "todo": 0
@@ -22440,7 +22466,7 @@
       },
       "browser": {
         "status": "unfinalized",
-        "evidence": "Exact package checks pending."
+        "evidence": "Focused packaged R01 and R15 cases failed before their scenario started. Firefox reached Marionette then navigated to about:tabcrashed before manager activation. Full exact Browser remains open."
       },
       "release_eligible": false,
       "name": "protected_unprojectable_acknowledgements_without_outbox_starvation",
@@ -22490,6 +22516,19 @@
           "file": "static-conformance.json",
           "bytes": 260659,
           "sha256": "0191b39e3c3fa10bfede95e318f316556dbd9060e883ba9c27b174a6d6630863"
+        },
+        {
+          "file": "browser-focused.log",
+          "bytes": 2561,
+          "sha256": "7585c8ed5ff2a2d1c5bf499ef9623154d9341d2551c3452c1f158134e0fb5109",
+          "counts": {
+            "tests": 2,
+            "pass": 0,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
         }
       ],
       "artifacts": {
