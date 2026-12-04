@@ -42,7 +42,7 @@ test('REM-R01 Firefox Pause fences startup across each external response and DOM
           return new Promise(resolve=>{finishRequest=()=>resolve(response);});
         }};
       runInNewContext(script,{window,document,location:{origin:'https://perchance.org',pathname:'/fixture'},
-        browser:{runtime},cloneInto:(value:unknown)=>value,crypto,TextEncoder,TextDecoder,AbortController,
+        browser:{runtime},cloneInto:(value:unknown)=>value,crypto,performance,TextEncoder,TextDecoder,AbortController,
         setTimeout,clearTimeout,console:{warn:(_:string,info:unknown)=>warnings.push(info)}});
       await setImmediate();
       if(barrier==='DOM readiness')assert.equal(typeof ready,'function');
