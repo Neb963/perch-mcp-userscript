@@ -529,7 +529,7 @@ async function route(
     if(request.method==='POST') {
       body=await parseBody(request,1024);
       if(Object.keys(body).some(key=>!['action','expectedRevision'].includes(key))||
-          !['step','resume'].includes(String(body.action))||body.expectedRevision!==current.revision)
+          !['step','resume','backfill-late-evidence'].includes(String(body.action))||body.expectedRevision!==current.revision)
         throw new ApiError('STALE_REVISION','Exact action and current Workspace revision required.',409);
       const key=request.headers.get('Idempotency-Key');
       if(!key||!/^[A-Za-z0-9_-]{1,128}$/.test(key))

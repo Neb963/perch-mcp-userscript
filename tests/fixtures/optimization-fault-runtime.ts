@@ -4,7 +4,7 @@ import measuredWorker, {Registry as MeasuredRegistry,Workspace as MeasuredWorksp
 import type {DurableObjectState,DurableObjectStorage,ExecutionContext} from '@cloudflare/workers-types';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { OperationKeys } from '../../apps/gateway/src/operation-keys.js';
-import { OperationStore } from '../../apps/gateway/src/operation-store.js';
+import { OperationStore, type StoredOperation } from '../../apps/gateway/src/operation-store.js';
 import { ResourceLibrary, type ResourceInput } from '../../packages/resource-library/src/index.js';
 import type {Env} from '../../apps/gateway/src/common.js';
 import type {RegistryCore} from '../../apps/gateway/src/registry-core.js';
@@ -171,6 +171,31 @@ class FixtureObject {
       const journal=new OperationStore(new SqlRecords(this.state.storage),'legacy');
       const row=journal.get('operation/'+operationId);
       return Response.json(row?{createdAt:row.createdAt,terminalAt:row.terminalAt,terminalNotified:row.terminalNotified}:null);
+    }
+    if(path==='/__fixture_predecessor_observations'&&this.kind==='workspace'){
+      const {operationId,action}=await request.json() as {operationId:string;action:'seed'|'inspect'};
+      if(!/^[a-f0-9-]{36}$/.test(operationId))throw Error('Fixture needs an exact Operation');
+      const db=new SqlRecords(this.state.storage);
+      const journal=new OperationStore<StoredOperation&{operationId:string;mutating:boolean;evidenceReserved?:true}>(db,'legacy');
+      const key='operation/'+operationId;
+      const original=journal.get(key);
+      if(!original||original.phase!=='UNKNOWN'||!original.terminalNotified)
+        throw Error('Fixture needs a notified uncertain terminal receipt');
+      if(action==='seed')db.transaction(()=>{
+        for(let index=0;index<19;index++){
+          const historicalId='predecessor-'+String(index).padStart(2,'0');
+          const {result,terminalResultDigest:_,evidenceReserved:__,...row}=original;
+          journal.put('operation/'+historicalId,{...row,operationId:historicalId,mutating:false,
+            result:{...(result as object),operationId:historicalId},
+            ...(index===0||index===18?{lateObservation:{
+              operationId:historicalId,status:'SUCCEEDED',effectState:'NONE',data:{text:'補足\u0000😀'},
+            }}:{})});
+        }
+      });
+      const copies=db.query("SELECT name FROM sqlite_master WHERE name='operation_evidence_entry_v1'").length
+        ?db.query("SELECT operationId,body FROM operation_evidence_entry_v1 WHERE operationId IN ('predecessor-00','predecessor-18') ORDER BY operationId")
+        :[];
+      return Response.json({first:journal.get('operation/predecessor-00'),last:journal.get('operation/predecessor-18'),copies});
     }
     if(path==='/__fixture_exposure'&&this.kind==='workspace'){
       const {operationId,predecessor}=await request.json() as {operationId:string;predecessor?:boolean};

@@ -7,6 +7,7 @@ import {createCapacityHarness} from './gateway-capacity-harness.js';
 import {activateSyntheticNative,issueSyntheticToken,syntheticMcp,fixtureSnapshot,metricDelta}
   from '../fixtures/optimization-client.js';
 import {versionedReceiptDigest} from '../../apps/gateway/src/operation-store.js';
+import {createHash} from 'node:crypto';
 
 test('R04 native v2 RUNNING acknowledgment avoids unrelated maintenance yet expires its exact operation fail-closed', {timeout:45_000}, async()=>{
   const h=await createCapacityHarness(1,{
@@ -166,4 +167,65 @@ test('REM-R15 late contradictions survive exact retries, restart and UTF-8 evide
       assert.equal(foreign.status,401);
     }
   }finally{await h.close();}
+});
+
+test('REM-R15 predecessor late observations are inventoried and exportable without a new receipt',{timeout:45_000},async t=>{
+  for(const mode of ['legacy','native'] as const)await t.test(mode,async()=>{
+    const h=await createCapacityHarness(1,{CANONICAL_STORAGE_MODE:mode},
+      {entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
+    try{
+      const f=h.fixtures[0]!,stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+      if(mode==='native')await activateSyntheticNative(h,f);
+      const admission=await h.admit(f);
+      const operationId=String(admission.operationId);
+      assert.equal((await h.browser(f,'poll',{waitMs:0})).operations instanceof Array,true);
+      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+      const original={operationId,status:'UNKNOWN',effectState:'POSSIBLE',
+        error:{code:'EFFECT_UNKNOWN',message:'Original synthetic outcome.',retryable:false,recovery:'Inspect the receipt.'}};
+      await h.browser(f,'reply',{operationId,phase:'UNKNOWN',result:original});
+      const fixture=(action:string)=>h.internal(stub,'/__fixture_predecessor_observations',{operationId,action});
+      const saved=await fixture('seed');
+      const route='/api/v1/admin/workspaces/'+f.workspaceId;
+      const migration=route+'/storage-migration';
+      const current=await h.get(route);
+      const advance=()=>h.request(migration,{action:'backfill-late-evidence',expectedRevision:current.revision});
+      const firstStep=await advance();
+      assert.equal((firstStep.lateEvidence as {stage:string}).stage,'BACKFILL');
+      assert.equal((firstStep.lateEvidence as {verifiedObservations:number}).verifiedObservations,1);
+
+      await h.internal(stub,'/__fixture_restart',{});
+      const beforeFault=await h.get(migration);
+      await h.internal(stub,'/__fixture_faults',{sqlPattern:'INSERT INTO operation_evidence_entry_v1',sqlFailures:1});
+      await assert.rejects(advance,/GATEWAY_DEGRADED/);
+      assert.deepEqual((await h.get(migration)).lateEvidence,beforeFault.lateEvidence);
+      const secondStep=await advance();
+      assert.equal((secondStep.lateEvidence as {stage:string}).stage,'READY');
+      const progress=secondStep.lateEvidence as {examinedRows:number;verifiedObservations:number;verifiedObservationBytes:number};
+      assert.equal(progress.examinedRows,20);
+      assert.equal(progress.verifiedObservations,2);
+      await h.internal(stub,'/__fixture_restart',{});
+      let bytes=0;
+      const after=await fixture('inspect');
+      for(const [index,field] of (['first','last'] as const).entries()){
+        const row=saved[field] as {operationId:string;lateObservation:unknown;terminalAt:number};
+        const literal=JSON.stringify(row.lateObservation);
+        bytes+=Buffer.byteLength(literal);
+        // Independent expected bytes for the sorted JSON digest of the pinned predecessor fixture.
+        const digest='v2:'+createHash('sha256').update('{"data":{"text":"補足\\u0000😀"},"effectState":"NONE","operationId":'+
+          JSON.stringify(row.operationId)+',"status":"SUCCEEDED"}').digest('hex');
+        const recovered=await h.get(route+'/recovery?operationId='+row.operationId+'&receiptDigest='+encodeURIComponent(digest));
+        assert.deepEqual(recovered.result,row.lateObservation);
+        assert.deepEqual((after.copies as unknown[])[index],{operationId:row.operationId,body:literal});
+        assert.equal((recovered.observation as {source:string}).source,'LEGACY');
+        assert.equal((recovered.observation as {recordedAt:number|null}).recordedAt,null);
+        const {lateEvidenceTracked,evidenceReserved,...preserved}=after[field] as Record<string,unknown>;
+        assert.equal(lateEvidenceTracked,true);
+        assert.equal(evidenceReserved,true);
+        assert.deepEqual(preserved,row);
+      }
+      assert.equal(progress.verifiedObservationBytes,bytes);
+      assert.equal((await h.status(f,operationId)).status,'UNKNOWN');
+      assert.deepEqual((await advance()).lateEvidence,secondStep.lateEvidence);
+    }finally{await h.close();}
+  });
 });

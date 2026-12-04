@@ -52,6 +52,16 @@ import {operationResultMs,operationRetentionStart,operationSummaryMs} from './op
 interface TransitionFence { id: string; bindingRevision: number; epoch: number; serial: number; aborted?: true }
 const operatorRestoreTool = 'operator_source_restore';
 const operatorRestoreKey = 'operator-restore/v1';
+const legacyEvidenceMigrationKey='late-evidence-migration/v1';
+type LegacyEvidenceProgress={
+  version:1;
+  stage:'BACKFILL'|'READY';
+  cursor:string;
+  examinedRows:number;
+  examinedBytes:number;
+  verifiedObservations:number;
+  verifiedObservationBytes:number;
+};
 interface Lease {
   contractVersion?: 2;
   assignmentGeneration?: number;
@@ -841,6 +851,42 @@ export class Workspace {
     if(retired.length>4096)throw new ApiError("GATEWAY_DEGRADED","Retained lease accounting exceeds its bounded verification window.",503);
     return {nativeOperations:this.operations.native,...retained,imageBytes:image.bytes,imageManifests:image.count,musicBytes:music.bytes,musicJournals:music.count,retiredLeases:retired.length};
   }
+  private lateEvidenceScope(op:Operation):string {
+    return versionedReceiptDigest([op.workspaceId,op.operationId,op.target??null,op.agentId,
+      op.props.grantId,op.bindingRevision,op.epoch,op.tabInstanceId,op.completion?.documentDigest??null,
+      op.completion?.intentDigest??null]);
+  }
+  private legacyEvidenceProgress():LegacyEvidenceProgress {
+    return this.db.get<LegacyEvidenceProgress>(legacyEvidenceMigrationKey,{
+      version:1,stage:'BACKFILL',cursor:'',examinedRows:0,examinedBytes:0,verifiedObservations:0,verifiedObservationBytes:0,
+    });
+  }
+  private backfillLateEvidence(workspaceId:string):LegacyEvidenceProgress {
+    if(!this.operations.accountingReady)
+      throw new ApiError('GATEWAY_DEGRADED','Wait for bounded operation accounting before importing historical observations.',503);
+    const progress=this.legacyEvidenceProgress();
+    if(progress.stage==='READY')return progress;
+    const page=this.operations.visitRetainedPage(progress.cursor,(key,op)=>{
+      if(op.lateObservation===undefined)return;
+      if(op.workspaceId!==workspaceId||key!=='operation/'+op.operationId||!op.terminalAt)
+        throw new Error('OPERATION_EVIDENCE_SCOPE_UNVERIFIED');
+      if(!this.operationEvidence.retainLegacy(op.operationId,this.lateEvidenceScope(op),op.lateObservation,true))
+        throw operationEvidenceCapacity();
+      if(!op.lateEvidenceTracked||!op.evidenceReserved){
+        op.lateEvidenceTracked=true;
+        op.evidenceReserved=true;
+        this.putOperation(key,op);
+      }
+      progress.verifiedObservations++;
+      progress.verifiedObservationBytes+=serializedBytes(JSON.stringify(op.lateObservation));
+    });
+    progress.examinedRows+=page.rows;
+    progress.examinedBytes+=page.bytes;
+    progress.cursor=page.cursor;
+    if(page.done)progress.stage='READY';
+    this.db.put(legacyEvidenceMigrationKey,progress);
+    return progress;
+  }
   /** Only the Worker admin router may call this fixed migration surface. */
   private migrationAction(b:Record<string,unknown>):Record<string,unknown> {
     const action=b.action??"status";
@@ -848,10 +894,12 @@ export class Workspace {
       let maintenanceReady:boolean|null=null;
       try{maintenanceReady=this.maintenance.idleReady();}catch{ /* Unknown readiness is explicit. */ }
       const status=(read:()=>Record<string,unknown>):Record<string,unknown>=>{try{return read();}catch{return {metadata:{stage:"UNAVAILABLE"}};}};
-      return {...this.operations.progress(),accounting:this.operations.accountingProgress(),maintenanceReady,media:{image:status(()=>this.images.storageStatus()),music:status(()=>this.music.storageStatus())}};
+      return {...this.operations.progress(),accounting:this.operations.accountingProgress(),maintenanceReady,
+        lateEvidence:this.legacyEvidenceProgress(),media:{image:status(()=>this.images.storageStatus()),music:status(()=>this.music.storageStatus())}};
     }
-    if(action!=="step"&&action!=="resume")throw new ApiError("INVALID_INPUT","Unknown storage migration action.");
-    if(this.operations.progress().stage==="LEGACY")throw new ApiError("INCOMPATIBLE_VERSION","Set CANONICAL_STORAGE_MODE to prepare or native before starting migration.",409);
+    const migrateEvidence=action==='backfill-late-evidence';
+    if(action!=="step"&&action!=="resume"&&!migrateEvidence)throw new ApiError("INVALID_INPUT","Unknown storage migration action.");
+    if(!migrateEvidence&&this.operations.progress().stage==="LEGACY")throw new ApiError("INCOMPATIBLE_VERSION","Set CANONICAL_STORAGE_MODE to prepare or native before starting migration.",409);
     const key=id(b.idempotencyKey,"idempotencyKey"),workspaceId=id(b.workspaceId,"workspaceId");
     const requestDigest=operationReceiptDigest({workspaceId,action});
     this.db.query("CREATE TABLE IF NOT EXISTS operation_migration_actions_v2 (key TEXT PRIMARY KEY,digest TEXT NOT NULL,response TEXT NOT NULL,expires INTEGER NOT NULL) WITHOUT ROWID");
@@ -869,7 +917,8 @@ export class Workspace {
           this.db.query("DELETE FROM operation_migration_actions_v2 WHERE key=?",row.key);
         if(this.db.query<{count:number}>("SELECT COUNT(*) AS count FROM operation_migration_actions_v2")[0]!.count>=128)
           throw new ApiError("QUOTA_EXCEEDED","Migration action receipts are full; wait for their 24-hour expiry.",429);
-        const result=action==="step"?this.operations.prepareStep():this.operations.resumeMigration();
+        const result=migrateEvidence?{lateEvidence:this.backfillLateEvidence(workspaceId)}:
+          action==="step"?this.operations.prepareStep():this.operations.resumeMigration();
         this.db.query("INSERT INTO operation_migration_actions_v2 VALUES(?,?,?,?)",key,requestDigest,JSON.stringify(result),now+86400000);
         return result;
       });
@@ -877,7 +926,7 @@ export class Workspace {
       // A failure writing the idempotency receipt also rolls back cutover.
       // Restore the cache from durable authority before serving another call.
       this.operations.refreshMigrationState();
-      if(error instanceof Error&&error.message==="SQLITE_RECORD_CORRUPT")this.operations.blockMigration();
+      if(!migrateEvidence&&error instanceof Error&&error.message==="SQLITE_RECORD_CORRUPT")this.operations.blockMigration();
       throw error;
     }
   }
@@ -2080,9 +2129,7 @@ export class Workspace {
           return;
         }
         if ((['UNKNOWN','PARTIAL'].includes(op.phase)||exposedReadTimeout(op))&&phase!=='RUNNING') {
-          const scopeDigest=versionedReceiptDigest([op.workspaceId,op.operationId,op.target??null,op.agentId,
-            op.props.grantId,op.bindingRevision,op.epoch,op.tabInstanceId,op.completion?.documentDigest??null,
-            op.completion?.intentDigest??null]);
+          const scopeDigest=this.lateEvidenceScope(op);
           const stored=this.operationEvidence.append(operationId,scopeDigest,completionHash===undefined?'LEASE':'COMPLETION',
             b.result,Date.now(),op.lateObservation,op.resolution!==undefined);
           if(stored==='CLOSED')throw new ApiError('CONFLICT','The exact Operation has already been resolved.',409);

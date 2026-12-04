@@ -183,15 +183,37 @@ export class OperationStore<T extends StoredOperation> {
           key,value.terminalAt+operationResultMs);
       }
       return value;
-    }, key=>{
-      const size=this.native
-        ? this.db.query<{bytes:number}>(`SELECT length(CAST(o.context AS BLOB))+length(CAST(o.presence AS BLOB))
-          +COALESCE(length(CAST(a.value AS BLOB)),0)+COALESCE(length(CAST(r.value AS BLOB)),0) AS bytes
-          FROM ${TABLE} o LEFT JOIN operation_args_v2 a USING(key) LEFT JOIN operation_result_v2 r USING(key) WHERE o.key=?`,key)[0]?.bytes??0
-        : this.legacyByteLength(key);
-      if(size>4*1024*1024)corrupt();
-      return size;
-    });
+    }, key=>this.retainedRecordBytes(key));
+  }
+  private retainedRecordBytes(key:string):number {
+    const size=this.native
+      ? this.db.query<{bytes:number}>(`SELECT length(CAST(o.context AS BLOB))+length(CAST(o.presence AS BLOB))
+        +COALESCE(length(CAST(a.value AS BLOB)),0)+COALESCE(length(CAST(r.value AS BLOB)),0) AS bytes
+        FROM ${TABLE} o LEFT JOIN operation_args_v2 a USING(key) LEFT JOIN operation_result_v2 r USING(key) WHERE o.key=?`,key)[0]?.bytes??0
+      : this.legacyByteLength(key);
+    if(size>4*1024*1024)corrupt();
+    return size;
+  }
+  /** Visit one keyset page from the current canonical authority in the caller's transaction. */
+  visitRetainedPage(after:string,visit:(key:string,value:T)=>void):{cursor:string;rows:number;bytes:number;done:boolean} {
+    if(!this.db.inTransaction)throw new Error('OPERATION_INVENTORY_TRANSACTION_REQUIRED');
+    const limit=16;
+    const keys=this.native
+      ?this.db.query<Key>(`SELECT key FROM ${TABLE} WHERE key>? ORDER BY key LIMIT ?`,after,limit)
+      :this.db.query<Key>("SELECT DISTINCT key FROM records WHERE key>=? AND key<? AND key>? ORDER BY key LIMIT ?",
+        'operation/','operation/\uffff',after,limit);
+    let rows=0,bytes=0,cursor=after;
+    for(const {key} of keys){
+      const size=this.retainedRecordBytes(key);
+      if(rows>0&&bytes+size>1024*1024)break;
+      const value=this.get(key);
+      if(!value)corrupt();
+      visit(key,value);
+      rows++;
+      bytes+=size;
+      cursor=key;
+    }
+    return {cursor,rows,bytes,done:rows===keys.length&&keys.length<limit};
   }
   get migrating():boolean {return this.initialized&&!this.native&&!this.blocked&&this.mode!=='legacy'&&(this.stage!=='READY'||this.mode==='native');}
   private legacy():OperationIndex<T> {if(!this.legacyIndex)throw new ApiError('GATEWAY_DEGRADED','Legacy operation index is unavailable while bounded storage migration prepares its authority; preserve pending browser replies and retry after migration.',503);return this.legacyIndex;}

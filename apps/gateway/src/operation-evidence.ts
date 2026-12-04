@@ -71,19 +71,42 @@ export class OperationEvidence {
     this.db.query('UPDATE operation_evidence_scope_v1 SET blocked=0 WHERE operationId=? AND blocked=1',operationId);
   }
 
+  /** Preserve a predecessor's original body and its independent recovery copy.
+   * Its write time was never stored, so imported metadata keeps it unknown. */
+  retainLegacy(operationId:string,scopeDigest:string,legacy:unknown,materialize=false):string|undefined {
+    if(!this.reserve(operationId))return undefined;
+    const digest=evidenceDigest(legacy);
+    const stored=this.db.query<{ordinal:number;body:string|null}>(`SELECT ordinal,body
+      FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=?`,operationId,digest)[0];
+    if(stored?.ordinal===0)return undefined;
+    if(!stored||(materialize&&stored.body===null)){
+      const {observations,bodyBytes}=this.db.query<{observations:number;bodyBytes:number}>(
+        'SELECT observations,bodyBytes FROM operation_evidence_scope_v1 WHERE operationId=?',operationId)[0]!;
+      const body=materialize?JSON.stringify(legacy):null;
+      const bytes=body===null?0:serializedBytes(body);
+      if(bodyBytes+bytes>lateEvidenceBodyBytes||(!stored&&observations>maxObservations))return undefined;
+      if(stored)this.db.query(`UPDATE operation_evidence_entry_v1 SET body=?
+        WHERE operationId=? AND digest=? AND body IS NULL`,body,operationId,digest);
+      else if(!this.insert(operationId,digest,observations+1,scopeDigest,'LEGACY',legacy,null,body))
+        throw new Error('SQLITE_OPERATION_CONFLICT');
+      this.db.query(`UPDATE operation_evidence_scope_v1 SET bodyBytes=bodyBytes+?,observations=observations+?
+        WHERE operationId=?`,bytes,stored?0:1,operationId);
+    }
+    const entry=this.readEntry(operationId,digest,legacy);
+    if(!entry||entry.observation.scopeDigest!==scopeDigest||JSON.stringify(entry.result)!==JSON.stringify(legacy))
+      throw new Error('SQLITE_RECORD_CORRUPT');
+    return digest;
+  }
+
   append(operationId:string,scopeDigest:string,source:Exclude<SenderKind,'LEGACY'>,
       result:unknown,now:number,legacy?:unknown,closed=false):'ACCEPTED'|'CAPACITY'|'UNRESERVED'|'CLOSED' {
     if(!this.db.inTransaction)throw new Error('OPERATION_EVIDENCE_TRANSACTION_REQUIRED');
-    if(!this.reserve(operationId))return 'UNRESERVED';
-    let write=this.db.query<{bodyBytes:number;observations:number}>(`SELECT bodyBytes,observations
+    if(legacy===undefined?!this.reserve(operationId):!this.retainLegacy(operationId,scopeDigest,legacy))
+      return 'UNRESERVED';
+    const write=this.db.query<{bodyBytes:number;observations:number}>(`SELECT bodyBytes,observations
       FROM operation_evidence_scope_v1 WHERE operationId=?`,operationId)[0];
     if(!write)throw new Error('SQLITE_RECORD_CORRUPT');
     const digest=evidenceDigest(result);
-    const legacyDigest=legacy===undefined?undefined:evidenceDigest(legacy);
-    if(legacyDigest&&this.insert(operationId,legacyDigest,write.observations+1,scopeDigest,'LEGACY',legacy,null,null)){
-      write={bodyBytes:write.bodyBytes,observations:write.observations+1};
-      this.db.query('UPDATE operation_evidence_scope_v1 SET observations=? WHERE operationId=?',write.observations,operationId);
-    }
     const prior=this.db.query<{ordinal:number}>('SELECT ordinal FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=?',operationId,digest)[0];
     if(prior&&prior.ordinal>0)return 'ACCEPTED';
     if(closed)return 'CLOSED';

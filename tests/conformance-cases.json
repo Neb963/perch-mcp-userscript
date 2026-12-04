@@ -82,6 +82,14 @@
       "description": "Reserve independent Workspace capacity and prove that only exact resolution releases effect backpressure without removing retained evidence"
     },
     {
+      "id": "OP-002:predecessor-late-evidence",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-running-ack.test.ts",
+      "name": "REM-R15 predecessor late observations are inventoried and exportable without a new receipt",
+      "description": "Import predecessor observations under both canonical authorities across restart and transaction failure, then recover the exact Unicode bytes without rewriting the terminal receipt."
+    },
+    {
       "id": "OP-002:exact-private-import-recovery",
       "clauses": ["OP-002"],
       "tier": "Unit",
