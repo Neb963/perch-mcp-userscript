@@ -118,6 +118,52 @@ test("offline operator export selects exact historical scope, fingerprints recor
   assert.equal(await h.store.get(prefix+":compat:backup-signing-key:"+installation),"SECRET_SIGNER");
 });
 
+test("only the operator manager can export exact quarantined legacy attachments including crash-stage chunks",async()=>{
+  const h=fixture();
+  const id="11111111-1111-4111-8111-111111111111";
+  const other="22222222-2222-4222-8222-222222222222";
+  const generation="33333333-3333-4333-8333-333333333333";
+  const prefix="perch:artifacts:";
+  const retained=[
+    ["perch:artifact:"+id,{id,workspaceId:"unverified",expiresAt:1}],
+    [prefix+"pending:"+id+":"+generation,{phase:"PUBLISHING"}],
+    [prefix+"blob:"+id+":"+generation+":0","QVRUQUNITUVOVA=="],
+  ] as const;
+  for(const [key,value] of retained)await h.store.set(key,value);
+  await h.store.set(prefix+"blob:"+other+":"+generation+":1","OTHER_ATTACHMENT");
+  await h.store.set(prefix+"foreign:invalid","MALFORMED_EVIDENCE");
+  await h.store.set("perch:pairing",{executionCredential:"UNRELATED_CREDENTIAL"});
+  await h.store.set(scopePrefix+":compat:artifact:"+id,"SCOPED_ATTACHMENT");
+  const original=await Promise.all((await h.store.list()).sort().map(async key=>[key,await h.store.get(key)]));
+  const input={type:RECOVERY_CHANNEL,requestId,action:"legacy-artifact-list"};
+  const listed=await h.send(input);
+  assert.equal(listed.ok,true);
+  assert.equal(listed.inventory.length,3);
+  const selected=listed.inventory.find((scope:{artifactId:string|null})=>scope.artifactId===id);
+  assert.deepEqual({...selected,scopeId:undefined},{scopeId:undefined,artifactId:id,records:3,chunks:1,
+    pendingGenerations:1,metadataPresent:true,manifestPresent:false});
+  assert.doesNotMatch(JSON.stringify(listed),/QVRUQUNITUVOVA|unverified|UNRELATED_CREDENTIAL/);
+  const exportRequest={...input,action:"legacy-artifact-export",scopeId:selected.scopeId};
+  const exported=await h.send(exportRequest);
+  assert.equal(exported.ok,true);
+  assert.equal(exported.sha256,await digest(exported.archive));
+  const archive=JSON.parse(exported.archive);
+  assert.equal(archive.ownership,"UNVERIFIED");
+  assert.deepEqual(archive.records,await Promise.all(retained.map(async ([key,row])=>({key,row,
+    sha256:await digest(JSON.stringify(row))}))).then(rows=>rows.sort((a,b)=>a.key.localeCompare(b.key))));
+  assert.doesNotMatch(exported.archive,/OTHER_ATTACHMENT|MALFORMED_EVIDENCE|UNRELATED_CREDENTIAL|SCOPED_ATTACHMENT/);
+  const unattributed=listed.inventory.find((scope:{artifactId:string|null})=>scope.artifactId===null);
+  const unattributedArchive=await h.send({...exportRequest,scopeId:unattributed.scopeId});
+  assert.match(unattributedArchive.archive,/MALFORMED_EVIDENCE/);
+  for(const alien of [{...sender,frameId:2},{...sender,url:"https://perchance.org/gen"}]){
+    assert.equal((await h.send(input,alien)).code,"SENDER_DENIED");
+    assert.equal((await h.send(exportRequest,alien)).code,"SENDER_DENIED");
+  }
+  assert.equal((await h.send({...exportRequest,key:"perch:pairing"})).code,"INVALID_INPUT");
+  assert.equal((await h.send({...exportRequest,scopeId:"a".repeat(64)})).code,"FILE_NOT_FOUND");
+  assert.deepEqual(await Promise.all((await h.store.list()).sort().map(async key=>[key,await h.store.get(key)])),original);
+});
+
 
 test("offline stage acknowledgement requires exact fenced scope, stopped activation and inspected digest",async()=>{
   const h=fixture();await h.store.set("perch:installation-id",installation);

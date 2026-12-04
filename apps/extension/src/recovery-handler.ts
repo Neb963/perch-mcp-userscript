@@ -8,6 +8,7 @@ import {nativeRecoveryPaths,validNativeRecoveryObservation,type NativeRecoveryRe
 import type { ExtensionSender } from "./state-broker.js";
 import type { OperatorRuntime } from "./activation-handler.js";
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
+import {exportLegacyArtifactInventory,listLegacyArtifactInventory} from './legacy-artifact-recovery.js';
 
 export const RECOVERY_CHANNEL="PERCH_EXTENSION_RECOVERY_V1" as const;
 const sha=/^[a-f0-9]{64}$/;
@@ -38,6 +39,17 @@ export function installExtensionRecoveryReader(runtime:OperatorRuntime,
       return Promise.resolve({ok:false,requestId,code:"SENDER_DENIED"});
     return (async()=>{
       try{
+        if(raw.action==="legacy-artifact-list"||raw.action==="legacy-artifact-export"){
+          const exporting=raw.action==="legacy-artifact-export";
+          const keys=["type","requestId","action",...(exporting?["scopeId"]:[])];
+          if(!requestId||Object.keys(raw).length!==keys.length||Object.keys(raw).some(key=>!keys.includes(key))||
+             exporting&&(typeof raw.scopeId!=="string"||!sha.test(raw.scopeId)))
+            throw new BrowserError("INVALID_INPUT","Invalid legacy attachment recovery command.");
+          if(!exporting)return {ok:true,requestId,inventory:await listLegacyArtifactInventory(store)};
+          const scopeId=raw.scopeId as string;
+          const archive=await exportLegacyArtifactInventory(store,scopeId);
+          return {ok:true,requestId,scopeId,archive,sha256:await digest(archive)};
+        }
 
         const acknowledging=raw.action==="acknowledge-stage"||raw.action==="acknowledge-journal";
         const journalAck=raw.action==="acknowledge-journal";

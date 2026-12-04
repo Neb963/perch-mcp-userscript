@@ -25,6 +25,8 @@ If client discovery differs from the current 19-tool schema, stop new effects an
 
 For UNKNOWN/PARTIAL or lost responses, inspect operation_status using the original Target/key where authorized; operator recovery retains original-scope evidence even when agent access is revoked. Reconcile actual source, preview, saved bytes or external effects. A new key creates a new intent. Never replay uncertainty or claim cancellation reversed an effect. Recover exact historical scope through operator-only Recovery; preserve Holds/reservations.
 
+For global attachments from older packages, open the Firefox extension's Setup page and expand **Legacy attachment quarantine**. List retained attachments, select an inventory and download its JSON archive. Unattributed records have their own selection. Each archive identifies the original record keys, retained values and their SHA-256 digests. The SHA-256 shown after download covers the entire archive. Keep these private files with the retained evidence. Their legacy expiry and key names alone cannot establish ownership or make deletion safe.
+
 A source validation failure can reflect a malformed native file listing or source text. Preserve the native draft and any raw file listing available through the editor before resolving the conflict. Perch stops publication when paths collide or text contains an unpaired UTF-16 surrogate. The original source stays available through its native interface.
 
 Public retrieval into `src/` requires `READ_SOURCE`, `WRITE_SOURCE` and `FETCH_PUBLIC`. POST also requires `FETCH_POST`. The private `scratch/` writer can publish with the fetch and write permissions. Grant additional permissions only through explicit operator consent.

@@ -40,6 +40,10 @@ const recoveryStageDetails=element<HTMLElement>("recovery-stage-details");
 const recoveryStage=element<HTMLSelectElement>("recovery-stage");
 const recoveryEvidence=element<HTMLTextAreaElement>("recovery-evidence");
 const recoveryAcknowledge=element<HTMLButtonElement>("recovery-acknowledge");
+const legacyAttachmentsInspect=element<HTMLButtonElement>("legacy-attachments-inspect");
+const legacyAttachmentsScope=element<HTMLSelectElement>("legacy-attachments-scope");
+const legacyAttachmentsExport=element<HTMLButtonElement>("legacy-attachments-export");
+const legacyAttachmentsStatus=element<HTMLElement>("legacy-attachments-status");
 type StageEvidence={id:string;state:string;pending:boolean;expectedDigest:string|null;observedDigest:string|null;inspection:string|null;
   kind?:"stage"|"journal";paths?:Array<{path:string;expectedDigest:string|null;observedDigest:string|null}>;reason?:string|null};
 let stageInspection:{scopeId:string;activationRevision:number;stages:Map<string,StageEvidence>}|undefined;
@@ -320,6 +324,64 @@ recoveryExport.addEventListener("click",event=>{
     }finally{recoveryBusy=false;recoveryInspect.disabled=false;recoveryScope.disabled=false;recoveryExport.disabled=recoveryScopeInspect.disabled=!recoveryScopeIds.has(recoveryScope.value);}
   })();
 });
+
+const legacyAttachmentScopes=new Set<string>();
+let legacyAttachmentsBusy=false;
+function renderLegacyAttachmentActions():void{
+  legacyAttachmentsInspect.disabled=legacyAttachmentsBusy;
+  legacyAttachmentsScope.disabled=legacyAttachmentsBusy||legacyAttachmentScopes.size===0;
+  legacyAttachmentsExport.disabled=legacyAttachmentsBusy||!legacyAttachmentScopes.has(legacyAttachmentsScope.value);
+}
+legacyAttachmentsScope.addEventListener("change",renderLegacyAttachmentActions);
+legacyAttachmentsInspect.addEventListener("click",event=>{
+  if(event.isTrusted&&!legacyAttachmentsBusy)void legacyAttachmentAction(false);
+});
+legacyAttachmentsExport.addEventListener("click",event=>{
+  if(event.isTrusted&&!legacyAttachmentsBusy&&legacyAttachmentScopes.has(legacyAttachmentsScope.value))
+    void legacyAttachmentAction(true);
+});
+async function legacyAttachmentAction(exporting:boolean):Promise<void>{
+  const scopeId=legacyAttachmentsScope.value;
+  legacyAttachmentsBusy=true;
+  renderLegacyAttachmentActions();
+  legacyAttachmentsStatus.textContent="";
+  try{
+    const requestId=crypto.randomUUID();
+    const response=await browser.runtime.sendMessage({type:RECOVERY_CHANNEL,requestId,
+      action:exporting?"legacy-artifact-export":"legacy-artifact-list",...(exporting?{scopeId}:{})}) as
+      {ok?:boolean;requestId?:string;code?:string;scopeId?:string;archive?:string;sha256?:string;
+        inventory?:{scopeId:string;artifactId:string|null;records:number}[]}|undefined;
+    if(response?.ok!==true||response.requestId!==requestId)
+      throw new BrowserError(response?.code??"INVALID_RESPONSE","Legacy attachment recovery is unavailable.");
+    if(exporting){
+      if(response.scopeId!==scopeId||typeof response.archive!=="string"||response.archive.length>16*1024*1024||
+         typeof response.sha256!=="string"||await digest(response.archive)!==response.sha256)
+        throw new BrowserError("INVALID_RESPONSE","Legacy attachment archive digest could not be verified.");
+      const url=URL.createObjectURL(new Blob([response.archive],{type:"application/json"}));
+      const link=document.createElement("a");link.href=url;link.download="perch-legacy-attachment-"+scopeId.slice(0,16)+".json";
+      try{document.body.append(link);link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),60_000);}
+      legacyAttachmentsStatus.textContent="Archive prepared for download. SHA-256: "+response.sha256;
+    }else{
+      const items=response.inventory;
+      if(!Array.isArray(items)||items.length>4096||items.some(item=>!item||!/^[a-f0-9]{64}$/.test(item.scopeId)||
+         (item.artifactId!==null&&(typeof item.artifactId!=="string"||!/^[a-f0-9-]{36}$/.test(item.artifactId)))||
+         !Number.isSafeInteger(item.records)||item.records<1||item.records>4096)||
+         new Set(items.map(item=>item.scopeId)).size!==items.length)
+        throw new BrowserError("INVALID_RESPONSE","Legacy attachment inventory could not be verified.");
+      legacyAttachmentScopes.clear();legacyAttachmentsScope.replaceChildren();
+      legacyAttachmentsScope.append(new Option("Select retained attachment records",""));
+      for(const item of items){
+        legacyAttachmentScopes.add(item.scopeId);
+        legacyAttachmentsScope.append(new Option((item.artifactId??"Unattributed records")+" · "+item.records+" records",item.scopeId));
+      }
+      if(!items.length)legacyAttachmentsStatus.textContent="No legacy attachment records found.";
+    }
+  }catch(error){
+    if(!exporting){legacyAttachmentScopes.clear();legacyAttachmentsScope.replaceChildren();}
+    const code=error instanceof BrowserError?error.code:"STORAGE_UNAVAILABLE";
+    legacyAttachmentsStatus.textContent="Legacy attachment recovery unavailable ("+code+").";
+  }finally{legacyAttachmentsBusy=false;renderLegacyAttachmentActions();}
+}
 
 /** No network, IndexedDB access, page inspection or activation on debug export.
  * Only known scalars are passed to the allowlisting serializer.
