@@ -20,15 +20,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "e38af8732cd7c9a28f8ace67b5a0dbeb6099d6e8",
-    "tree": "09ed2a76b52f0db7af5c24b0f0ac712ee1f1da56"
+    "commit": "1c4336d81730c52a4e594a467e2bc8279bd3cd9a",
+    "tree": "60b2d44ff91c12a5fcc9c5f8ad4365c068ff9d34"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Exact recorded candidates only. Run release qualification against the eventual exact release tree."
+    "qualification_scope": "Exact candidate qualification remains open. Local Browser at e38af87 failed with one pass and 27 failures. GitHub run 47391696219 failed its offline step at e04a9f9, and run 47397230240 is pending at 7939f66."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -14410,14 +14410,15 @@
       ],
       "status": "partial_local_implementation_verified",
       "commits": [
-        "625a759c4018df110b1ab51c6bda0bfaaf11317b"
+        "625a759c4018df110b1ab51c6bda0bfaaf11317b",
+        "1c4336d81730c52a4e594a467e2bc8279bd3cd9a"
       ],
       "regression_namespace": "REM-R56",
       "acceptance": "Continuously append/resolve terminal events while migrating 0/150/1000/100000 historical rows. Migration must converge within work proportional to initial rows plus bounded deltas, with no duplicate/lost events. Crash every stage, mutate behind the cursor and inject corruption; authority and evidence remain correct.",
       "migration_and_rollback": "M1/M4. Reader and delta-capture support deploy first, then prepare/backfill/verify, then explicit cutover. Never delete legacy source until a separately authorized retention phase verifies export/rollback requirements.",
       "implementation_dependencies_open": [],
       "external_blocker": null,
-      "next_step": "Exercise prepared Activity under a populated Workspace with sustained bounded writes. Verify drain capacity does not repeatedly reject fresh admissions or block promised receipts.",
+      "next_step": "Verify sustained prepared-mode terminal traffic in a populated multi-Workspace Workerd fixture, including large true outstanding cohorts and restart near the drain boundary. Workspaces outside the bounded census stay conservatively reserved.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/activity-storage.ts",
@@ -14430,7 +14431,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "An additive copy-on-change snapshot protects the original raw prefix while current appends and resolutions collect versioned exact deltas. The migration verifies original row counts, source digest chains, replay payload digests, effective rows and final generation before sealing native authority. The four steady-writer fixtures covered 0, 150, 1000 and 100000 rows. SQL interruption and same-length delta corruption retained original evidence. The exact Registry drain test used the real workspace count and 60 Workspaces, stayed latched across restart, delivered a prior completion and reopened after cutover. All 25 clean unit/conformance and 93 pinned Workerd tests passed. The first SQLite fixture exposed a conflict policy inherited by a nested INSERT trigger, corrected with explicit ON CONFLICT DO NOTHING. A later fixture needed the existing admin idempotency header. The fixed capture reserve is proved for the tested bounds and preserves legacy delivery on overflow. A complete reservation proof for larger configured Workspace populations remains open.",
+        "observed": "An additive copy-on-change snapshot protects the original raw prefix while current appends and resolutions collect versioned exact deltas. The migration verifies original row counts, source digest chains, replay payload digests, effective rows and final generation before sealing native authority. The four steady-writer fixtures covered 0, 150, 1000 and 100000 rows. SQL interruption and same-length delta corruption retained original evidence. The exact Registry drain test used the real workspace count and 60 Workspaces, stayed latched across restart, delivered a prior completion and reopened after cutover. All 25 clean unit/conformance and 93 pinned Workerd tests passed. The first SQLite fixture exposed a conflict policy inherited by a nested INSERT trigger, corrected with explicit ON CONFLICT DO NOTHING. A later fixture needed the existing admin idempotency header. The fixed capture reserve is proved for the tested bounds and preserves legacy delivery on overflow. A complete reservation proof for larger configured Workspace populations remains open. The prepared Activity regression reproduced a false 503 with 95 never-bound Workspaces and 60 previously bound Workspaces. The bounded canonical check now excludes only proven never-bound rows, including a negative control for a detached Workspace. Both focused admission cases passed, as did eight R56 cases including the 100,000-row corpus.",
         "runs": [
           {
             "file": "r56-stable-prefix-first.tap",
@@ -14537,6 +14538,45 @@
             "file": "github-remediation-remote-head-625a759.log",
             "bytes": 117,
             "sha256": "eec35563844ba00e853add4a62d2e6fd7fc3c54901d205e15b492734c5e8c9da"
+          },
+          {
+            "file": "r56-never-bound-baseline.tap",
+            "bytes": 1507,
+            "sha256": "be7bd2c9d02c7fb306bb9d5ac2043d633e4a6fa85a07f768313f59685ffe1d8b",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r56-never-bound-verified.tap",
+            "bytes": 2220,
+            "sha256": "b9cb4cc03f6bd09db1b229b3e57c0c20dbe37353d0460bff96cdf30241b2552e",
+            "counts": {
+              "tests": 8,
+              "pass": 8,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r56-never-bound-final.tap",
+            "bytes": 1107,
+            "sha256": "ad9f43d980047b7dcad3d06b45212260f6ec0486bb48ae440005115e1f6fa4a5",
+            "counts": {
+              "tests": 2,
+              "pass": 2,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -21429,8 +21469,8 @@
         "evidence": "Full local offline qualification started"
       },
       "browser": {
-        "status": "unfinalized",
-        "evidence": "Full browser launcher started with the real pinned Firefox binary"
+        "status": "failed",
+        "evidence": "browser.json and browser-manifest.json; 1 pass and 27 failures, including local Firefox content-process crashes"
       },
       "release_eligible": false,
       "name": "browser_startup_failure_evidence",
@@ -21448,6 +21488,50 @@
             "tests": 1,
             "pass": 0,
             "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "browser.json",
+          "bytes": 11187,
+          "sha256": "2360ae5956a199842dc6d96aca10f3306711944f60e76c3a08d25de434f77646"
+        },
+        {
+          "file": "browser-manifest.json",
+          "bytes": 13523,
+          "sha256": "9978e2d27c1ab2173b7adf6b019c7a54a4cf509b75a45f8729c5d9e9e38fa280"
+        },
+        {
+          "file": "browser-audit.json",
+          "bytes": 258517,
+          "sha256": "73a70ce4642bb96b25568fe1abce101c98f82a61ba8ab7044c6318087bc3283c"
+        }
+      ]
+    },
+    {
+      "commit": "1c4336d81730c52a4e594a467e2bc8279bd3cd9a",
+      "tree": "60b2d44ff91c12a5fcc9c5f8ad4365c068ff9d34",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "r56-never-bound-final.tap"
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact package tests pending"
+      },
+      "release_eligible": false,
+      "name": "prepared_activity_admission_headroom",
+      "evidence": [
+        {
+          "file": "r56-never-bound-final.tap",
+          "bytes": 1107,
+          "sha256": "ad9f43d980047b7dcad3d06b45212260f6ec0486bb48ae440005115e1f6fa4a5",
+          "counts": {
+            "tests": 2,
+            "pass": 2,
+            "fail": 0,
             "cancelled": 0,
             "skipped": 0,
             "todo": 0
