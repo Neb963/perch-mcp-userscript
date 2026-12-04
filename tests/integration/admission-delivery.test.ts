@@ -300,6 +300,79 @@ test('REM-R07 staged compute publication seals admitted paths after the same act
   }finally{await h.close();}
 });
 
+test('REM-R07 mixed batch permit history cannot advance on cross-action substitutions',async()=>{
+  const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
+  try{
+    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f,2,1);
+    const connectorPath='/api/v1/admin/connectors',workspacePath='/api/v1/admin/workspaces/'+f.workspaceId;
+    const connector=((await h.get(connectorPath)).items as Record<string,unknown>[]).find(row=>row.id===f.agentId);
+    assert.ok(connector);
+    const permissions=['READ_SOURCE','WRITE_SOURCE','COMPUTE','PREVIEW_CONTROL'];
+    await h.update(connectorPath+'/'+f.agentId,{expectedRevision:connector.revision,permissionCeiling:permissions});
+    await h.update(workspacePath,{expectedRevision:(await h.get(workspacePath)).revision,permissions});
+    const token=await issueSyntheticToken(h,f),operationKey=`k2.${Date.now()}.${crypto.randomUUID()}`;
+    const path='scratch/first',access={write:[path],maxWrites:1},readAccess={read:['index.html']};
+    const source='a'.repeat(64),refresh={intendedSourceRevision:source};
+    const admitted=await syntheticMcp(h,f,token,'batch',{target,operationKey,actions:[
+      {tool:'read',args:{files:[{path:'main.pjs'}]}},
+      {tool:'execute_js',args:{js:'return 1;',access}},
+      {tool:'page_refresh',args:refresh},
+      {tool:'execute_js',args:{js:'return 2;',access:readAccess}},
+    ]});
+    assert.equal(admitted.phase,'ADMITTED');
+    const operationId=String(admitted.operationId);
+    await h.browser(f,'poll',{waitMs:0});
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const dispatch=await h.internal(h.registry,'/__fixture_dispatch_input',{});
+    const deadline=(dispatch.dispatchIntent as {deadlineMs:number}).deadlineMs;
+    const stamp=(input:unknown)=>createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    const preview={intentDigest:stamp(['preview-intent-v1',target,2,'page_refresh',refresh]),
+      invocationDigest:'b'.repeat(64),sourceRevision:source,previewEpoch:7};
+    const previewDigest=(revision:string)=>stamp(['preview-execution-v1',target,operationId,2,preview.intentDigest,
+      preview.invocationDigest,revision,preview.previewEpoch]);
+    const putDigest='c'.repeat(64);
+    const stages:Array<{kind:SegmentRequest['kind'];digest:string;index:number;action?:Record<string,unknown>}>= [
+      {kind:'read-view',digest:stamp([target,access,[],1]),index:1},
+      {kind:'source-publication',digest:putDigest,index:1,action:{publication:{writes:[[path,'d'.repeat(64)]]}}},
+      {kind:'preview-effect',digest:previewDigest(source),index:2,action:{preview}},
+      {kind:'read-view',digest:stamp([target,readAccess,[],3]),index:3},
+    ];
+    const history=()=>h.internal(h.registry,'/__fixture_segment_history',{operationId});
+    const send=(segment:SegmentRequest,action:Record<string,unknown>)=>h.browser(f,'segment',{operationId,segment,action});
+    const requestRegistry=(value:Record<string,unknown>)=>h.internal(h.registry,'/internal/v2/segment',value);
+    for(const [sequence,{kind,digest,index,action:fields}] of stages.entries()){
+      const segment={kind,digest,sequence},action={index,...fields};
+      const before=await history();
+      for(const other of segmentKindSchema.options.filter(option=>option!==kind))
+        await assert.rejects(send({...segment,kind:other},{index}),/SCOPE_DENIED/);
+      await assert.rejects(send(segment,{...action,index:0}),/SCOPE_DENIED/);
+      await assert.rejects(send({...segment,sequence:sequence+1},action),/CONFLICT/);
+      if(kind==='source-publication')
+        await assert.rejects(send(segment,{index,publication:{writes:[['scratch/substituted','d'.repeat(64)]]}}),/SCOPE_DENIED/);
+      else if(kind==='preview-effect'){
+        const sourceRevision='f'.repeat(64);
+        await assert.rejects(send({...segment,digest:previewDigest(sourceRevision)},{index,preview:{...preview,sourceRevision}}),/SCOPE_DENIED/);
+      }else await assert.rejects(send({...segment,digest:'f'.repeat(64)},action),/SCOPE_DENIED/);
+      const scope={...dispatch,operationDeadlineMs:deadline,leaseExpiresAt:Number(f.lease.expiresAt),segment,actionIndex:index};
+      await assert.rejects(requestRegistry({...scope,permissions:[]}),/SCOPE_DENIED/);
+      await assert.rejects(requestRegistry({...scope,bindingRevision:Number(dispatch.bindingRevision)+1}),/STALE_EPOCH/);
+      await assert.rejects(requestRegistry({...scope,epoch:Number(dispatch.epoch)+1}),/STALE_EPOCH/);
+      await assert.rejects(requestRegistry({...scope,props:{...dispatch.props as Record<string,unknown>,grantId:crypto.randomUUID()}}),/REVOKED|SCOPE_DENIED/);
+      assert.deepEqual(await history(),before);
+      const allowed=await send(segment,action);
+      const after=await history();
+      assert.equal(allowed.sequence,sequence);
+      assert.equal(allowed.actionIndex,index);
+      assert.deepEqual(after.windows,(before.windows as unknown[]).concat({issuedAt:allowed.issuedAt,expiresAt:allowed.expiresAt}));
+      assert.deepEqual(after.segments,(before.segments as unknown[]).concat(segment));
+      await assert.rejects(send(segment,action),/CONFLICT/);
+      assert.deepEqual(await history(),after);
+    }
+    await h.browser(f,'reply',{operationId,phase:'CANCELLED',result:{operationId,status:'CANCELLED',effectState:'NONE',
+      error:{code:'CANCELLED',message:'Synthetic permit test completed.',retryable:false,recovery:'Original fixture receipt retained.'}}});
+  }finally{await h.close();}
+});
+
 test('REM-R07 negotiated preview permits bind the admitted action and exact invocation before sequence consumption',async()=>{
   const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/admission-delivery-runtime.ts'});
   try{

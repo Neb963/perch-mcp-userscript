@@ -2,6 +2,14 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-001:composite-segment-history",
+      "clauses": ["OP-001"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 mixed batch permit history cannot advance on cross-action substitutions",
+      "description": "Compare Registry permit records through a mixed batch and reject substitutions at each action boundary"
+    },
+    {
       "id": "STORE-002:activity-high-watermark",
       "clauses": ["STORE-002"],
       "tier": "Unit",
