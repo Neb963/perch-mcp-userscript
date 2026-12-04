@@ -1170,6 +1170,9 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
   });
 
   await t.test('STORE-004:archive-invalid', async () => {
+    for(let bytes=0;bytes<validZip.length;bytes++)
+      assert.throws(()=>readSafeZip(validZip.subarray(0,bytes)),ResourceError);
+    assert.deepEqual(readSafeZip(validZip),{'main.txt':'ok'});
     const badCrc = new Uint8Array(validZip);
     badCrc[badCrc.length - 25] = (badCrc[badCrc.length - 25] ?? 0) ^ 0xff;
     assert.throws(() => readSafeZip(badCrc), ResourceError);

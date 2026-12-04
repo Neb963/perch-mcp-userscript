@@ -124,6 +124,23 @@ try {
   assert.ok(health.protocolVersions.includes("2026-07-28"));
   assert.deepEqual(health.protocolVersions, release.protocolVersions,
     "Release protocol manifest must exactly match packaged Worker health");
+  const jsonLimit=512*1024;
+  const sizedObject=(size:number)=>'{"fixture":"'+'x'.repeat(size-14)+'"}';
+  const malformedBodies:(string|Uint8Array)[]=["{","[]","null","42",new Uint8Array([0x7b,0xff,0x7d]),
+    sizedObject(jsonLimit-1),sizedObject(jsonLimit),sizedObject(jsonLimit+1)];
+  for(const body of malformedBodies){
+    const bytes=typeof body==='string'?Buffer.byteLength(body):body.byteLength;
+    const rejected=await mf.dispatchFetch("https://artifact.test/api/v1/admin/pair",{
+      method:"POST",headers:{"Content-Type":"application/json"},body,
+    });
+    const status=bytes>jsonLimit?413:400;
+    assert.equal(rejected.status,status);
+    assert.equal((await rejected.json() as {code:string}).code,status===413?'LIMIT_EXCEEDED':'INVALID_INPUT');
+  }
+  const afterProbe=await mf.dispatchFetch("https://artifact.test/health");
+  assert.equal(afterProbe.status,200);
+  assert.equal((await afterProbe.json() as {paired:boolean}).paired,false);
+  console.log(JSON.stringify({fixture:'packaged-worker-json-bounds',checkedBodies:malformedBodies.length,jsonLimit}));
 } finally {
   await mf.dispose();
   await rm(extracted, { recursive: true, force: true });

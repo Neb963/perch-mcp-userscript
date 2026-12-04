@@ -27,13 +27,14 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
   const broker: ComputeFileBroker = { revision:async()=>'r1',read:async()=>new Uint8Array([0,255]),list:async()=>['scratch/binary'],writeBatch:async()=>({revision:'r2'}) };
   const readFrames:number[]=[];
   const startupFrames:number[]=[];
+  let adjustMessage:((message:Record<string,unknown>)=>unknown)|undefined;
   const client = createComputeWorkerClient(source, code => {
     const thread=new Worker(`const {parentPort}=require('node:worker_threads'); globalThis.fetch=()=>{throw new Error('Runtime network is forbidden')};globalThis.self={postMessage:m=>parentPort.postMessage(m),onmessage:null};parentPort.on('message',data=>self.onmessage?.({data}));\n${code}`,{eval:true});
     const adapter={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,postMessage:(message:unknown)=>{
       const frame=message as {type?:string;bytes?:Uint8Array};
       if(frame.type==='read-frame')readFrames.push(frame.bytes!.byteLength);
       if(frame.type==='startup-frame')startupFrames.push(frame.bytes!.byteLength);
-      thread.postMessage(message);
+      thread.postMessage(adjustMessage?adjustMessage(message as Record<string,unknown>):message);
     },terminate:()=>{void thread.terminate();}};
     thread.on('message',data=>adapter.onmessage?.({data} as MessageEvent));thread.on('error',()=>adapter.onerror?.({} as ErrorEvent));
     return adapter;
@@ -104,6 +105,18 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
     files:limited,fileAccess:{read:[],write:['scratch/staged'],maxReads:0,maxWrites:1},
   }), (error:ExecutionError) => error.code==='COMPUTE_GUEST_ERROR' && error.effectState==='NONE');
   assert.equal(publications,0,'denied v2 child call must occur before flushing staged writes');
+  for(const [kind,patch] of [
+    ['startup-frame',{offset:1}], ['startup-frame',{bytes:new Uint8Array()}],
+    ['read-frame',{offset:1}], ['read-frame',{bytes:new Uint8Array()}],
+  ] as const){
+    adjustMessage=message=>message.type===kind?{...message,...patch}:message;
+    await assert.rejects(client.execute({
+      js:'await fs.readFile("scratch/binary"); await fs.writeTextFile("scratch/staged","value");',
+      files:limited,timeoutMs:2000,fileAccess:{read:['scratch/binary'],write:['scratch/staged'],maxReads:1,maxWrites:1},
+    }),{code:'INVALID_INPUT',effectState:'NONE'});
+    assert.equal(publications,0);
+  }
+  adjustMessage=undefined;
   const aggregate = {
     js: `await fs.writeTextFile('scratch/staged', 'value');
          const kept = [];
