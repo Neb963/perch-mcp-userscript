@@ -44,6 +44,63 @@ test('native Workspace complete ingress preserves lifecycle, exact terminal rece
   }finally{await h.close();}
 });
 
+test('REM-R15 canonical terminal and exact resolution clocks govern ordinary retention',{timeout:45000},async t=>{
+  for(const mode of ['legacy','native'] as const)await t.test(mode,async()=>{
+    const h=await createCapacityHarness(1,{CANONICAL_STORAGE_MODE:mode},{entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
+    try{
+      const f=h.fixtures[0]!,stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+      const setClock=(now:number)=>control(stub as unknown as Stub,{now});
+      const receiptClock=(operationId:string)=>h.internal(stub,'/__fixture_retention_clock',{operationId});
+      const invoke=async()=>{
+        const {operationId}=await h.admit(f);
+        const poll=await h.browser(f,'poll',{waitMs:0});
+        assert.equal((poll.operations as {operationId:string}[])[0]?.operationId,operationId);
+        await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+        return String(operationId);
+      };
+      const successId=await invoke();
+      const created=Number((await receiptClock(successId)).createdAt),terminalAt=created+1000;
+      await setClock(terminalAt);
+      await h.browser(f,'reply',{operationId:successId,phase:'SUCCEEDED',result:result(successId)});
+      assert.equal((await receiptClock(successId)).terminalAt,terminalAt);
+      const unknownId=await invoke();
+      const unknown={operationId:unknownId,status:'UNKNOWN',effectState:'POSSIBLE',error:{code:'EFFECT_UNKNOWN',
+        message:'Synthetic uncertain observation.',retryable:false,recovery:'Inspect the original receipt.'}};
+      await h.browser(f,'reply',{operationId:unknownId,phase:'UNKNOWN',result:unknown});
+      await setClock(terminalAt+599_999);
+      assert.deepEqual((await h.status(f,successId)).data,result(successId));
+      await setClock(terminalAt+600_000);
+      assert.equal(((await h.status(f,successId)).error as {code:string}).code,'RESULT_EXPIRED');
+      assert.deepEqual((await h.status(f,unknownId)).data,unknown);
+
+      const resolvedAt=terminalAt+610_000;
+      const unresolved=await h.status(f,unknownId);
+      const resolution={resolvedByOperator:true,timestamp:resolvedAt,observedRevision:'fixture',observedDigest:'a'.repeat(64),
+        evidence:'Synthetic readback under the original scope.',epoch:unresolved.epoch,bindingRevision:unresolved.bindingRevision};
+      await setClock(resolvedAt);
+      await h.internal(stub,'/internal/resolve',{workspaceId:f.workspaceId,operationId:unknownId,
+        epoch:unresolved.epoch,bindingRevision:unresolved.bindingRevision,resolution});
+      await setClock(resolvedAt+599_999);
+      assert.deepEqual((await h.status(f,unknownId)).data,unknown);
+      await setClock(resolvedAt+600_000);
+      const expired=await h.status(f,unknownId);
+      assert.equal((expired.error as {code:string}).code,'RESULT_EXPIRED');
+      assert.equal(expired.status,'UNKNOWN');
+      assert.deepEqual(expired.resolution,resolution);
+
+      const week=7*86_400_000;
+      await setClock(created+week);
+      assert.equal((await h.status(f,successId)).status,'SUCCEEDED');
+      await setClock(terminalAt+week);
+      await assert.rejects(h.status(f,successId),/NOT_FOUND/);
+      await setClock(resolvedAt+week-1);
+      assert.equal((await h.status(f,unknownId)).status,'UNKNOWN');
+      await setClock(resolvedAt+week);
+      await assert.rejects(h.status(f,unknownId),/NOT_FOUND/);
+    }finally{await h.close();}
+  });
+});
+
 test('operator migration actions are exactly idempotent and cannot change action for an existing key',{timeout:30000},async()=>{
   const h=await createCapacityHarness(1,{CANONICAL_STORAGE_MODE:'prepare'});
   try{

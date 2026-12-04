@@ -46,7 +46,7 @@ import { capturePermitPayload, captureProofSchema, completionLifetimeMs, complet
 import { keyScope,OperationKeys,type RetiredReceipt } from './operation-keys.js';
 import { encodeTarget } from '../../../packages/contracts/src/target.js';
 import type { AuthProps, WorkspaceRecord } from "./registry.js";
-import { isTerminalViewportEffect } from "../../../packages/contracts/src/effect-policy.js";
+import {operationResultMs,operationRetentionStart,operationSummaryMs} from './operation-retention.js';
 interface TransitionFence { id: string; bindingRevision: number; epoch: number; serial: number; aborted?: true }
 const operatorRestoreTool = 'operator_source_restore';
 const operatorRestoreKey = 'operator-restore/v1';
@@ -475,8 +475,24 @@ export class Workspace {
       const musicKeys=maintenance.filter(row=>row.kind==="music").map(row=>row.key);
       if(imageKeys.length)this.images.expire(imageKeys);
       if(musicKeys.length)this.music.expire(musicKeys);
-      for (const op of this.journal.due(now)) this.expireOperation(op, now);
-      for (const {key} of this.journal.excessRetention()) this.retireOperation(key);
+      for(const op of this.journal.due(now)){
+        if(!this.expireOperation(op,now)&&op.terminalAt)
+          this.journal.refreshTerminalRetention('operation/'+op.operationId,op);
+      }
+      const candidates=this.journal.excessRetention().map(({key,retention})=>{
+        const op=this.operations.get(key);
+        if(!op)throw new Error('SQLITE_RECORD_CORRUPT');
+        const start=operationRetentionStart(op);
+        return {key,op,current:start!==null&&start+operationSummaryMs===retention};
+      });
+      // The old clock was based on creation. A stale boundary can only
+      // move forward or lose eligibility. Repair that frontier before
+      // deleting any row previously selected by the old order.
+      if(candidates.every(candidate=>candidate.current)){
+        for(const {key,op} of candidates)this.retireOperation(key,op);
+      }else for(const {key,op,current} of candidates){
+        if(!current)this.journal.refreshTerminalRetention(key,op);
+      }
     });
   }
   private retireOperation(key:string,op=this.operations.get(key)):void {
@@ -490,6 +506,7 @@ export class Workspace {
   }
   /** Expire exactly one canonical record. Returns true only when retention deleted it. */
   private expireOperation(op: Operation, now: number, elapsedExpired=false): boolean {
+    const retentionStart=operationRetentionStart(op);
     const terminalCode = (
       op.result as { error?: { code?: unknown } } | undefined
     )?.error?.code;
@@ -535,13 +552,7 @@ export class Workspace {
       this.stampTerminalDigest(op,op.result);
       delete op.args;
       this.putOperation("operation/" + op.operationId, op);
-    } else if (
-      op.terminalAt &&
-      op.terminalNotified &&
-      (!["UNKNOWN","PARTIAL"].includes(op.phase) || op.resolution || isTerminalViewportEffect(op)&&!op.lateEvidenceTracked) &&
-      op.terminalAt + 600000 <= now &&
-      op.result !== undefined
-    ) {
+    }else if(retentionStart!==null&&retentionStart+operationResultMs<=now&&op.result!==undefined){
       op.terminalResultDigest ??= operationReceiptDigest(op.result);
       if (op.target && op.phase === 'SUCCEEDED')
         op.terminalEffectState ??= this.successfulEffect(op);
@@ -549,9 +560,7 @@ export class Workspace {
       delete op.result;
       this.putOperation("operation/" + op.operationId, op);
     }
-    if (op.terminalAt && op.terminalNotified &&
-        (!["UNKNOWN","PARTIAL"].includes(op.phase) || op.resolution || isTerminalViewportEffect(op)&&!op.lateEvidenceTracked) &&
-        op.createdAt + 7 * 86400000 <= now)
+    if(retentionStart!==null&&retentionStart+operationSummaryMs<=now)
       { this.retireOperation('operation/'+op.operationId,op); return true; }
     return false;
   }
@@ -697,7 +706,8 @@ export class Workspace {
   }
   private summary(op: Operation): Record<string, unknown> {
     const now = Date.now();
-    const expiredResult = op.terminalAt !== undefined && op.terminalAt + 600_000 <= now;
+    const retentionStart=operationRetentionStart(op);
+    const expiredResult=retentionStart!==null&&retentionStart+operationResultMs<=now;
     const result = op.result as {data?: {resultAvailability?: unknown}} | undefined;
     const inFlightEffect = op.mutating && op.terminalAt === undefined &&
       (op.phase === 'DISPATCHED' || op.phase === 'RUNNING' || op.dispatchAttempt !== undefined);

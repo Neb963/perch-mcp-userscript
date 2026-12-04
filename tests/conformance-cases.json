@@ -2,6 +2,30 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-002:owner-export-late-body",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-recovery-handler.test.ts",
+      "name": "REM-R15 only the operator can export the original unacknowledged late body",
+      "description": "Export the exact retained late body after Gateway capacity rejection with verified scope and digest, while excluding signing credentials and denying a content sender"
+    },
+    {
+      "id": "OP-002:canonical-retention-clock",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/workspace-native.test.ts",
+      "name": "REM-R15 canonical terminal and exact resolution clocks govern ordinary retention",
+      "description": "Check exact ten-minute and seven-day boundaries in both Workspace storage modes with protected evidence retained through resolution"
+    },
+    {
+      "id": "OP-002:retention-clock-predecessor",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R15 a prepared predecessor re-verifies retention clocks before native cutover",
+      "description": "Restart a prepared migration with earlier clock projections, compare exact canonical bytes and preserve uncertain records with missing proof"
+    },
+    {
       "id": "OP-002:retired-summary-original-key",
       "clauses": ["OP-002"],
       "tier": "Integration",

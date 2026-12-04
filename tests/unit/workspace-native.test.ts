@@ -51,6 +51,42 @@ test('REM-R15 reservations isolate late bodies and preserve legacy evidence with
   }finally{left.close();right.close();}
 });
 
+test('REM-R15 a prepared predecessor re-verifies retention clocks before native cutover',()=>{
+  const f=fixture();
+  try{
+    const operationId='resolution-clock',createdAt=1_795_000_000_000,terminalAt=createdAt+1000;
+    const timestamp=terminalAt+610_000,key='operation/'+operationId;
+    const original={...op(operationId),phase:'UNKNOWN',createdAt,terminalAt,
+      resolution:{resolvedByOperator:true,timestamp},result:{operationId,status:'UNKNOWN',effectState:'POSSIBLE'}};
+    const historical={...original,operationId:'missing-clock',resolution:{resolvedByOperator:true}};
+    f.db.put(key,original);
+    f.db.put('operation/missing-clock',historical);
+    let store=new OperationStore<StoredOperation&Record<string,unknown>>(f.db,'prepare');
+    for(let i=0;i<20&&store.progress().stage!=='READY';i++)store.prepareStep();
+    assert.equal(store.progress().stage,'READY');
+    // Model an earlier build's prepared projection and keep the raw canonical bytes.
+    f.db.delete('operation-retention-clock/v1');
+    f.sqlite.prepare('UPDATE operation_native_v2 SET retention=?,due=? WHERE key IN (?,?)')
+      .run(createdAt+7*86_400_000,terminalAt+600_000,key,'operation/missing-clock');
+    const raw=f.db.get(key),rawUnknown=f.db.get('operation/missing-clock');
+    store=new OperationStore(f.db,'native');
+    assert.equal(store.progress().stage,'VERIFY');
+    assert.deepEqual(store.get(key),raw);
+    for(let i=0;i<5&&!store.native;i++){
+      store.prepareStep(1);
+      store=new OperationStore(f.db,'native');
+    }
+    finish(store);
+    assert.deepEqual(store.get(key),raw);
+    assert.deepEqual(store.get('operation/missing-clock'),rawUnknown);
+    assert.equal(store.eligible(),1);
+    assert.deepEqual(store.due(timestamp+599_999),[]);
+    assert.deepEqual(store.due(timestamp+600_000),[original]);
+    assert.deepEqual(f.sqlite.prepare('SELECT retention,due FROM operation_native_v2 WHERE key=?').get('operation/missing-clock'),
+      Object.assign(Object.create(null),{retention:null,due:null}));
+  }finally{f.close();}
+});
+
 test('REM-R21 bounded byte backfill preserves canonical payloads, receipts and concurrent changes',()=>{
   const f=fixture();
   try {

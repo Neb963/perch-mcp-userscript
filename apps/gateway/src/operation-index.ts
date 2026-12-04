@@ -1,6 +1,7 @@
 import { SqlRecords } from "./sql.js";
 import { MAX_PENDING_WORKSPACE_TERMINALS } from './operation-limits.js';
-import { blocksNewLease, blocksNewMutation, isTerminalViewportEffect } from "../../../packages/contracts/src/effect-policy.js";
+import { blocksNewLease, blocksNewMutation } from "../../../packages/contracts/src/effect-policy.js";
+import {operationResultMs,operationRetentionStart,operationSummaryMs} from './operation-retention.js';
 
 /** Canonical operation JSON is unchanged. This index is a rebuildable projection, never authorization. */
 interface IndexedOperation {
@@ -8,11 +9,11 @@ interface IndexedOperation {
   terminalAt?: number; terminalNotified?: boolean; resolution?: unknown; result?: unknown;
   terminalErrorCode?: string; dispatchAttempt?:{id:string;reconcileAt:number}; args?: unknown;
   lateEvidenceTracked?:true;
+  lateObservation?:unknown;
 }
 type Key = { key: string };
+export type RetentionKey = Key&{retention:number};
 type ProjectionStats = { eligible: number; resultSize: number };
-const RETENTION_MS = 7 * 86400000;
-const RESULT_MS = 600000;
 export class OperationIndex<T extends IndexedOperation> {
   constructor(private db: SqlRecords) {
     // Cold starts after successful migration must not execute the DDL repeatedly.
@@ -60,9 +61,8 @@ export class OperationIndex<T extends IndexedOperation> {
           const terminal = o.terminalAt || 0;
           const active = terminal ? 0 : 1;
           const pending = terminal && !o.terminalNotified ? 1 : 0;
-          const retention = terminal && o.terminalNotified &&
-            (!["UNKNOWN","PARTIAL"].includes(o.phase) || o.resolution || isTerminalViewportEffect(o)&&!o.lateEvidenceTracked)
-            ? o.createdAt + RETENTION_MS : null;
+          const retentionStart=operationRetentionStart(o);
+          const retention=retentionStart===null?null:retentionStart+operationSummaryMs;
           const error = (o.result as { error?: { code?: unknown } } | undefined)?.error?.code;
           const normalize = terminal && !o.terminalErrorCode && typeof error === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(error);
           const deadlines: number[] = [];
@@ -71,7 +71,7 @@ export class OperationIndex<T extends IndexedOperation> {
             if(typeof o.dispatchAttempt.id!=='string'||!Number.isSafeInteger(o.dispatchAttempt.reconcileAt))throw new Error('SQLITE_RECORD_CORRUPT');
             deadlines.push(o.dispatchAttempt.reconcileAt);
           }
-          if (retention !== null && o.result !== undefined) deadlines.push(terminal + RESULT_MS);
+          if (retentionStart!==null && o.result !== undefined) deadlines.push(retentionStart+operationResultMs);
           if (normalize) deadlines.push(0);
           if (retention !== null) deadlines.push(retention);
           this.db.query("INSERT INTO operation_index_v1 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET sequence=excluded.sequence, created=excluded.created, terminal=excluded.terminal, phase=excluded.phase, active=excluded.active, pending=excluded.pending, hold=excluded.hold, leaseBlock=excluded.leaseBlock, retention=excluded.retention, due=excluded.due, argSize=excluded.argSize, resultSize=excluded.resultSize",
@@ -111,5 +111,8 @@ export class OperationIndex<T extends IndexedOperation> {
   nextDue(): number | undefined { this.sync(); return this.db.query<{due:number}>("SELECT due FROM operation_index_v1 WHERE due IS NOT NULL ORDER BY due LIMIT 1")[0]?.due; }
   lastActivityAt(): number { this.sync(); return this.db.query<{terminal:number}>("SELECT terminal FROM operation_index_v1 ORDER BY terminal DESC LIMIT 1")[0]?.terminal ?? 0; }
   stats(): ProjectionStats { this.sync(); return this.db.query<ProjectionStats>("SELECT eligible,resultSize FROM operation_index_state_v1 WHERE id=1")[0]!; }
-  excessRetention(): Key[] { const excess=Math.max(0,this.stats().eligible-1000); return excess ? this.select("SELECT key FROM operation_index_v1 WHERE retention IS NOT NULL ORDER BY retention LIMIT ?",Math.min(excess,128)) : []; }
+  excessRetention():RetentionKey[] {
+    const excess=Math.max(0,this.stats().eligible-1000);
+    return excess?this.db.query<RetentionKey>('SELECT key,retention FROM operation_index_v1 WHERE retention IS NOT NULL ORDER BY retention,key LIMIT ?',Math.min(excess,128)):[];
+  }
 }

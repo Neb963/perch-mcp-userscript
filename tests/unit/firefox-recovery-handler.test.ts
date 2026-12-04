@@ -8,6 +8,11 @@ import { MemoryStore } from "../../apps/extension/src/storage.js";
 import { installExtensionRecoveryReader,RECOVERY_CHANNEL } from "../../apps/extension/src/recovery-handler.js";
 import type { ExtensionSender } from "../../apps/extension/src/state-broker.js";
 import type { OperatorRuntime } from "../../apps/extension/src/activation-handler.js";
+import {CompletionOutbox} from '../../apps/extension/src/completion-outbox.js';
+import {LocalAuthorityGeneration} from '../../apps/extension/src/local-authority.js';
+import {journalKey} from '../../apps/extension/src/operation-journal-access.js';
+import type {VerifiedOperationJournal} from '../../apps/extension/src/storage-scope.js';
+import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
 
 const installation="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const journalId="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
@@ -117,6 +122,53 @@ test("offline operator export selects exact historical scope, fingerprints recor
   assert.equal((await h.send({...input,scopeId:"a".repeat(64)})).code,"FILE_NOT_FOUND");
   assert.equal((await h.send({...input,key})).code,"INVALID_INPUT");
   assert.equal(await h.store.get(prefix+":compat:backup-signing-key:"+installation),"SECRET_SIGNER");
+});
+
+test('REM-R15 only the operator can export the original unacknowledged late body',async()=>{
+  const h=fixture(),authority=new LocalAuthorityGeneration();
+  await h.store.set('perch:installation-id',installation);
+  const proof:VerifiedOperationJournal={operationId:crypto.randomUUID(),grantId:'original-grant',deadlineMs:60_000,
+    tool:'write',phase:'DISPATCHED',mayProgress:true,terminalDigest:null,
+    scope:{installationId:installation,pairingInstanceId:crypto.randomUUID(),workspaceId:'workspaceA',
+      connectorId:'connector',assignmentGeneration:3,bindingGeneration:5,bindingRevision:1,epoch:7,
+      nativeIdentityDigest:'b'.repeat(64),permissions:['WRITE_SOURCE'],tabId:8,documentId:'original-document',
+      expiresAt:Number.MAX_SAFE_INTEGER}};
+  const journal=journalKey(proof),legacy='c'.repeat(64),intent='v2:'+'d'.repeat(64);
+  const original={operationId:proof.operationId,tool:proof.tool,epoch:proof.scope.epoch,deadlineMs:proof.deadlineMs,
+    digest:legacy,createdAt:100,status:'RUNNING',segments:[],steps:[]};
+  await h.store.set(journal,original);
+  let now=1000,credential='';
+  const outbox=new CompletionOutbox(h.store,async(_url,init)=>{
+    credential=new Headers(init.headers).get('authorization')??'';
+    const body=JSON.parse(String(init.body));
+    if(body.phase==='SUCCEEDED')return Response.json({code:'EVIDENCE_CAPACITY'},{status:429});
+    return Response.json({ok:true,operationId:proof.operationId,phase:'UNKNOWN',terminalAccepted:true,
+      receiptDigest:'v2:'+await digest(canonicalOperationJson(body.result))});
+  },()=>now);
+  await outbox.reserve(proof,'tab-instance','https://gateway.test',intent,legacy,authority.fence());
+  await outbox.confirmStart({...proof,phase:'RUNNING'},intent,authority.fence());
+  authority.invalidate();
+  now=proof.deadlineMs;
+  await outbox.drain();
+  await outbox.drain();
+  const late={...original,status:'SUCCEEDED',resultExpiresAt:now+600_000,
+    result:{operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:'synthetic verified receipt'}};
+  const pending=await outbox.record(journal,proof.scope,late);
+  await outbox.drain();
+  const before=await h.store.get<{late:{acceptance?:unknown;terminal:unknown}}>(pending);
+  assert.equal(before?.late.acceptance,undefined);
+  const command={type:RECOVERY_CHANNEL,action:'export',requestId:crypto.randomUUID(),scopeId:await digest(scopePrefix)};
+  const foreign=await h.send(command,{...sender,url:'https://perchance.org/fixture'});
+  assert.equal(foreign.code,'SENDER_DENIED');
+  const exported=await h.send(command);
+  assert.equal(exported.ok,true);
+  const archive=JSON.parse(exported.archive) as {records:Array<{key:string;row:unknown;sha256:string}>};
+  assert.deepEqual(archive.records.find(row=>row.key===pending),{key:pending,row:before,sha256:await digest(JSON.stringify(before))});
+  assert.deepEqual(before?.late.terminal,late);
+  assert.deepEqual(await h.store.get(pending),before);
+  assert.equal(credential.startsWith('Bearer '),true);
+  assert.equal(exported.archive.includes(credential.slice('Bearer '.length)),false);
+  assert.equal(exported.archive.includes('perch:extension:completion-signing-v1'),false);
 });
 
 test("only the operator manager can export exact quarantined legacy attachments including crash-stage chunks",async()=>{

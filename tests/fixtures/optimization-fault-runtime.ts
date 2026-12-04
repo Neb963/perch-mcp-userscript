@@ -4,6 +4,7 @@ import measuredWorker, {Registry as MeasuredRegistry,Workspace as MeasuredWorksp
 import type {DurableObjectState,DurableObjectStorage,ExecutionContext} from '@cloudflare/workers-types';
 import { SqlRecords } from '../../apps/gateway/src/sql.js';
 import { OperationKeys } from '../../apps/gateway/src/operation-keys.js';
+import { OperationStore } from '../../apps/gateway/src/operation-store.js';
 import { ResourceLibrary, type ResourceInput } from '../../packages/resource-library/src/index.js';
 import type {Env} from '../../apps/gateway/src/common.js';
 import type {RegistryCore} from '../../apps/gateway/src/registry-core.js';
@@ -163,6 +164,13 @@ class FixtureObject {
       db.transaction(()=>keys.add('fixture-scope','k2.'+issued+'.'+crypto.randomUUID(),
         'a'.repeat(64),'retention-fixture',issued));
       return Response.json({seeded:true});
+    }
+    if(path==='/__fixture_retention_clock'&&this.kind==='workspace'){
+      const {operationId}=await request.json() as {operationId:string};
+      if(!/^[A-Za-z0-9_-]{1,128}$/.test(operationId))throw Error('Fixture needs an exact operation');
+      const journal=new OperationStore(new SqlRecords(this.state.storage),'legacy');
+      const row=journal.get('operation/'+operationId);
+      return Response.json(row?{createdAt:row.createdAt,terminalAt:row.terminalAt,terminalNotified:row.terminalNotified}:null);
     }
     if(path==='/__fixture_seed_library'&&request.method==='POST'&&this.kind==='registry') {
       const body=await request.json() as {resources:ResourceInput[]};

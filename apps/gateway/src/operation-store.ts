@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { SqlRecords } from './sql.js';
-import { OperationIndex } from './operation-index.js';
+import { OperationIndex,type RetentionKey } from './operation-index.js';
 import { MAX_PENDING_WORKSPACE_TERMINALS } from './operation-limits.js';
 import type { BudgetOperation, BudgetVector } from './admission-budget.js';
 import { ApiError, canonical } from './common.js';
@@ -8,6 +8,7 @@ import { OperationAccounting } from './operation-accounting.js';
 import { serializedBytes } from './serialized-bytes.js';
 import { canonicalOperationJson } from '../../../packages/contracts/src/canonical-operation.js';
 import { blocksNewLease, blocksNewMutation, isTerminalViewportEffect } from '../../../packages/contracts/src/effect-policy.js';
+import {operationResultMs,operationRetentionStart,operationSummaryMs} from './operation-retention.js';
 
 export interface StoredOperation {
   phase: string; tool: string; sequence: number; createdAt: number; deadlineMs: number;
@@ -43,8 +44,7 @@ function inlineReadArgs(value:StoredOperation):boolean {
 }
 const TABLE = 'operation_native_v2';
 const RECOVERY = '(pending=1 OR hold=1 OR leaseBlock=1)';
-const WEEK = 7 * 86400000;
-const RESULT_MS = 600000;
+const retentionClockKey='operation-retention-clock/v1';
 const EMPTY_VERIFICATION={total:0,eligible:0,resultSize:0,activeCount:0,pendingCount:0,holdCount:0,leaseCount:0,lastTerminal:0};
 type Verification=typeof EMPTY_VERIFICATION;
 const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value,key);
@@ -68,7 +68,7 @@ function validate(value:unknown): asserts value is StoredOperation {
        BOOLEANS.has(field)? typeof value[field]!=='boolean' : typeof value[field]!=='string')corrupt();
   }
 }
-function shape(value:StoredOperation): Record<string,string|number|null> {
+function shape(value:StoredOperation,legacyClock=false): Record<string,string|number|null> {
   validate(value);
   const input: Record<string,unknown> = {...value};
   const row: Record<string,string|number|null> = {};
@@ -88,14 +88,17 @@ function shape(value:StoredOperation): Record<string,string|number|null> {
   const terminal=value.terminalAt??0;
   const active=terminal?0:1;
   const pending=terminal&&!value.terminalNotified?1:0;
-  const retention=terminal&&value.terminalNotified&&
-    (!['UNKNOWN','PARTIAL'].includes(value.phase)||value.resolution||isTerminalViewportEffect(value)&&!value.lateEvidenceTracked)?value.createdAt+WEEK:null;
+  const retentionStart=legacyClock
+    ?terminal&&value.terminalNotified&&(!['UNKNOWN','PARTIAL'].includes(value.phase)||value.resolution||
+      isTerminalViewportEffect(value)&&!value.lateEvidenceTracked)?terminal:null
+    :operationRetentionStart(value);
+  const retention=retentionStart===null?null:(legacyClock?value.createdAt:retentionStart)+operationSummaryMs;
   const error=(value.result as {error?:{code?:unknown}}|undefined)?.error?.code;
   const normalize=terminal&&!value.terminalErrorCode&&typeof error==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(error);
   const deadlines:number[]=[];
   if(active&&value.dispatchAttempt) {if(typeof value.dispatchAttempt.id!=='string'||!Number.isSafeInteger(value.dispatchAttempt.reconcileAt))corrupt();deadlines.push(value.dispatchAttempt.reconcileAt);}
   if(active)deadlines.push(value.deadlineMs);
-  if(retention!==null&&value.result!==undefined)deadlines.push(terminal+RESULT_MS);
+  if(retentionStart!==null&&value.result!==undefined)deadlines.push(retentionStart+operationResultMs);
   if(normalize)deadlines.push(0);
   if(retention!==null)deadlines.push(retention);
   return {...row,active,pending,hold:Number(blocksNewMutation(value)),leaseBlock:Number(blocksNewLease(value)||(active&&!!value.dispatchAttempt)),
@@ -136,10 +139,22 @@ export class OperationStore<T extends StoredOperation> {
     if(!['legacy','prepare','native'].includes(mode))throw new Error('INVALID_CANONICAL_STORAGE_MODE');
     const exists=db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='operation_migration_v2'").length>0;
     if(exists) {
-      const state=this.migration();
+      let state=this.migration();
       if(!state||!['BACKFILL','VERIFY','VERIFY_NATIVE','READY','NATIVE','BLOCKED'].includes(state.stage)||state.generation!==2)
         throw new Error('SQLITE_SCHEMA_INCOMPATIBLE');
       if(state.stage==='NATIVE'&&![2,3].includes(db.get<number>('schema')))throw new Error('SQLITE_SCHEMA_INCOMPATIBLE');
+      if(mode!=='legacy'&&state.stage!=='NATIVE'&&state.stage!=='BLOCKED'){
+        const mustReverify=state.stage!=='BACKFILL';
+        db.transaction(()=>{
+          if(db.get<number>(retentionClockKey)===1)return;
+          // A predecessor may have already verified part of its shadow index.
+          // Reverify only the derived data. Its canonical backfill still applies.
+          if(mustReverify)db.query(
+            "UPDATE operation_migration_v2 SET stage='VERIFY',cursor='',verification=? WHERE id=1",JSON.stringify(EMPTY_VERIFICATION));
+          db.put(retentionClockKey,1);
+        });
+        state=this.migration()!;
+      }
       this.stage=state.stage as Stage;this.initialized=true;
     } else if(mode!=='legacy')this.prepare();
     // Initialize legacy projection outside admission transactions. A later
@@ -165,7 +180,7 @@ export class OperationStore<T extends StoredOperation> {
         // expiry. Remove that deadline without touching the canonical receipt.
         const table=this.native?TABLE:this.legacyIndex?'operation_index_v1':undefined;
         if(table)this.db.query(`UPDATE ${table} SET due=NULL WHERE key=? AND retention IS NULL AND due=?`,
-          key,value.terminalAt+RESULT_MS);
+          key,value.terminalAt+operationResultMs);
       }
       return value;
     }, key=>{
@@ -199,6 +214,7 @@ export class OperationStore<T extends StoredOperation> {
       this.db.query('CREATE TABLE IF NOT EXISTS operation_migration_dirty_v2 (key TEXT PRIMARY KEY) WITHOUT ROWID');
       this.db.query('CREATE TABLE IF NOT EXISTS operation_migration_v2 (id INTEGER PRIMARY KEY,stage TEXT NOT NULL,cursor TEXT NOT NULL,generation INTEGER NOT NULL,resumeStage TEXT,verification TEXT NOT NULL)');
       this.db.query("INSERT OR IGNORE INTO operation_migration_v2 VALUES(1,'BACKFILL','',2,NULL,?)",JSON.stringify(EMPTY_VERIFICATION));
+      this.db.put(retentionClockKey,1);
       this.db.query(`CREATE INDEX IF NOT EXISTS operation_native_active_v2 ON ${TABLE}(active,sequence) WHERE active=1`);
       this.db.query(`CREATE INDEX IF NOT EXISTS operation_native_recovery_v2 ON ${TABLE}(created) WHERE ${RECOVERY}`);
       this.db.query(`CREATE INDEX IF NOT EXISTS operation_native_due_v2 ON ${TABLE}(due) WHERE due IS NOT NULL`);
@@ -242,10 +258,15 @@ export class OperationStore<T extends StoredOperation> {
     if(!row||canonical(legacy)!==canonical(decode<T>(row)))corrupt();
     const expected=shape(legacy);
     expected.receiptDigest=legacy.terminalResultDigest??(legacy.terminalAt&&legacy.result!==undefined?operationReceiptDigest(legacy.result):null);
-    if(expected.due===null && expected.retention===null && typeof row.terminal==='number' &&
-        row.due===row.terminal+RESULT_MS && legacy.result!==undefined) {
-      this.db.query(`UPDATE ${TABLE} SET due=NULL WHERE key=?`,key);
-      row.due=null;
+    if(row.due!==expected.due||row.retention!==expected.retention){
+      const historical=shape(legacy,true);
+      const oldProtectedDeadline=historical.due===null&&historical.retention===null&&typeof row.terminal==='number'&&
+        row.due===row.terminal+operationResultMs&&legacy.result!==undefined;
+      if(row.retention===historical.retention&&(row.due===historical.due||oldProtectedDeadline)){
+        this.db.query(`UPDATE ${TABLE} SET retention=?,due=? WHERE key=?`,expected.retention!,expected.due!,key);
+        row.retention=expected.retention!;
+        row.due=expected.due!;
+      }
     }
     if(Object.entries(expected).some(([column,v])=>row[column]!==v))corrupt();
     return expected;
@@ -432,8 +453,15 @@ export class OperationStore<T extends StoredOperation> {
     if(!this.blocked)return this.progress();
     const state=this.migration();
     if(!state||!['BACKFILL','VERIFY','VERIFY_NATIVE','READY'].includes(state.resumeStage??''))throw new Error('SQLITE_SCHEMA_INCOMPATIBLE');
-    this.db.query('UPDATE operation_migration_v2 SET stage=?,resumeStage=NULL WHERE id=1',state.resumeStage);
-    this.stage=state.resumeStage as Stage;
+    this.db.transaction(()=>{
+      const resume=state.resumeStage as Stage;
+      if(this.db.get<number>(retentionClockKey)===1||resume==='BACKFILL'){
+        this.db.query('UPDATE operation_migration_v2 SET stage=?,resumeStage=NULL WHERE id=1',resume);
+      }else this.db.query("UPDATE operation_migration_v2 SET stage='VERIFY',resumeStage=NULL,cursor='',verification=? WHERE id=1",
+        JSON.stringify(EMPTY_VERIFICATION));
+      this.db.put(retentionClockKey,1);
+    });
+    this.refreshMigrationState();
     return this.progress();
   }
   private keys(sql:string,...args:number[]):Key[] {return this.db.query<Key>(sql,...args);}
@@ -522,5 +550,15 @@ export class OperationStore<T extends StoredOperation> {
     if(!usage)throw new ApiError('GATEWAY_DEGRADED','Workspace payload counter authority is being verified.',503);
     return {eligible:this.eligible(),resultSize:usage.resultBytes};
   }
-  excessRetention():Key[]{if(!this.native)return this.legacy().excessRetention();const excess=Math.max(0,this.eligible()-1000);return excess?this.keys(`SELECT key FROM ${TABLE} WHERE retention IS NOT NULL ORDER BY retention LIMIT ?`,Math.min(excess,128)):[];}
+  excessRetention():RetentionKey[]{
+    if(!this.native)return this.legacy().excessRetention();
+    const excess=Math.max(0,this.eligible()-1000);
+    return excess?this.db.query<RetentionKey>(`SELECT key,retention FROM ${TABLE} WHERE retention IS NOT NULL ORDER BY retention,key LIMIT ?`,Math.min(excess,128)):[];
+  }
+  refreshTerminalRetention(key:string,value:T):void {
+    if(!value.terminalAt)return;
+    const {retention,due}=shape(value),table=this.native?TABLE:'operation_index_v1';
+    this.db.query(`UPDATE ${table} SET retention=?,due=? WHERE key=? AND (retention IS NOT ? OR due IS NOT ?)`,
+      retention!,due!,key,retention!,due!);
+  }
 }
