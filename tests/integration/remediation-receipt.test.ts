@@ -15,10 +15,11 @@ const writeArgs = {
 const operationKey = () => `k2.${Date.now()}.${crypto.randomUUID()}`;
 const redacted = 'synthetic-result-bytes';
 
-async function scopedFixture(capture = false, native = false, terminalAckVersion?:1,completion=false) {
+async function scopedFixture(capture = false, native = false, terminalAckVersion?:1,completion=false,terminalDelivery=false) {
   const h = await createCapacityHarness(1, {
     DEVELOPMENT_CONTRACT_V2_ENABLED: 'true',
     DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED: 'true',
+    ...(terminalDelivery?{TERMINAL_DELIVERY_V2_ENABLED:'true'}:{}),
     ...(native ? {CANONICAL_STORAGE_MODE: 'native', BINARY_PAYLOADS_ENABLED: 'true'} : {}),
   }, { entryPoint: 'tests/fixtures/optimization-fault-runtime.ts' });
   try {
@@ -221,6 +222,130 @@ for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} reser
       ['historical-over-cap','notice-at-cap','notice-below-cap']);
   }finally{await h.close();}
 });
+
+for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} terminal receipt survives two lost acknowledgements and both delivery windows`,
+  {timeout:30000},async()=>{
+    const {h,f,call:invoke,fault}=await scopedFixture(false,native,undefined,false,true);
+    try{
+      const workspace=h.wns.get(h.wns.idFromName(f.workspaceId));
+      const admission=(await invoke('read',{operationKey:operationKey(),files:[{path:'main.pjs'}]})).structuredContent;
+      assert.equal(admission.phase,'ADMITTED');
+      const operationId=String(admission.operationId);
+      const {operations}=await h.browser(f,'poll',{waitMs:0});
+      const [envelope]=operations as Record<string,unknown>[];
+      assert.equal(envelope?.operationId,operationId);
+      await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+      const start=Date.now();
+      const faultRegistry=(body:Record<string,unknown>)=>h.internal(h.registry,'/__fixture_faults',body);
+      const witness=()=>h.internal(h.registry,'/__fixture_reservation',{
+        generatorId:f.binding.generatorId,workspaceId:f.workspaceId,operationId,
+      });
+      const receipt=()=>h.internal(workspace,'/__fixture_retention_clock',{operationId});
+      const activity=async()=>((await h.get(admin+'/activity?workspaceId='+f.workspaceId)).items as
+        Array<{operationId:string;phase:string}>).filter(row=>row.operationId===operationId);
+      await faultRegistry({dropAckPath:'/internal/terminal',dropAcks:1000,now:start});
+      const original={operationId,status:'SUCCEEDED',effectState:'NONE',data:{sample:'original'}};
+      await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:original});
+      assert.equal((await receipt()).terminalDeliveryAccepted,undefined);
+      const pending=(await witness()).notice as {expires?:number;delivery:{sequence:number;digest:string}};
+      assert.equal(pending.expires,undefined);
+      assert.equal(pending.delivery.sequence,1);
+      assert.match(pending.delivery.digest,/^v2:[a-f0-9]{64}$/);
+      assert.equal((await activity()).length,1);
+
+      const duration=7*86_400_000+65_000;
+      await faultRegistry({dropAckPath:'/internal/terminal-ack',dropAcks:1000,now:start+duration});
+      await h.internal(h.registry,'/__fixture_restart',{});
+      await h.internal(h.registry,'/__fixture_alarm',{});
+      assert.deepEqual((await witness()).notice,pending);
+      await fault({now:start+duration});
+      await h.internal(workspace,'/__fixture_restart',{});
+      await h.internal(workspace,'/__fixture_alarm',{});
+      const accepted=await receipt();
+      assert.deepEqual(accepted.terminalDeliveryAccepted,pending.delivery);
+      assert.notEqual(accepted.terminalNotified,true);
+      const confirmed=(await witness()).notice as {sourceAcknowledgedAt:number;expires:number};
+      assert.equal(confirmed.sourceAcknowledgedAt,start+duration);
+      assert.equal(confirmed.expires,start+duration+7*86_400_000);
+      assert.equal((await activity()).length,1);
+
+      await faultRegistry({now:start+2*duration});
+      await h.internal(h.registry,'/__fixture_restart',{});
+      await h.internal(h.registry,'/__fixture_alarm',{});
+      assert.equal((await witness()).notice,null);
+      await fault({now:start+2*duration});
+      await h.internal(workspace,'/__fixture_restart',{});
+      await h.internal(workspace,'/__fixture_alarm',{});
+      assert.deepEqual(await h.internal(workspace,'/__fixture_terminal_backlog',{}),{pending:false,full:false});
+      const obsolete=await h.registry.fetch('https://internal/internal/terminal',{
+        method:'POST',headers:{'Content-Type':'application/json','X-Perch-Workspace-Terminal-Notice':'1'},
+        body:JSON.stringify({workspaceId:f.workspaceId,operationId,status:'SUCCEEDED',tool:'read',
+          epoch:envelope.epoch,bindingRevision:envelope.bindingRevision,traceId:envelope.traceId,deliverySequence:1}),
+      });
+      assert.equal(obsolete.status,409);
+      assert.equal((await obsolete.json() as {code:string}).code,'TERMINAL_SEQUENCE_SETTLED');
+      assert.equal((await activity()).length,1);
+    }finally{await h.close();}
+  });
+
+for(const native of [false,true])test(`REM-R16 ${native?'native':'legacy'} Registry advances a terminal frontier only through acknowledged holes`,
+  {timeout:30000},async()=>{
+    const {h,f}=await scopedFixture(false,native);
+    try{
+      function notice(sequence:number,operationId='frontier-'+sequence){
+        return {workspaceId:f.workspaceId,operationId,
+          status:'SUCCEEDED',tool:'read',epoch:f.lease.epoch,bindingRevision:f.lease.bindingRevision,
+          traceId:'frontier-test',deliverySequence:sequence,receiptDigest:'v2:'+'a'.repeat(64)};
+      }
+      const send=(body:ReturnType<typeof notice>)=>h.registry.fetch('https://internal/internal/terminal',{
+        method:'POST',headers:{'Content-Type':'application/json','X-Perch-Workspace-Terminal-Notice':'1'},
+        body:JSON.stringify(body),
+      });
+      const receive=async(sequence:number)=>{
+        const reply=await send(notice(sequence));
+        assert.equal(reply.status,200);
+        const {delivery}=await reply.json() as {delivery:{sequence:number;digest:string}};
+        assert.equal(delivery.sequence,sequence);
+        return delivery;
+      };
+      const acknowledge=(operationId:string,delivery:{sequence:number;digest:string})=>h.internal(h.registry,
+        '/internal/terminal-ack',{workspaceId:f.workspaceId,operationId,delivery});
+      const frontier=async()=>(await h.internal(h.registry,'/__fixture_reservation',{
+        workspaceId:f.workspaceId,generatorId:f.binding.generatorId,operationId:'frontier-1',
+      })).terminalFrontier;
+      const {deliverySequence:_,...legacy}=notice(6,'legacy-without-proof');
+      await h.internal(h.registry,'/internal/terminal',legacy);
+      assert.equal((await send(notice(6,'legacy-without-proof'))).status,409);
+      const one=await receive(1),three=await receive(3),five=await receive(5);
+      assert.equal(await frontier(),null);
+      assert.equal((await send(notice(1,'different-operation'))).status,409);
+      await assert.rejects(acknowledge('frontier-3',{...three,digest:'v2:'+'f'.repeat(64)}),{status:409});
+      await assert.rejects(acknowledge('wrong-operation',three),{status:409});
+      await acknowledge('frontier-5',five);
+      await acknowledge('frontier-3',three);
+      assert.deepEqual(await frontier(),{through:0,intervals:[[3,3],[5,5]]});
+      const four=await receive(4);
+      await acknowledge('frontier-4',four);
+      const two=await receive(2);
+      await acknowledge('frontier-2',two);
+      assert.deepEqual(await frontier(),{through:0,intervals:[[2,5]]});
+      await h.internal(h.registry,'/__fixture_restart',{});
+      assert.deepEqual(await frontier(),{through:0,intervals:[[2,5]]});
+      const now=Date.now()+7*86_400_000+1000;
+      await h.internal(h.registry,'/__fixture_faults',{now});
+      await h.internal(h.registry,'/__fixture_alarm',{});
+      const obsolete=await send(notice(3));
+      assert.equal(obsolete.status,409);
+      assert.equal((await obsolete.json() as {code:string}).code,'TERMINAL_SEQUENCE_SETTLED');
+      assert.deepEqual(await receive(1),one);
+      await acknowledge('frontier-1',one);
+      assert.deepEqual(await frontier(),{through:5,intervals:[]});
+      assert.equal((await send(notice(3,'different-operation'))).status,409);
+      const items=(await h.get(admin+'/activity?workspaceId='+f.workspaceId)).items as {operationId:string}[];
+      assert.deepEqual(items.map(row=>row.operationId).sort(),
+        [...[1,2,3,4,5].map(sequence=>'frontier-'+sequence),'legacy-without-proof']);
+    }finally{await h.close();}
+  });
 
 test('REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold',async()=>{
   const {h,f,call:invoke}=await scopedFixture(false,false,1);

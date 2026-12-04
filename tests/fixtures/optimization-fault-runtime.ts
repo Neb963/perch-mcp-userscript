@@ -169,9 +169,10 @@ class FixtureObject {
     if(path==='/__fixture_retention_clock'&&this.kind==='workspace'){
       const {operationId}=await request.json() as {operationId:string};
       if(!/^[A-Za-z0-9_-]{1,128}$/.test(operationId))throw Error('Fixture needs an exact operation');
-      const journal=new OperationStore(new SqlRecords(this.state.storage),'legacy');
+      const journal=new OperationStore<StoredOperation&{terminalDeliveryAccepted?:unknown}>(new SqlRecords(this.state.storage),'legacy');
       const row=journal.get('operation/'+operationId);
-      return Response.json(row?{createdAt:row.createdAt,terminalAt:row.terminalAt,terminalNotified:row.terminalNotified}:null);
+      return Response.json(row?{createdAt:row.createdAt,terminalAt:row.terminalAt,terminalNotified:row.terminalNotified,
+        terminalDeliveryAccepted:row.terminalDeliveryAccepted}:null);
     }
     if(path==='/__fixture_terminal_backlog'&&this.kind==='workspace'){
       const {seedFrom}=await request.json() as {seedFrom?:string};
@@ -266,6 +267,7 @@ class FixtureObject {
       const db=new SqlRecords(this.state.storage);
       return Response.json({reservation:db.get('reservation/'+generatorId)??null,
         notice:db.get('terminal-notice/'+workspaceId+'/'+operationId)??null,
+        terminalFrontier:db.get('terminal-frontier/v1/'+workspaceId)??null,
         permit:db.get('permit/'+operationId)??null});
     }
     if(path==='/__fixture_seed_library'&&request.method==='POST'&&this.kind==='registry') {

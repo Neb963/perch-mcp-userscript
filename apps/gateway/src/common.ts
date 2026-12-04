@@ -341,6 +341,7 @@ export interface Env {
   REGISTRY_WORKSPACE_BUDGET?: string;
   DEVELOPMENT_CONTRACT_V2_ENABLED?: string;
   DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED?: string;
+  TERMINAL_DELIVERY_V2_ENABLED?: string;
   REGISTRY_GRANT_BUDGET?: string;
   /** Explicit bounded v2 access-token TTL override; consent itself never expires. */
   OAUTH_ACCESS_TOKEN_TTL_SECONDS?: string;

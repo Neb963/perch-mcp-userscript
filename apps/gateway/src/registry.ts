@@ -53,6 +53,8 @@ import { capturePermitPayload, captureProofSchema, MAX_SEGMENT_LIFETIME_MS, prev
 import { carriesAdmittedIntent, dispatchIdentityPayload, dispatchIntentSchema, type DispatchIntent } from '../../../packages/contracts/src/effect-plan.js';
 import { versionedReceiptDigest } from './operation-store.js';
 import { TERMINAL_NOTICE_BYTES, TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
+import { acknowledgeTerminalSequence, terminalAcceptanceMatches, terminalDeliveryDigest, terminalDeliverySequence,
+  terminalFrontier, terminalSequenceSettled, type TerminalDeliveryAcceptance } from './terminal-delivery.js';
 import { capabilityObservationSchema, type CapabilityObservation, nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
 
 import {
@@ -500,7 +502,7 @@ export class Registry {
       if(response.ok && ((path.startsWith("/api/v1/admin/")&&request.method!=="GET") ||
          (path==='/internal/oauth/pending'&&!response.headers.has('X-Perch-Approval-Reused')) ||
          ["/internal/oauth/consume","/internal/oauth/redirect-commit","/internal/oauth/abort-completion",
-          "/internal/oauth/revoke-before","/internal/oauth/revoke-after","/internal/terminal"].includes(path) ||
+          "/internal/oauth/revoke-before","/internal/oauth/revoke-after","/internal/terminal","/internal/terminal-ack"].includes(path) ||
          (path==='/internal/oauth/token-authorize'&&response.headers.has('X-Perch-Sdk-Reconcile')) ||
          (this.env.CANONICAL_STORAGE_MODE!==undefined&&this.env.CANONICAL_STORAGE_MODE!=="legacy"&&
            !this.storageWakeScheduled))) {
@@ -1667,6 +1669,35 @@ export class Registry {
         }),
       );
     }
+    if(path==='/internal/terminal-ack'){
+      const b=await parseBody(request,1024);
+      fields(b,['workspaceId','operationId','delivery']);
+      const workspaceId=id(b.workspaceId),operationId=id(b.operationId);
+      const candidate=b.delivery as Partial<TerminalDeliveryAcceptance>|undefined;
+      const sequence=terminalDeliverySequence(candidate?.sequence);
+      const hash=candidate?.digest;
+      if(typeof hash!=='string'||!/^v2:[a-f0-9]{64}$/.test(hash))
+        throw new ApiError('INVALID_INPUT','An exact delivery acknowledgement digest is required.');
+      const delivery={sequence,digest:hash};
+      return json(this.db.transaction(()=>{
+        const key='terminal-notice/'+workspaceId+'/'+operationId;
+        const notice=this.db.get<{delivery?:TerminalDeliveryAcceptance;sourceAcknowledgedAt?:number;expires?:number}>(key);
+        if(!notice&&terminalSequenceSettled(terminalFrontier(this.db,workspaceId),sequence))
+          return {ok:true,compactedSequence:sequence};
+        if(!notice||!terminalAcceptanceMatches(notice.delivery,delivery))
+          throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','The original terminal delivery could not be verified.',409);
+        if(notice.sourceAcknowledgedAt===undefined){
+          const reservation='terminal-sequence/v1/'+workspaceId+'/'+sequence;
+          if(this.db.get(reservation)!==operationId)
+            throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','The original delivery sequence requires reconciliation.',409);
+          acknowledgeTerminalSequence(this.db,workspaceId,sequence);
+          const now=Date.now();
+          this.db.put(key,{...notice,sourceAcknowledgedAt:now,expires:now+7*86400000});
+          this.db.delete(reservation);
+        }
+        return {ok:true,delivery};
+      }));
+    }
     if (path === "/internal/terminal") {
       // Earlier Workspace writers may still need to deliver their original
       // unversioned notices. The byte allowance applies to new reservations.
@@ -1677,6 +1708,10 @@ export class Registry {
       const digest=b.receiptDigest;
       if(digest!==undefined&&(typeof digest!=='string'||!/^(v2:)?[a-f0-9]{64}$/.test(digest)))
         throw new ApiError('INVALID_INPUT','Terminal notice receipt digest is malformed.');
+      const delivery=b.deliverySequence===undefined?undefined:
+        {sequence:terminalDeliverySequence(b.deliverySequence),digest:terminalDeliveryDigest(b)};
+      if(delivery&&noticeVersion!=='1')
+        throw new ApiError('INVALID_INPUT','Sequenced terminal delivery requires the bounded notice contract.');
       const acceptedDigest=this.db.transaction(() => {
         const w = this.getWorkspace(id(b.workspaceId)),
           operationId = id(b.operationId);
@@ -1694,7 +1729,7 @@ export class Registry {
             "Terminal notice status required.",
           );
         const key = "terminal-notice/" + w.id + "/" + operationId,
-          prior = this.db.get<{phase:string;receiptDigest?:string;dispatchWitness?:{receiptDigest:string};
+          prior = this.db.get<{phase:string;receiptDigest?:string;dispatchWitness?:{receiptDigest:string};delivery?:TerminalDeliveryAcceptance;
             event?:{epoch?:unknown;bindingRevision?:unknown;tool?:unknown;traceId?:unknown}}>(key);
         if (prior) {
           const retainedDigest=prior.receiptDigest??prior.dispatchWitness?.receiptDigest;
@@ -1708,7 +1743,17 @@ export class Registry {
               "Terminal notice differs from the original receipt.",
               409,
             );
+          if(delivery?!terminalAcceptanceMatches(prior.delivery,delivery):prior.delivery!==undefined)
+            throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','Terminal notice differs from the original delivery identity.',409);
           return retainedDigest;
+        }
+        if(delivery){
+          if(terminalSequenceSettled(terminalFrontier(this.db,w.id),delivery.sequence))
+            throw new ApiError('TERMINAL_SEQUENCE_SETTLED','The terminal delivery sequence is already settled.',409);
+          const reservation='terminal-sequence/v1/'+w.id+'/'+delivery.sequence;
+          if(this.db.get(reservation)!==undefined)
+            throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','The terminal delivery sequence requires reconciliation.',409);
+          this.db.put(reservation,operationId);
         }
         const terminalBinding=w.binding??w.recoveryBinding?.binding;
         const proposedRisk=isEffectRisk(b.effectRisk)?b.effectRisk:undefined;
@@ -1763,7 +1808,7 @@ export class Registry {
         this.db.put(key, {
           phase: b.status,
           event,
-          expires: Date.now() + 7 * 86400000,
+          ...(delivery?{delivery}:{expires:Date.now()+7*86400000}),
           ...(digest===undefined?{}:{receiptDigest:digest}),
           ...(dispatchWitness?{dispatchWitness}:{}),
         });
@@ -1771,7 +1816,7 @@ export class Registry {
         this.bump(this.core());
         return digest;
       });
-      return json({ok:true,...(acceptedDigest===undefined?{}:{receiptDigest:acceptedDigest})});
+      return json({ok:true,...(acceptedDigest===undefined?{}:{receiptDigest:acceptedDigest}),...(delivery?{delivery}:{})});
     }
     if (!path.startsWith("/api/v1/admin/"))
       throw new ApiError("NOT_FOUND", "Route not found.", 404);
@@ -2788,11 +2833,13 @@ export class Registry {
         notice = this.db.get<{
           phase: string;
           event?: Record<string, unknown>;
-          expires: number;
+          expires?: number;
+          delivery?: TerminalDeliveryAcceptance;
+          sourceAcknowledgedAt?: number;
         }>(noticeKey);
       if (notice?.event) {
         notice.event.resolution = resolution;
-        notice.expires = Date.now() + 7 * 86400000;
+        if(!notice.delivery||notice.sourceAcknowledgedAt!==undefined)notice.expires = Date.now() + 7 * 86400000;
         this.db.put(noticeKey, notice);
       }
       return {

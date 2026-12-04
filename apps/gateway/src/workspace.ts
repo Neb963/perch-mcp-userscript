@@ -29,6 +29,8 @@ import { SqlRecords } from "./sql.js";
 import { OperationStore, operationReceiptDigest, versionedReceiptDigest } from "./operation-store.js";
 import {OperationEvidence,operationEvidenceCapacity} from './operation-evidence.js';
 import { MAX_ACTIVE_WORKSPACE_OPERATIONS, TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
+import { terminalAcceptanceMatches, terminalDeliveryDigest, terminalDeliverySequence,
+  type TerminalDeliveryAcceptance } from './terminal-delivery.js';
 import { captureElapsedDeadline, digestVersion } from '../../../packages/contracts/src/canonical-operation.js';
 import { deriveEffectPlan, dispatchIdentityPayload, effectPlanBoundary, effectPlanSteps, effectRiskForPlan,
   filePublicationTool, publicationMatchesPlan, resultPublicationMatchesPlan, type DispatchIntent, type EffectPlan } from '../../../packages/contracts/src/effect-plan.js';
@@ -124,6 +126,8 @@ interface Operation {
   terminalAt?: number;
   terminalNotified?: boolean;
   terminalNoticeVersion?: 1;
+  terminalDeliverySequence?: number;
+  terminalDeliveryAccepted?: TerminalDeliveryAcceptance;
   terminalErrorCode?: string;
   terminalEffectState?: 'NONE' | 'KNOWN';
   resolution?: unknown;
@@ -211,6 +215,12 @@ export class Workspace {
       });
     if((op.terminalAt!==undefined||op.cancelRequested)&&this.deliveryWaiters.has(op.operationId))
       this.db.afterCommit(()=>this.deliveryWaiters.notify(op.operationId));
+  }
+  private reserveTerminalDelivery():{terminalDeliverySequence?:number}{
+    if(this.env.TERMINAL_DELIVERY_V2_ENABLED!=='true')return {};
+    const sequence=terminalDeliverySequence(this.db.get<number>('terminal-delivery-sequence/v1',0)+1);
+    this.db.put('terminal-delivery-sequence/v1',sequence);
+    return {terminalDeliverySequence:sequence};
   }
   constructor(
     private state: DurableObjectState,
@@ -437,7 +447,7 @@ export class Workspace {
       const requestTrace={requestId:crypto.randomUUID(),started:performance.now()};
       const receiptDigest=op.terminalCanonicalDigest??op.terminalResultDigest;
       try {
-        const acceptance=await rpc<{ok?:unknown;receiptDigest?:unknown}>(registry(this.env), "/internal/terminal", {
+        const notice={
           workspaceId: op.workspaceId,
           operationId: op.operationId,
           tool: op.tool,
@@ -453,13 +463,44 @@ export class Workspace {
           ...(op.effectRisk?{effectRisk:op.effectRisk}:{}),
           ...(errorCode ? { errorCode } : {}),
           ...(op.resolution ? { resolution: op.resolution } : {}),
-        }, op.terminalNoticeVersion===1?{[TERMINAL_NOTICE_VERSION_HEADER]:'1'}:{});
-        if(acceptance?.ok!==true||acceptance.receiptDigest!==undefined&&acceptance.receiptDigest!==receiptDigest)
-          throw new ApiError('CONFLICT','Registry did not acknowledge the original terminal receipt.',409);
+          ...(op.terminalDeliverySequence===undefined?{}:{deliverySequence:op.terminalDeliverySequence}),
+        };
+        const originalScope=registry(this.env);
+        const delivery=op.terminalDeliverySequence===undefined?undefined:
+          {sequence:op.terminalDeliverySequence,digest:terminalDeliveryDigest(notice)};
+        if(!op.terminalDeliveryAccepted){
+          const acceptance=await rpc<{ok?:unknown;receiptDigest?:unknown;delivery?:unknown}>(originalScope,
+            "/internal/terminal",notice,op.terminalNoticeVersion===1?{[TERMINAL_NOTICE_VERSION_HEADER]:'1'}:{});
+          if(acceptance?.ok!==true||acceptance.receiptDigest!==undefined&&acceptance.receiptDigest!==receiptDigest||
+            delivery&&!terminalAcceptanceMatches(acceptance.delivery,delivery))
+            throw new ApiError('CONFLICT','Registry did not acknowledge the original terminal receipt.',409);
+          if(delivery)this.db.transaction(()=>{
+            const key='operation/'+op.operationId;
+            const current=this.operations.get(key);
+            if(!current||current.terminalNotified||current.phase!==op.phase||current.terminalAt!==op.terminalAt||
+              (current.terminalCanonicalDigest??current.terminalResultDigest)!==receiptDigest||
+              current.terminalDeliverySequence!==delivery.sequence)
+              throw new ApiError('CONFLICT','The original Workspace terminal receipt changed before acknowledgement.',409);
+            current.terminalDeliveryAccepted=delivery;
+            this.putOperation(key,current);
+          });
+        }else if(!delivery||!terminalAcceptanceMatches(op.terminalDeliveryAccepted,delivery)){
+          throw new ApiError('CONFLICT','The retained Workspace acknowledgement differs from the original terminal receipt.',409);
+        }
+        if(delivery){
+          const confirmation=await rpc<{ok?:unknown;delivery?:unknown;compactedSequence?:unknown}>(originalScope,'/internal/terminal-ack',{
+            workspaceId:op.workspaceId,operationId:op.operationId,delivery,
+          });
+          const confirmed=confirmation?.delivery===undefined?confirmation?.compactedSequence===delivery.sequence:
+            confirmation.compactedSequence===undefined&&terminalAcceptanceMatches(confirmation.delivery,delivery);
+          if(confirmation?.ok!==true||!confirmed)
+            throw new ApiError('CONFLICT','Registry did not confirm the durable terminal acknowledgement.',409);
+        }
         this.db.transaction(() => {
           const current = this.operations.get("operation/" + op.operationId);
           if (current && current.phase === op.phase && current.terminalAt === op.terminalAt &&
               (current.terminalCanonicalDigest??current.terminalResultDigest)===receiptDigest&&
+              (!delivery||terminalAcceptanceMatches(current.terminalDeliveryAccepted,delivery))&&
               canonical(current.resolution) === canonical(op.resolution) && !current.terminalNotified) {
             current.terminalNotified = true;
             this.putOperation("operation/" + current.operationId, current);
@@ -683,7 +724,7 @@ export class Workspace {
           tool:operatorRestoreTool, permissions:['WRITE_SOURCE'], requiredPermissions:['WRITE_SOURCE'], mutating:true,
           props:{grantId:'operator',agentId:'operator',workspaceId:lease.workspaceId,bindingRevision:lease.bindingRevision},
           agentId:'operator', traceId:crypto.randomUUID(), phase:'RUNNING', createdAt:now,evidenceReserved:true,
-          terminalNoticeVersion:1,
+          terminalNoticeVersion:1,...this.reserveTerminalDelivery(),
         });
         newlyCreated = true;
       });
@@ -1253,6 +1294,7 @@ export class Workspace {
         if(budget)op.budgetReservation=budget.reservation;
         op.sequence = this.db.get<number>("sequence", 0) + 1;
         this.db.put("sequence", op.sequence);
+        Object.assign(op,this.reserveTerminalDelivery());
         this.putOperation("operation/" + op.operationId, op);
         if (keys && scope && operationKey && requestDigest) {
           keys.add(scope, operationKey, operationReceiptDigest([tool,args]), op.operationId, op.createdAt, requestDigest);
