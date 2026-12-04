@@ -183,6 +183,24 @@ jobs:
           test -s "$RUNNER_TEMP/test-evidence.json"
           test -s "$RUNNER_TEMP/browser-evidence.json"
           node scripts/audit-conformance.mjs --strict --require-browser --evidence "$RUNNER_TEMP/test-evidence.json" --offline-run-manifest "$RUNNER_TEMP/test-run-manifest.json" --browser-evidence "$RUNNER_TEMP/browser-evidence.json" --browser-run-manifest "$RUNNER_TEMP/browser-run-manifest.json" --out "$RUNNER_TEMP/conformance.json"
+      - name: Verify the retained completion across both mixed package directions
+        if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' && steps.firefox.outcome == 'success' && (success() || inputs.qualification == true) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          predecessor=5f916c38d19e34a5fc739ded650c9690f37e50ab
+          previous="$RUNNER_TEMP/perch-retained-completion-predecessor"
+          git worktree add --detach "$previous" "$predecessor"
+          (
+            cd "$previous"
+            export PERCH_EXPECTED_COMMIT="$predecessor"
+            npm ci --no-fund
+            npm run build
+            npm run verify:artifacts
+          ) > "$RUNNER_TEMP/mixed-completion-predecessor.log" 2>&1
+          PERCH_COMPLETION_PREDECESSOR_DIR="$previous/dist" timeout --signal=TERM --kill-after=10s 460s \
+            node --import tsx --test tests/fixtures/firefox-retained-completion.test.ts \
+            | tee "$RUNNER_TEMP/mixed-completion-firefox.tap"
       - name: Publish conformance evidence
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' }}
         uses: actions/upload-artifact@v4
@@ -196,6 +214,8 @@ jobs:
             ${{ runner.temp }}/conformance.json
             ${{ runner.temp }}/firefox-runtime.txt
             ${{ runner.temp }}/browser-packages.sha256
+            ${{ runner.temp }}/mixed-completion-predecessor.log
+            ${{ runner.temp }}/mixed-completion-firefox.tap
           if-no-files-found: error
           retention-days: 30
       - name: Record successful full release qualification
