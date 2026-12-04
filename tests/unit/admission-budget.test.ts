@@ -173,7 +173,10 @@ test('failed accounting read and excessive rollover obligations deny before oper
   const db=new Store(); db.failRead=true;
   assert.throws(()=>admit(db)); assert.equal(db.rows.size,0);
   db.failRead=false;
-  assert.throws(()=>admit(db,policy(),now,undefined,()=>Array.from({length:265},()=>({tool:'read'}))),/bounded journal capacity/);
+  const obligations=(length:number)=>Array.from({length},()=>({tool:'read'}));
+  // The hard limit covers one active, eight queued, 128 pending and 128 held.
+  assert.throws(()=>admit(db,policy(),now,undefined,()=>obligations(265)),/preserve recovery headroom/);
+  assert.throws(()=>admit(db,policy(),now,undefined,()=>obligations(266)),/bounded journal capacity/);
   assert.equal(db.rows.size,0);
 });
 
