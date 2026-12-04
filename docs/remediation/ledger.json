@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "9fe89aa94b0ea0cee0a6820e454b8e384db429fd",
-    "tree": "9e9218d90c51a35e5c9e15ad61c84c8e74346619"
+    "commit": "e38af8732cd7c9a28f8ace67b5a0dbeb6099d6e8",
+    "tree": "09ed2a76b52f0db7af5c24b0f0ac712ee1f1da56"
   },
   "release": {
     "merged": false,
@@ -1276,7 +1276,8 @@
       ],
       "status": "implemented_local_controls_external_ci_open",
       "commits": [
-        "9995a4d825bb6bfb436d86577e78b166d6ff25f2"
+        "9995a4d825bb6bfb436d86577e78b166d6ff25f2",
+        "e38af8732cd7c9a28f8ace67b5a0dbeb6099d6e8"
       ],
       "regression_namespace": "REM-R73",
       "acceptance": "Use failed, cancelled, targeted-success and full-success predecessors followed by docs/knowledge/artifact commits; only the eligible full-success chain may reuse qualification. Change the merge tree and require a new full run. In diagnostic mode fail typecheck and verify independent Firefox evidence runs without turning the job green.",
@@ -1296,7 +1297,7 @@
       ],
       "verification": {
         "status": "implemented_local_controls_external_ci_open",
-        "observed": "Distinct Full release qualification status and trusted exact-tree marker controls passed locally. Actual GitHub diagnostic execution and enforcement in live branch rules have no verified evidence. Branch protection endpoint access was unavailable.",
+        "observed": "Distinct Full release qualification status and trusted exact-tree marker controls passed locally. Actual GitHub diagnostic execution and enforcement in live branch rules have no verified evidence. Branch protection endpoint access was unavailable. The controlled early Firefox exit previously emitted a failed test and left the runner open until the outer timeout (exit 124). The fixture now tears down startup resources and finalizes that failure in TAP in 1.55 seconds (exit 1). The exit witness verifies failure evidence retention only.",
         "runs": [
           {
             "file": "r73-status-controls.tap",
@@ -1320,6 +1321,24 @@
             "file": "github-rules-branches-main.http",
             "bytes": 4,
             "sha256": "c11e3f4837efde2441e23a7b9da02131f53bf59fddeb7147c4ab81afe400460f"
+          },
+          {
+            "file": "r73-early-exit-baseline.tap",
+            "bytes": 1164,
+            "sha256": "976c2316bd8e1970b4e6b37d87042cad6f048f21d3e88a7f095a0476c522ab14"
+          },
+          {
+            "file": "r73-early-exit-final.tap",
+            "bytes": 1168,
+            "sha256": "ed6f7959852a626a67ba3d93900f345cb69eea24280a5338068af5f9b83873cb",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -21395,6 +21414,40 @@
             "tests": 60,
             "pass": 60,
             "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
+    },
+    {
+      "commit": "e38af8732cd7c9a28f8ace67b5a0dbeb6099d6e8",
+      "tree": "09ed2a76b52f0db7af5c24b0f0ac712ee1f1da56",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Full local offline qualification started"
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full browser launcher started with the real pinned Firefox binary"
+      },
+      "release_eligible": false,
+      "name": "browser_startup_failure_evidence",
+      "evidence": [
+        {
+          "file": "r73-early-exit-baseline.tap",
+          "bytes": 1164,
+          "sha256": "976c2316bd8e1970b4e6b37d87042cad6f048f21d3e88a7f095a0476c522ab14"
+        },
+        {
+          "file": "r73-early-exit-final.tap",
+          "bytes": 1168,
+          "sha256": "ed6f7959852a626a67ba3d93900f345cb69eea24280a5338068af5f9b83873cb",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
             "cancelled": 0,
             "skipped": 0,
             "todo": 0
