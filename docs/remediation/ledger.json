@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "65ae46abf2fa2e9976ed0b3904504f87520aac75",
-    "tree": "0524e2f8daa07b6f92a7c95c80ff1fb44c1cf425"
+    "commit": "0ecc458e634fcecb382848f078d9e4bc061ad5f3",
+    "tree": "2fdd9bac1332686d9d56a303095faa55d9d27ae5"
   },
   "release": {
     "merged": false,
@@ -15981,7 +15981,8 @@
       ],
       "status": "partial_local_implementation_verified",
       "commits": [
-        "a3af6405581a57343ab6ecedabcf3d53d8b30c12"
+        "a3af6405581a57343ab6ecedabcf3d53d8b30c12",
+        "0ecc458e634fcecb382848f078d9e4bc061ad5f3"
       ],
       "regression_namespace": "REM-R59",
       "acceptance": "Compare v1/v2 compute and batch on initial activation and UTC rollover, including existing reservations, backward clock, overflow and disabled corrupt accounting. Verify estimates against accepted maximum record shapes and measured counters. Rerun history-dependent cost fixtures and show reduced schema-probe overhead without correctness changes. Test default packaged flags, UTC rollover with outstanding receipt delivery and a backward clock step; completion remains available without resetting accounting.",
@@ -15991,7 +15992,7 @@
         "R57"
       ],
       "external_blocker": null,
-      "next_step": "Complete R17 and R57 dependent portions. Derive and verify a storage bound for native accepted metadata and payloads, and measure schema discovery through terminal scheduling and transitions. Rerun the specified cost and backward-clock acceptance on the exact packaged candidate.",
+      "next_step": "Complete R17 and R57 dependent portions. Derive and verify the storage bound for native accepted metadata and payloads. Repeat the full history and limit matrix on the exact packaged candidate and preserve UNMET optimization results.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/operation-store.ts",
@@ -16012,7 +16013,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Both storage modes previously discarded the original contract version during outstanding-obligation projection. The repair preserves the exact batch arguments and original reservation and uses the same estimator for new work and UTC carry. A compacted v2 batch without arguments uses the maximum accepted input bytes and 32 declared steps with the original retained timeout when verifiable. Exact vector checks cover activation and UTC rollover. All 47 targeted SQLite and Workerd cases and typecheck passed.",
+        "observed": "Both storage modes previously discarded the original contract version during outstanding-obligation projection. The repair preserves the exact batch arguments and original reservation and uses the same estimator for new work and UTC carry. A compacted v2 batch without arguments uses the maximum accepted input bytes and 32 declared steps with the original retained timeout when verifiable. Exact vector checks cover activation and UTC rollover. All 47 targeted SQLite and Workerd cases and typecheck passed. Resource terminal scheduling repeatedly queried SQLite schema when the retired Resource tables were absent. The baseline made 12 probes for 12 checks. The repair reuses committed absence within one DO generation while checking for incoming legacy bytes. Reader and migration discovery still verify actual schema, and native cutover publishes the installed capability only after commit. Restart and interrupted commit were verified. All 72 focused SQLite and Workerd cases and typecheck passed. Actual Workerd reported three absent Resource schema queries with 171 reads before and zero after across three terminal schedules. The exact native history-zero lifecycle still missed optimization targets at 269 reads and 69 writes.",
         "runs": [
           {
             "file": "r59-carried-contract-baseline.log",
@@ -16039,6 +16040,47 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "r59-resource-schema-baseline.log",
+            "bytes": 1181,
+            "sha256": "8436182ec02abe8a5b97667b7e8164e310903a00da64e9a631cf0280675132b2",
+            "counts": {
+              "tests": 1,
+              "pass": 0,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r59-resource-schema-final.log",
+            "bytes": 18986,
+            "sha256": "1e11d541094a7a4afe12abc1446b3401ecc4a3758288050c7dc86cc2efda134d",
+            "counts": {
+              "tests": 72,
+              "pass": 72,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r59-resource-meter-baseline.json",
+            "bytes": 37832,
+            "sha256": "8f580c649b6cf982a00b1847d8495dbe096d9a19b26db7028160449e8130078b"
+          },
+          {
+            "file": "r59-resource-meter-final.json",
+            "bytes": 37766,
+            "sha256": "a10a4b5d8d6ed8bad4f1df0d86e85a0ad7fe55a561437498d0295605260e10e7"
+          },
+          {
+            "file": "r59-resource-meter-comparison.json",
+            "bytes": 1572,
+            "sha256": "637d3aa2244aa61ae0b38796de1a5acf492983c7dd4e55bf77524038d5fdb274"
           }
         ]
       },
@@ -16090,24 +16132,24 @@
         {
           "id": "R59.05",
           "requirement": "Cache immutable schema capability within a DO generation or persist an initialized marker so retired Resource discovery does not recur on each terminal schedule.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R17, R57",
-          "next_step": "R59.next_step"
+          "status": "implemented",
+          "commit_refs": "R59.commits",
+          "implementation_evidence": "apps/gateway/src/resource-storage.ts, rollback and restart SQLite tests and Workerd terminal SQL profile",
+          "verification_status": "verified_local",
+          "verification_refs": "R59.verification",
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R59.06",
           "requirement": "A schema transition invalidates that cache.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R17, R57",
-          "next_step": "R59.next_step"
+          "status": "implemented",
+          "commit_refs": "R59.commits",
+          "implementation_evidence": "apps/gateway/src/resource-storage.ts, rollback and restart SQLite tests and Workerd terminal SQL profile",
+          "verification_status": "verified_local",
+          "verification_refs": "R59.verification",
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R59.07",
@@ -22973,6 +23015,63 @@
             "skipped": 0,
             "todo": 0
           }
+        }
+      ]
+    },
+    {
+      "commit": "0ecc458e634fcecb382848f078d9e4bc061ad5f3",
+      "tree": "2fdd9bac1332686d9d56a303095faa55d9d27ae5",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Resource terminal scheduling repeatedly queried SQLite schema when the retired Resource tables were absent. The baseline made 12 probes for 12 checks. The repair reuses committed absence within one DO generation while checking for incoming legacy bytes. Reader and migration discovery still verify actual schema, and native cutover publishes the installed capability only after commit. Restart and interrupted commit were verified. All 72 focused SQLite and Workerd cases and typecheck passed. Actual Workerd reported three absent Resource schema queries with 171 reads before and zero after across three terminal schedules. The exact native history-zero lifecycle still missed optimization targets at 269 reads and 69 writes."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged qualification remains open."
+      },
+      "release_eligible": false,
+      "name": "cache_retired_resource_schema_for_terminal_scheduling",
+      "evidence": [
+        {
+          "file": "r59-resource-schema-baseline.log",
+          "bytes": 1181,
+          "sha256": "8436182ec02abe8a5b97667b7e8164e310903a00da64e9a631cf0280675132b2",
+          "counts": {
+            "tests": 1,
+            "pass": 0,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r59-resource-schema-final.log",
+          "bytes": 18986,
+          "sha256": "1e11d541094a7a4afe12abc1446b3401ecc4a3758288050c7dc86cc2efda134d",
+          "counts": {
+            "tests": 72,
+            "pass": 72,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r59-resource-meter-baseline.json",
+          "bytes": 37832,
+          "sha256": "8f580c649b6cf982a00b1847d8495dbe096d9a19b26db7028160449e8130078b"
+        },
+        {
+          "file": "r59-resource-meter-final.json",
+          "bytes": 37766,
+          "sha256": "a10a4b5d8d6ed8bad4f1df0d86e85a0ad7fe55a561437498d0295605260e10e7"
+        },
+        {
+          "file": "r59-resource-meter-comparison.json",
+          "bytes": 1572,
+          "sha256": "637d3aa2244aa61ae0b38796de1a5acf492983c7dd4e55bf77524038d5fdb274"
         }
       ]
     }
