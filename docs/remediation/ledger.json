@@ -10,8 +10,8 @@
     "implemented_and_locally_verified": 21,
     "implemented_local_controls_external_ci_open": 1,
     "implemented_local_structure_verified": 1,
-    "partial_local_implementation_verified": 13,
-    "waiting_for_prerequisites": 41
+    "partial_local_implementation_verified": 14,
+    "waiting_for_prerequisites": 40
   },
   "baseline": {
     "remediation_input_sha256": "1ec7800cc101886cc4ada96536f19d28598d4a1d5c8c18a9e80bc1f11afa6fb9",
@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "1c4336d81730c52a4e594a467e2bc8279bd3cd9a",
-    "tree": "60b2d44ff91c12a5fcc9c5f8ad4365c068ff9d34"
+    "commit": "fccbe6a1225034fc500cfda2d502a5f706819f17",
+    "tree": "e59228940a989b9f68fb750c0f45c7ef99265bf2"
   },
   "release": {
     "merged": false,
@@ -16800,8 +16800,10 @@
         "R74",
         "R04"
       ],
-      "status": "waiting_for_prerequisites",
-      "commits": [],
+      "status": "partial_local_implementation_verified",
+      "commits": [
+        "fccbe6a1225034fc500cfda2d502a5f706819f17"
+      ],
       "regression_namespace": "REM-R76",
       "acceptance": "Required workload cases execute with zero unexplained skipped paths and complete raw measurements. Hard bounds and safety must pass. Optimization misses remain visible in machine-readable qualification and remediation tracking. Production latency/hibernation is explicitly Owner evidence, not a fixture claim. Inject a threshold-plus-one hard metric and an independent optimization miss: qualification must distinguish FAIL from UNMET. Report actual effective prepare/native mode and required workload dimensions; omitted workload cannot pass.",
       "migration_and_rollback": "M0. Preserve historical UNMET evidence. No safety check, index or receipt may be removed merely to change a benchmark verdict.",
@@ -16814,7 +16816,7 @@
         "R04"
       ],
       "external_blocker": null,
-      "next_step": "Complete dependent portions after R31, R37, R57, R59, R74, R04. Inspect the listed authority and test boundaries. Implement the outstanding clauses and execute the package acceptance and negative controls.",
+      "next_step": "Complete the R31, R37, R57, R59, R74 and R04 prerequisite work and all R76 qualification dimensions. Bind independently measured hard constraints, actual workload execution, and optimization results to the exact packaged prepare and independently activated native candidates. Execute the full matrix with workload omission, threshold-plus-one hard failure and a separately measured optimization miss. Keep amortized cleanup and actual lease renewal measurements separate.",
       "baseline_source_locations": [
         {
           "path": "SPEC.md",
@@ -16834,31 +16836,89 @@
         }
       ],
       "verification": {
-        "status": "baseline_witness_not_run",
-        "observed": null,
-        "runs": []
+        "status": "partial_local_implementation_verified",
+        "observed": "The exact e38af87 offline run reproduced a hard-failing test that treated the 120-read/40-write lifecycle optimization target as mandatory. Replacing it with request-local native checks revealed an actual warm idle breach of 11 reads/0 writes against the 10/0 hard limit. The repair reuses committed maintenance preparation within the same schema generation and keeps fresh dirty, deadline, transition and outbox checks. It measures idle 10/0 before and after restart, active 13/0, status 3/0 and invalid 2/0. Legacy Activity 100 measured 106/0. The clean fccbe6a native benchmark at history zero measured 318 reads/69 writes across Registry and Workspace. The lifecycle, stretch and amortized lower-bound verdicts were UNMET, while standalone and mixed batching exceeded their targets in this sample. Typecheck and static specification mapping passed. Exact full workload, release verdict binding and complete acceptance remain open.",
+        "runs": [
+          {
+            "file": "r76-focused.log",
+            "bytes": 2918,
+            "sha256": "b12d0dd6136389127db478a76761175008350195b84ade472f6fa6f772eae4c0",
+            "counts": {
+              "tests": 8,
+              "pass": 6,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r76-restart.log",
+            "bytes": 2229,
+            "sha256": "b698b9b0e55e8413605f1efecd45d3fdea0f74d8e63000724cccfeabe74d6288",
+            "counts": {
+              "tests": 8,
+              "pass": 8,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r76-final.log",
+            "bytes": 3230,
+            "sha256": "4642678cfeee53d2a2b4acf54a4dbfad3b4791e470fae7ec7203a0c6fc6f2379",
+            "counts": {
+              "tests": 10,
+              "pass": 10,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r76-maintenance.log",
+            "bytes": 3574,
+            "sha256": "8b6e82af0fab4f5d22a92e5cd86f8b657b42048a29a519735fc75c8f3c2664d3",
+            "counts": {
+              "tests": 12,
+              "pass": 12,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r76-native-fccbe6a.json",
+            "bytes": 27105,
+            "sha256": "ee55d5e65d47a06767417647ccbc3757240aad2ac945ff9e8ab79c4372baf2d9"
+          }
+        ]
       },
       "requirements": [
         {
           "id": "R76.01",
           "requirement": "Maintain separate verdicts for hard correctness/resource constraints, required workload execution and numerical optimization targets.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R31, R37, R57, R59, R74, R04",
+          "status": "partial",
+          "commit_refs": "R76.commits",
+          "implementation_evidence": "tests/integration/conformance-obligations.test.ts gates actual warm request bounds; scripts/benchmark-development-v2.ts reports optimization metrics independently.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R76.verification",
+          "blocker": "Full exact qualification, workload dimensions and independent acceptance pending.",
           "next_step": "R76.next_step"
         },
         {
           "id": "R76.02",
           "requirement": "A missed optimization target is UNMET with measurements, not fabricated PASS or an invented mandatory failure.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R31, R37, R57, R59, R74, R04",
+          "status": "partial",
+          "commit_refs": "R76.commits",
+          "implementation_evidence": "The whole-lifecycle optimization miss is reported as UNMET with actual Workerd rows; the strict test uses hard request bounds and separately verifies scenario outcomes.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R76.verification",
+          "blocker": "Full exact qualification, workload dimensions and independent acceptance pending.",
           "next_step": "R76.next_step"
         },
         {
@@ -16930,23 +16990,23 @@
         {
           "id": "R76.09",
           "requirement": "Apply the hard PERF-002 warm bounds: idle poll at most 10 rows read/0 written, active poll 25/0, invalid lease 2/0, status 5/0, Activity 100 entries 110/0; O(1) Activity append at history sizes 0/150/999/1000; binary rows at most ceil(bytes/192 KiB). Measure cold migration and actual renewals separately, not as warm read-only requests.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R31, R37, R57, R59, R74, R04",
+          "status": "partial",
+          "commit_refs": "R76.commits",
+          "implementation_evidence": "Native warm idle, active, status and invalid lease hard bounds with zero writes, including persisted restart. Focused legacy Activity and binary media checks also passed.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R76.verification",
+          "blocker": "Full exact qualification, workload dimensions and independent acceptance pending.",
           "next_step": "R76.next_step"
         },
         {
           "id": "R76.10",
           "requirement": "Report PERF-003 optimization targets separately: lifecycle at most 80 reads/30 writes (stretch 40/15), full native at most 120/40 amortized, 10-write batching savings at least 80%, mixed batching savings at least 50%. Record UNMET with measured values when missed.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R31, R37, R57, R59, R74, R04",
+          "status": "partial",
+          "commit_refs": "R76.commits",
+          "implementation_evidence": "The native history-zero report preserves ordinary, stretch and amortized lower-bound UNMET verdicts and actual single and mixed batch savings. Full workload and amortized cleanup remain open.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R76.verification",
+          "blocker": "Full exact qualification, workload dimensions and independent acceptance pending.",
           "next_step": "R76.next_step"
         },
         {
@@ -21536,6 +21596,79 @@
             "skipped": 0,
             "todo": 0
           }
+        }
+      ]
+    },
+    {
+      "commit": "fccbe6a1225034fc500cfda2d502a5f706819f17",
+      "tree": "e59228940a989b9f68fb750c0f45c7ef99265bf2",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "r76-restart.log, binary media and focused native benchmark only"
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact package tests pending"
+      },
+      "release_eligible": false,
+      "name": "native_warm_sql_and_lifecycle_target_verdicts",
+      "evidence": [
+        {
+          "file": "r76-focused.log",
+          "bytes": 2918,
+          "sha256": "b12d0dd6136389127db478a76761175008350195b84ade472f6fa6f772eae4c0",
+          "counts": {
+            "tests": 8,
+            "pass": 6,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r76-restart.log",
+          "bytes": 2229,
+          "sha256": "b698b9b0e55e8413605f1efecd45d3fdea0f74d8e63000724cccfeabe74d6288",
+          "counts": {
+            "tests": 8,
+            "pass": 8,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r76-final.log",
+          "bytes": 3230,
+          "sha256": "4642678cfeee53d2a2b4acf54a4dbfad3b4791e470fae7ec7203a0c6fc6f2379",
+          "counts": {
+            "tests": 10,
+            "pass": 10,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r76-maintenance.log",
+          "bytes": 3574,
+          "sha256": "8b6e82af0fab4f5d22a92e5cd86f8b657b42048a29a519735fc75c8f3c2664d3",
+          "counts": {
+            "tests": 12,
+            "pass": 12,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r76-native-fccbe6a.json",
+          "bytes": 27105,
+          "sha256": "ee55d5e65d47a06767417647ccbc3757240aad2ac945ff9e8ab79c4372baf2d9"
         }
       ]
     }
