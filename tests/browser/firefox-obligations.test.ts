@@ -1,9 +1,23 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { createBrowserFixture } from './firefox-harness.js';
+import { createBrowserFixture, type BrowserFixture } from './firefox-harness.js';
 
 const key = () => `k2.${Date.now()}.${randomUUID()}`;
+
+async function observeReceipt(h:BrowserFixture,connectorId:string,accessToken:string,tool:string,args:Record<string,unknown>){
+  let reply=await h.mcpCall(connectorId,accessToken,tool,args);
+  const operationId=reply.structuredContent.operationId;
+  for(let attempt=0;attempt<5&&['ADMITTED','DISPATCHED','RUNNING'].includes(String(reply.structuredContent.phase));attempt++){
+    assert.ok(typeof operationId==='string'&&typeof args.operationKey==='string'&&typeof args.target==='string');
+    reply=await h.mcpCall(connectorId,accessToken,'operation_status',{
+      target:args.target,operationKey:args.operationKey,waitMs:5000,
+    });
+    assert.equal(reply.structuredContent.operationId,operationId);
+  }
+  assert.ok(!['ADMITTED','DISPATCHED','RUNNING'].includes(String(reply.structuredContent.phase)),JSON.stringify(reply));
+  return reply;
+}
 
 const payloadOf = (resp: { structuredContent: Record<string, unknown> }): Record<string, unknown> => {
   const outer = resp.structuredContent.data as Record<string, unknown>;
@@ -262,6 +276,43 @@ test(
       });
 
       await t.test('AUTH-003/SCOPE-006/UI-002 revoked Grant fences MCP effects and unload navigation releases lease cleanly', async () => {
+        await h.openEditor();
+        const recoveryPath=`/api/v1/admin/workspaces/${dev.workspaceId}/recovery`;
+        const lease=(row:Record<string,unknown>)=>{
+          assert.equal(row.schemaVersion,1);
+          assert.equal(row.workspaceId,dev.workspaceId);
+          assert.ok(Object.hasOwn(row,'activeLease'),'Recovery must return the authoritative lease field.');
+          if(row.activeLease===null)return null;
+          const current=row.activeLease as {epoch:number;bindingRevision:number;expiresAt:number}|undefined;
+          assert.ok(current&&Number.isSafeInteger(current.epoch)&&Number.isSafeInteger(current.bindingRevision)&&
+            Number.isSafeInteger(current.expiresAt));
+          return current;
+        };
+        const connectDeadline=Date.now()+15_000;
+        let before=await h.adminRequest('GET',recoveryPath);
+        let original=lease(before);
+        while(original===null&&Date.now()<connectDeadline){
+          await new Promise(resolve=>setTimeout(resolve,100));
+          before=await h.adminRequest('GET',recoveryPath);
+          original=lease(before);
+        }
+        assert.ok(original,'The Workspace must acquire a live lease before navigation.');
+        const connected=await h.waitForConnected(15_000,dev.workspaceId,original.epoch);
+        assert.equal(original.epoch,connected.epoch);
+        assert.ok(original.expiresAt>Date.now()+10_000,'The lease must outlive the unload observation window.');
+        const {activeLease:_,...missing}=before;
+        assert.throws(()=>lease(missing),/authoritative lease field/);
+        await h.marionette('WebDriver:Navigate', { url: 'about:blank' });
+        const deadline=Date.now()+5000;
+        let current=lease(await h.adminRequest('GET',recoveryPath));
+        while(current!==null&&Date.now()<deadline){
+          await new Promise(resolve=>setTimeout(resolve,100));
+          current=lease(await h.adminRequest('GET',recoveryPath));
+        }
+        assert.equal(current,null,'Unload must release the original Workspace lease.');
+
+        await h.openEditor('https://perchance.org/fixture-gen#edit');
+        await h.waitForConnected(15_000,dev.workspaceId,original.epoch+1);
         const grants = (await h.adminRequest('GET', '/api/v1/admin/grants')).items as Record<string, unknown>[];
         const grant = grants.find((g) => g.id === dev.grantId)!;
         await h.adminRequest('POST', `/api/v1/admin/grants/${dev.grantId}/revoke`, {
@@ -273,12 +324,6 @@ test(
           files: [{ path: 'scratch/persist.txt' }],
         });
         assert.equal(errorCodeOf(revokedRead), 'REVOKED');
-
-        await h.marionette('WebDriver:Navigate', { url: 'about:blank' });
-        await new Promise((r) => setTimeout(r, 500));
-        const wsAfter = (await h.adminRequest('GET', '/api/v1/admin/workspaces')).items as Record<string, unknown>[];
-        const row = wsAfter.find((w) => w.id === dev.workspaceId)!;
-        assert.equal(Boolean((row.lease as { active?: boolean } | undefined)?.active), false, 'Unload must release bound browser lease');
       });
     } finally {
       await h.close();
@@ -288,7 +333,7 @@ test(
 
 test(
   'Packaged Firefox QuickJS declarations, restricted publication, budget interruption, chunked FS-005 transfer and PREVIEW-004 diagnostics/syntax/navigation',
-  { timeout: 210_000 },
+  { timeout: 360_000 },
   async (t) => {
     const h = await createBrowserFixture();
     try {
@@ -304,7 +349,7 @@ test(
         await h.openEditor('https://perchance.org/fixture-gen#edit');
         await h.waitForConnected(15_000, pure.workspaceId);
 
-        const pureOk = await h.mcpCall(pure.connectorId, pure.accessToken, 'execute_js', {
+        const pureOk = await observeReceipt(h, pure.connectorId, pure.accessToken, 'execute_js', {
           target: pure.target,
           operationKey: key(),
           js: 'return 6 * 7;',
@@ -313,7 +358,7 @@ test(
         assert.equal(pureOk.structuredContent.phase, 'SUCCEEDED', JSON.stringify(pureOk));
         assert.equal(payloadOf(pureOk).result, 42);
 
-        const pureReadDenied = await h.mcpCall(pure.connectorId, pure.accessToken, 'execute_js', {
+        const pureReadDenied = await observeReceipt(h, pure.connectorId, pure.accessToken, 'execute_js', {
           target: pure.target,
           operationKey: key(),
           js: 'return await fs.readTextFile("main.pjs");',
@@ -328,7 +373,7 @@ test(
         await h.openEditor('https://perchance.org/fixture-gen-2#edit');
         await h.waitForConnected(15_000, wo.workspaceId);
 
-        const woWrite = await h.mcpCall(wo.connectorId, wo.accessToken, 'execute_js', {
+        const woWrite = await observeReceipt(h, wo.connectorId, wo.accessToken, 'execute_js', {
           target: wo.target,
           operationKey: key(),
           js: 'await fs.writeTextFile("scratch/wo.txt", "restricted-write-ok"); return "written";',
@@ -337,7 +382,7 @@ test(
         assert.equal(woWrite.structuredContent.phase, 'SUCCEEDED', JSON.stringify(woWrite));
         assert.equal(payloadOf(woWrite).result, 'written');
 
-        const woReadDenied = await h.mcpCall(wo.connectorId, wo.accessToken, 'execute_js', {
+        const woReadDenied = await observeReceipt(h, wo.connectorId, wo.accessToken, 'execute_js', {
           target: wo.target,
           operationKey: key(),
           js: 'return await fs.readTextFile("main.pjs");',
@@ -345,12 +390,12 @@ test(
         });
         assert.equal(errorCodeOf(woReadDenied), 'SCOPE_DENIED');
 
-        const woRefresh = await h.mcpCall(wo.connectorId, wo.accessToken, 'page_refresh', {
+        const woRefresh = await observeReceipt(h, wo.connectorId, wo.accessToken, 'page_refresh', {
           target: wo.target,
           operationKey: key(),
         });
         assert.equal(woRefresh.structuredContent.phase, 'SUCCEEDED', JSON.stringify(woRefresh));
-        const woPreview = await h.mcpCall(wo.connectorId, wo.accessToken, 'page_eval', {
+        const woPreview = await observeReceipt(h, wo.connectorId, wo.accessToken, 'page_eval', {
           target: wo.target,
           operationKey: key(),
           js: 'return "data:text/plain;base64,cHJldmlldw==";',
@@ -363,26 +408,28 @@ test(
         await h.openEditor('https://perchance.org/fixture-gen-3#edit');
         await h.waitForConnected(15_000, dev.workspaceId);
 
-        const undeclared = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+        const undeclared = await observeReceipt(h, dev.connectorId, dev.accessToken, 'execute_js', {
           target: dev.target,
           operationKey: key(),
           js: 'return await fs.readTextFile("index.html");',
           access: { read: ['main.pjs'], maxReads: 1 },
         });
-        assert.notEqual(undeclared.structuredContent.phase, 'SUCCEEDED');
+        assert.equal(undeclared.structuredContent.phase, 'REJECTED',JSON.stringify(undeclared));
+        assert.equal(undeclared.structuredContent.effectState,'NONE');
 
-        const badMod = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+        const badMod = await observeReceipt(h, dev.connectorId, dev.accessToken, 'execute_js', {
           target: dev.target,
           operationKey: key(),
           js: 'return 1;',
           access: { maxReads: 1 },
           modules: [{ specifier: '@bad/mod@1.0.0', path: 'src/lib/mod.js', sha256: '0'.repeat(64) }],
         });
-        assert.notEqual(badMod.structuredContent.phase, 'SUCCEEDED');
+        assert.equal(badMod.structuredContent.phase, 'REJECTED',JSON.stringify(badMod));
+        assert.equal(badMod.structuredContent.effectState,'NONE');
       });
 
       await t.test('COMPUTE-003/OP-005/OP-006 QuickJS staged writes, failure discard and ordered batch preserve prior receipts', async () => {
-        const stagedRes = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+        const stagedRes = await observeReceipt(h, dev.connectorId, dev.accessToken, 'execute_js', {
           target: dev.target,
           operationKey: key(),
           js: `
@@ -404,15 +451,16 @@ test(
         assert.equal(stagedRes.structuredContent.phase, 'SUCCEEDED', JSON.stringify(stagedRes));
         assert.deepEqual(payloadOf(stagedRes).result, { seen: 'temp-1', goneAfterDelete: true });
 
-        const discarded = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+        const discarded = await observeReceipt(h, dev.connectorId, dev.accessToken, 'execute_js', {
           target: dev.target,
           operationKey: key(),
           js: 'await fs.writeTextFile("scratch/aborted.txt", "never-publish"); throw new Error("abort-guest");',
           access: { write: ['scratch/aborted.txt'], maxWrites: 1 },
         });
-        assert.notEqual(discarded.structuredContent.phase, 'SUCCEEDED');
+        assert.equal(discarded.structuredContent.phase, 'REJECTED',JSON.stringify(discarded));
+        assert.equal(discarded.structuredContent.effectState,'NONE');
 
-        const batchFail = await h.mcpCall(dev.connectorId, dev.accessToken, 'batch', {
+        const batchFail = await observeReceipt(h, dev.connectorId, dev.accessToken, 'batch', {
           target: dev.target,
           operationKey: key(),
           actions: [
@@ -424,7 +472,7 @@ test(
         });
         assert.equal(batchFail.structuredContent.phase, 'PARTIAL', JSON.stringify(batchFail));
 
-        const verify = await h.mcpCall(dev.connectorId, dev.accessToken, 'read', {
+        const verify = await observeReceipt(h, dev.connectorId, dev.accessToken, 'read', {
           target: dev.target,
           operationKey: key(),
           files: [
@@ -440,7 +488,7 @@ test(
         assert.equal(filesOut[2]?.content, 'step0-ok');
         assert.ok(filesOut[3]?.error, 'Step after failure must be skipped');
 
-        const blockedByHold = await h.mcpCall(dev.connectorId, dev.accessToken, 'write', {
+        const blockedByHold = await observeReceipt(h, dev.connectorId, dev.accessToken, 'write', {
           target: dev.target,
           operationKey: key(),
           files: [{ path: 'scratch/blocked.txt', encoding: 'utf8', content: 'no', ifAbsent: true }],
@@ -465,7 +513,7 @@ test(
 
       await t.test('COMPUTE-004/OP-003 QuickJS OOM limit interruption and controller isolation protect subsequent calls', async () => {
         const oomKey = key();
-        let oom = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+        const oom = await observeReceipt(h, dev.connectorId, dev.accessToken, 'execute_js', {
           target: dev.target,
           operationKey: oomKey,
           js: `await fs.writeTextFile('scratch/oom-must-discard.txt', 'staged only');
@@ -476,21 +524,14 @@ test(
           timeoutMs: 20_000,
           access: { write: ['scratch/oom-must-discard.txt'], maxWrites: 1 },
         });
-        const operationId = oom.structuredContent.operationId;
-        for (let poll = 0; poll < 3 && ['ADMITTED', 'DISPATCHED', 'RUNNING'].includes(String(oom.structuredContent.phase)); poll++) {
-          oom = await h.mcpCall(dev.connectorId, dev.accessToken, 'operation_status', {
-            target: dev.target, operationKey: oomKey, waitMs: 5000,
-          });
-          assert.equal(oom.structuredContent.operationId, operationId);
-        }
         assert.equal(errorCodeOf(oom), 'LIMIT_EXCEEDED', JSON.stringify(oom));
         assert.equal(oom.structuredContent.effectState, 'NONE');
-        const files = await h.mcpCall(dev.connectorId, dev.accessToken, 'list_files', {
+        const files = await observeReceipt(h, dev.connectorId, dev.accessToken, 'list_files', {
           target: dev.target, operationKey: key(),
         });
         assert.equal(files.structuredContent.phase, 'SUCCEEDED');
         assert.doesNotMatch(JSON.stringify(payloadOf(files)), /oom-must-discard\.txt/);
-        const afterOom = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+        const afterOom = await observeReceipt(h, dev.connectorId, dev.accessToken, 'execute_js', {
           target: dev.target,
           operationKey: key(),
           js: 'return 100 + 23;',
@@ -501,13 +542,13 @@ test(
       });
 
       await t.test('FS-002/FS-005/FETCH-002/FETCH-003 packaged inline write, chunked transfer, readback and unapproved/imports guards', async () => {
-        const inlineWr = await h.mcpCall(dev.connectorId, dev.accessToken, 'write', {
+        const inlineWr = await observeReceipt(h, dev.connectorId, dev.accessToken, 'write', {
           target: dev.target,
           operationKey: key(),
           files: [{ path: 'scratch/inline-v2.txt', encoding: 'utf8', content: 'inline-ok', ifAbsent: true }],
         });
         assert.equal(inlineWr.structuredContent.phase, 'SUCCEEDED');
-        const badRevisionWr = await h.mcpCall(dev.connectorId, dev.accessToken, 'write', {
+        const badRevisionWr = await observeReceipt(h, dev.connectorId, dev.accessToken, 'write', {
           target: dev.target,
           operationKey: key(),
           expectedSourceRevision: 'f'.repeat(64),
@@ -515,14 +556,15 @@ test(
         });
         assert.equal(errorCodeOf(badRevisionWr), 'STALE_REVISION');
 
-        const fetchDenied = await h.mcpCall(dev.connectorId, dev.accessToken, 'fetch_url', {
+        const fetchDenied = await observeReceipt(h, dev.connectorId, dev.accessToken, 'fetch_url', {
           target: dev.target,
           operationKey: key(),
           requests: [{ url: 'https://unlisted.example/data.txt', path: 'scratch/denied.txt', ifAbsent: true }],
         });
-        assert.notEqual(fetchDenied.structuredContent.phase, 'SUCCEEDED');
+        assert.equal(fetchDenied.structuredContent.phase, 'REJECTED',JSON.stringify(fetchDenied));
+        assert.equal(fetchDenied.structuredContent.effectState,'NONE');
 
-        const importDelDenied = await h.mcpCall(dev.connectorId, dev.accessToken, 'delete', {
+        const importDelDenied = await observeReceipt(h, dev.connectorId, dev.accessToken, 'delete', {
           target: dev.target,
           operationKey: key(),
           paths: [{ path: 'imports/fixture/main.pjs', ifSha256: '0'.repeat(64) }],
@@ -532,7 +574,7 @@ test(
         const chunkBytes = 192 * 1024;
         const chunkPayload = Buffer.from('chunked-browser-' + 'Z'.repeat(chunkBytes), 'utf8');
         const chunkSha = createHash('sha256').update(chunkPayload).digest('hex');
-        const start = await h.mcpCall(dev.connectorId, dev.accessToken, 'write', {
+        const start = await observeReceipt(h, dev.connectorId, dev.accessToken, 'write', {
           target: dev.target,
           operationKey: key(),
           mode: 'start',
@@ -545,7 +587,7 @@ test(
         assert.equal(start.structuredContent.phase, 'SUCCEEDED', JSON.stringify(start));
         const transferId = String(payloadOf(start).transferId);
         for (const [offset, slice] of [[0, chunkPayload.subarray(0, chunkBytes)], [chunkBytes, chunkPayload.subarray(chunkBytes)]] as const) {
-          const ch = await h.mcpCall(dev.connectorId, dev.accessToken, 'write', {
+          const ch = await observeReceipt(h, dev.connectorId, dev.accessToken, 'write', {
             target: dev.target,
             operationKey: key(),
             mode: 'chunk',
@@ -556,24 +598,17 @@ test(
           assert.equal(ch.structuredContent.phase, 'SUCCEEDED', JSON.stringify(ch));
         }
         const commitKey=key();
-        let committed = await h.mcpCall(dev.connectorId, dev.accessToken, 'write', {
+        const committed = await observeReceipt(h, dev.connectorId, dev.accessToken, 'write', {
           target: dev.target,
           operationKey: commitKey,
           mode: 'commit',
           transferId,
         });
-        const commitId=committed.structuredContent.operationId;
-        for(let attempt=0;attempt<3&&['ADMITTED','DISPATCHED','RUNNING'].includes(String(committed.structuredContent.phase));attempt++){
-          committed=await h.mcpCall(dev.connectorId,dev.accessToken,'operation_status',{
-            target:dev.target,operationKey:commitKey,waitMs:5000,
-          });
-          assert.equal(committed.structuredContent.operationId,commitId);
-        }
         assert.equal(committed.structuredContent.phase, 'SUCCEEDED', JSON.stringify(committed));
         let reassembled = '';
         let nextCont: { unit: string; offset: number; length: number; ifSha256?: string } | undefined;
         for (let page = 0; page < 32; page++) {
-          const readChunked = await h.mcpCall(dev.connectorId, dev.accessToken, 'read', {
+          const readChunked = await observeReceipt(h, dev.connectorId, dev.accessToken, 'read', {
             target: dev.target,
             operationKey: key(),
             files: [{
@@ -600,21 +635,21 @@ test(
         await h.evalPage(
           `window.getEditorSyntaxErrors = () => [{ path: "main.pjs", line: 2, column: 3, message: "ff-native-syntax-error" }];`,
         );
-        const diagRefresh = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_refresh', {
+        const diagRefresh = await observeReceipt(h, dev.connectorId, dev.accessToken, 'page_refresh', {
           target: dev.target,
           operationKey: key(),
           preambleJs: 'window.codeWarningsArray = ["ff-native-warning"]; console.log("ff-diag-hello"); console.warn("ff-diag-warn");',
         });
         assert.equal(diagRefresh.structuredContent.phase, 'SUCCEEDED', JSON.stringify(diagRefresh));
 
-        const runtimeErr = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_eval', {
+        const runtimeErr = await observeReceipt(h, dev.connectorId, dev.accessToken, 'page_eval', {
           target: dev.target,
           operationKey: key(),
           js: 'window.dispatchEvent(new ErrorEvent("error", { message: "ff-runtime-boom", lineno: 3, colno: 2 })); return "errored";',
         });
         assert.equal(runtimeErr.structuredContent.phase, 'SUCCEEDED', JSON.stringify(runtimeErr));
 
-        const diag1 = await h.mcpCall(dev.connectorId, dev.accessToken, 'preview_diagnostics', {
+        const diag1 = await observeReceipt(h, dev.connectorId, dev.accessToken, 'preview_diagnostics', {
           target: dev.target,
         });
         assert.equal(diag1.structuredContent.phase, 'SUCCEEDED', JSON.stringify(diag1));
@@ -634,21 +669,21 @@ test(
         assert.match(allContent, /ff-native-warning/);
         assert.match(allContent, /ff-native-syntax-error/);
 
-        const diag2 = await h.mcpCall(dev.connectorId, dev.accessToken, 'preview_diagnostics', {
+        const diag2 = await observeReceipt(h, dev.connectorId, dev.accessToken, 'preview_diagnostics', {
           target: dev.target,
           cursor: d1.nextCursor,
         });
         assert.equal((payloadOf(diag2).entries as unknown[]).length, 0);
 
         await h.evalPage('delete window.getEditorSyntaxErrors;');
-        const diagUnavail = await h.mcpCall(dev.connectorId, dev.accessToken, 'preview_diagnostics', {
+        const diagUnavail = await observeReceipt(h, dev.connectorId, dev.accessToken, 'preview_diagnostics', {
           target: dev.target,
         });
         assert.equal((payloadOf(diagUnavail).diagnosticsAvailability as Record<string, string>).syntax, 'unavailable');
 
         await h.evalPage('window.__fixtureControl.swapFrame(false);');
         await new Promise((r) => setTimeout(r, 400));
-        const staleDiag = await h.mcpCall(dev.connectorId, dev.accessToken, 'preview_diagnostics', {
+        const staleDiag = await observeReceipt(h, dev.connectorId, dev.accessToken, 'preview_diagnostics', {
           target: dev.target,
           cursor: d1.nextCursor,
         });
