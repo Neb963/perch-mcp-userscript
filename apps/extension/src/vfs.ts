@@ -436,7 +436,6 @@ export async function publishBoundPrivateFiles(chunks:BoundObjectStore,writes:Fi
     if(verified)throw new BrowserError('PARTIAL_EFFECT','The independently verified private publication receipt could not be persisted.');
     const known = !started || error instanceof BindingPublicationRejected;
     if(known)observePublication?.({state:'NOT_INVOKED',committed:[],uncertain:[]});
-    if(known)observePublication?.({state:'NOT_INVOKED',committed:[],uncertain:[]});
     const persisted = await store.set(key, {...journal, state: known ? 'REJECTED' : 'UNKNOWN'})
       .then(() => true, () => false);
     if (known && persisted) throw error;
@@ -597,6 +596,27 @@ export class VirtualFileSystem {
     };
     const key = `${this.prefix}:journal:${journal.id}`;
     await this.store.set(key, journal);
+    const finishVerified=async (readback:WorkspaceSnapshot):Promise<MutationResult>=>{
+      const {revision,nativeRevision}=readback;
+      observePublication?.({state:'COMMITTED_VERIFIED',committed:journal.paths,uncertain:[],revision});
+      const receipt:Journal={...journal,state:'SUCCEEDED',committed:journal.paths,resolvedByReadback:true,
+        resolutionMode:'VERIFIED_INTENDED_BYTES',resolvedAt:Date.now(),inspectedRevision:revision,verifiedNativeRevision:nativeRevision};
+      let persisted=false;
+      try{await this.store.set(key,receipt);persisted=true;}
+      catch{
+        try{persisted=JSON.stringify(await this.store.get(key))===JSON.stringify(receipt);}
+        catch{ /* The publication remains verified while receipt storage is unavailable. */ }
+      }
+      const result={revision,committed:journal.paths,...(this.scope?{nativeRevision}:{})};
+      if(persisted){
+        this.scheduleRetentionMaintenance();
+        return {...result,status:'SUCCEEDED'};
+      }
+      // The exact original intent and checkpoint remain available for recovery.
+      return {...result,status:'PARTIAL',error:{code:'PARTIAL_EFFECT',
+        message:'The verified publication receipt could not be persisted.',
+        recovery:'Keep the original checkpoint and verify the current Workspace before making another change.'}};
+    };
     const nativeWrites = writes.filter(w => !w.path.startsWith('scratch/'));
     let nativeResult: MutationResult = { status: 'SUCCEEDED', revision: before.nativeRevision, committed: [] };
     let dispatched = false;
@@ -642,20 +662,9 @@ export class VirtualFileSystem {
       // The native method can throw *after* committing all of its bytes.
       // Complete current-state proof is sufficient; the reply is not.
       if (nativeWrites.length === writes.length) {
-        try {
-          const actual = await this.snapshot();
-          if (actual.revision.split(':')[1] === plannedHash && await this.matchesPlannedPaths(actual,journal)) {
-            observePublication?.({state:'COMMITTED_VERIFIED',committed:journal.paths,uncertain:[],revision:actual.revision});
-            journal.state='SUCCEEDED'; journal.resolvedByReadback=true;
-            journal.resolutionMode='VERIFIED_INTENDED_BYTES'; journal.resolvedAt=Date.now();
-            journal.inspectedRevision=actual.revision;
-            journal.verifiedNativeRevision=actual.nativeRevision;
-            await this.store.set(key,journal);
-            this.scheduleRetentionMaintenance();
-            return {status:'SUCCEEDED',revision:actual.revision,committed:writes.map(w=>w.path),
-              ...(this.scope?{nativeRevision:actual.nativeRevision}:{})};
-          }
-        } catch { /* Retain the original UNKNOWN/PARTIAL without losing the journal. */ }
+        const actual=await this.snapshot().catch(()=>undefined);
+        if(actual?.revision.split(':')[1]===plannedHash&&await this.matchesPlannedPaths(actual,journal).catch(()=>false))
+          return finishVerified(actual);
       }
       journal.state=nativeResult.status;
       journal.committed = nativeResult.committed;
@@ -667,7 +676,6 @@ export class VirtualFileSystem {
     }
     const privatePaths = writes.filter(write => write.path.startsWith('scratch/')).map(write => write.path);
     let privatePublicationAttempted = false;
-    let privatePublicationVerified = false;
     try {
       const afterNative = await this.adapter.snapshot();
       const expectedNative = { ...before.files };
@@ -700,21 +708,8 @@ export class VirtualFileSystem {
       const after = await this.snapshot();
       if (after.revision.split(':')[1] !== plannedHash || !(await this.matchesPlannedPaths(after,journal)))
         throw new BrowserError('STALE_REVISION', 'Workspace readback differs from planned complete source.');
-      privatePublicationVerified = true;
-      observePublication?.({state:'COMMITTED_VERIFIED',committed:journal.paths,uncertain:[],revision:after.revision});
-      journal.state = 'SUCCEEDED'; journal.resolvedByReadback=true;
-      journal.resolutionMode='VERIFIED_INTENDED_BYTES'; journal.inspectedRevision=after.revision;
-      journal.verifiedNativeRevision=after.nativeRevision;
-      journal.resolvedAt=Date.now();
-      await this.store.set(key, journal);
-      this.scheduleRetentionMaintenance();
-      return { status: 'SUCCEEDED', revision: after.revision, committed: writes.map(w => w.path),
-        ...(this.scope?{nativeRevision:after.nativeRevision}:{}) };
+      return finishVerified(after);
     } catch (error) {
-      if(privatePublicationVerified)return {status:'PARTIAL',revision:journal.inspectedRevision??before.revision,
-        committed:journal.paths,...(this.scope?{nativeRevision:journal.verifiedNativeRevision}:{}),
-        error:{code:'PARTIAL_EFFECT',message:'The verified publication receipt could not be persisted.',
-          recovery:'Keep the original checkpoint and verify the current Workspace before making another change.'}};
       const privateRejected = error instanceof BindingPublicationRejected;
       if (privateRejected && !nativeWrites.length) {
         journal.state='REJECTED';

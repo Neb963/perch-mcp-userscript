@@ -10,6 +10,14 @@
       "description": "Verify stored bytes, one publication and the original planned revision when terminal formatting or receipt persistence fails"
     },
     {
+      "id": "OP-002:verified-native-receipt-readback",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/browser-core.test.ts",
+      "name": "REM-R12 native readback keeps the verified receipt through a second lost acknowledgement",
+      "description": "Lose the native reply and then lose the verified terminal journal write or its acknowledgement. Check the original bytes and checkpoint and exclude effect replay."
+    },
+    {
       "id": "OP-002:untrusted-effect-code",
       "clauses": ["OP-002"],
       "tier": "Unit",

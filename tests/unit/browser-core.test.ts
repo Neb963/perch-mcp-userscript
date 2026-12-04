@@ -17,6 +17,54 @@ test('unsafe paths, Unicode aliases and casing collisions rejected before effect
 test('source/scratch replacement preserves binary, empty, unrelated files and reload state',async()=>{const f=fixture();const before=await f.vfs.snapshot();const result=await f.vfs.writeBatch([{path:'main.pjs',bytes:utf8.encode('output = new\n')},{path:'scratch/b.bin',bytes:new Uint8Array([0,255])},{path:'src/new.bin',bytes:new Uint8Array()}],before.revision);assert.equal(result.status,'SUCCEEDED');assert.deepEqual([...f.files.get('bytes.bin')!],[0,255,1,128,10]);const reloaded=new VirtualFileSystem(f.adapter,f.store,'fixture');assert.deepEqual([...await reloaded.read('scratch/b.bin')],[0,255]);assert.equal((await reloaded.snapshot()).revision,result.revision);assert.equal(f.files.get('new.bin')!.length,0);});
 test('manual source edit invalidates prior revision without overwriting it',async()=>{const f=fixture();const before=await f.vfs.snapshot();f.manualPjs('human edit');await assert.rejects(f.vfs.writeBatch([{path:'index.html',bytes:utf8.encode('agent')}],before.revision),rejectsCode('STALE_REVISION'));assert.equal(decodeText(await f.vfs.read('main.pjs')),'human edit');assert.match(decodeText(await f.vfs.read('index.html')),/Fixture/);});
 test('native partial effect is durable and blocks automatic replay after reload',async()=>{const f=fixture();const write=f.page.srcState.writeFile;f.page.srcState.writeFile=(path,bytes)=>{write(path,bytes);throw new Error('lost receipt');};const before=await f.vfs.snapshot();const result=await f.vfs.writeBatch([{path:'src/new.txt',bytes:utf8.encode('landed')}],before.revision);assert.equal(result.status,'SUCCEEDED','exact full-source readback resolves lost native acknowledgement');assert.equal(decodeText(f.files.get('new.txt')!),'landed');const reloaded=new VirtualFileSystem(f.adapter,f.store,'fixture');assert.equal((await reloaded.unresolved()).length,0);const next=await reloaded.writeBatch([{path:'scratch/x',bytes:utf8.encode('x')}]);assert.equal(next.status,'SUCCEEDED');assert.equal((await reloaded.unresolved()).length,0,'no effect replay after verified bytes');});
+test('REM-R12 native readback keeps the verified receipt through a second lost acknowledgement',async t=>{
+  for(const committedReceipt of [false,true])await t.test(committedReceipt?'receipt committed before its lost acknowledgement':'receipt storage failed',async()=>{
+    const f=fixture(),path='src/recovered.txt',source=utf8.encode('verified original provider write');
+    const write=f.page.srcState.writeFile;
+    let invocations=0;
+    f.page.srcState.writeFile=(name,bytes)=>{
+      invocations++;
+      write(name,bytes);
+      throw new Error('Synthetic loss of the original provider acknowledgement.');
+    };
+    const attempts:string[]=[];
+    const set=f.store.set.bind(f.store);
+    f.store.set=async(key,value)=>{
+      if(key.startsWith(f.vfs.prefix+':journal:')&&value&&typeof value==='object'&&'state' in value){
+        attempts.push(String(value.state));
+        if(value.state==='SUCCEEDED'){
+          if(committedReceipt)await set(key,value);
+          throw new Error('Synthetic loss of the independently verified receipt write acknowledgement.');
+        }
+      }
+      await set(key,value);
+    };
+    const before=await f.vfs.snapshot();
+    const result=await f.vfs.writeBatch([{path,bytes:source}],before.revision);
+    const current=await f.vfs.snapshot();
+    assert.equal(invocations,1);
+    assert.deepEqual(f.files.get('recovered.txt'),source);
+    assert.equal(result.status,committedReceipt?'SUCCEEDED':'PARTIAL');
+    assert.equal(result.revision,current.revision);
+    assert.deepEqual(result.committed,[path]);
+    assert.equal(attempts.at(-1),'SUCCEEDED');
+    const [journalKey]=await f.store.list().then(keys=>keys.filter(key=>key.startsWith(f.vfs.prefix+':journal:')));
+    assert.ok(journalKey);
+    const journal=await f.store.get<{state:string;checkpointId:string;plannedPaths:Record<string,string>;inspectedRevision?:string}>(journalKey);
+    assert.ok(journal?.checkpointId);
+    assert.equal(journal.plannedPaths[path],await digest(source));
+    if(committedReceipt){
+      assert.equal(journal.state,'SUCCEEDED');
+      assert.equal(journal.inspectedRevision,current.revision);
+    }else{
+      assert.notEqual(journal.state,'SUCCEEDED');
+      f.store.set=set;
+      const restarted=new VirtualFileSystem(f.adapter,f.store,'fixture');
+      assert.equal((await restarted.reconcileRetained())[0]?.mode,'VERIFIED_INTENDED_BYTES');
+      assert.equal(invocations,1);
+    }
+  });
+});
 test('multi-file readback mismatch preserves manual edits and enumerates committed subset',async()=>{const f=fixture();const write=f.page.srcState.writeFile;f.page.srcState.writeFile=(path,bytes)=>{write(path,bytes);f.manualPjs('human concurrent');};const result=await f.vfs.writeBatch([{path:'index.html',bytes:utf8.encode('first')},{path:'src/new.txt',bytes:utf8.encode('second')}],(await f.vfs.snapshot()).revision);assert.equal(result.status,'PARTIAL');assert.deepEqual(result.committed,['index.html']);assert.equal(decodeText(await f.vfs.read('main.pjs')),'human concurrent');assert.equal((await f.vfs.unresolved()).length,1);});
 test('checkpoint restores complete source without Save and preserves new current snapshot',async()=>{const f=fixture();const cp=await f.vfs.checkpoint('baseline',true);await f.vfs.writeBatch([{path:'main.pjs',bytes:utf8.encode('changed')},{path:'scratch/new.txt',bytes:utf8.encode('new')}],(await f.vfs.snapshot()).revision);const result=await f.vfs.restore(cp.id,(await f.vfs.snapshot()).revision);assert.equal(result.status,'SUCCEEDED');assert.equal(decodeText(await f.vfs.read('main.pjs')),'animal\n  otter\n');await assert.rejects(f.vfs.read('scratch/new.txt'),rejectsCode('FILE_NOT_FOUND'));assert.ok((await f.vfs.checkpointList()).length>=3);});
 test('checkpoints reject another Draft identity',async()=>{const f=fixture();const cp=await f.vfs.checkpoint();f.switchDraft('other');await assert.rejects(f.vfs.restore(cp.id,(await f.vfs.snapshot()).revision),rejectsCode('BINDING_MISMATCH'));});
