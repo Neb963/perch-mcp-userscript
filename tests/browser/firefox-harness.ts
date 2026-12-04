@@ -7,7 +7,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
-import { Miniflare } from 'miniflare';
+import { Miniflare, type MiniflareOptions } from 'miniflare';
 import {unzipSync} from 'fflate';
 import { developmentFixtureFlags } from '../fixtures/optimization-client.js';
 import { encodeTarget } from '../../packages/contracts/src/target.js';
@@ -16,6 +16,7 @@ export const PUBLIC_ID = 'b95e4473dace29730b4433ad33b4c64c';
 export const DEVELOPMENT_PERMISSIONS = [
   'READ_SOURCE', 'WRITE_SOURCE', 'PREVIEW_CONTROL', 'PREVIEW_EXECUTE', 'COMPUTE', 'CAPTURE_PREVIEW',
 ] as const;
+interface BrowserPackagePaths {xpi:string;worker:string}
 
 export interface BrowserFixture {
   readonly mf: Miniflare;
@@ -31,7 +32,8 @@ export interface BrowserFixture {
   getBrowserConsoleErrors(): Promise<string[]>;
   getExtensionMeta(): Promise<{ id: string; version: string; permissions: string[]; active: boolean }>;
   openManager(): Promise<void>;
-  restartBrowser(afterStop?:()=>void): Promise<void>;
+  restartBrowser(afterStop?:()=>void|Promise<void>): Promise<void>;
+  replacePackages(paths:BrowserPackagePaths):Promise<void>;
   activateInManager(): Promise<{ initialState: string; activeState: string; debugText: string; recoveryText: string }>;
   approvePairingInManager(): Promise<string>;
   openEditor(url?: string): Promise<void>;
@@ -193,13 +195,20 @@ function freePort(): Promise<number> {
   });
 }
 
+async function packagedWorker(path:string):Promise<string>{
+  const worker=unzipSync(await readFile(path))['worker.mjs'];
+  if(!worker)throw new Error('The archived Worker package has no worker module.');
+  return new TextDecoder().decode(worker);
+}
+
 export async function createBrowserFixture(options: { devPixelsPerPx?: string; packagedWorker?: boolean;
+  packagePaths?:BrowserPackagePaths;
   failCompletion?: (receipt:unknown)=>boolean;
   nativeSaveFixture?: boolean;
   servePublicFixture?: (request:{method:string;path:string;body:string;hasCredentials:boolean})=>{
     status:number;type:string;body:string;
   } | Promise<{status:number;type:string;body:string}> } = {}): Promise<BrowserFixture> {
-  const xpiPath = resolve('dist/perch-mcp-firefox.xpi');
+  let xpiPath = resolve(options.packagePaths?.xpi??'dist/perch-mcp-firefox.xpi');
   await readFile(xpiPath);
   const tmp = await mkdtemp(join(tmpdir(), 'perch-ff-browser-'));
   const gatewayOrigin = 'https://capacity.test' as const;
@@ -208,8 +217,8 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
   let pairing: { adminCredential: string; executionCredential: string; browserInstallationId: string } | undefined;
   const gatewayHttpTrace: string[] = [];
 
-  const worker = options.packagedWorker
-    ? new TextDecoder().decode(unzipSync(await readFile('dist/perch-mcp-cloudflare.zip'))['worker.mjs']!)
+  const worker = options.packagedWorker||options.packagePaths
+    ? await packagedWorker(options.packagePaths?.worker??'dist/perch-mcp-cloudflare.zip')
     : (await build({
     entryPoints: ['apps/gateway/src/index.ts'],
     bundle: true,
@@ -220,7 +229,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
     external: ['cloudflare:*', 'node:*'],
     conditions: ['workerd', 'worker', 'browser'],
     })).outputFiles[0]!.text;
-  const mf = new Miniflare({
+  const workerOptions:MiniflareOptions={
     cf: false,
     outboundService: () => { throw new Error('OFFLINE_FIXTURE_NETWORK_DENIED'); },
     modules: true,
@@ -232,6 +241,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
       REGISTRY: { className: 'Registry', useSQLite: true },
       WORKSPACES: { className: 'Workspace', useSQLite: true },
     },
+    ...(options.packagePaths?{durableObjectsPersist:join(tmp,'worker-objects'),kvPersist:join(tmp,'worker-oauth')}:{}),
     bindings: {
       BOOTSTRAP_SECRET: bootstrap,
       RECOVERY_SECRET: recoverySecret,
@@ -241,7 +251,8 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
       ...developmentFixtureFlags,
       ...(options.nativeSaveFixture ? { NATIVE_ACTIONS_ENABLED: 'true' } : {}),
     },
-  });
+  };
+  const mf=new Miniflare(workerOptions);
   await mf.ready;
 
   execFileSync('openssl', [
@@ -605,7 +616,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
     await marionette('WebDriver:SwitchToWindow', { handle: prev });
     return text;
   };
-  return {
+  const fixture:BrowserFixture = {
     mf,
     bootstrap,
     recoverySecret,
@@ -648,6 +659,17 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
       await marionette('Marionette:SetContext', { value: 'content' });
       await marionette('WebDriver:SwitchToWindow', { handle: managerHandle });
     },
+    async replacePackages(paths) {
+      if(!options.packagePaths)throw new Error('Package replacement requires the retained-profile fixture.');
+      const nextXpi=resolve(paths.xpi);
+      await readFile(nextXpi);
+      const script=await packagedWorker(paths.worker);
+      await fixture.restartBrowser(async()=>{
+        await mf.setOptions({...workerOptions,script});
+        await mf.ready;
+        xpiPath=nextXpi;
+      });
+    },
     async restartBrowser(afterStop) {
       const oldFirefox = firefox;
       const exited = new Promise<void>((resolveExit) => {
@@ -674,7 +696,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
         if (killTimer !== undefined) clearTimeout(killTimer);
       }
       await new Promise((r) => setTimeout(r, 150));
-      afterStop?.();
+      await afterStop?.();
       await startFirefoxSession(true);
     },
     async getBrowserConsoleErrors() {
@@ -913,4 +935,5 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
       await rm(tmp, { recursive: true, force: true });
     },
   };
+  return fixture;
 }
