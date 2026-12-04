@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "f524cd6b9479000ef58763455fce73664f2ee6fe",
-    "tree": "60ab33c9c645abc01316798a947f54ae2303612a"
+    "commit": "4bb412b93bab8bb9fc548ea8df5bb75d554dc72a",
+    "tree": "4d2f60dac91fed56ce07b15d8878c5a545492aee"
   },
   "release": {
     "merged": false,
@@ -10481,7 +10481,8 @@
       "status": "partial_local_implementation_verified",
       "commits": [
         "5592cd466b676c1c14b482ac8e4cdc0b716beba2",
-        "93995b0291a8a15ea4b05262dc03c066bc154e37"
+        "93995b0291a8a15ea4b05262dc03c066bc154e37",
+        "94783cebaa4042e63f4de4acd4c479c67380b5ca"
       ],
       "regression_namespace": "REM-R19",
       "acceptance": "Crash after every cross-domain step, retry with the same/different payload, resolve two Holds on one page, rotate Activity beyond 1,000 rows, and resolve an eight-day-old Hold. Exact intent must converge once; conflicting intent rejects; evidence survives at least the documented post-resolution retention period. No native effect may run during resolution. Return a repeated cursor, a changing Registry revision and more than the page budget; recovery terminates explicitly and no journal is acknowledged by incomplete search.",
@@ -10491,7 +10492,7 @@
         "R15"
       ],
       "external_blocker": null,
-      "next_step": "Complete privileged journal/root CAS, verify exact original scope controls, and finish post-resolution retention and migration. Exercise the exact packaged two-Hold, restart, and stale-journal acceptance.",
+      "next_step": "Complete privileged journal/root CAS, local evidence retention after the Registry acknowledgement loss, authorized export retention, and historical application backfill by exact observation. Exercise packaged two-Hold, restart and stale-journal acceptance.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/index.ts",
@@ -10520,7 +10521,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Both Workerd authorities reproduced premature local application when the retired lease write failed on the preceding source. Registry now records the original decision, Workspace commits the original application and matching lease retirement in one transaction, and Registry subsequently marks that exact digest acknowledged. Two injected crash boundaries survive independent restarts. Replay leaves a replacement lease connected. Scoped exact Operation lookup replaces Workspace enumeration and Activity scanning. The Firefox controller continues after an unrelated stale journal. All 123 focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. Both Workerd authorities now persist normalized resolution fields and the first submitted evidence and revision when they differ. The original idempotency key and expected Registry revision remain authoritative. A compatible replay with another key observes the same decision without replacing the retained key. A different original expected revision or different canonical evidence is rejected. Firefox reuses the saved key and original request revision even after a lost response and Registry revision change. All 84 exact focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed.",
+        "observed": "Both Workerd authorities reproduced premature local application when the retired lease write failed on the preceding source. Registry now records the original decision, Workspace commits the original application and matching lease retirement in one transaction, and Registry subsequently marks that exact digest acknowledged. Two injected crash boundaries survive independent restarts. Replay leaves a replacement lease connected. Scoped exact Operation lookup replaces Workspace enumeration and Activity scanning. The Firefox controller continues after an unrelated stale journal. All 123 focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. Both Workerd authorities now persist normalized resolution fields and the first submitted evidence and revision when they differ. The original idempotency key and expected Registry revision remain authoritative. A compatible replay with another key observes the same decision without replacing the retained key. A different original expected revision or different canonical evidence is rejected. Firefox reuses the saved key and original request revision even after a lost response and Registry revision change. All 84 exact focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. Both Workerd authorities reproduced a lost exact command after ordinary Registry cleanup while the original Workspace resolution had never applied. Registry now holds the original decision and its exact notice outside ordinary expiry while Workspace application or sequenced source acknowledgement is pending. The initial resolution timestamp and any later source receipt deadline remain unchanged. Both Workerd modes survived eight days, a Registry restart and exact retry. After application was acknowledged, the expired ordinary record was collected. The broad group passed 89 of 90 checks. The Agent configuration SQL read counter failed in the grouped run and passed on the same isolated source. Typecheck, static mapping, clean artifacts and the isolated Worker dry run passed.",
         "runs": [
           {
             "file": "artifacts.log",
@@ -10662,6 +10663,96 @@
             "file": "typecheck.log",
             "bytes": 253,
             "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "fee5175568d9a30872bad08d1a255241bb5df69306d69c12a2708536ba164536",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "9528bbd92dc2bd1dee3a6e7b357f9b1227f13b8afcd5dde753d0f364ed3d59d5"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "83d2fab57ffec8aec09e9922de678ae430e6f30b837ba24fd53285e11ddd56ce"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 22687,
+            "sha256": "546ddc8bd719acf6744a28456ebaf506ac8a8d678d18021cadbff65394c0be13",
+            "counts": {
+              "tests": 90,
+              "pass": 89,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "isolated-config-read.log",
+            "bytes": 338,
+            "sha256": "928dc2990d5d94c7bea197ed428057163df9cd21bf44ab66fe1c278c15eb4eda",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "5c2bda84d46bb61436c1c5b92461547bbb03f441ed870881ae9857c96afe3e01"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "1a3e60f474ed7efeff8bb27ca125a39b5e0c474a643997e1288bd2b3ced9a2da"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r19-pending-retention-baseline.log",
+            "bytes": 2814,
+            "sha256": "a64e6e86eb317e575895d543c5e3bc2986a1405d4fe63ac6fe4441e637ead0fa",
+            "counts": {
+              "tests": 2,
+              "pass": 0,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r19-pending-retention-focused.log",
+            "bytes": 2245,
+            "sha256": "99d8213684d8ad3254fcf92acf0ed7d30112139c2a3592b31f4dfb1d8629abf1",
+            "counts": {
+              "tests": 4,
+              "pass": 4,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -10779,12 +10870,12 @@
         {
           "id": "R19.11",
           "requirement": "Start the ordinary post-resolution retention interval at resolution time and retain pending delivery/exports regardless of age.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R14, R15",
+          "status": "partial",
+          "commit_refs": "R19.commits",
+          "implementation_evidence": "Registry retains exact resolution and terminal notice during pending cross-domain delivery. Once both source and application acknowledgement allow expiry, the original resolution timestamp supplies the ordinary clock. Workspace and Firefox export retention still need the exact combined witness.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R19.verification",
+          "blocker": "Pending local and export retention, predecessor exact observation, and full packaged acceptance remain open.",
           "next_step": "R19.next_step"
         },
         {
@@ -11261,7 +11352,8 @@
         "65ae46abf2fa2e9976ed0b3904504f87520aac75",
         "042dedb16277df6a719781dd2190d8cc2d74f065",
         "aecae9258a4fca4ae1d3380b0a35c90e01a24569",
-        "b926f0f1dc39f9add83ba4c9d12c54789ddd0c8f"
+        "b926f0f1dc39f9add83ba4c9d12c54789ddd0c8f",
+        "4bb412b93bab8bb9fc548ea8df5bb75d554dc72a"
       ],
       "regression_namespace": "REM-R01",
       "acceptance": "Barrier tests must suspend every await, then Stop, replace the lease, navigate to the same URL with a new documentId, or change Binding. Assert one poll owner, zero stale status writes, zero new claims/effects from the old generation, and no release of the replacement lease. Failed preflight must leave an otherwise valid existing VFS usable. Malformed expiry must fail closed. Run Port/restart cases in packaged Firefox. Start 2-20 concurrent broker rebind requests, suspend the first, replace the session, then settle each request and Port callback; exactly one eligible session binds, and the replacement lease is never released.",
@@ -11270,7 +11362,7 @@
         "R14"
       ],
       "external_blocker": "Local Firefox content process crashes in the sandbox. Exact packaged checks are still required; isolated GitHub Actions qualification is available.",
-      "next_step": "Complete the packaged concurrent Port ownership, stale preflight and receipt-only teardown matrix. Registered and unpublished navigation passed in exact Firefox at 7c7ef6d. The source fixtures cover explicit negative release, failed suppression and suppression acknowledged by the background but lost to the content side.",
+      "next_step": "Execute the exact packaged concurrent Port ownership, stale preflight and receipt-only teardown schedule. Active and unpublished local shutdown now require affirmative exact original release. Recheck stored scope after replacement, worker restart and overtaken claims.",
       "baseline_source_locations": [
         {
           "path": "apps/extension/src/controller.ts",
@@ -11303,7 +11395,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open. The new controller barriers reproduced a post-retirement claim and a false connecting status across failed overlapping preflights. The repair fences the captured connection generation before the first await and preserves the working status during preflight. All 102 focused controller, background, Port and outbox controls passed. The new controls reproduced missing warnings on a late claim release and a lost unpublished claim when the privileged message sender or pairing changed. The controller now records the original Epoch and leaves replacement status alone. The background sends only the exact old lease credential to its already verified original origin, using a fixed route with redirects rejected. A mismatched receipt causes no release. All 36 combined and seven final focused checks passed, as did typecheck. The new packaged fixture holds the Worker response after it commits the original lease, navigates the original document away, then verifies release and a distinct replacement Epoch. Typecheck passed. Exact Firefox execution remains pending. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted. Workerd rejected reattempting a committed original lease release after the response was lost. An exact release now confirms the existing retired lease under its own credential, scope and retention period. Initial release moves lease metadata atomically. Both real Workerd storage authorities demonstrated a 409 baseline, then an exact successful retry and a still-polling replacement. Foreign credentials and stale poll remain denied. All 71 focused tests and typecheck passed. The packaged navigation test now checks the registered Firefox Port after the unpublished-claim case. It blocks only the replacement document’s controller release and verifies an exact background release before opening the same editor URL at a third Epoch. Typecheck passed. Hosted execution remains necessary. Authenticated hosted run 47405778518 at exact a32659b passed the sealed browser case. The packaged original-document navigation proved exact release of an unpublished claim and subsequent connection. Run 47414049770 passed the actual Firefox navigation release of both the unpublished claim and the registered exact privileged-background lease. The fixture blocks the controller release. It observes privileged retirement and cannot distinguish the Port callback from explicit background unbind on the wire. The isolated Port tests cover that distinction. A delayed explicit teardown previously succeeded after the Port removed the local session even when the Gateway release failed. The background shares the exact per-document original lease release result with authenticated teardown callers and requires HTTP success with ok:true. The negative HTTP 200, HTTP 503 and lost transport cases all report unconfirmed. The original Port release remains active when it cannot send a suppression acknowledgement. The original-scope regression failed on the preceding source. All 125 exact focused tests, including the nine privileged Firefox runtime controls, typecheck, static mapping, clean package verification and the isolated Worker dry run passed. The independent baseline delivered suppression to the original background Port but lost its acknowledgement on the content side. The failed transfer abandoned the captured token and issued no exact release. The repaired transfer explicitly retires that token and closes its Port before propagating failure. The regression observes exactly one original release and no replacement claim. Ninety-four focused controller, privileged runtime and recovery tests passed. Typecheck, static mapping, clean package checks and isolated Worker dry run passed.",
+        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open. The new controller barriers reproduced a post-retirement claim and a false connecting status across failed overlapping preflights. The repair fences the captured connection generation before the first await and preserves the working status during preflight. All 102 focused controller, background, Port and outbox controls passed. The new controls reproduced missing warnings on a late claim release and a lost unpublished claim when the privileged message sender or pairing changed. The controller now records the original Epoch and leaves replacement status alone. The background sends only the exact old lease credential to its already verified original origin, using a fixed route with redirects rejected. A mismatched receipt causes no release. All 36 combined and seven final focused checks passed, as did typecheck. The new packaged fixture holds the Worker response after it commits the original lease, navigates the original document away, then verifies release and a distinct replacement Epoch. Typecheck passed. Exact Firefox execution remains pending. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted. Workerd rejected reattempting a committed original lease release after the response was lost. An exact release now confirms the existing retired lease under its own credential, scope and retention period. Initial release moves lease metadata atomically. Both real Workerd storage authorities demonstrated a 409 baseline, then an exact successful retry and a still-polling replacement. Foreign credentials and stale poll remain denied. All 71 focused tests and typecheck passed. The packaged navigation test now checks the registered Firefox Port after the unpublished-claim case. It blocks only the replacement document’s controller release and verifies an exact background release before opening the same editor URL at a third Epoch. Typecheck passed. Hosted execution remains necessary. Authenticated hosted run 47405778518 at exact a32659b passed the sealed browser case. The packaged original-document navigation proved exact release of an unpublished claim and subsequent connection. Run 47414049770 passed the actual Firefox navigation release of both the unpublished claim and the registered exact privileged-background lease. The fixture blocks the controller release. It observes privileged retirement and cannot distinguish the Port callback from explicit background unbind on the wire. The isolated Port tests cover that distinction. A delayed explicit teardown previously succeeded after the Port removed the local session even when the Gateway release failed. The background shares the exact per-document original lease release result with authenticated teardown callers and requires HTTP success with ok:true. The negative HTTP 200, HTTP 503 and lost transport cases all report unconfirmed. The original Port release remains active when it cannot send a suppression acknowledgement. The original-scope regression failed on the preceding source. All 125 exact focused tests, including the nine privileged Firefox runtime controls, typecheck, static mapping, clean package verification and the isolated Worker dry run passed. The independent baseline delivered suppression to the original background Port but lost its acknowledgement on the content side. The failed transfer abandoned the captured token and issued no exact release. The repaired transfer explicitly retires that token and closes its Port before propagating failure. The regression observes exactly one original release and no replacement claim. Ninety-four focused controller, privileged runtime and recovery tests passed. Typecheck, static mapping, clean package checks and isolated Worker dry run passed. Synthetic controls showed HTTP 200 ok:false was accepted for both controller Pause and an unpublished background claim. A distinct old credential could be passed to a replacement Gateway configuration. The Browser controller now binds lease requests and response projection to the original pairing. The unpublished claim cleanup still uses the original captured origin, and both release routes require explicit ok:true. Exact controls passed for affirmative Pause, explicit refusal, stale in-flight polling, replacement pairing, background navigation and blocked Gateway transition. All 70 focused runtime and 17 receipt-only outbox cases passed. Typecheck, static mapping, clean artifacts and the isolated Worker dry run passed.",
         "runs": [
           {
             "file": "r01-current-focused.tap",
@@ -11799,6 +11891,83 @@
             "file": "r01-port-lost-suppression-typecheck.log",
             "bytes": 253,
             "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "700be509b29730c4545dedb0f3ace7f95e1c8c001296788151a742b7c0cd4382",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "1425ae39d4430ab26ab15b6cf2139d26363e5626b3658cae04e1ed3efa71e8a5"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "83d2fab57ffec8aec09e9922de678ae430e6f30b837ba24fd53285e11ddd56ce"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 15069,
+            "sha256": "15aedb494af1a4d79564d1fdfb030798939080fed09000e9324f1764368f2b78",
+            "counts": {
+              "tests": 70,
+              "pass": 70,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "receipt-only-outbox.log",
+            "bytes": 3896,
+            "sha256": "f371c647a58b53669a8e53a7653230362c49487b5272f42e0c6a843477128775",
+            "counts": {
+              "tests": 17,
+              "pass": 17,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "525f7c5e6c3756829edf7915a613267628e7d000191ad15b85bcb86e81ddbfa2"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "0bc133693f839e628f94b7e31eb69881b761e823f0952c67f01385b2671c60e5"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r01-affirmative-release-baseline.log",
+            "bytes": 4348,
+            "sha256": "84f5730edfbf79a0f4dfe0fa24a6c561e2abf6173248a146930970f2084bfd17",
+            "counts": {
+              "tests": 9,
+              "pass": 4,
+              "fail": 5,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -11808,7 +11977,7 @@
           "requirement": "Represent each attempt/session by one immutable generation, documentId, Workspace/Binding/Epoch, lease identity and AbortController.",
           "status": "partial",
           "commit_refs": "R01.commits",
-          "implementation_evidence": "apps/extension/src/controller.ts and pending complete ConnectionSession",
+          "implementation_evidence": "apps/extension/src/controller.ts and pending complete ConnectionSession Lease traffic and response projection now enforce the captured original pairing. An explicit negative release acknowledgement is recorded by the controller and unpublished-claim background cleanup.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R01.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -11819,7 +11988,7 @@
           "requirement": "Capture it in every poll, renew, timer, snapshot, reconnect, bootstrap and Port callback.",
           "status": "partial",
           "commit_refs": "R01.commits",
-          "implementation_evidence": "apps/extension/src/controller.ts poll and renew",
+          "implementation_evidence": "apps/extension/src/controller.ts poll and renew Lease traffic and response projection now enforce the captured original pairing. An explicit negative release acknowledgement is recorded by the controller and unpublished-claim background cleanup.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R01.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -12006,7 +12175,7 @@
           "requirement": "A stale operation may settle only its original completion evidence. A terminal release/unbind failure remains an explicit recovery warning and cannot publish a connected state.",
           "status": "partial",
           "commit_refs": "R01.commits",
-          "implementation_evidence": "apps/extension/src/controller.ts release diagnostics and apps/extension/src/completion-outbox.ts The background retires a validated unpublished claim only against its captured origin, and the controller reports unconfirmed stale release under the captured Epoch. Gateway exact release retries check the retained original lease and perform no replacement-lease mutation. Explicit unbind and Port disconnect now share the same exact release confirmation. A negative or missing response surfaces LEASE_RELEASE_UNCONFIRMED. Lost suppression acknowledgement now triggers an explicit release of the original captured token and closes its Port. The independent previous implementation issued no release for the same schedule.",
+          "implementation_evidence": "apps/extension/src/controller.ts release diagnostics and apps/extension/src/completion-outbox.ts The background retires a validated unpublished claim only against its captured origin, and the controller reports unconfirmed stale release under the captured Epoch. Gateway exact release retries check the retained original lease and perform no replacement-lease mutation. Explicit unbind and Port disconnect now share the same exact release confirmation. A negative or missing response surfaces LEASE_RELEASE_UNCONFIRMED. Lost suppression acknowledgement now triggers an explicit release of the original captured token and closes its Port. The independent previous implementation issued no release for the same schedule. Lease traffic and response projection now enforce the captured original pairing. An explicit negative release acknowledgement is recorded by the controller and unpublished-claim background cleanup.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R01.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -13700,7 +13869,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Both Workerd authorities now return exact cancellation state and the original deadline with a scoped RUNNING acknowledgement. The controller stops before tool execution or the first permit when that acknowledgement requests cancellation. A proven undispatched cancellation durably stores CANCELLED/NONE, its canonical digest and fixed error code in the original Operation. Admission and the durable permit-attempt write distinguish exact non-exposure from an ambiguous historical attempt. The original controller baseline invoked a tool after the simulated cancellation acknowledgement. Both Workerd baselines omitted the control state. The first repair incorrectly denied a legacy known non-exposure interleave. The corrected regressions verified both the legacy interleave and the historical ambiguous restart. All 142 exact focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed.",
+        "observed": "Both Workerd authorities now return exact cancellation state and the original deadline with a scoped RUNNING acknowledgement. The controller stops before tool execution or the first permit when that acknowledgement requests cancellation. A proven undispatched cancellation durably stores CANCELLED/NONE, its canonical digest and fixed error code in the original Operation. Admission and the durable permit-attempt write distinguish exact non-exposure from an ambiguous historical attempt. The original controller baseline invoked a tool after the simulated cancellation acknowledgement. Both Workerd baselines omitted the control state. The first repair incorrectly denied a legacy known non-exposure interleave. The corrected regressions verified both the legacy interleave and the historical ambiguous restart. All 142 exact focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. All 1,390 offline case identities and result digests matched the exact manifest independently. The unfiltered run passed 1,388 and failed two cases. The former rollover fixture expected rejection at a now-supported total of 265. An original scoped predecessor with missing exposure metadata was incorrectly treated as proven unexposed after a lost permit acknowledgement. The 30-minute soak completed 6,580 Operations across 20 sessions with no failures. Read p95 was 1,160.0 ms and queue rejection took 26.3 ms. The strict offline audit rejected acceptance.",
         "runs": [
           {
             "file": "typecheck.log",
@@ -13783,6 +13952,39 @@
               "todo": 0,
               "pass": 141
             }
+          },
+          {
+            "file": "full-offline.log",
+            "bytes": 343731,
+            "sha256": "c69f43605ea1cd0f993a4f0127df0dd2b53b77cf493ace789c07e015fdb3ff45",
+            "counts": {
+              "tests": 1390,
+              "pass": 1388,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "offline.json",
+            "bytes": 447781,
+            "sha256": "41d7913234df45effea8554eaf10cd3a2091ced120ffa77f4d665ff603b8fb60"
+          },
+          {
+            "file": "offline-manifest.json",
+            "bytes": 484295,
+            "sha256": "9bbb5f0b87de25e857cf1bad7a727b46afe32c130254676bf5bb5b4b51465b67"
+          },
+          {
+            "file": "independent-offline.json",
+            "bytes": 455,
+            "sha256": "be2a83460bbb67ef29578c03e36814aff7879dadf7158e48d27ae5a6bb205450"
+          },
+          {
+            "file": "strict-offline-recheck.json",
+            "bytes": 254324,
+            "sha256": "36ccff02e8ead1b7fbb2f3589608cb68ac792a2f23ed12a61af468ac573d00e6"
           }
         ]
       },
@@ -27480,8 +27682,11 @@
       "tree": "1ea1bfd4847d3e7e0483ec70a8858bad8d0aa0f7",
       "name": "qualify_original_operation_cancellation_acknowledgement",
       "offline": {
-        "status": "unfinalized",
-        "evidence": "Both Workerd authorities now return exact cancellation state and the original deadline with a scoped RUNNING acknowledgement. The controller stops before tool execution or the first permit when that acknowledgement requests cancellation. A proven undispatched cancellation durably stores CANCELLED/NONE, its canonical digest and fixed error code in the original Operation. Admission and the durable permit-attempt write distinguish exact non-exposure from an ambiguous historical attempt. The original controller baseline invoked a tool after the simulated cancellation acknowledgement. Both Workerd baselines omitted the control state. The first repair incorrectly denied a legacy known non-exposure interleave. The corrected regressions verified both the legacy interleave and the historical ambiguous restart. All 142 exact focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. A full exact offline run was started."
+        "status": "failed",
+        "tests": 1390,
+        "passed": 1388,
+        "failed": 2,
+        "evidence": "All 1,390 offline case identities and result digests matched the exact manifest independently. The unfiltered run passed 1,388 and failed two cases. The former rollover fixture expected rejection at a now-supported total of 265. An original scoped predecessor with missing exposure metadata was incorrectly treated as proven unexposed after a lost permit acknowledgement. The 30-minute soak completed 6,580 Operations across 20 sessions with no failures. Read p95 was 1,160.0 ms and queue rejection took 26.3 ms. The strict offline audit rejected acceptance."
       },
       "browser": {
         "status": "unfinalized",
@@ -27570,6 +27775,39 @@
             "todo": 0,
             "pass": 141
           }
+        },
+        {
+          "file": "full-offline.log",
+          "bytes": 343731,
+          "sha256": "c69f43605ea1cd0f993a4f0127df0dd2b53b77cf493ace789c07e015fdb3ff45",
+          "counts": {
+            "tests": 1390,
+            "pass": 1388,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "offline.json",
+          "bytes": 447781,
+          "sha256": "41d7913234df45effea8554eaf10cd3a2091ced120ffa77f4d665ff603b8fb60"
+        },
+        {
+          "file": "offline-manifest.json",
+          "bytes": 484295,
+          "sha256": "9bbb5f0b87de25e857cf1bad7a727b46afe32c130254676bf5bb5b4b51465b67"
+        },
+        {
+          "file": "independent-offline.json",
+          "bytes": 455,
+          "sha256": "be2a83460bbb67ef29578c03e36814aff7879dadf7158e48d27ae5a6bb205450"
+        },
+        {
+          "file": "strict-offline-recheck.json",
+          "bytes": 254324,
+          "sha256": "36ccff02e8ead1b7fbb2f3589608cb68ac792a2f23ed12a61af468ac573d00e6"
         }
       ],
       "artifacts": {
@@ -28160,6 +28398,215 @@
           }
         }
       ]
+    },
+    {
+      "commit": "94783cebaa4042e63f4de4acd4c479c67380b5ca",
+      "tree": "2623b73917a6fa7a324fc85536b1652e34538b3e",
+      "name": "retain_pending_resolution_through_registry_cleanup",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Both Workerd authorities reproduced a lost exact command after ordinary Registry cleanup while the original Workspace resolution had never applied. Registry now holds the original decision and its exact notice outside ordinary expiry while Workspace application or sequenced source acknowledgement is pending. The initial resolution timestamp and any later source receipt deadline remain unchanged. Both Workerd modes survived eight days, a Registry restart and exact retry. After application was acknowledged, the expired ordinary record was collected. The broad group passed 89 of 90 checks. The Agent configuration SQL read counter failed in the grouped run and passed on the same isolated source. Typecheck, static mapping, clean artifacts and the isolated Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged acceptance remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1577,
+          "sha256": "fee5175568d9a30872bad08d1a255241bb5df69306d69c12a2708536ba164536",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "9528bbd92dc2bd1dee3a6e7b357f9b1227f13b8afcd5dde753d0f364ed3d59d5"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "83d2fab57ffec8aec09e9922de678ae430e6f30b837ba24fd53285e11ddd56ce"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 22687,
+          "sha256": "546ddc8bd719acf6744a28456ebaf506ac8a8d678d18021cadbff65394c0be13",
+          "counts": {
+            "tests": 90,
+            "pass": 89,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "isolated-config-read.log",
+          "bytes": 338,
+          "sha256": "928dc2990d5d94c7bea197ed428057163df9cd21bf44ab66fe1c278c15eb4eda",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "5c2bda84d46bb61436c1c5b92461547bbb03f441ed870881ae9857c96afe3e01"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "1a3e60f474ed7efeff8bb27ca125a39b5e0c474a643997e1288bd2b3ced9a2da"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "r19-pending-retention-baseline.log",
+          "bytes": 2814,
+          "sha256": "a64e6e86eb317e575895d543c5e3bc2986a1405d4fe63ac6fe4441e637ead0fa",
+          "counts": {
+            "tests": 2,
+            "pass": 0,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r19-pending-retention-focused.log",
+          "bytes": 2245,
+          "sha256": "99d8213684d8ad3254fcf92acf0ed7d30112139c2a3592b31f4dfb1d8629abf1",
+          "counts": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "3af969ed154a1f89b02e1c62576a07d0a94fcf4083906566b70ba633620fe27f",
+        "worker_zip_sha256": "e45c93f63cccd33caa692bf4edf501daf419f63d71f429db322393893571e221",
+        "knowledge_zip_sha256": "3514cef48fd9decdea2ae8c2728467312c0c7ecd77f8ad0f1be9e62042e77288"
+      }
+    },
+    {
+      "commit": "4bb412b93bab8bb9fc548ea8df5bb75d554dc72a",
+      "tree": "4d2f60dac91fed56ce07b15d8878c5a545492aee",
+      "name": "fence_lease_traffic_and_affirmative_release_to_original_pairing",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Synthetic controls showed HTTP 200 ok:false was accepted for both controller Pause and an unpublished background claim. A distinct old credential could be passed to a replacement Gateway configuration. The Browser controller now binds lease requests and response projection to the original pairing. The unpublished claim cleanup still uses the original captured origin, and both release routes require explicit ok:true. Exact controls passed for affirmative Pause, explicit refusal, stale in-flight polling, replacement pairing, background navigation and blocked Gateway transition. All 70 focused runtime and 17 receipt-only outbox cases passed. Typecheck, static mapping, clean artifacts and the isolated Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged acceptance remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1577,
+          "sha256": "700be509b29730c4545dedb0f3ace7f95e1c8c001296788151a742b7c0cd4382",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "1425ae39d4430ab26ab15b6cf2139d26363e5626b3658cae04e1ed3efa71e8a5"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "83d2fab57ffec8aec09e9922de678ae430e6f30b837ba24fd53285e11ddd56ce"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 15069,
+          "sha256": "15aedb494af1a4d79564d1fdfb030798939080fed09000e9324f1764368f2b78",
+          "counts": {
+            "tests": 70,
+            "pass": 70,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "receipt-only-outbox.log",
+          "bytes": 3896,
+          "sha256": "f371c647a58b53669a8e53a7653230362c49487b5272f42e0c6a843477128775",
+          "counts": {
+            "tests": 17,
+            "pass": 17,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "525f7c5e6c3756829edf7915a613267628e7d000191ad15b85bcb86e81ddbfa2"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "0bc133693f839e628f94b7e31eb69881b761e823f0952c67f01385b2671c60e5"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        },
+        {
+          "file": "r01-affirmative-release-baseline.log",
+          "bytes": 4348,
+          "sha256": "84f5730edfbf79a0f4dfe0fa24a6c561e2abf6173248a146930970f2084bfd17",
+          "counts": {
+            "tests": 9,
+            "pass": 4,
+            "fail": 5,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "5366f2caa961e93eccf419936deb3d0faa6ae7aea2705e24119480c1feb117bc",
+        "worker_zip_sha256": "bbdae7897d9f31f04a13a061a9112aa47664e5810b4f375f37b0602bbf0b8387",
+        "knowledge_zip_sha256": "6996c549f2ce4240c2a9085f6989db2346ef46eaf7cb95d2dc0ff19fc5fb0a06"
+      }
     }
   ],
   "finding_inventory": {
