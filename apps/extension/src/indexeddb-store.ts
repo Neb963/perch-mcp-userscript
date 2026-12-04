@@ -1,7 +1,7 @@
 import type { TransactionFence } from './local-authority.js';
 import { BrowserError, digest, utf8, type KeyValueStore } from "./native-types.js";
 import {checkpointRetentionKeys,planCheckpointRetirement,checkpointPinKeys,checkpointPinValue} from "./checkpoint-retention.js";
-import {bindingOrphanMetadataKeys,bindingRootPublication,planBindingOrphanCollection} from "./binding-storage.js";
+import {bindingOrphanMetadataKeys,bindingRootPublication,planBindingOrphanCollection,verifyBindingChunk} from "./binding-storage.js";
 import {collectReconciledStageProof} from './historical-recovery.js';
 import {transferRetentionKeys,planTransferRetention} from "./transfer-retention.js";
 import {operationRetentionKeys,planOperationRetention,type OperationRetentionPlan} from "./operation-retention.js";
@@ -383,15 +383,27 @@ export class FirefoxIndexedDbStore implements KeyValueStore {
     const bindingKeys=(keys:readonly string[])=>keys.filter(key=>key.startsWith(bindingPrefix+':epoch:')).sort();
     const snapshot=bindingKeys(await this.list());
     const proof=await collectReconciledStageProof(this,bindingPrefix+':epoch:'+epoch,snapshot);
+    const retained=new Map<string,unknown>();
+    for(const key of bindingOrphanMetadataKeys(snapshot,bindingPrefix,epoch))retained.set(key,await this.get(key));
+    const candidates=planBindingOrphanCollection(snapshot,retained,bindingPrefix,epoch,proof?.stages);
+    if(!candidates.length)return 0;
+    const verified=new Map<string,unknown>();
+    for(const key of candidates){
+      const raw=await this.get(key);
+      await verifyBindingChunk(key,raw);
+      verified.set(key,raw);
+    }
+    const comparedKeys=[...candidates,...(proof?proof.values.keys():[])];
     return this.maintainBindingRecords(bindingPrefix,keys=>{
       const metadata=bindingOrphanMetadataKeys(keys,bindingPrefix,epoch);
-      if(!proof)return metadata;
       const present=new Set(keys);
-      return [...new Set([...metadata,...[...proof.values.keys()].filter(key=>present.has(key))])];
+      return [...new Set([...metadata,...comparedKeys.filter(key=>present.has(key))])];
     },(keys,records)=>{
       const exact=proof&&JSON.stringify(snapshot)===JSON.stringify(bindingKeys(keys))&&
         [...proof.values].every(([key,value])=>JSON.stringify(records.get(key))===JSON.stringify(value));
-      return {deletes:planBindingOrphanCollection(keys,records,bindingPrefix,epoch,exact?proof.stages:undefined),updates:new Map()};
+      const current=planBindingOrphanCollection(keys,records,bindingPrefix,epoch,exact?proof.stages:undefined);
+      const unchanged=current.every(key=>verified.has(key)&&records.get(key)===verified.get(key));
+      return {deletes:unchanged?current:[],updates:new Map()};
     },32,1,fence);
   }
   async pruneBindingOperations(bindingPrefix:string,epoch:number,fence?:TransactionFence):Promise<number>{

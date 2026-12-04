@@ -421,21 +421,22 @@ test("strict orphan collection marks all retained Epoch roots stages and adoptab
  const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory);
  const prefix="perch:binding-v2:inst:workspace:1:2:"+"a".repeat(64);
  const key=(epoch:number,suffix:string)=>prefix+":epoch:"+epoch+":"+suffix;
- const digest=(i:number)=>i.toString(16).padStart(64,"0");
- const chunk=(epoch:number,i:number)=>key(epoch,"chunk:"+digest(i)+":1");
+ const hashes=await Promise.all(Array.from({length:101},(_,i)=>digest(Uint8Array.of(i))));
+ const encoded=(i:number)=>bytesToBase64(Uint8Array.of(i));
+ const chunk=(epoch:number,i:number)=>key(epoch,"chunk:"+hashes[i]+":1");
  const root=(i:number,epoch:number)=>({version:3,sourceHash:"b".repeat(64),sourceBytes:100,fields:{},files:{
-   "scratch/a":{sha256:digest(i),bytes:1,chunks:[{sha256:digest(i),bytes:1,epoch}]}}});
- for(const [epoch,i] of [[1,1],[1,2],[2,3],[1,4],[2,5]] as const)await store.set(chunk(epoch,i),"AQ==");
+   "scratch/a":{sha256:hashes[i],bytes:1,chunks:[{sha256:hashes[i],bytes:1,epoch}]}}});
+ for(const [epoch,i] of [[1,1],[1,2],[2,3],[1,4],[2,5]] as const)await store.set(chunk(epoch,i),encoded(i));
  await store.set(key(2,"root:local"),root(1,1));
  await store.set(key(1,"root:checkpoint:11111111-1111-4111-8111-111111111111"),root(2,1));
  const stage="stage:22222222-2222-4222-8222-222222222222";
  await store.set(key(1,stage),{objectName:"local",root:root(4,1)});
- await store.set(key(2,"adoptable"),[digest(3)+":1"]);
+ await store.set(key(2,"adoptable"),[hashes[3]+":1"]);
  const currentStage=key(2,stage);
  await store.set(currentStage,{objectName:"local",root:root(5,2),previous:root(1,1),previousEpoch:1});
- for(let i=10;i<45;i++)await store.set(chunk(i%2+1,i),"AQ==");
- const foreign="perch:binding-v2:inst:other:1:2:"+"a".repeat(64)+":epoch:1:chunk:"+digest(100)+":1";
- await store.set(foreign,"AQ==");
+ for(let i=10;i<45;i++)await store.set(chunk(i%2+1,i),encoded(i));
+ const foreign="perch:binding-v2:inst:other:1:2:"+"a".repeat(64)+":epoch:1:chunk:"+hashes[100]+":1";
+ await store.set(foreign,encoded(100));
  assert.equal(await store.collectBindingOrphans(prefix,2),0,"Current stage fences sweep");
  await store.delete(currentStage);
  // Former current stage chunk now orphaned: 36 total.
@@ -444,24 +445,30 @@ test("strict orphan collection marks all retained Epoch roots stages and adoptab
  assert.deepEqual(h.meta.get("usage"),before);
  assert.equal(await store.collectBindingOrphans(prefix,2),32);
  assert.equal(await store.collectBindingOrphans(prefix,2),4);
- for(const [epoch,i] of [[1,1],[1,2],[2,3],[1,4]] as const)assert.equal(await store.get(chunk(epoch,i)),"AQ==");
+ for(const [epoch,i] of [[1,1],[1,2],[2,3],[1,4]] as const)assert.equal(await store.get(chunk(epoch,i)),encoded(i));
  assert.equal(await store.get(chunk(2,5)),undefined);
- assert.equal(await store.get(foreign),"AQ==");
+ assert.equal(await store.get(foreign),encoded(100));
  assert.equal(await store.collectBindingOrphans(prefix,2),0);
  // Unknown retained metadata must not be interpreted by an older collector.
  const unknown=key(1,"future-proof:manifest");
  await store.set(unknown,{reference:chunk(2,51)});
- await store.set(chunk(2,51),"AQ==");
+ await store.set(chunk(2,51),encoded(51));
  await assert.rejects(store.collectBindingOrphans(prefix,2),{code:"STORAGE_CORRUPT"});
  assert.deepEqual(await store.get(unknown),{reference:chunk(2,51)});
- assert.equal(await store.get(chunk(2,51)),"AQ==");
+ assert.equal(await store.get(chunk(2,51)),encoded(51));
  await store.delete(unknown);
  assert.equal(await store.collectBindingOrphans(prefix,2),1);
+ // A valid key paired with different bytes cannot prove an ordinary orphan.
+ await store.set(chunk(2,50),encoded(19));
+ await store.set(chunk(2,51),encoded(51));
+ await assert.rejects(store.collectBindingOrphans(prefix,2),{code:"STORAGE_CORRUPT"});
+ assert.equal(await store.get(chunk(2,50)),encoded(19));
+ assert.equal(await store.get(chunk(2,51)),encoded(51));
  // A missing marked chunk blocks deletion of even known orphan bytes.
- await store.set(chunk(2,50),"AQ==");
+ await store.set(chunk(2,50),encoded(50));
  await store.delete(chunk(1,1));
  await assert.rejects(store.collectBindingOrphans(prefix,2));
- assert.equal(await store.get(chunk(2,50)),"AQ==");
+ assert.equal(await store.get(chunk(2,50)),encoded(50));
 });
 
 test("orphan collection requires an unchanged stage acknowledgement and preserves both verified manifests",async()=>{
@@ -473,11 +480,16 @@ test("orphan collection requires an unchanged stage acknowledgement and preserve
  const ackKey=scope.epochPrefix+":stage-ack:"+stageId;
  class RacingStore extends FirefoxIndexedDbStore {
    corruptOnRead=false;
+   replaceChunkOnRead?:string;
    override async get<T>(key:string):Promise<T|undefined>{
      const value=await super.get<T>(key);
      if(this.corruptOnRead&&key===ackKey){
        this.corruptOnRead=false;
        await this.set(key,{...value,stageDigest:"0".repeat(64)});
+     }
+     if(this.replaceChunkOnRead===key){
+       this.replaceChunkOnRead=undefined;
+       await this.set(key,"AAAA");
      }
      return value;
    }
@@ -511,6 +523,10 @@ test("orphan collection requires an unchanged stage acknowledgement and preserve
  assert.equal(await objects.collectOrphans(),0);
  assert.equal(await store.get(orphanKey),bytesToBase64(unrelated));
  await store.set(priorKey,bytesToBase64(prior));
+ store.replaceChunkOnRead=orphanKey;
+ assert.equal(await objects.collectOrphans(),0);
+ assert.equal(await store.get(orphanKey),"AAAA");
+ await store.set(orphanKey,bytesToBase64(unrelated));
 
  assert.equal(await objects.collectOrphans(),1);
  assert.equal(await store.get(orphanKey),undefined);

@@ -159,6 +159,18 @@ function blobKey(bindingPrefix: string, ref: ChunkRef, epoch: number) {
   return `${bindingPrefix}:epoch:${ref.epoch ?? epoch}:chunk:${ref.sha256}:${ref.bytes}`;
 }
 
+export async function verifyBindingChunk(key:string,raw:unknown):Promise<Uint8Array>{
+  const address=/:chunk:([a-f0-9]{64}):([1-9][0-9]{0,5})$/.exec(key);
+  const length=Number(address?.[2]);
+  if(!address||length>chunkSize||typeof raw!=='string'||raw.length!==4*Math.ceil(length/3))
+    return failCorrupt('Binding chunk is missing or has the wrong length.');
+  let bytes:Uint8Array;
+  try{bytes=base64ToBytes(raw);}catch{return failCorrupt('Binding chunk encoding is invalid.');}
+  if(bytes.length!==length||await digest(bytes)!==address[1]||bytesToBase64(bytes)!==raw)
+    return failCorrupt('Binding chunk digest or encoding differs.');
+  return bytes;
+}
+
 function readOnlyScope(epochPrefix: string): ObjectScope {
   const parts = /^(perch:binding-v2:[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128}:(0|[1-9]\d{0,15}):(0|[1-9]\d{0,15}):[a-f0-9]{64}):epoch:([1-9]\d{0,15})$/.exec(epochPrefix);
   const epoch = Number(parts?.[4]);
@@ -292,13 +304,8 @@ export class BoundObjectStore {
     return this.prefix + 'root:' + name;
   }
   private async readChunk(ref: ChunkRef, epoch: number): Promise<Uint8Array> {
-    const raw = await this.store.get<string>(blobKey(this.scope.bindingPrefix, ref, epoch));
-    if (typeof raw !== 'string' || raw.length !== 4 * Math.ceil(ref.bytes / 3))
-      return failCorrupt('Binding chunk is missing or has the wrong length.');
-    const bytes = base64ToBytes(raw);
-    if (bytes.length !== ref.bytes || await digest(bytes) !== ref.sha256 || bytesToBase64(bytes) !== raw)
-      return failCorrupt('Binding chunk digest or encoding differs.');
-    return bytes;
+    const key=blobKey(this.scope.bindingPrefix,ref,epoch);
+    return verifyBindingChunk(key,await this.store.get(key));
   }
   private async readRoot({root, epoch}: RootLocation): Promise<Uint8Array> {
     if (root.sourceBytes > this.maxBytes) return failCorrupt('Binding manifest exceeds its byte limit.');
