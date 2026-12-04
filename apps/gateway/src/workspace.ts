@@ -2055,7 +2055,10 @@ export class Workspace {
         if(!definitelyUnexposed(op))
           throw new ApiError('CONFLICT','A prior dispatch exposure needs reconciliation.',409);
         delete op.dispatchBlockedReason;
-        op.dispatchExposure='UNEXPOSED';
+        // A retained scoped predecessor must keep its missing exposure stamp
+        // until this exact attempt has a positive local boundary observation.
+        // Unscoped writers still need a stamp for pre-permit cancellation.
+        if(op.dispatchExposure!==undefined||!op.target)op.dispatchExposure='UNEXPOSED';
         op.dispatchAttempt=attempt;
         this.putOperation('operation/'+op.operationId,op);
         return {op,attempt,dispatchIdentity};
@@ -2078,7 +2081,11 @@ export class Workspace {
             !matchesLease(lease)||lease?.epoch!==op.epoch||transitionBlocked())
           throw new ApiError("STALE_EPOCH","Dispatch was cancelled or its lease changed.",409);
         if(before.cancelRequested){
-          this.db.transaction(()=>this.cancelUndispatched(before,'Operation was cancelled before the browser received dispatch.'));
+          this.db.transaction(()=>{
+            if(definitelyUnexposed(before))
+              this.cancelUndispatched(before,'Operation was cancelled before the browser received dispatch.');
+            else this.expireOperation(before,Date.now(),true,maintenance);
+          });
           return emptyPoll();
         }
         if(dispatchExpired()||this.operationExpired(before))
@@ -2149,6 +2156,7 @@ export class Workspace {
           // Registry may already own the exact permit. Keep that identity
           // until a truthful cancellation or the original Operation deadline.
           fresh.dispatchBlockedReason='UNRESOLVED_EFFECT';
+          fresh.dispatchExposure='UNEXPOSED';
           fresh.dispatchAttempt={...fresh.dispatchAttempt,reconcileAt:fresh.deadlineMs};
           this.putOperation('operation/'+fresh.operationId,fresh);
           return;
