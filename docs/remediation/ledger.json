@@ -9,10 +9,10 @@
   },
   "status_counts": {
     "implemented_and_locally_verified": 21,
-    "implemented_local_controls_external_ci_open": 1,
     "implemented_local_structure_verified": 1,
-    "partial_local_implementation_verified": 17,
-    "waiting_for_prerequisites": 37
+    "implemented_local_controls_external_ci_open": 1,
+    "partial_local_implementation_verified": 18,
+    "waiting_for_prerequisites": 36
   },
   "baseline": {
     "remediation_input_sha256": "1ec7800cc101886cc4ada96536f19d28598d4a1d5c8c18a9e80bc1f11afa6fb9",
