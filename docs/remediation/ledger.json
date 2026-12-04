@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "b926f0f1dc39f9add83ba4c9d12c54789ddd0c8f",
-    "tree": "3f1be37df5f144fed3474afee8ecb0f75eb29024"
+    "commit": "3a9c359e427882b69f910047035ebd595eb3d2a3",
+    "tree": "e4c5daa52faffcc41d40b385af65ad5c58d2372d"
   },
   "release": {
     "merged": false,
@@ -9315,7 +9315,8 @@
         "8e429444d90cf009d536370017de17e049041e02",
         "d5a25297ee7b6ed4f8c4741afb52dd40f25fbe41",
         "ae2bb93611ab79c595b4c36dac711bba72ad481a",
-        "dc77d343be8ebbae771c5256625c4868838402a3"
+        "dc77d343be8ebbae771c5256625c4868838402a3",
+        "3a9c359e427882b69f910047035ebd595eb3d2a3"
       ],
       "regression_namespace": "REM-R16",
       "acceptance": "Start with an admitted cohort whose pending-plus-reserved total is 128, finish all, and verify the hard bound cannot be exceeded. Separately seed a pre-migration backlog with 127 pending receipts and additional active/queued obligations; migration must preserve and drain it without accepting new work. Drop every ACK, run beyond seven days, restart both DOs and deliver out of order: each terminal event has one Registry effect. Repeated obsolete notices below the settled watermark acknowledge or reject without reapplying effects. No payload is deleted to satisfy the cap. At 127 pending receipts with zero outstanding reservations, admit at most one more Operation; at 127 Holds with zero reserved Holds, admit at most one further Hold-capable Operation, subject to other bounds. Seed a historical over-cap fixture separately and verify drain-only behavior. Check reservation conservation on admission rejection, pre-exposure cancellation, ordinary completion and uncertain completion.",
@@ -9326,7 +9327,7 @@
         "R09"
       ],
       "external_blocker": null,
-      "next_step": "Implement the source acknowledgement frontier and exact retired-scope reconciliation. Confirm historical over-cap drain across rollover and mixed-package rollback. Complete R14, R15 and R09 dependent acceptance.",
+      "next_step": "Implement the source acknowledgement frontier and exact retired-scope reconciliation. Confirm historical over-cap drain across mixed-package rollback. Complete R14, R15 and R09 dependent acceptance.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/workspace.ts",
@@ -9351,7 +9352,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test. Workspace previously marked delivery accepted after an HTTP 200 response that explicitly denied acceptance. It now requires ok:true and, if supplied, a matching receipt digest. The case retains the identical receipt and digest across rejection and mismatched digest, then accepts the exact affirmative response across fresh Workspace instances. The baseline regression failed and all 24 focused tests and typecheck passed. Both canonical storage authorities count admitted rows that can settle to a Hold. Existing active rows with unavailable risk retain the conservative classifier. Verified read-only and viewport rows do not consume a potential Hold slot. At 127 unresolved Holds, one historical active row reserves the final slot across restart. Terminal UNKNOWN converts it in the same canonical record, and verified resolution reopens the slot without rewriting the terminal phase. All 95 focused tests, including the two actual Workerd terminal-slot cases, typecheck and static conformance mapping passed. An inherited 129-notice backlog in both Workerd authorities refused new admission after restart, kept the promised real Operation able to settle while Registry acknowledgements were unavailable, drained across Registry restart and reopened the same denied key. Activity exposed the promised terminal exactly once. An initial native fixture inherited an unrelated legacy digest and correctly failed to change the row. The corrected synthetic fixture computes both digest versions from its own exact receipt. Both Workerd baseline cases accepted a versioned notice one byte over its 8 KiB allowance. Each newly committed terminal slot now carries the bounded notice contract, including Operator restore. The same constant budgets prepare-mode Activity completion. At limit minus one and at the limit the Registry accepts the exact UTF-8 notice. Limit plus one is rejected before Activity effects, and the original unversioned delivery remains supported. The Workspace retry wire test confirms the version survives restart and exact acknowledgement. All 111 exact focused tests, typecheck, static mapping, clean package verification and isolated Worker dry run passed.",
+        "observed": "Real Workerd admitted past the 128 terminal promise limit because admission counted only pending terminal notices. In both authorities, 127 delivered receipts with dropped acknowledgements and one promised Operation now exhaust capacity. The promised terminal still settles, the denied key remains reusable, and admission reopens when valid acknowledgements return. No new queue or stored representation was introduced. Both baseline cases failed at the extra admission, and all 87 focused cases and typecheck passed. Eight fixed completion requests returned explicit 403 SCOPE_DENIED with each original body retained. Previously they retried and consumed the next recovery page. Firefox now keeps them available to the owner without repeated delivery or fabricated acknowledgements. A generic 404 still retries and settles when the compatible route returns. The baseline regression failed and all 89 focused tests and typecheck passed. Registry previously accepted a second notice for the same terminal phase even when the exact terminal digest or original scope differed. It now stores and compares the exact receipt digest and scope when available. Workspace checks a returned digest and compares its retained receipt again before committing acknowledgement. A legacy notice without original digest stays available without acquiring a new proof. Both Workerd baseline cases accepted the conflicting receipt, and all 94 focused tests, the separate Workspace wrong-acknowledgement case, and typecheck passed. The clean 2216cc5 Worker ZIP retained the original terminal outcome, exact digest and archived late bodies across the 5f916c3 storage compatibility fixture and back. Both authorities accepted the identical notice after return and rejected a different digest. All three source-built-fixture and packaged Worker cases and typecheck passed. A flag preserves the original two-argument compatibility test. Workspace previously marked delivery accepted after an HTTP 200 response that explicitly denied acceptance. It now requires ok:true and, if supplied, a matching receipt digest. The case retains the identical receipt and digest across rejection and mismatched digest, then accepts the exact affirmative response across fresh Workspace instances. The baseline regression failed and all 24 focused tests and typecheck passed. Both canonical storage authorities count admitted rows that can settle to a Hold. Existing active rows with unavailable risk retain the conservative classifier. Verified read-only and viewport rows do not consume a potential Hold slot. At 127 unresolved Holds, one historical active row reserves the final slot across restart. Terminal UNKNOWN converts it in the same canonical record, and verified resolution reopens the slot without rewriting the terminal phase. All 95 focused tests, including the two actual Workerd terminal-slot cases, typecheck and static conformance mapping passed. An inherited 129-notice backlog in both Workerd authorities refused new admission after restart, kept the promised real Operation able to settle while Registry acknowledgements were unavailable, drained across Registry restart and reopened the same denied key. Activity exposed the promised terminal exactly once. An initial native fixture inherited an unrelated legacy digest and correctly failed to change the row. The corrected synthetic fixture computes both digest versions from its own exact receipt. Both Workerd baseline cases accepted a versioned notice one byte over its 8 KiB allowance. Each newly committed terminal slot now carries the bounded notice contract, including Operator restore. The same constant budgets prepare-mode Activity completion. At limit minus one and at the limit the Registry accepts the exact UTF-8 notice. Limit plus one is rejected before Activity effects, and the original unversioned delivery remains supported. The Workspace retry wire test confirms the version survives restart and exact acknowledgement. All 111 exact focused tests, typecheck, static mapping, clean package verification and isolated Worker dry run passed. Both Workerd authorities carried a historical 129-receipt overflow, one RUNNING receipt, and one queued Operation across synthetic UTC midnight and both Durable Object restarts. Terminal capacity denied new admission. The promised result, exact pre-dispatch cancellation and owner recovery worked while the previous day’s admission budget remained saturated and unmodified. Every receipt drained, and each selected outcome affected Activity once. The existing retained-history cleanup reserve correctly denied a subsequent admission independently of the emptied outbox. The first fixture expectation incorrectly required admission at that point. All ten exact admission-budget tests and static mapping passed.",
         "runs": [
           {
             "file": "r16-terminal-reserve-baseline.log",
@@ -9610,6 +9611,37 @@
             "file": "typecheck.log",
             "bytes": 253,
             "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+          },
+          {
+            "file": "r16-rollover-first.log",
+            "bytes": 2535,
+            "sha256": "e84d48987074d0a4c6c9876a6c13c47bfa004cec128ff989aa0a51ab16dc1c20",
+            "counts": {
+              "tests": 2,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 0
+            }
+          },
+          {
+            "file": "r16-rollover-exact.log",
+            "bytes": 3236,
+            "sha256": "3638ac6ef33cd6d22e7fc37e0c5a248f40493ff391486793674ff2887c54d43b",
+            "counts": {
+              "tests": 10,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 10
+            }
+          },
+          {
+            "file": "r16-rollover-static.json",
+            "bytes": 266234,
+            "sha256": "15540387bd4af66c9e2ecad3438e6cd277b5fcc8566fd848bbabf7293c49a538"
           }
         ]
       },
@@ -9749,12 +9781,12 @@
         {
           "id": "R16.13",
           "requirement": "Completion, cancellation and recovery remain admission-budget exempt.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R14, R15, R09",
+          "status": "implemented",
+          "commit_refs": "R16.commits",
+          "implementation_evidence": "Completion, cancellation and authenticated recovery remain available through both Workerd authorities during rollover with a saturated admission budget. These routes leave the admission accounting record unchanged.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R16.verification",
+          "blocker": "Exact packaged end-to-end qualification remains open.",
           "next_step": "R16.next_step"
         },
         {
@@ -9787,7 +9819,7 @@
           "implementation_evidence": "Workspace canonical admission plus legacy and native operation projections; 128 terminal promises and dropped Registry acknowledgement acceptance",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R16.verification",
-          "blocker": "Historical over-cap drain across rollover and mixed-package rollback remain open.",
+          "blocker": "Mixed-package rollback and exact packaged end-to-end qualification remain open.",
           "next_step": "R16.next_step"
         }
       ]
@@ -25851,6 +25883,53 @@
         "worker_zip_sha256": "51f17a2c6f128617535754bb00761a7f66f79346f5f75ecbc19a681ac8a92050",
         "knowledge_zip_sha256": "db9ab64a1d633ad2d27465caf749df9cd5bbdb3d4cc68662c1637f739f30c039"
       }
+    },
+    {
+      "commit": "3a9c359e427882b69f910047035ebd595eb3d2a3",
+      "tree": "e4c5daa52faffcc41d40b385af65ad5c58d2372d",
+      "name": "verify_historical_overflow_drain_across_utc_rollover",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Both Workerd authorities carried a historical 129-receipt overflow, one RUNNING receipt, and one queued Operation across synthetic UTC midnight and both Durable Object restarts. Terminal capacity denied new admission. The promised result, exact pre-dispatch cancellation and owner recovery worked while the previous day’s admission budget remained saturated and unmodified. Every receipt drained, and each selected outcome affected Activity once. The existing retained-history cleanup reserve correctly denied a subsequent admission independently of the emptied outbox. The first fixture expectation incorrectly required admission at that point. All ten exact admission-budget tests and static mapping passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Exact full package qualification remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "r16-rollover-first.log",
+          "bytes": 2535,
+          "sha256": "e84d48987074d0a4c6c9876a6c13c47bfa004cec128ff989aa0a51ab16dc1c20",
+          "counts": {
+            "tests": 2,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 0
+          }
+        },
+        {
+          "file": "r16-rollover-exact.log",
+          "bytes": 3236,
+          "sha256": "3638ac6ef33cd6d22e7fc37e0c5a248f40493ff391486793674ff2887c54d43b",
+          "counts": {
+            "tests": 10,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 10
+          }
+        },
+        {
+          "file": "r16-rollover-static.json",
+          "bytes": 266234,
+          "sha256": "15540387bd4af66c9e2ecad3438e6cd277b5fcc8566fd848bbabf7293c49a538"
+        }
+      ]
     }
   ],
   "finding_inventory": {
