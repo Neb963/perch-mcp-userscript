@@ -531,7 +531,8 @@ export class Workspace {
     this.operations.delete(key);
   }
   /** Expire exactly one canonical record. Returns true only when retention deleted it. */
-  private expireOperation(op: Operation, now: number, elapsedExpired=false): boolean {
+  private expireOperation(op: Operation, now: number, elapsedExpired=false,
+      request?:Pick<WorkspaceRequest,'requestId'|'started'>): boolean {
     const retentionStart=operationRetentionStart(op);
     const terminalCode = (
       op.result as { error?: { code?: unknown } } | undefined
@@ -555,6 +556,7 @@ export class Workspace {
       ].includes(op.phase) &&
       (elapsedExpired || this.operationExpired(op) || (op.dispatchAttempt && op.dispatchAttempt.reconcileAt <= now))
     ) {
+      const started=performance.now();
       const readTimeout=!op.mutating&&op.effectRisk==='READ_ONLY'&&op.dispatchExposure==='POSSIBLY_EXPOSED';
       op.phase=definitelyUnexposed(op)||readTimeout?'REJECTED':'UNKNOWN';
       if(readTimeout)op.resultUnavailableReason='EXECUTION_TIMEOUT';
@@ -581,6 +583,8 @@ export class Workspace {
       this.stampTerminalDigest(op,op.result);
       delete op.args;
       this.putOperation("operation/" + op.operationId, op);
+      this.db.afterCommit(()=>this.traceOperation(op,'TERMINAL_PERSISTED',op.terminalErrorCode,
+        request??{requestId:crypto.randomUUID(),started}));
     }else if(retentionStart!==null&&retentionStart+operationResultMs<=now&&op.result!==undefined){
       op.terminalResultDigest ??= operationReceiptDigest(op.result);
       if (op.target && op.phase === 'SUCCEEDED')
@@ -1328,7 +1332,7 @@ export class Workspace {
       const authorizedOperation = op;
       // Ordinary status has no history maintenance dependency. Only this
       // operation's exact deadline/result TTL may change its canonical state.
-      if (this.db.transaction(() => this.expireOperation(authorizedOperation, Date.now())))
+      if (this.db.transaction(() => this.expireOperation(authorizedOperation, Date.now(), false, maintenance)))
         throw new ApiError("NOT_FOUND", "Operation retention expired.", 404);
       if (path === "/internal/cancel") {
         if (op.phase === "ADMITTED" && (!scoped || !op.dispatchAttempt)) {
@@ -1954,7 +1958,7 @@ export class Workspace {
           return;
         }
         if (dispatchExpired() || this.operationExpired(fresh) || attempt.reconcileAt<=Date.now()) {
-          this.expireOperation(fresh, Date.now(), true);
+          this.expireOperation(fresh, Date.now(), true, maintenance);
           return;
         }
         fresh.phase = "DISPATCHED";
@@ -2165,7 +2169,7 @@ export class Workspace {
       // that would roll back the durable UNKNOWN/REJECTED receipt. Instead
       // commit the outcome and reject the stale RUNNING ack afterwards.
       if (scoped) {
-        const removed=this.expireOperation(op,Date.now());
+        const removed=this.expireOperation(op,Date.now(),false,maintenance);
         if (phase==="RUNNING" && (removed || op.terminalAt)) {
           refusedLateRunningAck=true;
           return;

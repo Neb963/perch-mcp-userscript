@@ -85,3 +85,40 @@ test('REM-R66 a lost Activity acknowledgement retains the canonical outcome and 
     assert.doesNotMatch(JSON.stringify(events),/fixture\.txt|Synthetic lost acknowledgement/);
   }finally{await h.close();}
 });
+
+test('REM-R66 an alarm records only the committed deadline receipt after a failed terminal write',async()=>{
+  const h=await createCapacityHarness(1,developmentFixtureFlags,{entryPoint:'tests/fixtures/optimization-fault-runtime.ts'});
+  try{
+    const f=h.fixtures[0]!,target=await upgradeSyntheticDevelopment(h,f),token=await issueSyntheticToken(h,f);
+    const stub=h.wns.get(h.wns.idFromName(f.workspaceId));
+    const route='/api/v1/admin/workspaces/'+f.workspaceId+'/operation-diagnostics';
+    const admitted=await syntheticMcp(h,f,token,'write',{target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),
+      files:[{path:'scratch/hidden-timeout.txt',content:'synthetic-private-timeout-body',encoding:'utf8',ifAbsent:true}]});
+    assert.equal(admitted.phase,'ADMITTED');
+    const operationId=String(admitted.operationId);
+    const polled=await h.browser(f,'poll',{waitMs:0});
+    const [envelope]=polled.operations as {operationId:string;deadlineMs:number}[];
+    assert.equal(envelope?.operationId,operationId);
+    await h.browser(f,'reply',{operationId,phase:'RUNNING'});
+    const terminalEvents=async()=>((await h.get(route)).events as {operationId:string;stage:string;traceId:string;
+      requestId:string;receiptId:string;causeCode:string;durationMs:number}[]).filter(event=>event.operationId===operationId&&
+        (event.stage==='TERMINAL_PERSISTED'||event.stage==='ACK_PERSISTED'));
+    await h.internal(stub,'/__fixture_faults',{now:envelope!.deadlineMs+1,clearAlarm:true,
+      sqlPattern:'INSERT INTO records',sqlKey:'operation/'+operationId,sqlFailures:1});
+    await assert.rejects(h.internal(stub,'/__fixture_alarm',{}));
+    assert.deepEqual(await terminalEvents(),[]);
+    await h.internal(stub,'/__fixture_alarm',{});
+    const settled=await h.status(f,operationId);
+    assert.equal(settled.phase,'UNKNOWN');
+    const receiptId='v2:'+createHash('sha256').update(canonicalOperationJson(settled.data)).digest('hex');
+    const events=await terminalEvents();
+    assert.deepEqual(events.map(event=>event.stage),['TERMINAL_PERSISTED','ACK_PERSISTED']);
+    assert.ok(events.every(event=>event.receiptId===receiptId&&event.traceId===admitted.traceId));
+    assert.equal(events[0]?.causeCode,'EFFECT_UNKNOWN');
+    assert.match(events[0]!.requestId,/^[a-f0-9-]{36}$/);
+    assert.ok(Number.isSafeInteger(events[0]!.durationMs)&&events[0]!.durationMs>=0);
+    await h.internal(stub,'/__fixture_alarm',{});
+    assert.deepEqual(await terminalEvents(),events);
+    assert.doesNotMatch(JSON.stringify(await h.get(route)),/hidden-timeout|synthetic-private-timeout-body/);
+  }finally{await h.close();}
+});
