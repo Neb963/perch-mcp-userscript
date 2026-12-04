@@ -2450,6 +2450,22 @@
       "description": "Verify the packaged Firefox outbox retries the exact terminal receipt after Pause, Grant revocation and restart."
     },
     {
+      "id": "OP-003:completion-restart-progress",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 restart preserves independently confirmed effects from the original running journal",
+      "description": "Distinguish verified committed evidence from contradictory start provenance without an execution replay."
+    },
+    {
+      "id": "OP-003:completion-local-ack",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 a lost background acknowledgement retries only the identical stored receipt",
+      "description": "Lose the original background reply after delivery and compaction. Check the exact duplicate succeeds and widened evidence is denied."
+    },
+    {
       "id": "OP-003:restart-outbox",
       "clauses": [
         "OP-003",

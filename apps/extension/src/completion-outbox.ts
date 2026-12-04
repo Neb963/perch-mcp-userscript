@@ -30,6 +30,7 @@ const rowSchema=z.strictObject({version:z.literal(1),original:originalSchema,cre
   startedAt:finiteTime.optional(),
   reserve:z.string().max(reserveBytes).optional(),
   terminal:z.record(z.string(),z.unknown()).optional(),
+  terminalDigest:hash.optional(),
   acceptance:z.strictObject({phase:z.string(),receiptDigest:z.string(),terminalAccepted:z.boolean(),acceptedAt:finiteTime}).optional(),
 });
 type Row=z.infer<typeof rowSchema>;
@@ -61,6 +62,7 @@ function rowFrom(key:string,raw:unknown):Row {
     gatewayOrigin(stored.data.original.origin)!==stored.data.original.origin||
     stored.data.acceptance===undefined&&stored.data.reserve===undefined||
     stored.data.acceptance!==undefined&&stored.data.reserve!==undefined||
+    stored.data.terminalDigest!==undefined&&stored.data.terminal===undefined&&stored.data.acceptance===undefined||
     stored.data.terminal===undefined&&stored.data.acceptance?.terminalAccepted===false)
     throw new BrowserError('STORAGE_CORRUPT','The retained completion record requires exact recovery.');
   return raw as Row;
@@ -139,14 +141,16 @@ export class CompletionOutbox {
   }
 
   private async append(key:string,row:Row,terminal:unknown):Promise<void> {
-    if(row.acceptance&&!row.terminal)return denied();
-    if(row.terminal){
-      if(!same(row.terminal,terminal))return denied();
+    if(!terminal||typeof terminal!=='object'||Array.isArray(terminal))return denied();
+    const serialized=JSON.stringify(terminal);
+    const bytes=utf8.encode(serialized).byteLength;
+    if(bytes>terminalLimit)return denied();
+    const terminalDigest=await digest(serialized);
+    if(row.acceptance||row.terminal){
+      if(row.terminal?!same(row.terminal,terminal):row.terminalDigest!==terminalDigest)return denied();
       return;
     }
-    if(!this.store.compareAndSet||!terminal||typeof terminal!=='object'||Array.isArray(terminal)||row.reserve===undefined)return denied();
-    const bytes=utf8.encode(JSON.stringify(terminal)).byteLength;
-    if(bytes>terminalLimit)return denied();
+    if(!this.store.compareAndSet||row.reserve===undefined)return denied();
     const value=terminal as Terminal;
     const previous=await this.store.get<Terminal>(originalJournalKey(key));
     if(!previous||previous.digest!==row.original.legacyIntentDigest)return denied();
@@ -156,9 +160,9 @@ export class CompletionOutbox {
         receipt.data.data!==undefined||receipt.data.revision!==undefined||receipt.data.error?.retryable!==false))return denied();
     await validateJournalWrite(previous,value,authority(row.original));
     const reserve=row.reserve.slice(bytes+128);
-    if(!await this.store.compareAndSet(key,row,{...row,reserve,terminal:value,dueAt:this.now()})){
+    if(!await this.store.compareAndSet(key,row,{...row,reserve,terminal:value,terminalDigest,dueAt:this.now()})){
       const current=rowFrom(key,await this.store.get(key));
-      if(!same(current.terminal,value))return denied();
+      if(current.terminal?!same(current.terminal,value):!current.acceptance||current.terminalDigest!==terminalDigest)return denied();
     }
   }
 
@@ -219,11 +223,20 @@ export class CompletionOutbox {
   private async recoverRetained(key:string,row:Row):Promise<number> {
     const previous=await this.store.get<Terminal>(originalJournalKey(key));
     if(!previous||previous.status!=='RUNNING'||previous.digest!==row.original.legacyIntentDigest)return Infinity;
+    try{validateJournalRead(previous,authority(row.original));}
+    catch(error){if(error instanceof BrowserError&&error.code==='STORAGE_CORRUPT')return Infinity;throw error;}
     const {operationId}=row.original;
     const neverStarted=row.startedAt===undefined;
-    const result={operationId,status:neverStarted?'CANCELLED':'UNKNOWN',effectState:neverStarted?'NONE':'POSSIBLE',
-      error:{code:neverStarted?'CANCELLED':'EFFECT_UNKNOWN',
-      message:'The original execution ended without a retained terminal reply.',retryable:false,
+    if(neverStarted&&((previous.segments as unknown[]).length||(previous.steps as unknown[]).length))return Infinity;
+    const post=previous.postResponse as {status:number}|undefined;
+    const publications=previous.batchPublications as {committed:unknown[]}[]|undefined;
+    const verifiedEffect=!!post||publications?.some(receipt=>receipt.committed.length>0);
+    const result={operationId,status:neverStarted?'CANCELLED':verifiedEffect?'PARTIAL':'UNKNOWN',
+      effectState:neverStarted?'NONE':verifiedEffect?'PARTIAL':'POSSIBLE',
+      ...(post?{data:{postResponse:{status:post.status}}}:{}),
+      error:{code:neverStarted?'CANCELLED':verifiedEffect?'PARTIAL_EFFECT':'EFFECT_UNKNOWN',
+      message:verifiedEffect?'The original journal retained a verified effect without a complete terminal reply.':
+        'The original execution ended without a retained terminal reply.',retryable:false,
       recovery:'Inspect the original local operation evidence before resolving the hold.'}};
     try{
       await this.append(key,row,{...previous,status:result.status,result,resultExpiresAt:this.now()+600_000});
@@ -235,6 +248,7 @@ export class CompletionOutbox {
     if(!row.terminal||!this.store.compareAndSet)return Infinity;
     const {original,terminal}=row;
     try{
+      if(row.terminalDigest!==undefined&&await digest(JSON.stringify(terminal))!==row.terminalDigest)return Infinity;
       const credential=await this.credential(key,original);
       if(await digest(credential)!==row.credentialDigest)return Infinity;
       const {workspaceId,epoch,tabInstanceId,operationId,documentDigest,intentDigest}=original;

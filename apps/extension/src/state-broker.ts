@@ -854,7 +854,13 @@ export class BackgroundStateClient implements KeyValueStore {
     await this.completionRequest(journalKey,{action:'confirm-start',intentDigest});
   }
   async recordCompletion(journalKey:string,terminal:unknown):Promise<void>{
-    await this.completionRequest(journalKey,{action:'record',terminal});
+    const request={action:'record',terminal:structuredClone(terminal)};
+    try {await this.completionRequest(journalKey,request);}
+    catch(error){
+      if(error instanceof BrowserError&&!['STORAGE_EFFECT_UNKNOWN','SCOPE_UNAVAILABLE'].includes(error.code))throw error;
+      // An acknowledgement can be lost after the durable append. Replay only this exact receipt.
+      await this.completionRequest(journalKey,request);
+    }
   }
   async bindLease(lease:ClaimedLease):Promise<void>{
     const generation=++this.scopeGeneration;

@@ -7,6 +7,7 @@ import {classifyScopedKey,type VerifiedOperationJournal} from '../../apps/extens
 import {journalKey,journalOperationId} from '../../apps/extension/src/operation-journal-access.js';
 import {digest} from '../../apps/extension/src/native-types.js';
 import {canonicalOperationJson} from '../../packages/contracts/src/canonical-operation.js';
+import {BackgroundStateClient,type ExtensionRuntime} from '../../apps/extension/src/state-broker.js';
 
 const origin='https://gateway.test';
 const intent='v2:'+'a'.repeat(64),legacy='b'.repeat(64);
@@ -116,4 +117,92 @@ test('REM-R14 restart records UNKNOWN only when the durable start preceded the o
     assert.deepEqual(phases,[started?'UNKNOWN':'CANCELLED']);
     assert.equal((await store.get<{status:string}>(journal))?.status,phases[0]);
   });
+});
+
+test('REM-R14 restart preserves independently confirmed effects from the original running journal',async t=>{
+  for(const kind of ['post','group','unconfirmed'] as const)await t.test(kind,async()=>{
+    const store=new TestStore(),generation=new LocalAuthorityGeneration();
+    const proof={...verified(),tool:kind==='group'?'batch':'fetch_url'};
+    const journal=journalKey(proof),original=initial(proof);
+    await store.set(journal,original);
+    let now=1000;
+    const receipts:Record<string,unknown>[]=[];
+    const send=async(_:string,init:RequestInit)=>{
+      const {phase,result}=JSON.parse(String(init.body));
+      receipts.push(result);
+      return Response.json({ok:true,operationId:proof.operationId,phase,terminalAccepted:true,
+        receiptDigest:'v2:'+await digest(canonicalOperationJson(result))});
+    };
+    const first=new CompletionOutbox(store,send,()=>now);
+    await first.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+    if(kind!=='unconfirmed')await first.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+    const observed=kind==='group'?{...original,segments:[{sequence:0,kind:'source-publication',digest:'a'.repeat(64)}],
+      steps:[{index:0,stepId:proof.operationId+':0',tool:'write',status:'STAGED',effectState:'NONE',
+        paths:[{path:'scratch/fixture',outcome:'STAGED'}]}],
+      batchPublications:[{sequence:0,firstStep:0,stepCount:1,state:'COMMITTED_VERIFIED',committed:[0],uncertain:[]}]}:
+      {...original,segments:[{sequence:0,kind:'public-post',digest:'a'.repeat(64)}],postResponse:{sequence:0,status:202}};
+    await store.set(journal,observed);
+    generation.invalidate();
+    now=proof.deadlineMs;
+    const restarted=new CompletionOutbox(store,send,()=>now);
+    if(kind==='unconfirmed'){
+      assert.equal(await restarted.drain(),null);
+      assert.equal(receipts.length,0);
+      assert.deepEqual(await store.get(journal),observed);
+      return;
+    }
+    assert.equal(await restarted.drain(),now);
+    assert.equal(receipts.length,0);
+    assert.equal(await restarted.drain(),null);
+    assert.equal(await restarted.drain(),null);
+    assert.equal(receipts.length,1);
+    assert.equal(receipts[0]!.status,'PARTIAL');
+    assert.equal(receipts[0]!.effectState,'PARTIAL');
+    assert.deepEqual(receipts[0]!.data,kind==='post'?{postResponse:{status:202}}:undefined);
+    assert.deepEqual(await store.get(journal),{...observed,status:'PARTIAL',result:receipts[0],resultExpiresAt:now+600_000});
+  });
+});
+
+test('REM-R14 a lost background acknowledgement retries only the identical stored receipt',async()=>{
+  const store=new TestStore(),proof=verified(),generation=new LocalAuthorityGeneration();
+  const journal=journalKey(proof),original=initial(proof);
+  await store.set(journal,original);
+  let deliveries=0;
+  const outbox=new CompletionOutbox(store,async(_,init)=>{
+    deliveries++;
+    const {phase,result}=JSON.parse(String(init.body));
+    return Response.json({ok:true,operationId:proof.operationId,phase,terminalAccepted:true,
+      receiptDigest:'v2:'+await digest(canonicalOperationJson(result))});
+  },()=>1000);
+  await outbox.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+  await outbox.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+  const terminal={...original,status:'SUCCEEDED',resultExpiresAt:700_000,
+    result:{operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{synthetic:true}}};
+  const requests:{id:string;terminal:unknown}[]=[];
+  const runtime:ExtensionRuntime={id:'fixture',onMessage:{addListener:()=>undefined},sendMessage:async value=>{
+    const request=value as {requestId:string;journalKey:string;terminal:unknown;action:string};
+    assert.equal(request.action,'record');
+    requests.push({id:request.requestId,terminal:structuredClone(request.terminal)});
+    let key:string;
+    try {key=await outbox.record(request.journalKey,proof.scope,request.terminal);}
+    catch(error){return {ok:false,requestId:request.requestId,code:(error as {code:string}).code};}
+    if(requests.length===1){
+      assert.deepEqual((await store.get<{terminal:unknown}>(key))?.terminal,terminal);
+      await outbox.deliverRecorded(key);
+      assert.equal((await store.get<{terminal?:unknown}>(key))?.terminal,undefined);
+      throw new Error('Lost acknowledgement after durable append and acceptance.');
+    }
+    await outbox.deliverRecorded(key);
+    return {ok:true,requestId:request.requestId};
+  }};
+  const client=new BackgroundStateClient(runtime,true);
+  await client.recordCompletion(journal,terminal);
+  assert.equal(requests.length,2);
+  assert.notEqual(requests[0]!.id,requests[1]!.id);
+  assert.deepEqual(requests.map(request=>request.terminal),[terminal,terminal]);
+  await assert.rejects(client.recordCompletion(journal,{...terminal,result:{...terminal.result,data:{changed:true}}}),{code:'SCOPE_DENIED'});
+  await assert.rejects(client.recordCompletion(journal,{...terminal,resultExpiresAt:terminal.resultExpiresAt+1}),{code:'SCOPE_DENIED'});
+  assert.equal(requests.length,4);
+  assert.equal(deliveries,1);
+  assert.deepEqual(await store.get(journal),{...terminal,gatewayAcceptedAt:1000});
 });
