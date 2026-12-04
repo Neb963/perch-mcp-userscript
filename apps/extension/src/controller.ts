@@ -26,6 +26,7 @@ import {
 import { NativeLifecycle } from "./lifecycle.js";
 import { requireLeaseReleaseAcknowledgement, TransportError,type GatewaySessionTransport } from "./transport.js";
 import type { ClaimedLease } from "./storage-lease-authority.js";
+import { isCanonicalUuid } from "../../../packages/contracts/src/uuid.js";
 import { ArtifactStore } from "./artifacts.js";
 import {
   BrowserError,
@@ -1380,7 +1381,13 @@ export class BrowserController {
     const parsed = browserEnvelopeV2.safeParse(raw);
     if (!parsed.success) throw new BrowserError('INCOMPATIBLE_VERSION', 'A scoped v2 envelope is required.');
     const envelope = parsed.data, target = parseTarget(envelope.target), vfs = this.vfs;
-    if (!vfs?.scope || envelope.workspaceId !== lease.workspaceId || target.workspaceId !== lease.workspaceId ||
+    if(this.storageLease&&!isCanonicalUuid(envelope.operationId))
+      throw new BrowserError('INVALID_INPUT','The original privileged journal requires a canonical Operation ID.');
+    const scope=vfs?.scope;
+    if (!scope || scope.workspaceId!==lease.workspaceId||scope.epoch!==lease.epoch||
+        scope.bindingGeneration!==lease.bindingGeneration||scope.assignmentGeneration!==lease.assignmentGeneration||
+        lease.installationId!==undefined&&scope.installationId!==lease.installationId||
+        envelope.workspaceId !== lease.workspaceId || target.workspaceId !== lease.workspaceId ||
         envelope.tabInstanceId !== this.tabInstanceId || envelope.connectorId !== lease.connectorId || envelope.epoch !== lease.epoch ||
         envelope.bindingRevision !== lease.bindingRevision || envelope.bindingGeneration !== lease.bindingGeneration ||
         target.bindingGeneration !== lease.bindingGeneration || envelope.assignmentGeneration !== lease.assignmentGeneration ||

@@ -274,6 +274,14 @@ test('REM-R14 an isolated setup or delivery fault keeps the exact lease availabl
     deadlineMs:Date.now()+10_000,traceId:crypto.randomUUID(),tool:'write',args:{files:[newFile('scratch/asset')]},
     permissions:lease.permissions});
   await instance.execute({version:1},bound);
+  const foreign=crypto.randomUUID();
+  instance.vfs=await VirtualFileSystem.openBound(f.adapter,f.store,{...tuple,workspaceId:'independent-workspace'},
+    {readOnly:true,assertCurrent:()=>undefined});
+  await instance.execute(envelope(foreign),bound);
+  assert.deepEqual(effects,[]);
+  assert.deepEqual(replies,[]);
+  assert.equal(await originalGet('perch:operation:'+tuple.workspaceId+':'+foreign),undefined);
+  instance.vfs=f.vfs;
   for (const id of [unreadable,unavailable,lostIntentAck,foreignRunningAck,terminalFailure])
     await instance.execute(envelope(id),bound);
   const initial = envelope(healthy);
