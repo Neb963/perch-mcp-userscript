@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "5592cd466b676c1c14b482ac8e4cdc0b716beba2",
-    "tree": "3fb7f44333a1387422bcc7441569d7d359aac013"
+    "commit": "93995b0291a8a15ea4b05262dc03c066bc154e37",
+    "tree": "eb204cd1abd7bcec482f3dc3e28c49f63453c589"
   },
   "release": {
     "merged": false,
@@ -10267,7 +10267,8 @@
       ],
       "status": "partial_local_implementation_verified",
       "commits": [
-        "5592cd466b676c1c14b482ac8e4cdc0b716beba2"
+        "5592cd466b676c1c14b482ac8e4cdc0b716beba2",
+        "93995b0291a8a15ea4b05262dc03c066bc154e37"
       ],
       "regression_namespace": "REM-R19",
       "acceptance": "Crash after every cross-domain step, retry with the same/different payload, resolve two Holds on one page, rotate Activity beyond 1,000 rows, and resolve an eight-day-old Hold. Exact intent must converge once; conflicting intent rejects; evidence survives at least the documented post-resolution retention period. No native effect may run during resolution. Return a repeated cursor, a changing Registry revision and more than the page budget; recovery terminates explicitly and no journal is acknowledged by incomplete search.",
@@ -10277,7 +10278,7 @@
         "R15"
       ],
       "external_blocker": null,
-      "next_step": "Complete normalized retained intent and persistent browser retry key, privileged journal/root CAS, exact original scope controls, and post-resolution retention and migration. Exercise the exact packaged two-Hold, restart, and stale-journal acceptance.",
+      "next_step": "Complete privileged journal/root CAS, verify exact original scope controls, and finish post-resolution retention and migration. Exercise the exact packaged two-Hold, restart, and stale-journal acceptance.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/index.ts",
@@ -10306,7 +10307,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Both Workerd authorities reproduced premature local application when the retired lease write failed on the preceding source. Registry now records the original decision, Workspace commits the original application and matching lease retirement in one transaction, and Registry subsequently marks that exact digest acknowledged. Two injected crash boundaries survive independent restarts. Replay leaves a replacement lease connected. Scoped exact Operation lookup replaces Workspace enumeration and Activity scanning. The Firefox controller continues after an unrelated stale journal. All 123 focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed.",
+        "observed": "Both Workerd authorities reproduced premature local application when the retired lease write failed on the preceding source. Registry now records the original decision, Workspace commits the original application and matching lease retirement in one transaction, and Registry subsequently marks that exact digest acknowledged. Two injected crash boundaries survive independent restarts. Replay leaves a replacement lease connected. Scoped exact Operation lookup replaces Workspace enumeration and Activity scanning. The Firefox controller continues after an unrelated stale journal. All 123 focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. Both Workerd authorities now persist normalized resolution fields and the first submitted evidence and revision when they differ. The original idempotency key and expected Registry revision remain authoritative. A compatible replay with another key observes the same decision without replacing the retained key. A different original expected revision or different canonical evidence is rejected. Firefox reuses the saved key and original request revision even after a lost response and Registry revision change. All 84 exact focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed.",
         "runs": [
           {
             "file": "artifacts.log",
@@ -10397,6 +10398,57 @@
               "skipped": 0,
               "todo": 0
             }
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1576,
+            "sha256": "c64d4b97b2fa41bee44fa89f82dcb8299efc7febb5e86de600c210dc63875416",
+            "counts": {
+              "tests": 1,
+              "pass": 1,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "1a457bc8d7685aba79538700da770de68be9de74d0c0b2c3ba20746e609222e7"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2156,
+            "sha256": "e653d2df020596ab1e8246acc2aec62ff6f21972f180e7d0544e4622e75f5b4b"
+          },
+          {
+            "file": "focused.log",
+            "bytes": 20508,
+            "sha256": "8171131906018d7f0f10619799c5590157ba2700e643180d43dfabd7d7b1d3a1",
+            "counts": {
+              "tests": 84,
+              "pass": 84,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "e286cdc59ffafbd37d596a210972b16fca6d0762153bc98c336490d024478680"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "c565e5bf373a07887d735fccc11fda8a12c9e2b8d4a0d21efc3b3cc49b75d157"
+          },
+          {
+            "file": "typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
           }
         ]
       },
@@ -10415,34 +10467,34 @@
         {
           "id": "R19.02",
           "requirement": "Retain one immutable resolution intent and exact idempotency key across retries.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R14, R15",
+          "status": "implemented",
+          "commit_refs": "R19.commits",
+          "implementation_evidence": "Registry preserves one exact original key and expected revision. The Firefox lost-response retry fetches and reuses both. Legacy replay of the same original command leaves that record untouched.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R19.verification",
+          "blocker": "Exact packaged resolution and migration acceptance are open.",
           "next_step": "R19.next_step"
         },
         {
           "id": "R19.03",
           "requirement": "Normalize permitted resolution text once before persisting the immutable intent and comparing retries.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R14, R15",
+          "status": "implemented",
+          "commit_refs": "R19.commits",
+          "implementation_evidence": "Both Workerd stores hash canonically normalized evidence and observed revision after applying original bounded input checks.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R19.verification",
+          "blocker": "Exact packaged resolution and migration acceptance are open.",
           "next_step": "R19.next_step"
         },
         {
           "id": "R19.04",
           "requirement": "Compare canonical stored values, not trimmed stored evidence against an unnormalized replay body; retain the original submitted evidence for audit where required.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R14, R15",
+          "status": "implemented",
+          "commit_refs": "R19.commits",
+          "implementation_evidence": "Trim-equivalent retry succeeds and contradictory values fail. The first submitted evidence and revision are retained separately from canonical immutable application evidence.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R19.verification",
+          "blocker": "Exact packaged resolution and migration acceptance are open.",
           "next_step": "R19.next_step"
         },
         {
@@ -10525,12 +10577,12 @@
         {
           "id": "R19.12",
           "requirement": "Require exact unresolved Operation identity, original scope, expected Registry revision, observed source revision/digest and operator evidence before persisting a ResolutionIntent.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R14, R15",
+          "status": "partially_implemented",
+          "commit_refs": "R19.commits",
+          "implementation_evidence": "Registry stores the original expected revision and normalized inspection evidence only for the Workspace-verified exact unresolved Operation and Binding. Historical retention, complete route coverage and final scope acceptance remain open.",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R19.verification",
+          "blocker": "Exact packaged resolution and migration acceptance are open.",
           "next_step": "R19.next_step"
         },
         {
@@ -27329,6 +27381,78 @@
         "xpi_sha256": "1c74820e7f78d43235040b0cf449dcc48a5a30139547143624a570ab4558e642",
         "worker_zip_sha256": "19aa2c470f7f4c29c2b05c698baab5c8ace6232c14a176ca5bca22215cffdd87",
         "knowledge_zip_sha256": "47924c2b90bbb552721a2fc7da944ac0bb4e741d46fb7a6d2a1bd7203aff625d"
+      }
+    },
+    {
+      "commit": "93995b0291a8a15ea4b05262dc03c066bc154e37",
+      "tree": "eb204cd1abd7bcec482f3dc3e28c49f63453c589",
+      "name": "retain_canonical_resolution_intent_and_key",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Both Workerd authorities now persist normalized resolution fields and the first submitted evidence and revision when they differ. The original idempotency key and expected Registry revision remain authoritative. A compatible replay with another key observes the same decision without replacing the retained key. A different original expected revision or different canonical evidence is rejected. Firefox reuses the saved key and original request revision even after a lost response and Registry revision change. All 84 exact focused cases, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Browser lost-response retry verified in the focused controller test. Exact packaged acceptance remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1576,
+          "sha256": "c64d4b97b2fa41bee44fa89f82dcb8299efc7febb5e86de600c210dc63875416",
+          "counts": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "1a457bc8d7685aba79538700da770de68be9de74d0c0b2c3ba20746e609222e7"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2156,
+          "sha256": "e653d2df020596ab1e8246acc2aec62ff6f21972f180e7d0544e4622e75f5b4b"
+        },
+        {
+          "file": "focused.log",
+          "bytes": 20508,
+          "sha256": "8171131906018d7f0f10619799c5590157ba2700e643180d43dfabd7d7b1d3a1",
+          "counts": {
+            "tests": 84,
+            "pass": 84,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "e286cdc59ffafbd37d596a210972b16fca6d0762153bc98c336490d024478680"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "c565e5bf373a07887d735fccc11fda8a12c9e2b8d4a0d21efc3b3cc49b75d157"
+        },
+        {
+          "file": "typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "5f40ebb5faea29f39a536eb9e3668a11455c1af71b7cc01f84a10aad4a45a6eb",
+        "worker_zip_sha256": "4ccb06b2e5a322f5060a8280ba12dea3d5c23afaec7f6e13b6e8a5c10f564156",
+        "knowledge_zip_sha256": "d1fd677ce410143c3a03c440d219952eedb2c2c2dcec4786019b5a67708bb45f"
       }
     }
   ],
