@@ -387,6 +387,7 @@ export class BrowserController {
         ...(this.localPendingHolds ? {reason:`${this.localPendingHolds} local source operation(s) need review. The agent connection stays online; source writes remain fenced.`} :
           this.localRecoveryWarning ? {reason:'Local storage inspection unavailable. The agent connection stays online; writes remain fail-closed.'} : {})});
       if(this.lease!==claim||this.stopped)return;
+      if(scoped&&claim.permissions.includes('WRITE_SOURCE'))connectedVfs.scheduleRetentionMaintenance(1000);
       // Probe actual complete native bytes after obtaining the lease, without
       // turning readback failure into a transport failure. Agent status must be
       // truthful even when a platform-specific source bridge is unavailable.
@@ -479,6 +480,7 @@ export class BrowserController {
     const lease = this.lease??this.provisionalLease;
     this.lease = undefined;
     this.provisionalLease=undefined;
+    this.vfs?.closeRetentionMaintenance();
     this.vfs=undefined;
     this.identity=undefined;
     if(this.renewingLease===lease)this.renewingLease=undefined;

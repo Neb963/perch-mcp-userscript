@@ -17,6 +17,38 @@ const fixtureBytes = Uint8Array.from([0, 255, 128, 17, 0]);
 const checkpoint1 = 'checkpoint:11111111-1111-4111-8111-111111111111';
 const checkpoint2 = 'checkpoint:22222222-2222-4222-8222-222222222222';
 
+test('a transient Binding cleanup failure retries under the same authority and Stop cancels queued cleanup', async () => {
+  class RetentionStore extends MemoryStore {
+    calls = 0;
+    alwaysUnavailable = false;
+    succeeded = Promise.withResolvers<void>();
+    async collectBindingOrphans() {
+      this.calls++;
+      if (this.calls === 1 || this.alwaysUnavailable)
+        throw new BrowserError('STORAGE_UNAVAILABLE', 'Synthetic strict transaction abort.');
+      this.succeeded.resolve();
+      return 0;
+    }
+  }
+  const store = new RetentionStore();
+  const scope = await resolveBindingStorage(tuple, () => undefined);
+  const vfs = new VirtualFileSystem({} as NativeAdapter, store, tuple.workspaceId, undefined, scope);
+  await assert.rejects(vfs.settleCheckpointRetention(), { code: 'STORAGE_UNAVAILABLE' });
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([store.succeeded.promise, new Promise<never>((_, reject) => {
+      deadline = setTimeout(() => reject(new Error('Retention did not retry independently.')), 2500);
+    })]);
+  } finally { clearTimeout(deadline); }
+  assert.equal(store.calls, 2);
+
+  store.alwaysUnavailable = true;
+  await assert.rejects(vfs.settleCheckpointRetention(), { code: 'STORAGE_UNAVAILABLE' });
+  vfs.closeRetentionMaintenance();
+  await new Promise(resolve => setTimeout(resolve, 650));
+  assert.equal(store.calls, 3);
+});
+
 test('Binding objects deduplicate unchanged binary chunks and preserve bytes, including empty files', async () => {
   const store = new MemoryStore();
   const scope = await resolveBindingStorage(tuple, () => undefined);

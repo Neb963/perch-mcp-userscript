@@ -477,6 +477,9 @@ export class VirtualFileSystem {
   private chunks: ChunkStore | BoundObjectStore;
   private tail: Promise<unknown> = Promise.resolve();
   private observationTail: Promise<unknown> = Promise.resolve();
+  private retentionTimer:ReturnType<typeof setTimeout>|undefined;
+  private retentionFailures=0;
+  private retentionClosed=false;
   readonly prefix: string;
   constructor(readonly adapter: NativeAdapter, readonly store: KeyValueStore, readonly workspaceId: string,
       readonly maxBytes = 64 * 1024 * 1024, readonly scope?: BindingStorageScope) {
@@ -532,7 +535,7 @@ export class VirtualFileSystem {
       if(!this.scope||!(this.chunks instanceof BoundObjectStore))
         throw new BrowserError('INCOMPATIBLE_VERSION','Binding-local write requires a scoped store.');
       const revision=await publishBoundImportedFiles(this.chunks,slugs,files,expectedLocalRevision,gatewayOperationId,assertOperationCurrent,authorizePublication);
-      void this.serial(()=>this.trim()).catch(()=>undefined);
+      this.scheduleRetentionMaintenance();
       return revision;
     });
   }
@@ -544,7 +547,7 @@ export class VirtualFileSystem {
         throw new BrowserError('INCOMPATIBLE_VERSION','Binding-local write requires a scoped store.');
       const revision=await publishBoundPrivateFiles(this.chunks,writes,expectedLocalRevision,gatewayOperationId,kind,
         assertOperationCurrent,authorizePublication,observePublication);
-      void this.serial(()=>this.trim()).catch(()=>undefined);
+      this.scheduleRetentionMaintenance();
       return revision;
     });
   }
@@ -635,7 +638,7 @@ export class VirtualFileSystem {
             journal.inspectedRevision=actual.revision;
             journal.verifiedNativeRevision=actual.nativeRevision;
             await this.store.set(key,journal);
-            void this.serial(() => this.trim()).catch(()=>undefined); // Cleanup must not falsify success.
+            this.scheduleRetentionMaintenance();
             return {status:'SUCCEEDED',revision:actual.revision,committed:writes.map(w=>w.path),
               ...(this.scope?{nativeRevision:actual.nativeRevision}:{})};
           }
@@ -690,7 +693,7 @@ export class VirtualFileSystem {
       journal.verifiedNativeRevision=after.nativeRevision;
       journal.resolvedAt=Date.now();
       await this.store.set(key, journal);
-      void this.serial(() => this.trim()).catch(()=>undefined); // Housekeeping never turns a verified write UNKNOWN.
+      this.scheduleRetentionMaintenance();
       return { status: 'SUCCEEDED', revision: after.revision, committed: writes.map(w => w.path),
         ...(this.scope?{nativeRevision:after.nativeRevision}:{}) };
     } catch (error) {
@@ -742,8 +745,36 @@ export class VirtualFileSystem {
       throw new BrowserError('EFFECT_UNKNOWN', 'The Save journal could not be verified.');
   }
 
+  scheduleRetentionMaintenance(delayMs=0):void{
+    if(this.retentionClosed||this.retentionTimer!==undefined||this.scope?.readOnly)return;
+    this.retentionTimer=setTimeout(()=>{
+      this.retentionTimer=undefined;
+      void this.settleCheckpointRetention().catch(()=>undefined);
+    },delayMs);
+    (this.retentionTimer as unknown as {unref?:()=>void}).unref?.();
+  }
+
+  closeRetentionMaintenance():void{
+    this.retentionClosed=true;
+    if(this.retentionTimer!==undefined)clearTimeout(this.retentionTimer);
+    this.retentionTimer=undefined;
+  }
+
   settleCheckpointRetention(): Promise<void> {
-    return this.serial(() => this.trim());
+    return this.serial(async()=>{
+      if(this.retentionClosed)return;
+      try{
+        await pruneRetainedCheckpointsAndJournals(this.store,this.chunks,this.prefix,this.scope,()=>this.assertPublication());
+        this.retentionFailures=0;
+      }catch(error){
+        if(this.scope&&error instanceof BrowserError&&
+           (error.code==='STORAGE_UNAVAILABLE'||error.code==='STORAGE_EFFECT_UNKNOWN')){
+          this.retentionFailures=Math.min(this.retentionFailures+1,7);
+          this.scheduleRetentionMaintenance(500*2**(this.retentionFailures-1));
+        }
+        throw error;
+      }
+    });
   }
 
   private async createCheckpoint(label: string, pinned: boolean, snapshot?: WorkspaceSnapshot): Promise<{
@@ -970,7 +1001,4 @@ export class VirtualFileSystem {
     });
   }
 
-  private async trim(): Promise<void> {
-    await pruneRetainedCheckpointsAndJournals(this.store, this.chunks, this.prefix, this.scope, () => this.assertPublication());
-  }
 }

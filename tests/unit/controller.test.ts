@@ -120,10 +120,12 @@ function harness(
   const bindingHash = "a".repeat(64);
   const bindingPrefix = `perch:binding-v2:installation:workspace:1:1:${bindingHash}`;
   const epochPrefix = `${bindingPrefix}:epoch:2`;
+  let retentionStops = 0;
   const vfs = {
     prefix: epochPrefix,
     workspaceId: lease.workspaceId,
     adapter,
+    closeRetentionMaintenance: () => { retentionStops++; },
     scope: {
       epochPrefix,
       bindingPrefix,
@@ -174,6 +176,7 @@ function harness(
     tabCalls,
     envelope,
     effects: () => effects,
+    retentionStops: () => retentionStops,
     changeIdentity: (value: NativeIdentity) => {
       identity = value;
     },
@@ -369,6 +372,7 @@ test("controller pause aborts active scoped signal without asserting false cance
   await started.promise;
   await h.controller.pause();
   assert.equal(signal.aborted, true);
+  assert.equal(h.retentionStops(), 1);
   resume.resolve();
   await running;
   assert.equal(h.effects(), 1);
