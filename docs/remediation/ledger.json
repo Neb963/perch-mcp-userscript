@@ -10,8 +10,8 @@
     "implemented_and_locally_verified": 21,
     "implemented_local_controls_external_ci_open": 1,
     "implemented_local_structure_verified": 1,
-    "partial_local_implementation_verified": 12,
-    "waiting_for_prerequisites": 42
+    "partial_local_implementation_verified": 13,
+    "waiting_for_prerequisites": 41
   },
   "baseline": {
     "remediation_input_sha256": "1ec7800cc101886cc4ada96536f19d28598d4a1d5c8c18a9e80bc1f11afa6fb9",
@@ -20,8 +20,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "17a343ce5162e1a63e31b437cd5708e8a9f31857",
-    "tree": "97b239d0ce4d1a575cce978d8f392c10cf63df92"
+    "commit": "b020f6b2c241a583d2f18d4fdb538334fa6ec03d",
+    "tree": "75bf35ad93bc3a50244eec4f7164f5864b01783e"
   },
   "release": {
     "merged": false,
@@ -8053,8 +8053,10 @@
         "R08",
         "R15"
       ],
-      "status": "waiting_for_prerequisites",
-      "commits": [],
+      "status": "partial_local_implementation_verified",
+      "commits": [
+        "b020f6b2c241a583d2f18d4fdb538334fa6ec03d"
+      ],
       "regression_namespace": "REM-R09",
       "acceptance": "Expire list_files, generator_info, read, verified status and pure compute at each stage; they must not prevent a safe replacement lease or later mutation after plan validation. Expire write, POST, page_eval and Save after possible invocation; Holds must remain. Test mixed batches and viewport parity across every index. Historical rows without sufficient proof must not auto-clear. Test capture privacy denial independently of Hold status, scratch GET/publication, all-read versus mixed batch, and both projection modes. Compare canonical terminal records before and after the policy migration.",
       "migration_and_rollback": "M1. Run a bounded, dry-run-first Hold classification migration. Never bulk resolve UNKNOWN, set phase SUCCEEDED, delete evidence, or change a genuinely uncertain writer reservation.",
@@ -8062,7 +8064,7 @@
         "R15"
       ],
       "external_blocker": null,
-      "next_step": "Complete dependent portions after R15. Inspect the listed authority and test boundaries. Implement the outstanding clauses and execute the package acceptance and negative controls.",
+      "next_step": "Bind sealed risk to the exact Registry permit and use one Hold policy across both Workspace storage modes, Registry notices, Activity and operator recovery. Verify read-only timeout projection and add the dry-run historical proof migration.",
       "baseline_source_locations": [
         {
           "path": "packages/contracts/src/effect-policy.ts",
@@ -8082,151 +8084,193 @@
         }
       ],
       "verification": {
-        "status": "baseline_witness_not_run",
-        "observed": null,
-        "runs": []
+        "status": "partial_local_implementation_verified",
+        "observed": "All 115 focused checks and typecheck passed. The sealed plan distinguishes read-only, transient viewport and mutation risk, including scratch or external result publications and mixed actions. Newly admitted Operations track possible browser exposure at the durable boundary. Workerd consumed an actual Registry permit and dropped its acknowledgement. Explicit non-exposure yields REJECTED/NONE and releases the exact reservation through one terminal notice; a predecessor without proof remains UNKNOWN. A possibly exposed mutation retains its original hold after a cold deadline. Shared live Hold policy and historical proof-based reclassification remain open.",
+        "runs": [
+          {
+            "file": "r09-no-exposure-first.tap",
+            "bytes": 629,
+            "sha256": "bcb0731481d7284b035ad942347f32d3085144a187578e5b6789e84b8e79dd4f",
+            "counts": {
+              "tests": 2,
+              "pass": 2,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-no-exposure-verified.tap",
+            "bytes": 24320,
+            "sha256": "e3949812609538a66e51341c01290da51ea1105bd5f75d3b08dc1d18749db708",
+            "counts": {
+              "tests": 115,
+              "pass": 115,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r09-no-exposure-typecheck.log",
+            "bytes": 45,
+            "sha256": "83cce5ceba200154fba879893ac7ad645b524f510122303bd632d6250a4933f8"
+          },
+          {
+            "file": "r09-no-exposure-static.log",
+            "bytes": 366,
+            "sha256": "6d0866cdf78cf4f22ec6d4c6b97974b4d4ed7f4ff7dd9e344577f083f644643f"
+          },
+          {
+            "file": "github-remediation-remote-head-b020f6b.log",
+            "bytes": 117,
+            "sha256": "e03c82f5206d886d1c7440d25f5cb4c979392c7a74613526e89bce953b7b8580"
+          }
+        ]
       },
       "requirements": [
         {
           "id": "R09.01",
           "requirement": "Persist effectRisk derived from R07, separately from phase and result availability.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R15",
-          "next_step": "R09.next_step"
+          "status": "implemented",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "packages/contracts/src/effect-plan.ts and apps/gateway/src/workspace.ts",
+          "verification_status": "local_executed_or_reviewed",
+          "verification_refs": "R09.verification",
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R09.02",
           "requirement": "Preserve UNKNOWN as uncertainty about an answer, but create a generator Hold only for a plan capable of a relevant mutation with possible/partial effect.",
-          "status": "not_started",
+          "status": "open",
           "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
+          "implementation_evidence": "Shared Hold predicate activation pending",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R09.verification",
           "blocker": "R15",
           "next_step": "R09.next_step"
         },
         {
           "id": "R09.03",
           "requirement": "Use one canonical Hold/lease-block predicate in Workspace, Registry indexes, Activity and UI.",
-          "status": "not_started",
+          "status": "open",
           "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
+          "implementation_evidence": "Workspace, Registry Activity and UI convergence pending",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R09.verification",
           "blocker": "R15",
           "next_step": "R09.next_step"
         },
         {
           "id": "R09.04",
           "requirement": "Preserve the specified non-blocking viewport behavior without treating arbitrary preview evaluation as read-only.",
-          "status": "not_started",
+          "status": "open",
           "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
+          "implementation_evidence": "packages/contracts/src/effect-plan.ts classifies permitted viewport actions",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R09.verification",
           "blocker": "R15",
           "next_step": "R09.next_step"
         },
         {
           "id": "R09.05",
           "requirement": "Track whether a browser envelope could have been exposed.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R15",
-          "next_step": "R09.next_step"
+          "status": "implemented",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "apps/gateway/src/workspace.ts durable dispatch exposure",
+          "verification_status": "local_executed_or_reviewed",
+          "verification_refs": "R09.verification",
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R09.06",
           "requirement": "A Registry reservation/parent-permit RPC alone is not exposure.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R15",
-          "next_step": "R09.next_step"
+          "status": "implemented",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "apps/gateway/src/workspace.ts and tests/integration/optimization-faults.test.ts",
+          "verification_status": "local_executed_or_reviewed",
+          "verification_refs": "R09.verification",
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R09.07",
           "requirement": "A definite failure before exposure can be REJECTED/NONE and must release its reservation through normal durable completion.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R15",
-          "next_step": "R09.next_step"
+          "status": "implemented",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "apps/gateway/src/workspace.ts and existing exact Registry terminal fencing",
+          "verification_status": "local_executed_or_reviewed",
+          "verification_refs": "R09.verification",
+          "blocker": null,
+          "next_step": null
         },
         {
           "id": "R09.08",
           "requirement": "For historical read-only Holds, reclassify only when immutable tool/args, plan reconstruction and all available segment/journal evidence prove no mutation-capable segment.",
-          "status": "not_started",
+          "status": "open",
           "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
+          "implementation_evidence": "Historical authority proof pending",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R09.verification",
           "blocker": "R15",
           "next_step": "R09.next_step"
         },
         {
           "id": "R09.09",
           "requirement": "Append the proof and old policy result; retain the original phase, receipt and uncertainty.",
-          "status": "not_started",
+          "status": "open",
           "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
+          "implementation_evidence": "Append-only legacy Hold proof pending",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R09.verification",
           "blocker": "R15",
           "next_step": "R09.next_step"
         },
         {
           "id": "R09.10",
           "requirement": "Missing/contradictory evidence keeps the Hold.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R15",
+          "status": "partial",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "apps/gateway/src/workspace.ts preserves predecessor ambiguity",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R09.verification",
+          "blocker": "Clause implementation or independent acceptance pending.",
           "next_step": "R09.next_step"
         },
         {
           "id": "R09.11",
           "requirement": "Classify `capture_page_image` as non-mutating for generator Holds while retaining its independent capture/privacy authority. Classify destination-bearing GET/import, scratch publication, declared compute writes and a mixed batch containing an effectful step as effect-capable; do not infer purity from an HTTP method or tool label.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R15",
+          "status": "partial",
+          "commit_refs": "R09.commits",
+          "implementation_evidence": "packages/contracts/src/effect-plan.ts sealed plan risk rules",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R09.verification",
+          "blocker": "Clause implementation or independent acceptance pending.",
           "next_step": "R09.next_step"
         },
         {
           "id": "R09.12",
           "requirement": "Keep the public v2 phase/effectState vocabulary compatible. If UNKNOWN/NONE is not permitted by the pinned wire schema, explicitly choose and test a truthful existing no-effect terminal representation for read-only timeout before activating the policy; preserve result unavailability independently.",
-          "status": "not_started",
+          "status": "open",
           "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
+          "implementation_evidence": "Scoped read-only deadline projection pending",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R09.verification",
           "blocker": "R15",
           "next_step": "R09.next_step"
         },
         {
           "id": "R09.13",
           "requirement": "Rebuild both native and legacy derived Hold, lease-block and Activity indexes from the same policy; release only the exact matching reservation after durable proof. Missing legacy classification is not evidence of purity.",
-          "status": "not_started",
+          "status": "open",
           "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
+          "implementation_evidence": "Native and legacy Hold projection migration pending",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R09.verification",
           "blocker": "R15",
           "next_step": "R09.next_step"
         }
@@ -20676,8 +20720,8 @@
         },
         {
           "file": "current-ca856f3-offline.tap",
-          "bytes": 38101,
-          "sha256": "2727e109926f821ad4238515549b085f4a58a48b861aa1a93b28c0230bfb705d"
+          "bytes": 38737,
+          "sha256": "9b7518789f62cbc4b91263ecf1575dd695ab15fd8bde7b28c2395699fa65dee6"
         },
         {
           "file": "current-ca856f3-browser.tap",
@@ -20878,8 +20922,8 @@
         },
         {
           "file": "current-d48bbe2-browser.tap",
-          "bytes": 297,
-          "sha256": "2f4bf931f35174c2743599423bbfbe215cb6170821acc957df99931bcef7cfbd"
+          "bytes": 1984,
+          "sha256": "ae097ec3fe97c92d0a5efcf6196eb2d9d77b9c47d18eed0123b18039fc5e0a35"
         }
       ]
     }
