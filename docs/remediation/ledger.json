@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "a2b2f1fdc4b58b59648a096d15b94c0ac3667af0",
-    "tree": "2aa0ae7da735a7d9c64afa452bbb96e409532950"
+    "commit": "b926f0f1dc39f9add83ba4c9d12c54789ddd0c8f",
+    "tree": "3f1be37df5f144fed3474afee8ecb0f75eb29024"
   },
   "release": {
     "merged": false,
@@ -10543,7 +10543,8 @@
         "a80ea8815ec81ff3a634526b500856b6bafcde78",
         "65ae46abf2fa2e9976ed0b3904504f87520aac75",
         "042dedb16277df6a719781dd2190d8cc2d74f065",
-        "aecae9258a4fca4ae1d3380b0a35c90e01a24569"
+        "aecae9258a4fca4ae1d3380b0a35c90e01a24569",
+        "b926f0f1dc39f9add83ba4c9d12c54789ddd0c8f"
       ],
       "regression_namespace": "REM-R01",
       "acceptance": "Barrier tests must suspend every await, then Stop, replace the lease, navigate to the same URL with a new documentId, or change Binding. Assert one poll owner, zero stale status writes, zero new claims/effects from the old generation, and no release of the replacement lease. Failed preflight must leave an otherwise valid existing VFS usable. Malformed expiry must fail closed. Run Port/restart cases in packaged Firefox. Start 2-20 concurrent broker rebind requests, suspend the first, replace the session, then settle each request and Port callback; exactly one eligible session binds, and the replacement lease is never released.",
@@ -10552,7 +10553,7 @@
         "R14"
       ],
       "external_blocker": "Local Firefox content process crashes in the sandbox. Exact packaged checks are still required; isolated GitHub Actions qualification is available.",
-      "next_step": "Complete the packaged concurrent Port ownership, stale preflight and receipt-only teardown matrix. Registered and unpublished navigation passed in exact Firefox at 7c7ef6d. The explicit negative release and failed Port suppression now have local regressions.",
+      "next_step": "Complete the packaged concurrent Port ownership, stale preflight and receipt-only teardown matrix. Registered and unpublished navigation passed in exact Firefox at 7c7ef6d. The source fixtures cover explicit negative release, failed suppression and suppression acknowledged by the background but lost to the content side.",
       "baseline_source_locations": [
         {
           "path": "apps/extension/src/controller.ts",
@@ -10585,7 +10586,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open. The new controller barriers reproduced a post-retirement claim and a false connecting status across failed overlapping preflights. The repair fences the captured connection generation before the first await and preserves the working status during preflight. All 102 focused controller, background, Port and outbox controls passed. The new controls reproduced missing warnings on a late claim release and a lost unpublished claim when the privileged message sender or pairing changed. The controller now records the original Epoch and leaves replacement status alone. The background sends only the exact old lease credential to its already verified original origin, using a fixed route with redirects rejected. A mismatched receipt causes no release. All 36 combined and seven final focused checks passed, as did typecheck. The new packaged fixture holds the Worker response after it commits the original lease, navigates the original document away, then verifies release and a distinct replacement Epoch. Typecheck passed. Exact Firefox execution remains pending. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted. Workerd rejected reattempting a committed original lease release after the response was lost. An exact release now confirms the existing retired lease under its own credential, scope and retention period. Initial release moves lease metadata atomically. Both real Workerd storage authorities demonstrated a 409 baseline, then an exact successful retry and a still-polling replacement. Foreign credentials and stale poll remain denied. All 71 focused tests and typecheck passed. The packaged navigation test now checks the registered Firefox Port after the unpublished-claim case. It blocks only the replacement document’s controller release and verifies an exact background release before opening the same editor URL at a third Epoch. Typecheck passed. Hosted execution remains necessary. Authenticated hosted run 47405778518 at exact a32659b passed the sealed browser case. The packaged original-document navigation proved exact release of an unpublished claim and subsequent connection. Run 47414049770 passed the actual Firefox navigation release of both the unpublished claim and the registered exact privileged-background lease. The fixture blocks the controller release. It observes privileged retirement and cannot distinguish the Port callback from explicit background unbind on the wire. The isolated Port tests cover that distinction. A delayed explicit teardown previously succeeded after the Port removed the local session even when the Gateway release failed. The background shares the exact per-document original lease release result with authenticated teardown callers and requires HTTP success with ok:true. The negative HTTP 200, HTTP 503 and lost transport cases all report unconfirmed. The original Port release remains active when it cannot send a suppression acknowledgement. The original-scope regression failed on the preceding source. All 125 exact focused tests, including the nine privileged Firefox runtime controls, typecheck, static mapping, clean package verification and the isolated Worker dry run passed.",
+        "observed": "All 55 initial focused checks and 24 Firefox cases passed. Working leases survive failed preflight. Two 41-case runs cover single-flight rebind, 16 concurrent exact requests and exact lifecycle Port handoff acknowledgement. All 64 terminal retirement checks passed, including provisional Binding storage, Stop and recovery warning on a failed release. All 23 startup checks passed. Exact 01c9f3a passed all 24 Firefox cases. The later 53-case run verified the captured reconnect attempt and late storage replies, including an independently verified stale native identity. Receipt-only delivery passed a packaged Firefox stop, revocation and restart case in R14. Exhaustive immutable ownership and targeted packaged Port restart barriers remain open. At c3612cc, the focused run reverified the existing actual-module stale claim, stale poll, renewal, exact lease rebind, activation and lifecycle Port controls. Packaged Firefox acceptance remains open. The new controller barriers reproduced a post-retirement claim and a false connecting status across failed overlapping preflights. The repair fences the captured connection generation before the first await and preserves the working status during preflight. All 102 focused controller, background, Port and outbox controls passed. The new controls reproduced missing warnings on a late claim release and a lost unpublished claim when the privileged message sender or pairing changed. The controller now records the original Epoch and leaves replacement status alone. The background sends only the exact old lease credential to its already verified original origin, using a fixed route with redirects rejected. A mismatched receipt causes no release. All 36 combined and seven final focused checks passed, as did typecheck. The new packaged fixture holds the Worker response after it commits the original lease, navigates the original document away, then verifies release and a distinct replacement Epoch. Typecheck passed. Exact Firefox execution remains pending. The focused 6525549 packaged run failed in the local Firefox environment before Setup could activate. The trace shows about:tabcrashed for both R01 and R15. No qualification credit was granted. Workerd rejected reattempting a committed original lease release after the response was lost. An exact release now confirms the existing retired lease under its own credential, scope and retention period. Initial release moves lease metadata atomically. Both real Workerd storage authorities demonstrated a 409 baseline, then an exact successful retry and a still-polling replacement. Foreign credentials and stale poll remain denied. All 71 focused tests and typecheck passed. The packaged navigation test now checks the registered Firefox Port after the unpublished-claim case. It blocks only the replacement document’s controller release and verifies an exact background release before opening the same editor URL at a third Epoch. Typecheck passed. Hosted execution remains necessary. Authenticated hosted run 47405778518 at exact a32659b passed the sealed browser case. The packaged original-document navigation proved exact release of an unpublished claim and subsequent connection. Run 47414049770 passed the actual Firefox navigation release of both the unpublished claim and the registered exact privileged-background lease. The fixture blocks the controller release. It observes privileged retirement and cannot distinguish the Port callback from explicit background unbind on the wire. The isolated Port tests cover that distinction. A delayed explicit teardown previously succeeded after the Port removed the local session even when the Gateway release failed. The background shares the exact per-document original lease release result with authenticated teardown callers and requires HTTP success with ok:true. The negative HTTP 200, HTTP 503 and lost transport cases all report unconfirmed. The original Port release remains active when it cannot send a suppression acknowledgement. The original-scope regression failed on the preceding source. All 125 exact focused tests, including the nine privileged Firefox runtime controls, typecheck, static mapping, clean package verification and the isolated Worker dry run passed. The independent baseline delivered suppression to the original background Port but lost its acknowledgement on the content side. The failed transfer abandoned the captured token and issued no exact release. The repaired transfer explicitly retires that token and closes its Port before propagating failure. The regression observes exactly one original release and no replacement claim. Ninety-four focused controller, privileged runtime and recovery tests passed. Typecheck, static mapping, clean package checks and isolated Worker dry run passed.",
         "runs": [
           {
             "file": "r01-current-focused.tap",
@@ -11025,6 +11026,62 @@
             "file": "dry-run.log",
             "bytes": 2156,
             "sha256": "2b221e9b5edca932b2f97f8c2d0d62338b74816ec95fcc3afe4d42d14f8933f1"
+          },
+          {
+            "file": "artifacts.log",
+            "bytes": 1577,
+            "sha256": "0bf2fab65be1dcb7333b2cb997696f55d6a72b41474e6b3a33ea3aca89a88ea3"
+          },
+          {
+            "file": "build.log",
+            "bytes": 824,
+            "sha256": "ee091e13a95739b4d8c35e7b225aa0ba547bf5720be43bde05a8b5a22c0feff7"
+          },
+          {
+            "file": "dry-run.log",
+            "bytes": 2264,
+            "sha256": "4038efd1b1d98428fbd0579ad5c4f45aac3046dfbb161741cb034543bcebbbc7"
+          },
+          {
+            "file": "release.json",
+            "bytes": 2251,
+            "sha256": "84a964abba901663deaafa284f365a4bd5b3c021e634c54442c653feb3f4fb68"
+          },
+          {
+            "file": "static.json",
+            "bytes": 266234,
+            "sha256": "d598652ac301dab84b87b8ee938cb80404e30cb407d85105c2dd62bfda2dc4e7"
+          },
+          {
+            "file": "r01-port-lost-suppression-baseline.log",
+            "bytes": 1138,
+            "sha256": "b2b0e7ac02ad2f5e2c8cc2744eb34d02b414ba0ec182fbd9f9548fe5d558be01",
+            "counts": {
+              "tests": 1,
+              "fail": 1,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 0
+            }
+          },
+          {
+            "file": "r01-port-lost-suppression-focused.log",
+            "bytes": 20920,
+            "sha256": "ab6614f64de15ce4e649f5372f517ed775cfedb6ed58b1399b9abe33826b43e9",
+            "counts": {
+              "tests": 94,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0,
+              "pass": 94
+            }
+          },
+          {
+            "file": "r01-port-lost-suppression-typecheck.log",
+            "bytes": 253,
+            "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
           }
         ]
       },
@@ -11177,7 +11234,7 @@
           "requirement": "Await an explicit suppress-release acknowledgement when transferring Port ownership; a fire-and-forget postMessage followed by disconnect is not an acknowledgement.",
           "status": "partial",
           "commit_refs": "R01.commits",
-          "implementation_evidence": "apps/extension/src/state-broker.ts acknowledgement before disconnect A Port that cannot send suppression acknowledgement retains its exact release obligation.",
+          "implementation_evidence": "apps/extension/src/state-broker.ts acknowledgement before disconnect A Port that cannot send suppression acknowledgement retains its exact release obligation. Lost suppression acknowledgement now triggers an explicit release of the original captured token and closes its Port. The independent previous implementation issued no release for the same schedule.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R01.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -11232,7 +11289,7 @@
           "requirement": "A stale operation may settle only its original completion evidence. A terminal release/unbind failure remains an explicit recovery warning and cannot publish a connected state.",
           "status": "partial",
           "commit_refs": "R01.commits",
-          "implementation_evidence": "apps/extension/src/controller.ts release diagnostics and apps/extension/src/completion-outbox.ts The background retires a validated unpublished claim only against its captured origin, and the controller reports unconfirmed stale release under the captured Epoch. Gateway exact release retries check the retained original lease and perform no replacement-lease mutation. Explicit unbind and Port disconnect now share the same exact release confirmation. A negative or missing response surfaces LEASE_RELEASE_UNCONFIRMED.",
+          "implementation_evidence": "apps/extension/src/controller.ts release diagnostics and apps/extension/src/completion-outbox.ts The background retires a validated unpublished claim only against its captured origin, and the controller reports unconfirmed stale release under the captured Epoch. Gateway exact release retries check the retained original lease and perform no replacement-lease mutation. Explicit unbind and Port disconnect now share the same exact release confirmation. A negative or missing response surfaces LEASE_RELEASE_UNCONFIRMED. Lost suppression acknowledgement now triggers an explicit release of the original captured token and closes its Port. The independent previous implementation issued no release for the same schedule.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R01.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -25716,6 +25773,83 @@
         "xpi_sha256": "d2c8467616909439c016a6b0db0372aaf7c4a51966919e2d3df82899e186c302",
         "worker_zip_sha256": "f8132be2098727002c1e8628e69ff7596c849eb7f8c6f901cb1471658e090107",
         "knowledge_zip_sha256": "5c0cb991daf7dda6b1c884bbc14b3014690665b011d16d83da661cf84ed77b1b"
+      }
+    },
+    {
+      "commit": "b926f0f1dc39f9add83ba4c9d12c54789ddd0c8f",
+      "tree": "3f1be37df5f144fed3474afee8ecb0f75eb29024",
+      "name": "retire_exact_original_port_after_lost_suppression_acknowledgement",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "The independent baseline delivered suppression to the original background Port but lost its acknowledgement on the content side. The failed transfer abandoned the captured token and issued no exact release. The repaired transfer explicitly retires that token and closes its Port before propagating failure. The regression observes exactly one original release and no replacement claim. Ninety-four focused controller, privileged runtime and recovery tests passed. Typecheck, static mapping, clean package checks and isolated Worker dry run passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "The complete exact packaged Port ownership and restart matrix remains open."
+      },
+      "release_eligible": false,
+      "evidence": [
+        {
+          "file": "artifacts.log",
+          "bytes": 1577,
+          "sha256": "0bf2fab65be1dcb7333b2cb997696f55d6a72b41474e6b3a33ea3aca89a88ea3"
+        },
+        {
+          "file": "build.log",
+          "bytes": 824,
+          "sha256": "ee091e13a95739b4d8c35e7b225aa0ba547bf5720be43bde05a8b5a22c0feff7"
+        },
+        {
+          "file": "dry-run.log",
+          "bytes": 2264,
+          "sha256": "4038efd1b1d98428fbd0579ad5c4f45aac3046dfbb161741cb034543bcebbbc7"
+        },
+        {
+          "file": "release.json",
+          "bytes": 2251,
+          "sha256": "84a964abba901663deaafa284f365a4bd5b3c021e634c54442c653feb3f4fb68"
+        },
+        {
+          "file": "static.json",
+          "bytes": 266234,
+          "sha256": "d598652ac301dab84b87b8ee938cb80404e30cb407d85105c2dd62bfda2dc4e7"
+        },
+        {
+          "file": "r01-port-lost-suppression-baseline.log",
+          "bytes": 1138,
+          "sha256": "b2b0e7ac02ad2f5e2c8cc2744eb34d02b414ba0ec182fbd9f9548fe5d558be01",
+          "counts": {
+            "tests": 1,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 0
+          }
+        },
+        {
+          "file": "r01-port-lost-suppression-focused.log",
+          "bytes": 20920,
+          "sha256": "ab6614f64de15ce4e649f5372f517ed775cfedb6ed58b1399b9abe33826b43e9",
+          "counts": {
+            "tests": 94,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "pass": 94
+          }
+        },
+        {
+          "file": "r01-port-lost-suppression-typecheck.log",
+          "bytes": 253,
+          "sha256": "f8d467c5ffcca8453d16790aecd5e81b81a43a907a421788e4616e62db1aa78c"
+        }
+      ],
+      "artifacts": {
+        "xpi_sha256": "1a83d53eed91ad4afe91d098c019f33333b94b9d7c29b58b81d19f839f2cd272",
+        "worker_zip_sha256": "51f17a2c6f128617535754bb00761a7f66f79346f5f75ecbc19a681ac8a92050",
+        "knowledge_zip_sha256": "db9ab64a1d633ad2d27465caf749df9cd5bbdb3d4cc68662c1637f739f30c039"
       }
     }
   ],
