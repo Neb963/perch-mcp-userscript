@@ -11,8 +11,8 @@
     "implemented_and_locally_verified": 21,
     "implemented_local_controls_external_ci_open": 1,
     "implemented_local_structure_verified": 1,
-    "partial_local_implementation_verified": 14,
-    "waiting_for_prerequisites": 40
+    "partial_local_implementation_verified": 15,
+    "waiting_for_prerequisites": 39
   },
   "baseline": {
     "remediation_input_sha256": "1ec7800cc101886cc4ada96536f19d28598d4a1d5c8c18a9e80bc1f11afa6fb9",
@@ -21,8 +21,8 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "d9864f82086eea0b8d2d6b89cc90bc989669c336",
-    "tree": "24c3c027e40a0f7f597a4a28fe130d1262011055"
+    "commit": "a3af6405581a57343ab6ecedabcf3d53d8b30c12",
+    "tree": "7345bb47e480bf04f30d19ae5fe5da8d660f9a01"
   },
   "release": {
     "merged": false,
@@ -15924,8 +15924,10 @@
         "R21",
         "R57"
       ],
-      "status": "waiting_for_prerequisites",
-      "commits": [],
+      "status": "partial_local_implementation_verified",
+      "commits": [
+        "a3af6405581a57343ab6ecedabcf3d53d8b30c12"
+      ],
       "regression_namespace": "REM-R59",
       "acceptance": "Compare v1/v2 compute and batch on initial activation and UTC rollover, including existing reservations, backward clock, overflow and disabled corrupt accounting. Verify estimates against accepted maximum record shapes and measured counters. Rerun history-dependent cost fixtures and show reduced schema-probe overhead without correctness changes. Test default packaged flags, UTC rollover with outstanding receipt delivery and a backward clock step; completion remains available without resetting accounting.",
       "migration_and_rollback": "M1. Version estimator/accounting metadata; do not reset daily reservations to zero or treat local allocations as provider billing/account-wide quota.",
@@ -15934,7 +15936,7 @@
         "R57"
       ],
       "external_blocker": null,
-      "next_step": "Complete dependent portions after R17, R57. Inspect the listed authority and test boundaries. Implement the outstanding clauses and execute the package acceptance and negative controls.",
+      "next_step": "Complete R17 and R57 dependent portions. Derive and verify a storage bound for native accepted metadata and payloads, and measure schema discovery through terminal scheduling and transitions. Rerun the specified cost and backward-clock acceptance on the exact packaged candidate.",
       "baseline_source_locations": [
         {
           "path": "apps/gateway/src/operation-store.ts",
@@ -15954,31 +15956,58 @@
         }
       ],
       "verification": {
-        "status": "baseline_witness_not_run",
-        "observed": null,
-        "runs": []
+        "status": "partial_local_implementation_verified",
+        "observed": "Both storage modes previously discarded the original contract version during outstanding-obligation projection. The repair preserves the exact batch arguments and original reservation and uses the same estimator for new work and UTC carry. A compacted v2 batch without arguments uses the maximum accepted input bytes and 32 declared steps with the original retained timeout when verifiable. Exact vector checks cover activation and UTC rollover. All 47 targeted SQLite and Workerd cases and typecheck passed.",
+        "runs": [
+          {
+            "file": "r59-carried-contract-baseline.log",
+            "bytes": 5591,
+            "sha256": "3d6150da984bea981b5019c95fae6d5c9e0580526d33c8455dbf21a963004722",
+            "counts": {
+              "tests": 2,
+              "pass": 0,
+              "fail": 2,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          },
+          {
+            "file": "r59-carried-contract-final.log",
+            "bytes": 12331,
+            "sha256": "8acdfe5a7e3a59e064cfc2fcb6a94b809e8167a2489e4f9ba707880db99a9e24",
+            "counts": {
+              "tests": 47,
+              "pass": 47,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
+          }
+        ]
       },
       "requirements": [
         {
           "id": "R59.01",
           "requirement": "Preserve contractVersion, tool, declared actions and existing reservation in every outstanding-obligation projection.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R17, R57",
+          "status": "partial",
+          "commit_refs": "R59.commits",
+          "implementation_evidence": "apps/gateway/src/operation-store.ts and admission-budget.ts, both SQLite authorities and exact vector carry test",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R59.verification",
+          "blocker": "Exact packaged qualification and package-wide acceptance remain open.",
           "next_step": "R59.next_step"
         },
         {
           "id": "R59.02",
           "requirement": "Use one version-aware estimator for new and carried work.",
-          "status": "not_started",
-          "commit_refs": null,
-          "implementation_evidence": null,
-          "verification_status": "open",
-          "verification_refs": null,
-          "blocker": "R17, R57",
+          "status": "partial",
+          "commit_refs": "R59.commits",
+          "implementation_evidence": "apps/gateway/src/operation-store.ts and admission-budget.ts, both SQLite authorities and exact vector carry test",
+          "verification_status": "pending_independent_acceptance",
+          "verification_refs": "R59.verification",
+          "blocker": "Exact packaged qualification and package-wide acceptance remain open.",
           "next_step": "R59.next_step"
         },
         {
@@ -22675,6 +22704,48 @@
           "counts": {
             "tests": 25,
             "pass": 25,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        }
+      ]
+    },
+    {
+      "commit": "a3af6405581a57343ab6ecedabcf3d53d8b30c12",
+      "tree": "7345bb47e480bf04f30d19ae5fe5da8d660f9a01",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Both storage modes previously discarded the original contract version during outstanding-obligation projection. The repair preserves the exact batch arguments and original reservation and uses the same estimator for new work and UTC carry. A compacted v2 batch without arguments uses the maximum accepted input bytes and 32 declared steps with the original retained timeout when verifiable. Exact vector checks cover activation and UTC rollover. All 47 targeted SQLite and Workerd cases and typecheck passed."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "Full exact packaged qualification remains open."
+      },
+      "release_eligible": false,
+      "name": "carry_authoritative_contract_and_outstanding_admission_reservations",
+      "evidence": [
+        {
+          "file": "r59-carried-contract-baseline.log",
+          "bytes": 5591,
+          "sha256": "3d6150da984bea981b5019c95fae6d5c9e0580526d33c8455dbf21a963004722",
+          "counts": {
+            "tests": 2,
+            "pass": 0,
+            "fail": 2,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        },
+        {
+          "file": "r59-carried-contract-final.log",
+          "bytes": 12331,
+          "sha256": "8acdfe5a7e3a59e064cfc2fcb6a94b809e8167a2489e4f9ba707880db99a9e24",
+          "counts": {
+            "tests": 47,
+            "pass": 47,
             "fail": 0,
             "cancelled": 0,
             "skipped": 0,

@@ -1,6 +1,6 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `d9864f82086eea0b8d2d6b89cc90bc989669c336`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `a3af6405581a57343ab6ecedabcf3d53d8b30c12`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
@@ -16,6 +16,7 @@
 - [ ] Complete the R09 original browser journal proof and append-only migration. Existing bounded Workspace and Registry reviews preserve Holds when proof is absent or contradictory.
 - [ ] Complete the R66 causal matrix across Pause and restart and the R31 bounded publication and compute view. The deadline trace and exact manifest recheck passed their focused controls.
 - [ ] Extend the R56 prepared Activity reserve beyond the tested 60 bound Workspaces and finish the R76 performance matrix. Current targeted warm SQL checks pass. The measured native lifecycle target is UNMET.
+- [ ] Verify R59 native metadata bounds and schema discovery costs. Both storage modes passed original-contract and reservation carry across UTC rollover.
 - [ ] Complete exact qualification and all remaining package and Owner gates. Keep failed evidence and the E0.02 amendment visible.
 
 A clean build, artifact verification, static mapping and Worker dry run passed at `6525549`. The earlier exact local offline run passed 1,328 cases and failed two cases tied to the former SQL assertion. The 30-minute soak completed 6,660 operations across 20 sessions with zero soak failures. Full local qualification of `99edffd` is underway. No merge, deployment, live migration, credential rotation or Owner acceptance is authorized for this branch.
