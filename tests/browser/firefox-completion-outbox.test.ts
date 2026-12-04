@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
-import {createBrowserFixture} from './firefox-harness.js';
+import {createBrowserFixture,DEVELOPMENT_PERMISSIONS} from './firefox-harness.js';
+
+const waitUntil=async(check:()=>boolean|Promise<boolean>,message:string,timeoutMs=25_000)=>{
+  const expires=performance.now()+timeoutMs;
+  while(!await check()){
+    assert.ok(performance.now()<expires,message);
+    await delay(100);
+  }
+};
 
 async function retryCompletionAfterRestart(late:boolean) {
   let blocked=true;
@@ -14,13 +22,6 @@ async function retryCompletionAfterRestart(late:boolean) {
       acknowledgements.push(acknowledgement);
       return acknowledgements.length===1;
     }});
-  const waitUntil=async(check:()=>boolean|Promise<boolean>,message:string,timeoutMs=25_000)=>{
-    const expires=Date.now()+timeoutMs;
-    while(!await check()){
-      assert.ok(Date.now()<expires,message);
-      await delay(100);
-    }
-  };
   try{
     assert.ok((await h.getExtensionMeta()).permissions.includes('alarms'));
     assert.match((await h.activateInManager()).activeState,/^Active/);
@@ -183,6 +184,118 @@ test('REM-R01 packaged Firefox releases a committed claim after the original doc
       assert.ok((await h.waitForConnected(15_000,assignment.workspaceId,original.epoch+1)).epoch>original.epoch);
     }finally{
       allowReply();
+      await h.close();
+    }
+  });
+
+test('REM-R15 packaged Firefox retains a recovered primary and a later original-document Save receipt',
+  {timeout:195_000},async()=>{
+    const identity={generatorId:'4242',slug:'fixture-gen',draftId:''};
+    const before='animal\n  otter\n',after='later verified saved source\n',html='<p>hello</p>';
+    const sha256=(value:string)=>createHash('sha256').update(value).digest('hex');
+    const revision=(model:string)=>sha256(JSON.stringify([identity,[['index.html',Buffer.byteLength(html),sha256(html)],
+      ['main.pjs',Buffer.byteLength(model),sha256(model)]]]));
+    type Completion={operationId:string;phase:string;documentDigest:string;intentDigest:string;
+      workspaceId:string;epoch:number;tabInstanceId:string;result:{status:string;effectState:string;error?:{message:string}}};
+    type Ack={operationId:string;phase:string;receiptDigest:string;terminalAccepted:boolean;observationAccepted?:boolean};
+    const submitted:Completion[]=[],acks:Ack[]=[],writes:string[]=[];
+    let finishSave!:()=>void,saved=before,publicReadbacks=0;
+    const nativeReply=new Promise<void>(resolve=>{finishSave=resolve;});
+    const h=await createBrowserFixture({packagedWorker:true,nativeSaveFixture:true,
+      async servePublicFixture(request){
+        if(request.method==='POST'&&request.path==='/fixture-native/save'){
+          writes.push(request.body);
+          saved=request.body;
+          await nativeReply;
+          return {status:200,type:'text/plain',body:'accepted'};
+        }
+        if(request.method==='POST'&&request.path==='/api/getGeneratorPageData'&&
+          request.body===JSON.stringify({generatorName:identity.slug})&&!request.hasCredentials){
+          if(saved===after)publicReadbacks++;
+          return {status:200,type:'application/json',body:JSON.stringify({generator:{id:4242,name:identity.slug,
+            modelText:saved,outputTemplate:html,srcManifest:{}}})};
+        }
+        return {status:400,type:'text/plain',body:'Unexpected fixture request.'};
+      },
+      failCompletion(receipt){submitted.push(receipt as Completion);return false;},
+      dropCompletionAcknowledgement(raw){
+        const ack=raw as Ack;
+        const lost=ack.phase!=='UNKNOWN'&&!acks.some(prior=>prior.phase===ack.phase);
+        acks.push(ack);
+        return lost;
+      },
+    });
+    try{
+      await h.activateInManager();
+      await h.openEditor();
+      await h.clickLauncherAndPair();
+      await h.approvePairingInManager();
+      const dev=await h.setupDevelopmentAssignment([...DEVELOPMENT_PERMISSIONS,'SAVE']);
+      await h.openEditor();
+      const connected=await h.waitForConnected(15_000,dev.workspaceId);
+      await h.evalPage(`window.userOwnsThisGenerator=true;
+        window.userCanSaveThisGenerator=true;
+        window.srcState.deleteFile('lib/mod.js');
+        window.modelTextEditor.setValue(${JSON.stringify(after)});
+        window.app.saveGenerator=async()=>{
+          const response=await fetch('/fixture-native/save',{method:'POST',body:window.modelTextEditor.getValue()});
+          if(!response.ok)throw new Error('Synthetic native Save was not accepted');
+        };`);
+      const admission=await h.mcpCall(dev.connectorId,dev.accessToken,'save_generator',{
+        target:dev.target,operationKey:`k2.${Date.now()}.${randomUUID()}`,waitMs:0,timeoutMs:20_000,
+        intendedSourceRevision:revision(after),expectedSavedRevision:revision(before),
+      });
+      const operationId=admission.structuredContent.operationId;
+      assert.equal(typeof operationId,'string',JSON.stringify(admission));
+      await waitUntil(()=>writes.length===1,'The original Firefox document did not invoke the synthetic Save');
+      await waitUntil(()=>acks.some(ack=>ack.operationId===operationId&&ack.phase==='UNKNOWN'),
+        'The Firefox background did not deliver the recovered receipt while Save awaited its response',70_000);
+      const [primary]=submitted;
+      assert.ok(primary);
+      assert.equal(primary.operationId,operationId);
+      assert.equal(primary.epoch,connected.epoch);
+      assert.equal(primary.phase,'UNKNOWN');
+      assert.equal(primary.result.error?.message,'The original execution ended without a retained terminal reply.');
+      assert.equal(publicReadbacks,0);
+      const workspaces=await h.mf.getDurableObjectNamespace('WORKSPACES');
+      const workspace=workspaces.get(workspaces.idFromName(dev.workspaceId));
+      const canonical=async()=>{
+        const response=await workspace.fetch('https://internal/internal/status',{
+          method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspaceId:dev.workspaceId,operationId}),
+        });
+        assert.equal(response.status,200);
+        const {phase,data}=await response.json() as {phase:string;data:unknown};
+        return {phase,data};
+      };
+      const original=await canonical();
+      assert.equal(original.phase,'UNKNOWN');
+      finishSave();
+      await waitUntil(()=>acks.some(ack=>ack.operationId===operationId&&ack.phase!=='UNKNOWN'),
+        'The original Firefox document did not submit the independently verified late receipt');
+      assert.ok(publicReadbacks>0);
+      const late=submitted.find(receipt=>receipt.phase!=='UNKNOWN');
+      assert.ok(late);
+      assert.ok(['SUCCEEDED','PARTIAL'].includes(late.phase));
+      assert.equal(late.result.effectState,late.phase==='SUCCEEDED'?'VERIFIED':'PARTIAL');
+      for(const field of ['workspaceId','epoch','tabInstanceId','operationId','intentDigest','documentDigest'] as const)
+        assert.equal(late[field],primary[field],field);
+      await h.restartBrowser();
+      await waitUntil(()=>acks.filter(ack=>ack.phase===late.phase).length>=2,
+        'Firefox did not retry the late receipt after losing the first committed acknowledgement',70_000);
+      assert.deepEqual(writes,[after]);
+      assert.deepEqual(await canonical(),original);
+      const originalAck=acks.find(ack=>ack.phase===primary.phase)!;
+      const lateAcks=acks.filter(ack=>ack.phase===late.phase);
+      assert.notEqual(originalAck.receiptDigest,lateAcks[0]?.receiptDigest);
+      assert.equal(lateAcks[0]?.terminalAccepted,false);
+      assert.equal(lateAcks[0]?.observationAccepted,true);
+      assert.deepEqual(lateAcks[1],lateAcks[0]);
+      for(const receipt of submitted.filter(receipt=>receipt.phase===late.phase))assert.deepEqual(receipt,late);
+      const retained=await h.adminRequest('GET',`/api/v1/admin/workspaces/${dev.workspaceId}/recovery?operationId=${operationId}`+
+        `&receiptDigest=${encodeURIComponent(lateAcks[0]!.receiptDigest)}`);
+      assert.deepEqual(retained.result,late.result);
+    }finally{
+      finishSave();
       await h.close();
     }
   });
