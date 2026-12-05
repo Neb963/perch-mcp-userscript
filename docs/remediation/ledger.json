@@ -21,15 +21,15 @@
     "implementation_base": "25c035e895cf04173199be1a6a4e02d3a145842d"
   },
   "code_checkpoint": {
-    "commit": "848a977792dd64ce9bf58d431193cd603fd108c8",
-    "tree": "1a12f7238618ff0ca25a927804ef1b5ed0a49abc"
+    "commit": "fa40ad786f99ab723a058d8d6478041f855e362a",
+    "tree": "6de9c789cc325547b50a2371d63d47b2c86cf93f"
   },
   "release": {
     "merged": false,
     "deployed": false,
     "owner_accepted": false,
     "required_owner_obligations_open": 27,
-    "qualification_scope": "Historical exact hosted run 47421819406 at d60558b passed 1367 offline and 37 Browser checks. Run 47425087376 at b0e5eec and 47431728560 at 3012c70 passed standard tiers but failed the mixed predecessor digest gate. Run 47439051519 at 2cfca0f passed 38 standard Browser checks and both mixed package directions (3 TAP cases), but failed the R09 predecessor exposure case (1398/1399 offline). Full qualification failed. The later 1256e5e focused fix and subsequent checkpoints are not a full exact-head pass. The new R14.10 code checkpoint is statically reviewed with a reduced predicate witness only. Full exact offline, Browser, mixed, cost, migration and all 27 Owner obligations remain open. Draft PR #47 was created for offline CI; run 47556566439 at 72829ae was observed in progress. The subsequent c428d6c R15 repair passed 9 isolated actual-source SQLite checks, not full repository or packaged qualification. Hosted run 47556566439 completed static typecheck on 72829ae; unit/integration still running when inspected. Run 47558238470 at 9cfacfb had no assigned jobs yet. The new packaged capacity schedule and both isolated SQLite capacity layouts do not establish full candidate qualification."
+    "qualification_scope": "Historical exact hosted run 47421819406 at d60558b passed 1367 offline and 37 Browser checks. Run 47425087376 at b0e5eec and 47431728560 at 3012c70 passed standard tiers but failed the mixed predecessor digest gate. Run 47439051519 at 2cfca0f passed 38 standard Browser checks and both mixed package directions (3 TAP cases), but failed the R09 predecessor exposure case (1398/1399 offline). Full qualification failed. The later 1256e5e focused fix and subsequent checkpoints are not a full exact-head pass. The new R14.10 code checkpoint is statically reviewed with a reduced predicate witness only. Full exact offline, Browser, mixed, cost, migration and all 27 Owner obligations remain open. Draft PR #47 was created for offline CI; run 47556566439 at 72829ae was observed in progress. The subsequent c428d6c R15 repair passed 9 isolated actual-source SQLite checks, not full repository or packaged qualification. Hosted run 47556566439 completed static typecheck on 72829ae; unit/integration still running when inspected. Run 47558238470 at 9cfacfb had no assigned jobs yet. The new packaged capacity schedule and both isolated SQLite capacity layouts do not establish full candidate qualification. R31 root metadata paging added and nine isolated actual-code controls passed. Full repository and exact packaged proof pending."
   },
   "evidence_policy": "Evidence entries contain basenames, exact digests and recorded summaries. Private raw archives and logs are omitted. Refer to the handover and reproduce unarchived evidence before granting fresh qualification credit.",
   "gates": [
@@ -15917,14 +15917,15 @@
         "4d31c9a344ede852f8a15cf784893d8262e662a8",
         "d75baafb8d9618a1d3850d732077dd3e4c56e594",
         "db7b2e7ac32dc70558ad20e24414d5a6a2a21869",
-        "cd4ba89e8e8b06290a850de061a04ca7c2248dc4"
+        "cd4ba89e8e8b06290a850de061a04ca7c2248dc4",
+        "fa40ad786f99ab723a058d8d6478041f855e362a"
       ],
       "regression_namespace": "REM-R31",
       "acceptance": "Instrument proof calls, IDB requests, bytes decoded and peak memory for 0/1/100/1000 files and 192 KiB/16 MiB files. A range command reads only intersecting chunks plus bounded metadata; adding unrelated file bytes cannot increase decoded payload. One logical broker command uses at most one preflight and one postflight remote proof. Compute with 100 reads performs no per-guest remote proof. Revoke at each boundary and verify no unauthorized bytes escape.",
       "migration_and_rollback": "M2. Introduce compatible typed commands before switching clients. Keep old readers for historical roots. Performance improvements cannot remove pre/post scope checks or transaction fences.",
       "implementation_dependencies_open": [],
       "external_blocker": null,
-      "next_step": "Complete bounded publication deltas and the distinct lazy directory/private file view. Explicit native declarations now share one verified immutable view without hydrating metadata-only listing. Finish the exact packaged matrix across file types and read counts.",
+      "next_step": "Execute tracked root-page broker regression and full typecheck. Complete R31.08 bounded changed-path publication deltas: resolve both previous manifests and adoption references inside the privilege boundary, retain exact original full stage format and digest, and never publish partial or unverified metadata. Distinct lazy directory/private file view and complete exact packaged proof, bytes, IDB and memory matrix remain open.",
       "baseline_source_locations": [
         {
           "path": "apps/extension/src/state-broker.ts",
@@ -15945,7 +15946,7 @@
       ],
       "verification": {
         "status": "partial_local_implementation_verified",
-        "observed": "Current private Base64 ranges read only intersecting chunks and verify the versioned manifest. The test on a 16 MiB file and a 1,000-row manifest reads only two exact chunks and retains the original format. The original Operation proof runs before and after the read. The six packaged Firefox cases verified the earlier exact cross-chunk result. A bounded manifest snapshot supplies list pages and preserves legacy cursors. The test uses 0, 1, 100 and 1,000 files, including a root larger than the transport cap, and observes two root metadata reads, zero chunk bytes and two fresh proofs. All 86 final focused checks passed. The earlier failed test used a glob that omitted its directory and the clean-source gate correctly withheld audit. Current private Base64 requests also keep the full manifest in the background. The first verified manifest and local revision pin all requested ranges, including missing-file receipts. Root change or original Grant revocation prevents disclosure. All 87 focused checks and three clean conformance tests passed. Staging quota uses byte/key deltas. Publication deltas, the complete measurement matrix and compute read views remain open. The baseline allowed a manifest page to escape after its canonical pointer changed with the old digest field still retained. Range and manifest commands now compare the exact pointer bytes after the second original-operation authorization. The 1,000-file control retained two proofs, two bounded manifest reads and the expected page size. All 91 focused checks and typecheck passed. The independent baseline observed 206 authority checks for 100 guest reads against eight for one. Repeated reads and lists now use local lease and deadline checks on the already authorized view. New content hydration, result delivery and publication retain fresh authority. The isolated guest output fails if authority is revoked before its return. All 166 focused tests, static mapping, typecheck, clean build, packaged compute Worker check and the isolated Worker dry run passed. The exact pinned Firefox suite passed all 37 Browser checks across ten files, including the 100-read cached-compute proof control, both original lease navigation cases, Pause and Grant-revocation receipt retry, deadline recovery and original-document Save late replay. The exact Browser manifest, three packages and qualification seal match the checkout. The all-packaged archived configuration and mixed binary fixture were added afterward. The baseline QuickJS fixture materialized the first explicit native file on its own and issued another authority bracket for a second distinct file. The repaired exact-path view reads both explicitly declared files inside one current preflight and postflight bracket, and serves subsequent guest reads from the immutable bytes. Listing only reads metadata, and wildcard directory reads still hydrate only requested files. The final publication and delivery fence remains current. Both exact-path schedules read the same two-file view and used the same number of remote proofs. All 130 exact focused tests, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed.",
+        "observed": "Current private Base64 ranges read only intersecting chunks and verify the versioned manifest. The test on a 16 MiB file and a 1,000-row manifest reads only two exact chunks and retains the original format. The original Operation proof runs before and after the read. The six packaged Firefox cases verified the earlier exact cross-chunk result. A bounded manifest snapshot supplies list pages and preserves legacy cursors. The test uses 0, 1, 100 and 1,000 files, including a root larger than the transport cap, and observes two root metadata reads, zero chunk bytes and two fresh proofs. All 86 final focused checks passed. The earlier failed test used a glob that omitted its directory and the clean-source gate correctly withheld audit. Current private Base64 requests also keep the full manifest in the background. The first verified manifest and local revision pin all requested ranges, including missing-file receipts. Root change or original Grant revocation prevents disclosure. All 87 focused checks and three clean conformance tests passed. Staging quota uses byte/key deltas. Publication deltas, the complete measurement matrix and compute read views remain open. The baseline allowed a manifest page to escape after its canonical pointer changed with the old digest field still retained. Range and manifest commands now compare the exact pointer bytes after the second original-operation authorization. The 1,000-file control retained two proofs, two bounded manifest reads and the expected page size. All 91 focused checks and typecheck passed. The independent baseline observed 206 authority checks for 100 guest reads against eight for one. Repeated reads and lists now use local lease and deadline checks on the already authorized view. New content hydration, result delivery and publication retain fresh authority. The isolated guest output fails if authority is revoked before its return. All 166 focused tests, static mapping, typecheck, clean build, packaged compute Worker check and the isolated Worker dry run passed. The exact pinned Firefox suite passed all 37 Browser checks across ten files, including the 100-read cached-compute proof control, both original lease navigation cases, Pause and Grant-revocation receipt retry, deadline recovery and original-document Save late replay. The exact Browser manifest, three packages and qualification seal match the checkout. The all-packaged archived configuration and mixed binary fixture were added afterward. The baseline QuickJS fixture materialized the first explicit native file on its own and issued another authority bracket for a second distinct file. The repaired exact-path view reads both explicitly declared files inside one current preflight and postflight bracket, and serves subsequent guest reads from the immutable bytes. Listing only reads metadata, and wildcard directory reads still hydrate only requested files. The final publication and delivery fence remains current. Both exact-path schedules read the same two-file view and used the same number of remote proofs. All 130 exact focused tests, typecheck, static mapping, clean artifacts and the isolated Worker dry run passed. An exact current root can contain over 384 KiB of legal metadata and ordinary broker get refuses it. This checkpoint introduces a dedicated read_root_page for exact retained local/checkpoint metadata only, preserves generic get bounds and root formats, and routes BoundObjectStore pointer reads through it. Each page requires current authenticated Binding read authority before and after the read, checks the complete serialized pointer again and binds continuation to the original key, SHA-256 and authority fingerprint. The content client assembles bounded pages, verifies the full byte digest and original local session. Legacy pointers remain readable without mutation. The actual tracked 1,000-file broker regression covers two fresh proofs per page, zero chunk reads, malformed requests, foreign keys, changed Connector and root, postflight revocation and cross-root cursor substitution. This is not yet executed. Independently strict-compiled exact Git blob 1066425b8e6fae701f5cc0a02cbcf03bc59692cd with extracted native digest, error and Base64 helpers; all nine isolated actual-code page codec tests passed, including 1 byte, exact chunk boundaries, 555000 bytes, full 16 MiB, changed root/scope, malformed requests and responses, and namespace and cap controls. No full repository typecheck, broker integration or Firefox run for this checkpoint.",
         "runs": [
           {
             "file": "r31-binding-range-focused.tap",
@@ -16262,6 +16263,19 @@
               "todo": 0,
               "pass": 0
             }
+          },
+          {
+            "file": "r31-root-pages-isolated.tap",
+            "bytes": 1439,
+            "sha256": "69c5c12c237619910b722c15bb272ce78bb996cbea91c158a2bea8bd1549b797",
+            "counts": {
+              "tests": 9,
+              "pass": 9,
+              "fail": 0,
+              "cancelled": 0,
+              "skipped": 0,
+              "todo": 0
+            }
           }
         ]
       },
@@ -16271,7 +16285,7 @@
           "requirement": "Add narrowly typed semantic commands for readRange, snapshotManifest, stageChunk and publishRoot, using the existing broker.",
           "status": "partial",
           "commit_refs": "R31.commits",
-          "implementation_evidence": "apps/extension/src/state-broker.ts",
+          "implementation_evidence": "apps/extension/src/state-broker.ts Added read_root_page metadata transport and exact root reads in BoundObjectStore; actual broker regression and complete stage delta protocol pending.",
           "verification_status": "pending_independent_acceptance",
           "verification_refs": "R31.verification",
           "blocker": "Clause implementation or independent acceptance pending.",
@@ -30038,6 +30052,21 @@
       "browser": {
         "status": "unfinalized",
         "evidence": "Tracked packaged Save capacity fault case added; no Firefox execution at this checkpoint."
+      },
+      "release_eligible": false,
+      "evidence": []
+    },
+    {
+      "commit": "fa40ad786f99ab723a058d8d6478041f855e362a",
+      "tree": "6de9c789cc325547b50a2371d63d47b2c86cf93f",
+      "name": "bound_root_metadata_pagination",
+      "offline": {
+        "status": "unfinalized",
+        "evidence": "Exact new page codec Git blob verified and strict-compiled with extracted native helpers. Nine isolated controls passed. Tracked broker regression and complete repository typecheck not run."
+      },
+      "browser": {
+        "status": "unfinalized",
+        "evidence": "No exact packaged run at this checkpoint."
       },
       "release_eligible": false,
       "evidence": []
