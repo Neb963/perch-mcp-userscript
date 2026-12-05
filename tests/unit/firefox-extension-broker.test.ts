@@ -66,8 +66,10 @@ test("background store client round-trips with exact-scoped message and no page 
 test('REM-R01 scoped requests share one exact background rebind and an obsolete bind cannot overwrite its successor',async()=>{
   const prefix=(epoch:number)=>`perch:binding-v2:${currentScope.installationId}:workspace:1:1:${currentScope.nativeIdentityDigest}:epoch:${epoch}`;
   const original={workspaceId:'workspace',epoch:1,tabInstanceId:'tab',bindingRevision:1,leaseCredential:'original'};
-  for(const replace of [false,true]){
+  for(const count of [2,16,20])for(const replace of [false,true]){
     const calls:{epoch:number;requestId:string}[]=[];
+    const retired:string[]=[];
+    const tokens=new Map<number,string>();
     let queries=0;
     let liveEpoch=1;
     let recovering=false;
@@ -76,12 +78,15 @@ test('REM-R01 scoped requests share one exact background rebind and an obsolete 
     const blocked=new Promise<void>(resolve=>{release=resolve;});
     const started=new Promise<void>(resolve=>{began=resolve;});
     const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:()=>undefined},sendMessage:async raw=>{
-      const {action,requestId,lease,key}=raw as {action?:string;requestId:string;lease?:{epoch:number};key?:string};
+      const {action,requestId,lease,key,leaseToken}=raw as {action?:string;requestId:string;lease?:{epoch:number};key?:string;leaseToken?:string};
+      if(action==='unbind'){retired.push(leaseToken!);return {ok:true,requestId};}
       if(action==='bind'){
         const epoch=lease!.epoch;
         calls.push({epoch,requestId});
         if(recovering&&epoch===1){began();await blocked;}
-        return {ok:true,requestId,epoch,epochPrefix:prefix(epoch),leaseToken:crypto.randomUUID()};
+        const token=crypto.randomUUID();
+        tokens.set(epoch,token);
+        return {ok:true,requestId,epoch,epochPrefix:prefix(epoch),leaseToken:token};
       }
       queries++;
       if(recovering&&liveEpoch===1)return {ok:false,requestId,code:'SCOPE_UNBOUND'};
@@ -91,7 +96,7 @@ test('REM-R01 scoped requests share one exact background rebind and an obsolete 
     const client=new BackgroundStateClient(runtime);
     await client.bindLease(original);
     recovering=true;
-    const requests=Promise.allSettled(Array.from({length:16},()=>client.get(prefix(1)+':root:local')));
+    const requests=Promise.allSettled(Array.from({length:count},()=>client.get(prefix(1)+':root:local')));
     await started;
     await new Promise<void>(resolve=>setImmediate(resolve));
     assert.deepEqual(calls.map(call=>call.epoch),[1,1]);
@@ -103,17 +108,20 @@ test('REM-R01 scoped requests share one exact background rebind and an obsolete 
     recovering=false;
     const results=await requests;
     if(replace){
-      assert.equal(queries,16,'obsolete requests must not send another broker message');
+      assert.equal(queries,count,'obsolete requests must not send another broker message');
       for(const result of results){
         assert.equal(result.status,'rejected');
         if(result.status==='rejected')assert.equal(result.reason.code,'STALE_EPOCH');
       }
       assert.deepEqual(calls.map(call=>call.epoch),[1,1,2]);
       assert.equal(await client.get(prefix(2)+':root:local'),2);
+      assert.deepEqual(retired,[tokens.get(1)]);
+      assert.notEqual(retired[0],tokens.get(2));
     }else{
       assert.deepEqual(calls.map(call=>call.epoch),[1,1]);
-      assert.equal(queries,32);
-      assert.deepEqual(results,Array.from({length:16},()=>({status:'fulfilled',value:1})));
+      assert.equal(queries,2*count);
+      assert.deepEqual(results,Array.from({length:count},()=>({status:'fulfilled',value:1})));
+      assert.deepEqual(retired,[]);
     }
     assert.equal(new Set(calls.map(call=>call.requestId)).size,calls.length);
   }

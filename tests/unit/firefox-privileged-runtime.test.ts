@@ -570,3 +570,70 @@ test('REM-R01 a lost suppression acknowledgement retires the captured original l
   assert.equal(h.releaseCalls(),1);
   assert.equal(connection.isDisconnected(),true);
 });
+
+
+test('REM-R01 a successful background bind without acknowledged Port ownership retires only its exact token',async()=>{
+  for(const fault of ['connect','register-send','register-ack','release-unconfirmed','rebind-connect'] as const){
+    const h=harness();
+    await h.activation.transition('activate',0,id,ack);
+    const install=await h.store.get<string>('perch:installation-id');
+    const instance=crypto.randomUUID(),origin='https://gateway.example';
+    await h.store.set('perch:pairing',{schemaVersion:1,origin,browserInstallationId:install,
+      pairingInstanceId:instance,adminCredential:'a'.repeat(64),executionCredential:'e'.repeat(64)});
+    assert.equal((await h.send({type:PAIRING_APPROVAL_CHANNEL,action:'approve',requestId:id,
+      expectedOrigin:origin,expectedInstanceId:instance},manager)).ok,true);
+    const claim={workspaceId:'ws1',epoch:1,tabInstanceId:'tab',bindingRevision:1,leaseCredential:'q'.repeat(64)};
+    const tokens:string[]=[],unbinds:{leaseToken:unknown;release:unknown}[]=[];
+    const connections:ReturnType<typeof h.connect>[]=[];
+    let recovery=false,reads=0;
+    if(fault==='release-unconfirmed')h.setReleaseReply(()=>Response.json({ok:false}));
+    const client=new BackgroundStateClient({...h.api.runtime,
+      sendMessage:async message=>{
+        const request=message as Record<string,unknown>;
+        if(recovery&&request.op==='list'){
+          reads++;
+          if(reads===1)return {ok:false,requestId:request.requestId,code:'SCOPE_UNBOUND'};
+        }
+        const reply=await h.send(message,editor);
+        if(request.action==='bind'&&reply.ok===true)tokens.push(reply.leaseToken as string);
+        if(request.action==='unbind')unbinds.push({leaseToken:request.leaseToken,release:request.release});
+        return reply;
+      },
+      connect:()=>{
+        if(fault==='connect'||fault==='release-unconfirmed'||fault==='rebind-connect'&&recovery)
+          throw Error('Synthetic Port creation failure');
+        const connection=h.connect(LEASE_LIFECYCLE_CHANNEL,editor);
+        connections.push(connection);
+        if(fault==='register-send')return {...connection.clientPort,postMessage:()=>{throw Error('Synthetic registration send failure');}};
+        if(fault!=='register-ack')return connection.clientPort;
+        const disconnectListeners:Array<()=>void>=[];
+        return {...connection.clientPort,
+          onDisconnect:{addListener:listener=>disconnectListeners.push(listener)},
+          onMessage:{addListener:listener=>connection.clientPort.onMessage.addListener(message=>{
+            if((message as {type?:unknown})?.type==='register-ack'){
+              // Host accepted the token; the content side lost its ACK.
+              for(const disconnected of disconnectListeners)disconnected();
+              return;
+            }
+            listener(message);
+          })}};
+      },
+    });
+    if(fault==='rebind-connect'){
+      await client.bindLease(claim);
+      recovery=true;
+      await assert.rejects(client.list(),{code:'SCOPE_UNAVAILABLE'});
+      assert.equal(reads,1,'Failed rebind cannot retry the original scoped read');
+      assert.equal(tokens.length,2);
+      assert.notEqual(tokens[0],tokens[1]);
+    }else{
+      await assert.rejects(client.bindLease(claim),{code:fault==='release-unconfirmed'?'LEASE_RELEASE_UNCONFIRMED':'SCOPE_UNAVAILABLE'});
+      assert.equal(tokens.length,1);
+    }
+    assert.deepEqual(unbinds,[{leaseToken:tokens.at(-1),release:true}],fault);
+    assert.equal(h.releaseCalls(),1,fault);
+    assert.ok(connections.every(connection=>connection.isDisconnected()),fault);
+    const scoped=await h.send({type:'PERCH_EXTENSION_STORE_V1',requestId:crypto.randomUUID(),op:'list',scopeRequired:true});
+    assert.equal(scoped.code,'SCOPE_UNBOUND',fault);
+  }
+});

@@ -1009,52 +1009,78 @@ export class BackgroundStateClient implements KeyValueStore {
       type:SCOPE_CHANNEL,action:"bind",requestId,lease:claim,
     }) as {ok?:unknown;requestId?:unknown;code?:unknown;
       epochPrefix?:unknown;epoch?:unknown;proof?:unknown;quotaScope?:unknown;leaseToken?:unknown}|undefined;
-    if(generation!==this.scopeGeneration||originalAlias&&(this.lastLease!==lease||this.alias!==originalAlias))
-      throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
-    if(!raw||raw.requestId!==requestId)
-      throw new BrowserError("SCOPE_UNAVAILABLE","Browser lease response was missing or stale.");
-    if(raw.ok!==true){
-      const code=typeof raw.code==="string"&&/^[A-Z][A-Z0-9_]{1,47}$/.test(raw.code)?raw.code:"SCOPE_UNAVAILABLE";
-      if(code==='STORAGE_QUOTA'&&(raw.quotaScope==='INSTALLATION'||raw.quotaScope==='BINDING'))
-        throw new StorageQuotaError(raw.quotaScope,'Insufficient physical capacity to reserve Stop for this Binding.');
-      const p=raw.proof&&typeof raw.proof==="object"?raw.proof as Record<string,unknown>:{};
-      if(typeof p.status==="number"&&Number.isInteger(p.status)&&p.status>=0&&p.status<=599&&
-         typeof p.elapsedMs==="number"&&Number.isInteger(p.elapsedMs)&&p.elapsedMs>=0){
-        throw new StorageProofError(code,p.status,p.elapsedMs,
-          isCanonicalUuid(p.traceId)?p.traceId:undefined);
+    // A successful background bind creates an exact authority even before
+    // this client adopts its alias or registers a lifecycle Port. Preserve
+    // that token for cleanup; never substitute a current/replacement token.
+    const acquiredToken=raw?.ok===true&&raw.requestId===requestId&&isCanonicalUuid(raw.leaseToken,4)
+      ?raw.leaseToken:undefined;
+    const owns=()=>generation===this.scopeGeneration&&
+      (!originalAlias||this.lastLease===lease&&this.alias===originalAlias);
+    let pendingPort:LeaseLifecyclePort|undefined;
+    try{
+      if(!owns())
+        throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
+      if(!raw||raw.requestId!==requestId)
+        throw new BrowserError("SCOPE_UNAVAILABLE","Browser lease response was missing or stale.");
+      if(raw.ok!==true){
+        const code=typeof raw.code==="string"&&/^[A-Z][A-Z0-9_]{1,47}$/.test(raw.code)?raw.code:"SCOPE_UNAVAILABLE";
+        if(code==='STORAGE_QUOTA'&&(raw.quotaScope==='INSTALLATION'||raw.quotaScope==='BINDING'))
+          throw new StorageQuotaError(raw.quotaScope,'Insufficient physical capacity to reserve Stop for this Binding.');
+        const p=raw.proof&&typeof raw.proof==="object"?raw.proof as Record<string,unknown>:{};
+        if(typeof p.status==="number"&&Number.isInteger(p.status)&&p.status>=0&&p.status<=599&&
+           typeof p.elapsedMs==="number"&&Number.isInteger(p.elapsedMs)&&p.elapsedMs>=0){
+          throw new StorageProofError(code,p.status,p.elapsedMs,
+            isCanonicalUuid(p.traceId)?p.traceId:undefined);
+        }
+        throw new BrowserError(code,"Browser lease was not independently verified.");
       }
-      throw new BrowserError(code,"Browser lease was not independently verified.");
-    }
-    if(typeof raw.epochPrefix!=="string"||!Number.isSafeInteger(raw.epoch)||!isCanonicalUuid(raw.leaseToken,4))
-      throw new BrowserError("SCOPE_UNAVAILABLE","Verified Binding reference is missing.");
-    const alias={epochPrefix:raw.epochPrefix,epoch:raw.epoch as number};
-    physicalLocalKey("perch:lifecycle:proof",alias); // Validate fixed schema.
-    if(alias.epoch!==claim.epoch||originalAlias&&alias.epochPrefix!==originalAlias.epochPrefix)
-      throw new BrowserError('STALE_EPOCH','Background validation changed the exact Binding.');
-    if(originalAlias)await this.closeLeasePort();
-    if(generation!==this.scopeGeneration||originalAlias&&(this.lastLease!==lease||this.alias!==originalAlias))
-      throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
-    const port=this.runtime.connect?.({name:LEASE_LIFECYCLE_CHANNEL});
-    if(port){
-      let disconnected=false;
-      port.onDisconnect.addListener(()=>{
-        disconnected=true;
-        if(this.leasePort===port)this.leasePort=undefined;
-      });
-      try{
+      if(typeof raw.epochPrefix!=="string"||!Number.isSafeInteger(raw.epoch)||!isCanonicalUuid(raw.leaseToken,4))
+        throw new BrowserError("SCOPE_UNAVAILABLE","Verified Binding reference is missing.");
+      const alias={epochPrefix:raw.epochPrefix,epoch:raw.epoch as number};
+      physicalLocalKey("perch:lifecycle:proof",alias); // Validate fixed schema.
+      if(alias.epoch!==claim.epoch||originalAlias&&alias.epochPrefix!==originalAlias.epochPrefix)
+        throw new BrowserError('STALE_EPOCH','Background validation changed the exact Binding.');
+      if(originalAlias)await this.closeLeasePort();
+      if(!owns())throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
+      const port=pendingPort=this.runtime.connect?.({name:LEASE_LIFECYCLE_CHANNEL});
+      if(port){
+        let disconnected=false;
+        port.onDisconnect.addListener(()=>{
+          disconnected=true;
+          if(this.leasePort===port)this.leasePort=undefined;
+        });
         await this.portRequest(port,'register',raw.leaseToken);
-        if(disconnected||generation!==this.scopeGeneration||originalAlias&&(this.lastLease!==lease||this.alias!==originalAlias))
-          throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
-      }catch(error){
-        try{port.disconnect();}catch{ /* Its exact token already fences release. */ }
-        throw error;
+        if(disconnected||!owns())throw new BrowserError('STALE_EPOCH','The original storage session was replaced.');
       }
+      this.alias=originalAlias??alias;
+      this.lastLease=originalAlias?lease:claim;
+      this.lifecycleToken=raw.leaseToken;
+      this.leasePort=port;
+      this.brokerRevision++;
+    }catch(error){
+      if(!acquiredToken)throw error;
+      // If the original rebind still owns the client, retire its old local
+      // alias before awaiting cleanup. A replaced session must stay intact.
+      let oldPort:LeaseLifecyclePort|undefined;
+      if(originalAlias&&owns()){
+        oldPort=this.leasePort;
+        this.scopeGeneration++;
+        this.leasePort=undefined;
+        this.lifecycleToken=undefined;
+        this.lastLease=undefined;
+        this.alias=undefined;
+      }
+      try{await this.unbindLifecycleToken(acquiredToken,true);}
+      catch{
+        throw new BrowserError('LEASE_RELEASE_UNCONFIRMED',
+          'The original unpublished background lease release was not confirmed.');
+      }finally{
+        try{pendingPort?.disconnect();}catch{ /* Exact unbind was attempted. */ }
+        try{oldPort?.disconnect();}catch{ /* Never close a replacement Port. */ }
+      }
+      if(error instanceof BrowserError)throw error;
+      throw new BrowserError('SCOPE_UNAVAILABLE','Lifecycle Port ownership could not be established.');
     }
-    this.alias=originalAlias??alias;
-    this.lastLease=originalAlias?lease:claim;
-    this.lifecycleToken=raw.leaseToken;
-    this.leasePort=port;
-    this.brokerRevision++;
   }
   async unbindLease(releaseGateway=false):Promise<void>{
     this.scopeGeneration++;
