@@ -385,9 +385,13 @@ export class CompletionOutbox {
       this.observe(original,'FAILURE',{started,causeCode:'INVALID_RESPONSE'});
       return new BrowserError('SCOPE_UNAVAILABLE','Completion acknowledgement did not identify the original receipt.');
     };
+    // A terminal commit and a late observation are mutually exclusive. Older
+    // compatible terminal acknowledgements omit observationAccepted entirely.
+    const dispositionAccepted=(ack?.terminalAccepted===true&&
+      (ack.observationAccepted===undefined||ack.observationAccepted===false))||
+      (ack?.terminalAccepted===false&&ack.observationAccepted===true);
     if(ack?.ok!==true||ack.phase!==phase||ack.operationId!==operationId||typeof ack.receiptDigest!=='string'||
-      ack.terminalAccepted!==true&&(ack.terminalAccepted!==false||ack.observationAccepted!==true))
-      throw invalid();
+      !dispositionAccepted)throw invalid();
     if(!await matchesReceipt(result,ack.receiptDigest))
       throw invalid();
     this.observe(original,'ACK_RECEIVED',{started,receiptId:ack.receiptDigest});

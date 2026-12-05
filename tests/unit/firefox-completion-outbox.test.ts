@@ -327,6 +327,70 @@ test('REM-R14 completion outbox persists before send, rejects foreign writers, a
   assert.equal(await store.get(outboxKey),undefined);
 });
 
+test('REM-R14 completion acknowledgement must identify exactly one receipt disposition',async()=>{
+  for(const valid of [
+    {terminalAccepted:true},
+    {terminalAccepted:true,observationAccepted:false},
+    {terminalAccepted:false,observationAccepted:true},
+  ]){
+    const store=new TestStore(),proof=verified(),generation=new LocalAuthorityGeneration();
+    const journal=journalKey(proof),original=initial(proof);
+    const result={operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:'original'};
+    const terminal={...original,status:'SUCCEEDED',result,resultExpiresAt:700_000};
+    const receiptDigest='v2:'+await digest(canonicalOperationJson(result));
+    const replies:Record<string,unknown>[]=[
+      {terminalAccepted:true,observationAccepted:true},
+      {terminalAccepted:true,observationAccepted:null},
+      {terminalAccepted:true,observationAccepted:'false'},
+      {terminalAccepted:true,observationAccepted:0},
+      {terminalAccepted:false,observationAccepted:false},
+      {terminalAccepted:false},
+      {observationAccepted:true},
+      valid,
+    ];
+    let now=1000;
+    const requests:{credential:string|null;body:unknown}[]=[];
+    const send=async(_:string,init:RequestInit)=>{
+      requests.push({credential:new Headers(init.headers).get('authorization'),body:JSON.parse(String(init.body))});
+      const disposition=replies[requests.length-1];
+      assert.ok(disposition,'No receipt may be delivered beyond its exact acknowledgement.');
+      return Response.json({ok:true,operationId:proof.operationId,phase:'SUCCEEDED',receiptDigest,...disposition});
+    };
+    await store.set(journal,original);
+    const first=new CompletionOutbox(store,send,()=>now);
+    await first.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+    await first.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+    const key=await first.record(journal,proof.scope,terminal);
+    generation.invalidate();
+    for(let i=0;i<replies.length-1;i++){
+      const restarted=new CompletionOutbox(store,send,()=>now);
+      const due=now+Math.min(60_000,1000*2**i);
+      assert.equal(await restarted.drain(),due);
+      const retained=await store.get<{terminal:unknown;acceptance?:unknown;dueAt:number}>(key);
+      assert.deepEqual(retained?.terminal,terminal);
+      assert.equal(retained?.acceptance,undefined);
+      assert.equal(retained?.dueAt,due);
+      assert.deepEqual(await store.get(journal),original);
+      const events=restarted.diagnostics().events;
+      assert.ok(events.some(event=>event.stage==='FAILURE'&&event.causeCode==='INVALID_RESPONSE'));
+      assert.ok(!events.some(event=>event.stage==='ACK_RECEIVED'||event.stage==='ACK_PERSISTED'));
+      now=due;
+    }
+    const restarted=new CompletionOutbox(store,send,()=>now);
+    // Exact canonical acceptance permits compaction. Observation acceptance
+    // retains the submitted body but never makes it an ordinary terminal ACK.
+    const canonical=valid.terminalAccepted;
+    assert.equal(await restarted.drain(),canonical?now+week:null);
+    assert.deepEqual(requests,Array(replies.length).fill(requests[0]));
+    const retained=await store.get<{terminal?:unknown;acceptance:{receiptDigest:string;terminalAccepted:boolean}}>(key);
+    assert.equal(retained?.acceptance.receiptDigest,receiptDigest);
+    assert.equal(retained?.acceptance.terminalAccepted,canonical);
+    assert.deepEqual(retained?.terminal,canonical?undefined:terminal);
+    assert.deepEqual(await store.get(journal),canonical?{...terminal,gatewayAcceptedAt:now}:terminal);
+    assert.ok(restarted.diagnostics().events.some(event=>event.stage==='ACK_PERSISTED'&&event.receiptId===receiptDigest));
+  }
+});
+
 test('REM-R14 restart records UNKNOWN only when the durable start preceded the original deadline',async t=>{
   for(const started of [false,true])await t.test(started?'confirmed execution':'unconfirmed start',async()=>{
     const store=new TestStore(),proof=verified(),generation=new LocalAuthorityGeneration();

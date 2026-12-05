@@ -2,6 +2,16 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-003:exclusive-completion-ack",
+      "clauses": [
+        "OP-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 completion acknowledgement must identify exactly one receipt disposition",
+      "description": "Reject contradictory and malformed exact-digest acknowledgements across restart; preserve the original body, and accept only the compatible canonical terminal or late observation disposition."
+    },
+    {
       "id": "STORE-001:legacy-activity-recovery",
       "clauses": ["STORE-001"],
       "tier": "Integration",
