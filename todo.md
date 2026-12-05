@@ -8,6 +8,8 @@ Branch `codex/perch-remediation`; [draft PR #47](https://github.com/Neb963/perch
 
 ## Current acceptance checkpoint
 
+Independent actual archive audit of run 47560675085 passed all artifact/manifest/hash/inventory checks. Reduced actual-code Node witnesses passed R14 quota/replay (1/1) and R01 (8/8, including 38 fan-in schedules); first R14 harness failure retained. These are not new packaged qualification. See ledger/HANDOVER for exact digests. Main branch protection remains inaccessible.
+
 Source commit `e87017e52a4988e8a0ca9a57eb75099eb470f637` (tree `2dfc4e74f74a11fc3b223d6583a7c71a3fdf67dc`) adds exact unpublished Port-token retirement and five privileged-runtime failure schedules, with 2/16/20 concurrent rebind checks. Exact tests pending. [Run 47566366630](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47566366630) on the preceding corrected handoff passed engineering documents and typecheck; offline/Firefox results not yet observed.
 
 ## Prior R14 checkpoint
