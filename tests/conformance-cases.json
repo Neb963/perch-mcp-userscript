@@ -2,6 +2,16 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "STORE-003:bounded-root-pages",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R31 large root metadata pages pin exact pointer and authority without reading source chunks",
+      "description": "Read a 1000-file retained root exceeding the generic value bound in exact bounded pages, checking pointer, digest, scope, proof count, legacy preservation, and revocation without reading any file chunks."
+    },
+    {
       "id": "OP-002:packaged-late-capacity",
       "clauses": [
         "OP-002"

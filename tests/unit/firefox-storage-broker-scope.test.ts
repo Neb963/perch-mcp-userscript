@@ -334,6 +334,88 @@ test('REM-R31 manifest snapshots bound metadata and require the current original
   assert.deepEqual(await store.get(key()),legacy);
 });
 
+test('REM-R31 large root metadata pages pin exact pointer and authority without reading source chunks',async()=>{
+  class ObservedStore extends MemoryStore{
+    reads:string[]=[];
+    override async get<T>(key:string):Promise<T|undefined>{this.reads.push(key);return super.get<T>(key);}
+  }
+  const store=new ObservedStore();
+  await store.set('perch:installation-id',installation);
+  const epochPrefix=key().slice(0,-':root:local'.length),bindingPrefix=epochPrefix.split(':epoch:')[0]!;
+  const objects=new BoundObjectStore(store,{epochPrefix,bindingPrefix,epoch:scope.epoch,readOnly:false,assertCurrent:()=>undefined},64*1024*1024);
+  const files=Object.fromEntries(Array.from({length:1000},(_,i)=>[`scratch/file-${String(i).padStart(4,'0')}-${'a'.repeat(420)}.bin`,'Kg==']));
+  await objects.put('local',utf8.encode(JSON.stringify({version:1,files,generation:1})));
+  const retained=await store.get<{manifestDigest:string;fields:Record<string,unknown>}>(key());
+  assert.ok(retained);
+  const retainedBytes=utf8.encode(JSON.stringify(retained)).length;
+  assert.ok(retainedBytes>384*1024);
+  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  let proofs=0,current:VerifiedStorageScope|null={...scope,expiresAt:Date.now()+60_000};
+  let postflightChange:(()=>Promise<void>)|undefined;
+  const replies:unknown[]=[];
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:handler=>listeners.push(handler)},
+    sendMessage:async message=>{
+      const reply=await listeners[0]!(message,sender);
+      if((message as {op?:string}).op==='read_root_page')replies.push(reply);
+      return reply;
+    }};
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>{
+    proofs++;
+    if(proofs===2)await postflightChange?.();
+    return current;
+  });
+  const client=new BackgroundStateClient(runtime);
+  await assert.rejects(client.get(key()),{code:'LIMIT_EXCEEDED'});
+  proofs=0;store.reads=[];replies.length=0;
+  assert.deepEqual(await client.readBindingRoot(key()),retained);
+  const pages=Math.ceil(retainedBytes/(192*1024));
+  assert.equal(replies.length,pages);
+  assert.equal(proofs,2*pages);
+  assert.equal(store.reads.filter(value=>value.startsWith(bindingPrefix)).length,2*pages);
+  assert.ok(store.reads.every(value=>!value.includes(':chunk:')));
+  assert.ok(replies.every(value=>utf8.encode(JSON.stringify(value)).length<=384*1024));
+  const send=(value:unknown,rootKey=key())=>runtime.sendMessage({type:'PERCH_EXTENSION_STORE_V1',op:'read_root_page',
+    key:rootKey,requestId:crypto.randomUUID(),value}) as Promise<{ok:boolean;code?:string;value?:{rootDigest:string;scopeDigest:string}}>;
+  const first=await send({offset:0});
+  assert.equal(first.ok,true);
+  assert.ok(first.value);
+  const continuation={offset:192*1024,rootDigest:first.value.rootDigest,scopeDigest:first.value.scopeDigest};
+  assert.equal((await send({offset:1})).code,'INVALID_INPUT');
+  assert.equal((await send({offset:0},key('wsB'))).code,'SCOPE_DENIED');
+  assert.equal((await send({offset:0},epochPrefix+':operation:'+crypto.randomUUID())).code,'INVALID_INPUT');
+  current={...scope,connectorId:'anotherConnector',expiresAt:Date.now()+60_000};
+  assert.equal((await send(continuation)).code,'STALE_REVISION');
+  current={...scope,expiresAt:Date.now()+60_000};
+  await store.set(key(),{...retained,fields:{...retained.fields,generation:2}});
+  assert.equal((await send(continuation)).code,'STORAGE_CORRUPT');
+  await store.set(key(),retained);
+  proofs=0;
+  postflightChange=async()=>store.set(key(),{...retained,fields:{...retained.fields,generation:2}});
+  const raced=await send({offset:0});
+  assert.equal(raced.code,'STALE_REVISION');
+  assert.equal(raced.value,undefined);
+  await store.set(key(),retained);
+  proofs=0;
+  postflightChange=async()=>{current=null;};
+  const revoked=await send({offset:0});
+  assert.equal(revoked.code,'SCOPE_DENIED');
+  assert.equal(revoked.value,undefined);
+  assert.deepEqual(await store.get(key()),retained);
+  current={...scope,expiresAt:Date.now()+60_000};
+  postflightChange=undefined;
+  const {manifestDigest:_,...legacy}=retained;
+  await store.set(key(),legacy);
+  assert.deepEqual(await client.readBindingRoot(key()),legacy);
+  const legacyFirst=await send({offset:0});
+  assert.ok(legacyFirst.value);
+  const checkpointKey=epochPrefix+':root:checkpoint:11111111-1111-4111-8111-111111111111';
+  await store.set(checkpointKey,legacy);
+  assert.equal((await send({offset:192*1024,rootDigest:legacyFirst.value.rootDigest,
+    scopeDigest:legacyFirst.value.scopeDigest},checkpointKey)).code,'STALE_REVISION');
+  await store.delete(key());
+  assert.equal(await client.readBindingRoot(key()),undefined);
+});
+
 test("broker denies foreign get/set/delete/list and retains current functionality and old Epoch Holds",async()=>{
  const store=new MemoryStore();
  await store.set("perch:installation-id",installation);

@@ -112,6 +112,18 @@ async function manifestDigest(bindingPrefix:string,epoch:number,name:string,root
   return 'v1:'+await digest(canonicalOperationJson([bindingPrefix,epoch,name,manifest]));
 }
 
+/** A paged root reader must validate the exact retained metadata, not read
+ * referenced source chunks or normalize an older pointer. */
+export async function encodeBindingRootPointer(key:string,raw:unknown):Promise<Uint8Array>{
+  const match=/^(.+):root:(local|checkpoint:[a-f0-9-]{36})$/.exec(key);
+  if(!match)throw new BrowserError('INVALID_INPUT','Expected an exact Binding root key.');
+  const {bindingPrefix,epoch}=readOnlyScope(match[1]!);
+  const root=parseRoot(raw,epoch);
+  if(root.manifestDigest!==undefined&&await manifestDigest(bindingPrefix,epoch,match[2]!,root)!==root.manifestDigest)
+    return failCorrupt('Binding manifest digest differs.');
+  return utf8.encode(JSON.stringify(raw));
+}
+
 /** Structural receipt check for atomic checkpoint retirement. No source bytes
  * are reconstructed or deleted by this check. */
 export function checkpointRootReceipt(raw: unknown, epoch: number): {sha256:string; bytes:number} {
@@ -319,6 +331,9 @@ export class BoundObjectStore {
       throw new BrowserError('INVALID_INPUT', 'Unknown Binding object name.');
     return this.prefix + 'root:' + name;
   }
+  private async readRootPointer(key:string):Promise<unknown>{
+    return this.store.readBindingRoot?this.store.readBindingRoot(key):this.store.get(key);
+  }
   private async readChunk(ref: ChunkRef, epoch: number): Promise<Uint8Array> {
     const key=blobKey(this.scope.bindingPrefix,ref,epoch);
     return verifyBindingChunk(key,await this.store.get(key));
@@ -345,7 +360,7 @@ export class BoundObjectStore {
     return result;
   }
   private async rootLocation(name: string): Promise<RootLocation | undefined> {
-    const raw = await this.store.get(this.rootKey(name));
+    const raw = await this.readRootPointer(this.rootKey(name));
     if (raw !== undefined) return {root: parseRoot(raw, this.scope.epoch), epoch: this.scope.epoch};
     return name === 'local' ? this.inheritedLocal : undefined;
   }
@@ -358,8 +373,8 @@ export class BoundObjectStore {
     await prior.readRoot(location);
     await this.scope.assertCurrent();
     const priorKey = this.scope.bindingPrefix + ':epoch:' + location.epoch + ':root:local';
-    if (JSON.stringify(await this.store.get(priorKey)) !== JSON.stringify(location.root) ||
-        await this.store.get(this.rootKey('local')) !== undefined)
+    if (JSON.stringify(await this.readRootPointer(priorKey)) !== JSON.stringify(location.root) ||
+        await this.readRootPointer(this.rootKey('local')) !== undefined)
       throw new BrowserError('STALE_REVISION', 'Binding pointer changed during local adoption.');
     await this.scope.assertCurrent();
     this.inheritedLocal = location;
@@ -493,16 +508,16 @@ export class BoundObjectStore {
     await this.writable();
     const key = this.rootKey(name);
     if (input.length > this.maxBytes) throw new BrowserError('QUOTA_EXCEEDED', 'Binding object exceeds capacity.');
-    const previousPhysical = await this.store.get(key);
+    const previousPhysical = await this.readRootPointer(key);
     const previous = previousPhysical !== undefined ? {root:parseRoot(previousPhysical,this.scope.epoch),epoch:this.scope.epoch} :
       name === 'local' ? this.inheritedLocal : undefined;
     const sourceHash = await digest(input);
     if (previous?.root.sourceHash === sourceHash) {
       await this.readRoot(previous);
       await this.writable();
-      if (!samePointer(await this.store.get(key), previousPhysical) ||
+      if (!samePointer(await this.readRootPointer(key), previousPhysical) ||
           (previous.epoch !== this.scope.epoch &&
-           !samePointer(await this.store.get(this.scope.bindingPrefix + ':epoch:' + previous.epoch + ':root:' + name), previous.root)))
+           !samePointer(await this.readRootPointer(this.scope.bindingPrefix + ':epoch:' + previous.epoch + ':root:' + name), previous.root)))
         throw new BrowserError('STALE_REVISION', 'Binding pointer changed during unchanged-object verification.');
       await this.writable();
       return;
@@ -573,7 +588,7 @@ export class BoundObjectStore {
       await this.readRoot({root, epoch:this.scope.epoch});
       if (newAdoptable&&!this.store.publishBindingRoot) await this.store.set(this.adoptableKey, newAdoptable);
       await this.writable();
-      if (!samePointer(await this.store.get(key),previousPhysical))
+      if (!samePointer(await this.readRootPointer(key),previousPhysical))
         throw new BrowserError('STALE_REVISION','Binding manifest changed during staging.');
       // Reserve and durably mark the exact prior/intended publication before
       // obtaining the final permit; a crash cannot erase the staged evidence.
@@ -584,7 +599,7 @@ export class BoundObjectStore {
       // Permit acquisition can await remote work. Recheck the exact pointer and
       // current writer after that boundary, before attempting any publication.
       await this.writable();
-      if (!samePointer(await this.store.get(key),previousPhysical))
+      if (!samePointer(await this.readRootPointer(key),previousPhysical))
         throw new BrowserError('STALE_REVISION','Binding manifest changed before publication.');
       const claim=beforeInvoke?.();
       transfer?.fence.check();
@@ -603,12 +618,12 @@ export class BoundObjectStore {
         rootAttempted=false;
         throw failure;
       }
-      const observed = await this.store.get(key);
+      const observed = await this.readRootPointer(key);
       if (samePointer(observed,root)) {
         await this.readRoot({root:parseRoot(observed,this.scope.epoch),epoch:this.scope.epoch});
         // Reading immutable chunks is asynchronous. A changed pointer during
         // verification invalidates the commit observation, not the evidence.
-        if (!samePointer(await this.store.get(key),root))
+        if (!samePointer(await this.readRootPointer(key),root))
           throw new BrowserError('EFFECT_UNKNOWN','Binding pointer changed during publication readback.');
         rootAttempted=false;
         return;
@@ -618,13 +633,13 @@ export class BoundObjectStore {
         // the current pointer alone is insufficient to establish unchanged data.
         if (previous) {
           const priorKey = this.scope.bindingPrefix+':epoch:'+previous.epoch+':root:'+name;
-          if (!samePointer(await this.store.get(priorKey),previous.root))
+          if (!samePointer(await this.readRootPointer(priorKey),previous.root))
             throw new BrowserError('EFFECT_UNKNOWN','Previous Binding pointer changed during failed publication.');
           await this.readRoot(previous);
         }
         await this.readRoot({root,epoch:this.scope.epoch});
         // Fence a pointer change during complete byte readback as uncertain.
-        if (!samePointer(await this.store.get(key),previousPhysical))
+        if (!samePointer(await this.readRootPointer(key),previousPhysical))
           throw new BrowserError('EFFECT_UNKNOWN','Binding pointer changed during failed publication readback.');
         rootAttempted=false;
         const code=failure instanceof BrowserError?failure.code:undefined;
@@ -670,7 +685,7 @@ export class BoundObjectStore {
       const prefix = this.prefix + 'root:';
       const matches: string[] = [];
       for (const key of (await this.keys()).filter(key => key.startsWith(prefix))) {
-        const hash = parseRoot(await this.store.get(key), epoch).sourceHash;
+        const hash = parseRoot(await this.readRootPointer(key), epoch).sourceHash;
         if (hash === stagedSourceHash || hash === previousSourceHash) matches.push(key.slice(prefix.length));
       }
       if (matches.length === 1) objectName = matches[0]!;
@@ -683,16 +698,16 @@ export class BoundObjectStore {
     if (!objectName) return {...base, observedRootDigest:null, observedSourceHash:null, observedState:'UNATTRIBUTED'};
     let observedEpoch = epoch;
     const currentKey = this.rootKey(objectName);
-    const currentPointer = await this.store.get(currentKey);
+    const currentPointer = await this.readRootPointer(currentKey);
     let observed = currentPointer;
     if (observed === undefined && objectName === 'local' && stage.previousEpoch && stage.previousEpoch < epoch) {
       observedEpoch = stage.previousEpoch;
-      observed = await this.store.get(`${this.scope.bindingPrefix}:epoch:${observedEpoch}:root:local`);
+      observed = await this.readRootPointer(`${this.scope.bindingPrefix}:epoch:${observedEpoch}:root:local`);
     }
     const verifyPointers = async () => {
-      if (JSON.stringify(await this.store.get(currentKey)) !== JSON.stringify(currentPointer) ||
+      if (JSON.stringify(await this.readRootPointer(currentKey)) !== JSON.stringify(currentPointer) ||
           (observedEpoch !== epoch &&
-           JSON.stringify(await this.store.get(this.scope.bindingPrefix + ':epoch:' + observedEpoch + ':root:' + objectName)) !== JSON.stringify(observed)) ||
+           JSON.stringify(await this.readRootPointer(this.scope.bindingPrefix + ':epoch:' + observedEpoch + ':root:' + objectName)) !== JSON.stringify(observed)) ||
           JSON.stringify(await this.store.get(this.prefix + 'stage:' + id)) !== JSON.stringify(raw))
         throw new BrowserError('STALE_REVISION', 'Historical stage or observed pointer changed during inspection.');
     };

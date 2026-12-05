@@ -47,6 +47,8 @@ export interface KeyValueStore {
   compareAndDelete?(key:string,expected:unknown,fence?:TransactionFence):Promise<boolean>;
   publishBindingRoot?(prefix:string,epoch:number,name:string,stageId:string,digest:string,
     fence?:TransactionFence,claim?:RootPublicationClaim,transfer?:{id:string;stage?:Transfer}):Promise<boolean>;
+  /** Exact, bounded root metadata read; never a general paged value RPC. */
+  readBindingRoot?<T>(key:string):Promise<T|undefined>;
   readBindingRange?(epochPrefix:string,request:BindingRangeRequest):Promise<BindingRangeResult>;
   readCurrentBindingRange?(epochPrefix:string,request:BindingCurrentRangeRequest):Promise<BindingCurrentRange|null>;
   snapshotBindingManifest?(epochPrefix:string,request:BindingManifestRequest):Promise<BindingManifestPage|null>;

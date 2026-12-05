@@ -9,7 +9,9 @@ import { SCOPE_CHANNEL, LEASE_LIFECYCLE_CHANNEL, COMPLETION_CHANNEL } from "./pr
 import { executePrivateStaging } from "./private-staging.js";
 import { pinPublicationWindow, RestrictedPrivateCompute } from "./private-compute.js";
 import { RestrictedPrivateWrite } from "./private-write.js";
-import { BoundObjectStore } from "./binding-storage.js";
+import { BoundObjectStore,encodeBindingRootPointer } from "./binding-storage.js";
+import {bindingRootPage,decodeBindingRootPage,isBindingRootKey,validBindingRootPageRequest,
+  type BindingRootPageRequest} from './binding-root-pages.js';
 import {StorageQuotaError,type BindingPhysicalCapacity} from './binding-physical-usage.js';
 import { StorageProofError, type ClaimedLease } from "./storage-lease-authority.js";
 import {physicalLocalKey,logicalLocalKey,
@@ -105,8 +107,8 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "operator_stop" | "operator_transition" | "backup_proof" | "publish_root" | "read_range" | "snapshot_manifest" | "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
-const VALUE_OPERATIONS=new Set<StorageOperation>(['operator_stop','operator_transition','backup_proof','publish_root','read_range','snapshot_manifest',
+export type StorageOperation = "operator_stop" | "operator_transition" | "backup_proof" | "publish_root" | "read_root_page" | "read_range" | "snapshot_manifest" | "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
+const VALUE_OPERATIONS=new Set<StorageOperation>(['operator_stop','operator_transition','backup_proof','publish_root','read_root_page','read_range','snapshot_manifest',
   'check_binding_room','compute_private','stage_write','write_private','set','journal_set','pin_checkpoint']);
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
@@ -251,7 +253,7 @@ export function parseStateRequest(value: unknown): StateRequest {
     throw invalid();
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || !isCanonicalUuid(row.requestId,4) ||
-      !["operator_stop","operator_transition","backup_proof","publish_root","read_range","snapshot_manifest","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
+      !["operator_stop","operator_transition","backup_proof","publish_root","read_root_page","read_range","snapshot_manifest","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
   const valueOp=VALUE_OPERATIONS.has(op);
@@ -273,6 +275,7 @@ export function parseStateRequest(value: unknown): StateRequest {
     if(op==="pin_checkpoint"&&!validPinRequest(row.value))throw invalid();
     if(op==="check_binding_room"&&!validRoomRequest(row.value))throw invalid();
     if(op==="publish_root"&&!validRootPublication(row.value))throw invalid();
+    if(op==='read_root_page'&&(!isBindingRootKey(row.key)||!validBindingRootPageRequest(row.value)))throw invalid();
     if(op==='read_range'&&!validReadRange(row.value))throw invalid();
     if(op==='snapshot_manifest'&&!validManifestRequest(row.value))throw invalid();
     if(op==="backup_proof"&&!validBackupRequest(row.value))throw invalid();
@@ -612,6 +615,29 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
               "Scoped storage result lost authorization during publication.");
           }
         };
+        if(req.op==='read_root_page'){
+          if(!verified||!ownedInstallationKey(key,installationId)||classifyScopedKey(key,'get',verified)==='deny'||
+            !isBindingRootKey(key)||!validBindingRootPageRequest(req.value))
+            throw new BrowserError('SCOPE_DENIED','The exact Binding root is unavailable.');
+          const request=req.value;
+          const scopeDigest=await digest(JSON.stringify([
+            key,verified.installationId,verified.pairingInstanceId,verified.workspaceId,verified.connectorId,
+            verified.assignmentGeneration,verified.bindingGeneration,verified.bindingRevision,verified.epoch,
+            verified.nativeIdentityDigest,verified.tabId,verified.documentId,verified.rootPublicationFenceVersion??null,
+            [...verified.permissions].sort(),
+          ]));
+          const retained=await store.get(key);
+          const retainedJson=JSON.stringify(retained);
+          if(retained===undefined&&request.offset!==0)
+            throw new BrowserError('STALE_REVISION','The original Binding root disappeared.');
+          const page=retained===undefined?undefined:
+            await bindingRootPage(await encodeBindingRootPointer(key,retained),scopeDigest,request);
+          await postflight(false);
+          if(JSON.stringify(await store.get(key))!==retainedJson)
+            throw new BrowserError('STALE_REVISION','The Binding root changed before metadata disclosure.');
+          fence?.check();
+          return {ok:true,requestId,found:page!==undefined,...(page!==undefined?{value:page}:{})};
+        }
         if (req.op==="list") {
           const keys=(await store.list()).filter(key=>
             key!==PRIVATE_INSTALLATION_ID && !key.startsWith(PRIVATE_KEY_PREFIX) &&
@@ -1045,7 +1071,7 @@ export class BackgroundStateClient implements KeyValueStore {
     const owned=()=>this.lastLease===lease&&this.alias===alias&&this.scopeGeneration===generation;
     const checkReply=()=>{
       if(!scoped||owned())return;
-      const read=op==='get'||op==='list'||op==='journal_get'||op==='read_range'||op==='snapshot_manifest'||op==='check_binding_room';
+      const read=op==='get'||op==='list'||op==='journal_get'||op==='read_root_page'||op==='read_range'||op==='snapshot_manifest'||op==='check_binding_room';
       throw new BrowserError(read?'STALE_EPOCH':'STORAGE_EFFECT_UNKNOWN',
         'The original storage session was replaced while its request was pending.');
     };
@@ -1095,6 +1121,38 @@ export class BackgroundStateClient implements KeyValueStore {
         (response.found && !hasOwn(response,"value")))
       throw new BrowserError("STORAGE_CORRUPT","Invalid extension storage read response.");
     return (response.found ? response.value : undefined) as T | undefined;
+  }
+  async readBindingRoot<T>(key:string):Promise<T|undefined>{
+    if(!isBindingRootKey(key))throw new BrowserError('INVALID_INPUT','Expected an exact Binding root key.');
+    const generation=this.scopeGeneration,lease=this.lastLease;
+    const assertOwner=()=>{
+      if(this.scopeGeneration!==generation||this.lastLease!==lease)
+        throw new BrowserError('STALE_EPOCH','The original root read session was replaced.');
+    };
+    let request:BindingRootPageRequest={offset:0};
+    let assembled:Uint8Array|undefined;
+    for(;;){
+      assertOwner();
+      const reply=await this.ask('read_root_page',key,request);
+      assertOwner();
+      if(!reply.ok||typeof reply.found!=='boolean'||(!reply.found&&request.offset!==0))
+        throw new BrowserError('STORAGE_CORRUPT','The original root page was not acknowledged.');
+      if(!reply.found)return undefined;
+      const page=decodeBindingRootPage(reply.value,request,assembled?.length);
+      assembled??=new Uint8Array(page.totalBytes);
+      assembled.set(page.bytes,request.offset);
+      const next=request.offset+page.bytes.length;
+      if(next===assembled.length){
+        if(await digest(assembled)!==page.rootDigest)
+          throw new BrowserError('STORAGE_CORRUPT','The reassembled Binding root digest differs.');
+        let result:T;
+        try{result=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(assembled)) as T;}
+        catch{throw new BrowserError('STORAGE_CORRUPT','The reassembled Binding root is invalid.');}
+        assertOwner();
+        return result;
+      }
+      request={offset:next,rootDigest:page.rootDigest,scopeDigest:page.scopeDigest};
+    }
   }
   async readBindingRange(epochPrefix:string,request:BindingRangeRequest):Promise<BindingRangeResult>{
     if(this.alias?.epochPrefix!==epochPrefix)
