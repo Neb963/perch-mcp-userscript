@@ -1,3 +1,4 @@
+import type { StagingRoot } from './binding-storage.js';
 import type { BackupProof } from './backup-signing.js';
 import type { BindingPhysicalCapacity } from './binding-physical-usage.js';
 import type { TransactionFence } from './local-authority.js';
@@ -45,6 +46,8 @@ export interface KeyValueStore {
   compareAndSet?<T>(key:string,expected:unknown,value:T,fence?:TransactionFence,
     localRoot?:{key:string;expected:unknown}):Promise<boolean>;
   compareAndDelete?(key:string,expected:unknown,fence?:TransactionFence):Promise<boolean>;
+  stageBindingRoot?(prefix:string,epoch:number,stageId:string,stage:StagingRoot):Promise<void>;
+  markBindingRootPublishing?(prefix:string,epoch:number,stageId:string,before:string,after:string):Promise<void>;
   publishBindingRoot?(prefix:string,epoch:number,name:string,stageId:string,digest:string,
     fence?:TransactionFence,claim?:RootPublicationClaim,transfer?:{id:string;stage?:Transfer}):Promise<boolean>;
   /** Exact, bounded root metadata read; never a general paged value RPC. */

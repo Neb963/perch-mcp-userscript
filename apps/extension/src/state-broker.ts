@@ -9,7 +9,8 @@ import { SCOPE_CHANNEL, LEASE_LIFECYCLE_CHANNEL, COMPLETION_CHANNEL } from "./pr
 import { executePrivateStaging } from "./private-staging.js";
 import { pinPublicationWindow, RestrictedPrivateCompute } from "./private-compute.js";
 import { RestrictedPrivateWrite } from "./private-write.js";
-import { BoundObjectStore,encodeBindingRootPointer } from "./binding-storage.js";
+import { BoundObjectStore,encodeBindingRootPointer,reconstructBindingStage,prepareBindingStagePublishing,type StagingRoot } from "./binding-storage.js";
+import { BindingStageAssemblies,planBindingStage,stageDeltaPages,validStageCommand } from './binding-stage-delta.js';
 import {bindingRootPage,decodeBindingRootPage,isBindingRootKey,validBindingRootPageRequest,
   type BindingRootPageRequest} from './binding-root-pages.js';
 import {StorageQuotaError,type BindingPhysicalCapacity} from './binding-physical-usage.js';
@@ -107,8 +108,8 @@ export interface ExtensionSender {
   origin?: string;
   tab?: { id?: number; url?: string };
 }
-export type StorageOperation = "operator_stop" | "operator_transition" | "backup_proof" | "publish_root" | "read_root_page" | "read_range" | "snapshot_manifest" | "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
-const VALUE_OPERATIONS=new Set<StorageOperation>(['operator_stop','operator_transition','backup_proof','publish_root','read_root_page','read_range','snapshot_manifest',
+export type StorageOperation = "operator_stop" | "operator_transition" | "backup_proof" | "publish_root" | "stage_root" | "read_root_page" | "read_range" | "snapshot_manifest" | "check_binding_room" | "compute_private" | "stage_write" | "write_private" | "journal_get" | "journal_set" | "get" | "set" | "delete" | "list" | "prune_checkpoints" | "pin_checkpoint" | "collect_orphans" | "prune_operations" | "prune_transfers";
+const VALUE_OPERATIONS=new Set<StorageOperation>(['operator_stop','operator_transition','backup_proof','publish_root','stage_root','read_root_page','read_range','snapshot_manifest',
   'check_binding_room','compute_private','stage_write','write_private','set','journal_set','pin_checkpoint']);
 export interface StateRequest {
   type: typeof REQUEST_TYPE;
@@ -253,7 +254,7 @@ export function parseStateRequest(value: unknown): StateRequest {
     throw invalid();
   const row=value as Record<string,unknown>;
   if (row.type!==REQUEST_TYPE || !isCanonicalUuid(row.requestId,4) ||
-      !["operator_stop","operator_transition","backup_proof","publish_root","read_root_page","read_range","snapshot_manifest","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
+      !["operator_stop","operator_transition","backup_proof","publish_root","stage_root","read_root_page","read_range","snapshot_manifest","check_binding_room","compute_private","stage_write","write_private","journal_get","journal_set","get","set","delete","list","prune_checkpoints","pin_checkpoint","collect_orphans","prune_operations","prune_transfers"].includes(String(row.op)))
     throw invalid();
   const op=row.op as StorageOperation;
   const valueOp=VALUE_OPERATIONS.has(op);
@@ -275,6 +276,7 @@ export function parseStateRequest(value: unknown): StateRequest {
     if(op==="pin_checkpoint"&&!validPinRequest(row.value))throw invalid();
     if(op==="check_binding_room"&&!validRoomRequest(row.value))throw invalid();
     if(op==="publish_root"&&!validRootPublication(row.value))throw invalid();
+    if(op==='stage_root'&&!validStageCommand(row.value))throw invalid();
     if(op==='read_root_page'&&(!isBindingRootKey(row.key)||!validBindingRootPageRequest(row.value)))throw invalid();
     if(op==='read_range'&&!validReadRange(row.value))throw invalid();
     if(op==='snapshot_manifest'&&!validManifestRequest(row.value))throw invalid();
@@ -320,6 +322,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
     operationJournal:CurrentOperationJournal=async()=>null,
     mutationAuthority?:(sender:ExtensionSender)=>{installation:LocalAuthorityGeneration;session?:LocalAuthorityGeneration}): void {
   const stagingWriters=new Set<string>();
+  const rootAssemblies=new BindingStageAssemblies();
   const privateCompute=new RestrictedPrivateCompute(store);
   const privateWrite=new RestrictedPrivateWrite(store);
   let transitionBusy=false;
@@ -678,7 +681,7 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           await postflight(false);
           return {ok:true,requestId:req.requestId,keys:page,nextCursor};
         }
-        if(req.op==="backup_proof"||req.op==="publish_root"||req.op==="check_binding_room"||req.op==="prune_checkpoints"||req.op==="pin_checkpoint"||req.op==="collect_orphans"||req.op==="prune_operations"||req.op==="prune_transfers"){
+        if(req.op==="backup_proof"||req.op==="publish_root"||req.op==="stage_root"||req.op==="check_binding_room"||req.op==="prune_checkpoints"||req.op==="pin_checkpoint"||req.op==="collect_orphans"||req.op==="prune_operations"||req.op==="prune_transfers"){
           if(!verified||!verified.permissions.includes("READ_SOURCE")||(req.op!=="prune_operations"&&req.op!=="backup_proof"&&!verified.permissions.includes("WRITE_SOURCE")))
             return {ok:false,requestId:req.requestId,code:"SCOPE_DENIED"};
           const prefix=["perch","binding-v2",verified.installationId,verified.workspaceId,
@@ -687,7 +690,46 @@ export function installExtensionStateBroker(runtime: ExtensionRuntime,
           // A queued request from the predecessor may not operate on a new Binding.
           if(key!==prefix+":epoch:"+verified.epoch)
             throw new BrowserError("STALE_EPOCH","Checkpoint maintenance caller scope changed.");
-          await postflight(false);
+          if(req.op!=='stage_root')await postflight(false);
+          if(req.op==='stage_root'){
+            const command=req.value;
+            if(!validStageCommand(command)||!scopedStore.publishBindingRoot||!scopedStore.setIfAbsent||!scopedStore.compareAndSet)
+              throw new BrowserError('STORAGE_UNSUPPORTED','Atomic Binding stage assembly unavailable.');
+            const stageKey=key+':stage:'+command.stageId;
+            const scopeDigest=await digest(JSON.stringify([
+              key,verified.installationId,verified.pairingInstanceId,verified.workspaceId,verified.connectorId,
+              verified.assignmentGeneration,verified.bindingGeneration,verified.bindingRevision,verified.epoch,
+              verified.nativeIdentityDigest,verified.tabId,verified.documentId,verified.rootPublicationFenceVersion??null,
+              [...verified.permissions].sort(),
+            ]));
+            if(command.action==='begin'||command.action==='append')await postflight(false);
+            if(command.action==='begin'){
+              if(command.header.publication?.epoch!==verified.epoch)
+                throw new BrowserError('STALE_EPOCH','Binding stage belongs to another Epoch.');
+              rootAssemblies.begin(stageKey,scopeDigest,command);
+            }else if(command.action==='append'){
+              rootAssemblies.append(stageKey,scopeDigest,command);
+            }else if(command.action==='seal'){
+              const assembly=rootAssemblies.seal(stageKey,scopeDigest,command.stageId);
+              try{
+                const stage=await reconstructBindingStage(store,prefix,verified.epoch,assembly.begin,assembly.deltas);
+                encodedEntryBytes(stageKey,stage);
+                await postflight(false);
+                if(!await scopedStore.setIfAbsent(stageKey,stage))
+                  throw new BrowserError('STALE_REVISION','A retained Binding stage already exists.');
+                await postflight(true);
+              }finally{assembly.release();}
+            }else{
+              const original=await store.get(stageKey);
+              const publishing=await prepareBindingStagePublishing(store,prefix,verified.epoch,command.stageId,original,command.before,command.after);
+              encodedEntryBytes(stageKey,publishing);
+              await postflight(false);
+              if(!await scopedStore.compareAndSet(stageKey,original,publishing))
+                throw new BrowserError('STALE_REVISION','Binding stage changed before publication preparation.');
+              await postflight(true);
+            }
+            return {ok:true,requestId};
+          }
           if(req.op==='backup_proof'){
             if(!validBackupRequest(req.value))throw new BrowserError('INVALID_INPUT','Invalid source archive proof request.');
             const pairing=await operatorReceiptPrefix();
@@ -1206,6 +1248,25 @@ export class BackgroundStateClient implements KeyValueStore {
     if(!response.ok||!Array.isArray(response.value)||response.value.length>100||!response.value.every(transitionReceipt))
       throw new BrowserError('STORAGE_CORRUPT','Verified Workspace transition records are unavailable.');
     return response.value;
+  }
+  async stageBindingRoot(prefix:string,epoch:number,stageId:string,stage:StagingRoot):Promise<void>{
+    const key=prefix+':epoch:'+epoch;
+    if(this.alias?.epochPrefix!==key)
+      throw new BrowserError('BINDING_MISMATCH','Root staging requires the exact current Binding.');
+    const generation=this.scopeGeneration,lease=this.lastLease;
+    const {begin,deltas}=await planBindingStage(stageId,stage);
+    const pages=stageDeltaPages(stageId,deltas);
+    for(const command of [begin,...pages,{action:'seal',stageId}]){
+      if(this.scopeGeneration!==generation||this.lastLease!==lease)
+        throw new BrowserError('STALE_EPOCH','The original Binding stage session was replaced.');
+      await this.ask('stage_root',key,command);
+    }
+  }
+  async markBindingRootPublishing(prefix:string,epoch:number,stageId:string,before:string,after:string):Promise<void>{
+    const key=prefix+':epoch:'+epoch;
+    if(this.alias?.epochPrefix!==key)
+      throw new BrowserError('BINDING_MISMATCH','Root staging requires the exact current Binding.');
+    await this.ask('stage_root',key,{action:'mark',stageId,before,after});
   }
   async publishBindingRoot(prefix:string,epoch:number,name:string,stageId:string,digest:string,
       fence?:TransactionFence,claim?:RootPublicationClaim,transfer?:{id:string}):Promise<boolean>{

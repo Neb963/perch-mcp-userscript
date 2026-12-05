@@ -142,6 +142,7 @@ function harness(
     assignmentGeneration: 1,
     bindingGeneration: 1,
     workspaceId: "workspace",
+    installationId: "installation",
     epoch: 2,
     bindingRevision: 1,
     tabInstanceId: controller.tabInstanceId,
@@ -166,6 +167,12 @@ function harness(
     scope: {
       epochPrefix,
       bindingPrefix,
+      workspaceId: lease.workspaceId,
+      installationId: lease.installationId,
+      assignmentGeneration: lease.assignmentGeneration,
+      bindingGeneration: lease.bindingGeneration,
+      generatorId: identity.generatorId,
+      draftId: identity.draftId,
       epoch: lease.epoch,
       readOnly: false,
       assertCurrent: async () => {
@@ -382,6 +389,21 @@ test("controller rejects wrong binding, Epoch and document before ACK or native 
   assert.equal(h.effects(), 0);
   assert.equal(h.replies.length, 0);
   assert.equal(h.controller.diagnostics().operationTrace.events.at(-1)?.causeCode,'BINDING_MISMATCH');
+});
+
+test('REM-R01 mismatched retained filesystem scope refuses the exact envelope before durable intent or effect',async()=>{
+  for(const scopeChange of [
+    {workspaceId:'foreign-workspace'}, {installationId:'foreign-installation'},
+    {assignmentGeneration:2}, {bindingGeneration:2}, {epoch:1},
+  ]){
+    const h=harness();
+    Object.assign(h.internal.vfs.scope!,scopeChange);
+    await h.internal.execute(h.envelope(),h.lease);
+    assert.equal(h.effects(),0);
+    assert.deepEqual(h.replies,[]);
+    assert.deepEqual(await h.store.list(),[]);
+    assert.equal(h.controller.diagnostics().operationTrace.events.at(-1)?.causeCode,'STALE_EPOCH');
+  }
 });
 
 test("controller denies envelope permissions exceeding the current lease before execution", async () => {

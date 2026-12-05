@@ -2,6 +2,26 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "STORE-003:stage-delta-bounds",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-stage-delta.test.ts",
+      "name": "REM-R31 volatile stage assembly is ordered bounded scoped and restart-safe",
+      "description": "Check compact one-file deltas, exact ordering, bounded multipage initial stages, invalid references, incomplete and foreign assembly rejection, expiry and in-flight capacity."
+    },
+    {
+      "id": "STORE-003:stage-delta-transport",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R31 publication stages transport only bounded ordered file deltas and preserve exact retained metadata",
+      "description": "Reconstruct the original durable 1000-file stage from one changed path and ordered reuse ranges, verify exact stage and adoption digests, reject incomplete, foreign and stale assemblies, and retain unchanged publication authority."
+    },
+    {
       "id": "STORE-003:bounded-root-pages",
       "clauses": [
         "STORE-003"

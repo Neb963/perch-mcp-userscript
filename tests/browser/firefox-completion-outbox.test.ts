@@ -319,6 +319,7 @@ for(const scenario of ['normal','revoked','capacity'] as const)test(scenario==='
         intendedSourceRevision:revision(after),expectedSavedRevision:revision(before),
       });
       const operationId=admission.structuredContent.operationId;
+      assert.ok(typeof operationId==='string'&&operationId.length>0,JSON.stringify(admission));
       assert.equal(typeof operationId,'string',JSON.stringify(admission));
       await waitUntil(()=>writes.length===1,'The original Firefox document did not invoke the synthetic Save');
       await waitUntil(()=>acks.some(ack=>ack.operationId===operationId&&ack.phase==='UNKNOWN'),

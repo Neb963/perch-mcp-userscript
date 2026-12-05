@@ -4,6 +4,7 @@ import type { RootPublicationClaim } from '../../../packages/contracts/src/opera
 import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, utf8, type KeyValueStore } from './native-types.js';
 import type { TransferPublication } from './transfer-state.js';
+import {applyStageDeltas,type StageBegin,type StageDelta} from './binding-stage-delta.js';
 
 const hexDigest = /^[a-f0-9]{64}$/;
 const opaqueId = /^[A-Za-z0-9_-]{1,128}$/;
@@ -40,11 +41,11 @@ export async function resolveBindingStorage(identity: BindingStorageIdentity,
   return { ...identity, bindingPrefix, epochPrefix: bindingPrefix + ':epoch:' + epoch, assertCurrent, readOnly };
 }
 
-interface ChunkRef { sha256: string; bytes: number; epoch?: number }
-interface FileRef { sha256: string; bytes: number; chunks: ChunkRef[] }
-interface ObjectRoot { version: 2 | 3; sourceHash: string; sourceBytes: number; fields: Record<string, unknown>; files: Record<string, FileRef>;
+export interface ChunkRef { sha256: string; bytes: number; epoch?: number }
+export interface FileRef { sha256: string; bytes: number; chunks: ChunkRef[] }
+export interface ObjectRoot { version: 2 | 3; sourceHash: string; sourceBytes: number; fields: Record<string, unknown>; files: Record<string, FileRef>;
   publication?: {version:1;stageId:string;epoch:number}; manifestDigest?:string }
-interface StagingRoot {
+export interface StagingRoot {
   objectName?: string; phase?: 'STAGING' | 'PUBLISHING' | 'PUBLISHED';
   operationId?:string;
   root: ObjectRoot; previous?: ObjectRoot; previousEpoch?: number;
@@ -145,6 +146,64 @@ function parseStage(raw: unknown, epoch: number): StagingRoot {
     return failCorrupt('Invalid staged Binding previous Epoch.');
   return {...stage, root: parseRoot(stage.root, epoch),
     ...(stage.previous ? {previous: parseRoot(stage.previous, prior)} : {})};
+}
+
+/** Verify the exact prior pointer without trusting caller metadata. A
+ * historical inherited pointer cannot substitute for a current root. */
+async function exactStagePrevious(store:KeyValueStore,prefix:string,epoch:number,name:string,previous?:{epoch:number;digest:string}){
+  const currentKey=prefix+':epoch:'+epoch+':root:'+name;
+  if(previous&&(previous.epoch>epoch||previous.epoch<epoch&&name!=='local'))
+    throw new BrowserError('STALE_EPOCH','Invalid predecessor Binding root.');
+  if((!previous||previous.epoch!==epoch)&&await store.get(currentKey)!==undefined)
+    throw new BrowserError('STALE_REVISION','Binding root changed before staging.');
+  if(!previous)return undefined;
+  const priorKey=prefix+':epoch:'+previous.epoch+':root:'+name;
+  const raw=await store.get(priorKey);
+  if(raw===undefined||await digest(JSON.stringify(raw))!==previous.digest)
+    throw new BrowserError('STALE_REVISION','Original Binding root changed before staging.');
+  await encodeBindingRootPointer(priorKey,raw);
+  return parseRoot(raw,previous.epoch);
+}
+export async function reconstructBindingStage(store:KeyValueStore,prefix:string,epoch:number,begin:StageBegin,deltas:readonly StageDelta[]):Promise<StagingRoot>{
+  if(begin.header.publication?.epoch!==epoch||deltas.length!==begin.count)
+    throw new BrowserError('STALE_EPOCH','Binding stage epoch or metadata count differs.');
+  const previous=await exactStagePrevious(store,prefix,epoch,begin.name,begin.previous);
+  const h=begin.header;
+  // Preserve the original serialized property order and full on-disk format.
+  const root:ObjectRoot={version:h.version,sourceHash:h.sourceHash,sourceBytes:h.sourceBytes,fields:h.fields,
+    files:applyStageDeltas(previous,deltas),publication:h.publication,manifestDigest:h.manifestDigest};
+  await encodeBindingRootPointer(prefix+':epoch:'+epoch+':root:'+begin.name,root);
+  const stage:StagingRoot={objectName:begin.name,phase:'STAGING',root,
+    ...(begin.operationId?{operationId:begin.operationId}:{}),
+    ...(previous?{previous,previousEpoch:begin.previous!.epoch}:{})};
+  if(await digest(JSON.stringify(stage))!==begin.digest)
+    throw new BrowserError('STORAGE_CORRUPT','Reconstructed Binding stage digest differs.');
+  return stage;
+}
+export function bindingStagePublishing(stage:StagingRoot,epoch:number,priorAdoptable:unknown,atomic:boolean){
+  const adoptable=stage.objectName==='local'?parseAdoptable(priorAdoptable):undefined;
+  const count=adoptable?.size;
+  if(adoptable)for(const location of stageLocations(stage,epoch))for(const ref of chunkReferences(location))
+    if(ref.epoch===epoch)adoptable.add(`${ref.sha256}:${ref.bytes}`);
+  const newAdoptable=adoptable&&adoptable.size!==count?[...adoptable].sort():undefined;
+  const publishing:StagingRoot={...stage,phase:'PUBLISHING',
+    ...(atomic&&newAdoptable?{adoption:{before:priorAdoptable as string[]|undefined,after:newAdoptable}}:{})};
+  return {publishing,newAdoptable};
+}
+export async function prepareBindingStagePublishing(store:KeyValueStore,prefix:string,epoch:number,stageId:string,raw:unknown,before:string,after:string):Promise<StagingRoot>{
+  if(raw===undefined||await digest(JSON.stringify(raw))!==before)
+    throw new BrowserError('STALE_REVISION','Exact retained Binding stage changed.');
+  const stage=parseStage(raw,epoch);
+  if(!stage.objectName||stage.phase!=='STAGING'||stage.root.publication?.stageId!==stageId||stage.adoption!==undefined)
+    throw new BrowserError('STALE_REVISION','Exact retained Binding staging phase is unavailable.');
+  await exactStagePrevious(store,prefix,epoch,stage.objectName,stage.previous?{
+    epoch:stage.previousEpoch??epoch,digest:await digest(JSON.stringify(stage.previous))}:undefined);
+  await encodeBindingRootPointer(prefix+':epoch:'+epoch+':root:'+stage.objectName,stage.root);
+  const prior=stage.objectName==='local'?await store.get(prefix+':epoch:'+epoch+':adoptable'):undefined;
+  const {publishing}=bindingStagePublishing(stage,epoch,prior,true);
+  if(await digest(JSON.stringify(publishing))!==after)
+    throw new BrowserError('STALE_REVISION','Binding publication references changed during staging.');
+  return publishing;
 }
 
 /** Plan only the exact root, reference and stage writes owned by one stage. */
@@ -563,25 +622,15 @@ export class BoundObjectStore {
       ...(this.store.publishBindingRoot&&isCanonicalUuid(operationId)?{operationId}:{}),
       ...(previous ? {previous: previous.root, previousEpoch: previous.epoch} : {})};
     const priorAdoptable=name==='local'?await this.store.get<string[]>(this.adoptableKey):undefined;
-    const adoptable = name === 'local' ? parseAdoptable(priorAdoptable) : undefined;
-    const beforeAdoptable = adoptable?.size;
-    if (adoptable) {
-      // A successor may have a previously verified view of any published local
-      // root. This Epoch may not collect its bytes on behalf of that reader.
-      for (const location of stageLocations(stage, this.scope.epoch))
-        for (const ref of chunkReferences(location))
-          if (ref.epoch === this.scope.epoch) adoptable.add(`${ref.sha256}:${ref.bytes}`);
-    }
-    const newAdoptable = adoptable && adoptable.size !== beforeAdoptable ? [...adoptable].sort() : undefined;
-    const publishing:StagingRoot={...stage,phase:'PUBLISHING',
-      ...(this.store.publishBindingRoot&&newAdoptable?{adoption:{before:priorAdoptable,after:newAdoptable}}:{})};
+    const {publishing,newAdoptable}=bindingStagePublishing(stage,this.scope.epoch,priorAdoptable,!!this.store.publishBindingRoot);
     let additionalBytes = serializedBytes(key, root) + serializedBytes(pendingKey,publishing);
     if (newAdoptable) additionalBytes += serializedBytes(this.adoptableKey, newAdoptable);
     for (const [chunkKey, encoded] of additions) additionalBytes += serializedBytes(chunkKey, encoded);
     const pendingCount = additions.size + 1 + Number(!existing.has(key)) + Number(!!newAdoptable && !existing.has(this.adoptableKey));
     await this.checkRoom(additionalBytes,pendingCount,keys);
     await this.writable();
-    await this.store.set(pendingKey, stage);
+    if(this.store.stageBindingRoot)await this.store.stageBindingRoot(this.scope.bindingPrefix,this.scope.epoch,stageId,stage);
+    else await this.store.set(pendingKey, stage);
     let rootAttempted = false, preserveStage=false;
     try {
       for (const [chunkKey, encoded] of additions) await this.store.set(chunkKey, encoded);
@@ -592,7 +641,9 @@ export class BoundObjectStore {
         throw new BrowserError('STALE_REVISION','Binding manifest changed during staging.');
       // Reserve and durably mark the exact prior/intended publication before
       // obtaining the final permit; a crash cannot erase the staged evidence.
-      await this.store.set(pendingKey,publishing);
+      if(this.store.markBindingRootPublishing)await this.store.markBindingRootPublishing(this.scope.bindingPrefix,this.scope.epoch,
+        stageId,await digest(JSON.stringify(stage)),await digest(JSON.stringify(publishing)));
+      else await this.store.set(pendingKey,publishing);
       const stageDigest=this.store.publishBindingRoot?await digest(JSON.stringify(publishing)):undefined;
       await this.writable();
       if (beforePublish) await beforePublish();
@@ -649,7 +700,7 @@ export class BoundObjectStore {
       }
       throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication could not be verified. Preserve its staged evidence.');
     } catch (error) {
-      if(error instanceof BrowserError&&(error.code==='STALE_REVISION'||beforeInvoke&&['TIMEOUT','RESULT_EXPIRED','CANCELLED','REVOKED'].includes(error.code)))
+      if(error instanceof BrowserError&&(['STALE_REVISION','STORAGE_EFFECT_UNKNOWN'].includes(error.code)||beforeInvoke&&['TIMEOUT','RESULT_EXPIRED','CANCELLED','REVOKED'].includes(error.code)))
         preserveStage=true;
       if (rootAttempted)
         throw new BrowserError('EFFECT_UNKNOWN', 'Binding manifest publication requires exact readback reconciliation.');

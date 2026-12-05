@@ -416,6 +416,92 @@ test('REM-R31 large root metadata pages pin exact pointer and authority without 
   assert.equal(await client.readBindingRoot(key()),undefined);
 });
 
+test('REM-R31 publication stages transport only bounded ordered file deltas and preserve exact retained metadata',{timeout:60_000},async()=>{
+  const {planBindingStage,stageDeltaPages}=await import('../../apps/extension/src/binding-stage-delta.js');
+  const store=new MemoryStore({atomicBindingRoots:true});
+  await store.set('perch:installation-id',installation);
+  const epochPrefix=key().slice(0,-':root:local'.length),bindingPrefix=epochPrefix.split(':epoch:')[0]!;
+  const objectScope={epochPrefix,bindingPrefix,epoch:scope.epoch,readOnly:false,assertCurrent:()=>undefined};
+  const direct=new BoundObjectStore(store,objectScope,64*1024*1024);
+  const files=Object.fromEntries(Array.from({length:1000},(_,i)=>[`scratch/file-${String(i).padStart(4,'0')}-${'a'.repeat(420)}.bin`,'Kg==']));
+  const payload=(generation:number)=>utf8.encode(JSON.stringify({version:1,files,generation}));
+  await direct.put('local',payload(1));
+  const retained=await store.get(key());
+  const adoptableKey=epochPrefix+':adoptable',adoption=await store.get(adoptableKey);
+  assert.ok(retained&&utf8.encode(JSON.stringify(retained)).length>384*1024);
+  let current:VerifiedStorageScope={...scope,expiresAt:Date.now()+60_000};
+  const listeners:Array<(m:unknown,s:ExtensionSender)=>Promise<unknown>|undefined>=[];
+  const commands:Array<Record<string,unknown>>=[];
+  let sealed:import('../../apps/extension/src/binding-storage.js').StagingRoot|undefined,marked:unknown;
+  const runtime:ExtensionRuntime={id:sender.id!,onMessage:{addListener:handler=>listeners.push(handler)},
+    sendMessage:async message=>{
+      const req=message as {type?:string;requestId?:string;op?:string;value?:Record<string,unknown>};
+      if(req.type==='PERCH_EXTENSION_SCOPE_V1')return {ok:true,requestId:req.requestId,epochPrefix,epoch:scope.epoch,leaseToken:crypto.randomUUID()};
+      const reply=await listeners[0]!(message,sender);
+      if(req.op==='stage_root'){
+        const command=req.value!;
+        commands.push(structuredClone(command));
+        assert.ok(utf8.encode(JSON.stringify(message)).length<=384*1024);
+        const stageKey=epochPrefix+':stage:'+command.stageId;
+        if(command.action==='seal')sealed=await store.get(stageKey);
+        if(command.action==='mark')marked=await store.get(stageKey);
+      }
+      return reply;
+    }};
+  installExtensionStateBroker(runtime,store,async()=>true,async()=>current);
+  const client=new BackgroundStateClient(runtime);
+  await client.bindLease({workspaceId:scope.workspaceId,epoch:scope.epoch,tabInstanceId:crypto.randomUUID(),
+    leaseCredential:'fixture',bindingRevision:scope.bindingRevision});
+  const objects=new BoundObjectStore(client,objectScope,64*1024*1024);
+  files[Object.keys(files)[500]!]='Kw==';
+  await objects.put('local',payload(2));
+  assert.deepEqual(commands.map(command=>command.action),['begin','append','seal','mark']);
+  assert.ok(utf8.encode(JSON.stringify(commands)).length<4096);
+  assert.deepEqual((commands[1]!.deltas as Array<Record<string,unknown>>).map(d=>Object.keys(d)[0]),['reuse','file','reuse']);
+  assert.ok(sealed);
+  const initialStage=sealed;
+  assert.equal(await digest(JSON.stringify(initialStage)),commands[0]!.digest);
+  assert.equal(await digest(JSON.stringify(marked)),commands[3]!.after);
+  assert.deepEqual(initialStage.previous,retained);
+  assert.deepEqual(await direct.get('local'),payload(2));
+  const updated=await store.get(key());
+  const stageId=String(commands[0]!.stageId),stageKey=epochPrefix+':stage:'+stageId;
+  assert.equal(await store.get(stageKey),undefined);
+  // Recreate the preceding fixture pointer to test stale, incomplete and
+  // cross-authority assemblies without modifying the production recovery path.
+  await store.set(key(),retained);
+  await store.set(adoptableKey,adoption);
+  const {begin,deltas}=await planBindingStage(stageId,initialStage);
+  const pages=stageDeltaPages(stageId,deltas);
+  const send=(value:unknown,key=epochPrefix)=>listeners[0]!(
+    {type:'PERCH_EXTENSION_STORE_V1',op:'stage_root',key,requestId:crypto.randomUUID(),value},sender)
+      as Promise<{ok:boolean;code?:string}>;
+  assert.equal((await send(begin)).ok,true);
+  assert.equal((await send({action:'seal',stageId})).code,'STALE_REVISION');
+  assert.equal((await send({...pages[0],offset:1})).code,'STALE_REVISION');
+  assert.equal((await send(pages[0],epochPrefix.replace(':wsA:',':wsB:'))).code,'STALE_EPOCH');
+  current={...current,connectorId:'foreign-connector'};
+  assert.equal((await send(pages[0])).code,'STALE_REVISION');
+  current={...current,connectorId:scope.connectorId};
+  assert.equal((await send(pages[0])).ok,true);
+  await store.set(key(),updated);
+  assert.equal((await send({action:'seal',stageId})).code,'STALE_REVISION');
+  assert.equal(await store.get(stageKey),undefined);
+  await store.set(key(),retained);
+  assert.equal((await send(begin)).ok,true);
+  for(const page of pages)assert.equal((await send(page)).ok,true);
+  assert.equal((await send({action:'seal',stageId})).ok,true);
+  assert.deepEqual(await store.get(stageKey),initialStage);
+  assert.equal((await send({action:'seal',stageId})).code,'STALE_REVISION');
+  await store.set(adoptableKey,[...(adoption as string[]),'a'.repeat(64)+':1']);
+  assert.equal((await send(commands[3])).code,'STALE_REVISION');
+  assert.deepEqual(await store.get(stageKey),initialStage);
+  await store.set(adoptableKey,adoption);
+  assert.equal((await send(commands[3])).ok,true);
+  assert.deepEqual(await store.get(stageKey),marked);
+  assert.deepEqual(await store.get(key()),retained,'Staging cannot publish a root.');
+});
+
 test("broker denies foreign get/set/delete/list and retains current functionality and old Epoch Holds",async()=>{
  const store=new MemoryStore();
  await store.set("perch:installation-id",installation);
