@@ -4,6 +4,8 @@ This handover and the [requirement ledger](ledger.json) are the in-repository re
 
 ## Current source checkpoint: R14 physical reserve regression
 
+Hosted runs 47565951192 (3b910e0) and 47566206632 (ba54596) failed engineering document validation: todo.md exceeded the 8 KiB handoff limit. No typecheck, offline test, build or Firefox test ran. Condensed the active todo, kept detailed history in the handover, ledger and immutable prior Git version; existing CI checks remain unchanged.
+
 Code and test commit `ba54596b52ae3f02f70681a94058c111956a31f3`, tree `d1c2a2e955a9c19c18e65c300e7614cbed55113b`, extends the actual Firefox IndexedDB fixture to exercise production CompletionOutbox reservation and recovery while another Binding consumes the installation's ordinary capacity. Both primary and late reserves must precede RUNNING, fresh journal and completion reservations must fail without mutation, and the original uncertain primary and late receipt must survive exhaustion, authority invalidation, a lost response and Firefox restart. Node independently checks the retained body and receipt hashes and exact replay. The Gateway response in this fixture is synthetic. No live endpoint or provider is invoked. The new acceptance test has **not yet run**; R14.03 remains partial and R15 activation gated. Continue from this checkpoint; the prior hosted pass below is historical.
 
 ## Latest independently reconciled hosted checkpoint
