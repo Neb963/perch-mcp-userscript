@@ -1,12 +1,14 @@
 # Remediation branch checkpoint
 
-`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `c9e273bd16809848f6b8d4d57747d727e5aa8083`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
+`codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `f34dcb215ddc8e0f7f3027adf8fdfb4b116fd2fd`. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
 - [Session handover](docs/remediation/HANDOVER.md) records exact source and artifact identities, package verification, and executable resume steps.
 - [Historical checkpoint notes](https://github.com/Neb963/perch-mcp-userscript/blob/81f07a985e61bd7e6564f63dcb7591a608382e8d/todo.md) preserve earlier remediation and consolidation notes.
 
 ## Active work
+
+- [ ] Execute the R14.10 exclusive-disposition outbox regression and strict mapping at the exact new code checkpoint. Reduced predicate witness reproduced six invalid forms; actual module tests and typecheck are pending. Hosted `2cfca0f` passed both mixed directions but failed one R09 predecessor-exposure case; later focused repair requires exact full CI.
 
 - [x] Inventory predecessor late observations in both storage authorities. Preserve the exact receipts and last safe cursor across restart. The tested Worker storage predecessor can still read the retained state.
 - [x] Repair post-Pause claim release warnings and background release of an unpublished claim. Neither repair gives stale work authority over a replacement session or pairing.
