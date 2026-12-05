@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import { createBrowserFixture } from './firefox-harness.js';
 
@@ -109,4 +110,69 @@ test('REM-R33 packaged Firefox records physical usage and completes another Bind
     } finally {
       await harness.close();
     }
+  });
+
+test('REM-R14 reserved completion and late observation survive physical capacity exhaustion and Firefox restart',
+  {timeout:180_000},async()=>{
+    const bundle=await build({entryPoints:['tests/fixtures/firefox-transaction-fence.ts'],bundle:true,write:false,
+      format:'iife',globalName:'perchFenceFixture',target:'firefox153'});
+    const harness=await createBrowserFixture();
+    // Independent SHA-256 oracle; the fixture uses only ASCII field names.
+    const canonical=(value:unknown):string=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':
+      value!==null&&typeof value==='object'?'{'+Object.keys(value).sort()
+        .map(key=>JSON.stringify(key)+':'+canonical((value as Record<string,unknown>)[key])).join(',')+'}':
+      JSON.stringify(value);
+    const sha=(value:string)=>createHash('sha256').update(value,'utf8').digest('hex');
+    const receipt=(value:unknown)=>'v2:'+sha(canonical(value));
+    try{
+      const db=JSON.stringify('perch-completion-capacity-'+crypto.randomUUID());
+      await harness.openManager();
+      const result=await harness.evalPage<Awaited<ReturnType<typeof import('../fixtures/firefox-transaction-fence.js').runCompletionCapacity>>>(
+        bundle.outputFiles[0]!.text+'\nreturn perchFenceFixture.runCompletionCapacity('+db+');');
+      const reserve=384*1024+2048;
+      assert.deepEqual(result.reserved,[reserve,reserve]);
+      assert.deepEqual(result.started,[1000,reserve-128,reserve]);
+      assert.equal(result.full.installationRemaining.bytes,0);
+      assert.ok(result.full.binding.bytes>40*1024*1024);
+      assert.equal(result.denied,'STORAGE_QUOTA');
+      assert.equal(result.startDenied,'SCOPE_DENIED');
+      assert.equal(result.freshDenied,'STORAGE_QUOTA');
+      assert.equal(result.refusedUnchanged,true);
+      assert.equal(result.refusedAbsent,true);
+      assert.equal(result.freshAbsent,true);
+      assert.equal(result.recoveredDue,60_000);
+      assert.equal(result.primaryAcknowledged,true);
+      assert.equal(result.lateRoom,0);
+      assert.equal(result.lateKey,result.key);
+      assert.equal(result.retryDue,61_000);
+      assert.equal(result.retained.projected,true);
+      assert.equal(result.retained.journalStatus,'UNKNOWN');
+      assert.equal(result.retained.primary,result.primaryBefore);
+      assert.equal(result.retained.primary,result.retained.primaryStored);
+      assert.equal(result.retained.primary,result.retained.journal);
+      assert.equal(result.retained.primaryAccepted,true);
+      assert.equal(result.retained.primaryReceipt,receipt(result.primaryResult));
+      assert.equal(result.retained.lateReceipt,null);
+      assert.equal(result.retained.lateAccepted,null);
+      assert.equal(result.retained.lateReserve,null);
+      const lateResult={operationId:result.operationId,status:'SUCCEEDED',effectState:'VERIFIED',
+        data:{fixture:'\u{1f600}'.repeat(45_000)}};
+      const lateTerminal={operationId:result.operationId,tool:'write',epoch:5,deadlineMs:60_000,
+        digest:'b'.repeat(64),createdAt:100,status:'SUCCEEDED',segments:[],steps:[],result:lateResult,resultExpiresAt:700_000};
+      assert.equal(result.retained.late,sha(JSON.stringify(lateTerminal)));
+      assert.equal(result.retained.lateStored,result.retained.late);
+      assert.deepEqual(result.requests.map(r=>[r.phase,r.receipt]),
+        [['UNKNOWN',receipt(result.primaryResult)],['SUCCEEDED',receipt(lateResult)]]);
+      await harness.restartBrowser();
+      await harness.openManager();
+      const restarted=await harness.evalPage<Awaited<ReturnType<typeof import('../fixtures/firefox-transaction-fence.js').resumeCompletionCapacity>>>(
+        bundle.outputFiles[0]!.text+'\nreturn perchFenceFixture.resumeCompletionCapacity('+db+','+
+        JSON.stringify(result.key)+','+JSON.stringify(result.journal)+','+result.retryDue+');');
+      assert.deepEqual(restarted.before,result.retained);
+      assert.deepEqual(restarted.requests,[result.requests[1]]);
+      assert.equal(restarted.drained,null);
+      assert.equal(restarted.again,null);
+      assert.deepEqual(restarted.after,{...result.retained,lateReceipt:receipt(lateResult),
+        lateAccepted:false,dueAt:Number.MAX_SAFE_INTEGER});
+    }finally{await harness.close();}
   });

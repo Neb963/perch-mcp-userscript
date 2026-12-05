@@ -3,8 +3,11 @@ import { LocalAuthorityGeneration } from '../../apps/extension/src/local-authori
 import { digest } from '../../apps/extension/src/native-types.js';
 import { installExtensionStateBroker, type ExtensionRuntime, type ExtensionSender } from '../../apps/extension/src/state-broker.js';
 import type { RootPublicationClaim } from '../../packages/contracts/src/operations-v2.js';
-import { legacyOperationJson } from '../../packages/contracts/src/canonical-operation.js';
+import { canonicalOperationJson, legacyOperationJson } from '../../packages/contracts/src/canonical-operation.js';
 import type { Transfer } from '../../apps/extension/src/transfer-state.js';
+import { CompletionOutbox } from '../../apps/extension/src/completion-outbox.js';
+import { journalKey } from '../../apps/extension/src/operation-journal-access.js';
+import type { VerifiedOperationJournal } from '../../apps/extension/src/storage-scope.js';
 
 const key = 'perch:test-fence';
 const prefix = 'perch:binding-v2:fixture:workspace:1:1:' + 'a'.repeat(64);
@@ -136,19 +139,10 @@ export async function runPublicationExpiry(databaseName:string,expiring:'permit'
   }finally{clearTimeout(releaseTimer);released=true;database.transaction=transaction;}
 }
 
-export async function runCapacity(databaseName:string) {
-  const factory = {open:(_name:string,version:number)=>indexedDB.open(databaseName,version)} as IDBFactory;
-  const store = new FirefoxIndexedDbStore(factory);
-  const scopeA='perch:binding-v2:fixture:alpha:1:1:'+'a'.repeat(64);
-  const scopeB='perch:binding-v2:fixture:beta:1:1:'+'b'.repeat(64);
-  const operation=scopeB+':epoch:1:operation:fixture';
-  const stopKey='perch:operator-stop:'+'c'.repeat(64)+':beta';
-  await store.setIfAbsent(stopKey,false);
-  await store.set(operation,{status:'RUNNING'});
-  const start=await navigator.storage.estimate();
+async function fillOrdinaryCapacity(store:FirefoxIndexedDbStore,scopeA:string,tag:string) {
   let room=(await store.bindingPhysicalCapacity(scopeA)).installationRemaining.bytes;
   for(let i=0;room>0;i++){
-    const key=scopeA+':epoch:'+String(i%2+1)+':fixture:'+i;
+    const key=scopeA+':epoch:'+String(i%2+1)+':fixture:'+tag+':'+i;
     const encodedLength=Math.min(room,15*1024*1024)-new TextEncoder().encode(key).length-2;
     if(encodedLength<0)throw Error('Fixture reached a non-writable byte remainder');
     // Independent ASCII sizing includes the physical JSON quotes and key.
@@ -162,6 +156,19 @@ export async function runCapacity(databaseName:string) {
     await store.set(key,encoded.slice(0,encodedLength));
     room=(await store.bindingPhysicalCapacity(scopeA)).installationRemaining.bytes;
   }
+}
+
+export async function runCapacity(databaseName:string) {
+  const factory = {open:(_name:string,version:number)=>indexedDB.open(databaseName,version)} as IDBFactory;
+  const store = new FirefoxIndexedDbStore(factory);
+  const scopeA='perch:binding-v2:fixture:alpha:1:1:'+'a'.repeat(64);
+  const scopeB='perch:binding-v2:fixture:beta:1:1:'+'b'.repeat(64);
+  const operation=scopeB+':epoch:1:operation:fixture';
+  const stopKey='perch:operator-stop:'+'c'.repeat(64)+':beta';
+  await store.setIfAbsent(stopKey,false);
+  await store.set(operation,{status:'RUNNING'});
+  const start=await navigator.storage.estimate();
+  await fillOrdinaryCapacity(store,scopeA,'initial');
   const full=await store.bindingPhysicalCapacity(scopeA);
   const physical=await navigator.storage.estimate();
   const admission=await store.set(scopeA+':epoch:2:fixture:denied','new')
@@ -200,4 +207,117 @@ export async function runLegacyLedger(databaseName:string) {
   const outcome=await store.set(future,'must not be staged').then(()=> 'COMMITTED',error=>error.code);
   const after=await store.bindingPhysicalCapacity(prefix);
   return {bytes,before:before.binding,after:after.binding,outcome,retained:await store.get(entry),blocked:(await store.get(future))??null};
+}
+
+type CapacityTerminal = Record<string,unknown> & {status:string;result:unknown};
+type CapacityAcceptance = {receiptDigest:string;terminalAccepted:boolean};
+type CapacityRow = {
+  reserve?:string;lateReserve?:string;startedAt?:number;dueAt:number;projected?:boolean;
+  terminal?:CapacityTerminal;terminalDigest?:string;acceptance?:CapacityAcceptance;
+  late?:{terminal:CapacityTerminal;terminalDigest:string;acceptance?:CapacityAcceptance};
+};
+function required<T>(value:T|undefined):T {
+  if(value===undefined)throw Error('Expected retained completion evidence');
+  return value;
+}
+function completionStore(databaseName:string) {
+  return new FirefoxIndexedDbStore({open:(_name:string,version:number)=>indexedDB.open(databaseName,version)} as IDBFactory);
+}
+async function receiptSnapshot(store:FirefoxIndexedDbStore,key:string,journal:string) {
+  const row=required(await store.get<CapacityRow>(key));
+  const terminal=required(row.terminal),late=required(row.late),acceptance=required(row.acceptance);
+  return {
+    primary:await digest(JSON.stringify(terminal)),primaryStored:row.terminalDigest,
+    primaryReceipt:acceptance.receiptDigest,primaryAccepted:acceptance.terminalAccepted,
+    late:await digest(JSON.stringify(late.terminal)),lateStored:late.terminalDigest,
+    lateReceipt:late.acceptance?.receiptDigest??null,lateAccepted:late.acceptance?.terminalAccepted??null,
+    journal:await digest(JSON.stringify(await store.get(journal))),
+    journalStatus:(await store.get<{status:string}>(journal))?.status,
+    projected:row.projected,lateReserve:row.lateReserve??null,dueAt:row.dueAt,
+  };
+}
+function completionSender(requests:{phase:string;digest:string;receipt:string}[],loseLate:boolean) {
+  // Synthetic, deterministic gateway replies. The outbox and IndexedDB are
+  // the production implementations; no provider or live endpoint is invoked.
+  return async(url:string,init:RequestInit)=>{
+    if(!url.startsWith('https://gateway.test/')||init.method!=='POST')throw Error('Unexpected receipt destination');
+    const wire=String(init.body),body=JSON.parse(wire) as {operationId:string;phase:string;result:unknown};
+    const receipt='v2:'+await digest(canonicalOperationJson(body.result));
+    requests.push({phase:body.phase,digest:await digest(wire),receipt});
+    if(body.phase==='SUCCEEDED'&&loseLate)throw Error('Synthetic loss of the late receipt response');
+    return Response.json({ok:true,operationId:body.operationId,phase:body.phase,receiptDigest:receipt,
+      terminalAccepted:body.phase==='UNKNOWN',observationAccepted:body.phase==='SUCCEEDED'});
+  };
+}
+
+export async function runCompletionCapacity(databaseName:string) {
+  const store=completionStore(databaseName),generation=new LocalAuthorityGeneration();
+  const installationId=crypto.randomUUID(),pairingInstanceId=crypto.randomUUID();
+  const scopeA='perch:binding-v2:'+installationId+':alpha:1:1:'+'a'.repeat(64);
+  const proofFor=(workspaceId:string):VerifiedOperationJournal=>({
+    operationId:crypto.randomUUID(),grantId:'original-grant',deadlineMs:60_000,tool:'write',
+    phase:'DISPATCHED',mayProgress:true,terminalDigest:null,
+    scope:{installationId,pairingInstanceId,workspaceId,connectorId:'connector',
+      assignmentGeneration:2,bindingGeneration:3,bindingRevision:4,epoch:5,
+      nativeIdentityDigest:'c'.repeat(64),permissions:['READ_SOURCE','WRITE_SOURCE'],tabId:8,
+      documentId:'original-document',expiresAt:Number.MAX_SAFE_INTEGER},
+  });
+  const proof=proofFor('receipt'),refused=proofFor('refused'),fresh=proofFor('fresh');
+  const intent='v2:'+'a'.repeat(64),legacy='b'.repeat(64);
+  const initial=(p:VerifiedOperationJournal)=>({operationId:p.operationId,tool:p.tool,epoch:p.scope.epoch,
+    deadlineMs:p.deadlineMs,digest:legacy,createdAt:100,status:'RUNNING',segments:[],steps:[]});
+  const journal=journalKey(proof),original=initial(proof),refusedJournal=journalKey(refused);
+  const keyFor=(p:VerifiedOperationJournal)=>journalKey(p).replace(/:operation:[^:]+$/,':compat:completion:'+p.operationId);
+  const key=keyFor(proof),requests:{phase:string;digest:string;receipt:string}[]=[];
+  let now=1000;
+  const outbox=new CompletionOutbox(store,completionSender(requests,true),()=>now);
+  await store.set(journal,original);
+  await store.set(refusedJournal,initial(refused));
+  await outbox.reserve(proof,'tab-instance','https://gateway.test',intent,legacy,generation.fence());
+  const reserved=required(await store.get<CapacityRow>(key));
+  await outbox.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+  const started=required(await store.get<CapacityRow>(key));
+  await fillOrdinaryCapacity(store,scopeA,'completion');
+  const full=await store.bindingPhysicalCapacity(scopeA);
+  const denied=await outbox.reserve(refused,'tab-instance','https://gateway.test',intent,legacy,generation.fence())
+    .then(()=> 'COMMITTED',error=>error.code);
+  const startDenied=await outbox.confirmStart({...refused,phase:'RUNNING'},intent,generation.fence())
+    .then(()=> 'COMMITTED',error=>error.code);
+  const freshDenied=await store.set(journalKey(fresh),initial(fresh))
+    .then(()=> 'COMMITTED',error=>error.code);
+  const refusedUnchanged=JSON.stringify(await store.get(refusedJournal))===JSON.stringify(initial(refused));
+  const refusedAbsent=await store.get(keyFor(refused))===undefined;
+  const freshAbsent=await store.get(journalKey(fresh))===undefined;
+  generation.invalidate();
+  now=proof.deadlineMs;
+  const recoveredDue=await outbox.drain();
+  await outbox.drain();
+  const primary=required(await store.get<CapacityRow>(key));
+  const primaryTerminal=required(primary.terminal);
+  const primaryAcceptance=required(primary.acceptance);
+  await fillOrdinaryCapacity(store,scopeA,'late');
+  const lateRoom=(await store.bindingPhysicalCapacity(scopeA)).installationRemaining.bytes;
+  const lateResult={operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',
+    data:{fixture:'\u{1f600}'.repeat(45_000)}};
+  const terminal={...original,status:'SUCCEEDED',result:lateResult,resultExpiresAt:700_000};
+  const lateKey=await outbox.record(journal,proof.scope,terminal);
+  const retryDue=await outbox.deliverRecorded(lateKey);
+  const retained=await receiptSnapshot(store,key,journal);
+  return {key,journal,operationId:proof.operationId,
+    reserved:[reserved.reserve?.length,reserved.lateReserve?.length],
+    started:[started.startedAt,started.reserve?.length,started.lateReserve?.length],
+    full,denied,startDenied,freshDenied,refusedUnchanged,refusedAbsent,freshAbsent,
+    recoveredDue,primaryResult:primaryTerminal.result,primaryBefore:primary.terminalDigest,
+    primaryAcknowledged:primaryAcceptance.terminalAccepted,lateRoom,lateKey,retryDue,retained,requests};
+}
+
+export async function resumeCompletionCapacity(databaseName:string,key:string,journal:string,now:number) {
+  const store=completionStore(databaseName);
+  const before=await receiptSnapshot(store,key,journal);
+  const requests:{phase:string;digest:string;receipt:string}[]=[];
+  const outbox=new CompletionOutbox(store,completionSender(requests,false),()=>now);
+  const drained=await outbox.drain();
+  const after=await receiptSnapshot(store,key,journal);
+  const again=await outbox.drain();
+  return {before,after,drained,again,requests};
 }
