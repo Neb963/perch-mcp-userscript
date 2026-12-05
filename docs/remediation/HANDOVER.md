@@ -2,7 +2,13 @@
 
 This handover and the [requirement ledger](ledger.json) are the in-repository resume point for `codex/perch-remediation`. The ledger records all 77 packages, 687 atomic requirements, five preservation gates, and nine qualification gates. It includes the ordered prerequisites, acceptance criteria, migration constraints, implementation references, and verification collected so far. The finding inventory records all 296 namespaced source dispositions and their package or gate references. E0.05 retains the 12 historical counterevidence entries and leaves all remaining closure obligations open. The atomic status is the authority for whether work remains. A package can have passing tests and open clauses at the same time.
 
-## Current source checkpoint: R14 physical reserve regression
+## Current source checkpoint: R01 exact unpublished Port retirement
+
+Source review found that a positive background bind could establish a lifecycle token, then fail before Port registration or publication. The acquired token was not explicitly retired, especially on a scoped rebind. e87017e52a4988e8a0ca9a57eb75099eb470f637 captures only a matched positive bind's exact token, retires the original local alias if still owned, explicitly releases that token on failed adoption, disconnects only captured Ports, and reports LEASE_RELEASE_UNCONFIRMED when retirement is not confirmed. Added privileged-runtime regressions for Port creation, registration send, registration ACK loss, negative release ACK, and failed rebind, plus 2/16/20 concurrent rebind and obsolete cleanup schedules. The tracked changes are not yet executed at this checkpoint.
+
+Predecessor [run 47566366630](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47566366630) at `370bb42fc7d3aca2fc1797e9452a6b924bede4b0` passed engineering document validation and static typecheck; other steps were in progress. R14.03 remains partial. Current source tree `2dfc4e74f74a11fc3b223d6583a7c71a3fdf67dc`. The actual new R01 regression and the packaged Firefox acceptance must execute before closure. No implementation gate, release gate, or Owner obligation has been promoted by this change.
+
+## Prior source checkpoint: R14 physical reserve regression
 
 Hosted runs 47565951192 (3b910e0) and 47566206632 (ba54596) failed engineering document validation: todo.md exceeded the 8 KiB handoff limit. No typecheck, offline test, build or Firefox test ran. Condensed the active todo, kept detailed history in the handover, ledger and immutable prior Git version; existing CI checks remain unchanged.
 

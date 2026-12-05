@@ -8,6 +8,10 @@ Branch `codex/perch-remediation`; [draft PR #47](https://github.com/Neb963/perch
 
 ## Current acceptance checkpoint
 
+Source commit `e87017e52a4988e8a0ca9a57eb75099eb470f637` (tree `2dfc4e74f74a11fc3b223d6583a7c71a3fdf67dc`) adds exact unpublished Port-token retirement and five privileged-runtime failure schedules, with 2/16/20 concurrent rebind checks. Exact tests pending. [Run 47566366630](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47566366630) on the preceding corrected handoff passed engineering documents and typecheck; offline/Firefox results not yet observed.
+
+## Prior R14 checkpoint
+
 Source/test commit `ba54596b52ae3f02f70681a94058c111956a31f3`, tree `d1c2a2e955a9c19c18e65c300e7614cbed55113b`: production CompletionOutbox and real Firefox IndexedDB capacity regression. It checks both reserved receipts under another Binding's physical exhaustion, denial of new intent, original uncertain receipt, late verified evidence, lost response and Firefox restart.
 
 [Runs 47565951192](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47565951192) and [47566206632](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47566206632) stopped at the 8 KiB todo limit, before typecheck or tests. This condensed handoff fixes the size violation; exact rerun required. The original qualification checks are unchanged.
@@ -18,7 +22,7 @@ Latest full passing historical checkout: `2874209648c18027e5c9be8cf4a88b2d47d2bc
 
 - [ ] R14.03: execute the new real-IDB physical outbox reserve test, diagnose failures, then reconcile closure with exact evidence.
 - [x] R15 atomic requirements verified at the prior full pass, including original-document Save, capacity refusal, exact replay, retained digest and mixed package directions. Activation remains gated by R14 and all preservation/release gates.
-- [ ] R01: complete packaged stale preflight, real navigation, Port replacement and receipt-only teardown across restart. Prior packaged navigation, Workerd release retry, suppression ACK failure and pairing fences passed.
+- [ ] R01: execute newly added unpublished-token regression, then complete packaged stale preflight, real navigation, Port replacement and receipt-only teardown across restart. Prior packaged navigation, Workerd release retry, suppression ACK failure and pairing fences passed.
 - [ ] R09: complete original browser journal proof and append-only migration; preserve Holds when proof is absent or contradictory.
 - [ ] R66 causal matrix across Pause/restart and R31 bounded publication/compute view. Tracked stage and cached-proof controls passed; full measurement/fault matrix remains open.
 - [ ] R56 prepared Activity reserve beyond 60 bound Workspaces; R59 native metadata bounds; R76 performance matrix and unmet native cost targets.
