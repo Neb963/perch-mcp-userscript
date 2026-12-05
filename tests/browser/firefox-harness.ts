@@ -199,6 +199,8 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
   packagePaths?:BrowserPackagePaths;
   failCompletion?: (receipt:unknown)=>boolean;
   dropCompletionAcknowledgement?: (acknowledgement:unknown)=>boolean;
+  exhaustCompletionCapacity?: (receipt:unknown)=>number|undefined;
+  observeCompletionResponse?: (receipt:unknown,status:number,response:unknown)=>void;
   afterCommittedClaim?: (claim:{workspaceId:string;epoch:number;tabInstanceId:string})=>void|Promise<void>;
   failLeaseRelease?: (release:{workspaceId:string;epoch:number;tabInstanceId:string;gatewayControl:boolean})=>boolean;
   onStorageProof?: () => void;
@@ -214,6 +216,8 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
   const substitutions={BOOTSTRAP_SECRET:bootstrap,RECOVERY_SECRET:recoverySecret,ISSUER_URL:gatewayOrigin};
   let pairing: { adminCredential: string; executionCredential: string; browserInstallationId: string } | undefined;
   const gatewayHttpTrace: string[] = [];
+  // Synthetic Browser fault fixture only. Never expose the completion credential.
+  const evidenceExhaustion=new Map<string,Promise<void>>();
 
   const pkg=options.packagedWorker!==false||options.packagePaths
     ?await readBrowserWorkerPackage(options.packagePaths?.worker??'dist/perch-mcp-cloudflare.zip',substitutions)
@@ -270,7 +274,8 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
         const body = chunks.length ? Buffer.concat(chunks) : undefined;
         if(req.method==='POST'&&req.url==='/api/v1/tab/storage-scope')options.onStorageProof?.();
         const completion=req.method==='POST'&&req.url==='/api/v1/tab/completion';
-        if(completion&&options.failCompletion?.(JSON.parse(body?.toString('utf8')??'null'))){
+        const completionReceipt=completion?JSON.parse(body?.toString('utf8')??'null') as unknown:undefined;
+        if(completion&&options.failCompletion?.(completionReceipt)){
           res.writeHead(503,{'Content-Type':'application/json'});
           res.end(JSON.stringify({code:'GATEWAY_DEGRADED'}));
           return;
@@ -290,6 +295,39 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
           if (v !== undefined && !['host', 'connection', 'content-length', 'transfer-encoding'].includes(k.toLowerCase()))
             headers[k] = Array.isArray(v) ? v.join(', ') : v;
         }
+        const occupied=completion?options.exhaustCompletionCapacity?.(completionReceipt):undefined;
+        if(occupied!==undefined){
+          if(!Number.isSafeInteger(occupied)||occupied<0||occupied>=256*1024)
+            throw new Error('Invalid occupied synthetic evidence capacity.');
+          const receipt=completionReceipt as Record<string,unknown>;
+          const operationId=receipt.operationId;
+          if(typeof operationId!=='string')throw new Error('Invalid synthetic completion identity.');
+          let fill=evidenceExhaustion.get(operationId);
+          if(!fill){
+            // Fill the remaining actual 512 KiB allocation. A recovered primary
+            // receipt can itself be an accepted observation rather than the
+            // canonical terminal result. Account for that independently.
+            // Reuse only the captured synthetic original receipt scope.
+            fill=(async()=>{
+              for(const [character,budget] of [['x',256*1024],['y',256*1024-occupied]] as const){
+                const result={operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:''};
+                result.data=character.repeat(budget-Buffer.byteLength(JSON.stringify(result)));
+                if(Buffer.byteLength(JSON.stringify(result))!==budget)
+                  throw new Error('Synthetic evidence body has the wrong size.');
+                const seeded=await mf.dispatchFetch(gatewayOrigin+'/api/v1/tab/completion',{
+                  method:'POST',headers,body:JSON.stringify({...receipt,phase:'SUCCEEDED',result}),
+                });
+                const ack=await seeded.json() as {operationId?:string;phase?:string;terminalAccepted?:boolean;observationAccepted?:boolean;receiptDigest?:string};
+                if(!seeded.ok||ack.operationId!==operationId||ack.phase!=='SUCCEEDED'||
+                  ack.terminalAccepted!==false||ack.observationAccepted!==true||
+                  !/^v2:[a-f0-9]{64}$/.test(ack.receiptDigest??''))
+                  throw new Error('The packaged Worker did not accept synthetic capacity evidence.');
+              }
+            })();
+            evidenceExhaustion.set(operationId,fill);
+          }
+          await fill;
+        }
         const upstream = await mf.dispatchFetch(gatewayOrigin + (req.url ?? '/'), {
           method: req.method ?? 'GET',
           headers,
@@ -298,6 +336,8 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
         const outBytes = Buffer.from(await upstream.arrayBuffer());
         gatewayHttpTrace.push(`${req.method} ${req.url} -> ${upstream.status}`);
         if (gatewayHttpTrace.length > 25) gatewayHttpTrace.shift();
+        if(completion&&options.observeCompletionResponse)
+          options.observeCompletionResponse(completionReceipt,upstream.status,JSON.parse(outBytes.toString('utf8')));
         if(completion&&upstream.ok&&options.dropCompletionAcknowledgement?.(JSON.parse(outBytes.toString('utf8')))){
           res.writeHead(503,{'Content-Type':'application/json'});
           res.end(JSON.stringify({code:'GATEWAY_DEGRADED'}));

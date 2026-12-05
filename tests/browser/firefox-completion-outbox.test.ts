@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
-import {createBrowserFixture,DEVELOPMENT_PERMISSIONS} from './firefox-harness.js';
+import {createBrowserFixture,DEVELOPMENT_PERMISSIONS,type BrowserFixture} from './firefox-harness.js';
 
 const waitUntil=async(check:()=>boolean|Promise<boolean>,message:string,timeoutMs=25_000)=>{
   const expires=performance.now()+timeoutMs;
@@ -11,6 +11,60 @@ const waitUntil=async(check:()=>boolean|Promise<boolean>,message:string,timeoutM
     await delay(100);
   }
 };
+
+type CompletionArchiveRow={
+  original:Record<string,unknown>;
+  terminal:{result:unknown};
+  acceptance?:unknown;
+  late?:{terminal:{result:unknown};acceptance?:unknown};
+};
+
+async function exportOriginalCompletion(h:BrowserFixture,workspaceId:string,epoch:number,operationId:string){
+  const click=async(value:string)=>{
+    const found=await h.marionette('WebDriver:FindElement',{using:'id',value});
+    const element=(found.value??found) as Record<string,string>;
+    await h.marionette('WebDriver:ElementClick',{id:element['element-6066-11e4-a52e-4f735466cecf']});
+  };
+  await h.evalPage('document.getElementById("recovery-heading").parentElement.open = true;');
+  await click('recovery-inspect');
+  let scopeId='';
+  await waitUntil(async()=>{
+    const options=await h.evalPage<{id:string;label:string}[]>(`return [...document.getElementById('recovery-scope').options]
+      .map(option=>({id:option.value,label:option.textContent}));`);
+    scopeId=options.find(option=>option.label.startsWith(workspaceId+' / ')&&
+      option.label.includes(` / E${epoch} / `))?.id??'';
+    return /^[a-f0-9]{64}$/.test(scopeId);
+  },'Firefox Setup did not find the original completion scope after Pause and revocation');
+  await h.evalPage(`const select=document.getElementById('recovery-scope'); select.value=${JSON.stringify(scopeId)};
+    select.dispatchEvent(new Event('change',{bubbles:true}));`);
+  await click('recovery-export');
+  const bytes=await h.readDownload(`perch-historical-${scopeId.slice(0,16)}.json`);
+  const text=new TextDecoder().decode(bytes);
+  const archive=JSON.parse(text) as {scope:{id:string};records:{key:string;sha256:string;row:CompletionArchiveRow}[]};
+  assert.equal(archive.scope.id,scopeId);
+  const retained=archive.records.find(record=>record.key.endsWith(':compat:completion:'+operationId));
+  assert.ok(retained);
+  assert.equal(retained.sha256,createHash('sha256').update(JSON.stringify(retained.row)).digest('hex'));
+  const report=await h.evalPage<string>('return document.getElementById("recovery-error").textContent;');
+  assert.equal(report.match(/SHA-256: ([a-f0-9]{64})$/)?.[1],createHash('sha256').update(bytes).digest('hex'));
+  assert.doesNotMatch(text,/perch:extension:completion-signing-v1|leaseCredential|executionCredential/);
+  return retained.row;
+}
+
+// Independent JSON receipt oracle: sort by the unsigned UTF-8 bytes of
+// each key, not the implementation's digest helper.
+function fixtureReceiptDigest(value:unknown):string{
+  const encode=(input:unknown):string=>{
+    if(Array.isArray(input))return '['+input.map(encode).join(',')+']';
+    if(input!==null&&typeof input==='object')return '{'+Object.entries(input)
+      .sort(([a],[b])=>Buffer.compare(Buffer.from(a),Buffer.from(b)))
+      .map(([key,item])=>JSON.stringify(key)+':'+encode(item)).join(',')+'}';
+    const result=JSON.stringify(input);
+    assert.equal(typeof result,'string');
+    return result;
+  };
+  return 'v2:'+createHash('sha256').update(encode(value)).digest('hex');
+}
 
 async function retryCompletionAfterRestart(late:boolean) {
   let blocked=true;
@@ -79,39 +133,11 @@ async function retryCompletionAfterRestart(late:boolean) {
     assert.ok(grant);
     assert.equal((await h.adminRequest('POST','/api/v1/admin/grants/'+grant.id+'/revoke',{expectedRevision:grant.revision})).state,'revoked');
     if(late){
-      const click=async(value:string)=>{
-        const found=await h.marionette('WebDriver:FindElement',{using:'id',value});
-        const element=(found.value??found) as Record<string,string>;
-        await h.marionette('WebDriver:ElementClick',{id:element['element-6066-11e4-a52e-4f735466cecf']});
-      };
-      await h.evalPage('document.getElementById("recovery-heading").parentElement.open = true;');
-      await click('recovery-inspect');
-      let scopeId='';
-      await waitUntil(async()=>{
-        const options=await h.evalPage<{id:string;label:string}[]>(`return [...document.getElementById('recovery-scope').options]
-          .map(option=>({id:option.value,label:option.textContent}));`);
-        scopeId=options.find(option=>option.label.startsWith(assignment.workspaceId+' / ')&&
-          option.label.includes(` / E${connected.epoch} / `))?.id??'';
-        return /^[a-f0-9]{64}$/.test(scopeId);
-      },'Firefox Setup did not find the original completion scope after Pause and revocation');
-      await h.evalPage(`const select=document.getElementById('recovery-scope'); select.value=${JSON.stringify(scopeId)};
-        select.dispatchEvent(new Event('change',{bubbles:true}));`);
-      await click('recovery-export');
-      const bytes=await h.readDownload(`perch-historical-${scopeId.slice(0,16)}.json`);
-      const text=new TextDecoder().decode(bytes);
-      const archive=JSON.parse(text) as {scope:{id:string};records:{key:string;sha256:string;
-        row:{original:Record<string,unknown>;terminal:{result:unknown};acceptance?:unknown}}[]};
-      assert.equal(archive.scope.id,scopeId);
-      const retained=archive.records.find(record=>record.key.endsWith(':compat:completion:'+operationId));
-      assert.ok(retained);
-      assert.equal(retained.row.original.documentDigest,original.documentDigest);
-      assert.equal(retained.row.original.intentDigest,original.intentDigest);
-      assert.deepEqual(retained.row.terminal.result,original.result);
-      assert.equal(retained.row.acceptance,undefined);
-      assert.equal(retained.sha256,createHash('sha256').update(JSON.stringify(retained.row)).digest('hex'));
-      const report=await h.evalPage<string>('return document.getElementById("recovery-error").textContent;');
-      assert.equal(report.match(/SHA-256: ([a-f0-9]{64})$/)?.[1],createHash('sha256').update(bytes).digest('hex'));
-      assert.doesNotMatch(text,/perch:extension:completion-signing-v1|leaseCredential|executionCredential/);
+      const retained=await exportOriginalCompletion(h,assignment.workspaceId,connected.epoch,operationId);
+      assert.equal(retained.original.documentDigest,original.documentDigest);
+      assert.equal(retained.original.intentDigest,original.intentDigest);
+      assert.deepEqual(retained.terminal.result,original.result);
+      assert.equal(retained.acceptance,undefined);
     }
     let beforeRestart=0;
     await h.restartBrowser(()=>{beforeRestart=submitted.length;blocked=false;});
@@ -208,10 +234,13 @@ test('REM-R01 packaged Firefox releases a committed claim after the original doc
     }
   });
 
-for(const revokeWhileSaving of [false,true])test(revokeWhileSaving
-  ?'REM-R14 packaged Firefox appends a new original-document Save receipt after Pause and Grant revocation'
-  :'REM-R15 packaged Firefox retains a recovered primary and a later original-document Save receipt',
-  {timeout:195_000},async()=>{
+for(const scenario of ['normal','revoked','capacity'] as const)test(scenario==='capacity'
+  ?'REM-R15 packaged Firefox retains the capacity-rejected original Save observation after revocation and restart'
+  :scenario==='revoked'
+    ?'REM-R14 packaged Firefox appends a new original-document Save receipt after Pause and Grant revocation'
+    :'REM-R15 packaged Firefox retains a recovered primary and a later original-document Save receipt',
+  {timeout:scenario==='capacity'?240_000:195_000},async()=>{
+    const revokeWhileSaving=scenario!=='normal',capacityMode=scenario==='capacity';
     const identity={generatorId:'4242',slug:'fixture-gen',draftId:''};
     const before='animal\n  otter\n',after='later verified saved source\n',html='<p>hello</p>';
     const sha256=(value:string)=>createHash('sha256').update(value).digest('hex');
@@ -221,6 +250,7 @@ for(const revokeWhileSaving of [false,true])test(revokeWhileSaving
       workspaceId:string;epoch:number;tabInstanceId:string;result:{status:string;effectState:string;error?:{message:string}}};
     type Ack={operationId:string;phase:string;receiptDigest:string;terminalAccepted:boolean;observationAccepted?:boolean};
     const submitted:Completion[]=[],acks:Ack[]=[],writes:string[]=[];
+    const refusals:{receipt:Completion;status:number;code:unknown}[]=[];
     let finishSave!:()=>void,saved=before,publicReadbacks=0;
     let lostLateAcknowledgement=false,replayAfterRestart=false,postRestartLateRequests=0;
     const nativeReply=new Promise<void>(resolve=>{finishSave=resolve;});
@@ -245,12 +275,25 @@ for(const revokeWhileSaving of [false,true])test(revokeWhileSaving
         submitted.push(receipt);
         if(receipt.phase==='UNKNOWN')return false;
         if(replayAfterRestart)postRestartLateRequests++;
-        return lostLateAcknowledgement&&!replayAfterRestart;
+        return !capacityMode&&lostLateAcknowledgement&&!replayAfterRestart;
+      },
+      exhaustCompletionCapacity(raw){
+        if(!capacityMode||(raw as Completion).phase==='UNKNOWN')return undefined;
+        const initial=submitted.find(receipt=>receipt.phase==='UNKNOWN');
+        assert.ok(initial);
+        const ack=acks.find(item=>item.operationId===initial.operationId&&item.phase==='UNKNOWN');
+        assert.ok(ack);
+        return ack.observationAccepted===true?Buffer.byteLength(JSON.stringify(initial.result)):0;
+      },
+      observeCompletionResponse(raw,status,response){
+        const receipt=raw as Completion;
+        if(capacityMode&&receipt.phase!=='UNKNOWN'&&status===429)
+          refusals.push({receipt,status,code:(response as {code?:unknown}).code});
       },
       dropCompletionAcknowledgement(raw){
         const ack=raw as Ack;
         acks.push(ack);
-        if(ack.phase==='UNKNOWN'||lostLateAcknowledgement)return false;
+        if(capacityMode||ack.phase==='UNKNOWN'||lostLateAcknowledgement)return false;
         lostLateAcknowledgement=true;
         return true;
       },
@@ -289,16 +332,28 @@ for(const revokeWhileSaving of [false,true])test(revokeWhileSaving
       assert.equal(publicReadbacks,0);
       const workspaces=await h.mf.getDurableObjectNamespace('WORKSPACES');
       const workspace=workspaces.get(workspaces.idFromName(dev.workspaceId));
-      const canonical=async()=>{
+      const status=async()=>{
         const response=await workspace.fetch('https://internal/internal/status',{
           method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspaceId:dev.workspaceId,operationId}),
         });
         assert.equal(response.status,200);
-        const {phase,data}=await response.json() as {phase:string;data:unknown};
-        return {phase,data};
+        return await response.json() as {phase:string;data:unknown;
+          lateEvidence?:{observations:{digest:string;scopeDigest:string;source:string}[];rejected?:{digest:string;scopeDigest:string;source:string}}};
       };
-      const original=await canonical();
+      const canonical=async()=>{const {phase,data}=await status();return {phase,data};};
+      const initialStatus=await status();
+      const original={phase:initialStatus.phase,data:initialStatus.data};
       assert.equal(original.phase,'UNKNOWN');
+      const primaryAck=acks.find(ack=>ack.operationId===operationId&&ack.phase===primary.phase);
+      assert.ok(primaryAck);
+      const initialBodies=primaryAck.observationAccepted===true?[primary.result]:[];
+      const occupied=initialBodies.reduce((sum,body)=>sum+Buffer.byteLength(JSON.stringify(body)),0);
+      if(capacityMode){
+        assert.equal(primaryAck.terminalAccepted,initialBodies.length===0);
+        assert.equal(initialStatus.lateEvidence?.rejected,undefined);
+        const observations=initialStatus.lateEvidence?.observations??[];
+        assert.deepEqual(observations.map(row=>row.digest),initialBodies.map(fixtureReceiptDigest));
+      }
       if(revokeWhileSaving){
         // The Setup tab does not navigate away from the editor that still
         // owns the invoked Save and its pending native response.
@@ -317,8 +372,9 @@ for(const revokeWhileSaving of [false,true])test(revokeWhileSaving
         assert.equal(submitted.some(receipt=>receipt.phase!=='UNKNOWN'),false);
       }
       finishSave();
-      await waitUntil(()=>acks.some(ack=>ack.operationId===operationId&&ack.phase!=='UNKNOWN'),
-        'The original Firefox document did not submit the independently verified late receipt');
+      await waitUntil(()=>capacityMode?refusals.length>0:acks.some(ack=>ack.operationId===operationId&&ack.phase!=='UNKNOWN'),
+        capacityMode?'The packaged Worker did not reject the original late receipt at its actual evidence capacity':
+          'The original Firefox document did not submit the independently verified late receipt',capacityMode?60_000:25_000);
       assert.ok(publicReadbacks>0);
       const late=submitted.find(receipt=>receipt.phase!=='UNKNOWN');
       assert.ok(late);
@@ -326,6 +382,62 @@ for(const revokeWhileSaving of [false,true])test(revokeWhileSaving
       assert.equal(late.result.effectState,late.phase==='SUCCEEDED'?'VERIFIED':'PARTIAL');
       for(const field of ['workspaceId','epoch','tabInstanceId','operationId','intentDigest','documentDigest'] as const)
         assert.equal(late[field],primary[field],field);
+      if(capacityMode){
+        const receiptDigest=fixtureReceiptDigest(late.result);
+        const retained=await status();
+        assert.equal(retained.phase,'UNKNOWN');
+        assert.deepEqual(retained.data,original.data);
+        assert.equal(retained.lateEvidence?.observations.length,initialBodies.length+2);
+        assert.equal(retained.lateEvidence?.rejected?.digest,receiptDigest);
+        assert.equal(retained.lateEvidence?.rejected?.source,'COMPLETION');
+        const prior=retained.lateEvidence!.observations;
+        assert.equal(new Set([...prior.map(row=>row.scopeDigest),retained.lateEvidence!.rejected!.scopeDigest]).size,1);
+        const expectedBodies:unknown[]=[...initialBodies];
+        for(const [character,budget] of [['x',256*1024],['y',256*1024-occupied]] as const){
+          const body={operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:''};
+          body.data=character.repeat(budget-Buffer.byteLength(JSON.stringify(body)));
+          expectedBodies.push(body);
+        }
+        let acceptedBytes=0;
+        for(const [index,row] of prior.entries()){
+          const body=expectedBodies[index];
+          assert.equal(row.digest,fixtureReceiptDigest(body));
+          assert.equal(row.source,'COMPLETION');
+          const recovered=await h.adminRequest('GET',`/api/v1/admin/workspaces/${dev.workspaceId}/recovery?operationId=${operationId}&receiptDigest=${encodeURIComponent(row.digest)}`);
+          assert.deepEqual(recovered.result,body);
+          acceptedBytes+=Buffer.byteLength(JSON.stringify(recovered.result));
+        }
+        assert.equal(acceptedBytes,512*1024);
+        for(const refusal of refusals){
+          assert.equal(refusal.status,429);
+          assert.equal(refusal.code,'EVIDENCE_CAPACITY');
+          assert.deepEqual(refusal.receipt,late);
+        }
+        assert.equal(acks.some(ack=>ack.operationId===operationId&&ack.phase!=='UNKNOWN'),false);
+        let beforeRestart=0;
+        await h.restartBrowser(()=>{beforeRestart=refusals.length;replayAfterRestart=true;});
+        await waitUntil(()=>postRestartLateRequests>0&&refusals.length>beforeRestart,
+          'The restarted Firefox background did not retain and retry the capacity-rejected receipt',70_000);
+        assert.deepEqual(writes,[after]);
+        assert.deepEqual(await canonical(),original);
+        assert.deepEqual((await status()).lateEvidence,retained.lateEvidence);
+        for(const refusal of refusals){
+          assert.equal(refusal.code,'EVIDENCE_CAPACITY');
+          assert.deepEqual(refusal.receipt,late);
+        }
+        assert.equal(acks.some(ack=>ack.operationId===operationId&&ack.phase!=='UNKNOWN'),false);
+        await h.openManager();
+        const archived=await exportOriginalCompletion(h,dev.workspaceId,connected.epoch,operationId);
+        assert.equal(archived.original.documentDigest,primary.documentDigest);
+        assert.equal(archived.original.intentDigest,primary.intentDigest);
+        assert.deepEqual(archived.terminal.result,primary.result);
+        assert.deepEqual(archived.late?.terminal.result,late.result);
+        assert.equal(archived.late?.acceptance,undefined);
+        const recoveryPath=`/api/v1/admin/workspaces/${dev.workspaceId}/recovery?operationId=${operationId}&receiptDigest=${encodeURIComponent(receiptDigest)}`;
+        // The rejected marker is not a fabricated accepted body at the Worker.
+        await assert.rejects(h.adminRequest('GET',recoveryPath),/\(404\).*NOT_FOUND/);
+        return;
+      }
       assert.equal(acks.filter(ack=>ack.phase===late.phase).length,1);
       await h.restartBrowser(()=>{replayAfterRestart=true;});
       await waitUntil(()=>postRestartLateRequests>0&&acks.filter(ack=>ack.phase===late.phase).length>=2,

@@ -2,6 +2,16 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-002:packaged-late-capacity",
+      "clauses": [
+        "OP-002"
+      ],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-completion-outbox.test.ts",
+      "name": "REM-R15 packaged Firefox retains the capacity-rejected original Save observation after revocation and restart",
+      "description": "Use real packaged Firefox and Worker to exhaust the actual 512 KiB late evidence allocation after original Save invocation, Pause and Grant revocation; verify explicit 429, exact rejected marker, unchanged primary and accepted bodies, and retained unacknowledged original-document body after restart."
+    },
+    {
       "id": "OP-002:verify-late-retry-body",
       "clauses": [
         "OP-002"
