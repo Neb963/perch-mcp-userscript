@@ -1,5 +1,7 @@
 # Remediation branch checkpoint
 
+**Latest exact hosted result:** [run 47560675085](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47560675085) at `2874209648c18027e5c9be8cf4a88b2d47d2bc40` passed 1424 offline, 39 Firefox, three mixed-direction checks and the exact-tree marker. Remaining remediation gates and 27 Owner obligations are OPEN. See the latest reconciliation in HANDOVER.md. Active bounded plan: R14.03 combined real-IDB CompletionOutbox physical reserve test under exhaustion, followed by remaining R01 packaged lifecycle schedule. R15 atomic requirements are verified; R14 still gates activation. Native SQL optimization remains UNMET.
+
 `codex/perch-remediation` continues from the preserved baseline tree. The latest source checkpoint is `51c3777d0e8c9bf576b582a843c1557b380f1e0e`. Hosted run 47560431658 failed static typecheck on a split type assertion in the stage broker test; repaired, exact rerun pending. The exact attachment digest and authorized E0.02 amendment remain in the ledger. The original A01 incident files and historical implementation-plan bytes remain unavailable.
 
 - [Atomic requirement ledger](docs/remediation/ledger.json) records each clause, dependency, qualification gate and evidence summary.
