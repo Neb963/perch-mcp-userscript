@@ -15,6 +15,21 @@ type Entry=Metadata&{ordinal:number};
 type AppendResult={status:'ACCEPTED';digest:string}|{status:'CAPACITY'|'UNRESERVED'|'CLOSED'};
 type RetainedObservation={observation:Metadata;result:unknown};
 
+function observationOutcome(result:unknown):{phase:string;effectState:string|null} {
+  const row=result as {status?:unknown;effectState?:unknown}|null;
+  return {
+    phase:typeof row?.status==='string'&&['SUCCEEDED','REJECTED','PARTIAL','UNKNOWN','CANCELLED'].includes(row.status)
+      ?row.status:'UNKNOWN',
+    effectState:typeof row?.effectState==='string'&&['NONE','VERIFIED','PARTIAL','POSSIBLE'].includes(row.effectState)
+      ?row.effectState:null,
+  };
+}
+
+function corruptEvidence():ApiError {
+  return new ApiError('STORAGE_CORRUPT','The retained late observation could not be verified.',503,
+    'Preserve the original receipt and retained evidence for authorized recovery. Do not replay the effect.');
+}
+
 export function evidenceDigest(value:unknown):string {
   try{return versionedReceiptDigest(value);}
   catch(error){
@@ -78,9 +93,13 @@ export class OperationEvidence {
   retainLegacy(operationId:string,scopeDigest:string,legacy:unknown,materialize=false):string|undefined {
     if(!this.reserve(operationId))return undefined;
     const digest=evidenceDigest(legacy);
-    const stored=this.db.query<{ordinal:number;body:string|null}>(`SELECT ordinal,body
+    const stored=this.db.query<{ordinal:number;body:string|null;source:SenderKind;scopeDigest:string}>(`SELECT ordinal,body,source,scopeDigest
       FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=?`,operationId,digest)[0];
+    if(stored&&stored.scopeDigest!==scopeDigest)throw new Error('OPERATION_EVIDENCE_SCOPE_UNVERIFIED');
     if(stored?.ordinal===0)return undefined;
+    // Only a predecessor reference legitimately has no independent body.
+    // Backfill must not overwrite missing/corrupt modern evidence.
+    if(stored?.body===null&&stored.source!=='LEGACY')throw corruptEvidence();
     if(!stored||(materialize&&stored.body===null)){
       const {observations,bodyBytes}=this.db.query<{observations:number;bodyBytes:number}>(
         'SELECT observations,bodyBytes FROM operation_evidence_scope_v1 WHERE operationId=?',operationId)[0]!;
@@ -112,7 +131,14 @@ export class OperationEvidence {
     const prior=this.db.query<{ordinal:number;scopeDigest:string}>(`SELECT ordinal,scopeDigest
       FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=?`,operationId,digest)[0];
     if(prior&&prior.scopeDigest!==scopeDigest)throw new Error('OPERATION_EVIDENCE_SCOPE_UNVERIFIED');
-    if(prior&&prior.ordinal>0)return {status:'ACCEPTED',digest};
+    if(prior&&prior.ordinal>0){
+      // A digest index hit is not proof that the original body is retained.
+      // Verify the exact entry before returning an acknowledgement, including
+      // when the original Operation is resolved or the allocation is full.
+      const retained=this.readEntry(operationId,digest,legacy);
+      if(!retained||retained.observation.scopeDigest!==scopeDigest)throw corruptEvidence();
+      return {status:'ACCEPTED',digest};
+    }
     if(closed)return {status:'CLOSED'};
     const body=JSON.stringify(result);
     const bytes=serializedBytes(body);
@@ -131,14 +157,10 @@ export class OperationEvidence {
 
   private insert(operationId:string,digest:string,ordinal:number,scopeDigest:string,source:SenderKind,
       result:unknown,recordedAt:number|null,body:string|null):boolean {
-    const row=result as {status?:unknown;effectState?:unknown}|null;
-    const phase=typeof row?.status==='string'&&['SUCCEEDED','REJECTED','PARTIAL','UNKNOWN','CANCELLED'].includes(row.status)
-      ?row.status:'UNKNOWN';
-    const effect=typeof row?.effectState==='string'&&['NONE','VERIFIED','PARTIAL','POSSIBLE'].includes(row.effectState)
-      ?row.effectState:null;
+    const {phase,effectState}=observationOutcome(result);
     return this.db.query<{ordinal:number}>(`INSERT INTO operation_evidence_entry_v1
       VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING ordinal`,
-      operationId,digest,ordinal,scopeDigest,source,phase,effect,recordedAt,body).length===1;
+      operationId,digest,ordinal,scopeDigest,source,phase,effectState,recordedAt,body).length===1;
   }
 
   read(operationId:string):{observations:Metadata[];rejected?:Metadata} {
@@ -159,8 +181,15 @@ export class OperationEvidence {
       FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=? AND ordinal>0`,operationId,digest)[0];
     if(!row)return undefined;
     const {body,...observation}=row;
-    const result=body===null?legacy:JSON.parse(body);
-    if(result===undefined||evidenceDigest(result)!==digest)throw new Error('SQLITE_RECORD_CORRUPT');
+    if(!['LEGACY','LEASE','COMPLETION'].includes(observation.source)||
+      body===null&&observation.source!=='LEGACY')throw corruptEvidence();
+    let result:unknown;
+    try{
+      result=body===null?legacy:JSON.parse(body);
+      if(result===undefined||evidenceDigest(result)!==digest)throw corruptEvidence();
+    }catch{throw corruptEvidence();}
+    const {phase,effectState}=observationOutcome(result);
+    if(observation.phase!==phase||observation.effectState!==effectState)throw corruptEvidence();
     return {observation,result};
   }
 

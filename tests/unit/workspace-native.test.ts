@@ -130,6 +130,78 @@ test('REM-R15 reservations isolate late bodies and preserve legacy evidence with
   }finally{left.close();right.close();}
 });
 
+test('REM-R15 late retry verifies the retained body and outcome before acknowledging',()=>{
+  const faults=[
+    {column:'body',value:null},
+    {column:'body',value:'{'},
+    {column:'body',value:JSON.stringify({operationId:'original',status:'SUCCEEDED',effectState:'VERIFIED',data:'changed'})},
+    {column:'phase',value:'REJECTED'},
+    {column:'effectState',value:'NONE'},
+    {column:'source',value:'UNVERIFIED'},
+    {column:'scopeDigest',value:'b'.repeat(64)},
+  ] as const;
+  for(const fault of faults){
+    const f=fixture();
+    try{
+      const operationId='original',key='operation/'+operationId,scope='a'.repeat(64);
+      const original={...op(operationId),phase:'UNKNOWN',result:{operationId,status:'UNKNOWN',effectState:'POSSIBLE'}};
+      const verified={operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:'original'};
+      const receiptDigest=evidenceDigest(verified);
+      f.db.put(key,original);
+      const evidence=new OperationEvidence(f.db);
+      const append=(body:unknown,closed=false)=>f.db.transaction(()=>evidence.append(operationId,scope,'COMPLETION',body,100,undefined,closed));
+      assert.deepEqual(append(verified),{status:'ACCEPTED',digest:receiptDigest});
+      // Exact semantic repeats remain idempotent even after resolution.
+      assert.deepEqual(append({data:'original',effectState:'VERIFIED',status:'SUCCEEDED',operationId},true),
+        {status:'ACCEPTED',digest:receiptDigest});
+      const originalRow=f.sqlite.prepare('SELECT * FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=?')
+        .get(operationId,receiptDigest)!;
+      f.sqlite.prepare('UPDATE operation_evidence_entry_v1 SET '+fault.column+'=? WHERE operationId=? AND digest=?')
+        .run(fault.value,operationId,receiptDigest);
+      const retained=()=>f.sqlite.prepare('SELECT * FROM operation_evidence_entry_v1 WHERE operationId=? ORDER BY ordinal')
+        .all(operationId);
+      const corrupt=retained();
+      const reopened=new OperationEvidence(f.db);
+      const replay=()=>f.db.transaction(()=>reopened.append(operationId,scope,'COMPLETION',verified,200,undefined,true));
+      if(fault.column==='scopeDigest')assert.throws(replay,/OPERATION_EVIDENCE_SCOPE_UNVERIFIED/);
+      else assert.throws(replay,{code:'STORAGE_CORRUPT',status:503});
+      assert.deepEqual(retained(),corrupt);
+      assert.deepEqual(f.db.get(key),original);
+      // A damaged record cannot consume or rewrite another Operation.
+      const other={operationId:'independent',status:'SUCCEEDED',effectState:'VERIFIED'};
+      assert.deepEqual(f.db.transaction(()=>reopened.append('independent',scope,'COMPLETION',other,300)),
+        {status:'ACCEPTED',digest:evidenceDigest(other)});
+      // Restore fixture bytes only; the production path never repairs them.
+      f.sqlite.prepare('UPDATE operation_evidence_entry_v1 SET '+fault.column+'=? WHERE operationId=? AND digest=?')
+        .run(originalRow[fault.column]!,operationId,receiptDigest);
+      assert.deepEqual(replay(),{status:'ACCEPTED',digest:receiptDigest});
+      assert.deepEqual(retained(),[originalRow]);
+    }finally{f.close();}
+  }
+  const f=fixture();
+  try{
+    const operationId='legacy-original',scope='c'.repeat(64);
+    const body={operationId,status:'REJECTED',effectState:'NONE',data:'retained predecessor'};
+    const receiptDigest=evidenceDigest(body),evidence=new OperationEvidence(f.db);
+    assert.deepEqual(f.db.transaction(()=>evidence.append(operationId,scope,'COMPLETION',body,100,body)),
+      {status:'ACCEPTED',digest:receiptDigest});
+    const row=()=>f.sqlite.prepare('SELECT body,source FROM operation_evidence_entry_v1 WHERE operationId=? AND digest=?')
+      .get(operationId,receiptDigest);
+    assert.equal(row()?.body,null);
+    assert.equal(row()?.source,'LEGACY');
+    assert.equal(f.db.transaction(()=>new OperationEvidence(f.db).retainLegacy(operationId,scope,body,true)),receiptDigest);
+    assert.equal(row()?.body,JSON.stringify(body));
+    // A missing modern body with the same digest must not be re-created
+    // by treating a matching predecessor payload as an authorized repair.
+    f.sqlite.prepare("UPDATE operation_evidence_entry_v1 SET source='COMPLETION',body=NULL WHERE operationId=? AND digest=?")
+      .run(operationId,receiptDigest);
+    const damaged=row();
+    assert.throws(()=>f.db.transaction(()=>new OperationEvidence(f.db).retainLegacy(operationId,scope,body,true)),
+      {code:'STORAGE_CORRUPT',status:503});
+    assert.deepEqual(row(),damaged);
+  }finally{f.close();}
+});
+
 test('REM-R15 a prepared predecessor re-verifies retention clocks before native cutover',()=>{
   const f=fixture();
   try{

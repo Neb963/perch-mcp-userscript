@@ -2,6 +2,16 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "OP-002:verify-late-retry-body",
+      "clauses": [
+        "OP-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R15 late retry verifies the retained body and outcome before acknowledging",
+      "description": "Corrupt retained body, scope and outcome metadata independently; reject exact retry without rewriting evidence, preserve a valid predecessor fallback, and keep unrelated Operations live."
+    },
+    {
       "id": "OP-003:exclusive-completion-ack",
       "clauses": [
         "OP-003"
