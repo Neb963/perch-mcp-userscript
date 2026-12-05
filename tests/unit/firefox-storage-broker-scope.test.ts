@@ -474,8 +474,7 @@ test('REM-R31 publication stages transport only bounded ordered file deltas and 
   const {begin,deltas}=await planBindingStage(stageId,initialStage);
   const pages=stageDeltaPages(stageId,deltas);
   const send=(value:unknown,key=epochPrefix)=>listeners[0]!(
-    {type:'PERCH_EXTENSION_STORE_V1',op:'stage_root',key,requestId:crypto.randomUUID(),value},sender)
-      as Promise<{ok:boolean;code?:string}>;
+    {type:'PERCH_EXTENSION_STORE_V1',op:'stage_root',key,requestId:crypto.randomUUID(),value},sender) as Promise<{ok:boolean;code?:string}>;
   assert.equal((await send(begin)).ok,true);
   assert.equal((await send({action:'seal',stageId})).code,'STALE_REVISION');
   assert.equal((await send({...pages[0],offset:1})).code,'STALE_REVISION');
