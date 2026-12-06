@@ -47,12 +47,12 @@ export class NativeLifecycle {
   private async listingButton(listing:'listed'|'unlisted'):Promise<HTMLButtonElement> {
     const doc=this.page.document;
     if(!doc)throw new BrowserError('UNSUPPORTED_INTERFACE','Native listing document is unavailable.');
-    const deadline=Date.now()+5000;
+    const deadline=performance.now()+5000;
     for(;;){
       const node=doc.querySelector<HTMLButtonElement>(`#listingMenuEl button[data-value="${listing}"]`);
       if(node && node.isConnected && !node.disabled && !node.hidden &&
         node.getAttribute('aria-disabled')!=='true')return node;
-      if(Date.now()>=deadline)throw new BrowserError('UNSUPPORTED_INTERFACE','Native listing menu did not expose an enabled matching action.');
+      if(performance.now()>=deadline)throw new BrowserError('UNSUPPORTED_INTERFACE','Native listing menu did not expose an enabled matching action.');
       await new Promise<void>(resolve=>setTimeout(resolve,75));
     }
   }
@@ -70,13 +70,13 @@ export class NativeLifecycle {
     // The native opener schedules appExtras loading asynchronously and
     // returns before settingsModal exists. Wait for the exact native controls.
     let settings:NativeSettings|undefined;
-    const readyBy=Date.now()+5000;
+    const readyBy=performance.now()+5000;
     for(;;) {
       settings=this.page.settingsModal;
       if(settings && (tool!=='rename_generator' ||
         (typeof settings.changeGeneratorName==='function' &&
          !!settings.refs?.newGeneratorName)))break;
-      if(Date.now()>=readyBy)
+      if(performance.now()>=readyBy)
         throw new BrowserError('UNSUPPORTED_INTERFACE','Native settings controls did not become ready.');
       await new Promise<void>(resolve=>setTimeout(resolve,75));
     }

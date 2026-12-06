@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
 import {RegistryIndex} from '../../apps/gateway/src/registry-index.js';
 import {SqlRecords} from '../../apps/gateway/src/sql.js';
 import type {DurableObjectStorage} from '@cloudflare/workers-types';
@@ -22,6 +23,28 @@ function fixture() {
   const db=new SqlRecords(storage),index=new RegistryIndex(db);
   return {sqlite,db,index,close:()=>sqlite.close()};
 }
+
+test('REM-R57 bounded legacy Activity recovery pages retain malformed parts and reject stale cursors',()=>{
+ const f=fixture();
+ try{
+  const raw=['[malformed fixture', '検査 😀', 'not an array terminator'];
+  for(const [index,value] of raw.entries())f.db.query('INSERT INTO records VALUES (?,?,?)','activity',index*2,value);
+  const before=f.db.snapshotUsage();
+  const first=f.index.legacyActivityRecovery(null,1);
+  assert.equal(first.frozen,false);
+  assert.deepEqual(first.parts,raw.slice(0,2).map((value,index)=>({part:index*2,value,
+    sha256:createHash('sha256').update(value).digest('hex')})));
+  assert.equal(f.db.snapshotUsage().reads-before.reads,3);
+  assert.equal(f.db.snapshotUsage().writes-before.writes,0);
+  assert.throws(()=>f.index.legacyActivityRecovery(first.cursor,2),{code:'STALE_REVISION'});
+  assert.throws(()=>f.index.legacyActivityRecovery('legacy-1.9007199254740992',1),{code:'INVALID_INPUT'});
+  const last=f.index.legacyActivityRecovery(first.cursor,1);
+  assert.deepEqual(last.parts.map(item=>[item.part,item.value]),[[4,raw[2]]]);
+  assert.equal(last.cursor,null);
+  f.db.query('INSERT INTO records VALUES (?,?,?)','activity',6,'x'.repeat(32001));
+  assert.throws(()=>f.index.legacyActivityRecovery(first.cursor,1),{code:'GATEWAY_DEGRADED'});
+ }finally{f.close();}
+});
 test('R04 fresh Registry index avoids redundant kind/key B-tree while keyset pagination remains indexed',()=>{
  const f=fixture();
  try {
@@ -37,7 +60,7 @@ test('R04 fresh Registry index avoids redundant kind/key B-tree while keyset pag
       .all('grant/','grant/\uffff',0);
   assert.match(query.map(x=>String(x.detail)).join(' '),/PRIMARY KEY/);
   for(let n=0;n<213;n++)f.db.put('grant/g'+String(n).padStart(4,'0'),{
-    id:'g'+n,state:'active',workspaceId:'workspace-1',expiresAt:null});
+    id:'g'+n,state:'active',workspaceId:'workspace-1',contractVersion:2,expiresAt:null});
   const first=f.index.page('grant',0,Date.now());
   const second=f.index.page('grant',100,Date.now());
   const third=f.index.page('grant',200,Date.now());
@@ -120,9 +143,9 @@ test('R04 partial workspace indexes preserve grant and Hold predicates with term
       f.db.put('terminal-notice/w1/old-'+i,{phase:'SUCCEEDED',expires:now+60000,
         event:{workspaceId:'w1',operationId:'old-'+i,tool:'read',phase:'SUCCEEDED',timestamp:now}});
     }
-    f.db.put('grant/active',{workspaceId:'w1',state:'active',expiresAt:null});
-    f.db.put('grant/revoked',{workspaceId:'w1',state:'revoked',revokedAt:now,expiresAt:null});
-    f.db.put('grant/foreign',{workspaceId:'w2',state:'active',expiresAt:null});
+    f.db.put('grant/active',{workspaceId:'w1',state:'active',contractVersion:2,expiresAt:null});
+    f.db.put('grant/revoked',{workspaceId:'w1',state:'revoked',contractVersion:2,revokedAt:now,expiresAt:null});
+    f.db.put('grant/foreign',{workspaceId:'w2',state:'active',contractVersion:2,expiresAt:null});
     assert.deepEqual(f.index.grants('w1'),['grant/active']);
     assert.equal(f.index.bindingBlocked('w1'),false);
     f.db.put('permit/live',{workspaceId:'w1',state:'consumed',createdAt:now});

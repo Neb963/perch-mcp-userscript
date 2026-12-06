@@ -1,17 +1,41 @@
+import { backupSigningProof } from './backup-signing.js';
+import { bindingRootPublication } from './binding-storage.js';
 import { BrowserError, base64ToBytes, bytesToBase64, digest, type KeyValueStore } from './native-types.js';
 import {planTransferRetention} from './transfer-retention.js';
 import { planOperationRetention } from './operation-retention.js';
+import type { TransactionFence } from './local-authority.js';
 export type { KeyValueStore } from './native-types.js';
 export class MemoryStore implements KeyValueStore {
   private values = new Map<string, unknown>();
+  readonly publishBindingRoot?:KeyValueStore['publishBindingRoot'];
+  constructor(options:{atomicBindingRoots?:boolean}={}){
+    if(options.atomicBindingRoots)this.publishBindingRoot=async(prefix,epoch,name,stageId,checksum,fence,_claim,transfer)=>{
+      const raw=this.values.get(prefix+':epoch:'+epoch+':stage:'+stageId);
+      if(raw===undefined||await digest(JSON.stringify(raw))!==checksum)return false;
+      const {expected,updates}=bindingRootPublication(prefix,epoch,name,stageId,raw);
+      if(transfer?.stage)expected.set(`${prefix}:epoch:${epoch}:transfer:${transfer.id}:meta`,transfer.stage);
+      fence?.check();
+      for(const [key,value] of expected)
+        if(JSON.stringify(this.values.get(key))!==JSON.stringify(value))return false;
+      for(const [key,value] of updates)this.values.set(key,structuredClone(value));
+      return true;
+    };
+  }
   async get<T>(key: string): Promise<T | undefined> { return structuredClone(this.values.get(key)) as T | undefined; }
+  async backupProof(prefix:string,_epoch:number,digest:string,signature?:string) {
+    const installation=prefix.split(':')[2];
+    return backupSigningProof(this,prefix+':epoch:1:compat:backup-signing-key:'+installation,digest,signature);
+  }
   async set<T>(key: string, value: T): Promise<void> { this.values.set(key, structuredClone(value)); }
   async setIfAbsent<T>(key: string, value: T): Promise<boolean> {
     if(this.values.has(key))return false;
     this.values.set(key,structuredClone(value));return true;
   }
-  async compareAndSet<T>(key:string,expected:unknown,value:T):Promise<boolean>{
+  async compareAndSet<T>(key:string,expected:unknown,value:T,fence?:TransactionFence,
+      localRoot?:{key:string;expected:unknown}):Promise<boolean>{
+    fence?.check();
     if(JSON.stringify(this.values.get(key))!==JSON.stringify(expected))return false;
+    if(localRoot&&JSON.stringify(this.values.get(localRoot.key))!==JSON.stringify(localRoot.expected))return false;
     this.values.set(key,structuredClone(value));return true;
   }
   async delete(key: string): Promise<void> { this.values.delete(key); }

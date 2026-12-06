@@ -1,14 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryStore } from "../../apps/extension/src/storage.js";
+import { StorageQuotaError } from "../../apps/extension/src/binding-physical-usage.js";
 import { FirefoxStorageLeaseAuthority,APPROVED_PAIRING_KEY,
   type ClaimedLease }
   from "../../apps/extension/src/storage-lease-authority.js";
 import {installExtensionStateBroker, type ExtensionRuntime,
   type ExtensionSender} from "../../apps/extension/src/state-broker.js";
 
-const install="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-const instance="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const install="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const instance="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const sender:ExtensionSender={
   id:"perch-mcp@neb963.local",frameId:0,
   documentId:"cccccccc-cccc-cccc-cccc-cccccccccccc",
@@ -76,6 +77,24 @@ test("operator review pins exact independently stored gateway; silent pairing re
   await h.store.set("perch:pairing",{...pairing,pairingInstanceId:crypto.randomUUID()});
   await assert.rejects(()=>h.authority.current(sender),/authority/);
   assert.equal(await h.authority.current(sender),null,"invalid scope is never cached after revocation");
+});
+test('REM-R33 exact Binding reserves Stop before granting storage authority and preserves a recorded Stop',async()=>{
+  const {authority,store}=await setup();
+  await authority.approveCurrentPairing('https://gateway.example',instance);
+  const marker=(await authority.operatorReceiptPrefix()).replace('manager-transition','operator-stop')+'workspaceA';
+  const insert=store.setIfAbsent.bind(store);
+  store.setIfAbsent=async()=>{throw new StorageQuotaError('INSTALLATION','Synthetic installation capacity exhausted.');};
+  await assert.rejects(authority.bind(sender,lease),{code:'STORAGE_QUOTA',scope:'INSTALLATION'});
+  assert.equal(await authority.current(sender),null);
+  assert.equal(await store.get(marker),undefined);
+  store.setIfAbsent=insert;
+  await authority.bind(sender,lease);
+  assert.equal(await store.get(marker),false);
+  await authority.unbind(sender);
+  await store.set(marker,true);
+  await assert.rejects(authority.bind(sender,lease),{code:'LOCAL_STOPPED'});
+  assert.equal(await store.get(marker),true);
+  assert.equal(await authority.current(sender),null);
 });
 test("background derives scope from Registry, not caller-supplied Connector or key",async()=>{
   const h=await setup();
@@ -313,7 +332,7 @@ test("privileged proof transport failure is distinguished from revoked authoriza
 test("storage proof preserves only allowlisted HTTP rejection and correlation evidence",async()=>{
   const h=await setup();
   await h.authority.approveCurrentPairing("https://gateway.example",instance);
-  const traceId="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const traceId="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
   for(const [wire,expected] of [["SCOPE_ORIGIN_DENIED","SCOPE_ORIGIN_DENIED"],["REVOKED","REVOKED"],["PRIVATE_SECRET_CODE","SCOPE_HTTP_403"]]){
     const authority=new FirefoxStorageLeaseAuthority(sender.id!,h.store,async()=>Response.json({
       code:wire,traceId,message:"PRIVATE_RAW_MESSAGE",leaseCredential:"PRIVATE_LEASE",

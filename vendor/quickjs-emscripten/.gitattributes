@@ -1,0 +1,3 @@
+emscripten-module.browser.mjs binary
+LICENSE.* -whitespace
+perch-quickjs.patch -whitespace

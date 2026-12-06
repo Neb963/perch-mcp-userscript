@@ -1,7 +1,15 @@
-import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantCleanupDue, grantIsActive, persistentAccessTokenTTL } from './oauth-lifetime.js';
+import { createHash } from 'node:crypto';
+import { AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, LEGACY_ACCESS_TOKEN_TTL_SECONDS,
+  LEGACY_CONSENT_TTL_SECONDS, MAX_PENDING_AUTHORIZATION_CODES, grantCleanupDue, grantEpochStatus, grantLifecycleState, grantLifetimeValid, grantSdkSealValid,
+  persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { withSqlUsage } from "./sql-meter.js";
 import { validateRegistryCore, type RegistryCore } from "./registry-core.js";
 import { appendOAuthDiagnostic, readOAuthDiagnostics } from "./oauth-diagnostics.js";
+import { inspectSdkExchange, removeRevokedSdkRecords } from './oauth-lifecycle-evidence.js';
+import { approvalHandle, OAUTH_APPROVAL_ADMISSION_KEY, reserveOAuthApproval, type OAuthApprovalAdmissionState } from './oauth-approval-admission.js';
+import { versionedOperationDigest } from '../../../packages/contracts/src/canonical-operation.js';
+import {serializedBytes} from './serialized-bytes.js';
+import { isCanonicalUuid } from '../../../packages/contracts/src/uuid.js';
 import { resourceStorageMaintenance, resourceStorageNeedsMaintenance, resourceStorageStatus, resourceLibraryIsNative, resourceLibraryRevision } from "./resource-storage.js";
 import { ResourceError } from "../../../packages/resource-library/src/index.js";
 import type { DurableObjectState } from "@cloudflare/workers-types";
@@ -33,13 +41,21 @@ import {
 import { SqlRecords } from "./sql.js";
 import { RegistryIndex } from "./registry-index.js";
 import { incident, incidentSummary, persistIncident, registryFailureReason, registryQuotaDimension, registryFailureSignal } from "./incident.js";
-import { requiresGeneratorReservation } from "../../../packages/contracts/src/effect-policy.js";
+import {activityBlocksMutation,isEffectRisk,requiresGeneratorReservation,type EffectRisk} from '../../../packages/contracts/src/effect-policy.js';
 import { resourceAdmin } from "./resources.js";
 import {
   assignmentCount, changeAssignmentIndex, discoverAssignments, initializeAssignments, permissionCeiling,
   projectAssignment, projectWorkspaceCapabilities, currentAssignmentObservation, requireAssignment, resolveTarget,
 } from './assignments.js';
-import { capturePermitPayload, captureProofSchema, segmentRequestSchema, type SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { capturePermitPayload, captureProofSchema, MAX_SEGMENT_LIFETIME_MS, previewEffectExecutionPayload, previewIntentSchema,
+  segmentRequestSchema, segmentWindowSchema,
+  type SegmentRequest, type SegmentWindow } from '../../../packages/contracts/src/operations-v2.js';
+import { carriesAdmittedIntent, dispatchIdentityPayload, dispatchIntentSchema, type DispatchIntent } from '../../../packages/contracts/src/effect-plan.js';
+import { versionedReceiptDigest } from './operation-store.js';
+import { operationSummaryMs } from './operation-retention.js';
+import { MAX_QUEUED_WORKSPACE_OPERATIONS, TERMINAL_NOTICE_BYTES, TERMINAL_NOTICE_VERSION_HEADER } from './operation-limits.js';
+import { acknowledgeTerminalSequence, terminalAcceptanceMatches, terminalDeliveryDigest, terminalDeliverySequence,
+  terminalFrontier, terminalSequenceSettled, type TerminalDeliveryAcceptance } from './terminal-delivery.js';
 import { capabilityObservationSchema, type CapabilityObservation, nextGeneration, v2DefaultPermissions, workspaceStatusV2Schema } from '../../../packages/contracts/src/target.js';
 
 import {
@@ -64,6 +80,7 @@ export interface WorkspaceRecord {
   paused: boolean;
   binding: Binding | null;
   recoveryBinding?: { binding: Binding; bindingRevision: number };
+  recoveryMinimumLeaseEpoch?:number;
   agentId?: string;
   epoch: number;
 }
@@ -83,9 +100,19 @@ export interface GrantRecord {
   authorizationCodeExchangeStarted?: boolean;
   /** Authoritative deadline from the first sealed callback publication, not a token lifetime. */
   authorizationCodeExpiresAt?: number;
+  /** Bounds consent capacity before calling the SDK to issue a code. */
+  authorizationReservationExpiresAt?:number;
+  sdkGrantId?:string;
+  sdkTokenGeneration?:string;
+  sdkTokenSealedAt?:number;
+  sdkCleanupPending?:true;
+  sdkReconcileAt?:number;
+  revocationCause?:'SDK_REFRESH_TOKEN'|'SDK_AUTHORIZATION_CODE_REPLAY'|'CREDENTIAL_RECOVERY'|'SUPERSEDED_CREDENTIAL_EPOCH';
+  sdkCleanupCheckedAt?:number;
   contractVersion?: 2;
   audience?: string;
   credentialEpoch?: number;
+  credentialEpochQuarantined?:true;
   id: string;
   agentId: string;
   workspaceId: string;
@@ -97,6 +124,26 @@ export interface GrantRecord {
   revokedAt?: number;
   revision: number;
 }
+function exactGrantScope(key:string,grant:GrantRecord):boolean {
+  return key==='grant/'+grant.id&&typeof grant.id==='string'&&grant.id.length>0&&
+    typeof grant.agentId==='string'&&grant.agentId.length>0&&
+    typeof grant.clientId==='string'&&grant.clientId.length>0&&grantLifetimeValid(grant)&&
+    Number.isSafeInteger(grant.revision)&&grant.revision>0&&
+    (grant.contractVersion===2?grant.workspaceId===''&&grant.bindingRevision===0:
+      typeof grant.workspaceId==='string'&&grant.workspaceId.length>0&&
+      Number.isSafeInteger(grant.bindingRevision)&&grant.bindingRevision>0);
+}
+function projectGrant(grant:GrantRecord,currentEpoch:number) {
+  const {sdkGrantId:_,sdkTokenGeneration:_generation,sdkReconcileAt:_next,sdkCleanupCheckedAt:_check,
+    authorizationCodeExchangeStarted,...visible}=grant;
+  const credentialStatus=grant.state==='active'?grantEpochStatus(grant,currentEpoch):undefined;
+  return {...visible,...(authorizationCodeExchangeStarted===true?{authorizationCodeExchangeStarted:true}:{}),
+    ...(credentialStatus?{credentialStatus}:{})};
+}
+const GRANT_RECOVERY_PATH='/api/v1/admin/grants/recovery-metadata';
+const GRANT_RECOVERY_KEY='grant-credential-recovery-progress/v1';
+const GRANT_RECOVERY_BATCH=64;
+type GrantRecoveryProgress={credentialEpoch:number;cursor:string|null;scanned:number;revoked:number};
 interface Approval {
   contractVersion?: 2;
   connectorRevision?: number;
@@ -131,6 +178,45 @@ interface Approval {
   };
 }
 type Core = RegistryCore;
+type SegmentBoundary = Pick<Extract<DispatchIntent,{version:3}>,'deadlineMs'|'policyRevision'|'permissionRevision'|'boundary'>;
+type SegmentActionBoundary = Pick<Extract<DispatchIntent,{version:4}>,'deadlineMs'|'policyRevision'|'permissionRevision'|'planDigest'|'steps'|'captureFlightVersion'>;
+type SegmentActionReceipt = {actionIndex:number;stageSeal?:string;planDigest?:string};
+export type HistoricalHoldDispatchCheck = {
+  operationId:string; phase:string; tool:string; epoch:number; bindingRevision:number;
+  target:string; connectorId:string; grantId:string; planDigest:string; receiptDigest:string;
+};
+export type HistoricalHoldDispatchReview={verdict:'UNAVAILABLE'|'CONTRADICTORY'}|
+  {verdict:'MATCHED';dispatchIdentity:string;segmentDigest:string;segmentCount:number};
+type ResolutionIntent = {
+  idempotencyKey: string;
+  expectedRevision: number;
+  submittedRevision?: string;
+  submittedEvidence?: string;
+};
+type ResolutionRecord={resolvedByOperator:boolean;observedRevision:string;observedDigest:string;evidence:string;
+  epoch?:number;bindingRevision?:number;timestamp:number;workspaceAppliedAt?:number;intent?:ResolutionIntent};
+type TerminalResolutionClock={
+  expires?:number;
+  resolutionRetentionUntil?:number;
+  delivery?:TerminalDeliveryAcceptance;
+  sourceAcknowledgedAt?:number;
+};
+function resolutionNoticeClock<T extends TerminalResolutionClock>(notice:T,retainUntil:number,awaitingApplication:boolean):T {
+  const deadline=Math.max(notice.expires??0,notice.resolutionRetentionUntil??0,retainUntil);
+  if(awaitingApplication||notice.delivery&&notice.sourceAcknowledgedAt===undefined)
+    return {...notice,expires:undefined,resolutionRetentionUntil:deadline};
+  return {...notice,expires:deadline,resolutionRetentionUntil:undefined};
+}
+const resolutionAdminPath=/^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/resolve$/;
+function resolutionEvidence(record:ResolutionRecord):Omit<ResolutionRecord,'workspaceAppliedAt'|'intent'> {
+  const {workspaceAppliedAt:_,intent:__,...original}=record;
+  return original;
+}
+function resolutionText(value: unknown, field: string, limit: number): string {
+  const normalized = str(value, field, limit).trim();
+  if (!normalized) throw new ApiError('INVALID_INPUT', 'Resolution text must contain non-whitespace evidence.');
+  return normalized;
+}
 export interface AuthProps {
   contractVersion?: 2;
   audience?: string;
@@ -143,6 +229,7 @@ export interface AuthProps {
 }
 export class Registry {
   private records?: SqlRecords;
+  private cleanupScheduling:Promise<void>=Promise.resolve();
   private derived?: RegistryIndex;
   private storageWakeScheduled = false;
   private get catalog():RegistryIndex {
@@ -178,12 +265,19 @@ export class Registry {
   }
   private cleanup(): void {
     const now = Date.now();
+    let epoch:number|undefined;
+    const currentEpoch=()=>epoch??=this.core().credentialEpoch;
     for (const key of this.catalog.due("approval",now))
       if (this.db.get<{ expiresAt: number }>(key).expiresAt < now)
         this.db.delete(key);
-    for (const key of this.catalog.due("grant",now)) {
+    for (const key of this.catalog.dueGrants(now,currentEpoch)) {
       const grant = this.db.get<GrantRecord>(key);
-      if (grant && grantCleanupDue(grant, now)) this.db.delete(key);
+      if(grant&&grantCleanupDue(grant,now)&&
+          (grant.state==='revoked'||grantEpochStatus(grant,currentEpoch())===undefined)){
+        this.db.delete(key);
+        this.catalog.recordGrantLifecycleChange(key);
+      }
+      else if(grant)this.catalog.refreshGrantProjection(key);
     }
     for (const key of this.catalog.due("permit",now)) {
       const row = this.db.get<{ state: string; createdAt?: number }>(key);
@@ -195,19 +289,24 @@ export class Registry {
         this.db.delete(key);
     }
     for (const key of this.catalog.due("terminal-notice",now)) {
-      const notice = this.db.get<{
-        expires: number;
+      const notice = this.db.get<TerminalResolutionClock&{
         phase: string;
         event?: { resolution?: unknown; tool?: unknown;
           workspaceId?: unknown; operationId?: unknown; bindingRevision?: unknown;
-          phase?: unknown; epoch?: unknown };
+          phase?: unknown; epoch?: unknown;effectRisk?:unknown;timestamp?:unknown };
       }>(key);
       if (
-        notice.expires < now &&
-        (!["UNKNOWN", "PARTIAL"].includes(notice.phase) ||
-          notice.event?.resolution ||
-          notice.event?.tool === "set_viewport_size")
+        notice.expires!==undefined&&notice.expires < now &&
+        !activityBlocksMutation({...notice.event,phase:notice.phase})
       ) {
+        const resolutionKey=key.replace('terminal-notice/','resolution/');
+        const resolution=notice.event?.resolution?this.db.get<ResolutionRecord>(resolutionKey):undefined;
+        if(resolution&&resolution.workspaceAppliedAt===undefined){
+          // A predecessor may already have scheduled this notice. Remove the
+          // expired due entry until exact Workspace evidence is acknowledged.
+          this.db.put(key,resolutionNoticeClock(notice,resolution.timestamp+operationSummaryMs,true));
+          continue;
+        }
         // Retention must not erase the only evidence needed to release a
         // v0.1.4 legacy viewport reservation. Reap by exact identity first.
         const event=notice.event;
@@ -226,8 +325,7 @@ export class Registry {
             this.db.delete(key);
         }
         this.db.delete(key);
-        if (notice.event?.resolution)
-          this.db.delete(key.replace("terminal-notice/", "resolution/"));
+        if (resolution)this.db.delete(resolutionKey);
       }
     }
     for (const key of this.catalog.due("idempotency",now))
@@ -237,15 +335,77 @@ export class Registry {
   async alarm():Promise<void> {
     return withSqlUsage(this.env.SQL_TELEMETRY_ENABLED==="true","registry","alarm",async()=>{
       this.db.transaction(()=>this.cleanup());
+      try{if(this.catalog.grantQuotaProjectionPending())this.catalog.advanceGrantQuotaProjection();}
+      catch{ /* OAuth allocation fails closed independently of receipt and storage maintenance. */ }
+      try{if(this.catalog.grantDueProjectionPending())this.catalog.advanceGrantDueProjection();}
+      catch{ /* Compatibility cleanup retains canonical authority while projection resumes. */ }
+      await this.advanceOAuthLifecycle();
       this.advanceStorage();
       await this.scheduleCleanup();
     });
   }
-  private async scheduleCleanup():Promise<void> {
-    const due=Math.min(this.catalog.nextDue()??Infinity,this.storagePending()?Date.now()+1000:Infinity), existing=await this.state.storage.getAlarm();
+  private storeSdkSeal(grant:GrantRecord,sdkGrantId:string,generation:string):void {
+    const sealed=versionedReceiptDigest(['sdk-token-generation',sdkGrantId,generation]);
+    if(grant.sdkTokenGeneration===sealed)return;
+    const {sdkReconcileAt:_,...original}=grant;
+    const key='grant/'+grant.id;
+    this.db.put(key,{...original,sdkGrantId,sdkTokenGeneration:sealed,sdkTokenSealedAt:Date.now()});
+    if(!grantSdkSealValid(grant))this.catalog.recordGrantLifecycleChange(key);
+  }
+  private async advanceOAuthLifecycle():Promise<void> {
+    const now=Date.now();
+    const currentEpoch=this.core().credentialEpoch;
+    const pending=this.catalog.dueGrants(now,()=>currentEpoch,true).map(key=>this.db.get<GrantRecord|undefined>(key)).filter(
+      (grant):grant is GrantRecord&{sdkGrantId:string;sdkReconcileAt:number}=>!!grant?.sdkGrantId&&
+        Number.isSafeInteger(grant.sdkReconcileAt)&&grant.sdkReconcileAt!<=now&&
+        (grant.state==='revoked'?grant.sdkCleanupPending===true:grantEpochStatus(grant,currentEpoch)===undefined&&
+          grant.authorizationCodeExchangeStarted===true&&grantLifecycleState(grant,now)==='exchanging')).slice(0,4);
+    for(const grant of pending){
+      let generation:string|undefined, cleanup:{complete:boolean;removed:number}|undefined;
+      try {
+        if(grant.state==='active')
+          generation=await inspectSdkExchange(this.env,grant,now);
+        if(grant.state==='revoked'&&grant.sdkCleanupPending)
+          cleanup=await removeRevokedSdkRecords(this.env,grant);
+      }catch{ /* Ambiguous SDK storage stays pending. */ }
+      this.db.transaction(()=>{
+        const key='grant/'+grant.id,current=this.db.get<GrantRecord|undefined>(key);
+        if(!current||current.revision!==grant.revision||current.sdkGrantId!==grant.sdkGrantId||
+           current.sdkReconcileAt!==grant.sdkReconcileAt||current.state!==grant.state)return;
+        if(current.state==='active'&&(grantEpochStatus(current,this.core().credentialEpoch)!==undefined||
+            grantLifecycleState(current)!=='exchanging'))return;
+        if(generation){this.storeSdkSeal(current,grant.sdkGrantId,generation);return;}
+        if(cleanup?.complete&&cleanup.removed===0&&current.sdkCleanupCheckedAt!==undefined&&
+           now>=current.sdkCleanupCheckedAt+60_000){
+          const {sdkCleanupPending:_,sdkCleanupCheckedAt:_checked,sdkReconcileAt:_next,...retained}=current;
+          this.putGrant(key,retained);
+          return;
+        }
+        const {sdkCleanupCheckedAt:_old,...retained}=current;
+        const checkedAt=cleanup?.complete?now:undefined;
+        this.putGrant(key,{...retained,sdkReconcileAt:now+(cleanup?.complete?60_000:5000),
+          ...(checkedAt===undefined?{}:{sdkCleanupCheckedAt:checkedAt})});
+      });
+    }
+  }
+  private scheduleCleanup():Promise<void> {
+    const pending=this.cleanupScheduling.then(()=>this.reconcileCleanupAlarm());
+    this.cleanupScheduling=pending.catch(()=>undefined);
+    return pending;
+  }
+  private async reconcileCleanupAlarm():Promise<void> {
+    const existing=await this.state.storage.getAlarm();
+    const now=Date.now();
+    const due=Math.min(this.catalog.nextDue(()=>this.core().credentialEpoch)??Infinity,
+      this.storagePending()||this.catalog.grantQuotaProjectionPending()||this.catalog.grantDueProjectionPending()?now+1000:Infinity);
     if(!Number.isFinite(due)){if(existing!==null)await this.state.storage.deleteAlarm();return;}
-    const next=Math.max(Date.now()+1000,due+1);
-    if(existing===null||existing<=Date.now()||next<existing)await this.state.storage.setAlarm(next);
+    const next=Math.max(now+1000,due+1);
+    if(existing===null||existing<=now||next<existing)await this.state.storage.setAlarm(next);
+  }
+  private async prepareGrantQuota():Promise<void>{
+    if(this.catalog.advanceGrantQuotaProjection(true))return;
+    try{await this.scheduleCleanup();}catch{ /* The next verified issuance request can retry bounded preparation. */ }
+    throw new ApiError('GATEWAY_DEGRADED','The OAuth quota index is being prepared. Retry this original authorization.',503);
   }
   private storagePending(): boolean {
     const mode=this.env.CANONICAL_STORAGE_MODE??"legacy";
@@ -273,14 +433,53 @@ export class Registry {
     if (!a) throw new ApiError("NOT_FOUND", "Agent does not exist.", 404);
     return a;
   }
+  private putGrant(key:string,grant:GrantRecord):void {
+    this.db.transaction(()=>{
+      this.db.put(key,grant);
+      this.catalog.recordGrantLifecycleChange(key);
+    });
+  }
+  private revokeRecoveredGrant(key:string,grant:GrantRecord,cause:'CREDENTIAL_RECOVERY'|'SUPERSEDED_CREDENTIAL_EPOCH',now:number):void {
+    this.putGrant(key,{...grant,state:'revoked',revokedAt:now,revocationCause:cause,revision:nextGeneration(grant.revision),
+      ...(cause==='CREDENTIAL_RECOVERY'&&grant.sdkGrantId?{sdkCleanupPending:true,sdkReconcileAt:now+1000}:{})});
+    this.catalog.recordGrantRecovery(key);
+  }
+  private grantRecoveryProgress(core:Core):GrantRecoveryProgress {
+    const stored=this.db.get<GrantRecoveryProgress|undefined>(GRANT_RECOVERY_KEY);
+    if(stored?.credentialEpoch===core.credentialEpoch)return stored;
+    return {credentialEpoch:core.credentialEpoch,cursor:core.credentialEpoch>1?'grant/':null,scanned:0,revoked:0};
+  }
+  private repairGrantRecovery(core:Core,expectedEpoch:unknown,expectedScanned:unknown):GrantRecoveryProgress {
+    const progress=this.grantRecoveryProgress(core);
+    if(expectedEpoch!==core.credentialEpoch||typeof expectedScanned!=='number'||!Number.isSafeInteger(expectedScanned)||
+        expectedScanned<0||expectedScanned>progress.scanned)
+      throw new ApiError('STALE_REVISION','Read the current Grant recovery metadata progress before resuming.',409);
+    if(progress.cursor===null||expectedScanned<progress.scanned)return progress;
+    const candidates=this.db.query<{key:string}>('SELECT DISTINCT key FROM records WHERE key>? AND key<? ORDER BY key LIMIT ?',
+      progress.cursor,'grant/\uffff',GRANT_RECOVERY_BATCH+1);
+    const now=Date.now(),originalRevoked=progress.revoked;
+    for(const {key} of candidates.slice(0,GRANT_RECOVERY_BATCH)){
+      const grant=this.db.get<GrantRecord>(key);
+      if(grant?.state==='active'&&exactGrantScope(key,grant)&&grantEpochStatus(grant,core.credentialEpoch)==='SUPERSEDED'){
+        this.revokeRecoveredGrant(key,grant,'SUPERSEDED_CREDENTIAL_EPOCH',now);
+        progress.revoked++;
+      }
+    }
+    progress.scanned+=Math.min(candidates.length,GRANT_RECOVERY_BATCH);
+    progress.cursor=candidates.length>GRANT_RECOVERY_BATCH?candidates[GRANT_RECOVERY_BATCH-1]!.key:null;
+    this.db.put(GRANT_RECOVERY_KEY,progress);
+    if(progress.revoked!==originalRevoked)this.bump(core);
+    return progress;
+  }
   private revokeWorkspace(workspaceId: string): void {
     for (const key of this.catalog.grants(workspaceId)) {
       const g = this.db.get<GrantRecord>(key);
       if (g.workspaceId === workspaceId && g.state === "active") {
         g.state = "revoked";
         g.revokedAt = Date.now();
+        if(g.sdkGrantId){g.sdkCleanupPending=true;g.sdkReconcileAt=g.revokedAt+1000;}
         g.revision++;
-        this.db.put(key, g);
+        this.putGrant(key,g);
       }
     }
   }
@@ -293,6 +492,38 @@ export class Registry {
         401,
       );
     return c;
+  }
+  private historicalHoldDispatchReview(workspaceId:string,check:HistoricalHoldDispatchCheck):HistoricalHoldDispatchReview {
+    const notice=this.db.get<{phase:string;event:Record<string,unknown>;dispatchWitness?:{
+      version:number;receiptDigest:string;permit?:{workspaceId:string;epoch:number;state:string;target?:string;
+        grantId?:string;planDigest?:string;dispatchIdentity?:string;effectRisk?:EffectRisk;
+        dispatchScope?:{connectorId:string;bindingRevision:number}; dispatchPlanVersion?:2|3|4;
+        allowedKinds?:SegmentRequest['kind'][];intentBoundary?:SegmentBoundary;actionBoundary?:SegmentActionBoundary;
+        segments?:SegmentRequest[]};
+    }}>('terminal-notice/'+workspaceId+'/'+check.operationId);
+    const witness=notice?.dispatchWitness;
+    if(!witness)return {verdict:'UNAVAILABLE'};
+    const {permit}=witness,event=notice?.event;
+    if(witness.version!==1||witness.receiptDigest!==check.receiptDigest||!event||notice?.phase!==check.phase||
+      event.operationId!==check.operationId||event.workspaceId!==workspaceId||event.tool!==check.tool||
+      event.epoch!==check.epoch||event.bindingRevision!==check.bindingRevision||permit?.state!=='consumed'||
+      permit.workspaceId!==workspaceId||permit.epoch!==check.epoch||permit.target!==check.target||
+      permit.grantId!==check.grantId||permit.planDigest!==check.planDigest||
+      !versionedOperationDigest.test(permit.dispatchIdentity??'')||
+      permit.dispatchScope?.connectorId!==check.connectorId||permit.dispatchScope.bindingRevision!==check.bindingRevision||
+      permit.effectRisk!==undefined&&permit.effectRisk!=='READ_ONLY')return {verdict:'CONTRADICTORY'};
+    const limits=permit.intentBoundary?.boundary?.limits;
+    const kinds=permit.dispatchPlanVersion===2?permit.allowedKinds:
+      permit.dispatchPlanVersion===3&&limits&&typeof limits==='object'&&!Array.isArray(limits)?Object.keys(limits):
+      permit.dispatchPlanVersion===4&&Array.isArray(permit.actionBoundary?.steps)&&permit.actionBoundary.planDigest===check.planDigest?
+        permit.actionBoundary.steps.map(step=>step?.kind):undefined;
+    if(!Array.isArray(kinds)||kinds.some(kind=>kind!=='read-view'&&kind!=='capture'))return {verdict:'CONTRADICTORY'};
+    const segments=permit.segments===undefined?[]:permit.segments;
+    if(!Array.isArray(segments)||segments.length>128||segments.some((segment,index)=>
+      !segmentRequestSchema.safeParse(segment).success||segment.sequence!==index||!kinds.includes(segment.kind)))
+      return {verdict:'CONTRADICTORY'};
+    return {verdict:'MATCHED',dispatchIdentity:permit.dispatchIdentity!,
+      segmentCount:segments.length,segmentDigest:versionedReceiptDigest(segments)};
   }
   async fetch(request: Request): Promise<Response> {
     return withSqlUsage(this.env.SQL_TELEMETRY_ENABLED==="true","registry",new URL(request.url).pathname,()=>this.fetchMetered(request),this.env.SQL_TELEMETRY_DETAIL_ENABLED==="true");
@@ -307,8 +538,14 @@ export class Registry {
       }
       const response = await this.route(request);
       const path = new URL(request.url).pathname;
+      if(path==='/internal/historical-hold-proof'||
+        request.method==='GET'&&path.startsWith('/api/v1/admin/workspaces/')&&path.endsWith('/terminal-reconciliation'))
+        return response;
       if(response.ok && ((path.startsWith("/api/v1/admin/")&&request.method!=="GET") ||
-         ["/internal/oauth/pending","/internal/oauth/consume","/internal/oauth/redirect-commit","/internal/oauth/abort-completion","/internal/terminal"].includes(path) ||
+         (path==='/internal/oauth/pending'&&!response.headers.has('X-Perch-Approval-Reused')) ||
+         ["/internal/oauth/consume","/internal/oauth/redirect-commit","/internal/oauth/abort-completion",
+          "/internal/oauth/revoke-before","/internal/oauth/revoke-after","/internal/terminal","/internal/terminal-ack","/internal/resolution-applied"].includes(path) ||
+         (path==='/internal/oauth/token-authorize'&&response.headers.has('X-Perch-Sdk-Reconcile')) ||
          (this.env.CANONICAL_STORAGE_MODE!==undefined&&this.env.CANONICAL_STORAGE_MODE!=="legacy"&&
            !this.storageWakeScheduled))) {
         // A committed request must not be reported failed merely because scheduling failed.
@@ -344,6 +581,19 @@ export class Registry {
     const url = new URL(request.url),
       path = url.pathname;
     if(path==="/internal/sql-usage")return json(this.db.snapshotUsage());
+    if(path==='/internal/historical-hold-proof'){
+      const b=await parseBody(request,16*1024),workspaceId=id(b.workspaceId,'workspaceId');
+      if(!Array.isArray(b.checks)||b.checks.length<1||b.checks.length>16||b.checks.some(check=>
+        !check||typeof check!=='object'||!['UNKNOWN','PARTIAL'].includes(check.phase)||typeof check.tool!=='string'||
+        !Number.isSafeInteger(check.epoch)||!Number.isSafeInteger(check.bindingRevision)||
+        !versionedOperationDigest.test(check.planDigest??'')||!/^(v2:)?[a-f0-9]{64}$/.test(check.receiptDigest??'')))
+        throw new ApiError('INVALID_INPUT','An exact bounded historical Hold review is required.');
+      const checks=b.checks as HistoricalHoldDispatchCheck[];
+      const reviews=this.db.transaction(()=>checks.map(check=>({
+        operationId:id(check.operationId,'operationId'),...this.historicalHoldDispatchReview(workspaceId,check),
+      })));
+      return json({reviews});
+    }
     if (path === "/internal/diagnostic-event") {
       // Called only through the private Durable Object binding by the Worker.
       // No URLs, HTTP headers, OAuth tokens, form fields or source are stored.
@@ -358,7 +608,7 @@ export class Registry {
         !["GET", "POST"].includes(method) ||
         !["missing", "null", "same", "perchance", "chatgpt", "other"].includes(originClass) ||
         typeof b.status !== "number" || !Number.isInteger(b.status) || b.status < 200 || b.status > 599 ||
-        !/^[a-f0-9-]{36}$/.test(String(b.traceId))
+        !isCanonicalUuid(b.traceId,4)
       ) throw new ApiError("INVALID_INPUT", "Invalid bounded diagnostic event.");
       appendOAuthDiagnostic(this.db,b);
       return json({ ok: true });
@@ -397,8 +647,8 @@ export class Registry {
       // Canonical Registry existence is the deletion/revocation barrier for
       // already-issued browser leases. No cached Workspace DO lease can
       // outlive an explicit legacy retirement and continue to poll/reply.
-      return json({active:this.db.get<WorkspaceRecord|undefined>(
-        "workspace/"+workspaceId)!==undefined});
+      const current=this.db.get<WorkspaceRecord|undefined>("workspace/"+workspaceId);
+      return json({active:current!==undefined,recoveryMinimumLeaseEpoch:current?.recoveryMinimumLeaseEpoch});
     }
     if (path === "/internal/config") {
       const c = this.core();
@@ -409,6 +659,7 @@ export class Registry {
       return json({
         issuer: c.issuer,
         paired: c.paired,
+        assignmentContractVersion:c.assignmentContractVersion??1,
         resources: keys
           .map((k) => this.db.get<AgentRecord|undefined>(k))
           .filter((a):a is AgentRecord => !!a && (!a.suspended || a.contractVersion === 2))
@@ -482,28 +733,49 @@ export class Registry {
         (await digest(s)) !== (await digest(this.env.RECOVERY_SECRET))
       )
         throw new ApiError("AUTH_REQUIRED", "Invalid recovery secret.", 401);
-      const h = await digest(s),
-        admin = randomSecret(),
+      const h = await digest(s), evidenceKey='credential-recovery/'+h;
+      const checkUnused = (core:Core)=>{
+        if(core.recoveryHash===h||this.db.get(evidenceKey)!==undefined)
+          throw new ApiError('RECOVERY_CONSUMED','Rotate the dashboard recovery secret before another recovery.',409);
+      };
+      checkUnused(this.core());
+      const admin = randomSecret(),
         execution = randomSecret(),
         ah = await digest(admin),
         eh = await digest(execution),
         installation = id(b.browserInstallationId, "browserInstallationId");
+      void this.catalog;
       this.db.transaction(() => {
         const c = this.core();
-        if (c.recoveryHash === h)
-          throw new ApiError(
-            "RECOVERY_CONSUMED",
-            "Rotate the dashboard recovery secret before another recovery.",
-            409,
-          );
+        checkUnused(c);
+        const now=Date.now(), nextEpoch=nextGeneration(c.credentialEpoch);
+        this.db.put(evidenceKey,{credentialEpoch:c.credentialEpoch,browserInstallationId:c.browserInstallationId,
+          adminHash:c.adminHash,executionHash:c.executionHash,previousRecoveryHash:c.recoveryHash,recoveredAt:now});
+        if(c.recoveryHash!==undefined){
+          const previousKey='credential-recovery/'+c.recoveryHash;
+          if(this.db.get(previousKey)===undefined)this.db.put(previousKey,{consumedBeforeCurrentRecovery:true});
+        }
+        for(const key of this.catalog.activeGrantKeys()){
+          const grant=this.db.get<GrantRecord>(key);
+          if(grant?.state!=='active'||!exactGrantScope(key,grant))continue;
+          const status=grantEpochStatus(grant,c.credentialEpoch);
+          if(status!=='UNVERIFIED')this.revokeRecoveredGrant(key,grant,
+            status==='SUPERSEDED'?'SUPERSEDED_CREDENTIAL_EPOCH':'CREDENTIAL_RECOVERY',now);
+          else if(grant.credentialEpoch===nextEpoch){
+            // An unverified future record cannot acquire authority when the
+            // installation happens to reach the epoch stored in that record.
+            this.putGrant(key,{...grant,credentialEpochQuarantined:true});
+            this.catalog.recordGrantRecovery(key);
+          }
+        }
         c.recoveryHash = h;
         c.adminHash = ah;
         c.executionHash = eh;
         c.browserInstallationId = installation;
         c.paired = true;
-        c.credentialEpoch++;
+        c.credentialEpoch=nextEpoch;
         c.paused = true;
-        c.policyRevision++;
+        c.policyRevision=nextGeneration(c.policyRevision);
         for (const key of this.db.keys("workspace/")) {
           const w = this.db.get<WorkspaceRecord>(key);
           if (w.binding)
@@ -520,10 +792,10 @@ export class Registry {
           w.binding = null;
           w.bindingRevision = nextGeneration(w.bindingRevision);
           w.epoch = nextGeneration(w.epoch);
+          w.recoveryMinimumLeaseEpoch=w.epoch;
           w.revision = nextGeneration(w.revision);
           w.paused = true;
           this.db.put(key, w);
-          this.revokeWorkspace(w.id);
         }
         this.bump(c);
       });
@@ -537,14 +809,14 @@ export class Registry {
     if (path === "/internal/oauth/pending") {
       const b = await parseBody(request),
         auth = b.request as Record<string, unknown>;
-      if (!auth || typeof auth.resource !== "string")
+      if (!auth || typeof auth.resource !== "string"||typeof auth.clientId!=='string'||auth.clientId.length===0||auth.clientId.length>256)
         throw new ApiError(
           "INVALID_INPUT",
           "Validated OAuth request required.",
         );
       const baseline = this.core();
       const prefix = baseline.issuer + '/mcp/';
-      if (!auth.resource.startsWith(prefix)) throw new ApiError('INVALID_TARGET', 'Unknown Connector resource.');
+      if (!baseline.issuer||!auth.resource.startsWith(prefix)) throw new ApiError('INVALID_TARGET', 'Unknown Connector resource.');
       const a = this.db.get<AgentRecord | undefined>('agent/' + id(auth.resource.slice(prefix.length)));
       if (!a || a.endpoint !== auth.resource || a.suspended)
         throw new ApiError('INVALID_TARGET', 'Unknown Connector resource.');
@@ -560,9 +832,7 @@ export class Registry {
       if (w?.paused || baseline.paused)
         throw new ApiError("PAUSED", "Execution is paused.", 403);
       const ceiling = isV2 ? permissionCeiling(a.permissionCeiling) : w!.permissions;
-      const handle = randomSecret(),
-        handleHash = await digest(handle),
-        requestDigest = await digest(
+      const requestDigest = createHash('sha256').update(
           canonical({
             request: auth,
             contractVersion: isV2 ? 2 : 1,
@@ -572,62 +842,90 @@ export class Registry {
             permissions: ceiling,
             policyRevision: baseline.policyRevision,
           }),
-        ),
-        approvalId = crypto.randomUUID();
-      const approval: Approval = {
-        id: approvalId,
-        code: crypto.randomUUID().slice(0, 8).toUpperCase(),
-        kind: "oauth",
-        digest: requestDigest,
-        agentId: a.id,
-        workspaceId: w?.id ?? '',
-        ...(isV2 ? { contractVersion: 2 as const, connectorRevision: a.revision,
-          credentialEpoch: baseline.credentialEpoch, audience: a.endpoint } : {}),
-        clientId: String(auth.clientId),
-        redirectUri: String(auth.redirectUri),
-        scope: Array.isArray(auth.scope) ? (auth.scope as string[]) : [],
-        expiresAt: Date.now() + 300000,
-        state: "pending",
-        revision: 1,
-        bindingRevision: w?.bindingRevision ?? 0,
-        permissionSnapshot: [...ceiling],
-        policyRevision: baseline.policyRevision,
-        request: auth,
-        handleHash,
-      };
-      this.db.transaction(() => {
+        ).digest('hex');
+      const originalOrigin=b.origin===undefined||b.origin===''?'':str(b.origin,'origin',2048);
+      const intent=createHash('sha256').update(canonical([requestDigest,baseline.issuer,originalOrigin])).digest('hex');
+      const clientId=auth.clientId;
+      const pending=this.db.transaction(() => {
         const c = this.core();
-        this.verifyApprovalScope(approval, c);
+        const now=Date.now();
+        const admission=this.db.get<OAuthApprovalAdmissionState|undefined>(OAUTH_APPROVAL_ADMISSION_KEY)??{
+          handleKey:randomSecret(),pending:{},
+        };
+        const link=admission.pending[intent];
+        if(link&&link.expiresAt>now){
+          const previous=this.db.get<Approval|undefined>('approval/'+link.id);
+          if(previous?.kind==='oauth'&&previous.state==='pending'&&previous.digest===requestDigest&&previous.expiresAt===link.expiresAt){
+            const handle=approvalHandle(admission.handleKey,previous.id,intent);
+            if(createHash('sha256').update(handle).digest('hex')===previous.handleHash){
+              this.verifyApprovalScope(previous,c);
+              return {approval:previous,handle,reused:true};
+            }
+          }
+        }
         this.cleanup();
-        if (
-          this.catalog.approvalFull(Date.now())
-        )
+        const retryAfter=this.catalog.approvalRetryAfter(now);
+        if(retryAfter!==undefined)
           throw new ApiError(
             "QUEUE_FULL",
             "Too many pending authorizations.",
             429,
+            'Wait for Retry-After before starting a new authorization.',undefined,false,retryAfter,
           );
+        reserveOAuthApproval(admission,clientId,b.originClass,now);
+        for(const [key,entry] of Object.entries(admission.pending))if(entry.expiresAt<=now)delete admission.pending[key];
+        const approvalId=crypto.randomUUID();
+        const handle=approvalHandle(admission.handleKey,approvalId,intent);
+        const approval:Approval={
+          id:approvalId,
+          code:crypto.randomUUID().slice(0,8).toUpperCase(),
+          kind:'oauth',
+          digest:requestDigest,
+          agentId:a.id,
+          workspaceId:w?.id??'',
+          ...(isV2?{contractVersion:2,connectorRevision:a.revision,credentialEpoch:baseline.credentialEpoch,audience:a.endpoint}:{}),
+          clientId,
+          redirectUri:String(auth.redirectUri),
+          scope:Array.isArray(auth.scope)?auth.scope as string[]:[],
+          expiresAt:now+300_000,
+          state:'pending',
+          revision:1,
+          bindingRevision:w?.bindingRevision??0,
+          permissionSnapshot:[...ceiling],
+          policyRevision:baseline.policyRevision,
+          request:auth,
+          handleHash:createHash('sha256').update(handle).digest('hex'),
+        };
+        this.verifyApprovalScope(approval,c);
+        admission.pending[intent]={id:approvalId,expiresAt:approval.expiresAt};
+        this.db.put(OAUTH_APPROVAL_ADMISSION_KEY,admission);
         this.db.put("approval/" + approvalId, approval);
         this.bump(c);
+        return {approval,handle,reused:false};
       });
-      return json({
-        id: approvalId,
-        code: approval.code,
-        handle,
+      const response=json({
+        id: pending.approval.id,
+        code: pending.approval.code,
+        handle:pending.handle,
         agentLabel: a.label,
         workspaceLabel: w?.label ?? null,
         contractVersion: isV2 ? 2 : 1,
         permissionCeiling: isV2 ? ceiling : undefined,
-        clientId: approval.clientId,
-        redirectUri: approval.redirectUri,
-        scope: approval.scope,
-        expiresAt: approval.expiresAt,
+        clientId: pending.approval.clientId,
+        redirectUri: pending.approval.redirectUri,
+        scope: pending.approval.scope,
+        expiresAt: pending.approval.expiresAt,
       });
+      if(pending.reused)response.headers.set('X-Perch-Approval-Reused','1');
+      return response;
     }
     if (path === "/internal/oauth/consume") {
       const b = await parseBody(request),
         approvalId = id(b.id),
         hash = await digest(str(b.handle, "handle", 128));
+      const approval=this.db.get<Approval|undefined>('approval/'+approvalId);
+      if(approval?.state==='approved'&&approval.handleHash===hash&&approval.expiresAt>Date.now())
+        await this.prepareGrantQuota();
       return json(
         this.db.transaction(() => {
           const a = this.db.get<Approval>("approval/" + approvalId);
@@ -649,11 +947,9 @@ export class Registry {
             if (a.completionRedirect) {
               const grant = a.completionGrantId
                 ? this.db.get<GrantRecord>("grant/" + a.completionGrantId) : null;
-              return grantIsActive(grant)
-                ? grant?.authorizationCodeExchangeStarted===true
-                  ? {state:"exchange_started"}
-                  : { state: "completed", redirectTo: a.completionRedirect }
-                : { state: "revoked" };
+              const phase=grantLifecycleState(grant);
+              if(phase==='provisional')return {state:'completed',redirectTo:a.completionRedirect};
+              return phase?{state:'exchange_started'}:{state:'revoked'};
             }
             return { state: a.completionFailed ? "failed" : a.completionGrantId ? "processing" : "consumed",redirectUri:a.redirectUri };
           }
@@ -661,15 +957,15 @@ export class Registry {
           const c = this.core();
           this.verifyApprovalScope(a, c);
           this.cleanup();
-          if (
-            this.catalog.activeGrantCount(Date.now()) >=
-            configuredBudget(this.env.REGISTRY_GRANT_BUDGET, 1000)
-          )
+          const quota=this.catalog.grantQuota(Date.now(),c.credentialEpoch);
+          if (quota.active>=configuredBudget(this.env.REGISTRY_GRANT_BUDGET,1000))
             throw new ApiError(
               "QUOTA_EXCEEDED",
               "Active Grant budget reached; explicitly revoke an unused Grant before authorizing another.",
               429,
             );
+          if(quota.pending>=MAX_PENDING_AUTHORIZATION_CODES)
+            throw new ApiError('QUOTA_EXCEEDED','Pending authorization code capacity is full. Wait for old codes to expire.',429);
           const g: GrantRecord = {
             id: crypto.randomUUID(),
             agentId: a.agentId,
@@ -677,16 +973,19 @@ export class Registry {
             bindingRevision: a.bindingRevision,
             permissions: [...a.permissionSnapshot],
             ...(a.contractVersion === 2 ? { contractVersion: 2 as const,
-              audience: a.audience, credentialEpoch: a.credentialEpoch } : {}),
+              audience: a.audience } : {}),
+            credentialEpoch:c.credentialEpoch,
             state: "active",
             clientId: a.clientId,
-            expiresAt: a.contractVersion === 2 ? null : Date.now() + 30 * 86400000,
+            authorizationCodeExchangeStarted:false,
+            authorizationReservationExpiresAt:a.expiresAt,
+            expiresAt: a.contractVersion === 2 ? null : Date.now() + LEGACY_CONSENT_TTL_SECONDS * 1000,
             revision: 1,
           };
           a.state = "consumed";
           a.completionGrantId = g.id;
           this.db.put("approval/" + a.id, a);
-          this.db.put("grant/" + g.id, g);
+          this.putGrant('grant/'+g.id,g);
           return {
             state: "approved",
             request: a.request,
@@ -738,7 +1037,7 @@ export class Registry {
             received.searchParams.get(key) !== value)
         ) throw new ApiError("INVALID_INPUT", "OAuth callback redirect does not match the approved client.");
         const g = this.db.get<GrantRecord>("grant/" + grantId);
-        if (!g || g.state !== "active" || g.agentId !== a.agentId ||
+        if (grantLifecycleState(g)!=='provisional' || g.agentId !== a.agentId ||
             g.workspaceId !== a.workspaceId || g.clientId !== a.clientId)
           throw new ApiError("REVOKED", "OAuth grant was invalidated.", 403);
         a.completionRedirect = redirectTo;
@@ -746,7 +1045,8 @@ export class Registry {
         // The pinned SDK retains an unredeemed code for 600 seconds. Apply
         // the shorter contract deadline at the authoritative exchange
         // boundary; never edit the SDK's encrypted KV records.
-        this.db.put("grant/"+g.id,{...g,authorizationCodeExpiresAt:Date.now()+AUTHORIZATION_CODE_TTL_MS});
+        this.putGrant('grant/'+g.id,{...g,authorizationCodeExpiresAt:
+          Math.min(Date.now()+AUTHORIZATION_CODE_TTL_MS,g.authorizationReservationExpiresAt??Infinity)});
         return { ok: true };
       }));
     }
@@ -771,15 +1071,55 @@ export class Registry {
           g.state = "revoked";
           g.revokedAt = Date.now();
           g.revision++;
-          this.db.put("grant/" + g.id, g);
+          this.putGrant('grant/'+g.id,g);
         }
         return { ok: true };
+      }));
+    }
+    if(['/internal/oauth/exchange-seal','/internal/oauth/revoke-before','/internal/oauth/revoke-after'].includes(path)){
+      const b=await parseBody(request,2048);
+      fields(b,['userId','sdkGrantId','registryGrantId','clientId',
+        ...(path==='/internal/oauth/exchange-seal'?['generation','grantType']:
+          path==='/internal/oauth/revoke-before'?['cause']:[])]);
+      const grantId=id(b.registryGrantId),sdkGrantId=id(b.sdkGrantId),key='grant/'+grantId;
+      return json(this.db.transaction(()=>{
+        const grant=this.db.get<GrantRecord|undefined>(key);
+        if(!grant||b.userId!=='operator'||grant.clientId!==b.clientId||grant.sdkGrantId&&grant.sdkGrantId!==sdkGrantId)
+          throw new ApiError('REVOKED','The original SDK Grant identity is unavailable.',403);
+        if(path==='/internal/oauth/exchange-seal'){
+          const phase=grantLifecycleState(grant);
+          if((phase!=='active'&&(phase!=='exchanging'||b.grantType!=='authorization_code'))||
+              grantEpochStatus(grant,this.core().credentialEpoch)!==undefined||
+              b.grantType==='authorization_code'&&!grant.authorizationCodeExchangeStarted)
+            throw new ApiError('REVOKED','The original Grant cannot accept a token seal.',403);
+          if(typeof b.generation!=='string'||!/^[a-f0-9]{64}$/.test(b.generation)||
+             !['authorization_code','refresh_token'].includes(String(b.grantType)))
+            throw new ApiError('INVALID_INPUT','Verified SDK token generation is required.');
+          this.storeSdkSeal(grant,sdkGrantId,b.generation);
+        }else if(path==='/internal/oauth/revoke-before'){
+          if(b.cause!=='refresh_token'&&b.cause!=='authorization_code_replay')
+            throw new ApiError('INVALID_INPUT','Verified OAuth revocation cause required.');
+          const cause=b.cause==='refresh_token'?'SDK_REFRESH_TOKEN':'SDK_AUTHORIZATION_CODE_REPLAY';
+          if(grant.state!=='revoked'||!grant.sdkGrantId||!grant.sdkCleanupPending)
+            this.putGrant(key,{...grant,state:'revoked',revokedAt:grant.revokedAt??Date.now(),revocationCause:grant.revocationCause??cause,
+              revision:grant.state==='revoked'?grant.revision:nextGeneration(grant.revision),sdkGrantId,sdkCleanupPending:true,
+              sdkReconcileAt:Date.now()+1000});
+        }else {
+          if(grant.state!=='revoked'||grant.sdkGrantId!==sdkGrantId)
+            throw new ApiError('CONFLICT','SDK cleanup requires a committed revocation fence.',409);
+          if(grant.sdkCleanupPending){
+            const now=Date.now();
+            this.putGrant(key,{...grant,sdkCleanupCheckedAt:now,sdkReconcileAt:now+60_000});
+          }
+        }
+        return {ok:true};
       }));
     }
     // Token renewal authenticates consent, not current execution eligibility.
     if (path === "/internal/oauth/token-authorize") {
       const b = await parseBody(request);
-      return json(this.db.transaction(() => {
+      if(b.authorizationCodeExchange===true)await this.prepareGrantQuota();
+      const decision=this.db.transaction(() => {
         const props=b.props as AuthProps|undefined;
         // Only this internal route receives the pinned SDK's decrypted
         // props after its PKCE, client, redirect and audience validation.
@@ -792,25 +1132,50 @@ export class Registry {
               original.authorizationCodeExpiresAt!<=Date.now())
             throw new ApiError('OAUTH_CODE_EXPIRED','Authorization code expired or has no current issuance proof.',403);
         }
+        const initial=b.authorizationCodeExchange===true;
         const auth=props?.contractVersion === 2
-          ?this.authenticateConnector(b,true):this.authorize(b);
+          ?this.authenticateConnector(b,true,initial)
+          :this.authorize(b,{initialExchange:initial,renewal:!initial});
+        const sdkGrantId=b.sdkGrantId===undefined?undefined:id(b.sdkGrantId);
+        if(sdkGrantId&&(b.sdkUserId!=='operator'||auth.grant.clientId!==b.authenticatedClientId||
+           auth.grant.sdkGrantId&&auth.grant.sdkGrantId!==sdkGrantId))
+          throw new ApiError('REVOKED','The original SDK Grant identity changed.',403);
         if(b.authorizationCodeExchange===true){
           if(!original||original.id!==auth.grant.id)
             throw new ApiError('REVOKED','Authorization code Grant is unavailable.',403);
+          const quota=this.catalog.grantQuota(Date.now(),this.core().credentialEpoch);
+          if(quota.active+quota.exchanging>=configuredBudget(this.env.REGISTRY_GRANT_BUDGET,1000))
+            throw new ApiError('QUOTA_EXCEEDED','No active OAuth consent slot is currently available.',429);
           // Never persist a projected/intersected permission snapshot here.
-          this.db.put("grant/"+original.id,{...original,authorizationCodeExchangeStarted:true});
+          this.putGrant('grant/'+original.id,{...original,authorizationCodeExchangeStarted:true,
+            ...(sdkGrantId?{sdkGrantId,sdkReconcileAt:Date.now()+1000}:{})});
         }
-        return { ok: true };
-      }));
+        return {reconcile:initial&&sdkGrantId!==undefined,contractVersion:auth.grant.contractVersion??1,
+          consentExpiresAt:auth.grant.expiresAt};
+      });
+      const {reconcile,...lifetime}=decision;
+      const response=json({ok:true,...lifetime});
+      if(reconcile)response.headers.set('X-Perch-Sdk-Reconcile','scheduled');
+      return response;
     }
     if (path === "/internal/authorize") {
       const b = await parseBody(request);
+      if(b.admitting!==undefined&&(b.admitting!==true||b.resultAccess===true))
+        throw new ApiError('INVALID_INPUT','New admission and result access require distinct authorization purposes.');
       if ((b.props as AuthProps | undefined)?.contractVersion === 2 && b.target === undefined)
         return json(this.db.transaction(() => {
           const { agent, grant } = this.authenticateConnector(b);
           return { agent, grant };
         }));
-      return json(this.db.transaction(() => this.authorize(b)));
+      const admission=this.db.transaction(()=>{
+        const authority=this.authorize(b);
+        return {authority,allowed:b.admitting!==true||this.catalog.allowActivityAdmission()};
+      });
+      if(!admission.allowed){
+        try{await this.scheduleCleanup();}catch{ /* Existing alarms and the next admission retry the bounded migration. */ }
+        throw new ApiError('GATEWAY_DEGRADED','New operations are temporarily paused while Activity drains admitted completions.',503);
+      }
+      return json(admission.authority);
     }
     if (path === "/internal/v2/discover") {
       const b = await parseBody(request);
@@ -820,7 +1185,7 @@ export class Registry {
       return json(this.db.transaction(() => {
         const { agent, grant } = this.authenticateConnector(b);
         const common = { contractVersion: 2, connectorId: agent.id, serverTimeMs: Date.now() };
-        if (args.target === undefined)
+        if (!('target' in args))
           return { ...common, ...discoverAssignments(this.db, agent.id, grant.permissions, args.limit ?? 50, args.cursor) };
         const w = resolveTarget(this.db, agent.id, args.target);
         if (args.verifySource)
@@ -1021,7 +1386,8 @@ export class Registry {
         const {workspace:w,grant,agent}=this.authorize(b);
         const core=this.core();
         const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string;
-          segments?:SegmentRequest[];transferRecoveryOnly?:true}>('permit/'+operationId);
+          segments?:SegmentRequest[];segmentWindows?:(SegmentWindow|null)[];
+          transferRecoveryOnly?:true;segmentActions?:SegmentActionReceipt[];actionBoundary?:SegmentActionBoundary}>('permit/'+operationId);
         const active=['DISPATCHED','RUNNING'].includes(String(b.phase));
         const terminal=['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL'].includes(String(b.phase));
         if(!w.binding||w.contractVersion!==2||core.credentialEpoch!==b.credentialEpoch||
@@ -1046,8 +1412,21 @@ export class Registry {
           !permissions.includes('READ_SOURCE');
         const writeSegment=writeAuthority&&segment&&
           ['preview-effect','public-get','public-post','source-publication'].includes(segment.kind)?segment:undefined;
+        const action=computeSegment?.kind==='source-publication'?parent.segmentActions?.[computeSegment.sequence]:undefined;
+        const writeAction=writeSegment?.kind==='source-publication'?parent.segmentActions?.[writeSegment.sequence]:undefined;
+        const writeSeal=writeAction?.stageSeal&&parent.actionBoundary?.steps.some(step=>step.index===writeAction.actionIndex&&
+          step.kind==='source-publication'&&step.resultPublication)?writeAction:undefined;
+        const rootSegment=segment?.kind==='source-publication'&&b.phase==='RUNNING'&&parent.state==='consumed'&&
+          !parent.transferRecoveryOnly&&required.includes('WRITE_SOURCE')&&
+          ['READ_SOURCE','WRITE_SOURCE'].every(permission=>permissions.includes(permission))?segment:undefined;
+        const segmentWindow=segment?.kind==='source-publication'&&(computeSegment||writeSegment||rootSegment)
+          ?parent.segmentWindows?.[segment.sequence]:undefined;
         return {operationId,grantId:grant.id,permissions,...(computeSegment?{computeSegment}:{}),
+          ...(action?.stageSeal?{computeSeal:action}:{}),
+          ...(segmentWindow?{segmentWindow}:{}),
           ...(writeAuthority?{writeAuthority:true}:{}),...(writeSegment?{writeSegment}:{}),
+          ...(writeSeal?{writeSeal}:{}),
+          ...(rootSegment?{rootSegment}:{}),
           storageScope:{workspaceId:w.id,connectorId:agent.id,assignmentGeneration:w.assignmentGeneration,
             bindingGeneration:w.bindingGeneration,bindingRevision:w.bindingRevision,epoch:w.epoch,
             installationId:w.binding.browserInstallationId,generatorId:w.binding.generatorId,draftId:w.binding.draftId}};
@@ -1056,13 +1435,14 @@ export class Registry {
     if(path==='/internal/v2/capture-proof'){
       const b=await parseBody(request,8192),parsed=captureProofSchema.safeParse(b.capture);
       if(!parsed.success)throw new ApiError('INVALID_INPUT','Exact capture scope required.');
-      const {scope,maxDimension}=parsed.data;
+      const {scope,maxDimension,flight}=parsed.data;
       const proofDigest=await digest(capturePermitPayload(scope,maxDimension));
       return json(this.db.transaction(()=>{
         const {workspace:w,grant,agent,policyRevision}=this.authorize({...b,
           permissions:['PREVIEW_CONTROL','CAPTURE_PREVIEW'],mutating:false,tool:'capture_page_image'});
         const parent=this.db.get<{workspaceId:string;epoch:number;state:string;target?:string;grantId?:string;
-          segments?:SegmentRequest[];transferRecoveryOnly?:true}|undefined>('permit/'+id(scope.operationId));
+          segments?:SegmentRequest[];segmentWindows?:(SegmentWindow|null)[];transferRecoveryOnly?:true;
+          actionBoundary?:SegmentActionBoundary;captureFlights?:Record<number,string>}|undefined>('permit/'+id(scope.operationId));
         const segment=parent?.segments?.at(-1);
         if(scope.deadlineMs<=Date.now()||scope.target!==b.target||scope.workspaceId!==w.id||
           scope.connectorId!==agent.id||scope.grantId!==grant.id||scope.assignmentGeneration!==w.assignmentGeneration||
@@ -1073,7 +1453,24 @@ export class Registry {
           parent.epoch!==w.epoch||parent.target!==scope.target||parent.grantId!==grant.id||
           segment?.kind!=='capture'||segment.digest!==proofDigest)
           throw new ApiError('SCOPE_DENIED','Capture has no exact current consumed segment.',403);
-        return {operationId:scope.operationId,digest:proofDigest,expiresAt:Math.min(scope.deadlineMs,Date.now()+5000)};
+        const window=segmentWindowSchema.safeParse(parent.segmentWindows?.[segment.sequence]);
+        if(!window.success||window.data.expiresAt<=Date.now())
+          throw new ApiError('TIMEOUT','The original capture segment expired.',409);
+        if(parent.actionBoundary?.captureFlightVersion===1){
+          if(!flight||flight.sequence!==segment.sequence)
+            throw new ApiError('SCOPE_DENIED','The exact original capture flight is required.',403);
+          const claimed=parent.captureFlights?.[flight.sequence];
+          if(flight.phase==='claim'){
+            if(claimed!==undefined)
+              throw new ApiError('CONFLICT','The capture segment already has an acquisition.',409);
+            this.db.put('permit/'+scope.operationId,{...parent,captureFlights:{...parent.captureFlights,[flight.sequence]:flight.id}});
+          }else if(claimed!==flight.id)
+            throw new ApiError('SCOPE_DENIED','The original capture acquisition could not be verified.',403);
+        }else if(flight)
+          throw new ApiError('INCOMPATIBLE_VERSION','The original capture segment has no flight contract.',409);
+        return {operationId:scope.operationId,digest:proofDigest,issuedAt:window.data.issuedAt,
+          expiresAt:Math.min(scope.deadlineMs,window.data.expiresAt),
+          ...(flight?{flightId:flight.id,segmentSequence:flight.sequence}:{})};
       }));
     }
     if (path === '/internal/v2/segment') {
@@ -1082,35 +1479,151 @@ export class Registry {
       if (!parsed.success || (b.props as AuthProps | undefined)?.contractVersion !== 2)
         throw new ApiError('INVALID_INPUT', 'Exact v2 segment required.');
       const segment = parsed.data;
+      const {operationDeadlineMs,leaseExpiresAt}=b;
+      if(typeof operationDeadlineMs!=='number'||typeof leaseExpiresAt!=='number'||
+         !Number.isSafeInteger(operationDeadlineMs)||!Number.isSafeInteger(leaseExpiresAt))
+        throw new ApiError('INVALID_INPUT','The original segment deadlines are required.');
       return json(this.db.transaction(() => {
-        const {workspace: w, grant} = this.authorize(b);
+        const {workspace: w, grant,policyRevision} = this.authorize({...b,resultAccess:false});
         const operationId = id(b.operationId);
         const key = 'permit/' + operationId;
         const parent = this.db.get<{workspaceId: string; epoch: number; state: string; target?: string;
-          grantId?: string; segments?: SegmentRequest[]; transferRecoveryOnly?: true} | undefined>(key);
+          grantId?: string; segments?: SegmentRequest[]; transferRecoveryOnly?: true;
+          dispatchScope?:{connectorId:string;bindingRevision:number;requiredPermissions:string[]};
+          dispatchPlanVersion?:2|3|4; allowedKinds?:SegmentRequest['kind'][]; intentBoundary?:SegmentBoundary;
+          actionBoundary?:SegmentActionBoundary;actionCursor?:{step:number;used:number};
+          segmentActions?:SegmentActionReceipt[];segmentWindows?:(SegmentWindow|null)[];deadlineMs?:number;planDigest?:string} | undefined>(key);
         if (!parent || parent.state !== 'consumed' || parent.workspaceId !== w.id || parent.grantId !== grant.id ||
             parent.target !== b.target || parent.epoch !== w.epoch || b.epoch !== w.epoch ||
             b.bindingRevision !== w.bindingRevision)
           throw new ApiError('STALE_EPOCH', 'Segment has no current consumed parent authority.', 409);
+        const dispatchScope=parent.dispatchScope;
+        if(dispatchScope&&(dispatchScope.connectorId!==grant.agentId||dispatchScope.bindingRevision!==w.bindingRevision||
+          !Array.isArray(b.permissions)||JSON.stringify([...b.permissions].sort())!==JSON.stringify(dispatchScope.requiredPermissions)))
+          throw new ApiError('SCOPE_DENIED','The segment scope differs from the original dispatch authority.',403);
         if (parent.transferRecoveryOnly)
           throw new ApiError('SCOPE_DENIED', 'Transfer recovery has no effect-capable segment authority.', 403);
+        if(parent.dispatchPlanVersion===2&&!parent.allowedKinds?.includes(segment.kind))
+          throw new ApiError('SCOPE_DENIED','The segment kind is outside the admitted effect plan.',403);
         const previous = parent.segments ?? [];
         if (segment.sequence !== previous.length || previous.length >= 128)
           throw new ApiError('CONFLICT', 'Segment permit is already consumed or out of sequence.', 409);
-        this.db.put(key, {...parent, segments: [...previous, segment]});
-        return {operationId, sequence: segment.sequence, digest: segment.digest, expiresAt: Date.now() + 5000};
+        const issuedAt=Date.now(),expiresAt=Math.min(issuedAt+MAX_SEGMENT_LIFETIME_MS,leaseExpiresAt,operationDeadlineMs,
+          parent.deadlineMs??parent.actionBoundary?.deadlineMs??parent.intentBoundary?.deadlineMs??Infinity);
+        if(expiresAt<=issuedAt)
+          throw new ApiError('TIMEOUT','The lease or operation expired before the segment was issued.',409);
+        if(parent.dispatchPlanVersion===3){
+          if(!parent.intentBoundary)
+            throw new ApiError('GATEWAY_DEGRADED','The retained segment boundary is unavailable.',503);
+          const {boundary,deadlineMs,permissionRevision,policyRevision:originalPolicy}=parent.intentBoundary;
+          if(deadlineMs<=Date.now()||(w.permissionRevision??1)!==permissionRevision||policyRevision!==originalPolicy)
+            throw new ApiError('STALE_EPOCH','The admitted segment authority expired or changed.',409);
+          const used=previous.filter(entry=>entry.kind===segment.kind).length;
+          if(used>=(boundary.limits[segment.kind]??0))
+            throw new ApiError('SCOPE_DENIED','The segment exceeds the admitted effect plan.',403);
+          if(carriesAdmittedIntent(segment.kind)){
+            const expected=boundary.intents[previous.filter(entry=>carriesAdmittedIntent(entry.kind)).length];
+            if(expected?.kind!==segment.kind||expected.digest!==segment.digest)
+              throw new ApiError('SCOPE_DENIED','The segment intent is outside the admitted action order.',403);
+          }
+        }
+        let actionCursor=parent.actionCursor;
+        let actionReceipt:SegmentActionReceipt|undefined;
+        if(parent.dispatchPlanVersion===4){
+          const plan=parent.actionBoundary;
+          if(!plan||(parent.segmentActions?.length??0)!==previous.length)
+            throw new ApiError('GATEWAY_DEGRADED','The retained action boundary is unavailable.',503);
+          if(plan.deadlineMs<=Date.now()||(w.permissionRevision??1)!==plan.permissionRevision||policyRevision!==plan.policyRevision)
+            throw new ApiError('STALE_EPOCH','The admitted action authority expired or changed.',409);
+          if(plan.captureFlightVersion===1&&segment.kind==='capture'){
+            const identity=b.captureIdentity as {generatorId?:unknown;draftId?:unknown}|undefined;
+            if(!identity||!w.binding||identity.generatorId!==w.binding.generatorId||identity.draftId!==w.binding.draftId)
+              throw new ApiError('SCOPE_DENIED','The original capture Binding does not match.',403);
+          }
+          let {step,used}=actionCursor??{step:0,used:0};
+          let expected=plan.steps[step];
+          while(used===0&&expected?.omittable&&(b.actionIndex!==expected.index||segment.kind!==expected.kind))
+            expected=plan.steps[++step];
+          if(!expected||expected.index!==b.actionIndex||expected.kind!==segment.kind||used>=expected.invocations||
+             expected.digest!==undefined&&expected.digest!==segment.digest||used>0&&previous.at(-1)?.digest!==segment.digest)
+            throw new ApiError('SCOPE_DENIED','The segment is outside the admitted action or its prerequisites.',403);
+          if(expected.previewIntentDigest!==undefined){
+            const preview=previewIntentSchema.safeParse(b.previewIntent);
+            if(segment.kind!=='preview-effect'||typeof parent.target!=='string'||!preview.success||
+              preview.data.intentDigest!==expected.previewIntentDigest||
+              expected.previewSourceRevision!==undefined&&preview.data.sourceRevision!==expected.previewSourceRevision||
+              createHash('sha256').update(previewEffectExecutionPayload({target:parent.target,operationId},expected.index,preview.data))
+                .digest('hex')!==segment.digest)
+              throw new ApiError('SCOPE_DENIED','The preview invocation does not match the admitted intent.',403);
+          }else if(b.previewIntent!==undefined)
+            throw new ApiError('SCOPE_DENIED','The admitted action has no preview invocation.',403);
+          const stageSeal=b.stageSeal;
+          if(expected.stagedCompute||expected.filePublication||expected.resultPublication?
+            (typeof stageSeal!=='string'||!versionedOperationDigest.test(stageSeal)):stageSeal!==undefined)
+            throw new ApiError('SCOPE_DENIED','The segment has no exact staged publication seal.',403);
+          actionCursor=++used===expected.invocations?{step:step+1,used:0}:{step,used};
+          actionReceipt={actionIndex:expected.index,...(typeof stageSeal==='string'?{stageSeal,planDigest:plan.planDigest}:{})};
+        }
+        const window={issuedAt,expiresAt};
+        const segmentWindows=parent.segmentWindows??previous.map(()=>null);
+        if(segmentWindows.length!==previous.length)
+          throw new ApiError('GATEWAY_DEGRADED','The retained segment windows are inconsistent.',503);
+        this.db.put(key, {...parent, segments: [...previous, segment],segmentWindows:[...segmentWindows,window],
+          ...(actionCursor?{actionCursor}:{}),
+          ...(actionReceipt?{segmentActions:[...parent.segmentActions??[],actionReceipt]}:{})});
+        return {operationId, sequence: segment.sequence,kind:segment.kind,digest:segment.digest,target:b.target,
+          workspaceId:w.id,connectorId:grant.agentId,grantId:grant.id,bindingRevision:w.bindingRevision,epoch:w.epoch,
+          ...(parent.planDigest?{planDigest:parent.planDigest}:{}),...window,...actionReceipt};
       }));
     }
     if (path === "/internal/dispatch") {
       const b = await parseBody(request);
       return json(
         this.db.transaction(() => {
-          const result = this.authorize(b),
+          const result = this.authorize({...b,resultAccess:false}),
             w = result.workspace;
           revision(b.bindingRevision, w.bindingRevision);
           if (b.epoch !== w.epoch)
             throw new ApiError("STALE_EPOCH", "Workspace epoch changed.", 409);
           const operationId = id(b.operationId);
+          const effectRisk=isEffectRisk(b.effectRisk)?b.effectRisk:undefined;
+          if(b.effectRisk!==undefined&&(!effectRisk||b.dispatchIntent===undefined))
+            throw new ApiError('INVALID_INPUT','Effect risk requires the exact sealed dispatch plan.');
+          let dispatchIdentity:string|undefined;
+          let allowedKinds:SegmentRequest['kind'][]|undefined;
+          let intentBoundary:SegmentBoundary|undefined;
+          let actionBoundary:SegmentActionBoundary|undefined;
+          let deadlineMs:number|undefined;
+          let planDigest:string|undefined;
+          let dispatchScope:{connectorId:string;bindingRevision:number;requiredPermissions:string[]}|undefined;
+          if(b.dispatchIntent!==undefined){
+            const parsed=dispatchIntentSchema.safeParse(b.dispatchIntent);
+            if(!parsed.success||result.grant.contractVersion!==2||typeof b.target!=='string')
+              throw new ApiError('INVALID_INPUT','Exact versioned dispatch attempt required.');
+            const intent=parsed.data,now=Date.now();
+            const kinds=intent.version===2?intent.allowedKinds:intent.version===3?Object.keys(intent.boundary.limits):
+              intent.version===4?intent.steps.map(step=>step.kind):undefined;
+            if(effectRisk&&effectRisk!=='MUTATION'&&(!kinds||kinds.some(kind=>kind!=='read-view'&&kind!=='capture'&&
+              (effectRisk!=='TRANSIENT_VIEWPORT'||kind!=='preview-effect'))))
+              throw new ApiError('SCOPE_DENIED','The sealed dispatch kinds exceed the declared effect risk.',403);
+            deadlineMs=intent.deadlineMs;
+            planDigest=intent.planDigest;
+            if(intent.version===2)allowedKinds=intent.allowedKinds;
+            if(intent.version===3)intentBoundary={boundary:intent.boundary,deadlineMs:intent.deadlineMs,
+              permissionRevision:intent.permissionRevision,policyRevision:intent.policyRevision};
+            if(intent.version===4)actionBoundary={planDigest:intent.planDigest,steps:intent.steps,deadlineMs:intent.deadlineMs,
+              permissionRevision:intent.permissionRevision,policyRevision:intent.policyRevision,
+              ...(intent.captureFlightVersion===1?{captureFlightVersion:1}:{})};
+            if(intent.deadlineMs<=now||intent.reconcileAt<=now)
+              throw new ApiError('TIMEOUT','The original dispatch attempt expired.',409);
+            if(b.workspaceId!==w.id||intent.policyRevision!==result.policyRevision||intent.permissionRevision!==(w.permissionRevision??1)||
+               !Array.isArray(b.permissions)||!b.permissions.every(permission=>intent.permissions.includes(permission)))
+              throw new ApiError('STALE_EPOCH','The admitted dispatch scope or permission revision changed.',409);
+            dispatchIdentity=versionedReceiptDigest(dispatchIdentityPayload({operationId,target:b.target,workspaceId:w.id,
+              connectorId:result.agent.id,grantId:result.grant.id,bindingRevision:w.bindingRevision,epoch:w.epoch},intent));
+            dispatchScope={connectorId:result.agent.id,bindingRevision:w.bindingRevision,requiredPermissions:[...b.permissions].sort()};
+          }
+          const authority=dispatchIdentity?{...result,dispatchIdentity}:result;
           // Cancellation/expiry may publish before a delayed dispatch RPC.
           // A receipt is terminal authority even without a consumed permit.
           if(this.db.get("terminal-notice/"+w.id+"/"+operationId)!==undefined)
@@ -1119,19 +1632,28 @@ export class Registry {
             workspaceId: string;
             epoch: number;
             state: string;
+            dispatchIdentity?:string;
+            dispatchScope?:typeof dispatchScope;
+            target?:string;
+            grantId?:string;
+            effectRisk?:EffectRisk;
           }>("permit/" + operationId);
           if (prior) {
             if (
               prior.workspaceId !== w.id ||
               prior.epoch !== w.epoch ||
-              prior.state === "terminal"
+              prior.state !== "consumed" ||
+              prior.dispatchIdentity!==dispatchIdentity||
+              prior.effectRisk!==effectRisk||
+              (prior.dispatchScope!==undefined&&JSON.stringify(prior.dispatchScope)!==JSON.stringify(dispatchScope))||
+              (result.grant.contractVersion===2&&(prior.target!==b.target||prior.grantId!==result.grant.id))
             )
               throw new ApiError(
                 "CONFLICT",
-                "Dispatch permit is already terminal or belongs to another epoch.",
+                "Dispatch permit is terminal or belongs to a different attempt.",
                 409,
               );
-            return result;
+            return authority;
           }
           const transferRecoveryOnly = b.transferRecoveryOnly === true && w.contractVersion === 2 && b.tool === 'write';
           this.db.put("permit/" + operationId, {
@@ -1140,6 +1662,13 @@ export class Registry {
             createdAt: Date.now(),
             state: "consumed",
             ...(result.grant.contractVersion === 2 ? {target: b.target, grantId: result.grant.id} : {}),
+            ...(dispatchIdentity ? {dispatchIdentity,dispatchScope} : {}),
+            ...(effectRisk?{effectRisk}:{}),
+            ...(allowedKinds ? {dispatchPlanVersion:2,allowedKinds} : {}),
+            ...(intentBoundary ? {dispatchPlanVersion:3,intentBoundary} : {}),
+            ...(actionBoundary ? {dispatchPlanVersion:4,actionBoundary} : {}),
+            ...(deadlineMs===undefined?{}:{deadlineMs}),
+            ...(planDigest===undefined?{}:{planDigest}),
             ...(transferRecoveryOnly ? {transferRecoveryOnly: true} : {}),
           });
           if (!transferRecoveryOnly && requiresGeneratorReservation(String(b.tool ?? ''), b.mutating === true) && w.binding) {
@@ -1164,7 +1693,7 @@ export class Registry {
               epoch: w.epoch,
             });
           }
-          return result;
+          return authority;
         }),
       );
     }
@@ -1182,11 +1711,76 @@ export class Registry {
         }),
       );
     }
-    if (path === "/internal/terminal") {
-      const b = await parseBody(request);
-      this.db.transaction(() => {
-        const w = this.getWorkspace(id(b.workspaceId)),
-          operationId = id(b.operationId);
+    if(path==='/internal/resolution-applied'){
+      const b=await parseBody(request,1024);
+      fields(b,['workspaceId','operationId','epoch','bindingRevision','resolutionDigest']);
+      const workspaceId=id(b.workspaceId),operationId=id(b.operationId);
+      if(!Number.isSafeInteger(b.epoch)||!Number.isSafeInteger(b.bindingRevision)||
+        typeof b.resolutionDigest!=='string'||!versionedOperationDigest.test(b.resolutionDigest))
+        throw new ApiError('INVALID_INPUT','An exact Workspace resolution acknowledgement is required.');
+      this.db.transaction(()=>{
+        const key='resolution/'+workspaceId+'/'+operationId;
+        const stored=this.db.get<ResolutionRecord>(key);
+        if(!stored||stored.epoch!==b.epoch||stored.bindingRevision!==b.bindingRevision||
+          versionedReceiptDigest(resolutionEvidence(stored))!==b.resolutionDigest)
+          throw new ApiError('CONFLICT','Workspace acknowledgement differs from the original Registry resolution.',409);
+        if(stored.workspaceAppliedAt===undefined){
+          this.db.put(key,{...stored,workspaceAppliedAt:Date.now()});
+          const noticeKey='terminal-notice/'+workspaceId+'/'+operationId;
+          const notice=this.db.get<TerminalResolutionClock>(noticeKey);
+          if(notice)this.db.put(noticeKey,resolutionNoticeClock(notice,stored.timestamp+operationSummaryMs,false));
+        }
+      });
+      return json({ok:true});
+    }
+    if(path==='/internal/terminal-ack'){
+      const b=await parseBody(request,1024);
+      fields(b,['workspaceId','operationId','delivery']);
+      const workspaceId=id(b.workspaceId),operationId=id(b.operationId);
+      const candidate=b.delivery as Partial<TerminalDeliveryAcceptance>|undefined;
+      const sequence=terminalDeliverySequence(candidate?.sequence);
+      const hash=candidate?.digest;
+      if(typeof hash!=='string'||!/^v2:[a-f0-9]{64}$/.test(hash))
+        throw new ApiError('INVALID_INPUT','An exact delivery acknowledgement digest is required.');
+      const delivery={sequence,digest:hash};
+      return json(this.db.transaction(()=>{
+        const key='terminal-notice/'+workspaceId+'/'+operationId;
+        const notice=this.db.get<TerminalResolutionClock&{event?:{resolution?:unknown}}>(key);
+        if(!notice&&terminalSequenceSettled(terminalFrontier(this.db,workspaceId),sequence))
+          return {ok:true,compactedSequence:sequence};
+        if(!notice||!terminalAcceptanceMatches(notice.delivery,delivery))
+          throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','The original terminal delivery could not be verified.',409);
+        if(notice.sourceAcknowledgedAt===undefined){
+          const reservation='terminal-sequence/v1/'+workspaceId+'/'+sequence;
+          if(this.db.get(reservation)!==operationId)
+            throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','The original delivery sequence requires reconciliation.',409);
+          acknowledgeTerminalSequence(this.db,workspaceId,sequence);
+          const now=Date.now();
+          const resolution=notice.event?.resolution?this.db.get<ResolutionRecord>('resolution/'+workspaceId+'/'+operationId):undefined;
+          const acknowledged={...notice,sourceAcknowledgedAt:now};
+          this.db.put(key,resolutionNoticeClock(acknowledged,now+operationSummaryMs,
+            resolution!==undefined&&resolution.workspaceAppliedAt===undefined));
+          this.db.delete(reservation);
+        }
+        return {ok:true,delivery};
+      }));
+    }
+    if (path === "/internal/terminal"||path==='/internal/terminal/retired') {
+      // Earlier Workspace writers may still need to deliver their original
+      // unversioned notices. The byte allowance applies to new reservations.
+      const noticeVersion = request.headers.get(TERMINAL_NOTICE_VERSION_HEADER);
+      if(noticeVersion!==null&&noticeVersion!=='1')
+        throw new ApiError('INVALID_INPUT','Terminal notice version is unsupported.');
+      const b = await parseBody(request,noticeVersion==='1'?TERMINAL_NOTICE_BYTES:undefined);
+      const digest=b.receiptDigest;
+      if(digest!==undefined&&(typeof digest!=='string'||!/^(v2:)?[a-f0-9]{64}$/.test(digest)))
+        throw new ApiError('INVALID_INPUT','Terminal notice receipt digest is malformed.');
+      const delivery=b.deliverySequence===undefined?undefined:
+        {sequence:terminalDeliverySequence(b.deliverySequence),digest:terminalDeliveryDigest(b)};
+      if(delivery&&noticeVersion!=='1')
+        throw new ApiError('INVALID_INPUT','Sequenced terminal delivery requires the bounded notice contract.');
+      const workspaceId=id(b.workspaceId),operationId=id(b.operationId);
+      const acceptedDigest=this.db.transaction(() => {
         if (
           ![
             "SUCCEEDED",
@@ -1200,26 +1794,68 @@ export class Registry {
             "INVALID_INPUT",
             "Terminal notice status required.",
           );
-        const key = "terminal-notice/" + w.id + "/" + operationId,
-          prior = this.db.get<{ phase: string }>(key);
+        const key = "terminal-notice/" + workspaceId + "/" + operationId,
+          prior = this.db.get<{phase:string;receiptDigest?:string;dispatchWitness?:{receiptDigest:string};delivery?:TerminalDeliveryAcceptance;
+            event?:{epoch?:unknown;bindingRevision?:unknown;tool?:unknown;traceId?:unknown}}>(key);
+        const w=this.db.get<WorkspaceRecord>('workspace/'+workspaceId);
+        const matchingScope=prior?.event!==undefined&&prior.event.epoch===b.epoch&&
+          prior.event.bindingRevision===b.bindingRevision&&prior.event.tool===b.tool&&prior.event.traceId===b.traceId;
+        if(path==='/internal/terminal/retired'){
+          const retainedDigest=prior?.receiptDigest??prior?.dispatchWitness?.receiptDigest;
+          if(w||!prior||!matchingScope||prior.phase!==b.status||retainedDigest===undefined||retainedDigest!==digest||
+            (delivery?!terminalAcceptanceMatches(prior.delivery,delivery):prior.delivery!==undefined))
+            throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','Retired Workspace has no verified exact terminal delivery.',409);
+          return retainedDigest;
+        }
+        if(!w){
+          if(prior)throw new ApiError('TERMINAL_SCOPE_RETIRED','The original Workspace is retired.',409);
+          throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','The original Workspace requires terminal reconciliation.',409);
+        }
+        if(w.id!==workspaceId)throw new Error('SQLITE_RECORD_CORRUPT');
         if (prior) {
-          if (prior.phase !== b.status)
+          const retainedDigest=prior.receiptDigest??prior.dispatchWitness?.receiptDigest;
+          // A predecessor may have stored only the terminal projection. It
+          // cannot attest a new digest; retain its original representations.
+          if (prior.phase !== b.status||retainedDigest!==undefined&&retainedDigest!==digest||
+              prior.event&&!matchingScope)
             throw new ApiError(
               "CONFLICT",
-              "Terminal notice cannot rewrite the original outcome.",
+              "Terminal notice differs from the original receipt.",
               409,
             );
-          return;
+          if(delivery?!terminalAcceptanceMatches(prior.delivery,delivery):prior.delivery!==undefined)
+            throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','Terminal notice differs from the original delivery identity.',409);
+          return retainedDigest;
         }
-        const terminalBinding = w.binding ?? w.recoveryBinding?.binding;
-        if (
-          terminalBinding &&
-          (!["UNKNOWN", "PARTIAL"].includes(String(b.status)) ||
-            b.tool === "set_viewport_size")
-        ) {
+        if(delivery){
+          if(terminalSequenceSettled(terminalFrontier(this.db,w.id),delivery.sequence))
+            throw new ApiError('TERMINAL_SEQUENCE_SETTLED','The terminal delivery sequence is already settled.',409);
+          const reservation='terminal-sequence/v1/'+w.id+'/'+delivery.sequence;
+          if(this.db.get(reservation)!==undefined)
+            throw new ApiError('TERMINAL_RECONCILIATION_REQUIRED','The terminal delivery sequence requires reconciliation.',409);
+          this.db.put(reservation,operationId);
+        }
+        const terminalBinding=w.binding??w.recoveryBinding?.binding;
+        const proposedRisk=isEffectRisk(b.effectRisk)?b.effectRisk:undefined;
+        const uncertain=['UNKNOWN','PARTIAL'].includes(String(b.status));
+        const hasReceiptDigest=digest!==undefined;
+        const parent=uncertain&&(proposedRisk||hasReceiptDigest)?this.db.get<{
+          workspaceId:string;epoch:number;state:string;effectRisk?:EffectRisk;dispatchIdentity?:string;
+          target?:string;grantId?:string;planDigest?:string;dispatchScope?:{bindingRevision:number;connectorId:string};
+        }>('permit/'+operationId):undefined;
+        const effectRisk=uncertain&&(!parent||parent.workspaceId!==w.id||parent.epoch!==b.epoch||
+          parent.dispatchScope?.bindingRevision!==b.bindingRevision||parent.effectRisk!==proposedRisk)?undefined:proposedRisk;
+        // The terminal permit cannot issue any more segments. Preserve its
+        // exact prior witness with the receipt, outside the Activity projection.
+        const dispatchWitness=hasReceiptDigest&&parent?.state==='consumed'&&parent.workspaceId===w.id&&parent.epoch===b.epoch&&
+          parent.dispatchScope&&parent.dispatchScope.bindingRevision===b.bindingRevision&&parent.dispatchScope.connectorId===b.connectorId&&
+          typeof parent.target==='string'&&parent.target===b.target&&typeof parent.grantId==='string'&&parent.grantId===b.grantId&&parent.planDigest===b.planDigest&&
+          versionedOperationDigest.test(parent.planDigest??'')&&versionedOperationDigest.test(parent.dispatchIdentity??'')&&
+          serializedBytes(JSON.stringify(parent))<=64*1024?{version:1,receiptDigest:digest,permit:parent}:undefined;
+        if(terminalBinding&&!activityBlocksMutation({phase:b.status,tool:b.tool,effectRisk,timestamp:b.timestamp??Date.now()})){
           const reservedKey = "reservation/" + terminalBinding.generatorId,
-            existing = this.db.get<{ operationId: string }>(reservedKey);
-          if (existing?.operationId === operationId)
+            existing=this.db.get<{operationId:string;workspaceId:string;epoch:number}>(reservedKey);
+          if(existing?.operationId===operationId&&existing.workspaceId===w.id&&existing.epoch===b.epoch)
             this.db.delete(reservedKey);
         }
         this.db.put("permit/" + operationId, {
@@ -1228,6 +1864,8 @@ export class Registry {
           createdAt: Date.now(),
           state: "terminal",
         });
+        const storedResolution=this.db.get<ResolutionRecord>('resolution/'+w.id+'/'+operationId);
+        const resolution=storedResolution?resolutionEvidence(storedResolution):b.resolution;
         const event = {
           operationId,
           workspaceId: w.id,
@@ -1238,30 +1876,42 @@ export class Registry {
           traceId: b.traceId,
           timestamp: b.timestamp ?? Date.now(),
           durationMs: b.durationMs ?? 0,
+          ...(effectRisk?{effectRisk}:{}),
           ...(b.errorCode ? { errorCode: b.errorCode } : {}),
-          ...((this.db.get("resolution/" + w.id + "/" + operationId) ??
-          b.resolution)
-            ? {
-                resolution:
-                  this.db.get("resolution/" + w.id + "/" + operationId) ??
-                  b.resolution,
-              }
-            : {}),
+          ...(resolution?{resolution}:{}),
         };
-        this.db.put(key, {
+        const terminal = {
           phase: b.status,
           event,
-          expires: Date.now() + 7 * 86400000,
-        });
+          ...(delivery?{delivery}:{expires:Date.now()+operationSummaryMs}),
+          ...(digest===undefined?{}:{receiptDigest:digest}),
+          ...(dispatchWitness?{dispatchWitness}:{}),
+        };
+        this.db.put(key,storedResolution&&storedResolution.workspaceAppliedAt===undefined
+          ?resolutionNoticeClock(terminal,storedResolution.timestamp+operationSummaryMs,true):terminal);
         this.catalog.appendActivity(event);
         this.bump(this.core());
+        return digest;
       });
-      return json({ ok: true });
+      return json({ok:true,...(acceptedDigest===undefined?{}:{receiptDigest:acceptedDigest}),...(delivery?{delivery}:{})});
     }
     if (!path.startsWith("/api/v1/admin/"))
       throw new ApiError("NOT_FOUND", "Route not found.", 404);
     const hash = await digest(bearer(request));
     this.auth(hash);
+    if(path===GRANT_RECOVERY_PATH){
+      let progress:GrantRecoveryProgress;
+      if(request.method==='GET')progress=this.grantRecoveryProgress(this.auth(hash));
+      else if(request.method==='POST'){
+        const body=await parseBody(request,1024);
+        fields(body,['expectedCredentialEpoch','expectedScanned']);
+        this.auth(hash);
+        void this.catalog;
+        progress=this.db.transaction(()=>this.repairGrantRecovery(this.auth(hash),body.expectedCredentialEpoch,body.expectedScanned));
+      }else throw new ApiError('INVALID_INPUT','GET or POST required.',405);
+      const {cursor,...status}=progress;
+      return json({...status,complete:cursor===null});
+    }
     if (path.startsWith("/api/v1/admin/resources")) {
       // Active Resource authoring is retired. Retain only explicit read-only
       // export when a pre-existing historical archive is stored.
@@ -1280,11 +1930,16 @@ export class Registry {
         : "POST";
     if (request.method !== expectedMethod)
       throw new ApiError("INVALID_INPUT", expectedMethod + " required.", 405);
-    const b = await parseBody(request),
-      key = id(request.headers.get("Idempotency-Key"), "Idempotency-Key"),
-      requestHash = await digest(
-        canonical({ path, method: request.method, body: b }),
-      );
+    const raw=await parseBody(request),resolving=resolutionAdminPath.test(path);
+    const b=resolving?{...raw,observedRevision:resolutionText(raw.observedRevision,'observedRevision',256),
+      evidence:resolutionText(raw.evidence,'evidence',512)}:raw;
+    const key=id(request.headers.get('Idempotency-Key'),'Idempotency-Key');
+    const requestHash=await digest(canonical({path,method:request.method,body:b}));
+    const rawResolutionHash=resolving&&(b.observedRevision!==raw.observedRevision||b.evidence!==raw.evidence)
+      ?await digest(canonical({path,method:request.method,body:raw})):undefined;
+    const resolutionIntent=resolving?{idempotencyKey:key,expectedRevision:Number(b.expectedRevision),
+      ...(rawResolutionHash&&b.observedRevision!==raw.observedRevision?{submittedRevision:raw.observedRevision as string}:{}),
+      ...(rawResolutionHash&&b.evidence!==raw.evidence?{submittedEvidence:raw.evidence as string}:{})}:undefined;
     const upgrade = request.method === 'POST' && /^\/api\/v1\/admin\/connectors\/([A-Za-z0-9_-]{1,128})\/upgrade$/.exec(path);
     if (upgrade) {
       this.assertManagementKey(key);
@@ -1306,7 +1961,7 @@ export class Registry {
           "idempotency/" + key,
         );
       if (idem && idem.expires > Date.now()) {
-        if (idem.hash !== requestHash)
+        if (idem.hash !== requestHash&&(!rawResolutionHash||idem.hash!==rawResolutionHash))
           throw new ApiError(
             "IDEMPOTENCY_CONFLICT",
             "Idempotency key was used for a different request.",
@@ -1321,7 +1976,7 @@ export class Registry {
           "Management idempotency budget reached; wait for expiration.",
           429,
         );
-      const result = this.writeAdmin(path, b, c);
+      const result = this.writeAdmin(path,b,c,resolutionIntent);
       // Migration may atomically fence old binaries. Preserve its newer
       // persisted schema marker when bumping the management revision.
       if(path==="/api/v1/admin/storage/step")c.schemaVersion=this.core().schemaVersion;
@@ -1629,7 +2284,7 @@ export class Registry {
       return latest;
     });
   }
-  private authorize(b: Record<string, unknown>): {
+  private authorize(b: Record<string, unknown>,options: {initialExchange?:boolean;renewal?:boolean} = {}): {
     workspace: WorkspaceRecord;
     grant: GrantRecord;
     agent: AgentRecord;
@@ -1650,11 +2305,12 @@ export class Registry {
       throw new ApiError("AUTH_REQUIRED", "Grant context required.", 401);
     const c = this.core(),
       g = this.db.get<GrantRecord>("grant/" + id(props.grantId));
-    if (!g || g.contractVersion !== undefined || !grantIsActive(g))
+    if (!g || g.contractVersion !== undefined || grantEpochStatus(g,c.credentialEpoch)!==undefined ||
+        grantLifecycleState(g)!==(options.initialExchange?'provisional':'active'))
       throw new ApiError("REVOKED", "Grant is revoked or expired.", 403);
     const a = this.getAgent(g.agentId),
       w = this.getWorkspace(g.workspaceId);
-    if (c.paused || w.paused)
+    if (!options.renewal && (c.paused || w.paused))
       throw new ApiError("PAUSED", "Execution is paused.", 403);
     if (
       props.agentId !== a.id ||
@@ -1718,7 +2374,7 @@ export class Registry {
     if (this.env.DEVELOPMENT_CONTRACT_V2_ENABLED !== 'true' || core.assignmentContractVersion !== 2)
       throw new ApiError('UPGRADE_REQUIRED', 'The v2 assignment contract is disabled.', 409);
   }
-  private authenticateConnector(b: Record<string, unknown>, renewal = false): { agent: AgentRecord; grant: GrantRecord; core: Core } {
+  private authenticateConnector(b: Record<string, unknown>, renewal = false, initialExchange=false): { agent: AgentRecord; grant: GrantRecord; core: Core } {
     const props = b.props as AuthProps | undefined;
     const core = this.core();
     if (!renewal) this.requireDevelopmentContract(core);
@@ -1727,7 +2383,7 @@ export class Registry {
     if (!props || props.contractVersion !== 2)
       throw new ApiError('AUTH_REQUIRED', 'A v2 Grant is required.', 401);
     const grant = this.db.get<GrantRecord | undefined>('grant/' + id(props.grantId));
-    if (!grant || grant.contractVersion !== 2 || !grantIsActive(grant) ||
+    if (!grant || grant.contractVersion !== 2 || grantLifecycleState(grant)!==(initialExchange?'provisional':'active') ||
         grant.agentId !== props.agentId || grant.agentId !== b.agentId ||
         grant.credentialEpoch !== core.credentialEpoch || grant.credentialEpoch !== props.credentialEpoch ||
         grant.clientId !== props.clientId || grant.audience !== props.audience ||
@@ -1827,8 +2483,8 @@ export class Registry {
           actualPixelCapture: this.observedPixelCapture(),
           accountQuotaKnown: false,
           oauthGrantPersistence: c.assignmentContractVersion===2?'UNTIL_REVOKED':'LEGACY_FINITE',
-          oauthAccessTokenTtlSeconds: c.assignmentContractVersion===2 || this.env.DEVELOPMENT_CONTRACT_V2_ENABLED==='true' ?
-            persistentAccessTokenTTL(this.env.OAUTH_ACCESS_TOKEN_TTL_SECONDS) : 900,
+          oauthAccessTokenTtlSeconds: c.assignmentContractVersion===2 ?
+            persistentAccessTokenTTL(this.env.OAUTH_ACCESS_TOKEN_TTL_SECONDS) : LEGACY_ACCESS_TOKEN_TTL_SECONDS,
           oauthAccessTokenQualification: this.env.OAUTH_ACCESS_TOKEN_TTL_SECONDS===undefined?
             'DEFAULT_BROWSER_TIMER_SAFE' :
             persistentAccessTokenTTL(this.env.OAUTH_ACCESS_TOKEN_TTL_SECONDS)>DEFAULT_ACCESS_TOKEN_TTL_SECONDS?
@@ -1849,7 +2505,7 @@ export class Registry {
             100,
             10000,
           ),
-          workspaceQueue: 8,
+          workspaceQueue: MAX_QUEUED_WORKSPACE_OPERATIONS,
           leaseMs: 180000,
           pollMs: 25000,
           inlineMcpBytes: 262144,
@@ -1897,6 +2553,23 @@ export class Registry {
       if (!row || row.expires <= Date.now()) throw new ApiError('NOT_FOUND', 'Management receipt unavailable.', 404);
       return json({ result: row.result });
     }
+    const operationResolution=/^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/resolutions\/([A-Za-z0-9_-]{1,128})$/.exec(path);
+    if(operationResolution){
+      const [,workspaceId,operationId]=operationResolution;
+      const stored=this.db.get<ResolutionRecord>('resolution/'+workspaceId+'/'+operationId);
+      if(!stored)throw new ApiError('NOT_FOUND','The original Workspace resolution is unavailable.',404);
+      return json({workspaceId,operationId,resolution:resolutionEvidence(stored),workspaceApplied:stored.workspaceAppliedAt!==undefined,
+        ...(stored.intent?{intent:{idempotencyKey:stored.intent.idempotencyKey,expectedRevision:stored.intent.expectedRevision}}:{})});
+    }
+    const terminalRecovery=/^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/terminal-reconciliation$/.exec(path);
+    if(terminalRecovery){
+      const workspaceId=terminalRecovery[1]!,notice='terminal-notice/'+workspaceId+'/';
+      if(this.db.get('workspace/'+workspaceId)===undefined&&this.db.get('legacy-retired/'+workspaceId)===undefined&&
+        this.db.get('terminal-frontier/v1/'+workspaceId)===undefined&&
+        !this.db.query("SELECT 1 FROM records WHERE key>=? AND key<? LIMIT 1",notice,notice+'\uffff').length)
+        throw new ApiError('NOT_FOUND','The original Workspace identity could not be verified.',404);
+      return json({workspaceId});
+    }
     const entity =
       /^\/api\/v1\/admin\/(workspaces|agents)\/([a-zA-Z0-9_-]+)$/.exec(path);
     if (entity)
@@ -1921,9 +2594,9 @@ export class Registry {
         .map((k) => this.db.get<Record<string, unknown>>(k))
         .map((v) => {
           const { handleHash: _, request: __, completionRedirect: ___, ...safe } = v;
-          return list === "workspace/"
-            ? this.projectAdminWorkspace(safe as unknown as WorkspaceRecord, connectors)
-            : safe;
+          if(list==='workspace/')return this.projectAdminWorkspace(safe as unknown as WorkspaceRecord,connectors);
+          if(list==='grant/')return projectGrant(safe as unknown as GrantRecord,c.credentialEpoch);
+          return safe;
         });
       return json({
         items,
@@ -1933,7 +2606,12 @@ export class Registry {
     }
     if (path === prefix + "activity") {
       return json(this.catalog.activityPage(url.searchParams.get("cursor"),
-        url.searchParams.get("status"),url.searchParams.get("workspaceId"),c.revision));
+        url.searchParams.get("status"),url.searchParams.get("workspaceId"),c.revision,url.searchParams.has('offset')));
+    }
+    if(path===prefix+'activity/legacy-recovery'){
+      if([...url.searchParams.keys()].some(key=>key!=='cursor')||url.searchParams.getAll('cursor').length>1)
+        throw new ApiError('INVALID_INPUT','Legacy Activity recovery accepts only its exact cursor.');
+      return json(this.catalog.legacyActivityRecovery(url.searchParams.get('cursor'),c.revision));
     }
     throw new ApiError("NOT_FOUND", "Route not found.", 404);
   }
@@ -1941,6 +2619,7 @@ export class Registry {
     path: string,
     b: Record<string, unknown>,
     c: Core,
+    resolutionIntent?:ResolutionIntent,
   ): unknown {
     const prefix = "/api/v1/admin/";
     if (path === prefix + 'legacy/reset') {
@@ -2176,8 +2855,7 @@ export class Registry {
       this.db.put("workspace/" + w.id, w);
       return a;
     }
-    const resolutionMatch =
-      /^\/api\/v1\/admin\/workspaces\/([a-zA-Z0-9_-]+)\/resolve$/.exec(path);
+    const resolutionMatch=resolutionAdminPath.exec(path);
     if (resolutionMatch) {
       fields(b, [
         "expectedRevision",
@@ -2191,21 +2869,19 @@ export class Registry {
       ]);
       const w = this.getWorkspace(resolutionMatch[1]!);
       const operationId = id(b.operationId);
-      const prior = this.db.get<{
-        resolvedByOperator:boolean;observedRevision:string;observedDigest:string;
-        evidence:string;epoch?:number;bindingRevision?:number;
-      }>("resolution/"+w.id+"/"+operationId);
+      const prior = this.db.get<ResolutionRecord>("resolution/"+w.id+"/"+operationId);
       if(prior){
         // The Registry can commit before the Workspace DO acknowledges.
         // A lost acknowledgement must be repairable without incrementing
         // the epoch again or treating a second request as a new resolution.
         if(b.acknowledgeUncertainty!==true || prior.epoch!==b.epoch ||
            prior.bindingRevision!==b.bindingRevision ||
-           prior.observedRevision!==b.observedRevision ||
-           prior.observedDigest!==b.observedDigest || prior.evidence!==b.evidence)
+           (prior.intent!==undefined&&prior.intent.expectedRevision!==b.expectedRevision) ||
+           prior.observedRevision.trim()!==b.observedRevision ||
+           prior.observedDigest!==b.observedDigest || prior.evidence.trim()!==b.evidence)
           throw new ApiError("CONFLICT","Prior resolution differs; inspect authoritative state.",409);
         return {workspaceId:w.id,operationId,epoch:b.epoch,
-          bindingRevision:b.bindingRevision,resolution:prior,workspaceRevision:w.revision};
+          bindingRevision:b.bindingRevision,resolution:resolutionEvidence(prior),workspaceRevision:w.revision};
       }
       revision(b.expectedRevision, w.revision);
       if (
@@ -2248,18 +2924,16 @@ export class Registry {
         const reserved = this.db.get<{ operationId: string }>(key);
         if (reserved?.operationId === operationId) this.db.delete(key);
       }
-      this.db.put("resolution/" + w.id + "/" + operationId, resolution);
+      this.db.put("resolution/" + w.id + "/" + operationId,{...resolution,intent:resolutionIntent});
       this.catalog.resolveActivity(w.id,operationId,resolution);
       const noticeKey = "terminal-notice/" + w.id + "/" + operationId,
-        notice = this.db.get<{
+        notice = this.db.get<TerminalResolutionClock&{
           phase: string;
           event?: Record<string, unknown>;
-          expires: number;
         }>(noticeKey);
       if (notice?.event) {
         notice.event.resolution = resolution;
-        notice.expires = Date.now() + 7 * 86400000;
-        this.db.put(noticeKey, notice);
+        this.db.put(noticeKey,resolutionNoticeClock(notice,resolution.timestamp+operationSummaryMs,true));
       }
       return {
         workspaceId: w.id,
@@ -2392,9 +3066,10 @@ export class Registry {
       revision(b.expectedRevision, g.revision);
       g.state = "revoked";
       g.revokedAt = Date.now();
+      if(g.sdkGrantId){g.sdkCleanupPending=true;g.sdkReconcileAt=g.revokedAt+1000;}
       g.revision++;
-      this.db.put("grant/" + g.id, g);
-      return g;
+      this.putGrant('grant/'+g.id,g);
+      return projectGrant(g,c.credentialEpoch);
     }
     m = /^\/api\/v1\/admin\/approvals\/([a-zA-Z0-9_-]+)\/decision$/.exec(path);
     if (m) {

@@ -18,7 +18,7 @@ export function createFirefoxManifest(version: string) {
     browser_specific_settings: {
       gecko: { id: FIREFOX_EXTENSION_ID, strict_min_version: "153.0" },
     },
-    permissions: ["storage", "tabs", "<all_urls>"],
+    permissions: ["storage", "tabs", "alarms", "<all_urls>"],
     web_accessible_resources: ["compute-worker.js"],
     background: { scripts: ["background.js"], persistent: false },
     browser_action: { default_title: "Perch MCP — manager" },

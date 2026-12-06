@@ -2,6 +2,394 @@
   "schemaVersion": 1,
   "cases": [
     {
+      "id": "STORE-003:stage-delta-bounds",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/binding-stage-delta.test.ts",
+      "name": "REM-R31 volatile stage assembly is ordered bounded scoped and restart-safe",
+      "description": "Check compact one-file deltas, exact ordering, bounded multipage initial stages, invalid references, incomplete and foreign assembly rejection, expiry and in-flight capacity."
+    },
+    {
+      "id": "STORE-003:stage-delta-transport",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R31 publication stages transport only bounded ordered file deltas and preserve exact retained metadata",
+      "description": "Reconstruct the original durable 1000-file stage from one changed path and ordered reuse ranges, verify exact stage and adoption digests, reject incomplete, foreign and stale assemblies, and retain unchanged publication authority."
+    },
+    {
+      "id": "STORE-003:bounded-root-pages",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R31 large root metadata pages pin exact pointer and authority without reading source chunks",
+      "description": "Read a 1000-file retained root exceeding the generic value bound in exact bounded pages, checking pointer, digest, scope, proof count, legacy preservation, and revocation without reading any file chunks."
+    },
+    {
+      "id": "OP-002:packaged-late-capacity",
+      "clauses": [
+        "OP-002"
+      ],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-completion-outbox.test.ts",
+      "name": "REM-R15 packaged Firefox retains the capacity-rejected original Save observation after revocation and restart",
+      "description": "Use real packaged Firefox and Worker to exhaust the actual 512 KiB late evidence allocation after original Save invocation, Pause and Grant revocation; verify explicit 429, exact rejected marker, unchanged primary and accepted bodies, and retained unacknowledged original-document body after restart."
+    },
+    {
+      "id": "OP-002:verify-late-retry-body",
+      "clauses": [
+        "OP-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R15 late retry verifies the retained body and outcome before acknowledging",
+      "description": "Corrupt retained body, scope and outcome metadata independently; reject exact retry without rewriting evidence, preserve a valid predecessor fallback, and keep unrelated Operations live."
+    },
+    {
+      "id": "OP-003:exclusive-completion-ack",
+      "clauses": [
+        "OP-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 completion acknowledgement must identify exactly one receipt disposition",
+      "description": "Reject contradictory and malformed exact-digest acknowledgements across restart; preserve the original body, and accept only the compatible canonical terminal or late observation disposition."
+    },
+    {
+      "id": "STORE-001:legacy-activity-recovery",
+      "clauses": ["STORE-001"],
+      "tier": "Integration",
+      "file": "tests/integration/activity-storage.test.ts",
+      "name": "REM-R57 explicit admin recovery returns retained legacy Activity separately from live native Activity",
+      "description": "Verify prepare and native paths, owner-only recovery access and the exact retained Activity bytes across cutover"
+    },
+    {
+      "id": "STORE-001:bounded-legacy-activity-recovery",
+      "clauses": ["STORE-001"],
+      "tier": "Unit",
+      "file": "tests/unit/registry-index-physical.test.ts",
+      "name": "REM-R57 bounded legacy Activity recovery pages retain malformed parts and reject stale cursors",
+      "description": "Read bounded original parts with zero writes, preserving malformed data while rejecting invalid and stale cursors"
+    },
+    {
+      "id": "SCOPE-007:background-release-confirmation",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-privileged-runtime.test.ts",
+      "name": "REM-R01 exact Port and explicit teardown share a failed release acknowledgement",
+      "description": "Propagate unavailable and negative Gateway releases when the Port callback wins the original teardown race"
+    },
+    {
+      "id": "SCOPE-007:failed-suppression-ack",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-privileged-runtime.test.ts",
+      "name": "REM-R01 a failed suppression acknowledgement leaves exact Port release active",
+      "description": "Release the original exact lease when the old Port disconnects after acknowledgement delivery fails"
+    },
+    {
+      "id": "COMPUTE-003:cached-read-authority",
+      "clauses": ["COMPUTE-003"],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "REM-R31 cached compute reads use the local lease and still require fresh authority for output",
+      "description": "Compare authority checks for one and 100 cached reads and reject output after revocation"
+    },
+    {
+      "id": "COMPUTE-003:packaged-cached-read-proofs",
+      "clauses": ["COMPUTE-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-compute-byte-frames.test.ts",
+      "name": "REM-R31 packaged cached compute reads do not request a storage proof for every guest read",
+      "description": "Count actual Gateway storage-scope calls while the packaged Firefox guest reads the same file one and 100 times"
+    },
+    {
+      "id": "OP-003:completion-summary-recovery",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 restart retains a compacted receipt whose acknowledgement is malformed",
+      "description": "Retain the compacted receipt through a malformed persisted digest and a missing journal without resubmitting its effect"
+    },
+    {
+      "id": "OP-003:terminal-overflow-legacy",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R16 legacy historical overflow drains and preserves already promised completion",
+      "description": "Drain a historical legacy backlog across restart while retaining a real pending completion and denying new work"
+    },
+    {
+      "id": "OP-003:terminal-overflow-native",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R16 native historical overflow drains and preserves already promised completion",
+      "description": "Drain a historical native backlog across restart while retaining a real pending completion and denying new work"
+    },
+    {
+      "id": "OP-003:terminal-capacity-legacy",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R16 legacy terminal capacity reserves the last slot at admission",
+      "description": "Complete a promised Operation after 127 dropped acknowledgements and admit the denied key after the legacy outbox drains"
+    },
+    {
+      "id": "OP-003:terminal-capacity-native",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R16 native terminal capacity reserves the last slot at admission",
+      "description": "Complete a promised Operation after 127 dropped acknowledgements and admit the denied key after the native outbox drains"
+    },
+    {
+      "id": "OP-003:hold-capacity-legacy",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R16 legacy retains potential Hold capacity through restart, settlement and resolution",
+      "description": "Verify restart, exact reservation conversion and independent terminal capacity in the legacy index"
+    },
+    {
+      "id": "OP-003:hold-capacity-native",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R16 native retains potential Hold capacity through restart, settlement and resolution",
+      "description": "Verify restart, exact reservation conversion and independent terminal capacity in the native index"
+    },
+    {
+      "id": "OP-003:sealed-plan-hold-policy",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/optimization-faults.test.ts",
+      "name": "REM-R09 read-only uncertainty remains available while the original Hold policy permits a replacement writer",
+      "description": "Preserve the exact read receipt and Activity while the Workspace and Registry permit a replacement lease and a new authorized write"
+    },
+    {
+      "id": "OP-001:sealed-plan-effect-risk",
+      "clauses": ["OP-001"],
+      "tier": "Unit",
+      "file": "tests/unit/effect-plan.test.ts",
+      "name": "REM-R09 the sealed plan separates read-only, transient viewport and mutation risk",
+      "description": "Derive effect risk from capture, viewport, compute, preview, publication and mixed action plans"
+    },
+    {
+      "id": "OP-006:exposed-hold-restart",
+      "clauses": ["OP-003", "OP-006"],
+      "tier": "Integration",
+      "file": "tests/integration/optimization-faults.test.ts",
+      "name": "REM-R09 a possibly exposed mutation retains its original hold after a cold deadline",
+      "description": "Verify possible exposure and the original generator reservation across Workerd restart and exact expiry"
+    },
+    {
+      "id": "OP-006:uncertain-dispatch-witness",
+      "clauses": ["OP-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R09 uncertain terminal notices retain the consumed dispatch witness without resolving the Hold",
+      "description": "Check the exact original permit and terminal receipt digest survive Registry restart without disclosing the retained witness through Activity."
+    },
+    {
+      "id": "OP-002:owner-export-late-body",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-recovery-handler.test.ts",
+      "name": "REM-R15 only the operator can export the original unacknowledged late body",
+      "description": "Export the exact retained late body after Gateway capacity rejection with verified scope and digest, while excluding signing credentials and denying a content sender"
+    },
+    {
+      "id": "OP-002:canonical-retention-clock",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/workspace-native.test.ts",
+      "name": "REM-R15 canonical terminal and exact resolution clocks govern ordinary retention",
+      "description": "Check exact ten-minute and seven-day boundaries in both Workspace storage modes with protected evidence retained through resolution"
+    },
+    {
+      "id": "OP-002:retention-clock-predecessor",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R15 a prepared predecessor re-verifies retention clocks before native cutover",
+      "description": "Restart a prepared migration with earlier clock projections, compare exact canonical bytes and preserve uncertain records with missing proof"
+    },
+    {
+      "id": "OP-002:retired-summary-original-key",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R11 a retired summary preserves its exact phase without inferring one for a legacy key",
+      "description": "Replay a retired summary and a pre-migration key under both storage authorities while verifying the original admission, exact known phase and no new dispatch"
+    },
+    {
+      "id": "OP-002:recovered-outbox-late-evidence",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 original document can deliver a later verified receipt without replacing recovery evidence",
+      "description": "Retain the primary journal and require the original document, an exact segment history and a matching observation digest across capacity rejection and restart"
+    },
+    {
+      "id": "OP-002:append-only-late-evidence",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-running-ack.test.ts",
+      "name": "REM-R15 late contradictions survive exact retries, restart and UTF-8 evidence exhaustion",
+      "description": "Retain success and rejection in both orders across restart, preserve canonical UNKNOWN, and expose observation bodies only through exact administrator recovery."
+    },
+    {
+      "id": "OP-002:late-evidence-capacity",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R15 reservations isolate late bodies and preserve legacy evidence with recovery backpressure",
+      "description": "Reserve independent Workspace capacity and prove that only exact resolution releases effect backpressure without removing retained evidence"
+    },
+    {
+      "id": "OP-002:predecessor-late-evidence",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-running-ack.test.ts",
+      "name": "REM-R15 predecessor late observations are inventoried and exportable without a new receipt",
+      "description": "Import predecessor observations under both canonical authorities across restart and transaction failure, then recover the exact Unicode bytes without rewriting the terminal receipt."
+    },
+    {
+      "id": "OP-002:predecessor-evidence-capacity",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R15 a full evidence allocation preserves the predecessor body and its compatible recovery reader",
+      "description": "Refuse a second copy beyond the byte allocation and preserve the original predecessor pointer and independently accepted late body."
+    },
+    {
+      "id": "OP-002:exact-private-import-recovery",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R13 private import recovery credits only the original verified publication journal",
+      "description": "Lose the staged terminal write after verified publication, reject unattributed evidence and recover the original revision without repeating publication"
+    },
+    {
+      "id": "OP-002:operator-effect-progress",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R13 operator restore preserves partial and uncertain effects with their fixed causes",
+      "description": "Check the original restore receipt for partial publication, storage uncertainty and a fault after invocation"
+    },
+    {
+      "id": "OP-002:operator-import-non-invocation",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R13 a staged private import reopens only after independently proven non-invocation",
+      "description": "Retain uncertain or verified partial publication under the staged intent and verify storage of its exact Binding identity"
+    },
+    {
+      "id": "OP-002:native-save-cause",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/browser-core.test.ts",
+      "name": "REM-R13 a native Save challenge or conflict retains its cause and never replays",
+      "description": "Keep the original checkpoint, diagnostic cause and uncertain effect after one native invocation"
+    },
+    {
+      "id": "OP-002:controller-save-cause",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R13 the Controller keeps a fixed Save cause alongside the uncertain terminal receipt",
+      "description": "Project the fixed provider challenge alongside the original uncertain terminal outcome"
+    },
+    {
+      "id": "OP-002:verified-effect-after-fault",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R12 the Controller preserves a verified private write through receipt and output faults",
+      "description": "Verify stored bytes, one publication and the original planned revision when terminal formatting or receipt persistence fails"
+    },
+    {
+      "id": "OP-002:verified-native-receipt-readback",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/browser-core.test.ts",
+      "name": "REM-R12 native readback keeps the verified receipt through a second lost acknowledgement",
+      "description": "Lose the native reply and then lose the verified terminal journal write or its acknowledgement. Check the original bytes and checkpoint and exclude effect replay."
+    },
+    {
+      "id": "OP-002:verified-save-receipt",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/browser-core.test.ts",
+      "name": "REM-R12 verified Save retains its exact saved revision across terminal receipt faults",
+      "description": "Lose the terminal Save journal write or its acknowledgement after exact independent readback. Verify the retained checkpoint and one invocation."
+    },
+    {
+      "id": "OP-002:untrusted-effect-code",
+      "clauses": ["OP-002"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R12 untrusted compute errors cannot claim a privileged effect before publication",
+      "description": "Confirm that staging and spoofed effect codes cannot publish bytes or classify an actual effect"
+    },
+    {
+      "id": "OP-001:composite-segment-history",
+      "clauses": ["OP-001"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 mixed batch permit history cannot advance on cross-action substitutions",
+      "description": "Compare Registry permit records through a mixed batch and reject substitutions at each action boundary"
+    },
+    {
+      "id": "STORE-002:activity-high-watermark",
+      "clauses": ["STORE-002"],
+      "tier": "Unit",
+      "file": "tests/unit/activity-storage.test.ts",
+      "name": "REM-R56 Activity backfill keeps its original high-watermark while terminal appends and resolutions continue",
+      "description": "Compare exact effective Activity across a bounded migration with continuing writes and 0 to 100,000 retained rows"
+    },
+    {
+      "id": "STORE-002:activity-capture-restart",
+      "clauses": ["STORE-002"],
+      "tier": "Unit",
+      "file": "tests/unit/activity-storage.test.ts",
+      "name": "REM-R56 every migration stage rolls back on interruption and valid-looking delta corruption blocks cutover",
+      "description": "Verify durable progress after simulated interrupted transactions and reject a same-length retained delta change"
+    },
+    {
+      "id": "STORE-002:activity-untracked-writer",
+      "clauses": ["STORE-002"],
+      "tier": "Unit",
+      "file": "tests/unit/activity-storage.test.ts",
+      "name": "an untracked legacy write blocks cutover while preserving original and current bytes",
+      "description": "Preserve both raw source versions and require explicit restart after an untracked legacy mutation"
+    },
+    {
+      "id": "STORE-002:activity-admission-drain",
+      "clauses": ["STORE-002"],
+      "tier": "Unit",
+      "file": "tests/unit/activity-storage.test.ts",
+      "name": "REM-R56 Registry admission drains while previously admitted terminal notices stay writable",
+      "description": "Verify the persisted admission gate, terminal delivery, result authorization and exact cutover"
+    },
+    {
+      "id": "STORE-002:prepared-activity-pristine-workspaces",
+      "clauses": ["STORE-002"],
+      "tier": "Unit",
+      "file": "tests/unit/activity-storage.test.ts",
+      "name": "REM-R56 prepared Activity drains once when populated Workspaces include verified never-bound records",
+      "description": "Use a bounded canonical check for never-bound Workspaces and verify that detached or previously bound Workspaces still reserve completion capacity."
+    },
+    {
       "id": "AUTH-001:access-lifetime",
       "clauses": [
         "AUTH-001"
@@ -134,7 +522,8 @@
     {
       "id": "AUTH-002:development-profile",
       "clauses": [
-        "AUTH-002"
+        "AUTH-002",
+        "INV-001"
       ],
       "tier": "Integration",
       "file": "tests/integration/assignment-contract.test.ts",
@@ -142,9 +531,244 @@
       "description": "Verify explicit Development permissions and separate effect opt-ins; no silent widening of existing Grants."
     },
     {
-      "id": "AUTH-003:revocation",
+      "id": "AUTH-003:admitted-segment-intent",
       "clauses": [
         "AUTH-003"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 ordered admitted read-view intents and invocation counts fence segment consumption",
+      "description": "Verify exact admitted read-view digest, action order and non-advancement after denial"
+    },
+    {
+      "id": "AUTH-003:issued-segment-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R08 the Registry clamps the original segment to its exact shorter lease",
+      "description": "Verify the original Registry segment window uses the shorter lease deadline"
+    },
+    {
+      "id": "AUTH-003:local-segment-cancellation",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/segment-invocation.test.ts",
+      "name": "REM-R08 the final synchronous invocation rechecks cancellation and the acquisition budget",
+      "description": "Verify the invocation fence checks the current operation immediately before consumption"
+    },
+    {
+      "id": "AUTH-003:seal-original-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R08 the Controller anchors the original window before hashing the staged publication seal",
+      "description": "Delay seal hashing across a shorter original permit window while the wall clock rolls back."
+    },
+    {
+      "id": "AUTH-003:missing-original-issuance",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R08 a compatibility receipt without its original issuance cannot authorize an invocation",
+      "description": "Reject an expiry-only compatibility reply without invoking the effect."
+    },
+    {
+      "id": "AUTH-003:recover-original-segment",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R08 recovery after possible invocation never acquires another segment",
+      "description": "Lose terminal persistence or acknowledgement and compare the retained segment and invocation count across recovery."
+    },
+    {
+      "id": "AUTH-003:local-segment-deadline",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/segment-invocation.test.ts",
+      "name": "REM-R08 original segment authority expires at five seconds across wall-clock rollback",
+      "description": "Verify the original segment authority expires on time and may be spent only once"
+    },
+    {
+      "id": "AUTH-003:local-segment-identity",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/segment-invocation.test.ts",
+      "name": "REM-R08 an original permit preserves its full scope and cannot be consumed by another effect kind",
+      "description": "Verify that invocation checks the frozen admitted identity and effect kind"
+    },
+    {
+      "id": "AUTH-003:post-capture-authority",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-grant-return.test.ts",
+      "name": "REM-R08 capture revalidates the original permit without reacquiring after Firefox pixels",
+      "description": "Verify the post-pixel Grant and scope checks do not request another segment"
+    },
+    {
+      "id": "AUTH-003:post-capture-deadline",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-grant-return.test.ts",
+      "name": "REM-R08 post-capture readback cannot extend the original five-second window",
+      "description": "Verify that the original elapsed deadline fences pixel disclosure during final Grant revalidation"
+    },
+    {
+      "id": "AUTH-003:post-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R08 POST cannot dispatch after its original deadline or cancellation",
+      "description": "Count native fetch invocations and compare local destination bytes across the exact deadline"
+    },
+    {
+      "id": "FS-003:private-manifest-authority",
+      "clauses": ["FS-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R31 manifest snapshots bound metadata and require the current original Operation twice",
+      "description": "Verify a bounded metadata page, zero chunk reads and denial on root change or revocation"
+    },
+    {
+      "id": "FS-003:private-manifest-cursor",
+      "clauses": ["FS-003"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R31 listing pins the verified snapshot cursor and preserves an existing legacy cursor",
+      "description": "Verify exact continuation across both cursor formats and reject a replaced manifest"
+    },
+    {
+      "id": "FS-001:private-range-original-manifest",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R31 a private Base64 read pins one manifest without loading it into the editor",
+      "description": "Check that private ranges and missing file receipts share one verified manifest without an editor manifest read"
+    },
+    {
+      "id": "AUTH-003:save-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/browser-core.test.ts",
+      "name": "REM-R08 Save rechecks the original window after the final scope proof",
+      "description": "Count native Save calls and verify the saved base and original durable checkpoint"
+    },
+    {
+      "id": "AUTH-003:preview-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "REM-R08 the native preview command uses the original window through its final scope proof",
+      "description": "Observe the bound native evaluate request across the exact deadline"
+    },
+    {
+      "id": "PREVIEW-005:restore-original-window",
+      "clauses": ["PREVIEW-005"],
+      "tier": "Unit",
+      "file": "tests/unit/execution-native-preview.test.ts",
+      "name": "REM-R08 a verified refresh restores its viewport only within the original segment window",
+      "description": "Observe an attested reload, actual iframe geometry and one spent original permit"
+    },
+    {
+      "id": "AUTH-003:local-native-publication-deadline",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R08 native publication rechecks the segment immediately after the durable dispatch await",
+      "description": "Verify expiry during native dispatch journaling preserves evidence and prevents the setter"
+    },
+    {
+      "id": "AUTH-003:local-scratch-publication-deadline",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R08 expired scratch publication leaves staged bytes and the original pointer",
+      "description": "Verify staged scratch bytes survive expiry before publication and the pointer stays unchanged"
+    },
+    {
+      "id": "AUTH-003:private-compute-seal",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/private-compute.test.ts",
+      "name": "REM-R07 restricted publication rechecks the independently sealed exact byte set",
+      "description": "Verify the privileged broker binds staging, chunk transfer and publication to the same byte set"
+    },
+    {
+      "id": "AUTH-003:privileged-capture-deadline",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-capture-service.test.ts",
+      "name": "REM-R08 the privileged capture retains one flight and rejects expiry during final authorization",
+      "description": "Verify a shared capture flight and refuse a late authorization before Firefox acquires pixels"
+    },
+    {
+      "id": "AUTH-003:privileged-publication-window",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/private-compute.test.ts",
+      "name": "REM-R08 the privileged root transaction rejects a queued publication after its original window",
+      "description": "Verify the privileged publication rejects a changed window and preserves evidence when its transaction expires"
+    },
+    {
+      "id": "AUTH-003:queued-firefox-publication",
+      "clauses": ["AUTH-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-transaction-fence.test.ts",
+      "name": "REM-R08 Firefox expires the original publication permit inside a queued strict transaction",
+      "description": "Verify Firefox rejects a real queued strict transaction after the original permit expires"
+    },
+    {
+      "id": "AUTH-003:ordinary-root-publication-fence",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R08 the ordinary root broker retains the original publication fence while storage is queued",
+      "description": "Reject missing, substituted and expired root claims while retaining the prior pointer and original stage"
+    },
+    {
+      "id": "AUTH-003:restricted-compute-prestage",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/private-compute.test.ts",
+      "name": "REM-R08 restricted compute stages under the admitted read-view and publishes only after its exact permit",
+      "description": "Verify restricted staging needs a distinct exact publication permit and cannot downgrade its seal"
+    },
+    {
+      "id": "AUTH-003:restricted-local-prestage",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/private-write.test.ts",
+      "name": "RestrictedPrivateWrite validates local bytes before a publication window and cannot replace that window",
+      "description": "Require the exact prior effect, a complete immutable stage, and the original next publication permit"
+    },
+    {
+      "id": "AUTH-003:restricted-import-scope",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/private-write.test.ts",
+      "name": "REM-R07 restricted import stages only selected source and its matching immutable copy",
+      "description": "Reject foreign Slugs, extra source, missing metadata, split revisions and differing archive digests"
+    },
+    {
+      "id": "AUTH-003:result-publication-binding",
+      "clauses": ["AUTH-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 public import permits seal exact admitted results and retain the original privileged proof",
+      "description": "Verify that denied result claims leave the original sequence available and retain the exact privileged proof"
+    },
+    {
+      "id": "AUTH-003:compact-result-publication",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/effect-plan.test.ts",
+      "name": "REM-R07 compact import proofs fit the segment limit and reconstruct every admitted digest",
+      "description": "Reconstruct a full size import proof within the existing segment request limit"
+    },
+    {
+      "id": "AUTH-003:revocation",
+      "clauses": [
+        "AUTH-003",
+        "INV-003"
       ],
       "tier": "Integration",
       "file": "tests/integration/remediation-scoped-authorize.test.ts",
@@ -152,10 +776,51 @@
       "description": "Integration conformance verification for AUTH-003:revocation"
     },
     {
+      "id": "AUTH-003:preview-intent-binding",
+      "clauses": ["AUTH-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 negotiated preview permits bind the admitted action and exact invocation before sequence consumption",
+      "description": "Verify immutable preview scope and unchanged sequence after substituted commands, documents and source revisions"
+    },
+    {
+      "id": "AUTH-003:preview-intent-compatibility",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/effect-plan.test.ts",
+      "name": "REM-R07 preview intent binds the selected code and result path only on a supporting peer",
+      "description": "Verify the negotiated deterministic intent and preserve the original wire boundary on earlier peers"
+    },
+    {
+      "id": "AUTH-003:file-publication-binding",
+      "clauses": ["AUTH-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 file publication rejects substituted paths and bytes without consuming the original sequence",
+      "description": "Verify the exact admitted destination, staged digest, original sequence and returned publication seal"
+    },
+    {
+      "id": "AUTH-003:grouped-file-publication",
+      "clauses": ["AUTH-003"],
+      "tier": "Unit",
+      "file": "tests/unit/effect-plan.test.ts",
+      "name": "REM-R07 grouped file publication preserves the final byte identity and the admitted transfer handle",
+      "description": "Verify renamed staged bytes, omitted no-op removals, duplicate paths and exact transfer identity"
+    },
+    {
+      "id": "AUTH-003:staged-compute-action",
+      "clauses": ["AUTH-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 staged compute publication seals admitted paths after the same action read-view",
+      "description": "Verify negotiated action order, declared destinations and the staged publication seal"
+    },
+    {
       "id": "AUTH-004:original-scope",
       "clauses": [
         "AUTH-004",
-        "ID-002"
+        "ID-002",
+        "INV-001"
       ],
       "tier": "Integration",
       "file": "tests/integration/result-scope-v2.test.ts",
@@ -171,6 +836,134 @@
       "file": "tests/integration/remediation-status.test.ts",
       "name": "F10 v2 workspace_status is scope-safe and distinguishes heartbeat from source verification",
       "description": "Integration conformance verification for AUTH-005:target-discovery-honesty"
+    },
+    {
+      "id": "AUTH-006:provisional-grant-expiry",
+      "clauses": [
+        "AUTH-006"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 an abandoned pre-SDK authorization reservation expires after restart and recovers quota",
+      "description": "Lose the committed reservation acknowledgement before SDK issuance and exercise the real Registry alarm and quota recovery."
+    },
+    {
+      "id": "AUTH-006:malformed-v2-grant",
+      "clauses": [
+        "AUTH-006"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 an invalid finite v2 Grant is denied and retained outside the active quota",
+      "description": "Verify a finite v2 lifetime denies SDK access, frees active quota and remains inspectable after maintenance."
+    },
+    {
+      "id": "AUTH-006:sdk-exchange-seal",
+      "clauses": [
+        "AUTH-006"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 the cold alarm seals a persisted SDK exchange after its first lifecycle callback failed",
+      "description": "Reject early delivery, inspect both SDK writes after restart and seal the original generation without exchanging the code again."
+    },
+    {
+      "id": "AUTH-006:sdk-revocation-fence",
+      "clauses": [
+        "AUTH-006"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 verified refresh revocation commits the Registry fence before SDK cleanup",
+      "description": "Check access-only and unknown tokens, inject a failed revocation fence, and distinguish canonical revocation from SDK cleanup."
+    },
+    {
+      "id": "AUTH-006:sdk-code-replay-fence",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 verified code replay fences the original Grant before SDK cleanup and recovers a lost acknowledgement",
+      "description": "Inject failures before the Registry fence and after SDK deletion, then verify restart recovery for the original Grant"
+    },
+    {
+      "id": "AUTH-006:grant-quota-race",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 pending codes do not consume consent and concurrent SDK exchanges reserve the one active slot",
+      "description": "Verify concurrent real SDK exchanges respect active consent capacity independently of pending codes"
+    },
+    {
+      "id": "AUTH-006:grant-quota-backfill",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 bounded Grant quota projection resumes after a cold Registry restart and follows older writes",
+      "description": "Verify bounded durable quota projection and older-writer reconciliation against canonical Grants"
+    },
+    {
+      "id": "AUTH-006:abandoned-code-capacity",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 the cold alarm reclaims one hundred abandoned code reservations without accepting the old code",
+      "description": "Verify a cold alarm reclaims 100 expired authorization reservations without restoring consent"
+    },
+    {
+      "id": "AUTH-006:grant-quota-classification",
+      "clauses": ["AUTH-006"],
+      "tier": "Unit",
+      "file": "tests/unit/oauth-lifetime.test.ts",
+      "name": "REM-R23 quota separates provisional codes, in-flight exchange reservations and sealed consent",
+      "description": "Verify Grant quota classification retains exact Epoch and distinguishes provisional and durable states"
+    },
+    {
+      "id": "AUTH-006:initial-sdk-put-boundaries",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 ambiguous initial SDK puts retain their authority fence and require positive reconciliation",
+      "description": "Inject Registry exchange-start and all four SDK Grant and token write failures with real restart reconciliation"
+    },
+    {
+      "id": "AUTH-006:refresh-sdk-put-boundaries",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 refresh write interruption leaves the same consent recoverable through the pinned SDK",
+      "description": "Inject failure before and after the pinned SDK writes the Grant and access token during refresh"
+    },
+    {
+      "id": "AUTH-006:grant-lifecycle-deadlines",
+      "clauses": ["AUTH-006"],
+      "tier": "Unit",
+      "file": "tests/unit/oauth-lifetime.test.ts",
+      "name": "REM-R23 Grant lifecycle deadlines keep pending authority, retention and SDK repair separate",
+      "description": "Derive independent deadlines while retaining unresolved Grant and recovery metadata"
+    },
+    {
+      "id": "AUTH-006:grant-lifecycle-authority",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 current SDK authority denies provisional and unsealed Grants while preserving pre-hook consent",
+      "description": "Check both authorization paths after cold restart and compare untouched SDK records before exercising compatible refresh."
+    },
+    {
+      "id": "AUTH-006:grant-lifecycle-schedule",
+      "clauses": ["AUTH-006"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R23 the due projection survives cold replay and independently discovers reservations from older writers",
+      "description": "Advance a bounded lifecycle cursor across restart and reclaim only the eligible reservation from an older writer"
+    },
+    {
+      "id": "AUTH-006:approval-allocation-scope",
+      "clauses": ["AUTH-006"],
+      "tier": "Unit",
+      "file": "tests/unit/oauth-approval-admission.test.ts",
+      "name": "REM-R29 approval admission retains bounded client and origin counts through a fixed TTL",
+      "description": "Verify client, origin and installation limits, bounded identifiers, classified backoff and expiration"
     },
     {
       "id": "AUTH-006:code-expiry",
@@ -240,6 +1033,16 @@
       "description": "Integration conformance verification for AUTH-007:grant-presentation"
     },
     {
+      "id": "AUTH-001:mixed-consent-restart",
+      "clauses": [
+        "AUTH-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R25 mixed persisted consent retains lifetime and audience across rollout restarts and pause",
+      "description": "Verify mixed durable OAuth consent, SDK expiry, audience and refresh through rollout switches and pause"
+    },
+    {
       "id": "AUTH-007:persistent-renewal",
       "clauses": [
         "AUTH-001",
@@ -269,6 +1072,14 @@
       "file": "tests/integration/conformance-obligations.test.ts",
       "name": "AUTH-007:revoke-uncertain",
       "description": "Integration conformance obligation for AUTH-007:revoke-uncertain"
+    },
+    {
+      "id": "AUTH-008:approval-allocation-and-completion",
+      "clauses": ["AUTH-008"],
+      "tier": "Integration",
+      "file": "tests/integration/oauth-approval-admission.test.ts",
+      "name": "REM-R29 exact pending forms survive allocation saturation and completion emits zero CORS",
+      "description": "Verify cold duplicate reuse, successful completion under saturation, canonical issuer and zero CORS on completion"
     },
     {
       "id": "AUTH-008:approval-lifecycle",
@@ -301,6 +1112,38 @@
       "description": "Integration conformance obligation for AUTH-008:recovery-rotation"
     },
     {
+      "id": "AUTH-008:mixed-credential-recovery",
+      "clauses": ["AUTH-008"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R24 authorized recovery atomically fences real legacy and v2 Grants and retains their consent",
+      "description": "Verify recovery rollback, mixed SDK Grant revocation, original consent and lease receipt preservation"
+    },
+    {
+      "id": "AUTH-008:historical-recovery-repair",
+      "clauses": ["AUTH-008"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-oauth-persistence.test.ts",
+      "name": "REM-R24 historical recovery repairs only proven superseded metadata in restartable bounded batches",
+      "description": "Verify restart, injected batch failure, replay and retained Grant, credential and SDK evidence"
+    },
+    {
+      "id": "AUTH-008:recovery-grant-presentation",
+      "clauses": ["AUTH-008"],
+      "tier": "Integration",
+      "file": "tests/integration/grant-revocation-ui.test.ts",
+      "name": "REM-R24 Grant history shows superseded and unverified epochs without claiming active consent",
+      "description": "Verify that historical Grants remain inspectable and accurately show denied authorization"
+    },
+    {
+      "id": "AUTH-008:recovery-notification-fence",
+      "clauses": ["AUTH-008"],
+      "tier": "Integration",
+      "file": "tests/integration/push-notifications.test.ts",
+      "name": "REM-R24 credential recovery invalidates an issued notification ticket before socket allocation",
+      "description": "Verify an already issued notification ticket fails after recovery without allocating a socket"
+    },
+    {
       "id": "CAP-001:acquisition-failure-release",
       "clauses": [
         "CAP-001"
@@ -323,6 +1166,7 @@
     {
       "id": "CAP-001:original-permit",
       "clauses": [
+        "AUTH-003",
         "CAP-001"
       ],
       "tier": "Integration",
@@ -594,6 +1438,30 @@
       "description": "Qualify all advertised codecs and actual Firefox capture, including decoded pixels, size and metadata, before release."
     },
     {
+      "id": "CAP-003:png-quality-admission",
+      "clauses": ["CAP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R27 invalid PNG quality is rejected before creating a capture Operation or segment",
+      "description": "Verify that neither a standalone nor a batch invalid capture admits an Operation or exposes browser work"
+    },
+    {
+      "id": "MCP-001:shared-semantic-validation",
+      "clauses": ["MCP-001"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R27 standalone, batch and browser validation agree on policy-independent input errors",
+      "description": "Verify shared URL, path, byte and capture checks before browser invocation"
+    },
+    {
+      "id": "MCP-001:canonical-input-branches",
+      "clauses": ["MCP-001"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R27 advertised capture and discovery branches agree with runtime validation",
+      "description": "Validate advertised MCP input against the pinned SDK and the canonical runtime schemas"
+    },
+    {
       "id": "CAP-003:png-integrity",
       "clauses": [
         "CAP-003"
@@ -702,6 +1570,14 @@
       "file": "tests/integration/image-transfer.test.ts",
       "name": "actual local SQLite gateway transfers >512 KiB image through bounded lease requests and enforces read scope",
       "description": "Integration conformance verification for CAP-004:wire-chunks"
+    },
+    {
+      "id": "COMPUTE-001:closed-scoped-guest",
+      "clauses": ["COMPUTE-001"],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "REM-R48 scoped QuickJS exposes only declared file actions and removes dynamic constructor access",
+      "description": "Verify scoped actions, unforgeable broker outcomes, and no dynamic compiler or write-only metadata access"
     },
     {
       "id": "COMPUTE-001:broker-reply-failure",
@@ -1081,6 +1957,14 @@
       "description": "Verify actual packaged Firefox Worker startup, CSP/WASM initialization, independent interruption, bounds and isolation; synthetic Node Worker does not satisfy this case."
     },
     {
+      "id": "COMPUTE-004:scoped-source-limits",
+      "clauses": ["COMPUTE-004"],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "REM-R48 scoped compute enforces both source code-unit and UTF-8 limits before the broker opens",
+      "description": "Check both supported script length boundaries across the public parser and guest engine"
+    },
+    {
       "id": "COMPUTE-004:uncatchable-budget",
       "clauses": [
         "COMPUTE-004"
@@ -1109,6 +1993,14 @@
       "file": "tests/integration/conformance-obligations.test.ts",
       "name": "FETCH-001:gateway-policy",
       "description": "Integration conformance obligation for FETCH-001:gateway-policy"
+    },
+    {
+      "id": "FETCH-001:governed-permissions",
+      "clauses": ["FETCH-001"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R28 governed retrieval checks all permission intersections before storage or network access",
+      "description": "Verify GET and POST consent by destination and that denied requests have no read or network capability"
     },
     {
       "id": "FETCH-001:network-denial",
@@ -1151,6 +2043,38 @@
       "description": "Unit conformance verification for FETCH-002:post-uncertainty"
     },
     {
+      "id": "FETCH-002:accepted-post-phase",
+      "clauses": ["FETCH-002"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R12 confirmed POST response survives body, formatting and receipt faults without replay",
+      "description": "Preserve the accepted response through body rejection, receipt failure, encoding failure and hash failure"
+    },
+    {
+      "id": "FETCH-002:retained-post-receipt",
+      "clauses": ["FETCH-002"],
+      "tier": "Unit",
+      "file": "tests/unit/operation-journal-access.test.ts",
+      "name": "REM-R12 journal retains one verified response for the original public POST segment",
+      "description": "Keep the original response immutable and deny observations without its retained public POST segment"
+    },
+    {
+      "id": "FETCH-002:packaged-governed-retrieval",
+      "clauses": ["FETCH-002", "FETCH-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-governed-retrieval.test.ts",
+      "name": "REM-R70 packaged Firefox performs approved public GET, POST and read-only import with independent payload readback",
+      "description": "Verify approved HTTPS GET publication, the original POST receipt without replay, and stable public source import against the isolated fixture server."
+    },
+    {
+      "id": "FETCH-002:packaged-revoked-retrieval",
+      "clauses": ["FETCH-002"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-governed-retrieval.test.ts",
+      "name": "REM-R70 revocation during a real fixture GET fences its native file publication",
+      "description": "Revoke the original Grant while the browser is waiting for the fixture GET response, then verify the original terminal outcome and the absence of a native file write."
+    },
+    {
       "id": "FETCH-003:gateway-import",
       "clauses": [
         "FETCH-003"
@@ -1181,6 +2105,38 @@
       "description": "Integration conformance obligation for FS-001:gateway-bytes"
     },
     {
+      "id": "FS-001:raw-native-manifest-evidence",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/native-realm-recovery.test.ts",
+      "name": "REM-R43 owned native inspection exports original malformed manifest code units without reading or mutating files",
+      "description": "Preserve the exact observed invalid listing and reject export if ownership or native identity changes"
+    },
+    {
+      "id": "FS-001:canonical-native-manifest",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/native-realm-recovery.test.ts",
+      "name": "REM-R43 native snapshots and selected reads use the same normalized source manifest",
+      "description": "Verify ordering and representation stability, zero-byte readback, malformed source evidence and bounded path checks"
+    },
+    {
+      "id": "FS-001:canonical-public-manifest",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/public-generator.test.ts",
+      "name": "REM-R43 public source compares normalized manifest forms and rejects malformed evidence before asset reads",
+      "description": "Verify stable public source identity, exact bytes and rejection before retrieval of malformed assets"
+    },
+    {
+      "id": "FS-001:guest-source-validation",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/remediation-compute.test.ts",
+      "name": "REM-R43 guest text and file paths reject malformed input before any publication",
+      "description": "Verify malformed surrogate and path rejection, the 512-character boundary and valid supplementary text"
+    },
+    {
       "id": "FS-001:invalid-paths",
       "clauses": [
         "FS-001"
@@ -1189,6 +2145,22 @@
       "file": "tests/unit/browser-core.test.ts",
       "name": "unsafe paths, Unicode aliases and casing collisions rejected before effect",
       "description": "Unit conformance verification for FS-001:invalid-paths"
+    },
+    {
+      "id": "FS-001:private-range-bounds",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R31 Base64 byte ranges verify only intersecting chunks and keep the original manifest reader",
+      "description": "Read two exact physical chunks out of a 16 MiB file and 1,000 entries."
+    },
+    {
+      "id": "FS-001:private-range-proof",
+      "clauses": ["FS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R31 the range broker verifies exactly two fresh proofs and discloses no bytes after revocation",
+      "description": "Count fresh proofs and verify that early and late revocation disclose no range bytes."
     },
     {
       "id": "FS-002:atomic-preflight",
@@ -1326,12 +2298,61 @@
         "FETCH-002",
         "FETCH-003",
         "FS-002",
+        "FS-003",
         "FS-005"
       ],
       "tier": "Browser",
       "file": "tests/browser/firefox-obligations.test.ts",
       "name": "FS-002/FS-005/FETCH-002/FETCH-003 packaged inline write, chunked transfer, readback and unapproved/imports guards",
       "description": "Packaged Firefox verification for FS-005:packaged-transfer"
+    },
+    {
+      "id": "FS-005:original-chunk-expiry",
+      "clauses": ["FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R30 the original transfer expires after chunk quota reads despite a backward wall jump",
+      "description": "Reject after quota read with the original metadata and no new bytes."
+    },
+    {
+      "id": "FS-005:queued-chunk-expiry",
+      "clauses": ["FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R30 private chunk transactions compose fresh Operation proof with original stage expiry",
+      "description": "Independently verify proof and expiry inside the queued chunk mutation."
+    },
+    {
+      "id": "FS-005:original-native-expiry",
+      "clauses": ["FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R30 expiry after durable native dispatch leaves an exact rejection with no native setter",
+      "description": "Observe the live permit and durable dispatch marker, then expire only the original transfer."
+    },
+    {
+      "id": "FS-005:original-scratch-expiry",
+      "clauses": ["FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R30 the root broker atomically binds scratch publication to the original live transfer",
+      "description": "Reject foreign, expired or changed transfer metadata and accept the exact compatible commit."
+    },
+    {
+      "id": "FS-005:strict-scratch-expiry",
+      "clauses": ["FS-005"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-transaction-fence.test.ts",
+      "name": "REM-R30 Firefox expires an original transfer inside the strict scratch root transaction",
+      "description": "Confirm the strict transaction abort and exact retained stage and chunk in Firefox."
+    },
+    {
+      "id": "FS-005:exact-stage-ledger-delta",
+      "clauses": ["FS-005"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R31 privately staged chunks check only their exact physical ledger delta",
+      "description": "Test the original capacity counters without scanning retained bytes and reject a full ledger."
     },
     {
       "id": "FS-005:pre-effect-restart",
@@ -1464,6 +2485,22 @@
       "description": "Unit conformance verification for ID-001:target-nonsecret"
     },
     {
+      "id": "ID-002:canonical-protocol-uuids",
+      "clauses": ["ID-002"],
+      "tier": "Unit",
+      "file": "tests/unit/protocol-uuid.test.ts",
+      "name": "REM-R67 UUID-only inputs reject nil, noncanonical case and invalid groups while opaque identifiers keep their schema",
+      "description": "Verify canonical UUID versions, standard variants, invalid forms and independent opaque identifier rules"
+    },
+    {
+      "id": "ID-002:retained-identity-migration",
+      "clauses": ["ID-002"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-extension-activation.test.ts",
+      "name": "REM-R67 a retained malformed installation enters authenticated recovery without replacing its identity or credentials",
+      "description": "Deny activation while retaining the legacy identity, pairing and offline evidence access"
+    },
+    {
       "id": "ID-002:canonical-fields",
       "clauses": [
         "ID-002"
@@ -1499,7 +2536,8 @@
       "clauses": [
         "ID-003",
         "PREVIEW-002",
-        "PREVIEW-003"
+        "PREVIEW-003",
+        "INV-008"
       ],
       "tier": "Browser",
       "file": "tests/browser/firefox-xpi.test.ts",
@@ -1509,7 +2547,8 @@
     {
       "id": "ID-004:explicit-target-routing",
       "clauses": [
-        "ID-004"
+        "ID-004",
+        "INV-007"
       ],
       "tier": "Integration",
       "file": "tests/integration/conformance-obligations.test.ts",
@@ -1532,7 +2571,8 @@
         "AUTH-005",
         "MCP-001",
         "MCP-003",
-        "SYS-005"
+        "SYS-005",
+        "INV-003"
       ],
       "tier": "Integration",
       "file": "tests/integration/connector-initialize-v2.test.ts",
@@ -1578,6 +2618,76 @@
       "file": "tests/unit/development-v2.test.ts",
       "name": "R15 guarded filesystem and compute authorization enforce exact capability ceilings",
       "description": "Unit conformance verification for MCP-002:permission-ceiling"
+    },
+    {
+      "id": "OBS-001:bounded-operation-trace",
+      "clauses": [
+        "OBS-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/diagnostics-report.test.ts",
+      "name": "REM-R66 operation diagnostics carry structured causes and drop private fields and oversized history",
+      "description": "Verify safe operation correlation and distinct failure classification."
+    },
+    {
+      "id": "OBS-001:strict-durability-code",
+      "clauses": [
+        "OBS-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-reopen.test.ts",
+      "name": "silently ignored strict hint aborts without publishing any journal write",
+      "description": "Verify safe operation correlation and distinct failure classification."
+    },
+    {
+      "id": "OBS-001:authenticated-operation-trace",
+      "clauses": [
+        "OBS-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/operation-diagnostics.test.ts",
+      "name": "REM-R66 authenticated trace correlates committed operation stages without exporting private data",
+      "description": "Verify safe operation correlation and distinct failure classification."
+    },
+    {
+      "id": "OBS-001:session-loss-cause",
+      "clauses": ["OBS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R66 session loss reports the original Operation and its fixed retirement cause",
+      "description": "Correlate an active Operation when Stop, unload, binding mismatch or revocation retires its session."
+    },
+    {
+      "id": "OBS-001:receipt-digest",
+      "clauses": ["OBS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R66 terminal acknowledgement events carry only the verified canonical receipt digest",
+      "description": "Check exact digest correlation and reject a mismatched acknowledgement without changing the terminal outcome."
+    },
+    {
+      "id": "OBS-001:fixed-causes",
+      "clauses": ["OBS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/diagnostics-report.test.ts",
+      "name": "REM-R66 structured causes preserve fixed execution, storage and transport codes",
+      "description": "Project fixed causes without interpreting free text as a cause code."
+    },
+    {
+      "id": "OBS-001:activity-ack-loss",
+      "clauses": ["OBS-001"],
+      "tier": "Integration",
+      "file": "tests/integration/operation-diagnostics.test.ts",
+      "name": "REM-R66 a lost Activity acknowledgement retains the canonical outcome and its exact causal trace",
+      "description": "Correlate a lost Activity acknowledgement and exact retry without creating a duplicate Activity row."
+    },
+    {
+      "id": "OBS-001:background-completion-trace",
+      "clauses": ["OBS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R66 background trace distinguishes receipt capacity, invalid acknowledgement and exact acceptance",
+      "description": "Observe the bounded redacted trace from the actual outbox and correlate only the verified receipt digest with durable acceptance."
     },
     {
       "id": "OBS-001:health-and-logs",
@@ -1630,6 +2740,44 @@
       "description": "Integration conformance verification for OP-001:receipt-retry"
     },
     {
+      "id": "OP-001:durable-effect-plan",
+      "clauses": [
+        "OP-001"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 retains a versioned plan with durable admission and an exact delivery-control replay",
+      "description": "Read the persisted plan, compare its action intent with independently encoded admitted arguments, then verify replay and terminal retention."
+    },
+    {
+      "id": "OP-001:forbidden-segment-history",
+      "clauses": ["OP-001"],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R07 forbidden kinds for the complete tool catalog and each batch action leave the durable permit unchanged",
+      "description": "Read exact Registry state around denied kinds, mismatched original scope and a valid first sequence."
+    },
+    {
+      "id": "OP-002:admission-delivery-outcome",
+      "clauses": [
+        "OP-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/admission-delivery.test.ts",
+      "name": "REM-R11 adjudicates definite rejections and lost admissions without confusing execution with result delivery",
+      "description": "Drop the acknowledgement after a real Workspace commit and verify the existing key, terminal phase and omission reason."
+    },
+    {
+      "id": "OP-002:admission-delivery-revocation",
+      "clauses": [
+        "OP-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R11 exact revocation before commit and after admission produce different outcomes without result disclosure",
+      "description": "Revoke the original Grant at the execution authorization or result delivery boundary. Check admission independently from result access."
+    },
+    {
       "id": "OP-002:controller-effect-receipt",
       "clauses": [
         "OP-002"
@@ -1672,6 +2820,38 @@
       "description": "Integration conformance verification for OP-002:receipt-expiry"
     },
     {
+      "id": "OP-002:authorize-before-payload",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R11 exact scoped status and cancellation authorize current Grant before materializing the original payload",
+      "description": "Inject a payload-read failure and verify denied status and cancellation avoid the read in both storage authorities."
+    },
+    {
+      "id": "OP-002:verified-status-admission",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R11 verified Workspace status reports admission truth independently of discovery",
+      "description": "Separate synchronous discovery from a verified request with a durable admission or proven rejection."
+    },
+    {
+      "id": "OP-002:classified-rejection",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R11 classified validation, scope, Target and size rejections leave no Operation",
+      "description": "Exercise validation, missing permission, unknown and stale Targets, and the transport size limit in both storage authorities."
+    },
+    {
+      "id": "OP-002:denied-lookup-no-delivery",
+      "clauses": ["OP-002"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R11 rejected status and cancellation leave pending terminal delivery to an authorized wake",
+      "description": "Retain pending Activity delivery across denied requests and check an authorized status completes it once."
+    },
+    {
       "id": "OP-003:browser-terminal-ack",
       "clauses": [
         "OP-003"
@@ -1682,10 +2862,84 @@
       "description": "Integration conformance verification for OP-003:browser-terminal-ack"
     },
     {
+      "id": "OP-003:completion-authority",
+      "clauses": ["OP-003"],
+      "tier": "Integration",
+      "file": "tests/integration/remediation-receipt.test.ts",
+      "name": "REM-R14 gateway completion capability is sealed to one original intent and appends after lease release",
+      "description": "Verify the completion credential against the original Gateway intent and preserve exact outcome across release."
+    },
+    {
+      "id": "OP-003:completion-firefox-restart",
+      "clauses": ["OP-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 packaged Firefox retries the original completion after owner Pause, Grant revocation and restart",
+      "description": "Verify the packaged Firefox outbox retries the exact terminal receipt after Pause, Grant revocation and restart."
+    },
+    {
+      "id": "OP-003:completion-firefox-deadline",
+      "clauses": ["OP-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-completion-outbox.test.ts",
+      "name": "REM-R15 packaged Firefox delivers verified completion after the Worker retains a deadline UNKNOWN",
+      "description": "Delay Firefox delivery through the actual Worker deadline, pause and revoke the original Grant, then verify exact late receipt delivery and owner recovery without rewriting UNKNOWN."
+    },
+    {
+      "id": "OP-003:completion-restart-progress",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 restart preserves independently confirmed effects from the original running journal",
+      "description": "Distinguish verified committed evidence from contradictory start provenance without an execution replay."
+    },
+    {
+      "id": "OP-003:completion-local-ack",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 a lost background acknowledgement retries only the identical stored receipt",
+      "description": "Lose the original background reply after delivery and compaction. Check the exact duplicate succeeds and widened evidence is denied."
+    },
+    {
+      "id": "OP-003:completion-alarm-retry",
+      "clauses": ["OP-003", "OBS-001"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 background serializes earlier alarm replacements and retries a lost registration once",
+      "description": "Delay an older alarm write and lose acknowledgement of the replacement. Check the original receipt is delivered verbatim at the earlier wake."
+    },
+    {
+      "id": "OP-003:monotonic-terminal-effect",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R14 terminal projection preserves verified group evidence over a no-effect report",
+      "description": "Project the verified host receipt even when the optional tool result reports no effect."
+    },
+    {
+      "id": "OP-003:completion-owner-hold",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-completion-outbox.test.ts",
+      "name": "REM-R14 a full delivery page of contradictory records cannot starve independent completions",
+      "description": "Retain all contradictory journal records while delivering an independent receipt across restart."
+    },
+    {
+      "id": "OP-003:bounded-terminal-journal",
+      "clauses": ["OP-003"],
+      "tier": "Unit",
+      "file": "tests/unit/controller.test.ts",
+      "name": "REM-R14 terminal receipt fits the original journal without dropping verified progress",
+      "description": "Exceed the combined byte limit with valid independent metadata and optional data. Keep the durable steps, verified outcome and exact delivery receipt."
+    },
+    {
       "id": "OP-003:restart-outbox",
       "clauses": [
         "OP-003",
-        "STORE-001"
+        "STORE-001",
+        "INV-004",
+        "INV-006"
       ],
       "tier": "Integration",
       "file": "tests/integration/optimization-faults.test.ts",
@@ -1814,6 +3068,30 @@
       "description": "Unit conformance verification for OP-005:batch-journal-step-fence"
     },
     {
+      "id": "OP-005:group-publication-progress",
+      "clauses": ["OP-005"],
+      "tier": "Unit",
+      "file": "tests/unit/development-v2.test.ts",
+      "name": "REM-R12 grouped publication records its committed suffix before any member ledger write",
+      "description": "Retain the committed group through faults in its atomic receipt and both member records"
+    },
+    {
+      "id": "OP-005:group-publication-receipt",
+      "clauses": ["OP-005"],
+      "tier": "Unit",
+      "file": "tests/unit/operation-journal-access.test.ts",
+      "name": "REM-R12 batch journal retains one immutable group receipt before replacing its staged members",
+      "description": "Tie the bounded receipt to the original segment and staged members while preventing replacement"
+    },
+    {
+      "id": "OP-005:native-publication-progress",
+      "clauses": ["OP-005"],
+      "tier": "Unit",
+      "file": "tests/unit/filesystem-v2.test.ts",
+      "name": "REM-R12 grouped native commit remains verified after its terminal journal write fails",
+      "description": "Preserve exact native readback and prohibit replay after journal failure"
+    },
+    {
       "id": "OP-005:batch-preflight",
       "clauses": [
         "OP-005"
@@ -1840,8 +3118,8 @@
       ],
       "tier": "Integration",
       "file": "tests/integration/optimization-faults.test.ts",
-      "name": "lost consumed dispatch permit acknowledgement becomes UNKNOWN and never replays after restart",
-      "description": "Integration conformance verification for OP-006:lost-permit-ack"
+      "name": "REM-R09 a lost permit acknowledgement can prove non-exposure only for an explicitly tracked Operation",
+      "description": "Distinguish a tracked permit acknowledgement loss before possible exposure from historical ambiguity and verify the exact reservation and terminal Activity across restart"
     },
     {
       "id": "PERF-001:push-and-pacing",
@@ -1906,12 +3184,13 @@
     {
       "id": "PERF-003:lifecycle-budget",
       "clauses": [
+        "OP-003",
         "PERF-003"
       ],
       "tier": "Integration",
       "file": "tests/integration/remediation-running-ack.test.ts",
       "name": "R04 native v2 RUNNING acknowledgment avoids unrelated maintenance yet expires its exact operation fail-closed",
-      "description": "Integration conformance verification for PERF-003:lifecycle-budget"
+      "description": "Measure exact RUNNING acknowledgement work and verify the no-effect read timeout, unavailable result, and independent late observation"
     },
     {
       "id": "PERF-003:production-capacity",
@@ -2109,6 +3388,16 @@
       "description": "Integration conformance obligation for PREVIEW-005:serialized-viewport"
     },
     {
+      "id": "REL-001:exact-firefox-package",
+      "clauses": [
+        "REL-001"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-package-contract.test.ts",
+      "name": "REM-R72 Firefox package verifier rejects unapproved CSP tokens, manifest permissions and archive members",
+      "description": "Use the production package verifier against positive and mutated XPI fixtures."
+    },
+    {
       "id": "REL-001:artifact-allowlist",
       "clauses": [
         "REL-001"
@@ -2162,6 +3451,26 @@
       "description": "Integration conformance obligation for REL-001:package-isolation"
     },
     {
+      "id": "REL-002:release-status",
+      "clauses": [
+        "REL-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/verification-scope.test.ts",
+      "name": "REM-R73 targeted, failed, cancelled and changed-tree checkpoints cannot qualify a release",
+      "description": "Check the exact full status marker and independent diagnostic workflow guards."
+    },
+    {
+      "id": "REL-002:run-inventory",
+      "clauses": [
+        "REL-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/qualification-inventory.test.ts",
+      "name": "REM-R69 strict auditor binds an unfiltered nested test inventory to the exact launcher run",
+      "description": "Run the actual launcher and auditor, then remove an outcome, duplicate a nested identity, filter the invocation and substitute another run."
+    },
+    {
       "id": "REL-002:exact-head-qualification",
       "clauses": [
         "REL-002"
@@ -2180,6 +3489,14 @@
       "file": "tests/integration/conformance-obligations.test.ts",
       "name": "SAVE-001:admission-context",
       "description": "Integration conformance obligation for SAVE-001:admission-context"
+    },
+    {
+      "id": "SAVE-001:packaged-native-recovery",
+      "clauses": ["SAVE-001", "SAVE-002"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-native-save.test.ts",
+      "name": "REM-R70 packaged Firefox verifies native Save and retains recoverable evidence after a lost native reply",
+      "description": "Verify a successful native Save using the isolated provider fixture and verify a retained UNKNOWN receipt, journal and checkpoint after restart."
     },
     {
       "id": "SAVE-002:independent-readback",
@@ -2261,7 +3578,8 @@
         "SCOPE-002",
         "SCOPE-003",
         "SCOPE-004",
-        "SCOPE-006"
+        "SCOPE-006",
+        "INV-001"
       ],
       "tier": "Integration",
       "file": "tests/integration/assignment-contract.test.ts",
@@ -2351,6 +3669,100 @@
       "file": "tests/integration/push-notifications.test.ts",
       "name": "pinned workerd ticket expiry, failed persistence, origin denial and lease replacement fail closed",
       "description": "Integration conformance verification for SCOPE-006:lease-fencing"
+    },
+    {
+      "id": "SCOPE-006:preflight-generation",
+      "clauses": ["SCOPE-006"],
+      "tier": "Unit",
+      "file": "tests/unit/connection-claim.test.ts",
+      "name": "REM-R01 in-flight preflight cannot claim after the captured connection retires",
+      "description": "Release a suspended native preflight after the original poll retires and assert no new claim or connection status publication."
+    },
+    {
+      "id": "SCOPE-006:preserve-working-connection",
+      "clauses": ["SCOPE-006"],
+      "tier": "Unit",
+      "file": "tests/unit/connection-claim.test.ts",
+      "name": "REM-R01 failed preflight leaves the original working generation and lease in place",
+      "description": "Queue overlapping native preflights and ensure the replacement failure retains the original connection status and lease."
+    },
+    {
+      "id": "SCOPE-007:background-workspace-stop",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-extension-broker.test.ts",
+      "name": "pre-lease stop metadata is pairing-owned, non-enumerable, and survives restart/legacy migration",
+      "description": "Verify typed Stop, resume and prior marker handling with no generic visibility across caller and pairing boundaries"
+    },
+    {
+      "id": "SCOPE-007:background-workspace-transitions",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-extension-broker.test.ts",
+      "name": "pre-Binding operator receipts use the approved pairing namespace, never arbitrary scoped storage",
+      "description": "Verify closed transition commands, namespace isolation and preservation of malformed retained records"
+    },
+    {
+      "id": "SCOPE-007:background-gateway-ingress",
+      "clauses": ["SCOPE-007"],
+      "tier": "Integration",
+      "file": "tests/integration/optimization-ingress.test.ts",
+      "name": "REM-R40 background Gateway ingress requires normal credentials and supplies no CORS access",
+      "description": "Verify negotiated Firefox ingress uses ordinary credential validation and preserves page CORS boundaries"
+    },
+    {
+      "id": "SCOPE-007:background-gateway-control",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-gateway-control.test.ts",
+      "name": "REM-R40 background Gateway commands preserve paired credentials without revealing them to editor messages",
+      "description": "Verify existing credentials, exact sender and pairing generation, cancellation and credential-free responses across restart"
+    },
+    {
+      "id": "SCOPE-007:private-pairing-keys",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-extension-broker.test.ts",
+      "name": "pairing credentials and transport metadata deny generic access even before a lease",
+      "description": "Reject generic reads and writes while preserving the original private records"
+    },
+    {
+      "id": "SCOPE-007:retired-compatibility",
+      "clauses": ["SCOPE-007"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-scope.test.ts",
+      "name": "REM-R40 retired and unrecognized compatibility aliases have no generic storage authority",
+      "description": "Reject old and unknown aliases and retain the intentionally stable lifecycle namespace"
+    },
+    {
+      "id": "SCOPE-007:background-archive-signing",
+      "clauses": [
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-compat-integration.test.ts",
+      "name": "signing key is per-Binding, never raw global or enumerated; lifecycle Hold survives Epoch rotation",
+      "description": "Verify historical key identity and reject generic, stale-document and wrong-Binding access."
+    },
+    {
+      "id": "SCOPE-007:staging-proof-renewal",
+      "clauses": [
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R30 private staging crosses proof expiry intervals without extending the durable stage lifetime",
+      "description": "Cross a proof expiry and reject a changed verified identity without modifying retained evidence."
+    },
+    {
+      "id": "SCOPE-007:maintenance-proof-renewal",
+      "clauses": [
+        "SCOPE-007"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-broker-scope.test.ts",
+      "name": "REM-R30 separately refreshed maintenance and capacity proofs verify elapsed work against the same scope",
+      "description": "Cross a proof expiry and reject a changed verified identity without modifying retained evidence."
     },
     {
       "id": "SCOPE-007:background-restart",
@@ -2467,7 +3879,8 @@
     {
       "id": "SCOPE-007:pre-effect-installation-fence",
       "clauses": [
-        "SCOPE-007"
+        "SCOPE-007",
+        "INV-002"
       ],
       "tier": "Unit",
       "file": "tests/unit/firefox-storage-broker-scope.test.ts",
@@ -2507,7 +3920,10 @@
     {
       "id": "SCOPE-007:restricted-private-publication",
       "clauses": [
+        "AUTH-003",
         "COMPUTE-002",
+        "FETCH-001",
+        "FETCH-002",
         "SCOPE-007"
       ],
       "tier": "Integration",
@@ -2608,12 +4024,125 @@
     {
       "id": "STORE-001:native-receipt",
       "clauses": [
-        "STORE-001"
+        "STORE-001",
+        "INV-006"
       ],
       "tier": "Integration",
       "file": "tests/integration/workspace-native.test.ts",
       "name": "native Workspace complete ingress preserves lifecycle, exact terminal receipts after TTL and restart",
       "description": "Integration conformance verification for STORE-001:native-receipt"
+    },
+    {
+      "id": "STORE-002:legacy-operation-key-digests",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/identity-and-bounds.test.ts",
+      "name": "REM-R22 legacy Operation keys retain their original digest through additive canonical migration",
+      "description": "Check retained operation identity and durable cold-start obligations."
+    },
+    {
+      "id": "STORE-002:alarm-race",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-optimization.test.ts",
+      "name": "REM-R20 cold Workspace preserves operation-key and terminal obligations across alarm read interleaving",
+      "description": "Check retained operation identity and durable cold-start obligations."
+    },
+    {
+      "id": "STORE-002:alarm-retry",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-optimization.test.ts",
+      "name": "REM-R20 alarm storage failure leaves durable retry work and re-arms from the current obligations",
+      "description": "Check retained operation identity and durable cold-start obligations."
+    },
+    {
+      "id": "STORE-002:cold-key-alarm",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/workspace-native.test.ts",
+      "name": "REM-R20 workerd cold start re-arms persisted key-only retention after a storage failure",
+      "description": "Check retained operation identity and durable cold-start obligations."
+    },
+    {
+      "id": "STORE-002:versioned-operation-digests",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/canonical-operation.test.ts",
+      "name": "REM-R22 binary argument and receipt digests match independent UTF-8 fixtures with explicit legacy dispatch",
+      "description": "Check both digest readers and retain evidence across local clock changes."
+    },
+    {
+      "id": "STORE-002:operation-clock-rollback",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/canonical-operation.test.ts",
+      "name": "REM-R22 backward clock steps preserve retained acknowledgements and cannot revive an observed expired deadline",
+      "description": "Check both digest readers and retain evidence across local clock changes."
+    },
+    {
+      "id": "STORE-002:monotonic-elapsed-budget",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/canonical-operation.test.ts",
+      "name": "REM-R22 elapsed budgets expire even when wall time rolls back before the first recheck",
+      "description": "Advance elapsed time during a wall-clock rollback and verify earlier observed shrinkage remains binding."
+    },
+    {
+      "id": "STORE-002:restricted-publication-deadline",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/private-compute.test.ts",
+      "name": "REM-R22 restricted computation keeps its elapsed deadline across authorization and a wall-clock rollback",
+      "description": "Stop before publication when elapsed time expires inside a fresh authorization check despite a backward wall-clock step."
+    },
+    {
+      "id": "STORE-002:exact-byte-accounting",
+      "clauses": [
+        "STORE-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/workspace-native.test.ts",
+      "name": "REM-R21 bounded byte backfill preserves canonical payloads, receipts and concurrent changes",
+      "description": "Check persisted UTF-8 byte counters against Unicode, interrupted backfill, a concurrent legacy update and compaction."
+    },
+    {
+      "id": "STORE-002:argument-byte-limit",
+      "clauses": [
+        "STORE-002",
+        "INV-007"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/workspace-byte-accounting.test.ts",
+      "name": "REM-R21 Workspace admission uses exact UTF-8 at the 2 MiB argument boundary",
+      "description": "Exercise the real Workspace quota boundary with independent byte sizing in both canonical storage modes."
+    },
+    {
+      "id": "STORE-002:result-byte-limit",
+      "clauses": [
+        "STORE-002",
+        "INV-007"
+      ],
+      "tier": "Integration",
+      "file": "tests/integration/workspace-byte-accounting.test.ts",
+      "name": "REM-R21 Workspace retention uses exact UTF-8 at the 8 MiB boundary and always keeps the receipt",
+      "description": "Exercise the real Workspace quota boundary with independent byte sizing in both canonical storage modes."
     },
     {
       "id": "STORE-002:migration-retry",
@@ -2634,6 +4163,98 @@
       "file": "tests/integration/workspace-native.test.ts",
       "name": "pinned workerd pre-index corpus migration processes bounded records without creating legacy projection",
       "description": "Integration conformance verification for STORE-002:pre-index-migration"
+    },
+    {
+      "id": "STORE-003:authority-transaction",
+      "clauses": [
+        "STORE-003",
+        "INV-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "REM-R32 revocation before dispatch or before commit leaves entries and quota unchanged",
+      "description": "Abort strict transactions at each write callback and verify exact retained bytes and quota."
+    },
+    {
+      "id": "STORE-003:atomic-root-publication",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "REM-R32 root and finalized stage co-commit while a conflicting stage is retained",
+      "description": "Verify the atomic stage, reference and root update against a commit abort and conflicting stage."
+    },
+    {
+      "id": "STORE-003:dispatch-postflight",
+      "clauses": [
+        "STORE-003",
+        "INV-002"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/private-compute.test.ts",
+      "name": "restricted native and mixed compute journals checkpoints, fences Holds, and preserves partial failures without READ_SOURCE",
+      "description": "Revoke authority after dispatch persistence and verify the durable intent remains and a duplicate cannot receive permission."
+    },
+    {
+      "id": "STORE-003:firefox-transaction-fence",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-transaction-fence.test.ts",
+      "name": "REM-R32 Firefox aborts a queued revoked transaction and retains the exact atomic publication after restart",
+      "description": "Exercise strict Firefox IndexedDB with a genuine queued transaction, conflicting publications and restart."
+    },
+    {
+      "id": "STORE-003:physical-partition-reserve",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "REM-R33 resumes bounded partition accounting and preserves independent completion and Stop capacity",
+      "description": "Verify independent physical allocation, durable completion and control capacity."
+    },
+    {
+      "id": "STORE-003:physical-projection-invalidation",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "REM-R33 restarts a partial physical projection after an older writer updates an already-scanned entry",
+      "description": "Verify interrupted projection, older-writer invalidation, and a fresh count without deleting any retained entry."
+    },
+    {
+      "id": "STORE-003:physical-late-evidence-reserve",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "REM-R33 converts a full-size result and carries late-evidence capacity at ordinary exhaustion",
+      "description": "Fill the ordinary budget, commit the full-size unknown result and retain its separate reserved late-evidence capacity."
+    },
+    {
+      "id": "STORE-003:binding-stop-reserve",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-storage-lease-authority.test.ts",
+      "name": "REM-R33 exact Binding reserves Stop before granting storage authority and preserves a recorded Stop",
+      "description": "Exhaust allocation before proof, then verify the exact reserved Stop entry and retained operator intent."
+    },
+    {
+      "id": "STORE-003:firefox-physical-reserve",
+      "clauses": [
+        "STORE-003"
+      ],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-transaction-fence.test.ts",
+      "name": "REM-R33 packaged Firefox records physical usage and completes another Binding at ordinary capacity",
+      "description": "Verify independent physical allocation, durable completion and control capacity."
     },
     {
       "id": "STORE-003:adapter-free-adoption",
@@ -2805,6 +4426,30 @@
       "file": "tests/unit/firefox-recovery-handler.test.ts",
       "name": "offline operator export selects exact historical scope, fingerprints records and excludes signing keys",
       "description": "Unit conformance verification for STORE-003:exact-offline-export"
+    },
+    {
+      "id": "STORE-003:reachability-dry-run",
+      "clauses": ["STORE-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-recovery-handler.test.ts",
+      "name": "REM-R34 operator retention report verifies exact Binding candidates and quarantines corrupt or changing bytes",
+      "description": "Verify both reachability walks and quarantine invalid bytes without changing the inventory."
+    },
+    {
+      "id": "STORE-003:firefox-reachability-report",
+      "clauses": ["STORE-003"],
+      "tier": "Browser",
+      "file": "tests/browser/firefox-retention-report.test.ts",
+      "name": "REM-R34 Firefox Setup downloads the verified Binding retention report and preserves both chunks",
+      "description": "Verify the actual private report and unchanged Firefox bytes after restart."
+    },
+    {
+      "id": "STORE-003:reachable-chunk-race",
+      "clauses": ["STORE-003"],
+      "tier": "Unit",
+      "file": "tests/unit/firefox-indexeddb-transactions.test.ts",
+      "name": "REM-R34 a retained root chunk replacement between verification and sweep preserves every candidate",
+      "description": "Prove the sweep checks the same retained root bytes it verified before the transaction."
     },
     {
       "id": "STORE-003:historical-hold",
@@ -3162,11 +4807,13 @@
         "STORE-003",
         "SYS-001",
         "UI-001",
-        "UI-003"
+        "UI-003",
+        "INV-005",
+        "INV-008"
       ],
       "tier": "Browser",
       "file": "tests/browser/firefox-obligations.test.ts",
-      "name": "SYS-001/SCOPE-005/SCOPE-007/FS-007/STORE-003/UI-003 restart retains storage, exports recovery ZIP and fences competing dual writer",
+      "name": "SYS-001/SCOPE-005/SCOPE-007/FS-007/STORE-003/UI-003 restart retains storage, exports historical evidence and fences competing dual writer",
       "description": "Install exact XPI on supported Firefox, verify manifest/ID, terminate and restart event background and repeat authorized operation."
     },
     {
@@ -3238,7 +4885,8 @@
         "SYS-002",
         "SYS-003",
         "UI-001",
-        "UI-002"
+        "UI-002",
+        "INV-005"
       ],
       "tier": "Browser",
       "file": "tests/browser/firefox-xpi.test.ts",
@@ -3252,7 +4900,8 @@
         "PREVIEW-001",
         "PREVIEW-003",
         "SYS-002",
-        "SYS-003"
+        "SYS-003",
+        "INV-005"
       ],
       "tier": "Browser",
       "file": "tests/browser/firefox-obligations.test.ts",
@@ -3300,7 +4949,8 @@
       "id": "SYS-004:source-save",
       "clauses": [
         "SAVE-001",
-        "SYS-004"
+        "SYS-004",
+        "INV-006"
       ],
       "tier": "Integration",
       "file": "tests/integration/conformance-obligations.test.ts",
@@ -3320,7 +4970,8 @@
     {
       "id": "SYS-005:authority-transition",
       "clauses": [
-        "SYS-005"
+        "SYS-005",
+        "INV-004"
       ],
       "tier": "Integration",
       "file": "tests/integration/gateway-capacity.test.ts",
@@ -3351,7 +5002,8 @@
     {
       "id": "SYS-005:no-retired-dispatch",
       "clauses": [
-        "SYS-005"
+        "SYS-005",
+        "INV-003"
       ],
       "tier": "Integration",
       "file": "tests/integration/remediation-resource-retirement.test.ts",
@@ -3425,9 +5077,9 @@
         "UI-004"
       ],
       "tier": "Browser",
-      "file": "tests/browser/firefox-obligations.test.ts",
-      "name": "UI-004/STORE-004 packaged manager layout keeps zero overflow across viewports without Library panes",
-      "description": "Packaged Firefox verification for UI-004:packaged-layout"
+      "file": "tests/browser/firefox-console-layout.test.ts",
+      "name": "UI-004/STORE-004 packaged in-editor console fits 30 and 50 real Workspaces at three viewport sizes",
+      "description": "Packaged Firefox and Worker verification of in-editor Workspace layout, keyboard focus, scroll boundaries and a deliberately overflowing control."
     }
   ]
 }

@@ -28,10 +28,10 @@ export function validateRegistryCore(value: unknown): asserts value is RegistryC
   if (!value || typeof value !== 'object' || Array.isArray(value)) corrupt();
   const core = value as Record<string, unknown>;
   if (!Number.isSafeInteger(core.schemaVersion) || Number(core.schemaVersion) < 1) corrupt();
-  if (core.schemaVersion !== 1 && core.schemaVersion !== 2 &&
-      !(core.schemaVersion === 3 && core.assignmentContractVersion === 2))
+  const legacy = core.schemaVersion === 1 || core.schemaVersion === 2;
+  if (legacy ? core.assignmentContractVersion !== undefined :
+      core.schemaVersion !== 3 || core.assignmentContractVersion !== 2)
     throw new ApiError('INCOMPATIBLE_VERSION', 'Registry storage schema is incompatible with this Worker; restore a compatible version.', 409);
-  if (core.schemaVersion !== 3 && core.assignmentContractVersion !== undefined) corrupt();
   for (const field of ['revision', 'policyRevision', 'credentialEpoch'] as const)
     if (typeof core[field] !== 'number' || !Number.isSafeInteger(core[field]) || core[field] < 1) corrupt();
   if (typeof core.paused !== 'boolean' || typeof core.paired !== 'boolean') corrupt();

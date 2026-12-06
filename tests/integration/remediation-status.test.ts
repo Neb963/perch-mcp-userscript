@@ -18,8 +18,7 @@ test('F10 v2 workspace_status is scope-safe and distinguishes heartbeat from sou
   const approval=(list.items as Record<string,unknown>[]).find(row=>row.id===pending.id)!;
   await h.request(admin+'/approvals/'+pending.id+'/decision',{expectedRevision:approval.revision,
     digest:approval.digest,decision:'approve'});
-  const issued=await h.internal(h.registry,'/internal/oauth/consume',{id:pending.id,handle:pending.handle});
-  const props=issued.props;
+  const props=await h.sealSyntheticGrant(pending);
   const status=(args:Record<string,unknown>)=>h.internal(h.registry,'/internal/v2/discover',
     {agentId:connector.id,props,args});
   const discovered=await status({});

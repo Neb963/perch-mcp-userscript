@@ -167,18 +167,23 @@ test("fixed-field projection rejects credentials, source, arbitrary codes and ho
   const f = fixture();
   try {
     const secret = "private-auth-token-and-generator-source";
+    const legacyTrace = '00000003-0000-0000-8000-000000000000';
     for (const invalid of [
       { ...event(1), token: secret }, { ...event(1), code: secret },
       { ...event(1), route: "/authorize?token=" + secret }, { ...event(1), originClass: secret },
       { ...event(1), traceId: secret }, { ...event(1), status: 199 },
+      { ...event(1), traceId: legacyTrace },
       { ...event(1), method: { toString: "POST" } }, { ...event(1), at: NOW },
     ]) assert.equal(appendOAuthDiagnostic(f.db, invalid, NOW), false);
     assert.equal(f.db.query("SELECT name FROM sqlite_master WHERE name='oauth_diagnostic_budget_v1'").length, 0);
     const hostile = new Proxy({}, { ownKeys() { throw new Error(secret); } });
     assert.doesNotThrow(() => assert.equal(appendOAuthDiagnostic(f.db, hostile, NOW), false));
-    f.db.put("diagnostic-events", [{ at: NOW - 1, ...event(3), code: secret, raw: secret }]);
+    const retained=[{ at: NOW - 1, ...event(3), traceId: legacyTrace, code: secret, raw: secret }];
+    f.db.put("diagnostic-events", retained);
     const safe = readOAuthDiagnostics(f.db, NOW);
     assert.equal(safe[0]!.code, "UNCLASSIFIED");
+    assert.equal(safe[0]!.traceId,legacyTrace);
+    assert.deepEqual(f.db.get('diagnostic-events'),retained);
     assert.ok(!JSON.stringify(safe).includes(secret));
   } finally { f.close(); }
 });

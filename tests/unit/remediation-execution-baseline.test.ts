@@ -9,6 +9,7 @@ import { MemoryStore } from '../../apps/extension/src/storage.js';
 import type { GatewayTransport } from '../../apps/extension/src/transport.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import { parseDevelopmentCall } from '../../packages/contracts/src/development-v2.js';
+import { canonicalOperationJson } from '../../packages/contracts/src/canonical-operation.js';
 import { issueSyntheticToken, type Harness } from '../fixtures/optimization-client.js';
 import { createCapacityHarness, type CapacityFixture } from '../integration/gateway-capacity-harness.js';
 
@@ -216,6 +217,104 @@ test('F04 the running browser controller ignores a mismatched cancellation and a
   assert.deepEqual(phases, ['RUNNING', 'CANCELLED']);
 });
 
+test('REM-R14 an isolated setup or delivery fault keeps the exact lease available for later work', async () => {
+  const f = await nativeFixture();
+  const unreadable = crypto.randomUUID();
+  const unavailable = crypto.randomUUID();
+  const lostIntentAck = crypto.randomUUID();
+  const foreignRunningAck = crypto.randomUUID();
+  const terminalFailure = crypto.randomUUID();
+  const healthy = crypto.randomUUID();
+  const lease = {contractVersion: 2 as const, workspaceId: tuple.workspaceId, epoch: tuple.epoch,
+    bindingRevision: 1, assignmentGeneration: 1, bindingGeneration: 1, connectorId: 'connector',
+    expiresAt: Date.now() + 30_000, permissions: ['READ_SOURCE','WRITE_SOURCE'], leaseCredential: 'synthetic-lease',
+    terminalAckVersion: 1 as const};
+  const rowKey = (operationId: string) => `${f.vfs.scope!.epochPrefix}:operation:${operationId}`;
+  const originalGet = f.store.get.bind(f.store);
+  const originalSet = f.store.set.bind(f.store);
+  f.store.get = async <T>(key: string) => {
+    if (key === rowKey(unreadable)) throw new BrowserError('STORAGE_EFFECT_UNKNOWN', 'Exact journal unreadable.');
+    return originalGet<T>(key);
+  };
+  f.store.set = async <T>(key: string, value: T) => {
+    const row = value as { status?: unknown };
+    if (key === rowKey(unavailable) || key === rowKey(terminalFailure) && row.status === 'SUCCEEDED')
+      throw new BrowserError('STORAGE_EFFECT_UNKNOWN', 'Synthetic storage rejection.');
+    await originalSet(key, value);
+    if (key === rowKey(lostIntentAck) && row.status === 'RUNNING')
+      throw new BrowserError('STORAGE_EFFECT_UNKNOWN', 'Synthetic lost intent acknowledgment.');
+  };
+  let validHealthyAck = false;
+  const replies: {id: string; phase: unknown; effect: unknown; durable: boolean}[] = [];
+  const effects: string[] = [];
+  const transport = {tab: async (route: string, body: Record<string, unknown>) => {
+    assert.equal(route, '/api/v1/tab/reply');
+    const id = String(body.operationId);
+    const row = await originalGet<{status:string}>(rowKey(id));
+    replies.push({id,phase:body.phase,effect:(body.result as {effectState?:unknown}|undefined)?.effectState,
+      durable:row?.status===body.phase});
+    if (body.phase === 'RUNNING') return id===foreignRunningAck ? {ok:true,operationId:healthy,phase:'RUNNING'} : {ok:true};
+    const receiptDigest = id===healthy && !validHealthyAck ? 'v2:'+'f'.repeat(64)
+      : 'v2:'+await digest(canonicalOperationJson(body.result));
+    return {ok:true,terminalAccepted:true,operationId:id,phase:body.phase,receiptDigest};
+  }} as unknown as GatewayTransport;
+  const controller = new BrowserController(f.adapter, f.store, transport, {callDevelopment:async ({envelope}) => {
+    effects.push(envelope.operationId);
+    return {sourceRevision:'fixture'};
+  }});
+  const bound = {...lease,tabInstanceId:controller.tabInstanceId};
+  const instance = controller as unknown as {vfs:VirtualFileSystem;lease:typeof bound;stopped:boolean;
+    execute(operation:unknown,current:typeof bound):Promise<void>};
+  instance.vfs = f.vfs;
+  instance.lease = bound;
+  instance.stopped = false;
+  const envelope = (operationId: string) => ({version:2,target,workspaceId:tuple.workspaceId,tabInstanceId:bound.tabInstanceId,
+    operationId,operationKey:operationKey(),grantId:'grant',connectorId:'connector',bindingRevision:1,
+    assignmentGeneration:1,bindingGeneration:1,epoch:tuple.epoch,policyRevision:1,permissionRevision:1,
+    deadlineMs:Date.now()+10_000,traceId:crypto.randomUUID(),tool:'write',args:{files:[newFile('scratch/asset')]},
+    permissions:lease.permissions});
+  await instance.execute({version:1},bound);
+  const foreign=crypto.randomUUID();
+  instance.vfs=await VirtualFileSystem.openBound(f.adapter,f.store,{...tuple,workspaceId:'independent-workspace'},
+    {readOnly:true,assertCurrent:()=>undefined});
+  await instance.execute(envelope(foreign),bound);
+  assert.deepEqual(effects,[]);
+  assert.deepEqual(replies,[]);
+  assert.equal(await originalGet('perch:operation:'+tuple.workspaceId+':'+foreign),undefined);
+  instance.vfs=f.vfs;
+  for (const id of [unreadable,unavailable,lostIntentAck,foreignRunningAck,terminalFailure])
+    await instance.execute(envelope(id),bound);
+  const initial = envelope(healthy);
+  await instance.execute(initial,bound);
+  assert.deepEqual(effects,[terminalFailure,healthy]);
+  assert.deepEqual(replies,[
+    {id:unavailable,phase:'REJECTED',effect:'NONE',durable:false},
+    {id:lostIntentAck,phase:'REJECTED',effect:'NONE',durable:true},
+    {id:foreignRunningAck,phase:'RUNNING',effect:undefined,durable:true},
+    {id:foreignRunningAck,phase:'REJECTED',effect:'NONE',durable:true},
+    {id:terminalFailure,phase:'RUNNING',effect:undefined,durable:true},
+    {id:healthy,phase:'RUNNING',effect:undefined,durable:true},
+    {id:healthy,phase:'SUCCEEDED',effect:'VERIFIED',durable:true},
+  ]);
+  assert.equal((await originalGet<{status:string}>(rowKey(terminalFailure)))?.status,'RUNNING');
+  const retained = await originalGet<{result:unknown;resultExpiresAt:number;createdAt:number;gatewayAcceptedAt?:number}>(rowKey(healthy));
+  assert.ok(retained);
+  assert.equal(retained.gatewayAcceptedAt,undefined,'A digest mismatch must preserve the terminal delivery evidence.');
+  await originalSet(rowKey(healthy),{...retained,resultExpiresAt:retained.createdAt});
+  validHealthyAck = true;
+  await instance.execute(initial,bound);
+  assert.deepEqual(replies.at(-1),{id:healthy,phase:'SUCCEEDED',effect:'VERIFIED',durable:true});
+  const acknowledged=await originalGet<typeof retained>(rowKey(healthy));
+  assert.ok(acknowledged?.gatewayAcceptedAt);
+  const {result:_,resultExpiresAt:__,...compacted}=acknowledged;
+  await originalSet(rowKey(healthy),compacted);
+  const count = replies.length;
+  await instance.execute(initial,bound);
+  assert.equal(replies.length,count,'A compacted success must neither redeliver speculative evidence nor run again.');
+  assert.deepEqual(effects,[terminalFailure,healthy]);
+  assert.equal(instance.lease,bound);
+});
+
 test('F02 stale destination before transfer publication leaves a safely abortable transfer', async () => {
   const f = await nativeFixture();
   const start = await f.fs.run('write', {mode: 'start', path: 'src/asset', totalBytes: 0,
@@ -344,7 +443,7 @@ test('F05 an issued receipt survives lost admission and status responses through
     assert.equal(faults.droppedAcks, 2, 'the fixture dropped two successful acknowledgements');
     assert.deepEqual({admission: [admissionFailure.phase, admissionFailure.effectState, admissionFailure.operationKey],
       status: [statusFailure.phase, statusFailure.effectState, statusFailure.operationId]},
-    {admission: ['UNKNOWN', 'UNKNOWN', key], status: ['UNKNOWN', 'UNKNOWN', receipt.operationId]});
+    {admission: ['UNKNOWN', 'UNKNOWN', key], status: ['REJECTED', 'NONE', null]});
     const replay = await callMcp(h, f, token, 'write', {target, operationKey: key, files: [newFile('scratch/asset')]});
     assert.equal(replay.operationId, receipt.operationId);
   } finally { await h.close(); }

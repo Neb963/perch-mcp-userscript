@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { zipSync } from 'fflate';
+import { releaseZipOptions } from './release-zip-options.js';
 import { developmentToolDefinitions } from '../packages/contracts/src/development-v2.js';
 import { discoveryInputSchema, branchGuidance } from '../apps/gateway/src/tool-catalog-compat.js';
 
@@ -55,5 +56,5 @@ export async function buildAgentKnowledge(output: string, version: string, tree:
   const entries = Object.keys(files).sort().map(path=>({path,bytes:files[path]!.length,
     sha256:createHash('sha256').update(files[path]!).digest('hex')}));
   await add('manifest.json',encode(JSON.stringify({packageVersion:version,contractVersion:2,sourceTree:tree,entries},null,2)+'\n'));
-  await writeFile(output+'/perch-agent-knowledge.zip',zipSync(files,{level:9,mtime:new Date('2000-01-01T00:00:00Z')}));
+  await writeFile(output+'/perch-agent-knowledge.zip',zipSync(files,releaseZipOptions));
 }

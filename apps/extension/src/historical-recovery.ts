@@ -267,6 +267,33 @@ export async function unresolvedHistoricalStages(store: KeyValueStore, prefix: s
   }
   return unresolved;
 }
+
+/** Prove each current stage against one captured read set. The caller must
+ * compare the inventory and these values inside its destructive transaction. */
+export async function collectReconciledStageProof(store:KeyValueStore,prefix:string,keys:readonly string[]) {
+  const stages=keys.filter(key=>key.startsWith(prefix+':stage:'));
+  if(!stages.length)return undefined;
+  const values=new Map<string,unknown>();
+  let bytes=0;
+  const denyWrite=async():Promise<never>=>{
+    throw new BrowserError('SCOPE_DENIED','Stage verification only reads the captured Binding.');
+  };
+  const captured:KeyValueStore={
+    async get<T>(key:string):Promise<T|undefined>{
+      if(!values.has(key)){
+        const value=await store.get(key);
+        if(value!==undefined)bytes+=utf8.encode(JSON.stringify(value)).byteLength;
+        if(bytes>64*1024*1024||values.size>=maxScopeRecords)
+          throw new BrowserError('LIMIT_EXCEEDED','Retained stage verification exceeds its evidence budget.');
+        values.set(key,value);
+      }
+      return values.get(key) as T|undefined;
+    },
+    list:async()=>[...keys],set:denyWrite,delete:denyWrite,
+  };
+  if((await unresolvedHistoricalStages(captured,prefix,stages)).length)return undefined;
+  return {stages:new Set(stages),values};
+}
 export async function exportHistoricalRecovery(store: KeyValueStore, scopeId: string): Promise<string> {
   const selected = await requireHistoricalRecoveryScope(store, scopeId);
   const referenced = new Set<string>();

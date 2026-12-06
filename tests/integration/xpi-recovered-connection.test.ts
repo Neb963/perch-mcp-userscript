@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createCapacityHarness} from "./gateway-capacity-harness.js";
 import {issueSyntheticToken,syntheticMcp,type Harness} from "../fixtures/optimization-client.js";
-import {GatewayTransport} from "../../apps/extension/src/transport.js";
+import {BackgroundGatewayClient} from "../../apps/extension/src/gateway-control.js";
 import {BrowserController} from "../../apps/extension/src/controller.js";
 import {MemoryStore} from "../../apps/extension/src/storage.js";
 import {NativeAdapter} from "../../apps/extension/src/adapter.js";
@@ -18,7 +18,7 @@ test("recovered XPI: real gateway, privileged document broker, exact lease admis
     RECOVERY_SECRET:recoverySecret,DEVELOPMENT_CONTRACT_V2_ENABLED:"true",
     DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED:"true",BINARY_PAYLOADS_ENABLED:"true",
   });
-  const durable=new MemoryStore();
+  const durable=new MemoryStore({atomicBindingRoots:true});
   const listeners:Array<(raw:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined>=[];
   const manager:ExtensionSender={id:"perch-mcp@neb963.local",frameId:0,
     url:"moz-extension://fixture/manager.html",origin:"moz-extension://fixture"};
@@ -49,7 +49,7 @@ test("recovered XPI: real gateway, privileged document broker, exact lease admis
     h.mf.dispatchFetch(String(url),init as never)) as unknown as typeof fetch;
   const activation=installPrivilegedExtensionServices(api,durable,undefined,fetcher);
   const store=new BackgroundStateClient(api.runtime);
-  const transport=new GatewayTransport(store,fetcher);
+  const transport=new BackgroundGatewayClient(api.runtime);
   const adapter=new NativeAdapter({
     app:{data:{generator:{id:"fixture-generator",name:"fixture"}}},
     modelTextEditor:{state:{readOnly:false},getValue:()=>"output = original",setValue:()=>assert.fail("Unexpected native mutation")},
@@ -69,9 +69,8 @@ test("recovered XPI: real gateway, privileged document broker, exact lease admis
     const status=()=>send({type:PAIRING_SETUP_CHANNEL,action:"status",requestId:crypto.randomUUID()});
     assert.equal((await status()).approved,false);
     const hash=await digest(JSON.stringify([origin,installation]));
-    const receiptPrefix="perch:manager-transition:"+hash+":";
-    const deniedKey=receiptPrefix+crypto.randomUUID();
-    await assert.rejects(store.set(deniedKey,{action:"rebind",workspaceId:"fixture"}),/approval|approve/i);
+    await assert.rejects(store.operatorTransition(hash,{action:'retain',receipt:{key:crypto.randomUUID(),
+      action:'rebind',workspaceId:'fixture'}}),/approval|approve/i);
     const view=(await send({type:PAIRING_APPROVAL_CHANNEL,action:"status",requestId:crypto.randomUUID()},manager)).view;
     assert.equal(view.origin,origin);
     const approval=await send({type:PAIRING_APPROVAL_CHANNEL,action:"approve",requestId:crypto.randomUUID(),
@@ -91,19 +90,18 @@ test("recovered XPI: real gateway, privileged document broker, exact lease admis
     const wpath=admin+"/workspaces/"+workspace.id;
     const proof=await transport.tab("/api/v1/tab/rebind-proof",{workspaceId:workspace.id,
       expectedRevision:workspace.revision,binding,tabInstanceId:controller.tabInstanceId,adapterVersion:"2"}) as {proof:string};
-    const key=crypto.randomUUID(),receiptKey=receiptPrefix+key;
-    const receipt={key,workspaceId:workspace.id,action:"rebind"};
-    await store.set(receiptKey,receipt);
-    assert.deepEqual(await store.get(receiptKey),receipt);
+    const key=crypto.randomUUID();
+    const receipt={key,workspaceId:String(workspace.id),action:"rebind"};
+    await store.operatorTransition(hash,{action:'retain',receipt});
+    assert.deepEqual(await store.operatorTransition(hash,{action:'list'}),[receipt]);
     const liveConnector=await get(admin+"/agents/"+connector.id);
     const bound=await request(wpath+"/rebind",{expectedRevision:workspace.revision,
       expectedConnectorRevision:liveConnector.revision,binding,bindingProof:proof.proof},undefined,"POST",key);
-    await store.delete(receiptKey);
-    assert.equal(await store.get(receiptKey),undefined);
-    const stopKey="perch:operator-stop:"+hash+":"+workspace.id;
-    await store.set(stopKey,true);
-    assert.equal(await store.get(stopKey),true);
-    await store.delete(stopKey);
+    await store.operatorTransition(hash,{action:'retire',id:key});
+    assert.deepEqual(await store.operatorTransition(hash,{action:'list'}),[]);
+    await store.operatorStop(hash,String(workspace.id),'stop');
+    assert.equal(await store.operatorStop(hash,String(workspace.id),'read'),true);
+    await store.operatorStop(hash,String(workspace.id),'clear');
     await controller.attach(bound);
     assert.equal(controller.diagnostics().connection,"connected",JSON.stringify(controller.diagnostics()));
     assert.equal(controller.diagnostics().leasePresent,true);
@@ -136,10 +134,10 @@ test("recovered XPI: real gateway, privileged document broker, exact lease admis
     const keys=await durable.list();
     assert.ok(keys.some(k=>k.includes(":binding-v2:")&&k.endsWith(":root:local")));
     await controller.pause();
-    await store.set(stopKey,true);
+    await store.operatorStop(hash,String(workspace.id),'stop');
     const reloaded=new BackgroundStateClient(api.runtime);
-    assert.equal(await reloaded.get(stopKey),true);
-    await reloaded.delete(stopKey);
+    assert.equal(await reloaded.operatorStop(hash,String(workspace.id),'read'),true);
+    await reloaded.operatorStop(hash,String(workspace.id),'clear');
     await controller.attach(await get(wpath));
     assert.equal(controller.diagnostics().connection,"connected",JSON.stringify(controller.diagnostics()));
   }finally{await controller.pause();await h.close();}

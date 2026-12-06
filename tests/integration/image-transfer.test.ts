@@ -69,7 +69,7 @@ test('actual Workspace refuses BLOB writes from the binary flag alone before the
     const bytes=Buffer.from([137,80,78,71,13,10,26,10,37]);
     const original={content:[{type:'image',mimeType:'image/png',data:bytes.toString('base64')}]};
     const uploaded=await uploadImageResult(original,{operation:{operationId,workspaceId:f.workspaceId,epoch:Number(f.lease.epoch),bindingRevision:Number(f.lease.bindingRevision),tabInstanceId:String(f.lease.tabInstanceId)},send:body=>h.browser(f,'image',body)});
-    assert.deepEqual(await h.internal(stub,'/__fixture_media',{operationId}),{schema:1,format:'LEGACY',binaryRows:0});
+    assert.deepEqual(await h.internal(stub,'/__fixture_media',{operationId}),{schema:3,format:'LEGACY',binaryRows:0});
     await h.browser(f,'reply',{operationId,phase:'SUCCEEDED',result:{operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:uploaded}});
     const result=await h.internal(stub,'/internal/status',{workspaceId:f.workspaceId,operationId,bindingRevision:f.lease.bindingRevision,agentId:f.agentId});
     assert.deepEqual(projectMcpImages(result).images,original.content);
@@ -90,7 +90,7 @@ test('actual Workspace migrates with retained legacy image bytes, writes native 
       return {operationId,original};
     }
     const legacy=await transfer(37);
-    assert.deepEqual(await h.internal(stub,'/__fixture_media',{operationId:legacy.operationId}),{schema:1,format:'LEGACY',binaryRows:0});
+    assert.deepEqual(await h.internal(stub,'/__fixture_media',{operationId:legacy.operationId}),{schema:3,format:'LEGACY',binaryRows:0});
     await h.internal(stub,'/__fixture_runtime',{mode:'native'});
     const path='/api/v1/admin/workspaces/'+f.workspaceId+'/storage-migration';
     let native=false;
@@ -102,7 +102,7 @@ test('actual Workspace migrates with retained legacy image bytes, writes native 
     }
     assert.equal(native,true);
     const current=await transfer(43);
-    assert.deepEqual(await h.internal(stub,'/__fixture_media',{operationId:current.operationId}),{schema:2,format:'BLOB_V1',binaryRows:1});
+    assert.deepEqual(await h.internal(stub,'/__fixture_media',{operationId:current.operationId}),{schema:3,format:'BLOB_V1',binaryRows:1});
     await h.internal(stub,'/__fixture_runtime',{binary:false});
     for(const image of [legacy,current]) {
       const result=await h.internal(stub,'/internal/status',{workspaceId:f.workspaceId,operationId:image.operationId,bindingRevision:f.lease.bindingRevision,agentId:f.agentId});

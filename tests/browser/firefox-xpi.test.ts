@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
-import { createBrowserFixture } from './firefox-harness.js';
+import { createBrowserFixture,type BrowserFixture } from './firefox-harness.js';
 import { inspectCaptureImage } from '../../packages/contracts/src/capture-image.js';
 
 /** Independently parse an encoded PNG's raw RGBA/RGB pixels using DEFLATE/zlib,
@@ -81,10 +81,29 @@ const errorCodeOf = (resp: { isError: boolean; content: Array<Record<string, unk
   return String((topErr ?? innerErr)?.code);
 };
 
+async function settledCall(h:BrowserFixture,scope:{connectorId:string;accessToken:string;target:string},
+    tool:string,args:Record<string,unknown>){
+  let result=await h.mcpCall(scope.connectorId,scope.accessToken,tool,args);
+  const operationId=result.structuredContent.operationId;
+  const pending=()=>['ADMITTED','DISPATCHED','RUNNING'].includes(String(result.structuredContent.phase));
+  const deadline=performance.now()+25_000;
+  while(pending()){
+    assert.ok(typeof operationId==='string',`${tool} must identify the original admitted Operation.`);
+    const remaining=Math.floor(deadline-performance.now());
+    assert.ok(remaining>0,`${tool} did not settle the original Operation within the fixture deadline.`);
+    result=await h.mcpCall(scope.connectorId,scope.accessToken,'operation_status',{
+      target:scope.target,operationId,waitMs:Math.min(5_000,remaining),
+    });
+    assert.equal(result.structuredContent.operationId,operationId);
+  }
+  return result;
+}
+
 test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (desktop/mobile/PNG/JPEG/WebP), runs QuickJS worker, and observes preview diagnostics', { timeout: 150_000 }, async (t) => {
-  const h = await createBrowserFixture();
+  const h = await createBrowserFixture({packagedWorker:true});
   try {
     let dev!: Awaited<ReturnType<typeof h.setupDevelopmentAssignment>>;
+    const call=(tool:string,args:Record<string,unknown>)=>settledCall(h,dev,tool,args);
 
     await t.test('SYS-003/UI-001 closed ShadowRoot isolation and native bootstrap pairing', async () => {
       const mgr = await h.activateInManager();
@@ -115,12 +134,12 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
       const connected = await h.waitForConnected();
       assert.equal(connected.workspaceId, dev.workspaceId);
 
-      const statusBefore = await h.mcpCall(dev.connectorId, dev.accessToken, 'workspace_status', { target: dev.target, detail: true });
+      const statusBefore = await call('workspace_status', { target: dev.target, detail: true });
       assert.equal(statusBefore.isError, false);
       assert.equal((statusBefore.structuredContent.capabilities as Record<string, Record<string, unknown>>).capture?.availability, 'UNQUALIFIED');
       assert.equal((statusBefore.structuredContent.capabilities as Record<string, Record<string, unknown>>).compute?.availability, 'UNQUALIFIED');
 
-      const probeRead = await h.mcpCall(dev.connectorId, dev.accessToken, 'read', {
+      const probeRead = await call('read', {
         target: dev.target,
         operationKey: `k2.${Date.now()}.${randomUUID()}`,
         files: [{ path: 'main.pjs' }],
@@ -128,10 +147,10 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
       assert.equal(probeRead.isError, false, JSON.stringify(probeRead));
       assert.equal(probeRead.structuredContent.phase, 'SUCCEEDED', `read failed: ${JSON.stringify(probeRead)}`);
 
-      const info = await h.mcpCall(dev.connectorId, dev.accessToken, 'generator_info', { target: dev.target });
+      const info = await call('generator_info', { target: dev.target });
       assert.equal((payloadOf(info).savedRevision as { verified: boolean }).verified, false);
 
-      const refreshed = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_refresh', {
+      const refreshed = await call('page_refresh', {
         target: dev.target,
         operationKey: `k2.${Date.now()}.${randomUUID()}`,
         preambleJs: 'console.log("firefox-preview-ready"); window.__fxError = () => { console.error("fixture-err"); };',
@@ -142,7 +161,7 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
       }
       assert.equal(payloadOf(refreshed).previewRevision, payloadOf(refreshed).sourceRevision);
 
-      const evaluated = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_eval', {
+      const evaluated = await call('page_eval', {
         target: dev.target,
         operationKey: `k2.${Date.now()}.${randomUUID()}`,
         js: 'window.__fxError(); return 21 * 2;',
@@ -150,7 +169,7 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
       assert.equal(evaluated.isError, false, JSON.stringify(evaluated));
       assert.equal(payloadOf(evaluated).result, 42);
 
-      const diag = await h.mcpCall(dev.connectorId, dev.accessToken, 'preview_diagnostics', {
+      const diag = await call('preview_diagnostics', {
         target: dev.target,
       });
       assert.equal(diag.isError, false, JSON.stringify(diag));
@@ -160,13 +179,14 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
       assert.equal((diagData.diagnosticsAvailability as Record<string, unknown>).syntax, 'unavailable');
 
       await h.evalPage('window.__fixtureControl.setModel("edited-unrefreshed\\n");');
-      const staleCapture = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
+      const staleCapture = await call('capture_page_image', {
         target: dev.target,
         expectedPreviewRevision: String(payloadOf(refreshed).previewRevision),
       });
-      assert.notEqual(staleCapture.structuredContent.phase, 'SUCCEEDED');
+      assert.equal(staleCapture.structuredContent.phase,'REJECTED');
+      assert.equal(errorCodeOf(staleCapture),'STALE_REVISION');
       await h.evalPage('window.__fixtureControl.setModel("animal\\n  otter\\n");');
-      const reRefreshed = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_refresh', {
+      const reRefreshed = await call('page_refresh', {
         target: dev.target,
         operationKey: `k2.${Date.now()}.${randomUUID()}`,
       });
@@ -174,7 +194,7 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
     });
 
     await t.test('CAP-001 privileged capture acquires bound cross-origin compositor PNG and updates live rollout', async () => {
-      const capturePng = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
+      const capturePng = await call('capture_page_image', {
         target: dev.target,
         format: 'png',
       });
@@ -203,7 +223,7 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
 
     await t.test('CAP-003 compositor JPEG and WebP encoding preserve valid codec bytes and dimensions', async () => {
       for (const [format, mime] of [['jpeg', 'image/jpeg'], ['webp', 'image/webp']] as const) {
-        const capFmt = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
+        const capFmt = await call('capture_page_image', {
           target: dev.target,
           format,
           quality: 0.85,
@@ -217,7 +237,7 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
 
     await t.test('PREVIEW-005/CAP-002 mobile 390x844 and desktop 1024x768 viewports scale, clip and restore geometry safely', async () => {
       for (const [vw, vh] of [[390, 844], [1024, 768]] as const) {
-        const resized = await h.mcpCall(dev.connectorId, dev.accessToken, 'set_viewport_size', {
+        const resized = await call('set_viewport_size', {
           target: dev.target,
           operationKey: `k2.${Date.now()}.${randomUUID()}`,
           width: vw,
@@ -227,8 +247,16 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
         const resizedData = payloadOf(resized);
         assert.equal(resizedData.width, vw);
         assert.equal(resizedData.height, vh);
+        if (vw === 390) {
+          const refreshed = await call('page_refresh', {
+            target: dev.target,
+            operationKey: `k2.${Date.now()}.${randomUUID()}`,
+          });
+          assert.equal(refreshed.structuredContent.phase, 'SUCCEEDED', JSON.stringify(refreshed));
+          assert.equal(await h.evalPage('return document.querySelector("#outputIframeEl").style.width;'), '390px');
+        }
 
-        const capScaled = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
+        const capScaled = await call('capture_page_image', {
           target: dev.target,
           format: 'png',
         });
@@ -241,25 +269,26 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
         assert.deepEqual(meta.logicalViewport, { width: vw, height: vh });
         assert.ok(typeof meta.displayScale === 'number' && meta.displayScale > 0 && meta.displayScale <= 1);
       }
-      await h.mcpCall(dev.connectorId, dev.accessToken, 'set_viewport_size', {
+      const reset=await call('set_viewport_size', {
         target: dev.target,
         operationKey: `k2.${Date.now()}.${randomUUID()}`,
         reset: true,
       });
+      assert.equal(reset.structuredContent.phase,'SUCCEEDED');
 
       await h.evalPage('window.__fixtureControl.addOverlay(true);');
-      const overlayDenied = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', { target: dev.target });
+      const overlayDenied = await call('capture_page_image', { target: dev.target });
       assert.equal(errorCodeOf(overlayDenied), 'CAPTURE_DENIED');
       await h.evalPage('window.__fixtureControl.addOverlay(false);');
 
       await h.evalPage('window.__fixtureControl.clipFrame(true);');
-      const clipDenied = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', { target: dev.target });
+      const clipDenied = await call('capture_page_image', { target: dev.target });
       assert.equal(errorCodeOf(clipDenied), 'CAPTURE_DENIED');
       await h.evalPage('window.__fixtureControl.clipFrame(false);');
     });
 
     await t.test('COMPUTE-001 packaged QuickJS compute-worker executes under Firefox CSP, blocks ambient globals and interrupts infinite loop', async () => {
-      const computeReadWrite = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+      const computeReadWrite = await call('execute_js', {
         target: dev.target,
         operationKey: `k2.${Date.now()}.${randomUUID()}`,
         js: `
@@ -282,7 +311,7 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
       const computeData = payloadOf(computeReadWrite);
       assert.deepEqual(computeData.result, { value: 42, ambient: ['undefined', 'undefined', 'undefined', 'undefined'] });
 
-      const verifyWritten = await h.mcpCall(dev.connectorId, dev.accessToken, 'read', {
+      const verifyWritten = await call('read', {
         target: dev.target,
         operationKey: `k2.${Date.now()}.${randomUUID()}`,
         files: [{ path: 'scratch/browser-proof.txt' }],
@@ -290,14 +319,22 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
       assert.equal(verifyWritten.isError, false, JSON.stringify(verifyWritten));
       assert.match(JSON.stringify(payloadOf(verifyWritten)), /animal.*otter.*:21/);
 
-      const computeTimeout = await h.mcpCall(dev.connectorId, dev.accessToken, 'execute_js', {
+      // Give the parent time to deliver the QuickJS watchdog's own receipt.
+      // The parent Operation deadline independently fences delivery.
+      const computeTimeout = await call('batch', {
         target: dev.target,
         operationKey: `k2.${Date.now()}.${randomUUID()}`,
-        js: 'while (true) {}',
-        timeoutMs: 1500,
-        access: {},
+        timeoutMs: 15000,
+        actions: [{tool:'execute_js',args:{js:'while (true) {}',timeoutMs:1500,access:{}}}],
       });
-      assert.equal(errorCodeOf(computeTimeout), 'TIMEOUT');
+      assert.equal(computeTimeout.structuredContent.phase,'REJECTED');
+      assert.equal(computeTimeout.structuredContent.effectState,'NONE');
+      const steps=payloadOf(computeTimeout).steps as Array<{index:number;status:string;effectState:string;code:string}>;
+      assert.equal(steps.length,1);
+      assert.equal(steps[0]?.index,0);
+      assert.equal(steps[0]?.status,'REJECTED');
+      assert.equal(steps[0]?.effectState,'NONE');
+      assert.equal(steps[0]?.code,'TIMEOUT');
     });
   } finally {
     await h.close();
@@ -305,22 +342,23 @@ test('Packaged Firefox XPI activates, pairs, captures real cross-origin pixels (
 });
 
 test('Packaged Firefox XPI HiDPI DPR=2 capture preserves exact preview pixels and reports DPR=2', { timeout: 90_000 }, async () => {
-  const h = await createBrowserFixture({ devPixelsPerPx: '2.0' });
+  const h = await createBrowserFixture({ packagedWorker:true,devPixelsPerPx: '2.0' });
   try {
     await h.activateInManager();
     await h.openEditor();
     await h.clickLauncherAndPair();
     await h.approvePairingInManager();
     const dev = await h.setupDevelopmentAssignment();
+    const call=(tool:string,args:Record<string,unknown>)=>settledCall(h,dev,tool,args);
     await h.openEditor();
     await h.waitForConnected();
 
-    const pr2 = await h.mcpCall(dev.connectorId, dev.accessToken, 'page_refresh', {
+    const pr2 = await call('page_refresh', {
       target: dev.target,
       operationKey: `k2.${Date.now()}.${randomUUID()}`,
     });
     assert.equal(pr2.structuredContent.phase, 'SUCCEEDED', `pr2=${JSON.stringify(pr2)} console=${JSON.stringify(await h.getBrowserConsoleErrors())}`);
-    const cap = await h.mcpCall(dev.connectorId, dev.accessToken, 'capture_page_image', {
+    const cap = await call('capture_page_image', {
       target: dev.target,
       format: 'png',
     });

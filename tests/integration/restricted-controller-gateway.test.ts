@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCapacityHarness,type CapacityFixture} from './gateway-capacity-harness.js';
-import {issueSyntheticToken,syntheticMcp,developmentFixtureFlags} from '../fixtures/optimization-client.js';
+import {issueSyntheticToken,syntheticMcp,syntheticMcpResult,developmentFixtureFlags} from '../fixtures/optimization-client.js';
 import {digest} from '../../apps/extension/src/native-types.js';
 import {NativeAdapter} from '../../apps/extension/src/adapter.js';
 import {BrowserController} from '../../apps/extension/src/controller.js';
-import {GatewayTransport} from '../../apps/extension/src/transport.js';
+import {BackgroundGatewayClient} from '../../apps/extension/src/gateway-control.js';
 import {MemoryStore} from '../../apps/extension/src/storage.js';
 import {BackgroundStateClient,type ExtensionSender} from '../../apps/extension/src/state-broker.js';
 import {installPrivilegedExtensionServices,type PrivilegedBrowser} from '../../apps/extension/src/background-runtime.js';
@@ -65,7 +65,7 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
    const rebind=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId:w.id,expectedRevision:w.revision,binding,tabInstanceId:'restricted-fixture',adapterVersion:'2'});
    const bound=await h.request('/api/v1/admin/workspaces/'+w.id+'/rebind',{expectedRevision:w.revision,expectedConnectorRevision:connector.revision,binding,bindingProof:rebind.proof});
    const client=new BackgroundStateClient(api.runtime);
-   const transport=new GatewayTransport(client,fetcher);
+   const transport=new BackgroundGatewayClient(api.runtime);
    await transport.initialize();
    const adapter=new NativeAdapter({
      app:{data:{generator:{id:binding.generatorId,name:binding.slug}}},
@@ -129,7 +129,8 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
      const uncertainKey='k2.'+Date.now()+'.'+crypto.randomUUID();
      const uncertainArgs={target,operationKey:uncertainKey,js:'await fs.writeTextFile("scratch/restricted.txt", "committed without acknowledgement");',
        access:{write:['scratch/restricted.txt']},waitMs:10000};
-     const first=await syntheticMcp(h,f,token,'execute_js',uncertainArgs);
+     const {structuredContent:first,isError}=await syntheticMcpResult(h,f,token,'execute_js',uncertainArgs);
+     assert.equal(isError,first.phase==='UNKNOWN',JSON.stringify(first));
      const uncertain=first.phase==='UNKNOWN'?first:await syntheticMcp(h,f,token,'operation_status',{target,operationKey:uncertainKey,waitMs:10000});
      assert.equal(uncertain.phase,'UNKNOWN',JSON.stringify(uncertain));
      assert.equal(uncertain.effectState,'UNKNOWN');
@@ -137,7 +138,7 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
      const committed=await new BoundObjectStore(store,scope,64*1024*1024).localView();
      assert.equal(new TextDecoder().decode(await committed.read('scratch/restricted.txt')),'committed without acknowledgement');
      assert.notEqual(committed.revision.value,view.revision.value);
-     assert.equal((await syntheticMcp(h,f,token,'execute_js',uncertainArgs)).operationId,uncertain.operationId);
+     assert.equal((await syntheticMcp(h,f,token,'execute_js',uncertainArgs,true)).operationId,uncertain.operationId);
      assert.equal((await new BoundObjectStore(store,scope,64*1024*1024).localView()).revision.value,committed.revision.value);
      assert.equal(privateCalls.filter(call=>call.action==='publish'&&call.ok).length,4);
      await assert.rejects(client.get(root));
@@ -204,10 +205,11 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
    // for both a completed batch and a rejected child with skipped successors.
    // No source permission, native mutation or simulated journal shortcut.
    const batchAction=(id:string,js:string)=>({id,tool:'execute_js',args:{js,access:{}}});
-   const runBatch=async(actions:ReturnType<typeof batchAction>[])=>{
+   const runBatch=async(actions:ReturnType<typeof batchAction>[],expectedPhase:'SUCCEEDED'|'REJECTED')=>{
      const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
      const args={target,operationKey,actions,waitMs:10000};
-     const first=await syntheticMcp(h,f,token,'batch',args);
+     const {structuredContent:first,isError}=await syntheticMcpResult(h,f,token,'batch',args);
+     assert.equal(isError,expectedPhase==='REJECTED'&&first.phase===expectedPhase,JSON.stringify(first));
      const result=['SUCCEEDED','REJECTED','CANCELLED','PARTIAL','UNKNOWN'].includes(String(first.phase))
        ? first:await syntheticMcp(h,f,token,'operation_status',{target,operationKey,waitMs:10000});
      const journalKey=(await store.list()).find(k=>k.endsWith(':operation:'+result.operationId));
@@ -224,16 +226,16 @@ test(profile+'-only XPI controller executes exact admitted work through SDK with
      const steps=row?.steps as {index:number;stepId:string;id:string;tool:string;status:string;effectState:string}[];
      assert.deepEqual(steps.map(s=>[s.index,s.stepId,s.id,s.tool,s.effectState]),
        actions.map((a,i)=>[i,result.operationId+':'+i,a.id,'execute_js','NONE']));
-     assert.equal((await syntheticMcp(h,f,token,'batch',args)).operationId,result.operationId);
+     assert.equal((await syntheticMcp(h,f,token,'batch',args,expectedPhase==='REJECTED')).operationId,result.operationId);
      return {result,steps,row};
    };
-   const completed=await runBatch([batchAction('first','return 7;'),batchAction('second','return 11;')]);
+   const completed=await runBatch([batchAction('first','return 7;'),batchAction('second','return 11;')],'SUCCEEDED');
    assert.equal(completed.result.phase,'SUCCEEDED');
    assert.deepEqual(completed.steps.map(s=>s.status),['SUCCEEDED','SUCCEEDED']);
    const completedReceipt=completed.row?.result as {data:{steps:{result:{result:unknown}}[]}};
    assert.deepEqual(completedReceipt.data.steps.map(s=>s.result.result),[7,11]);
    const rejected=await runBatch([batchAction('first','return 13;'),batchAction('failure','throw new Error("synthetic child failure");'),
-     batchAction('skipped','throw new Error("must not execute");')]);
+     batchAction('skipped','throw new Error("must not execute");')],'REJECTED');
    assert.equal(rejected.result.phase,'REJECTED');
    assert.deepEqual(rejected.steps.map(s=>s.status),['SUCCEEDED','REJECTED','SKIPPED']);
    const rejectedReceipt=rejected.row?.result as {data:{skipped:number;steps:{status:string}[]}};
@@ -251,8 +253,16 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
  const id='perch-mcp@neb963.local',url='https://perchance.org/restricted-write#edit';
  const sender:ExtensionSender={id,frameId:0,documentId:crypto.randomUUID(),documentLifecycle:'active',url,origin:'https://perchance.org',tab:{id:9,url}};
  const listeners:((message:unknown,sender:ExtensionSender)=>Promise<unknown>|undefined)[]=[];
+ const publicationOrder:string[]=[];
  const dispatch=async(message:unknown,from:ExtensionSender)=>{
-   for(const listener of listeners){const reply=listener(message,from);if(reply!==undefined)return reply;}
+   const row=message as {op?:string;value?:{action?:string};command?:{path?:string;body?:{segment?:{kind:string}}}};
+   const segment=row.command?.path==='/api/v1/tab/segment'?row.command.body?.segment:undefined;
+   if(segment)publicationOrder.push(segment.kind);
+   for(const listener of listeners){const reply=listener(message,from);if(reply!==undefined){
+     const result=await reply;
+     if(row.op==='write_private'&&(result as {ok?:boolean}).ok)publicationOrder.push(String(row.value?.action));
+     return result;
+   }}
    throw Error('No fixture background listener');
  };
  const api:PrivilegedBrowser={
@@ -265,17 +275,17 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
  const {JSDOM}=await import('jsdom');
  const dom=new JSDOM(`<iframe id="outputIframeEl" src="https://${publicId}.perchance.org/restricted-write"></iframe>`,{url:'https://perchance.org/restricted-write#edit'});
  const frame=dom.window.document.querySelector('#outputIframeEl')! as unknown as HTMLIFrameElement;
- let modelText='initial main',templateText='<p>initial</p>',throwNativeSetter=false,generation:string|null=null,epoch=0;
+ let modelText='initial main',templateText='<p>initial</p>',throwNativeSetter=false,generation:string|null=null,epoch=0,sourceReads=0;
  const srcMap=new Map<string,Uint8Array>();
  const page:Record<string,unknown>={
    generatorPublicId:publicId,
    app:{data:{generator:{id:'restricted-write',name:'restricted-write'}}},
-   modelTextEditor:{state:{readOnly:false},getValue:()=>modelText,setValue:(v:string)=>{if(throwNativeSetter)throw Error('native setter fault');modelText=v;}},
+   modelTextEditor:{state:{readOnly:false},getValue:()=>{sourceReads++;return modelText;},setValue:(v:string)=>{if(throwNativeSetter)throw Error('native setter fault');modelText=v;}},
    outputTemplateEditor:{state:{readOnly:false},getValue:()=>templateText,setValue:(v:string)=>{templateText=v;}},
    hardReloadOutputIframe:async()=>{generation=/generation:"([^"]+)"/.exec(String(page.__aiAgentPreambleJs))?.[1]??null;epoch++;},
    srcState:{ready:async()=>undefined,idle:async()=>undefined,getDraftId:()=>'',
-     list:()=>[...srcMap.keys()].sort(),
-     readFile:(k:string)=>srcMap.get(k)?.slice(),
+     list:()=>{sourceReads++;return [...srcMap.keys()].sort();},
+     readFile:(k:string)=>{sourceReads++;return srcMap.get(k)?.slice();},
      writeFile:(k:string,b:Uint8Array)=>{srcMap.set(k,b.slice());},
      deleteFile:(k:string)=>{srcMap.delete(k);},
      manifestForIframe:()=>Object.fromEntries([...srcMap.entries()].map(([k,v])=>[k,{key:k,size:v.length}])),
@@ -298,8 +308,10 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    });
  }) as Window['postMessage'];
  let preview:InstanceType<typeof DevelopmentPreview>|undefined;
+ const toolRequests:string[]=[];
  const toolFetch=(async(urlInput:Parameters<typeof fetch>[0],init?:Parameters<typeof fetch>[1])=>{
    const raw=String(urlInput);
+   toolRequests.push(raw);
    if(raw==='https://cdn.perchance.org/data.txt')
      return new Response(init?.method==='POST'?'posted:'+(init.body??''):'fetched-scratch',{status:200,headers:{'Content-Type':'text/plain'}});
    if(raw==='https://cdn.perchance.org/src.txt')
@@ -324,7 +336,7 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    const rebind=await h.executionRequest('/api/v1/tab/rebind-proof',{workspaceId:w.id,expectedRevision:w.revision,binding,tabInstanceId:'restricted-write',adapterVersion:'2'});
    const bound=await h.request('/api/v1/admin/workspaces/'+w.id+'/rebind',{expectedRevision:w.revision,expectedConnectorRevision:connector.revision,binding,bindingProof:rebind.proof});
    const client=new BackgroundStateClient(api.runtime);
-   const transport=new GatewayTransport(client,fetcher);
+   const transport=new BackgroundGatewayClient(api.runtime);
    await transport.initialize();
    controller=new BrowserController(adapter,client,transport,{callDevelopment:context=>executeDevelopment({
      ...context,additional:(name,args,scope,stepIndex)=>{
@@ -336,10 +348,11 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    const f:CapacityFixture={workspaceId:String(w.id),agentId:String(connector.id),binding,lease:{},props:{},permissions};
    const token=await issueSyntheticToken(h,f);
    const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),bindingGeneration:Number(bound.bindingGeneration)});
-   const callTool=async(tool:string,extra:Record<string,unknown>)=>{
+   const callTool=async(tool:string,extra:Record<string,unknown>,expectedPhase:'SUCCEEDED'|'UNKNOWN'='SUCCEEDED')=>{
      const operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
      const args={target,operationKey,waitMs:10000,...extra};
-     const first=await syntheticMcp(h,f,token,tool,args);
+     const {structuredContent:first,isError}=await syntheticMcpResult(h,f,token,tool,args);
+     assert.equal(isError,expectedPhase==='UNKNOWN'&&first.phase===expectedPhase,JSON.stringify(first));
      return ['SUCCEEDED','REJECTED','CANCELLED','PARTIAL','UNKNOWN'].includes(String(first.phase))
        ? first : syntheticMcp(h,f,token,'operation_status',{target,operationKey,waitMs:10000});
    };
@@ -350,23 +363,53 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
    const refreshRes=await callTool('page_refresh',{});
    assert.equal(refreshRes.phase,'SUCCEEDED',JSON.stringify(refreshRes));
 
+   const assertStagedBeforePublication=(start:number,predecessor:string)=>{
+     const observed=publicationOrder.slice(start).filter(event=>![ 'preflight','chunk' ].includes(event));
+     assert.deepEqual(observed,[predecessor,'begin','validate_local_stage','source-publication','publish']);
+   };
+   let start=publicationOrder.length;
    const evalRes=await callTool('page_eval',{js:'return "data:text/plain;base64,ZXZhbC1vayE=";',resultPath:'scratch/eval.txt'});
    assert.equal(evalRes.phase,'SUCCEEDED',JSON.stringify(evalRes));
+   assertStagedBeforePublication(start,'preview-effect');
 
-   const fetchGet=await callTool('fetch_url',{requests:[
+   const beforeDeniedReads=sourceReads,beforeDeniedRequests=toolRequests.length;
+   for(const requests of [[
      {url:'https://cdn.perchance.org/data.txt',path:'scratch/fetched.txt',ifAbsent:true},
      {url:'https://cdn.perchance.org/src.txt',path:'src/fetched.txt',ifAbsent:true},
+   ],[{method:'POST',url:'https://cdn.perchance.org/src.txt',path:'src/fetched.txt',body:'synthetic',ifAbsent:true}]]){
+     const denied=await syntheticMcp(h,f,token,'fetch_url',{
+       target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),requests,
+     },true);
+     assert.equal(denied.admissionOutcome,'REJECTED');
+     assert.equal(denied.operationId,null);
+     assert.equal((denied.error as {code:string}).code,'SCOPE_DENIED');
+     assert.equal(JSON.stringify(denied).includes('fetched.txt'),false);
+   }
+   assert.equal(sourceReads,beforeDeniedReads);
+   assert.equal(toolRequests.length,beforeDeniedRequests);
+   assert.equal(srcMap.has('fetched.txt'),false);
+   start=publicationOrder.length;
+   const fetchGet=await callTool('fetch_url',{requests:[
+     {url:'https://cdn.perchance.org/data.txt',path:'scratch/fetched.txt',ifAbsent:true},
    ],timeoutMs:5000});
    assert.equal(fetchGet.phase,'SUCCEEDED',JSON.stringify(fetchGet));
-   assert.equal(new TextDecoder().decode(srcMap.get('fetched.txt')),'fetched-src');
+   assertStagedBeforePublication(start,'public-get');
 
+   start=publicationOrder.length;
    const fetchPost=await callTool('fetch_url',{requests:[
      {method:'POST',url:'https://cdn.perchance.org/data.txt',body:'hi',path:'scratch/posted.txt',ifAbsent:true},
    ],timeoutMs:5000});
    assert.equal(fetchPost.phase,'SUCCEEDED',JSON.stringify(fetchPost));
+   assertStagedBeforePublication(start,'public-post');
 
+   const localPostKey=(await store.list()).find(path=>path.endsWith(':operation:'+String(fetchPost.operationId)))!;
+   const localPost=await store.get<{postResponse:{status:number;sequence:number}}>(localPostKey);
+   assert.deepEqual(localPost?.postResponse,{sequence:0,status:200});
+
+   start=publicationOrder.length;
    const fetchGen=await callTool('fetch_generator',{generators:[{slug:'public-demo'}],timeoutMs:5000});
    assert.equal(fetchGen.phase,'SUCCEEDED',JSON.stringify(fetchGen));
+   assertStagedBeforePublication(start,'public-get');
 
    const {BoundObjectStore,resolveBindingStorage}=await import('../../apps/extension/src/binding-storage.js');
    const root=(await store.list()).find(k=>k.endsWith(':root:local'))!;
@@ -384,7 +427,7 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
 
    // Post-dispatch native throw retains unresolved Hold & checkpoint and blocks new mutating work.
    throwNativeSetter=true;
-   const faultRes=await callTool('execute_js',{js:'await fs.writeTextFile("main.pjs","should hold");',access:{write:['main.pjs']}});
+   const faultRes=await callTool('execute_js',{js:'await fs.writeTextFile("main.pjs","should hold");',access:{write:['main.pjs']}},'UNKNOWN');
    assert.equal(faultRes.phase,'UNKNOWN',JSON.stringify(faultRes));
    assert.equal(faultRes.effectState,'UNKNOWN');
    const journals=await Promise.all((await store.list()).filter(k=>k.includes(':journal:')).map(k=>store.get<{state:string;checkpointId?:string;gatewayOperationId?:string}>(k)));
@@ -396,7 +439,7 @@ test('restricted controller publishes native/mixed execute_js and write-only pag
        arguments:{target,operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),js:'await fs.writeTextFile("main.pjs","blocked");',access:{write:['main.pjs']},waitMs:10000}}})});
    const heldJson=await heldResp.json() as {result:{isError:boolean;structuredContent:{phase:string;error?:{code:string}}}};
    assert.equal(heldJson.result.isError,true);
-   assert.equal(heldJson.result.structuredContent.phase,'UNKNOWN');
+   assert.equal(heldJson.result.structuredContent.phase,'REJECTED');
    assert.equal(heldJson.result.structuredContent.error?.code,'EFFECT_UNKNOWN');
  }finally{await controller?.pause();await h.close();}
 });

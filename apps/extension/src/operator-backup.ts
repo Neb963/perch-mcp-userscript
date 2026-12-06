@@ -1,9 +1,9 @@
 import { validGeneration } from '../../../packages/contracts/src/target.js';
 import {
-  BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, snapshotRevision, utf8,
+  BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, snapshotRevision,
   type KeyValueStore, type NativeIdentity,
 } from './native-types.js';
-import type { BindingStorageIdentity } from './binding-storage.js';
+import { resolveBindingStorage, type BindingStorageIdentity } from './binding-storage.js';
 
 export type RestoreMode = 'exact-binding' | 'source-only';
 export interface RestoreIntent { mode: RestoreMode; archiveSha256: string; expectedRevision: string }
@@ -58,26 +58,6 @@ export function sameBackupBinding(a: BindingStorageIdentity, b: BindingStorageId
     a.generatorId === b.generatorId && a.draftId === b.draftId;
 }
 
-async function signingKey(store: KeyValueStore, installationId: string, create: boolean): Promise<CryptoKey | undefined> {
-  const name = 'perch:backup-signing-key:' + installationId;
-  let encoded = await store.get<string>(name);
-  if (encoded === undefined && create) {
-    try {
-      await store.set(name, bytesToBase64(crypto.getRandomValues(new Uint8Array(32))));
-    } catch {
-      // A lost acknowledgement may leave the key durably stored.
-    }
-    encoded = await store.get<string>(name);
-  }
-  if (encoded === undefined) return undefined;
-  if (typeof encoded !== 'string' || encoded.length !== 44)
-    throw new BrowserError('STORAGE_CORRUPT', 'Local backup signing key is malformed.');
-  const bytes = base64ToBytes(encoded);
-  if (bytes.length !== 32 || bytesToBase64(bytes) !== encoded)
-    throw new BrowserError('STORAGE_CORRUPT', 'Local backup signing key is malformed.');
-  return crypto.subtle.importKey('raw', new Uint8Array(bytes), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
-}
-
 function archiveDigest(archive: ArchiveData): Promise<string> {
   return digest(JSON.stringify([archive.version, archive.scope, archive.identity, archive.revision,
     Object.entries(archive.files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)]));
@@ -88,10 +68,10 @@ export async function createSourceArchive(store: KeyValueStore, identity: Native
   const archive = { version: 2 as const, identity, revision, files, scope: readScope(scope, identity) };
   const sha256 = await archiveDigest(archive);
   if (!scope) return { ...archive, sha256 };
-  const key = await signingKey(store, scope.installationId, true);
-  if (!key) throw new BrowserError('STORAGE_CORRUPT', 'The local backup signing key could not be verified.');
-  const signature = await crypto.subtle.sign('HMAC', key, utf8.encode(sha256));
-  return { ...archive, sha256, proof: bytesToBase64(new Uint8Array(signature)) };
+  const namespace=await resolveBindingStorage(scope,()=>undefined);
+  const proof=await store.backupProof?.(namespace.bindingPrefix,scope.epoch,sha256);
+  if(!proof?.signature)throw new BrowserError('STORAGE_UNSUPPORTED','The privileged source archive signer is unavailable.');
+  return {...archive,sha256,proof:proof.signature};
 }
 
 export async function inspectSourceArchive(store: KeyValueStore, input: unknown, mode: RestoreMode,
@@ -137,10 +117,8 @@ export async function inspectSourceArchive(store: KeyValueStore, input: unknown,
       if (!archiveScope || !currentScope || !sameBackupBinding(archiveScope, currentScope) ||
           typeof value.proof !== 'string' || value.proof.length !== 44)
         throw new BrowserError('BINDING_MISMATCH', 'The backup was not exported from this exact Assignment and Binding.');
-      const key = await signingKey(store, currentScope.installationId, false);
-      const signature = base64ToBytes(value.proof);
-      if (!key || signature.length !== 32 || bytesToBase64(signature) !== value.proof ||
-          !await crypto.subtle.verify('HMAC', key, new Uint8Array(signature), utf8.encode(value.sha256)))
+      const namespace=await resolveBindingStorage(currentScope,()=>undefined);
+      if(!(await store.backupProof?.(namespace.bindingPrefix,currentScope.epoch,value.sha256,value.proof))?.valid)
         throw new BrowserError('BINDING_MISMATCH', 'Local backup provenance could not be authenticated.');
     }
   } else {

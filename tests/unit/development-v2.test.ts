@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { z } from 'zod/v4';
+import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker';
 import { discoveryInputSchema } from '../../apps/gateway/src/tool-catalog-compat.js';
 import { browserToolSchemas, developmentToolDefinitions, parseDevelopmentCall, requiredPermissionsV2 } from '../../packages/contracts/src/development-v2.js';
 import { ToolError } from '../../packages/contracts/src/errors.js';
+import {expandImportPublication} from '../../packages/contracts/src/import-publication.js';
+import type {ResultPublication} from '../../packages/contracts/src/operations-v2.js';
+import { workspaceStatusV2Schema } from '../../packages/contracts/src/target.js';
 import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
 import { executeCompute, ExecutionError } from '../../apps/extension/src/compute.js';
-import { BrowserError, digest } from '../../apps/extension/src/native-types.js';
+import { BrowserError, digest,type KeyValueStore } from '../../apps/extension/src/native-types.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import type { NativeAdapter } from '../../apps/extension/src/adapter.js';
 import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { retainSegmentPermit } from '../../apps/extension/src/segment-invocation.js';
 
 async function fixture(tool: string, args: Record<string,unknown>) {
   const store = new MemoryStore();
@@ -33,6 +38,32 @@ async function fixture(tool: string, args: Record<string,unknown>) {
   return {context,permits,vfs,store};
 }
 
+test('REM-R14 a stale restricted publication reply preserves possible effects and never reuses its volatile token',async()=>{
+  const f=await fixture('fetch_url',{requests:[{url:'https://example.com/item',path:'scratch/received',ifAbsent:true}]});
+  f.context.envelope.permissions=['FETCH_PUBLIC','WRITE_SOURCE'];
+  await f.store.set('perch:fetch-approved-hosts',['example.com']);
+  const original=crypto.randomUUID();
+  const actions:string[]=[];
+  (f.store as KeyValueStore).writePrivate=async(_key,raw)=>{
+    const request=raw as {action:string;token?:string};
+    actions.push(request.action);
+    if(request.action==='preflight')return {token:original};
+    assert.equal(request.token,original);
+    if(request.action==='begin')return {staged:true};
+    if(request.action==='chunk')return {offset:1};
+    assert.equal(request.action,'publish');
+    throw new BrowserError('STALE_REVISION','Synthetic loss of the original restricted publication session.');
+  };
+  let fetches=0;
+  await assert.rejects(executeDevelopment(f.context,undefined,async()=>{
+    fetches++;
+    return new Response('x');
+  }),(error:unknown)=>error instanceof ExecutionError&&error.code==='STALE_REVISION'&&error.effectState==='UNKNOWN');
+  assert.equal(fetches,1);
+  assert.deepEqual(actions,['preflight','begin','chunk','publish']);
+  assert.deepEqual(f.permits,['public-get','source-publication']);
+});
+
 test('catalog contains 19 names and rejects nested management, Save, POST and missing mutation keys', () => {
   assert.equal(developmentToolDefinitions.length,19);
   const target='w2.workspace.1.1', operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
@@ -42,6 +73,68 @@ test('catalog contains 19 names and rejects nested management, Save, POST and mi
   }
   assert.throws(()=>parseDevelopmentCall('batch',{target,operationKey,actions:[{tool:'fetch_url',
     args:{requests:[{method:'POST',url:'https://fixture.test/',path:'scratch/out',body:'x',ifAbsent:true}]}}]}),/Invalid development/);
+});
+
+test('REM-R27 standalone, batch and browser validation agree on policy-independent input errors',async()=>{
+  const target='w2.workspace.1.1',operationKey='k2.'+Date.now()+'.'+crypto.randomUUID();
+  const publicUrl='https://fixture.example.org/file';
+  const request=(path:string,url=publicUrl)=>({url,path,ifAbsent:true as const});
+  const vectors=[
+    {tool:'read',args:{files:[{path:'main.pjs'},{path:'main.pjs'}]},code:'PATH_DENIED'},
+    {tool:'fetch_url',args:{requests:[request('scratch/item','relative/path')]},code:'INVALID_INPUT'},
+    {tool:'fetch_url',args:{requests:[request('scratch/item','https://fixture.example.org/file#fragment')]},code:'PATH_DENIED'},
+    {tool:'fetch_url',args:{requests:[request('scratch/Dir'),request('scratch/dir')]},code:'PATH_DENIED'},
+    {tool:'fetch_url',args:{requests:[request('scratch/dir'),request('scratch/dir/file')]},code:'PATH_DENIED'},
+    {tool:'fetch_generator',args:{generators:[{slug:'fixture'},{slug:'fixture'}]},code:'INVALID_INPUT'},
+    {tool:'fetch_generator',args:{generators:[{slug:'fixture',paths:['src/a','src/a/b']}]},code:'PATH_DENIED'},
+    {tool:'fetch_generator',args:{generators:[{slug:'fixture',paths:['scratch/private']}]},code:'PATH_DENIED'},
+    {tool:'capture_page_image',args:{format:'png',quality:0.8},code:'INVALID_INPUT'},
+    {tool:'capture_page_image',args:{quality:0.8},code:'INVALID_INPUT'},
+  ];
+  for(const {tool,args,code} of vectors){
+    const batch={actions:[{tool,args}]};
+    for(const input of [{tool,args},{tool:'batch',args:batch}]){
+      assert.throws(()=>parseDevelopmentCall(input.tool,{target,operationKey,...input.args}),{code});
+      const {context,permits}=await fixture(input.tool,input.args);
+      await assert.rejects(executeDevelopment(context,undefined,async()=>{throw new Error('Invalid request reached fetch');}),{code});
+      assert.deepEqual(permits,[]);
+    }
+  }
+  const post=(body:string)=>({requests:[{method:'POST',...request('scratch/body'),body}]});
+  assert.equal(parseDevelopmentCall('fetch_url',{target,operationKey,...post('é'.repeat(131_072))}).name,'fetch_url');
+  assert.throws(()=>parseDevelopmentCall('fetch_url',{target,operationKey,...post('é'.repeat(131_073))}),{code:'LIMIT_EXCEEDED'});
+  assert.throws(()=>parseDevelopmentCall('fetch_url',{target,operationKey,...post('x'.repeat(262_145))}),{code:'INVALID_INPUT'});
+  const input={requests:[request('scratch/data')]};
+  assert.equal(parseDevelopmentCall('fetch_url',{target,operationKey,...input}).name,'fetch_url');
+  const {context,permits}=await fixture('fetch_url',input);
+  await assert.rejects(executeDevelopment(context,undefined,async()=>{throw new Error('Unapproved host reached fetch');}),{code:'SCOPE_DENIED'});
+  assert.deepEqual(permits,[]);
+});
+
+test('REM-R27 advertised capture and discovery branches agree with runtime validation',()=>{
+  const target='w2.workspace.1.1';
+  const validator=new CfWorkerJsonSchemaValidator();
+  const check=(tool:string,args:Record<string,unknown>,valid:boolean)=>{
+    const wire=developmentToolDefinitions.find(entry=>entry.name===tool)!;
+    const schema=discoveryInputSchema(wire.inputSchema);
+    assert.equal(schema.type,'object');
+    assert.equal(schema.anyOf,undefined);
+    assert.equal(validator.getValidator(schema)(args).valid,valid,JSON.stringify(args));
+    if(valid)assert.equal(parseDevelopmentCall(tool,args).name,tool);
+    else assert.throws(()=>parseDevelopmentCall(tool,args),{code:'INVALID_INPUT'});
+  };
+  for(const args of [{},{limit:1,cursor:'opaque-cursor'},{target,detail:false,verifySource:true}]){
+    check('workspace_status',args,true);
+    assert.equal(workspaceStatusV2Schema.safeParse(args).success,true);
+  }
+  for(const args of [{cursor:''},{target,limit:10},{target,cursor:'opaque-cursor'},{detail:false},{verifySource:true}]){
+    check('workspace_status',args,false);
+    assert.equal(workspaceStatusV2Schema.safeParse(args).success,false);
+  }
+  for(const args of [{target},{target,format:'png'},{target,format:'jpeg',quality:0.1},{target,format:'webp',quality:1}])
+    check('capture_page_image',args,true);
+  for(const args of [{target,quality:0.8},{target,format:'png',quality:0.8},{target,format:'webp',quality:1.1},{target,maxWidth:2049}])
+    check('capture_page_image',args,false);
 });
 
 
@@ -181,7 +274,7 @@ test('S03-020 bounds delivery wait independently of every applicable tool execut
     list_files:{},page_eval:{js:'return 1',timeoutMs:20_000},page_refresh:{timeoutMs:20_000},
     preview_diagnostics:{},set_viewport_size:{reset:true,timeoutMs:20_000},
     capture_page_image:{},execute_js:{js:'return 1',timeoutMs:30_000,access:{}},
-    fetch_url:{requests:[{url:'https://example.test/file',path:'scratch/fetched',ifAbsent:true}]},
+    fetch_url:{requests:[{url:'https://fixture.example.org/file',path:'scratch/fetched',ifAbsent:true}]},
     fetch_generator:{generators:[{slug:'demo'}]},
     generator_info:{},save_generator:{intendedSourceRevision:hash,expectedSavedRevision:hash,timeoutMs:30_000},
     batch:{actions:[{tool:'read',args:read}],timeoutMs:30_000},
@@ -401,6 +494,37 @@ test('F09 lazy native read invalidates the view after a same-size edit to a prev
   assert.deepEqual(f.permits,['read-view']);
 });
 
+test('REM-R31 exact native compute paths share one immutable byte view and keep list metadata-only',async()=>{
+  const files=new Map([['src/a.txt',new Uint8Array([65])],['src/b.txt',new Uint8Array([66])]]);
+  const paths=[...files.keys()];
+  async function run(js:string){
+    const f=await fixture('execute_js',{js,access:{read:paths,maxReads:10}});
+    const reads:string[][]=[];
+    let remoteProofs=0;
+    f.context.assertCurrent=async()=>{remoteProofs++;};
+    f.context.assertLocalCurrent=()=>{};
+    const adapter=f.vfs.adapter as unknown as Record<string,unknown>;
+    adapter.listSourceMetadata=async()=>paths.map(path=>({path,bytes:1,sha256:null}));
+    adapter.readSourceView=async(paths:string[],prefixes:string[])=>{
+      assert.deepEqual(prefixes,[]);
+      reads.push(paths.slice());
+      return new Map(paths.map(path=>[path,files.get(path)?.slice()??null]));
+    };
+    const outcome=await executeDevelopment(f.context,{execute:executeCompute}) as {result:unknown};
+    return {result:outcome.result,reads,remoteProofs};
+  }
+  const listing=await run('return await fs.list("src");');
+  assert.deepEqual(listing.result,paths);
+  assert.deepEqual(listing.reads,[]);
+  const one=await run('return await fs.readTextFile("src/a.txt");');
+  const two=await run('return (await fs.readTextFile("src/a.txt"))+(await fs.readTextFile("src/b.txt"));');
+  assert.equal(one.result,'A');
+  assert.equal(two.result,'AB');
+  assert.deepEqual(one.reads,[paths,paths]);
+  assert.deepEqual(two.reads,[paths,paths]);
+  assert.equal(two.remoteProofs,one.remoteProofs);
+});
+
 test('Invalid batch tail has zero effects. Valid batch reports partial on a failing subsequent action.', async () => {
   const first={tool:'write',args:{files:[{path:'scratch/new',encoding:'utf8',content:'safe',ifAbsent:true}]}};
   const f=await fixture('batch',{actions:[first,{tool:'read',args:{files:[{path:'../../outside'}]}}]});
@@ -499,6 +623,13 @@ test('Save uses the native revision and independent saved base, leaving a hold a
 test('F12 verified public import stores bytes and a revision-pinned private receipt atomically',async()=>{
   const args={generators:[{slug:'fixture'}],timeoutMs:5000};
   const f=await fixture('fetch_generator',args);
+  f.context.envelope.resultPublicationVersion=1;
+  let publicationProof:ResultPublication|undefined;
+  const permit=f.context.permit;
+  f.context.permit=(kind,hash,action)=>{
+    if(kind==='source-publication')publicationProof=action?.resultPublication;
+    return permit(kind,hash,action);
+  };
   const source={generator:{id:42,name:'fixture',modelText:'output = fixture',
     outputTemplate:'<p>fixture</p>',srcManifest:{}}};
   let calls=0;
@@ -527,6 +658,9 @@ test('F12 verified public import stores bytes and a revision-pinned private rece
     'scratch/input',
   ].sort());
   assert.deepEqual(JSON.parse(new TextDecoder().decode(await view.read(receipt.manifestPath))),receipt);
+  assert.ok(publicationProof);
+  assert.deepEqual(expandImportPublication(publicationProof)?.sort(),view.files.filter(row=>row.path.startsWith('imports/'))
+    .map(({path,sha256})=>[path,sha256]).sort());
   assert.equal(receipt.revision,result.imports[0]?.revision);
   assert.deepEqual(receipt.files.map((x:{path:string})=>x.path).sort(),['index.html','main.pjs']);
   for (const row of receipt.files as Array<{path:string;sha256:string;bytes:number}>) {
@@ -661,7 +795,9 @@ test('fetch_url tuple and homogeneous singleton preserve the canonical JSON cont
       assert.equal(JSON.stringify(parsed.args),JSON.stringify(before.data),label);
       const requestedPost = Array.isArray(raw.requests) && raw.requests.some((request:unknown)=>
         typeof request==='object' && request!==null && 'method' in request && request.method==='POST');
-      const expected = ['FETCH_PUBLIC','WRITE_SOURCE',...(requestedPost?['FETCH_POST']:[])];
+      const governed=Array.isArray(raw.requests)&&raw.requests.some((request:unknown)=>
+        !!request&&typeof request==='object'&&'path' in request&&typeof request.path==='string'&&request.path.startsWith('src/'));
+      const expected=['FETCH_PUBLIC','WRITE_SOURCE',...(governed?['READ_SOURCE']:[]),...(requestedPost?['FETCH_POST']:[])];
       assert.deepEqual(requiredPermissionsV2('fetch_url',before.data),expected,label);
       assert.deepEqual(requiredPermissionsV2('fetch_url',after.data),expected,label);
       assert.deepEqual(requiredPermissionsV2('fetch_url',parsed.args),expected,label);
@@ -765,6 +901,142 @@ test('fetch_url invalid requests and missing POST authorization cannot reach net
   assert.equal((await partial.vfs.localView()).revision.value,partialBefore);
 });
 
+test('REM-R12 grouped publication records its committed suffix before any member ledger write',async()=>{
+  const first='scratch/first',second='scratch/second',content='committed by the group';
+  const args={actions:[
+    {tool:'write',args:{files:[{path:first,encoding:'utf8',content,ifAbsent:true}]}},
+    {tool:'rename',args:{base:'previous',moves:[{from:first,to:second,destination:'absent'}]}},
+  ]};
+  for(const failed of ['receipt','first','second'] as const){
+    const f=await fixture('batch',args),events:string[]=[];
+    let beforeReceiptRevision:string|undefined;
+    f.context.recordBatchPublication=async receipt=>{
+      events.push('receipt');
+      assert.deepEqual(receipt,{firstStep:0,stepCount:2,state:'COMMITTED_VERIFIED',committed:[1],uncertain:[],
+        revision:(await f.vfs.localView()).revision.value});
+      beforeReceiptRevision=receipt.revision;
+      if(failed==='receipt')throw Error('test group receipt acknowledgement lost');
+    };
+    f.context.recordStep=async step=>{
+      events.push(step.status);
+      if(failed==='first'&&step.status==='DISCARDED'||failed==='second'&&step.status==='SUCCEEDED')
+        throw Error('test member receipt acknowledgement lost');
+    };
+    await assert.rejects(executeDevelopment(f.context),{effectState:'PARTIAL'},failed);
+    const expected=['STAGED','STAGED','receipt'];
+    if(failed!=='receipt')expected.push('DISCARDED');
+    if(failed==='second')expected.push('SUCCEEDED');
+    assert.deepEqual(events,expected);
+    assert.deepEqual(f.permits,['source-publication']);
+    const view=await f.vfs.localView();
+    assert.equal(view.revision.value,beforeReceiptRevision);
+    assert.ok(!view.files.some(file=>file.path===first));
+    assert.equal(new TextDecoder().decode(await view.read(second)),content);
+  }
+});
+
+test('REM-R12 confirmed POST response survives body, formatting and receipt faults without replay',async t=>{
+  for(const failure of ['body-limit','receipt','base64','hash'] as const){
+    const path='scratch/post-result',request={method:'POST',url:'https://example.com/data',path,body:'test',ifAbsent:true};
+    const f=await fixture('fetch_url',{requests:[request]});
+    await f.store.set('perch:fetch-approved-hosts',['example.com']);
+    f.context.envelope.permissions.push('FETCH_POST');
+    const before=(await f.vfs.localView()).revision.value,events:string[]=[];
+    let cancelled=false;
+    const stream=new ReadableStream<Uint8Array>({
+      start(controller){controller.enqueue(Uint8Array.of(1,2,3));if(failure!=='body-limit'&&failure!=='receipt')controller.close();},
+      cancel(){cancelled=true;},
+    });
+    f.context.recordPostResponse=async status=>{
+      assert.equal(status,202);
+      events.push('accepted');
+      if(failure==='receipt')throw new Error('test journal unavailable');
+      if(failure==='base64')t.mock.method(globalThis,'btoa',()=>{throw new Error('test encoder failure');});
+      if(failure==='hash')t.mock.method(crypto.subtle,'digest',async()=>{throw new Error('test digest failure');});
+    };
+    await assert.rejects(executeDevelopment(f.context,undefined,async()=>{
+      events.push('post');
+      return new Response(stream,{status:202,headers:failure==='body-limit'?{'content-length':'16777217'}:{}});
+    }),{code:'PARTIAL_EFFECT',effectState:'PARTIAL'},failure);
+    t.mock.restoreAll();
+    assert.deepEqual(events,['post','accepted']);
+    assert.deepEqual(f.permits,['public-post']);
+    assert.equal((await f.vfs.localView()).revision.value,before);
+    if(failure==='body-limit'||failure==='receipt')assert.equal(cancelled,true);
+  }
+});
+
+test('REM-R08 POST cannot dispatch after its original deadline or cancellation',async t=>{
+  let elapsed=0;
+  const wall=Date.now();
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>elapsed);
+  for(const delay of [4_999,5_000,5_001,'cancelled'] as const){
+    const path='scratch/post-result';
+    const f=await fixture('fetch_url',{requests:[{method:'POST',url:'https://example.com/data',path,body:'fixture',ifAbsent:true}]});
+    await f.store.set('perch:fetch-approved-hosts',['example.com']);
+    f.context.envelope.permissions.push('FETCH_POST');
+    const stop=new AbortController();
+    f.context.signal=stop.signal;
+    let delayed=false,posts=0;
+    f.context.permit=async kind=>{
+      f.permits.push(kind);
+      return retainSegmentPermit({issuedAt:wall,expiresAt:wall+5_000},()=>{},()=>false);
+    };
+    f.context.assertCurrent=async()=>{
+      if(f.permits[0]==='public-post'&&!delayed){
+        delayed=true;
+        if(delay==='cancelled')stop.abort();
+        else elapsed+=delay;
+      }
+    };
+    const result=executeDevelopment(f.context,undefined,async(_url,request)=>{
+      assert.equal(request?.method,'POST');
+      posts++;
+      return new Response('fixture response',{status:202});
+    });
+    if(delay===4_999){
+      assert.equal((await result as {status:string}).status,'SUCCEEDED');
+      assert.deepEqual(f.permits,['public-post','source-publication']);
+      assert.equal(new TextDecoder().decode(await (await f.vfs.localView()).read(path)),'fixture response');
+    }else{
+      await assert.rejects(result,{code:delay==='cancelled'?'CANCELLED':'TIMEOUT'});
+      assert.deepEqual(f.permits,['public-post']);
+      assert.ok(!(await f.vfs.localView()).files.some(file=>file.path===path));
+    }
+    assert.equal(posts,delay===4_999?1:0);
+  }
+});
+
+test('REM-R28 governed retrieval checks all permission intersections before storage or network access',async()=>{
+  const permissions=['READ_SOURCE','WRITE_SOURCE','FETCH_PUBLIC','FETCH_POST'] as const;
+  const native={url:'https://fixture.example.org/data',path:'src/fetched',ifAbsent:true as const};
+  const f=await fixture('fetch_url',{requests:[native]});
+  let observed=0;
+  f.vfs.adapter.probe=async()=>{observed++;throw Error('Native source must not be inspected.');};
+  f.vfs.localView=async()=>{observed++;throw Error('Private source must not be inspected.');};
+  const fetcher:typeof fetch=async()=>{observed++;throw Error('Denied fixture reached the network.');};
+  for(const method of ['GET','POST'] as const){
+    for(const prefix of ['src/','scratch/'] as const){
+      const args={requests:[{...native,path:prefix+'fetched',method,...(method==='POST'?{body:'synthetic'}:{})}]};
+      const expected=['FETCH_PUBLIC','WRITE_SOURCE',...(prefix==='src/'?['READ_SOURCE']:[]),...(method==='POST'?['FETCH_POST']:[])];
+      assert.deepEqual(requiredPermissionsV2('fetch_url',args),expected);
+      f.context.envelope.args=args;
+      for(let bits=0;bits<16;bits++){
+        const present=permissions.filter((_,index)=>Boolean(bits&(1<<index)));
+        f.context.envelope.permissions=present;
+        if(!expected.every(permission=>present.some(value=>value===permission)))
+          await assert.rejects(executeDevelopment(f.context,undefined,fetcher),{code:'SCOPE_DENIED'});
+      }
+    }
+    f.context.envelope.args={requests:[{...native,path:'imports/fixture/file',method,...(method==='POST'?{body:'synthetic'}:{})}]};
+    f.context.envelope.permissions=[...permissions];
+    await assert.rejects(executeDevelopment(f.context,undefined,fetcher),{code:'INVALID_INPUT'});
+  }
+  assert.equal(observed,0);
+  assert.deepEqual(f.permits,[]);
+});
+
 test('fetch_url generated and projected discovery schema uses homogeneous arrays',()=>{
   const tool=developmentToolDefinitions.find(t=>t.name==='fetch_url');
   assert.ok(tool);
@@ -812,6 +1084,21 @@ test('COMPUTE-003 guest staging does not publish on worker failure, malformed re
     await assert.rejects(late(),{code:'SCOPE_DENIED'});
     assert.deepEqual((await f.vfs.localView()).files.map(file=>file.path),['scratch/input']);
     assert.deepEqual(f.permits,['read-view']);
+  }
+});
+
+test('REM-R12 untrusted compute errors cannot claim a privileged effect before publication',async()=>{
+  const args={js:'return 1;',access:{write:['scratch/output']}};
+  for(const code of ['EFFECT_UNKNOWN','PARTIAL_EFFECT','STORAGE_EFFECT_UNKNOWN']){
+    const f=await fixture('execute_js',args);
+    f.context.observePublication=()=>assert.fail('Staged guest data reached a trusted publication boundary.');
+    await assert.rejects(executeDevelopment(f.context,{execute:async options=>{
+      const revision=await options.files.revision();
+      await options.files.writeBatch([{path:'scratch/output',bytes:Uint8Array.of(42)}],revision);
+      throw new ExecutionError(code,'Untrusted Worker failure','PARTIAL');
+    }}),{code:'COMPUTE_GUEST_ERROR',effectState:'NONE'});
+    assert.deepEqual(f.permits,['read-view']);
+    assert.deepEqual((await f.vfs.localView()).files.map(row=>row.path),['scratch/input']);
   }
 });
 

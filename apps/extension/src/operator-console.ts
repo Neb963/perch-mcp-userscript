@@ -836,7 +836,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       body.replaceChildren();
       if(!visible.length){const tr=node("tr"),td=node("td","No matching "+name.toLowerCase()+".");td.colSpan=3;tr.append(td);body.append(tr);return;}
       for(const row of visible.slice(state.page*state.size,(state.page+1)*state.size)){
-        const id=str(row.id),tr=node("tr"),label=node("td"),scope=node("td"),primary=node("td");
+        const id=str(row.id),tr=node("tr"),label=node("td",undefined,"compact-label"),scope=node("td"),
+          primary=node("td",undefined,"compact-actions");
         const more=node("tr"),detail=node("td");detail.colSpan=3;more.append(detail);
         more.hidden=!state.expanded.has(id);detail.id="details-"+name.toLowerCase()+"-"+encodeURIComponent(id);
         const toggle=button("More",()=>{
@@ -861,10 +862,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(operatorGate(s.state,true)==="DEPLOY_V2"){
       renderGate();return;
     }
-    createWorkspace(main);
+    const ws=s.workspaces.filter(isV2),connectors=s.connectors.filter(isV2);
+    if(ws.length){
+      const create=node("details",undefined,"workspace-create");
+      create.append(node("summary","Add a Workspace"));
+      createWorkspace(create);
+      main.append(create);
+    }else createWorkspace(main);
     if(!s.identity)text(main,
       "Open a generator in Edit mode before linking a Workspace to it.","small muted");
-    const ws=s.workspaces.filter(isV2),connectors=s.connectors.filter(isV2);
     if(!ws.length){main.append(node("p","No Workspaces yet. Create one above.","empty"));return;}
     compactTable("Workspaces",ws,(w,label,scope,primary,detail)=>{
       const connector=connectors.find(c=>c.id===w.connectorId),hasBinding=!!w.binding;
@@ -1067,11 +1073,14 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
     if(!s.grants.length){text(box,"No Grants.","small muted");return;}
     for(const g of s.grants){
       const permanent=g.contractVersion===2&&g.expiresAt===null;
-      const state=g.state==="revoked"?"Revoked — no further authorization":str(g.state);
-      const card=item(box,str(g.clientId)||str(g.id),"Connector "+str(g.agentId)+" · "+state+(permanent&&g.state==="active"?" · Until explicitly revoked":""));
+      const state=g.state==="revoked"?"Revoked — no further authorization":
+        g.credentialStatus==="SUPERSEDED"?"Authorization ended with the previous credential epoch":
+        g.credentialStatus==="UNVERIFIED"?"Authorization unavailable — credential epoch cannot be verified":str(g.state);
+      const current=g.state==="active"&&g.credentialStatus===undefined;
+      const card=item(box,str(g.clientId)||str(g.id),"Connector "+str(g.agentId)+" · "+state+(permanent&&current?" · Until explicitly revoked":""));
       if(str(g.audience))text(card,"Audience: "+str(g.audience),"small muted");
       text(card,"Grant "+str(g.id)+" · "+(Array.isArray(g.permissions)?g.permissions.join(", "):"Permissions unavailable"),"small muted");
-      if(g.state==="active"&&Array.isArray(g.permissions)){
+      if(current&&Array.isArray(g.permissions)){
         const connector=s.connectors.find(c=>c.id===g.agentId);
         const missingProfile=missingDev(g.permissions);
         const ceiling=Array.isArray(connector?.permissionCeiling)?connector!.permissionCeiling as string[]:[];
@@ -1083,7 +1092,7 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
           text(card,parts.join(" · ")+". Existing Grants never expand automatically. Reauthorize: revoke this Grant and reconnect OAuth in your MCP client.","small muted");
         }
       }
-      if(g.state!=="active"||!str(g.id)||!Number.isSafeInteger(g.revision))continue;
+      if(!current||!str(g.id)||!Number.isSafeInteger(g.revision))continue;
       actions(card,actionButton("Revoke Grant",async()=>{
         if(!await confirmOperator("Revoke Grant "+str(g.id)+" for "+str(g.clientId)+"? Reauthorization is required."))return false;
         assertActionCurrent(true);
@@ -1465,6 +1474,13 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
       if(!active())return false;
       client.download("perch-mcp-source-backup.json",JSON.stringify(data,null,2),"application/json");
     },"",false));
+    if(client.exportNativeManifestEvidence)actions(panel,actionButton('Export invalid native manifest',async()=>{
+      if(!active()||!await confirmOperator('Download the invalid manifest from the current owned editor? Keep the evidence private.'))return false;
+      if(!active())return false;
+      const evidence=await client.exportNativeManifestEvidence!();
+      if(!active())return false;
+      client.download('perch-mcp-native-manifest-evidence.json',JSON.stringify(evidence,null,2),'application/json');
+    },'',false));
     if(client.probe)actions(panel,actionButton("Read-only editor probe",async()=>{
       const probe=asRow(await client.probe!());
       if(!active())return false;
@@ -1517,7 +1533,15 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
         for(const entry of rows){
           const row=item(inventory,entry.path,entry.bytes+" bytes · "+entry.state);
           text(row,"SHA-256 "+entry.sha256,"small muted");
-          if(client.previewPrivateFileImport&&client.importPrivateFile)
+          if(entry.state==='COMMITTING'){
+            text(row,"Retained for recovery. Check the original publication receipt.","small muted");
+            if(client.reconcilePrivateFileImport)actions(row,actionButton("Check private import receipt",async()=>{
+              if(!inventory.contains(row))return false;
+              await client.reconcilePrivateFileImport!(entry.id);
+              return active()&&await listFiles();
+            },"",false));
+          }
+          if(entry.state==='OPEN'&&client.previewPrivateFileImport&&client.importPrivateFile)
             actions(row,actionButton("Review private import",async()=>{
               const authority=writer();
               const intent=await client.previewPrivateFileImport!(entry.id);
@@ -1526,8 +1550,8 @@ export function mountOperatorConsole(options:ManagerOptions):ManagerHandle {
                 " in "+authority.description+" · SHA-256 "+intent.sha256+
                 " · local revision "+intent.expectedLocalRevision+"?"))return false;
               if(!authority.valid()||!inventory.contains(row))return false;
-              await client.importPrivateFile!(entry.id,intent.expectedLocalRevision);
-              if(active())await listFiles();
+              try{await client.importPrivateFile!(entry.id,intent.expectedLocalRevision);}
+              finally{if(active())await listFiles().catch(()=>undefined);}
             },"",false));
         }
       }

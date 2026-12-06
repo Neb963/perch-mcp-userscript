@@ -17,6 +17,39 @@ const fixtureBytes = Uint8Array.from([0, 255, 128, 17, 0]);
 const checkpoint1 = 'checkpoint:11111111-1111-4111-8111-111111111111';
 const checkpoint2 = 'checkpoint:22222222-2222-4222-8222-222222222222';
 
+test('a transient Binding cleanup failure retries under the same authority and Stop cancels queued cleanup', async () => {
+  let markSuccess!: () => void;
+  const succeeded = new Promise<void>(resolve => { markSuccess = resolve; });
+  class RetentionStore extends MemoryStore {
+    calls = 0;
+    alwaysUnavailable = false;
+    async collectBindingOrphans() {
+      this.calls++;
+      if (this.calls === 1 || this.alwaysUnavailable)
+        throw new BrowserError('STORAGE_UNAVAILABLE', 'Synthetic strict transaction abort.');
+      markSuccess();
+      return 0;
+    }
+  }
+  const store = new RetentionStore();
+  const scope = await resolveBindingStorage(tuple, () => undefined);
+  const vfs = new VirtualFileSystem({} as NativeAdapter, store, tuple.workspaceId, undefined, scope);
+  await assert.rejects(vfs.settleCheckpointRetention(), { code: 'STORAGE_UNAVAILABLE' });
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([succeeded, new Promise<never>((_, reject) => {
+      deadline = setTimeout(() => reject(new Error('Retention did not retry independently.')), 2500);
+    })]);
+  } finally { clearTimeout(deadline); }
+  assert.equal(store.calls, 2);
+
+  store.alwaysUnavailable = true;
+  await assert.rejects(vfs.settleCheckpointRetention(), { code: 'STORAGE_UNAVAILABLE' });
+  vfs.closeRetentionMaintenance();
+  await new Promise(resolve => setTimeout(resolve, 650));
+  assert.equal(store.calls, 3);
+});
+
 test('Binding objects deduplicate unchanged binary chunks and preserve bytes, including empty files', async () => {
   const store = new MemoryStore();
   const scope = await resolveBindingStorage(tuple, () => undefined);
@@ -35,7 +68,8 @@ test('Binding objects deduplicate unchanged binary chunks and preserve bytes, in
   assert.equal((await view.read('scratch/empty.txt')).length, 0);
   assert.equal((await store.list()).filter((key) => key.includes(':chunk:')).length, 2);
   await objects.delete(checkpoint2);
-  assert.equal(await objects.collectOrphans(), 1);
+  assert.equal(await objects.collectOrphans(), 0);
+  assert.equal((await store.list()).filter(key=>key.includes(':chunk:')).length,2);
   assert.deepEqual(await objects.get(checkpoint1), local);
 });
 
@@ -245,7 +279,7 @@ test('Invalidated Epoch cannot publish; lost pointer acknowledgement verifies wi
   await assert.rejects(constrained.put('local', source), /physical storage/);
 });
 
-test('GC deletes at most 32 orphan chunks and retains unknown publication evidence', async () => {
+test('REM-R34 fallback Binding collection preserves exact bytes even after the stage disappears', async () => {
   const store = new MemoryStore();
   const scope = await resolveBindingStorage(tuple, () => undefined);
   const objects = new BoundObjectStore(store, scope, 4 * 1024 * 1024);
@@ -256,10 +290,12 @@ test('GC deletes at most 32 orphan chunks and retains unknown publication eviden
   const root = await store.get(scope.epochPrefix + ':root:' + checkpoint1);
   await store.set(scope.epochPrefix + ':stage:unknown', {root});
   await objects.delete(checkpoint1);
+  const retained=(await store.list()).filter(key=>key.includes(':chunk:')).sort();
+  assert.equal(retained.length,35);
   assert.equal(await objects.collectOrphans(), 0);
   await store.delete(scope.epochPrefix + ':stage:unknown'); // Operator reconciled this synthetic intent.
-  assert.equal(await objects.collectOrphans(), 32);
-  assert.equal(await objects.collectOrphans(), 3);
+  assert.equal(await objects.collectOrphans(), 0);
+  assert.deepEqual((await store.list()).filter(key=>key.includes(':chunk:')).sort(),retained);
 });
 
 test('historical stage acknowledgement requires both retained manifests and rechecks their bytes', async () => {
@@ -397,7 +433,9 @@ test('Binding publication fences pointer changes during permit acquisition and s
   }), (error:unknown) => error instanceof BrowserError && error.code === 'STALE_REVISION');
   assert.equal(store.attempts,baseline+1,'Only the competing writer changed the pointer');
   assert.deepEqual(await objects.get('local'),competing);
-  assert.ok((await store.list()).every(key=>!key.includes(':stage:')));
+  const conflicted = (await store.list()).filter(key=>key.includes(':stage:'));
+  assert.equal(conflicted.length,1);
+  assert.equal((await store.get<{phase:string}>(conflicted[0]!))?.phase,'PUBLISHING');
 
   await store.set(store.rootKey,priorRoot);
   store.raceAfterRoot = true;
@@ -405,8 +443,8 @@ test('Binding publication fences pointer changes during permit acquisition and s
     error instanceof BrowserError && error.code === 'EFFECT_UNKNOWN');
   assert.deepEqual(await objects.get('local'),competing);
   const retained = (await store.list()).filter(key=>key.includes(':stage:'));
-  assert.equal(retained.length,1);
-  assert.equal((await store.get<{phase:string}>(retained[0]!))?.phase,'PUBLISHING');
+  assert.equal(retained.length,2);
+  for(const key of retained)assert.equal((await store.get<{phase:string}>(key))?.phase,'PUBLISHING');
   assert.equal(await objects.collectOrphans(),0,'Both staged and prior bytes remain protected');
 });
 

@@ -10,7 +10,7 @@ async function waitFor(condition: () => boolean): Promise<void> {
   assert.ok(condition(), "Expected Grant UI transition did not occur");
 }
 
-function ui(uncertainPost = false, initiallyRevoked = false) {
+function ui(uncertainPost = false, initiallyRevoked = false, credentialStatus?:"SUPERSEDED"|"UNVERIFIED") {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", {
     url: "https://perchance.org/aleph-alpha#edit",
     pretendToBeVisual: true,
@@ -40,7 +40,7 @@ function ui(uncertainPost = false, initiallyRevoked = false) {
             id: grantId, agentId: "agent-fixture", contractVersion: 2,
             audience: "https://gateway.example.workers.dev/mcp/agent-fixture", permissions: ["READ_SOURCE"],
             clientId: "https://chatgpt.com/oauth/client.json", state, revision,
-            expiresAt: null,
+            expiresAt: null, ...(credentialStatus?{credentialStatus}:{}),
           }], revision,
         };
         throw new Error("Unexpected GET: " + path);
@@ -108,5 +108,24 @@ test("already-revoked Grant is visibly terminal and has no mutation control", as
   } finally {
     h.manager.destroy();
     h.dom.window.close();
+  }
+});
+test("REM-R24 Grant history shows superseded and unverified epochs without claiming active consent", async (t) => {
+  for(const [status,label] of [["SUPERSEDED","Authorization ended with the previous credential epoch"],
+    ["UNVERIFIED","Authorization unavailable — credential epoch cannot be verified"]] as const){
+    await t.test(status,async()=>{
+      const h=ui(false,false,status);
+      try{
+        await h.manager.open("Agents");
+        await waitFor(()=>h.root.textContent?.includes(label)??false);
+        assert.match(h.root.textContent??"",/grant-fixture/);
+        assert.ok(!h.root.textContent?.includes("Until explicitly revoked"));
+        assert.ok(![...h.root.querySelectorAll("button")].some(button=>button.textContent==="Revoke Grant"));
+        assert.equal(h.postCount(),0);
+      }finally{
+        h.manager.destroy();
+        h.dom.window.close();
+      }
+    });
   }
 });

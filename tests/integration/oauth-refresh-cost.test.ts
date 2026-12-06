@@ -18,7 +18,7 @@ test('actual SDK offline refresh rotates scoped tokens with bounded KV writes an
       assert.equal(usage.worker!.kvGet,2);
       assert.equal(usage.worker!.kvPut,2);
       assert.equal(usage.worker!.kvDelete,0);assert.equal(usage.worker!.kvList,0);
-      assert.ok(usage.registry!.sqlReads!<=25);
+      assert.ok(usage.registry!.sqlReads!<=25,JSON.stringify(usage.registry));
       await syntheticMcp(h,f,session.accessToken,'workspace_status',{});await settleSyntheticOAuthTasks(h);
     }
     const grants=await h.get('/api/v1/admin/grants');

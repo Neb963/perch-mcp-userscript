@@ -129,6 +129,67 @@ test('complete two-pass native snapshot succeeds with an opaque page-owned /src 
   assert.equal(snapshot.identity.generatorId,'g');
 });
 
+test('REM-R43 native snapshots and selected reads use the same normalized source manifest',async()=>{
+  const content=new Map<string,Uint8Array>([['binary.bin',Uint8Array.of(0,255,1)],['empty.bin',new Uint8Array()]]);
+  let listCalls=0,reads=0,panel='fixture 😀';
+  const store={ready:async()=>undefined,getDraftId:()=>'',
+    list:():unknown=>++listCalls%2?{'binary.bin':{size:3,transient:1},'empty.bin':{size:0}}:
+      [{path:'empty.bin',size:0},{transient:2,size:3,path:'binary.bin'}],
+    readFile:(path:string)=>{reads++;return content.get(path)!;}};
+  const adapter=new NativeAdapter({app:{data:{generator:{id:'g',name:'fixture'}}},
+    modelTextEditor:{getValue:()=>panel},outputTemplateEditor:{getValue:()=>''},srcState:store});
+  const first=await adapter.snapshot();
+  assert.equal(first.revision,(await adapter.snapshot()).revision);
+  assert.deepEqual([...first.files['src/binary.bin']!],[0,255,1]);
+  assert.deepEqual([...(await adapter.readSelectedSource(['src/empty.bin'])).get('src/empty.bin')!],[]);
+  assert.equal(new TextDecoder().decode(first.files['main.pjs']),panel);
+  assert.equal((await adapter.listSourceMetadata()).find(row=>row.path==='src/empty.bin')?.bytes,0);
+  for(const listing of [[{path:'a',size:0},{path:'a/b',size:0}],['A','a']]){
+    store.list=()=>listing;
+    const before=reads;
+    await assert.rejects(adapter.snapshot(),{code:'PATH_DENIED'});
+    await assert.rejects(adapter.readSelectedSource(['src/empty.bin']),{code:'PATH_DENIED'});
+    assert.equal(reads,before);
+    assert.equal(store.list(),listing);
+  }
+  store.list=()=>[];
+  for(const text of ['\uD800','\uDC00','start\uD800end','\uD800\uD800','\uDC00\uD800']){
+    panel=text;
+    await assert.rejects(adapter.snapshot(),{code:'INVALID_INPUT'});
+    await assert.rejects(adapter.readSelectedSource(['main.pjs']),{code:'INVALID_INPUT'});
+    await assert.rejects(nativeBytes(text),{code:'INVALID_INPUT'});
+    assert.equal(panel,text);
+  }
+});
+
+test('REM-R43 owned native inspection exports original malformed manifest code units without reading or mutating files',async()=>{
+  const raw=[{path:'a/b',size:-0,note:'\uD800'}, {size:0,path:'a'}];
+  let owned=true,draft='draft',reads=0,unstable=false;
+  const srcState={ready:()=>undefined,getDraftId:()=>draft,list:()=>{if(unstable)draft='other';return raw;},
+    readFile:()=>{reads++;throw Error('File reads are outside manifest evidence.');},
+    writeFile:()=>{throw Error('Manifest evidence cannot write files.');}};
+  const adapter=new NativeAdapter({userOwnsThisGenerator:()=>owned,app:{data:{generator:{id:'g',name:'fixture'}}},
+    modelTextEditor:{getValue:()=>''},outputTemplateEditor:{getValue:()=>''},srcState});
+  const evidence=await adapter.inspectMalformedManifest();
+  assert.equal(evidence.code,'PATH_DENIED');
+  assert.deepEqual(evidence.identity,{generatorId:'g',slug:'fixture',draftId:'draft'});
+  assert.equal(evidence.manifestJson,'[{"path":"a/b","size":-0,"note":"\\ud800"},{"size":0,"path":"a"}]');
+  assert.deepEqual(JSON.parse(evidence.manifestJson),raw);
+  assert.equal(reads,0);
+  await assert.rejects(adapter.readSelectedSource(['src/a']),{code:'PATH_DENIED'});
+  assert.equal(reads,0);
+  owned=false;
+  await assert.rejects(adapter.inspectMalformedManifest(),{code:'SCOPE_DENIED'});
+  owned=true;unstable=true;
+  await assert.rejects(adapter.inspectMalformedManifest(),{code:'BINDING_MISMATCH'});
+  const {nativeManifestJson}=await import('../../apps/extension/src/native-manifest-evidence.js');
+  let accessorCalls=0;
+  assert.throws(()=>nativeManifestJson({get path(){accessorCalls++;return 'hidden';}}),{code:'UNSUPPORTED_INTERFACE'});
+  assert.equal(accessorCalls,0);
+  assert.throws(()=>nativeManifestJson(new Date()),{code:'UNSUPPORTED_INTERFACE'});
+  assert.throws(()=>nativeManifestJson('😀'.repeat(262_144)),{code:'LIMIT_EXCEEDED'});
+});
+
 test('corrupt local intent remains preserved and is never treated as safe to overwrite',async()=>{
   const identity={generatorId:'g',slug:'g',draftId:'d'};
   const adapter={identity:async()=>identity,

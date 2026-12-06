@@ -1,4 +1,6 @@
+import { diagnosticReasonCode } from '../../../packages/contracts/src/operation-diagnostics.js';
 import { errorCodes } from "../../../packages/contracts/src/errors.js";
+import { isCanonicalUuid, isRetainedUuidText } from '../../../packages/contracts/src/uuid.js';
 import { SqlRecords } from "./sql.js";
 import { WIRE_CODES } from "./wire-diagnostics.js";
 
@@ -28,13 +30,15 @@ function object(value: unknown): value is Record<string, unknown> { return !!val
 function project(value: unknown, legacy = false): DiagnosticInput | undefined {
   if (!object(value) || (!legacy && Object.keys(value).some(key => !INPUT_KEYS.includes(key)))) return;
   const { route, method, originClass, status, code, traceId } = value;
+  const approved=typeof code==='string'&&(CODES.has(code)||diagnosticReasonCode(code)!==null);
+  const validTrace=legacy?isRetainedUuidText(traceId)&&traceId===traceId.toLowerCase():isCanonicalUuid(traceId,4);
   if (!ROUTES.includes(route as typeof ROUTES[number]) || (method !== "GET" && method !== "POST") ||
     !ORIGINS.includes(originClass as typeof ORIGINS[number]) || typeof status !== "number" ||
     !Number.isInteger(status) || status < 200 || status > 599 || typeof code !== "string" ||
-    typeof traceId !== "string" || !/^[a-f0-9-]{36}$/.test(traceId) || (!legacy && !CODES.has(code))) return;
+    typeof traceId !== "string" || !validTrace || (!legacy && !approved)) return;
   return { route: route as DiagnosticInput["route"], method: method as "GET" | "POST",
     originClass: originClass as DiagnosticInput["originClass"], status,
-    code: CODES.has(code) ? code : "UNCLASSIFIED", traceId };
+    code: approved ? code : "UNCLASSIFIED", traceId };
 }
 function exists(db: SqlRecords): boolean {
   return db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='oauth_diagnostic_budget_v1'").length > 0;

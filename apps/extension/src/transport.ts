@@ -1,5 +1,6 @@
 import { NotificationChannel, type NotificationSocket, type NotificationTicket } from "./notifications.js";
 import type { KeyValueStore } from "./native-types.js";
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 
 export interface TransportDiagnostic {
   at: number;
@@ -23,6 +24,10 @@ export class TransportError extends Error {
     this.name = "TransportError";
   }
 }
+export function requireLeaseReleaseAcknowledgement(value: unknown): void {
+  if (!value || typeof value !== 'object' || (value as {ok?:unknown}).ok !== true)
+    throw new TransportError('LEASE_RELEASE_UNCONFIRMED','The Gateway did not confirm release of the original lease.');
+}
 export interface Pairing {
   schemaVersion: 1;
   origin: string;
@@ -31,6 +36,15 @@ export interface Pairing {
   pairingInstanceId?: string;
   adminCredential: string;
   executionCredential: string;
+}
+export type GatewaySessionTransport=Pick<GatewayTransport,
+  'configuration'|'initialize'|'installationId'|'requireXpiWriterFence'|'health'|'pair'|'recover'|
+  'request'|'tab'|'notifications'|'exportResources'|'importSettingsOrigin'|'disconnect'|
+  'diagnostics'|'connectivityRetryDelayMs'|'recordBootstrapFailure'>;
+export function transportDiagnosticRoute(path:string):string{
+  return path.split('?')[0]!
+    .replace(/\/(workspaces|agents|approvals|grants|resources)\/[^/]+/g,'/$1/:id')
+    .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi,':id').slice(0,120);
 }
 export function gatewayOrigin(value: string): string {
   let url: URL;
@@ -65,7 +79,7 @@ export function gatewayOrigin(value: string): string {
 /** Isolated-context fetch; redirect:error prevents credential forwarding BEFORE any redirect. */
 export class GatewayTransport {
   private retryConnectivityAt = 0;
-  connectivityRetryDelayMs(): number { return Math.max(0,this.retryConnectivityAt-Date.now()); }
+  connectivityRetryDelayMs(): number { return Math.max(0,Math.ceil(this.retryConnectivityAt-performance.now())); }
   private readonly recent: TransportDiagnostic[] = [];
   private readonly preservedFailures: TransportDiagnostic[] = [];
   private persistence: Promise<void> = Promise.resolve();
@@ -95,6 +109,7 @@ export class GatewayTransport {
       elapsedMs: 0, status: 0, code: stage + ':' + code });
   }
   private pairing?: Pairing;
+  private verifiedBackgroundOrigin?:string;
   private readonly legacyPairingInstanceId=crypto.randomUUID();
   private suggestedOrigin = "";
   private lastGatewayPolicy?: { providerWritesEnabled: boolean; nativeActionsEnabled: boolean | null; observedAt: number };
@@ -108,6 +123,7 @@ export class GatewayTransport {
     private readonly store: KeyValueStore,
     private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args),
     private readonly socketFactory?: (url: string, protocols: string[]) => NotificationSocket,
+    private readonly mode:'direct'|'firefox-background'='direct',
   ) {}
   async initialize(): Promise<void> {
     const suggestion = await this.store.get<string>("perch:suggested-origin");
@@ -133,11 +149,14 @@ export class GatewayTransport {
     } catch { /* Diagnostic history is auxiliary and must not block connection. */ }
     const stored = await this.store.get<Pairing>("perch:pairing");
     if (stored) {
+      if(this.mode==='firefox-background'&&(!isCanonicalUuid(stored.pairingInstanceId,4)||!isCanonicalUuid(stored.browserInstallationId,4)))
+        throw new TransportError('IDENTITY_MIGRATION_REQUIRED','The retained pairing identity requires authenticated migration.');
       if (
         stored.schemaVersion !== 1 ||
         gatewayOrigin(stored.origin) !== stored.origin ||
         !stored.adminCredential ||
-        !stored.executionCredential
+        !stored.executionCredential ||
+        (this.mode==='firefox-background'&&stored.browserInstallationId!==await this.installationId())
       )
         throw new TransportError(
           "INCOMPATIBLE_VERSION",
@@ -157,6 +176,8 @@ export class GatewayTransport {
   async installationId(): Promise<string> {
     let id = await this.store.get<string>("perch:installation-id");
     if (!id) {
+      if(this.mode==='firefox-background')
+        throw new TransportError('ACTIVATION_IDENTITY_MISMATCH','Open Firefox Setup to recover the existing installation identity.');
       id = crypto.randomUUID();
       await this.store.set("perch:installation-id", id);
     }
@@ -175,6 +196,18 @@ export class GatewayTransport {
        (raw as Record<string,unknown>).xpiStorageScopeVersion!==1)
       throw new TransportError("INCOMPATIBLE_VERSION",
         "Gateway lacks safe XPI writer fencing; no lease claim was attempted.");
+  }
+  private async requireBackgroundGateway(origin:string):Promise<void>{
+    if(this.mode!=='firefox-background'||this.verifiedBackgroundOrigin===origin)return;
+    let response:unknown;
+    try{response=await this.send(origin,'GET','/live');}
+    catch(error){
+      if(!(error instanceof TransportError)||error.code!=='SCOPE_DENIED')throw error;
+    }
+    if(!response||typeof response!=='object'||
+        (response as Record<string,unknown>).xpiBackgroundGatewayVersion!==1)
+      throw new TransportError('INCOMPATIBLE_VERSION','The Gateway needs the release that supports private Firefox background commands.');
+    this.verifiedBackgroundOrigin=origin;
   }
   async health(origin = this.pairing?.origin): Promise<unknown> {
     if (!origin)
@@ -206,6 +239,7 @@ export class GatewayTransport {
         "Disconnect the existing gateway before pairing another.",
       );
     const browserInstallationId = await this.installationId();
+    await this.requireBackgroundGateway(approvedOrigin);
     const result = (await this.send(
       approvedOrigin,
       "POST",
@@ -269,26 +303,25 @@ export class GatewayTransport {
       options,
     );
   }
+  /** Retire an exact claim whose receipt never reached the original editor.
+   * Capture the HTTPS origin before claiming so a replacement pairing cannot
+   * receive the old lease credential. This path has no pairing credentials. */
+  async retireUnpublishedClaim(origin: string, submitted: unknown, receipt: unknown): Promise<void> {
+    const request = submitted as {workspaceId?:unknown;tabInstanceId?:unknown} | null;
+    const claim = receipt as {workspaceId?:unknown;tabInstanceId?:unknown;epoch?:unknown;leaseCredential?:unknown} | null;
+    const exactId = (value:unknown):value is string => typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
+    if(this.mode!=='firefox-background'||gatewayOrigin(origin)!==origin||!claim||
+      !exactId(claim.workspaceId)||!exactId(claim.tabInstanceId)||claim.workspaceId!==request?.workspaceId||
+      claim.tabInstanceId!==request?.tabInstanceId||typeof claim.epoch!=='number'||!Number.isSafeInteger(claim.epoch)||claim.epoch<1||
+      typeof claim.leaseCredential!=='string'||!/^[A-Za-z0-9._~-]{32,256}$/.test(claim.leaseCredential))
+      throw new TransportError('INVALID_RESPONSE','The original lease could not be identified for release.');
+    const acknowledgement=await this.send(origin,'POST','/api/v1/tab/release',{
+      workspaceId:claim.workspaceId,tabInstanceId:claim.tabInstanceId,epoch:claim.epoch,
+    },claim.leaseCredential,false,{timeoutMs:5000,keepalive:true});
+    requireLeaseReleaseAcknowledgement(acknowledgement);
+  }
   notifications(lease: { workspaceId: string; epoch: number; tabInstanceId: string; leaseCredential: string }): NotificationChannel | undefined {
-    const origin = this.pairing?.origin;
-    const factory = this.socketFactory ?? (typeof WebSocket === "function"
-      ? ((url: string, protocols: string[]) => new WebSocket(url, protocols)) : undefined);
-    if (!origin || !factory) return;
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(lease.workspaceId) ||
-        !/^[A-Za-z0-9_-]{1,128}$/.test(lease.tabInstanceId) ||
-        !Number.isSafeInteger(lease.epoch) || lease.epoch < 1)
-      throw new TransportError("INVALID_INPUT", "Notification lease scope is invalid.");
-    const url = new URL("/api/v1/tab/socket", origin);
-    url.protocol = "wss:";
-    url.searchParams.set("workspaceId", lease.workspaceId);
-    return new NotificationChannel({
-      url: url.href,
-      requestTicket: async signal => await this.tab("/api/v1/tab/ticket", {
-        workspaceId: lease.workspaceId, epoch: lease.epoch, tabInstanceId: lease.tabInstanceId,
-      }, lease.leaseCredential, { signal, timeoutMs: 10_000 }) as NotificationTicket,
-      socket: factory,
-      retryDelayMs: () => this.connectivityRetryDelayMs(),
-    });
+    return gatewayNotifications(this,lease,this.socketFactory);
   }
   private async authenticated(
     role: "admin" | "execution",
@@ -304,6 +337,8 @@ export class GatewayTransport {
         "AUTH_REQUIRED",
         "Pair this browser with the gateway.",
       );
+    await this.requireBackgroundGateway(paired.origin);
+    if(this.pairing!==paired)throw new TransportError('PAIRING_APPROVAL_REQUIRED','The Gateway pairing changed before the request.');
     return this.send(
       paired.origin,
       method,
@@ -320,12 +355,15 @@ export class GatewayTransport {
   async exportResources(): Promise<Uint8Array> {
     if (!this.pairing)
       throw new TransportError("AUTH_REQUIRED", "Pair this browser first.");
+    const pairing=this.pairing;
+    await this.requireBackgroundGateway(pairing.origin);
+    if(this.pairing!==pairing)throw new TransportError('PAIRING_APPROVAL_REQUIRED','The Gateway pairing changed before export.');
     return (await this.send(
-      this.pairing.origin,
+      pairing.origin,
       "GET",
       "/api/v1/admin/resources/export",
       undefined,
-      this.pairing.adminCredential,
+      pairing.adminCredential,
       true,
     )) as Uint8Array;
   }
@@ -337,6 +375,7 @@ export class GatewayTransport {
         "Use a fresh43–256character recovery secret.",
       );
     const browserInstallationId = await this.installationId();
+    await this.requireBackgroundGateway(approved);
     const value = (await this.send(approved, "POST", "/api/v1/admin/recover", {
       recoverySecret,
       browserInstallationId,
@@ -378,23 +417,21 @@ export class GatewayTransport {
     options?: { timeoutMs?: number; signal?: AbortSignal; idempotencyKey?: string; keepalive?: boolean },
   ): Promise<unknown> {
     const started = Date.now();
+    const elapsedStart = performance.now();
     // Only the bounded route template is recorded. Never record Origin
     // headers, query strings, payloads, authentication headers or credentials.
-    const route = path.split("?")[0]!
-      .replace(/\/(workspaces|agents|approvals|grants|resources)\/[^/]+/g, "/$1/:id")
-      .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, ":id")
-      .slice(0, 120);
+    const route = transportDiagnosticRoute(path);
     try {
       const result = await this.sendInternal(origin, method, path, body, credential, binary, options);
       this.recordDiagnostic({
-        at: started, method, route, elapsedMs: Date.now() - started,
+        at: started, method, route, elapsedMs: Math.max(0,Math.round(performance.now()-elapsedStart)),
         status: 200, code: "OK",
       });
       return result;
     } catch (error) {
       const failure = error instanceof TransportError ? error : undefined;
       this.recordDiagnostic({
-        at: started, method, route, elapsedMs: Date.now() - started,
+        at: started, method, route, elapsedMs: Math.max(0,Math.round(performance.now()-elapsedStart)),
         status: failure?.status ?? 0,
         code: failure?.code ?? "LOCAL_ERROR",
         ...(failure?.traceId ? { traceId: failure.traceId } : {}),
@@ -438,6 +475,7 @@ export class GatewayTransport {
     const headers = new Headers({
       Accept: binary ? "application/zip" : "application/json",
     });
+    if(this.mode==='firefox-background')headers.set('X-Perch-Firefox-Control','1');
     if (body !== undefined) headers.set("Content-Type", "application/json");
     if (credential) headers.set("Authorization", `Bearer ${credential}`);
     if (!["GET", "HEAD"].includes(method))
@@ -561,7 +599,7 @@ export class GatewayTransport {
         typeof data.reason === "string" && ["REGISTRY_SCHEMA_INCOMPATIBLE",
           "REGISTRY_CONFIGURATION_INVALID", "REGISTRY_STORAGE_CORRUPT"].includes(data.reason);
       if(retry && origin===this.pairing?.origin)
-        this.retryConnectivityAt=Math.max(this.retryConnectivityAt,Date.now()+retry*1000);
+        this.retryConnectivityAt=Math.max(this.retryConnectivityAt,performance.now()+retry*1000);
       throw new TransportError(
         code,
         terminalReadiness ? "Gateway storage or configuration needs repair. Automatic connectivity retries stopped; inspect readiness and diagnostics."
@@ -575,4 +613,32 @@ export class GatewayTransport {
     }
     return data;
   }
+}
+
+export function gatewayNotifications(transport:Pick<GatewaySessionTransport,'configuration'|'tab'|'connectivityRetryDelayMs'>,
+  lease:Parameters<GatewayTransport['notifications']>[0],socketFactory?: (url:string,protocols:string[])=>NotificationSocket):NotificationChannel|undefined {
+  const {origin,paired,pairingInstanceId}=transport.configuration();
+  const factory=socketFactory??(typeof WebSocket==='function'
+    ?((url:string,protocols:string[])=>new WebSocket(url,protocols)):undefined);
+  if(!paired||!origin||!factory)return undefined;
+  if(!/^[A-Za-z0-9_-]{1,128}$/.test(lease.workspaceId)||!/^[A-Za-z0-9_-]{1,128}$/.test(lease.tabInstanceId)||
+      !Number.isSafeInteger(lease.epoch)||lease.epoch<1)
+    throw new TransportError('INVALID_INPUT','Notification lease scope is invalid.');
+  const url=new URL('/api/v1/tab/socket',origin);
+  url.protocol='wss:';
+  url.searchParams.set('workspaceId',lease.workspaceId);
+  const requireOriginalPairing=()=>{
+    const current=transport.configuration();
+    if(!current.paired||current.origin!==origin||current.pairingInstanceId!==pairingInstanceId)
+      throw new TransportError('PAIRING_APPROVAL_REQUIRED','The original notification lease belongs to a different Gateway pairing.');
+  };
+  return new NotificationChannel({url:url.href,requestTicket:async signal=>{
+    requireOriginalPairing();
+    const ticket=await transport.tab('/api/v1/tab/ticket',{
+      workspaceId:lease.workspaceId,epoch:lease.epoch,tabInstanceId:lease.tabInstanceId,
+    },lease.leaseCredential,{signal,timeoutMs:10_000}) as NotificationTicket;
+    requireOriginalPairing();
+    return ticket;
+  },socket:factory,
+    retryDelayMs:()=>transport.connectivityRetryDelayMs()});
 }

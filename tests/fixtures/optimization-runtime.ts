@@ -8,6 +8,7 @@ function metrics() {
   return { requests: 0, kvGet: 0, kvPut: 0, kvDelete: 0, kvList: 0,
     alarmGet: 0, alarmSet: 0, alarmDelete: 0, alarmInvocations: 0,
     sqlReads: 0, sqlWrites: 0, sqlStatements: 0, sqlFailures: 0, responseBytes: 0,
+    requestSqlReads:0, requestSqlWrites:0, requestSqlStatements:0,
     wallMs: 0, coldStarts: 1, wsAccepted: 0, wsIncoming: 0, wsIncomingBytes: 0, wsCloseEvents: 0 };
 }
 type Metrics = ReturnType<typeof metrics>;
@@ -15,6 +16,7 @@ type Metrics = ReturnType<typeof metrics>;
 // Refuse to truncate evidence: the test must see every statement and lookup.
 interface DiscoveryTrace { statements: Array<{sql:string;key:string|null}>; workspaceLookups:number; }
 const discoveryTrace = new AsyncLocalStorage<DiscoveryTrace>();
+const requestSql=new AsyncLocalStorage<Metrics>();
 function discoveryEnv(env:Env):Env {
   const ns=env.WORKSPACES;
   const workspaces=new Proxy(ns,{get(target,key) {
@@ -33,6 +35,8 @@ function wrappedStorage(storage: DurableObjectStorage, m: Metrics): DurableObjec
     if (key !== 'exec') return Reflect.get(target, key, target);
     return (...args: Parameters<typeof storage.sql.exec>) => {
       m.sqlStatements++;
+      const request=requestSql.getStore();
+      if(request===m)m.requestSqlStatements++;
       const trace=discoveryTrace.getStore();
       if(trace) {
         if(trace.statements.length>=128)throw new Error('FIXTURE_DISCOVERY_TRACE_OVERFLOW');
@@ -44,7 +48,10 @@ function wrappedStorage(storage: DurableObjectStorage, m: Metrics): DurableObjec
       return new Proxy(cursor, { get(c, property) {
         if (property === 'toArray') return () => {
           try { return c.toArray(); }
-          finally { m.sqlReads += c.rowsRead; m.sqlWrites += c.rowsWritten; }
+          finally {
+            m.sqlReads+=c.rowsRead;m.sqlWrites+=c.rowsWritten;
+            if(request===m){m.requestSqlReads+=c.rowsRead;m.requestSqlWrites+=c.rowsWritten;}
+          }
         };
         const value = Reflect.get(c, property, c);
         return typeof value === 'function' ? value.bind(c) : value;
@@ -81,16 +88,18 @@ export class Registry extends BaseRegistry {
     const m=metrics(); super(wrappedState(state,m),discoveryEnv(env)); this.fixtureMetrics=m;
   }
   async fetch(request: Request): Promise<Response> {
-    if (new URL(request.url).pathname === '/__fixture_metrics') return Response.json(this.fixtureMetrics);
+    const path=new URL(request.url).pathname;
+    if (path === '/__fixture_metrics') return Response.json(this.fixtureMetrics);
     this.fixtureMetrics.requests++;
     const at=performance.now();
     try {
-      if(new URL(request.url).pathname==='/internal/v2/discover'&&request.headers.get('X-Fixture-Discovery-Trace')==='1') {
+      if(path==='/internal/v2/discover'&&request.headers.get('X-Fixture-Discovery-Trace')==='1') {
         const trace:DiscoveryTrace={statements:[],workspaceLookups:0};
         const response=await discoveryTrace.run(trace,()=>super.fetch(request));
         const result=await response.json() as Record<string,unknown>;
         return Response.json({...result,fixtureTrace:trace},{status:response.status});
       }
+      if(path==='/internal/config')return await requestSql.run(this.fixtureMetrics,()=>super.fetch(request));
       return await super.fetch(request);
     } finally {this.fixtureMetrics.wallMs+=performance.now()-at;}
   }
@@ -122,7 +131,7 @@ export class Workspace extends BaseWorkspace {
     }
     this.fixtureMetrics.requests++;
     const at=performance.now();
-    try {return await super.fetch(request);}
+    try {return await requestSql.run(this.fixtureMetrics,()=>super.fetch(request));}
     finally {this.fixtureMetrics.wallMs+=performance.now()-at;}
   }
   async alarm(): Promise<void> {this.fixtureMetrics.alarmInvocations++; return super.alarm();}

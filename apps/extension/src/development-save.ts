@@ -1,7 +1,9 @@
 import { BrowserError, digest, equalIdentity, type NativeSnapshot } from './native-types.js';
 import { NativeEffectNotInvoked } from './adapter.js';
 import type { DevelopmentContext } from './development-v2.js';
+import type { ActiveSegmentPermit } from './segment-invocation.js';
 import { SavedSourceReader } from './lifecycle.js';
+import {diagnosticReasonCode} from '../../../packages/contracts/src/operation-diagnostics.js';
 
 type Reader = () => Promise<NativeSnapshot>;
 async function contextReader(context: DevelopmentContext): Promise<Reader> {
@@ -54,30 +56,47 @@ export async function saveDevelopment(args: Record<string,unknown>, context: Dev
   const row = await context.vfs.prepareSaveCheckpoint({id:operationId,gatewayOperationId:operationId,
     state:'INTENT',kind:'SAVE',paths:Object.keys(intended.files),baseRevision:intended.revision,
     createdAt:Date.now(),identity:intended.identity,plannedHash:intended.revision});
-  let dispatched = false;
+  let dispatched = false,verified=false;
+  let permit:ActiveSegmentPermit|void;
   try {
     const result = await adapter.save(intended.revision,{
       operationId,permission:true,previousSavedSnapshot,readSavedSnapshot,assertCurrent:context.assertCurrent,
       onDispatch: async () => {
         const inputDigest = await digest(JSON.stringify([context.envelope.target,intended.revision,previousSavedSnapshot.revision]));
-        await context.permit('save',inputDigest);
+        permit=await context.permit('save',inputDigest);
         await context.assertCurrent();
+        permit?.assertCurrent('save');
         await context.vfs.persistSaveJournal({...row,state:'DISPATCHED'});
         dispatched = true;
       },
+      beforeInvoke:()=>{
+        permit?.consume('save');
+        context.observePublication?.({state:'INVOKED_UNSETTLED',committed:[],uncertain:row.paths});
+      },
     });
-    await context.vfs.persistSaveJournal({...row,state:result.status});
+    if(result.status==='SUCCEEDED'&&result.committed.length){
+      verified=true;
+      context.observePublication?.({state:'COMMITTED_VERIFIED',committed:result.committed,uncertain:[],revision:result.revision});
+    }
+    await context.vfs.persistSaveJournal({...row,state:result.status,
+      ...(verified?{committed:result.committed,inspectedRevision:result.revision,verifiedNativeRevision:result.revision,
+        resolvedByReadback:true,resolutionMode:'VERIFIED_INTENDED_BYTES',resolvedAt:Date.now()}:{}),
+    });
     if (result.status === 'SUCCEEDED') await context.vfs.settleCheckpointRetention().catch(() => undefined);
     return {...result,sourceRevision:{value:intended.revision,verified:true},
       savedRevision:{value:result.status==='SUCCEEDED'?result.revision:null,verified:result.status==='SUCCEEDED'}};
   } catch (error) {
+    if(verified)throw new BrowserError('PARTIAL_EFFECT','The independently verified native Save receipt could not be persisted.');
     const noNativeEffect = error instanceof NativeEffectNotInvoked || !dispatched;
-    const persisted = await context.vfs.persistSaveJournal({...row,state:noNativeEffect?'REJECTED':'UNKNOWN'})
+    const cause=diagnosticReasonCode(!noNativeEffect&&error instanceof BrowserError?error.code:undefined);
+    const persisted = await context.vfs.persistSaveJournal({...row,state:noNativeEffect?'REJECTED':'UNKNOWN',
+      ...(cause?{causeCode:cause}:{})})
       .then(() => true, () => false);
     if (noNativeEffect && persisted) {
       await context.vfs.settleCheckpointRetention().catch(() => undefined);
       throw error instanceof NativeEffectNotInvoked ? error.cause : error;
     }
-    throw new BrowserError('EFFECT_UNKNOWN','Native Save could not persist a conclusive observation. Inspect independent saved source before retrying.');
+    throw new BrowserError('EFFECT_UNKNOWN','Native Save requires an independent saved-source observation.',
+      'Inspect the original Save checkpoint and provider state before considering a new Save.',cause??undefined);
   }
 }

@@ -64,8 +64,7 @@ test('S02-020 S02-023 v2 Connector discovery and Target isolation in local worke
         expectedRevision: approval.revision, digest: approval.digest, decision: 'approve',
       });
       assert.equal(decision.contractVersion, 2);
-      const consumed = await h.internal(h.registry, '/internal/oauth/consume', { id: pending.id, handle: pending.handle });
-      return consumed.props as Record<string, unknown>;
+      return h.sealSyntheticGrant(pending);
     }
     const a = await connector('A'), b = await connector('B'), c = await connector('C');
     const a1 = await assignee(a, 'A1'), a2 = await assignee(a, 'A2'), b1 = await assignee(b, 'B1');
@@ -152,7 +151,7 @@ test('A01 S02-012 S02-024 exact owned targets, isolated discovery trace, 50-Work
       const approval=(list.items as Record<string,unknown>[]).find(row=>row.id===pending.id)!;
       await h.request(admin+'/approvals/'+pending.id+'/decision',{expectedRevision:approval.revision,
         digest:approval.digest,decision:'approve'});
-      return (await h.internal(h.registry,'/internal/oauth/consume',{id:pending.id,handle:pending.handle})).props as Record<string,unknown>;
+      return h.sealSyntheticGrant(pending);
     };
     const a=await connector('A'),b=await connector('B'),c=await connector('C');
     const a1=await bind(a,await assignee(a,'W1'),'w1'),a2=await bind(a,await assignee(a,'W2'),'w2'),
@@ -272,7 +271,7 @@ test('Binding transition holds dispatched effects, preserves original Grant acce
       await h.request(admin + '/approvals/' + authorization.id + '/decision', {
         expectedRevision: pending.revision, digest: pending.digest, decision: 'approve',
       });
-      return (await registry('oauth/consume', { id: authorization.id, handle: authorization.handle })).props as Record<string, unknown>;
+      return h.sealSyntheticGrant(authorization);
     };
     const props = await issue();
     const replacementGrant = await issue();
@@ -371,7 +370,7 @@ test('Development observation is scoped and cannot widen previously granted cons
       const pending=(await h.get(admin+'/approvals')).items as Record<string,unknown>[];
       const approval=pending.find(row=>row.id===p.id)!;
       await h.request(admin+'/approvals/'+p.id+'/decision',{expectedRevision:approval.revision,digest:approval.digest,decision:'approve'});
-      return (await h.internal(h.registry,'/internal/oauth/consume',{id:p.id,handle:p.handle})).props;
+      return h.sealSyntheticGrant(p);
     };
     const limited=await issue(initial.endpoint);
     const connector=await h.update(admin+'/connectors/'+agentId,{expectedRevision:initial.revision,permissionCeiling:development});

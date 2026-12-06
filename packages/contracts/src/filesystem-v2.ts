@@ -1,6 +1,8 @@
 import { z } from 'zod/v4';
 import { assertNoFilePathConflicts, canonicalPath } from './paths.js';
 import { ToolError } from './errors.js';
+import {isCanonicalUuid} from './uuid.js';
+import {toV2WireInputSchema} from './wire-json-schema.js';
 
 const filePath = z.string().min(1).max(512).refine((path) => {
   try { return canonicalPath(path) === path; } catch { return false; }
@@ -26,7 +28,7 @@ const inline = z.strictObject({
     content: z.string().max(512 * 1024), ...filePreconditions})).min(1).max(64),
   ...revisionFields,
 });
-const transferId = z.string().uuid();
+const transferId=z.string().uuid().refine(value=>isCanonicalUuid(value));
 export const filesystemV2Schemas = {
   read: z.strictObject({
     files: z.array(z.strictObject({path: filePath, encoding: z.enum(['utf8', 'base64']).optional(),
@@ -62,8 +64,24 @@ export const filesystemV2Schemas = {
 };
 export type FilesystemToolV2 = keyof typeof filesystemV2Schemas;
 export type FilesystemArgs<N extends FilesystemToolV2> = z.infer<(typeof filesystemV2Schemas)[N]>;
+export type FileListingQuery = Omit<FilesystemArgs<'list_files'>,'cursor'>;
+
+export function fileListingSelector(query:FileListingQuery,after:string) {
+  const directories=query.directories?.length?query.directories:[''];
+  const filter=query.filter?new RegExp('^'+query.filter.replace(/[.]/g,'\\.').replace(/\*/g,'[^/]*').replace(/\?/g,'[^/]')+'$'):null;
+  return (path:string)=>{
+    if(path<=after||query.prefix&&!path.startsWith(query.prefix)||filter&&!filter.test(path))return false;
+    if(query.extensions?.length&&!query.extensions.includes(path.split('.').at(-1)??''))return false;
+    return directories.some(directory=>{
+      if(directory===path)return true;
+      const prefix=directory?directory+'/':'';
+      return path.startsWith(prefix)&&(query.recursive===true||!path.slice(prefix.length).includes('/'));
+    });
+  };
+}
+
 export const filesystemV2JsonSchemas = Object.fromEntries(Object.entries(filesystemV2Schemas).map(([name, schema]) => [
-  name, z.toJSONSchema(schema, {target: 'draft-7', io: 'input'}),
+  name, toV2WireInputSchema(schema),
 ]));
 export const filesystemInlineWriteSchema = inline;
 

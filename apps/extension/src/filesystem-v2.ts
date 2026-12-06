@@ -1,9 +1,15 @@
-import { filesystemV2Schemas, preflightTransferStart, type FilesystemArgs, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
+import { fileListingSelector, filesystemV2Schemas, preflightTransferStart, type FilesystemArgs,
+  type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
-import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes, utf8,
-  type FileWrite } from './native-types.js';
-import {checkTransfer,assertOpenTransferPrefix,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation} from './transfer-state.js';
+import { filePublicationPayload, type FilePublication } from '../../../packages/contracts/src/operations-v2.js';
+import { assertNoFilePathConflicts, assertNoPathCollisions } from '../../../packages/contracts/src/paths.js';
+import { isCanonicalUuid } from '../../../packages/contracts/src/uuid.js';
+import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, encodeSourceText, equalBytes, utf8,
+  type FileWrite, type KeyValueStore, type PublicationProgress } from './native-types.js';
+import {checkTransfer,assertOpenTransferPrefix,transferDeadlineFence,transferState,maxFileBytes,chunkBytes,type Transfer,type TransferOperation,type TransferPublication} from './transfer-state.js';
 import type { VirtualFileSystem, WorkspaceSnapshot } from './vfs.js';
+import type { ActiveSegmentPermit } from './segment-invocation.js';
+import type { TransactionFence } from './local-authority.js';
 
 type Preconditions = { expectedSourceRevision?: string; expectedLocalRevision?: string };
 interface FileCondition { ifSha256?: string; ifAbsent?: true }
@@ -26,9 +32,12 @@ export interface FilesystemCallScope {
   operationKey?: string;
   transferRecoveryOnly?: true;
   assertCurrent: () => void | Promise<void>;
+  filePublication?:true;
+  transferPublication?:TransferPublication;
   beforePublication?: () => Promise<void>;
+  observePublication?: (progress:PublicationProgress)=>void;
   authorizePublication: (value: {digest: string; paths: string[]; expectedSourceRevision?: string;
-    expectedLocalRevision?: string}) => Promise<void>;
+    expectedLocalRevision?: string; publication?:FilePublication}) => Promise<ActiveSegmentPermit|void>;
 }
 type TransferCall = Exclude<FilesystemArgs<'write'>, {mode?: 'inline'}>;
 type TransferStorage = Pick<VirtualFileSystem,'store'|'assertLocalRoom'|'transferPublicationReceipt'> & {
@@ -59,33 +68,19 @@ function commitReceipt(stage: Transfer, transferId: string, result: Record<strin
 }
 
 function requireDistinctPaths(paths: readonly string[]) {
-  const seen = new Set<string>();
-  for (const path of paths) {
-    const key = canonicalPath(path).toLowerCase();
-    if (seen.has(key)) throw new BrowserError('PATH_DENIED', 'Duplicate or case-colliding path.');
-    seen.add(key);
-  }
+  try{assertNoPathCollisions(paths);}
+  catch(error){if(error instanceof ToolError)throw new BrowserError(error.code,error.message,error.recovery);throw error;}
 }
 function requireNoPrefixConflicts(paths: readonly string[]) {
-  requireDistinctPaths(paths);
-  const keys = new Set(paths.map(path => path.toLowerCase()));
-  for (const key of keys) {
-    const parts = key.split('/');
-    for (let i = 2; i < parts.length; i++) {
-      if (keys.has(parts.slice(0, i).join('/')))
-        throw new BrowserError('PATH_DENIED', 'File and directory paths overlap.');
-    }
-  }
+  try{assertNoFilePathConflicts(paths);}
+  catch(error){if(error instanceof ToolError)throw new BrowserError(error.code,error.message,error.recovery);throw error;}
 }
 function text(bytes: Uint8Array) {
   try { return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes); }
   catch { throw new BrowserError('BINARY_FILE', 'Selected bytes are not complete UTF-8 text. Use base64.'); }
 }
 function contentBytes(input: string, encoding: 'utf8' | 'base64'): Uint8Array {
-  if (encoding === 'utf8') {
-    if (/[\uD800-\uDFFF]/u.test(input)) throw new BrowserError('INVALID_INPUT', 'Text contains unpaired Unicode surrogates.');
-    return utf8.encode(input);
-  }
+  if(encoding==='utf8')return encodeSourceText(input);
   const decoded = base64ToBytes(input);
   if (bytesToBase64(decoded) !== input) throw new BrowserError('INVALID_INPUT', 'Noncanonical base64.');
   return decoded;
@@ -103,6 +98,17 @@ function lineOffsets(input: Uint8Array, start: number, count: number): [number, 
   return [from, input.length];
 }
 type ReadItem = FilesystemArgs<'read'>['files'][number];
+function filePage(item:ReadItem,selected:Uint8Array,sha256:string,totalBytes:number,offset:number){
+  const encoding=item.encoding??'utf8';
+  const end=offset+selected.length;
+  return {path:item.path,encoding,sha256,totalBytes,returnedBytes:selected.length,offset,
+    content:encoding==='base64'?bytesToBase64(selected):text(selected),
+    next:end<totalBytes?{unit:'bytes' as const,offset:end,length:Math.min(chunkBytes,totalBytes-end),ifSha256:sha256}:null};
+}
+function binaryPage(item:ReadItem,available:number){
+  const range=item.range?.unit==='bytes'?item.range:undefined;
+  return {offset:range?.offset??0,length:Math.min(range?.length??chunkBytes,Math.max(1,Math.floor(available/2)))};
+}
 async function fileResult(item: ReadItem, bytes: Uint8Array, available: number) {
   const sha256 = await digest(bytes);
   if (item.ifSha256 && item.ifSha256 !== sha256) throw new BrowserError('STALE_REVISION', 'Selected file digest changed.');
@@ -118,11 +124,7 @@ async function fileResult(item: ReadItem, bytes: Uint8Array, available: number) 
   if (encoding === 'utf8' && returnedEnd < end)
     while (returnedEnd > offset && (bytes[returnedEnd]! & 0xc0) === 0x80) returnedEnd--;
   if (returnedEnd === offset && end > offset) throw new BrowserError('LIMIT_EXCEEDED', 'Text character does not fit in this page.');
-  const selected = bytes.subarray(offset, returnedEnd);
-  return {path: item.path, encoding, sha256, totalBytes: bytes.length, returnedBytes: selected.length,
-    offset, content: encoding === 'base64' ? bytesToBase64(selected) : text(selected),
-    next: returnedEnd < bytes.length ? {unit: 'bytes' as const, offset: returnedEnd,
-      length: Math.min(chunkBytes, bytes.length - returnedEnd), ifSha256: sha256} : null};
+  return filePage(item,bytes.subarray(offset,returnedEnd),sha256,bytes.length,offset);
 }
 
 export class FilesystemV2 {
@@ -145,6 +147,14 @@ export class FilesystemV2 {
   }
   async read(args: FilesystemArgs<'read'>, scope: FilesystemCallScope) {
     requireDistinctPaths(args.files.map(file => file.path));
+    const available=Math.floor(inlineBudget/args.files.length);
+    const epochPrefix=this.vfs.scope?.epochPrefix;
+    const readCurrent=this.vfs.store.readCurrentBindingRange?.bind(this.vfs.store);
+    if(epochPrefix&&isCanonicalUuid(scope.operationId)&&readCurrent&&
+      !args.expectedSourceRevision&&args.files.every(item=>!nativePath(item.path)&&item.encoding==='base64'&&(!item.range||item.range.unit==='bytes'))){
+      const selected=await this.readPrivateRanges(args,scope,epochPrefix,available,readCurrent);
+      if(selected)return selected;
+    }
     const nativePaths = args.files.filter(file => nativePath(file.path)).map(file => file.path);
     const local = await this.vfs.localView();
     if (args.expectedLocalRevision && local.revision.value !== args.expectedLocalRevision)
@@ -157,9 +167,15 @@ export class FilesystemV2 {
     const files = [];
     for (const item of args.files) {
       try {
+        if(!nativePath(item.path)&&item.encoding==='base64'&&(!item.range||item.range.unit==='bytes')){
+          const {offset,length}=binaryPage(item,available);
+          const page=await local.readRange(item.path,offset,length,item.ifSha256,scope.operationId);
+          files.push(filePage(item,page.bytes,page.sha256,page.totalBytes,offset));
+          continue;
+        }
         const bytes = nativePath(item.path) ? native.get(item.path) : await local.read(item.path);
         if (!bytes) throw new BrowserError('FILE_NOT_FOUND', 'Selected file does not exist.');
-        files.push(await fileResult(item, bytes, Math.floor(inlineBudget / args.files.length)));
+        files.push(await fileResult(item, bytes, available));
       } catch (error) {
         if (!(error instanceof BrowserError) || error.code === 'STALE_EPOCH' || error.code === 'BINDING_MISMATCH') throw error;
         files.push({path: item.path, error: {code: error.code, message: error.message}});
@@ -169,38 +185,61 @@ export class FilesystemV2 {
     return {files, sourceRevision: {value: full?.revision ?? null, verified: !!full},
       localRevision: local.revision};
   }
-  async list(args: FilesystemArgs<'list_files'>, scope: FilesystemCallScope) {
-    const local = await this.vfs.localView();
-    const dirs = args.directories?.length ? args.directories : [''];
-    const filter = args.filter ? new RegExp('^' + args.filter.replace(/[.]/g, '\\.').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]') + '$') : null;
-    const rows: Metadata[] = [...await this.vfs.adapter.listSourceMetadata(), ...local.files];
-    rows.sort((a, b) => lexical(a.path, b.path));
-    const {cursor, ...query} = args;
-    const fingerprint = await digest(JSON.stringify([scope.target, query, rows, local.revision.value]));
-    let last = '';
-    if (cursor) {
-      const separator = cursor.indexOf('|');
-      if (separator < 1 || cursor.slice(0, separator) !== fingerprint)
-        throw new BrowserError('STALE_REVISION', 'File manifest or listing query changed. Restart the listing.');
-      last = canonicalPath(cursor.slice(separator + 1));
-      if (!rows.some(row => row.path === last))
-        throw new BrowserError('STALE_REVISION', 'Listing cursor no longer identifies a file.');
+  private async readPrivateRanges(args:FilesystemArgs<'read'>,scope:FilesystemCallScope,epochPrefix:string,available:number,
+      readCurrent:NonNullable<KeyValueStore['readCurrentBindingRange']>){
+    const files=[];
+    let manifestDigest:string|undefined,revision:{value:string;verified:true}|undefined;
+    for(const item of args.files){
+      const {offset,length}=binaryPage(item,available);
+      const page=await readCurrent(epochPrefix,{direct:true,operationId:scope.operationId,
+        path:item.path,offset,length,...(manifestDigest?{manifestDigest}:{}),...(item.ifSha256?{ifSha256:item.ifSha256}:{}),
+        ...(args.expectedLocalRevision?{expectedLocalRevision:args.expectedLocalRevision}:{})});
+      if(!page){
+        if(manifestDigest)throw new BrowserError('STALE_REVISION','The private manifest changed during the read.');
+        return null;
+      }
+      if(manifestDigest&&(page.manifestDigest!==manifestDigest||page.revision.value!==revision?.value))
+        throw new BrowserError('STALE_REVISION','The private manifest changed during the read.');
+      manifestDigest=page.manifestDigest;
+      revision=page.revision;
+      const file=page.file;
+      files.push('error' in file?{path:item.path,error:file.error}:filePage(item,file.bytes,file.sha256,file.totalBytes,offset));
     }
-    const selected = rows.filter(row => {
-      if (row.path <= last || args.prefix && !row.path.startsWith(args.prefix) || filter && !filter.test(row.path)) return false;
-      if (args.extensions?.length && !args.extensions.includes(row.path.split('.').at(-1) ?? '')) return false;
-      return dirs.some(dir => {
-        if (dir === row.path) return true;
-        const prefix = dir ? dir + '/' : '';
-        if (!row.path.startsWith(prefix)) return false;
-        return args.recursive === true || !row.path.slice(prefix.length).includes('/');
-      });
-    });
+    if(!revision)return null;
+    await scope.assertCurrent();
+    return {files,sourceRevision:{value:null,verified:false},localRevision:revision};
+  }
+  async list(args: FilesystemArgs<'list_files'>, scope: FilesystemCallScope) {
+    const {cursor, ...query} = args;
     const limit = args.limit ?? 100;
+    const stale=()=>new BrowserError('STALE_REVISION','File manifest or listing query changed. Restart the listing.');
+    const separator=cursor?.indexOf('|')??-1;
+    if(cursor&&separator<1)throw stale();
+    const originalFingerprint=cursor?.slice(0,separator);
+    const last=cursor?canonicalPath(cursor.slice(separator+1)):'';
+    const matches=fileListingSelector(query,last);
+    const epochPrefix=this.vfs.scope?.epochPrefix;
+    const native=await this.vfs.adapter.listSourceMetadata();
+    const snapshot=epochPrefix&&isCanonicalUuid(scope.operationId)&&(!cursor||originalFingerprint?.startsWith('v1:'))
+      ?await this.vfs.store.snapshotBindingManifest?.(epochPrefix,{operationId:scope.operationId,query,after:last}):null;
+    let fingerprint:string,selected:Metadata[],revision:{value:string;verified:true};
+    if(snapshot){
+      fingerprint='v1:'+await digest(JSON.stringify([scope.target,query,native,snapshot.manifestDigest,snapshot.revision.value]));
+      if(cursor&&(originalFingerprint!==fingerprint||!snapshot.afterExists&&!native.some(row=>row.path===last)))throw stale();
+      selected=[...native.filter(row=>matches(row.path)),...snapshot.files].sort((a,b)=>lexical(a.path,b.path));
+      revision=snapshot.revision;
+    }else{
+      const local=await this.vfs.localView();
+      const rows:Metadata[]=[...native,...local.files].sort((a,b)=>lexical(a.path,b.path));
+      fingerprint=await digest(JSON.stringify([scope.target,query,rows,local.revision.value]));
+      if(cursor&&(originalFingerprint!==fingerprint||!rows.some(row=>row.path===last)))throw stale();
+      selected=rows.filter(row=>matches(row.path));
+      revision=local.revision;
+    }
     const files = selected.slice(0, limit);
     await scope.assertCurrent();
     return {files, namespaces: ['src', 'scratch', 'imports'], sourceRevision: {value: null, verified: false},
-      localRevision: local.revision, nextCursor: selected.length > limit ? fingerprint + '|' + files.at(-1)!.path : null};
+      localRevision: revision, nextCursor: selected.length > limit ? fingerprint + '|' + files.at(-1)!.path : null};
   }
   async publishWrites(args: MutationArgs, scope: FilesystemCallScope) {
     return this.mutate('write', args, scope);
@@ -236,13 +275,15 @@ export class FilesystemV2 {
     const finalPaths = finalWrites.map(write => write.path);
     const written = finalWrites.filter(write => write.bytes !== null);
     const removed = finalWrites.filter(write => write.bytes === null);
+    let progress:PublicationProgress={state:'NOT_INVOKED',committed:[],uncertain:[]};
     try {
       const result = written.length || removed.length
-        ? await this.publishPlan('batch', [...written, ...removed], stage.nativeBefore, stage.local.revision.value, scope)
+        ? await this.publishPlan('batch', [...written, ...removed], stage.nativeBefore, stage.local.revision.value, scope,
+          observation=>{progress=observation;})
         : {status:'SUCCEEDED' as const, committed:[]};
-      return {kind: 'published' as const, result, stagedPaths, finalPaths};
+      return {kind: 'published' as const, result, stagedPaths, finalPaths, progress};
     } catch (error) {
-      return {kind: 'publication-failed' as const, stagedPaths, finalPaths, error};
+      return {kind: 'publication-failed' as const, stagedPaths, finalPaths, error, progress};
     }
   }
   private async mutate(name: MutationName, args: MutationArgs, scope: FilesystemCallScope, stage?: MutationStage) {
@@ -314,23 +355,38 @@ export class FilesystemV2 {
     }
     return this.publishPlan(name,writes,before,local.revision.value,scope);
   }
-  private async publishPlan(name: string,writes:FileWrite[],before:WorkspaceSnapshot|null,localRevisionValue:string,scope:FilesystemCallScope) {
+  private async publishPlan(name: string,writes:FileWrite[],before:WorkspaceSnapshot|null,localRevisionValue:string,scope:FilesystemCallScope,
+    observePublication?:(progress:PublicationProgress)=>void) {
     const native = writes.some(write=>nativePath(write.path));
-    const writeDigests = await Promise.all(writes.map(async write => [write.path, write.bytes === null ? null : await digest(write.bytes)]));
-    const writeSetDigest = await digest(JSON.stringify([name, before?.nativeRevision ?? null, localRevisionValue, writeDigests]));
-    await scope.authorizePublication({digest: writeSetDigest, paths: writes.map(write => write.path),
-      expectedSourceRevision: before?.nativeRevision, expectedLocalRevision: localRevisionValue});
-    await scope.assertCurrent();
-    const publicationFence = scope.beforePublication ? async () => {
+    const writeDigests = await Promise.all(writes.map(async (write):Promise<FilePublication['writes'][number]> =>
+      [write.path, write.bytes === null ? null : await digest(write.bytes)]));
+    const prepared:FilePublication={writes:writeDigests,...(before?.nativeRevision?{expectedSourceRevision:before.nativeRevision}:{}),
+      expectedLocalRevision:localRevisionValue,...(scope.transferPublication?{transferId:scope.transferPublication.id}:{})};
+    const writeSetDigest = await digest(filePublicationPayload(name,prepared));
+    const observe=(progress:PublicationProgress)=>{
+      scope.observePublication?.(progress);
+      observePublication?.(progress);
+    };
+    const authorizePublication = async () => {
       await scope.assertCurrent();
-      await scope.beforePublication!();
+      const permit=await scope.authorizePublication({digest:writeSetDigest,paths:writes.map(write=>write.path),
+        expectedSourceRevision:prepared.expectedSourceRevision,expectedLocalRevision:localRevisionValue,
+        ...(scope.filePublication?{publication:prepared}:{})});
       await scope.assertCurrent();
-    } : scope.assertCurrent;
+      if(scope.beforePublication){
+        await scope.beforePublication();
+        await scope.assertCurrent();
+      }
+      permit?.assertCurrent();
+      return permit;
+    };
     if (!native) {
-      const localRevision = await this.vfs.writeLocalBatch(writes, localRevisionValue, scope.operationId, publicationFence);
+      const localRevision=await this.vfs.writeLocalBatch(writes,localRevisionValue,scope.operationId,scope.assertCurrent,
+        authorizePublication,observe,scope.transferPublication);
       return {status: 'SUCCEEDED', committed: writes.map(write => write.path), localRevision};
     }
-    const result = await this.vfs.writeBatch(writes,before!.revision,scope.operationId,publicationFence);
+    const result=await this.vfs.writeBatch(writes,before!.revision,scope.operationId,scope.assertCurrent,
+      authorizePublication,observe,scope.transferPublication);
     const localRevision = result.status === 'SUCCEEDED'
       ? await this.vfs.localView().then(view => view.revision, () => ({value: null, verified: false, reason: 'READBACK_UNAVAILABLE'}))
       : undefined;
@@ -355,14 +411,18 @@ export class TransferSession {
     return next;
   }
 
-  private async persistTransfer(key: string, stage: Transfer): Promise<Transfer> {
+  private async persistTransfer(key: string, stage: Transfer, fence?:TransactionFence): Promise<Transfer> {
     const next: Transfer = {...stage, version: 2, transitionId: crypto.randomUUID()};
     // A write can commit before its acknowledgement is lost. Exact readback
     // proves the transition. A different state never authorizes publication.
-    try { await this.vfs.store.set(key, next); } catch { /* Read back the transition. */ }
+    fence?.check();
+    let failure:unknown;
+    try { await this.vfs.store.set(key, next, fence); } catch (error) { failure=error; }
     const observed = await this.vfs.store.get<Transfer>(key);
-    if (observed?.transitionId !== next.transitionId || JSON.stringify(observed) !== JSON.stringify(next))
+    if (observed?.transitionId !== next.transitionId || JSON.stringify(observed) !== JSON.stringify(next)) {
+      if(failure instanceof BrowserError&&failure.code==='RESULT_EXPIRED')throw failure;
       throw new BrowserError('EFFECT_UNKNOWN', 'Transfer metadata acknowledgement could not be verified.');
+    }
     return next;
   }
 
@@ -428,6 +488,7 @@ export class TransferSession {
   }
 
   private async runTransfer(args: TransferCall, scope: FilesystemCallScope) {
+    const wall=Date.now(),elapsed=performance.now();
     await scope.assertCurrent();
     const namespace = this.vfs.scope;
     if (!namespace) throw new BrowserError('INCOMPATIBLE_VERSION', 'Transfer requires versioned Binding storage.');
@@ -482,7 +543,7 @@ export class TransferSession {
       const key = prefix + id + ':meta';
       const stage: Transfer = {...args, target: scope.target, grantId: scope.grantId, start,
         cursor: 0, state: 'OPEN', expiresAt: Date.now() + transferLifetime, chunks: []};
-      await this.vfs.assertLocalRoom(stringByteLength(stage) + key.length + 256);
+      await this.vfs.assertLocalRoom(stringByteLength(stage) + key.length + 256,1);
       await scope.assertCurrent();
       await this.persistTransfer(key, stage);
       return {transferId: id, offset: 0, expiresAt: stage.expiresAt};
@@ -525,13 +586,16 @@ export class TransferSession {
       await this.clearTransferChunks(key, stage, scope, 32).catch(() => undefined);
       return {aborted: true};
     }
-    if (state !== 'OPEN' || stage.expiresAt <= Date.now())
+    if (state !== 'OPEN')
       throw new BrowserError('RESULT_EXPIRED', 'Transfer is closed or expired.');
+    const stageWindow=transferDeadlineFence(stage.expiresAt,wall,elapsed);
+    stageWindow.check();
     if (args.mode === 'chunk') {
       const bytes = contentBytes(args.data, 'base64');
       const sha256 = await digest(bytes);
       const chunkKey = prefix + args.transferId + ':chunk:' + args.offset;
       const durable = await store.get<string>(chunkKey);
+      stageWindow.check();
       const current = stage.chunks.find(chunk => chunk.offset === args.offset);
       if (current && current.bytes === bytes.length && current.sha256 === sha256 && durable === args.data) return {offset: stage.cursor};
       if (args.offset !== stage.cursor || (durable !== undefined && durable !== args.data) ||
@@ -539,22 +603,26 @@ export class TransferSession {
           (stage.cursor + bytes.length !== stage.totalBytes && bytes.length !== chunkBytes))
         throw new BrowserError('INVALID_INPUT', 'Unexpected transfer offset, data or chunk length.');
       if (durable === undefined) {
-        await this.vfs.assertLocalRoom(args.data.length + chunkKey.length + 256);
+        await this.vfs.assertLocalRoom(args.data.length + chunkKey.length + 256,1);
         await scope.assertCurrent();
-        try { await store.set(chunkKey, args.data); } catch { /* Read back the exact bytes. */ }
-        if (await store.get(chunkKey) !== args.data)
+        stageWindow.check();
+        let failure:unknown;
+        try { await store.set(chunkKey, args.data, stageWindow); } catch (error) { failure=error; }
+        if (await store.get(chunkKey) !== args.data) {
+          if(failure instanceof BrowserError&&failure.code==='RESULT_EXPIRED')throw failure;
           throw new BrowserError('EFFECT_UNKNOWN', 'Transfer chunk acknowledgement could not be verified.');
+        }
       }
       await scope.assertCurrent();
       const cursor = stage.cursor + bytes.length;
-      await this.persistTransfer(key, {...stage, cursor, chunks: [...stage.chunks, {offset: args.offset, bytes: bytes.length, sha256}]});
+      await this.persistTransfer(key, {...stage, cursor, chunks: [...stage.chunks, {offset: args.offset, bytes: bytes.length, sha256}]},stageWindow);
       return {offset: cursor};
     }
     if (args.mode !== 'commit') throw new BrowserError('RESULT_EXPIRED', 'Transfer is closed.');
-    return this.commitTransfer(key, stage, args.transferId, scope);
+    return this.commitTransfer(key, stage, args.transferId, scope, stageWindow);
   }
 
-  private async commitTransfer(key: string, stage: Transfer, transferId: string, scope: FilesystemCallScope) {
+  private async commitTransfer(key: string, stage: Transfer, transferId: string, scope: FilesystemCallScope, stageWindow:TransactionFence) {
     const store = this.vfs.store;
     const stem = key.slice(0, -5);
     const bytes = new Uint8Array(stage.totalBytes);
@@ -566,6 +634,7 @@ export class TransferSession {
       const data = contentBytes(raw, 'base64');
       if (data.length !== chunk.bytes || await digest(data) !== chunk.sha256)
         throw new BrowserError('STORAGE_CORRUPT', 'Transfer chunk content differs.');
+      stageWindow.check();
       bytes.set(data, offset);
       offset += data.length;
     }
@@ -573,9 +642,12 @@ export class TransferSession {
       throw new BrowserError('STORAGE_CORRUPT', 'Transfer file content differs from the declared digest.');
     const content = stage.encoding === 'base64' ? bytesToBase64(bytes) : text(bytes);
     await scope.assertCurrent();
-    let durable = await this.persistTransfer(key, {...stage, state: 'VERIFYING', commit: transferOperation(scope)});
-    const publication = {...scope, beforePublication: async () => {
-      if (durable.state === 'VERIFYING') durable = await this.persistTransfer(key, {...durable, state: 'DISPATCHED'});
+    let durable = await this.persistTransfer(key, {...stage, state: 'VERIFYING', commit: transferOperation(scope)},stageWindow);
+    const publication = {...scope,transferPublication:{id:transferId,fence:stageWindow},assertCurrent:async()=>{
+      await scope.assertCurrent();
+      stageWindow.check();
+    },beforePublication: async () => {
+      if (durable.state === 'VERIFYING') durable = await this.persistTransfer(key, {...durable, state: 'DISPATCHED'},stageWindow);
     }};
     let result: Record<string, unknown>;
     try {

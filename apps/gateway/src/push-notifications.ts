@@ -95,7 +95,7 @@ export class PushNotifications {
     });
     return { version: 1, protocol: NOTIFICATION_PROTOCOL, ticket, expiresAt };
   }
-  async upgrade(request: Request): Promise<Response> {
+  async upgrade(request: Request,recoveryMinimumLeaseEpoch?:number): Promise<Response> {
     this.requireEnabled();
     const ticket = validatePushUpgrade(request);
     if (!this.options.allowedOrigins.includes(request.headers.get("origin") ?? ""))
@@ -106,6 +106,9 @@ export class PushNotifications {
       if (!pending || pending.phase !== "TICKET" || pending.ticketDigest !== ticketDigest ||
           pending.expiresAt <= Date.now() || !lease || lease.expiresAt <= Date.now() || !sameScope(pending, lease))
         throw new ApiError("AUTH_REQUIRED", "Notification ticket is invalid or expired.", 401);
+      if(recoveryMinimumLeaseEpoch!==undefined&&(!Number.isSafeInteger(recoveryMinimumLeaseEpoch)||
+          recoveryMinimumLeaseEpoch<1||lease.epoch<recoveryMinimumLeaseEpoch))
+        throw new ApiError('REVOKED','Notification ticket was superseded by credential recovery.',403);
       // Closing peers can remain allocated until their close handshake ends.
       // Permit one replacement, but never grow a closing-socket backlog.
       if (this.state.getWebSockets(NOTIFICATION_PROTOCOL).length >= 2)

@@ -8,6 +8,7 @@ import { measurePreviewPixelRegion,
 import type { ExtensionSender } from "./state-broker.js";
 import { parseCaptureRequest, type CaptureScope,
   type CaptureServiceResult } from "./capture-service.js";
+import { captureElapsedDeadline } from '../../../packages/contracts/src/canonical-operation.js';
 
 export interface CaptureExtensionRuntime {
   id: string;
@@ -81,12 +82,14 @@ export function createFirefoxPreviewCapturePort(
       tabInstanceId:envelope.tabInstanceId,operationId:envelope.operationId,
       generatorId:identity.generatorId,draftId:identity.draftId,
       sourceRevision,previewRevision,previewEpoch,
-      deadlineMs:Math.min(envelope.deadlineMs,Date.now()+30000),
+      deadlineMs:Math.min(envelope.deadlineMs,Date.now()+30000,input.captureAuthority?.expiresAt??Infinity),
     };
     const requestedAt=Date.now();
+    const expired=captureElapsedDeadline(scope.deadlineMs,requestedAt);
     const request=parseCaptureRequest({
       type:"PERCH_PREVIEW_CAPTURE_V1",requestId:crypto.randomUUID(),
       scope,region,maxDimension,
+      ...(input.captureAuthority?.sequence===undefined?{}:{captureSequence:input.captureAuthority.sequence}),
     });
     let raw:unknown;
     flights.set(request.requestId,{request,input});
@@ -147,7 +150,7 @@ export function createFirefoxPreviewCapturePort(
     // fence closes the race between its response and result publication.
     await input.verifyCurrent();
     if(signal.aborted)denied("Screenshot was cancelled.","CANCELLED");
-    if(Date.now()>=scope.deadlineMs)denied("Screenshot authorization expired before publication.","TIMEOUT");
+    if(expired())denied("Screenshot authorization expired before publication.","TIMEOUT");
     const finalRegion=measurePreviewPixelRegion(frame,document,maxDimension);
     if(!samePreviewPixelRegion(finalRegion,region))
       denied("Preview geometry changed after screenshot response.","STALE_REVISION");

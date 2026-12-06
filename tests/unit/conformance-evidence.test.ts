@@ -15,7 +15,8 @@ test('conformance refuses incomplete or foreign evidence and requires every inde
   try{
     mkdirSync(join(root,'tests/unit'),{recursive:true});
     mkdirSync(join(root,'tests/fixtures'),{recursive:true});
-    put('SPEC.md','# Fixture\n\n**TEST-001 — Fixture.** [Unit]\n\n- **TEST-001.01** [Unit] Both branches execute. Cases: `TEST-001:positive`, `TEST-001:negative`.\n');
+    const metadata=readFileSync('SPEC.md','utf8').split('\n\n## Invariants (INV)')[0]!;
+    put('SPEC.md',metadata+'\n\n## Fixture (TEST)\n\n**TEST-001 — Fixture.** [Unit]\n\n- **TEST-001.01** [Unit] Both branches execute. Cases: `TEST-001:positive`, `TEST-001:negative`.\n');
     put('tests/fixtures/mcp-wire-v2.json','{}');
     put('tests/unit/fixture.test.ts','// independent fixture\n');
     put('tests/conformance-cases.json',JSON.stringify({schemaVersion:1,cases:[
@@ -31,7 +32,10 @@ test('conformance refuses incomplete or foreign evidence and requires every inde
       summary:{success:true,counts:{tests:2,passed:2,failed:0,cancelled:0,skipped:0,todo:0}},
       cases:[outcome('positive'),outcome('negative')]};
     const verify=(e:unknown)=>{put('evidence.json',JSON.stringify(e));return spawnSync(process.execPath,[auditor,'--strict','--evidence','evidence.json'],{cwd:root,env,encoding:'utf8'});};
-    const valid=verify(base);assert.equal(valid.status,0,valid.stderr);
+    const historical=verify(base);
+    assert.equal(historical.status,1,historical.stderr);
+    assert.match(historical.stdout,/"evidenceConsistent":true/);
+    assert.match(historical.stdout,/"offlineComplete":false/);
     assert.equal(verify({...base,cases:[outcome('positive')]}).status,1);
     assert.equal(verify({...base,cases:[outcome('positive'),outcome('positive')]}).status,1);
     assert.equal(verify({...base,cases:[outcome('positive'),outcome('negative','SKIPPED')]}).status,1);

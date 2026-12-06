@@ -8,11 +8,17 @@ import { FirefoxCaptureService, type CaptureRequest, type CaptureServiceResult,
   type CaptureBrowserAPI } from "./capture-service.js";
 import { CAPTURE_PROOF_MESSAGE } from "./capture-client.js";
 import { decodePngInFirefox } from "./capture-png.js";
-import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL, NATIVE_RECOVERY_PROOF_MESSAGE, LEASE_LIFECYCLE_CHANNEL } from "./protocol.js";
+import { DOCUMENT_PING_MESSAGE, PAUSE_MESSAGE, PAIRING_SETUP_CHANNEL, NATIVE_RECOVERY_PROOF_MESSAGE, LEASE_LIFECYCLE_CHANNEL, COMPLETION_CHANNEL } from "./protocol.js";
 import { FirefoxStorageLeaseAuthority, StorageProofError, SCOPE_CHANNEL,
   PAIRING_APPROVAL_CHANNEL, type LeaseFetcher } from "./storage-lease-authority.js";
 import { installExtensionRecoveryReader } from "./recovery-handler.js";
+import { installGatewayControl } from './gateway-control.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
+import { StorageQuotaError } from "./binding-physical-usage.js";
 import { validNativeRecoveryObservation,type NativeRecoveryReader,type NativeRecoveryObservation } from "./native-recovery-proof.js";
+import {CompletionOutbox} from './completion-outbox.js';
+import {journalKey,journalOperationId} from './operation-journal-access.js';
+import {versionedOperationDigest} from '../../../packages/contracts/src/canonical-operation.js';
 
 export interface PrivilegedBrowser {
   runtime: ExtensionRuntime & OperatorRuntime & {
@@ -26,6 +32,10 @@ export interface PrivilegedBrowser {
       options:{documentId?:string;frameId?:number}):Promise<unknown>;
     query(query:{url:string[]}):Promise<Array<{id?:number;url?:string}>>;
     captureTab:CaptureBrowserAPI["captureTab"];
+  };
+  alarms?:{
+    create(name:string,options:{when:number}):void|Promise<void>;
+    onAlarm:{addListener(listener:(alarm:{name:string})=>void):void};
   };
 }
 function deny(message:string,code="SENDER_DENIED"):never {
@@ -106,8 +116,88 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   decoder:typeof decodePngInFirefox=decodePngInFirefox,
   leaseFetcher?:LeaseFetcher,
   createComputeWorker?:()=>BridgedComputeWorker):ExtensionActivation{
-  const activation=new ExtensionActivation(store);
   const leaseAuthority=new FirefoxStorageLeaseAuthority(api.runtime.id,store,leaseFetcher);
+  const activation=new ExtensionActivation(store,()=>leaseAuthority.clearAll());
+  const alarms=api.alarms;
+  const outbox=alarms?new CompletionOutbox(store,leaseFetcher?(url,init)=>leaseFetcher(url,init):undefined):undefined;
+  if(alarms&&outbox){
+    const name='perch-operation-completion';
+    let active=false,requested=false;
+    let armedAt:number|undefined;
+    let alarmWrite=Promise.resolve();
+    const arm=(due:number|null,retry=true)=>{
+      if(due===null)return;
+      const when=Math.max(Date.now()+1000,due);
+      if(armedAt!==undefined&&armedAt<=when)return;
+      armedAt=when;
+      // Older writes must finish before an earlier replacement is installed.
+      // A lost alarm acknowledgement can repeat this name and deadline once.
+      alarmWrite=alarmWrite.then(async()=>{
+        if(armedAt===when)await alarms.create(name,{when});
+      }).catch(()=>{
+        if(armedAt!==when)return;
+        armedAt=undefined;
+        if(retry)arm(when,false);
+      });
+    };
+    const wake=()=>{
+      requested=true;
+      if(active)return;
+      active=true;
+      void (async()=>{
+        while(requested){
+          requested=false;
+          const due=await outbox.drain();
+          if(!requested)arm(due);
+        }
+      })().catch(()=>arm(Date.now()+60_000))
+        .finally(()=>{active=false;if(requested)wake();});
+    };
+    alarms.onAlarm.addListener(alarm=>{if(alarm.name===name){armedAt=undefined;wake();}});
+    api.runtime.onMessage.addListener((message,sender)=>{
+      if(!message||typeof message!=='object'||Array.isArray(message)||
+        (message as {type?:unknown}).type!==COMPLETION_CHANNEL)return undefined;
+      const raw=message as Record<string,unknown>;
+      const requestId=isCanonicalUuid(raw.requestId,4)?raw.requestId:'';
+      return (async()=>{
+        try{
+          if(!requestId||!authorizeStorageSender(sender,api.runtime.id)||typeof raw.journalKey!=='string'||raw.journalKey.length>512)
+            return {ok:false,requestId,code:'SENDER_DENIED'};
+          if(raw.action==='record'){
+            if(Object.keys(raw).sort().join(',')!=='action,journalKey,requestId,terminal,type')
+              return {ok:false,requestId,code:'INVALID_INPUT'};
+            const key=await outbox.record(raw.journalKey,{tabId:sender.tab!.id!,documentId:sender.documentId!},raw.terminal,requestId);
+            arm(Date.now()+1000);
+            void outbox.deliverRecorded(key).then(arm,()=>arm(Date.now()+60_000));
+            return {ok:true,requestId};
+          }
+          const id=journalOperationId(raw.journalKey);
+          const start=raw.action==='confirm-start';
+          if(!id||!start&&raw.action!=='reserve'||typeof raw.intentDigest!=='string'||!versionedOperationDigest.test(raw.intentDigest)||
+            Object.keys(raw).sort().join(',')!==(start?'action,intentDigest,journalKey,requestId,type':
+              'action,intentDigest,journalKey,legacyIntentDigest,requestId,type')||
+            !await verifyActiveEditorDocument(api,sender,activation))return {ok:false,requestId,code:'SENDER_DENIED'};
+          const ctx=await leaseAuthority.completionContext(sender,id);
+          if(!ctx||journalKey(ctx.proof)!==raw.journalKey||!await verifyActiveEditorDocument(api,sender,activation))
+            return {ok:false,requestId,code:'SCOPE_DENIED'};
+          if(start){
+            await outbox.confirmStart(ctx.proof,raw.intentDigest,ctx.fence);
+            return {ok:true,requestId};
+          }
+          if(typeof raw.legacyIntentDigest!=='string'||!/^[a-f0-9]{64}$/.test(raw.legacyIntentDigest))
+            return {ok:false,requestId,code:'INVALID_INPUT'};
+          const registration=await outbox.reserve(ctx.proof,ctx.tabInstanceId,ctx.origin,raw.intentDigest,raw.legacyIntentDigest,ctx.fence);
+          arm(ctx.proof.deadlineMs);
+          return {ok:true,requestId,registration};
+        }catch(error){
+          return {ok:false,requestId,code:error instanceof BrowserError?error.code:'STORAGE_EFFECT_UNKNOWN'};
+        }
+      })();
+    });
+    wake();
+  }
+  installGatewayControl(api.runtime,store,sender=>verifyActiveEditorDocument(api,sender,activation),
+    ()=>leaseAuthority.clearAll(),leaseFetcher?(input,init)=>leaseFetcher(String(input),init??{}):undefined);
   api.runtime.onConnect?.addListener((port)=>{
     if(port.name===LEASE_LIFECYCLE_CHANNEL){
       const sender=port.sender;
@@ -117,18 +207,30 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       }
       let disconnected=false;
       let suppressed=false;
+      let leaseToken:string|undefined;
+      const verified=verifyActiveEditorDocument(api,sender,activation);
       port.onMessage.addListener((raw)=>{
-        if(raw&&typeof raw==="object"&&!Array.isArray(raw)&&
-           (raw as {type?:unknown}).type==="release-port-without-gateway"){
-          suppressed=true;
-          try{port.disconnect();}catch{ /* Ignore. */ }
+        if(!raw||typeof raw!=='object'||Array.isArray(raw))return;
+        const {type,requestId,token}=raw as Record<string,unknown>;
+        if(!isCanonicalUuid(requestId,4)||!isCanonicalUuid(token,4))return;
+        if(type==='register'){
+          void verified.then(ok=>{
+            if(!ok||disconnected||leaseToken!==undefined||leaseAuthority.lifecycleToken(sender)!==token)return;
+            leaseToken=token;
+            try{port.postMessage({type:'register-ack',requestId,token});}catch{/* Exact disconnect remains authoritative. */}
+          }).catch(()=>{});
+        }else if(type==='suppress-release'&&token===leaseToken&&!disconnected){
+          try{
+            port.postMessage({type:'suppress-release-ack',requestId,token});
+            suppressed=true;
+          }catch{/* This Port retains its original release obligation. */}
         }
       });
       port.onDisconnect.addListener(()=>{
         disconnected=true;
-        if(!suppressed)void leaseAuthority.unbind(sender,true).catch(()=>{ /* Ignore. */ });
+        if(!suppressed&&leaseToken)void leaseAuthority.unbind(sender,true,leaseToken).catch(()=>{ /* Ignore. */ });
       });
-      void verifyActiveEditorDocument(api,sender,activation).then((ok)=>{
+      void verified.then((ok)=>{
         if(!ok&&!disconnected){
           suppressed=true;
           try{port.disconnect();}catch{ /* Ignore. */ }
@@ -146,7 +248,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       }),
     );
   });
-  installExtensionRecoveryReader(api.runtime,store,activation,nativeRecoveryReader(api));
+  installExtensionRecoveryReader(api.runtime,store,activation,nativeRecoveryReader(api),outbox);
   installExtensionActivationHandler(api.runtime,activation,async()=>{
     leaseAuthority.clearAll();
     let pages:Array<{id?:number;url?:string}>;
@@ -164,7 +266,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
     }));
     // Admission is already disabled even if a tab could not acknowledge.
     return results.every(r=>r.status==="fulfilled"&&r.value===true);
-  });
+  },()=>outbox?.diagnostics());
   installExtensionStateBroker(api.runtime,store,
     async(sender:ExtensionSender,request:StateRequest)=>{
       // Operator authority is never accessible through the content storage
@@ -177,7 +279,8 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
     async()=>{
       try{return await leaseAuthority.operatorReceiptPrefix();}
       catch{return null;} // Missing/rotated approval never grants receipt access.
-    },(sender,operationId)=>leaseAuthority.operationJournalCurrent(sender,operationId));
+    },(sender,operationId)=>leaseAuthority.operationJournalCurrent(sender,operationId),
+    sender=>leaseAuthority.mutationAuthority(sender));
   // Fixed, internal-only session binding. Browser-supplied tab/document
   // identity is checked independently; the gateway derives the scope.
   api.runtime.onMessage.addListener((raw,sender)=>{
@@ -185,28 +288,33 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       (raw as {type?:unknown}).type!==SCOPE_CHANNEL)return undefined;
     return (async()=>{
       const row=raw as Record<string,unknown>;
-      const requestId=typeof row.requestId==="string"?row.requestId:"";
+      const requestId=isCanonicalUuid(row.requestId,4)?row.requestId:"";
       try{
-        if(!/^[a-f0-9-]{36}$/.test(requestId) ||
+        if(!requestId ||
            !["bind","unbind"].includes(String(row.action))||
            Object.keys(row).some(key=>
-             !["type","requestId","action","lease","release"].includes(key))||
-           !await verifyActiveEditorDocument(api,sender,activation))
+             !["type","requestId","action","lease","release","leaseToken"].includes(key))||
+           !authorizeStorageSender(sender,api.runtime.id))
           return {ok:false,requestId,code:"SENDER_DENIED"};
         if(row.action==="unbind"){
-          if("lease" in row || ("release" in row && row.release!==true))return {ok:false,requestId,code:"INVALID_INPUT"};
-          await leaseAuthority.unbind(sender,row.release===true);
+          if("lease" in row||!isCanonicalUuid(row.leaseToken,4)||("release" in row&&row.release!==true))
+            return {ok:false,requestId,code:"INVALID_INPUT"};
+          await leaseAuthority.unbind(sender,row.release===true,row.leaseToken);
           return {ok:true,requestId};
         }
-        if("release" in row)return {ok:false,requestId,code:"INVALID_INPUT"};
+        if("release" in row||"leaseToken" in row)return {ok:false,requestId,code:"INVALID_INPUT"};
+        if(!await verifyActiveEditorDocument(api,sender,activation))return {ok:false,requestId,code:"SENDER_DENIED"};
         const scope=await leaseAuthority.bind(sender,row.lease);
+        const leaseToken=leaseAuthority.lifecycleToken(sender,scope);
+        if(!leaseToken)return {ok:false,requestId,code:"STALE_EPOCH"};
         const epochPrefix=["perch","binding-v2",scope.installationId,
           scope.workspaceId,scope.assignmentGeneration,scope.bindingGeneration,
           scope.nativeIdentityDigest,"epoch",scope.epoch].join(":");
-        return {ok:true,requestId,epochPrefix,epoch:scope.epoch};
+        return {ok:true,requestId,epochPrefix,epoch:scope.epoch,leaseToken};
       }catch(error){
         return {ok:false,requestId,
           code:error instanceof BrowserError?error.code:"SCOPE_UNAVAILABLE",
+          ...(error instanceof StorageQuotaError?{quotaScope:error.scope}:{}),
           ...(error instanceof StorageProofError?{proof:{status:error.status,elapsedMs:error.elapsedMs,
             ...(error.traceId?{traceId:error.traceId}:{})}}:{})};
       }
@@ -219,9 +327,9 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
        (raw as {type?:unknown}).type!==PAIRING_SETUP_CHANNEL)return undefined;
     return (async()=>{
       const row=raw as Record<string,unknown>;
-      const requestId=typeof row.requestId==="string"?row.requestId:"";
+      const requestId=isCanonicalUuid(row.requestId,4)?row.requestId:"";
       try{
-        if(!/^[a-f0-9-]{36}$/.test(requestId)||
+        if(!requestId||
            !["status","open"].includes(String(row.action))||
            Object.keys(row).some(k=>!["type","requestId","action"].includes(k))||
            !await verifyActiveEditorDocument(api,sender,activation))
@@ -245,15 +353,17 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       (raw as {type?:unknown}).type!==PAIRING_APPROVAL_CHANNEL)return undefined;
     return (async()=>{
       const row=raw as Record<string,unknown>;
-      const requestId=typeof row.requestId==="string"?row.requestId:"";
+      const requestId=isCanonicalUuid(row.requestId,4)?row.requestId:"";
       try{
-        if(!/^[a-f0-9-]{36}$/.test(requestId)||
+        if(!requestId||
            !["status","approve"].includes(String(row.action))||
            Object.keys(row).some(k=>!["type","requestId","action",
              "expectedOrigin","expectedInstanceId"].includes(k))||
            sender.id!==api.runtime.id||sender.frameId!==0||
            sender.url!==api.runtime.getURL("manager.html"))
           return {ok:false,requestId,code:"SENDER_DENIED"};
+        if(row.action==='approve'&&!isCanonicalUuid(row.expectedInstanceId,4))
+          return {ok:false,requestId,code:'INVALID_INPUT'};
         await activation.assertActive();
         if(row.action==="status"){
           if("expectedOrigin" in row||"expectedInstanceId" in row)
@@ -273,7 +383,7 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
   const service=new FirefoxCaptureService(api.runtime.id,{
     captureTab:(tabId,options)=>api.tabs.captureTab(tabId,options),
   },{
-    revalidate:async(request:CaptureRequest,sender:ExtensionSender)=>{
+    revalidate:async(request:CaptureRequest,sender:ExtensionSender,phase)=>{
       if(!await verifyActiveEditorDocument(api,sender,activation))return null;
       let raw:unknown;
       try {
@@ -285,13 +395,14 @@ export function installPrivilegedExtensionServices(api:PrivilegedBrowser,
       const proof=raw as Record<string,unknown>;
       if(proof.ok!==true||proof.requestId!==request.requestId||
          !proof.scope||!proof.region)return null;
-      const expiresAt=await leaseAuthority.captureCurrent(sender,{scope:request.scope,maxDimension:request.maxDimension??1024});
+      const expiresAt=await leaseAuthority.captureCurrent(sender,{scope:request.scope,maxDimension:request.maxDimension??1024,
+        ...(request.captureSequence===undefined?{}:{flight:{id:request.requestId,sequence:request.captureSequence,phase}})});
       if(expiresAt===null||!await verifyActiveEditorDocument(api,sender,activation)||expiresAt<=Date.now())return null;
       return {
         scope:proof.scope as CaptureRequest["scope"],
         region:proof.region as CaptureRequest["region"],
         tabId:sender.tab!.id!,documentId:sender.documentId!,
-        permitted:true,
+        permitted:true,expiresAt,
       };
     },
   },decoder);

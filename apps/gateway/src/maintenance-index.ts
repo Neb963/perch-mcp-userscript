@@ -29,6 +29,7 @@ export class MaintenanceIndex {
       db.query("CREATE TABLE workspace_maintenance_version_v2 (version INTEGER PRIMARY KEY CHECK(version=2))");
       db.query("INSERT INTO workspace_maintenance_version_v2 VALUES(2)");
     });
+    this.preparationComplete = !this.db.query("SELECT 1 FROM workspace_maintenance_prepare_v2 WHERE complete=0 LIMIT 1").length;
     this.disableLegacyTracking();
   }
   private disableLegacyTracking(): void {
@@ -89,6 +90,9 @@ export class MaintenanceIndex {
     if (prepared && !this.db.inTransaction) this.preparationComplete = true;
     return prepared && !this.db.query("SELECT 1 FROM workspace_maintenance_dirty_v2 LIMIT 1").length;
   }
+  // Preparation only advances within this schema. The cache is set after a
+  // committed batch or a read of durable completion, and starts cold after restart.
+  get prepared(): boolean { return this.preparationComplete; }
   due(now: number): Row[] { this.sync(); return this.db.query<Row>("SELECT key,kind,due FROM workspace_maintenance_v2 WHERE due IS NOT NULL AND due<=? ORDER BY due LIMIT 128", now); }
   nextDue(): number | undefined {
     const ready = this.sync();

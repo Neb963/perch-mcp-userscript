@@ -1,5 +1,5 @@
 import { BrowserError } from "./native-types.js";
-import type { SegmentRequest } from "../../../packages/contracts/src/operations-v2.js";
+import type { RootPublicationClaim, SegmentRequest, SegmentWindow, StagedPublicationSeal } from "../../../packages/contracts/src/operations-v2.js";
 
 /** A verified capability originates in the privileged extension background
  * after independent gateway lease/Registry checks. Never construct it from
@@ -17,6 +17,7 @@ export interface VerifiedStorageScope {
   epoch: number;
   nativeIdentityDigest: string;
   permissions: readonly string[];
+  rootPublicationFenceVersion?:1;
   expiresAt: number;
   tabId: number;
   documentId: string;
@@ -31,12 +32,16 @@ export interface VerifiedOperationJournal {
   tool: string;
   deadlineMs: number;
   terminalDigest: string|null;
-  staging?: {argsDigest:string;operationKey:string;recoveryOnly:boolean};
+  argsCanonicalDigest?: string;
+  terminalCanonicalDigest?: string;
+  staging?: {argsDigest:string;operationKey:string;recoveryOnly:boolean;commitTransferId?:string};
   /** Evidence of the latest consumed segment for restricted direct compute.
    * This does not itself authorize a storage effect or disclose source. */
-  computePublication?: {argsDigest:string;segment:SegmentRequest};
+  computePublication?: {argsDigest:string;segment:SegmentRequest;seal?:StagedPublicationSeal;window?:SegmentWindow;prestage?:true};
   /** Evidence of admitted write-only tool authority without source reads. */
-  writePublication?: {argsDigest:string;segment:SegmentRequest|null};
+  writePublication?: {argsDigest:string;segment:SegmentRequest|null;window?:SegmentWindow;resultPublication?:true;seal?:StagedPublicationSeal};
+  rootPublication?:RootPublicationClaim;
+  rootPublicationObservedAt?:number;
 }
 export type ScopedDecision = "current" | "historical-read" | "global" | "deny";
 export type ScopeOperation = "get" | "set" | "delete" | "list";
@@ -44,10 +49,8 @@ const id=/^[A-Za-z0-9_-]{1,128}$/;
 const digest=/^[a-f0-9]{64}$/;
 const generation=/^(?:0|[1-9][0-9]{0,15})$/;
 const bound=/^perch:binding-v2:([A-Za-z0-9_-]{1,128}):([A-Za-z0-9_-]{1,128}):(0|[1-9][0-9]{0,15}):(0|[1-9][0-9]{0,15}):([a-f0-9]{64}):epoch:([1-9][0-9]{0,15}):(.+)$/;
-const stopKey=/^perch:autoconnect-stop:([A-Za-z0-9_-]{1,128})$/;
 const globalKeys=new Set([
-  "perch:installation-id","perch:pairing","perch:suggested-origin",
-  "perch:transport-failures-v1","perch:last-connected-workspace",
+  "perch:installation-id","perch:last-connected-workspace",
   "perch:fetch-approved-hosts",
 ]);
 const inaccessiblePrefixes=[
@@ -55,6 +58,7 @@ const inaccessiblePrefixes=[
   "perch:manager-draft:","perch:artifact:","perch:artifacts:",
   "perch:backup-signing-key:",
 ];
+const currentCompatibility=['workspace:','artifact:','artifacts:','manager-draft:'];
 const writePermission = (scope:VerifiedStorageScope) =>
   scope.permissions.includes("WRITE_SOURCE");
 /** Conservative prefix and operation classifier; does not itself authorize.
@@ -81,9 +85,7 @@ export function classifyScopedKey(
   // retracts the Workspace read ceiling, not even historical bound bytes
   // or their key names remain accessible through the content broker.
   if(!scope.permissions.includes("READ_SOURCE"))return "deny";
-  const stop=stopKey.exec(key);
-  if(stop)return stop[1]===scope.workspaceId?"current":"deny";
-  if(key.startsWith("perch:autoconnect-stop:"))return "deny";
+  if(key.startsWith("perch:autoconnect-stop:")||key.startsWith('perch:operator-stop:'))return "deny";
   const match=bound.exec(key);
   if(match){
     const [,installation,workspace,assignment,binding,hash,epochText,suffix]=match;
@@ -103,14 +105,9 @@ export function classifyScopedKey(
     // storage write/delete may never forge, replace or erase the fence.
     if(suffix==="superseded"&&op!=="get"&&op!=="list")return "deny";
     if(suffix.startsWith("compat:")){
-      const stable=epoch===1&&(suffix.startsWith("compat:lifecycle:")||
-        suffix==="compat:backup-signing-key:"+scope.installationId);
-      if(stable)return suffix.startsWith("compat:backup-signing-key:")&&
-        op==="delete"?"deny":"current";
-      if(epoch<scope.epoch)return op==="get"?"historical-read":"deny";
-      // A locally staged journal, draft or artifact never authorizes any
-      // provider mutation; its caller must independently hold READ_SOURCE.
-      return "current";
+      if(epoch===1&&suffix.startsWith('compat:lifecycle:'))return 'current';
+      const logical=suffix.slice('compat:'.length);
+      return epoch===scope.epoch&&currentCompatibility.some(prefix=>logical.startsWith(prefix))?'current':'deny';
     }
     if(epoch<scope.epoch)return op==="get"?"historical-read":"deny";
     if(op==="set"||op==="delete")
@@ -152,7 +149,7 @@ export function filterScopedKeys(keys:readonly string[],scope:VerifiedStorageSco
     if(key.includes(":compat:backup-signing-key:"))return false;
     const classification=classifyScopedKey(key,"get",scope,now);
     return classification==="current"||classification==="historical-read"||
-      classification==="global"&&key!=="perch:installation-id"&&key!=="perch:pairing";
+      classification==="global"&&key!=="perch:installation-id";
   });
 }
 

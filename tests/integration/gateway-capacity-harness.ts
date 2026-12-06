@@ -13,7 +13,8 @@ export interface CapacityFixture {
 export async function createCapacityHarness(
   count: number,
   budgetOverrides: Record<string, string> = {},
-  fixtureOptions: { entryPoint?: string; persistDirectory?: string; installationId?:string; directHttp?:boolean } = {},
+  fixtureOptions: { entryPoint?: string; persistDirectory?: string; installationId?:string; directHttp?:boolean;
+    provisionLegacyConsent?:false } = {},
 ) {
   const bundle = await build({
     entryPoints: [fixtureOptions.entryPoint ?? "apps/gateway/src/index.ts"],
@@ -28,9 +29,11 @@ export async function createCapacityHarness(
   const installationId=fixtureOptions.installationId??"capacity-browser";
   const base = "https://capacity.test",
     bootstrap = "capacity-test-".padEnd(64, "x");
+  let runtimeBindings = budgetOverrides;
+  let runtimeScript = bundle.outputFiles[0]!.text;
   const createRuntime = () => new Miniflare({ cf: false, outboundService: () => { throw new Error("OFFLINE_FIXTURE_NETWORK_DENIED"); },
     modules: true,
-    script: bundle.outputFiles[0]!.text,
+    script: runtimeScript,
     compatibilityDate: "2026-07-30",
     compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
     ...(fixtureOptions.directHttp ? {unsafeDirectSockets:[{host:'127.0.0.1',port:0,proxy:true}]} : {}),
@@ -47,7 +50,7 @@ export async function createCapacityHarness(
       BOOTSTRAP_SECRET: bootstrap,
       ISSUER_URL: base,
       PROVIDER_WRITES_ENABLED: "false",
-      ...budgetOverrides,
+      ...runtimeBindings,
     },
   });
   let mf = createRuntime();
@@ -105,6 +108,23 @@ export async function createCapacityHarness(
       });
     return result;
   }
+  // This fixture stands in for a trusted SDK callback. The authorization
+  // server and actual token persistence have their own integration tests.
+  async function sealSyntheticGrant(pending:Record<string,unknown>):Promise<Record<string,unknown>> {
+    const approval={id:pending.id,handle:pending.handle};
+    const consumed=await internal(registry,'/internal/oauth/consume',approval);
+    const props=consumed.props as Record<string,unknown>;
+    const request=consumed.request as {clientId:string;redirectUri:string;resource:string};
+    const callback=new URL(request.redirectUri),sdkGrantId=crypto.randomUUID();
+    callback.searchParams.set('code','synthetic-fixture-code');
+    await internal(registry,'/internal/oauth/redirect-commit',{...approval,grantId:props.grantId,redirectTo:callback.href});
+    await internal(registry,'/internal/oauth/token-authorize',{props,agentId:props.agentId,authorizationCodeExchange:true,
+      sdkUserId:'operator',sdkGrantId,authenticatedClientId:request.clientId,resource:request.resource});
+    const generation=Array.from(crypto.getRandomValues(new Uint8Array(32)),byte=>byte.toString(16).padStart(2,'0')).join('');
+    await internal(registry,'/internal/oauth/exchange-seal',{userId:'operator',sdkGrantId,registryGrantId:props.grantId,
+      clientId:request.clientId,generation,grantType:'authorization_code'});
+    return props;
+  }
   const fixtures: CapacityFixture[] = [];
   for (let i = 0; i < count; i++) {
     const w = await request("/api/v1/admin/workspaces", {
@@ -124,35 +144,18 @@ export async function createCapacityHarness(
       workspaceId: w.id,
       label: "Agent " + i,
     });
-    // Test-only trusted-AS fixture. Real S256/code/token exchange is separately exercised in gateway.test.ts.
-    const pending = await internal(registry, "/internal/oauth/pending", {
-      request: {
-        clientId: "capacity-client-" + i,
-        redirectUri: "https://client.test/callback",
-        scope: ["mcp"],
-        resource: a.endpoint,
-        responseType: "code",
-        state: "fixture",
-        codeChallenge: "fixture",
-        codeChallengeMethod: "S256",
-      },
-    });
-    const approvals = await mf.dispatchFetch(base + "/api/v1/admin/approvals", {
-      headers: { Authorization: "Bearer " + admin },
-    });
-    const list = (await approvals.json()) as {
-      items: Record<string, unknown>[];
-    };
-    const approval = list.items.find((x) => x.id === pending.id)!;
-    await request("/api/v1/admin/approvals/" + pending.id + "/decision", {
-      expectedRevision: approval.revision,
-      digest: approval.digest,
-      decision: "approve",
-    });
-    const grant = await internal(registry, "/internal/oauth/consume", {
-      id: pending.id,
-      handle: pending.handle,
-    });
+    let props:Record<string,unknown>={};
+    if(fixtureOptions.provisionLegacyConsent!==false){
+      const pending=await internal(registry,'/internal/oauth/pending',{request:{clientId:'capacity-client-'+i,
+        redirectUri:'https://client.test/callback',scope:['mcp'],resource:a.endpoint,responseType:'code',
+        state:'fixture',codeChallenge:'fixture',codeChallengeMethod:'S256'}});
+      const approvals=await mf.dispatchFetch(base+'/api/v1/admin/approvals',{headers:{Authorization:'Bearer '+admin}});
+      const list=await approvals.json() as {items:Record<string,unknown>[]};
+      const approval=list.items.find(item=>item.id===pending.id)!;
+      await request('/api/v1/admin/approvals/'+pending.id+'/decision',{expectedRevision:approval.revision,
+        digest:approval.digest,decision:'approve'});
+      props=await sealSyntheticGrant(pending);
+    }
     const lease = await request(
       "/api/v1/tab/claim",
       {
@@ -168,7 +171,7 @@ export async function createCapacityHarness(
       agentId: String(a.id),
       binding,
       lease,
-      props: grant.props as Record<string, unknown>,
+      props,
       permissions: bound.permissions as string[],
     });
   }
@@ -271,9 +274,11 @@ export async function createCapacityHarness(
   }
   return {
     get mf() { return mf; },
-    async restart() {
+    async restart(bindings = runtimeBindings, script = runtimeScript) {
       if (!fixtureOptions.persistDirectory) throw new Error("Restart requires explicit isolated persistence.");
       await mf.dispose();
+      runtimeBindings = bindings;
+      runtimeScript = script;
       mf = createRuntime();
       await mf.ready;
       rns = await mf.getDurableObjectNamespace("REGISTRY");
@@ -293,6 +298,7 @@ export async function createCapacityHarness(
     get,
     reclaim,
     internal,
+    sealSyntheticGrant,
     get registry() { return registry; },
     get wns() { return wns; },
     close: () => mf.dispose(),

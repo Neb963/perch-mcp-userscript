@@ -7,14 +7,16 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
-import { Miniflare } from 'miniflare';
+import { Miniflare, type MiniflareOptions } from 'miniflare';
 import { developmentFixtureFlags } from '../fixtures/optimization-client.js';
+import { readBrowserWorkerPackage } from '../fixtures/browser-worker-package.js';
 import { encodeTarget } from '../../packages/contracts/src/target.js';
 
 export const PUBLIC_ID = 'b95e4473dace29730b4433ad33b4c64c';
 export const DEVELOPMENT_PERMISSIONS = [
   'READ_SOURCE', 'WRITE_SOURCE', 'PREVIEW_CONTROL', 'PREVIEW_EXECUTE', 'COMPUTE', 'CAPTURE_PREVIEW',
 ] as const;
+interface BrowserPackagePaths {xpi:string;worker:string}
 
 export interface BrowserFixture {
   readonly mf: Miniflare;
@@ -30,7 +32,8 @@ export interface BrowserFixture {
   getBrowserConsoleErrors(): Promise<string[]>;
   getExtensionMeta(): Promise<{ id: string; version: string; permissions: string[]; active: boolean }>;
   openManager(): Promise<void>;
-  restartBrowser(): Promise<void>;
+  restartBrowser(afterStop?:()=>void|Promise<void>): Promise<void>;
+  replacePackages(paths:BrowserPackagePaths, afterStop?:()=>void|Promise<void>):Promise<void>;
   activateInManager(): Promise<{ initialState: string; activeState: string; debugText: string; recoveryText: string }>;
   approvePairingInManager(): Promise<string>;
   openEditor(url?: string): Promise<void>;
@@ -50,6 +53,7 @@ export interface BrowserFixture {
     structuredContent: Record<string, unknown>;
   }>;
   takeScreenshot(): Promise<string>;
+  readDownload(filename: string): Promise<Uint8Array>;
   evalPage<T = unknown>(script: string): Promise<T>;
   close(): Promise<void>;
 }
@@ -191,17 +195,38 @@ function freePort(): Promise<number> {
   });
 }
 
-export async function createBrowserFixture(options: { devPixelsPerPx?: string } = {}): Promise<BrowserFixture> {
-  const xpiPath = resolve('dist/perch-mcp-firefox.xpi');
-  await readFile(xpiPath);
-  const tmp = await mkdtemp(join(tmpdir(), 'perch-ff-browser-'));
+export async function createBrowserFixture(options: { devPixelsPerPx?: string; packagedWorker?: boolean;
+  packagePaths?:BrowserPackagePaths;
+  failCompletion?: (receipt:unknown)=>boolean;
+  dropCompletionAcknowledgement?: (acknowledgement:unknown)=>boolean;
+  exhaustCompletionCapacity?: (receipt:unknown)=>number|undefined;
+  observeCompletionResponse?: (receipt:unknown,status:number,response:unknown)=>void;
+  afterCommittedClaim?: (claim:{workspaceId:string;epoch:number;tabInstanceId:string})=>void|Promise<void>;
+  failLeaseRelease?: (release:{workspaceId:string;epoch:number;tabInstanceId:string;gatewayControl:boolean})=>boolean;
+  onStorageProof?: () => void;
+  nativeSaveFixture?: boolean;
+  servePublicFixture?: (request:{method:string;path:string;body:string;hasCredentials:boolean})=>{
+    status:number;type:string;body:string;
+  } | Promise<{status:number;type:string;body:string}> } = {}): Promise<BrowserFixture> {
+  let xpiPath = resolve(options.packagePaths?.xpi??'dist/perch-mcp-firefox.xpi');
+  const xpi = await readFile(xpiPath);
   const gatewayOrigin = 'https://capacity.test' as const;
   const bootstrap = 'browser-bootstrap-'.padEnd(64, 'x');
   const recoverySecret = 'browser-recovery-'.padEnd(64, 'y');
+  const substitutions={BOOTSTRAP_SECRET:bootstrap,RECOVERY_SECRET:recoverySecret,ISSUER_URL:gatewayOrigin};
   let pairing: { adminCredential: string; executionCredential: string; browserInstallationId: string } | undefined;
   const gatewayHttpTrace: string[] = [];
+  // Synthetic Browser fault fixture only. Never expose the completion credential.
+  const evidenceExhaustion=new Map<string,Promise<void>>();
 
-  const bundle = await build({
+  const pkg=options.packagedWorker!==false||options.packagePaths
+    ?await readBrowserWorkerPackage(options.packagePaths?.worker??'dist/perch-mcp-cloudflare.zip',substitutions)
+    :undefined;
+  const logFixture=(bytes:Uint8Array,evidence:unknown)=>console.log(JSON.stringify({fixture:'packaged-firefox-local-fixtures',
+    xpiSha256:createHash('sha256').update(bytes).digest('hex'),node:process.version,worker:evidence}));
+  if(pkg)logFixture(xpi,pkg.evidence);
+  else console.log(JSON.stringify({fixture:'source-worker-diagnostics',node:process.version}));
+  const worker = pkg?.script ?? (await build({
     entryPoints: ['apps/gateway/src/index.ts'],
     bundle: true,
     write: false,
@@ -210,28 +235,24 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
     target: 'es2022',
     external: ['cloudflare:*', 'node:*'],
     conditions: ['workerd', 'worker', 'browser'],
-  });
-  const mf = new Miniflare({
+    })).outputFiles[0]!.text;
+  const tmp = await mkdtemp(join(tmpdir(), 'perch-ff-browser-'));
+  const workerOptions:MiniflareOptions={
     cf: false,
     outboundService: () => { throw new Error('OFFLINE_FIXTURE_NETWORK_DENIED'); },
     modules: true,
-    script: bundle.outputFiles[0]!.text,
-    compatibilityDate: '2026-07-30',
-    compatibilityFlags: ['nodejs_compat', 'global_fetch_strictly_public', 'enable_request_signal'],
-    kvNamespaces: ['OAUTH_KV'],
-    durableObjects: {
-      REGISTRY: { className: 'Registry', useSQLite: true },
-      WORKSPACES: { className: 'Workspace', useSQLite: true },
-    },
-    bindings: {
-      BOOTSTRAP_SECRET: bootstrap,
-      RECOVERY_SECRET: recoverySecret,
-      ISSUER_URL: gatewayOrigin,
-      PROVIDER_WRITES_ENABLED: 'false',
-      BINARY_PAYLOADS_ENABLED: 'true',
-      ...developmentFixtureFlags,
-    },
-  });
+    script: worker,
+    ...(pkg?.options??{
+      compatibilityDate:'2026-07-30',
+      compatibilityFlags:['nodejs_compat','global_fetch_strictly_public','enable_request_signal'],
+      kvNamespaces:['OAUTH_KV'],
+      durableObjects:{REGISTRY:{className:'Registry',useSQLite:true},WORKSPACES:{className:'Workspace',useSQLite:true}},
+      bindings:{...substitutions,PROVIDER_WRITES_ENABLED:'false',BINARY_PAYLOADS_ENABLED:'true',...developmentFixtureFlags,
+        ...(options.nativeSaveFixture?{NATIVE_ACTIONS_ENABLED:'true'}:{})},
+    }),
+    ...(options.packagePaths?{durableObjectsPersist:join(tmp,'worker-objects'),kvPersist:join(tmp,'worker-oauth')}:{}),
+  };
+  const mf=new Miniflare(workerOptions);
   await mf.ready;
 
   execFileSync('openssl', [
@@ -251,10 +272,61 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(Buffer.from(chunk));
         const body = chunks.length ? Buffer.concat(chunks) : undefined;
+        if(req.method==='POST'&&req.url==='/api/v1/tab/storage-scope')options.onStorageProof?.();
+        const completion=req.method==='POST'&&req.url==='/api/v1/tab/completion';
+        const completionReceipt=completion?JSON.parse(body?.toString('utf8')??'null') as unknown:undefined;
+        if(completion&&options.failCompletion?.(completionReceipt)){
+          res.writeHead(503,{'Content-Type':'application/json'});
+          res.end(JSON.stringify({code:'GATEWAY_DEGRADED'}));
+          return;
+        }
+        if(options.failLeaseRelease&&req.method==='POST'&&req.url==='/api/v1/tab/release'){
+          const {workspaceId,epoch,tabInstanceId}=JSON.parse(body?.toString('utf8')??'{}') as
+            {workspaceId:string;epoch:number;tabInstanceId:string};
+          if(options.failLeaseRelease({workspaceId,epoch,tabInstanceId,
+            gatewayControl:req.headers['x-perch-firefox-control']==='1'})){
+            res.writeHead(503,{'Content-Type':'application/json'});
+            res.end(JSON.stringify({code:'GATEWAY_DEGRADED'}));
+            return;
+          }
+        }
         const headers: Record<string, string> = {};
         for (const [k, v] of Object.entries(req.headers)) {
           if (v !== undefined && !['host', 'connection', 'content-length', 'transfer-encoding'].includes(k.toLowerCase()))
             headers[k] = Array.isArray(v) ? v.join(', ') : v;
+        }
+        const occupied=completion?options.exhaustCompletionCapacity?.(completionReceipt):undefined;
+        if(occupied!==undefined){
+          if(!Number.isSafeInteger(occupied)||occupied<0||occupied>=256*1024)
+            throw new Error('Invalid occupied synthetic evidence capacity.');
+          const receipt=completionReceipt as Record<string,unknown>;
+          const operationId=receipt.operationId;
+          if(typeof operationId!=='string')throw new Error('Invalid synthetic completion identity.');
+          let fill=evidenceExhaustion.get(operationId);
+          if(!fill){
+            // Fill the remaining actual 512 KiB allocation. A recovered primary
+            // receipt can itself be an accepted observation rather than the
+            // canonical terminal result. Account for that independently.
+            // Reuse only the captured synthetic original receipt scope.
+            fill=(async()=>{
+              for(const [character,budget] of [['x',256*1024],['y',256*1024-occupied]] as const){
+                const result={operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:''};
+                result.data=character.repeat(budget-Buffer.byteLength(JSON.stringify(result)));
+                if(Buffer.byteLength(JSON.stringify(result))!==budget)
+                  throw new Error('Synthetic evidence body has the wrong size.');
+                const seeded=await mf.dispatchFetch(gatewayOrigin+'/api/v1/tab/completion',{
+                  method:'POST',headers,body:JSON.stringify({...receipt,phase:'SUCCEEDED',result}),
+                });
+                const ack=await seeded.json() as {operationId?:string;phase?:string;terminalAccepted?:boolean;observationAccepted?:boolean;receiptDigest?:string};
+                if(!seeded.ok||ack.operationId!==operationId||ack.phase!=='SUCCEEDED'||
+                  ack.terminalAccepted!==false||ack.observationAccepted!==true||
+                  !/^v2:[a-f0-9]{64}$/.test(ack.receiptDigest??''))
+                  throw new Error('The packaged Worker did not accept synthetic capacity evidence.');
+              }
+            })();
+            evidenceExhaustion.set(operationId,fill);
+          }
+          await fill;
         }
         const upstream = await mf.dispatchFetch(gatewayOrigin + (req.url ?? '/'), {
           method: req.method ?? 'GET',
@@ -264,6 +336,18 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
         const outBytes = Buffer.from(await upstream.arrayBuffer());
         gatewayHttpTrace.push(`${req.method} ${req.url} -> ${upstream.status}`);
         if (gatewayHttpTrace.length > 25) gatewayHttpTrace.shift();
+        if(completion&&options.observeCompletionResponse)
+          options.observeCompletionResponse(completionReceipt,upstream.status,JSON.parse(outBytes.toString('utf8')));
+        if(completion&&upstream.ok&&options.dropCompletionAcknowledgement?.(JSON.parse(outBytes.toString('utf8')))){
+          res.writeHead(503,{'Content-Type':'application/json'});
+          res.end(JSON.stringify({code:'GATEWAY_DEGRADED'}));
+          return;
+        }
+        if(options.afterCommittedClaim&&req.method==='POST'&&req.url==='/api/v1/tab/claim'&&upstream.ok){
+          const {workspaceId,epoch,tabInstanceId}=JSON.parse(outBytes.toString('utf8')) as
+            {workspaceId:string;epoch:number;tabInstanceId:string};
+          await options.afterCommittedClaim({workspaceId,epoch,tabInstanceId});
+        }
         if (req.method === 'POST' && req.url === '/api/v1/admin/pair' && upstream.status === 200) {
           const parsed = JSON.parse(outBytes.toString('utf8')) as Record<string, unknown>;
           pairing = {
@@ -295,6 +379,16 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
     }
     if (host === 'perchance.org') {
       const pathname = new URL(req.url ?? '/', 'https://perchance.org').pathname;
+      if (options.servePublicFixture && (['/fixture-public/get', '/fixture-public/post', '/api/getGeneratorPageData'].includes(pathname) ||
+          options.nativeSaveFixture && pathname === '/fixture-native/save')) {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.from(chunk));
+        const reply = await options.servePublicFixture({ method: req.method ?? 'GET', path: pathname,
+          body: Buffer.concat(chunks).toString('utf8'), hasCredentials: !!(req.headers.cookie || req.headers.authorization) });
+        res.writeHead(reply.status, { 'content-type': reply.type, 'access-control-allow-origin': '*' });
+        res.end(reply.body);
+        return;
+      }
       const fixtures: Record<string, [number, string]> = {
         '/fixture-gen': [4242, 'fixture-gen'],
         '/fixture-gen-2': [4343, 'fixture-gen-2'],
@@ -442,9 +536,14 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
     );
     firefox.stdout?.on('data', pushFfLog);
     firefox.stderr?.on('data', pushFfLog);
+    let launchError:Error|undefined;
+    firefox.once('error',error=>{launchError=error;});
     firefox.once('exit', (code, signal) => { ffLogs.push(`FF_EXIT code=${code} signal=${signal}`); });
     sock = await (async () => {
       for (let i = 0; i < 60; i++) {
+        if(launchError)throw launchError;
+        if(firefox.exitCode!==null||firefox.signalCode!==null)
+          throw new Error(`Firefox exited before Marionette was ready (code=${firefox.exitCode}, signal=${firefox.signalCode}).`);
         try {
           const s = net.connect(activeMarionettePort, '127.0.0.1');
           await new Promise<void>((res, rej) => { s.once('connect', res); s.once('error', rej); });
@@ -480,7 +579,6 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
     }
     await marionette('WebDriver:SwitchToWindow', { handle: managerHandle });
   };
-  await startFirefoxSession();
 
   const clickById = async (elementId: string) => {
     const el = await marionette('WebDriver:FindElement', { using: 'id', value: elementId });
@@ -580,17 +678,33 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
     await marionette('WebDriver:SwitchToWindow', { handle: prev });
     return text;
   };
-  return {
+  const fixture:BrowserFixture = {
     mf,
     bootstrap,
     recoverySecret,
-    extHost,
+    get extHost(){return extHost;},
     gatewayOrigin,
     editorUrl: 'https://perchance.org/fixture-gen#edit',
     getPairing: () => pairing,
     marionette,
     async setContext(context) { await marionette('Marionette:SetContext', { value: context }); },
     getDebugDump,
+    async readDownload(filename) {
+      if (!/^[a-zA-Z0-9._-]{1,120}$/.test(filename) || filename === '.' || filename === '..') {
+        throw new Error('Invalid fixture download name.');
+      }
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        try {
+          const bytes = await readFile(join(downloadsDir, filename));
+          if (bytes.length > 0) return bytes;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('Firefox did not write the expected download ' + filename);
+    },
     async getExtensionMeta() {
       await marionette('Marionette:SetContext', { value: 'chrome' });
       try {
@@ -607,7 +721,20 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
       await marionette('Marionette:SetContext', { value: 'content' });
       await marionette('WebDriver:SwitchToWindow', { handle: managerHandle });
     },
-    async restartBrowser() {
+    async replacePackages(paths,afterStop) {
+      if(!options.packagePaths)throw new Error('Package replacement requires the retained-profile fixture.');
+      const nextXpi=resolve(paths.xpi);
+      const nextBytes=await readFile(nextXpi);
+      const next=await readBrowserWorkerPackage(paths.worker,substitutions);
+      await fixture.restartBrowser(async()=>{
+        await mf.setOptions({...workerOptions,...next.options,script:next.script});
+        await mf.ready;
+        xpiPath=nextXpi;
+        logFixture(nextBytes,next.evidence);
+        await afterStop?.();
+      });
+    },
+    async restartBrowser(afterStop) {
       const oldFirefox = firefox;
       const exited = new Promise<void>((resolveExit) => {
         if (oldFirefox.exitCode !== null) { resolveExit(); return; }
@@ -633,6 +760,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
         if (killTimer !== undefined) clearTimeout(killTimer);
       }
       await new Promise((r) => setTimeout(r, 150));
+      await afterStop?.();
       await startFirefoxSession(true);
     },
     async getBrowserConsoleErrors() {
@@ -862,7 +990,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
     async close() {
       sockClosed = true;
       try { sock.destroy(); } catch { /* ignore */ }
-      firefox.kill('SIGKILL');
+      firefox?.kill('SIGKILL');
       proxy.closeAllConnections?.();
       proxy.close();
       httpsSrv.closeAllConnections?.();
@@ -871,4 +999,10 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string } 
       await rm(tmp, { recursive: true, force: true });
     },
   };
+  try{await startFirefoxSession();}
+  catch(error){
+    await fixture.close().catch(()=>undefined);
+    throw error;
+  }
+  return fixture;
 }

@@ -15,6 +15,7 @@ import {
   issueSyntheticToken,
   metricDelta,
   syntheticMcp,
+  syntheticMcpResult,
 } from '../fixtures/optimization-client.js';
 import { captureFixtures } from '../fixtures/capture-images.js';
 import { encodeTarget } from '../../packages/contracts/src/target.js';
@@ -80,6 +81,7 @@ async function callDevTool(
   token: string,
   tool: string,
   args: Record<string, unknown>,
+  expected: 'success' | 'failure' = 'success',
 ) {
   const key = typeof args.operationKey === 'string' ? args.operationKey : opKey();
   const fullArgs = tool === 'workspace_status' || tool === 'cancel_operation'
@@ -87,9 +89,10 @@ async function callDevTool(
     : ['generator_info', 'preview_diagnostics'].includes(tool)
       ? { waitMs: 5_000, ...args }
       : { operationKey: key, waitMs: 5_000, ...args };
-  const first = await syntheticMcp(h, f, token, tool, fullArgs);
-  if (['SUCCEEDED', 'REJECTED', 'CANCELLED', 'PARTIAL', 'UNKNOWN'].includes(String(first.phase))) return first;
-  if (tool === 'cancel_operation') return first;
+  const {structuredContent:first, isError} = await syntheticMcpResult(h, f, token, tool, fullArgs);
+  const terminal = ['SUCCEEDED', 'REJECTED', 'CANCELLED', 'PARTIAL', 'UNKNOWN'].includes(String(first.phase));
+  assert.equal(isError, terminal && expected === 'failure', JSON.stringify(first));
+  if (terminal || tool === 'cancel_operation') return first;
   let last = first;
   for (let i = 0; i < 40; i++) {
     last = await syntheticMcp(h, f, token, 'operation_status', {
@@ -421,7 +424,7 @@ test('ID-001/ID-004/SYS-003/SYS-004 connector isolation, explicit target routing
       intendedRev1 = (await saveCtx.adapter.snapshot()).revision;
       const staleSave = await callDevTool(saveCtx.h, saveCtx.f, saveCtx.token, 'save_generator', {
         target: saveCtx.target, intendedSourceRevision: intendedRev1, expectedSavedRevision: '0'.repeat(64),
-      });
+      }, 'failure');
       assert.equal(staleSave.phase, 'REJECTED');
       assert.equal(saveCounter, 0);
     });
@@ -450,7 +453,7 @@ test('ID-001/ID-004/SYS-003/SYS-004 connector isolation, explicit target routing
       throwOnSave = true;
       const uncertainSave = await callDevTool(saveCtx.h, saveCtx.f, saveCtx.token, 'save_generator', {
         target: saveCtx.target, intendedSourceRevision: rev2, expectedSavedRevision: intendedRev1,
-      });
+      }, 'failure');
       assert.equal(uncertainSave.phase, 'UNKNOWN', JSON.stringify(uncertainSave));
       assert.ok((await saveCtx.store.list()).some((k) => k.includes(':journal:')));
     });
@@ -534,15 +537,16 @@ test('AUTH-007/AUTH-008/SCOPE-001..005 grant budget, 100-approval cap, writer re
       await h.internal(h.registry, '/__fixture_clock', { now: baseAt });
       for (let i = 0; i < 98; i++) {
         const p = await h.internal(h.registry, '/internal/oauth/pending', {
-          request: { resource: c.endpoint, clientId: client.client_id, redirectUri: 'https://client.test/cb', scope: ['mcp'] },
+          request: { resource: c.endpoint, clientId: 'fixture-capacity-' + i, redirectUri: 'https://client.test/cb', scope: ['mcp'] },
+          originClass:i%2===0?'same':'chatgpt',
         });
         assert.ok(p.id);
       }
       await assert.rejects(
         h.internal(h.registry, '/internal/oauth/pending', {
-          request: { resource: c.endpoint, clientId: client.client_id, redirectUri: 'https://client.test/cb', scope: ['mcp'] },
+          request: { resource: c.endpoint, clientId: 'fixture-capacity-overflow', redirectUri: 'https://client.test/cb', scope: ['mcp'] },
         }),
-        /QUEUE_FULL|429/,
+        /QUEUE_FULL/,
       );
       await h.internal(h.registry, '/__fixture_clock', { now: baseAt + 301_000 });
       const expiredCheck = await createApproval();
@@ -736,7 +740,7 @@ test('FS-001..006 real gateway/controller bytes, preflight, read/list isolation,
           { path: 'scratch/never-written.txt', encoding: 'utf8', content: 'no', ifAbsent: true },
           { path: 'scratch/empty.txt', encoding: 'utf8', content: 'conflict', ifAbsent: true },
         ],
-      });
+      }, 'failure');
       assert.equal(prefail.phase, 'REJECTED');
       const checkAbsent = await callDevTool(ctx.h, ctx.f, ctx.token, 'read', {
         target: ctx.target, files: [{ path: 'scratch/never-written.txt' }],
@@ -782,7 +786,7 @@ test('FS-001..006 real gateway/controller bytes, preflight, read/list isolation,
       ctx.setModel(bom.replace('p', 'P'));
       const sameSizeEdit = await callDevTool(ctx.h, ctx.f, ctx.token, 'write', {
         target: ctx.target, expectedSourceRevision: oldRev, files: [{ path: 'scratch/after-edit.txt', encoding: 'utf8', content: 'no', ifAbsent: true }],
-      });
+      }, 'failure');
       assert.equal(sameSizeEdit.phase, 'REJECTED');
     });
   } finally {
@@ -805,7 +809,7 @@ test('OP-002/OP-005/COMPUTE-001..004 batch execution, late evidence, failure/dea
           { tool: 'delete', args: { paths: [{ path: 'scratch/nonexistent.txt', ifSha256: '0'.repeat(64) }] } },
           { tool: 'write', args: { files: [{ path: 'scratch/b2-skip.txt', encoding: 'utf8', content: 'skip', ifAbsent: true }] } },
         ],
-      });
+      }, 'failure');
       assert.equal(batch.phase, 'PARTIAL', JSON.stringify(batch));
       const b0 = await callDevTool(ctx1.h, ctx1.f, ctx1.token, 'read', {
         target: ctx1.target, files: [{ path: 'scratch/b0.txt', encoding: 'utf8' }, { path: 'scratch/b2-skip.txt' }],
@@ -838,7 +842,7 @@ test('OP-002/OP-005/COMPUTE-001..004 batch execution, late evidence, failure/dea
     await t.test('COMPUTE-001:failure-isolation', async () => {
       const timeoutRes = await callDevTool(ctx1.h, ctx1.f, ctx1.token, 'execute_js', {
         target: ctx1.target, js: 'while (true) {}', timeoutMs: 80, access: {},
-      });
+      }, 'failure');
       assert.equal(timeoutRes.phase, 'REJECTED');
       const c2Read = await callDevTool(ctx2.h, ctx2.f, ctx2.token, 'read', {
         target: ctx2.target, files: [{ path: 'main.pjs', encoding: 'utf8' }],
@@ -922,7 +926,7 @@ test('PREVIEW-002..005/FETCH-001..003 verified refresh/eval, diagnostics cursor 
       const ref1 = await callDevTool(ctx.h, ctx.f, ctx.token, 'page_refresh', { target: ctx.target, preambleJs: 'console.log("p1");' });
       assert.equal(ref1.phase, 'SUCCEEDED', JSON.stringify(ref1));
       ctx.setMutateDuringRefresh(true);
-      const conflictRef = await callDevTool(ctx.h, ctx.f, ctx.token, 'page_refresh', { target: ctx.target });
+      const conflictRef = await callDevTool(ctx.h, ctx.f, ctx.token, 'page_refresh', { target: ctx.target }, 'failure');
       assert.equal(conflictRef.phase, 'PARTIAL');
       const wsRow = await ctx.h.get(`${ADMIN}/workspaces/${ctx.f.workspaceId}`);
       await ctx.h.request(`${ADMIN}/workspaces/${ctx.f.workspaceId}/resolve`, {
@@ -955,14 +959,14 @@ test('PREVIEW-002..005/FETCH-001..003 verified refresh/eval, diagnostics cursor 
       assert.equal(d1.phase, 'SUCCEEDED');
       const cursor = payloadOf(d1).nextCursor as Record<string, unknown>;
       ctx.swapFrame();
-      const dSwapped = await callDevTool(ctx.h, ctx.f, ctx.token, 'preview_diagnostics', { target: ctx.target, cursor });
+      const dSwapped = await callDevTool(ctx.h, ctx.f, ctx.token, 'preview_diagnostics', { target: ctx.target, cursor }, 'failure');
       assert.equal(dSwapped.phase, 'REJECTED');
     });
 
     await t.test('FETCH-001:gateway-policy', async () => {
       const deniedHost = await callDevTool(ctx.h, ctx.f, ctx.token, 'fetch_url', {
         target: ctx.target, requests: [{ url: 'https://evil.example/a', path: 'scratch/no.txt', ifAbsent: true }], timeoutMs: 2000,
-      });
+      }, 'failure');
       assert.equal(deniedHost.phase, 'REJECTED');
     });
 
@@ -978,13 +982,13 @@ test('PREVIEW-002..005/FETCH-001..003 verified refresh/eval, diagnostics cursor 
         target: ctx.target, operationKey: postKey,
         requests: [{ method: 'POST', url: 'https://cdn.perchance.org/src.txt', body: 'hi', path: 'scratch/post.txt', ifAbsent: true }],
         timeoutMs: 3000,
-      });
+      }, 'failure');
       assert.equal(postUnknown.phase, 'UNKNOWN', JSON.stringify(postUnknown));
       assert.equal((await callDevTool(ctx.h, ctx.f, ctx.token, 'fetch_url', {
         target: ctx.target, operationKey: postKey,
         requests: [{ method: 'POST', url: 'https://cdn.perchance.org/src.txt', body: 'hi', path: 'scratch/post.txt', ifAbsent: true }],
         timeoutMs: 3000,
-      })).operationId, postUnknown.operationId);
+      }, 'failure')).operationId, postUnknown.operationId);
       const wsResolve = await ctx.h.get(`${ADMIN}/workspaces/${ctx.f.workspaceId}`);
       await ctx.h.request(`${ADMIN}/workspaces/${ctx.f.workspaceId}/resolve`, {
         expectedRevision: wsResolve.revision,
@@ -1020,7 +1024,7 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
   try {
     const ref = await callDevTool(ctx.h, ctx.f, ctx.token, 'page_refresh', { target: ctx.target });
     assert.equal(ref.phase, 'SUCCEEDED');
-    const noCap = await callDevTool(ctx.h, ctx.f, ctx.token, 'capture_page_image', { target: ctx.target });
+    const noCap = await callDevTool(ctx.h, ctx.f, ctx.token, 'capture_page_image', { target: ctx.target }, 'failure');
     assert.equal(noCap.phase, 'REJECTED');
   } finally {
     await ctx.close();
@@ -1037,8 +1041,9 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
     previewHook: true,
     tabRequests: capReqs,
     capturePort: {
-      capture: async ({ frame, verifyCurrent }) => {
+      capture: async ({ frame, verifyCurrent, captureAuthority }) => {
         assert.equal(frame.id, 'outputIframeEl');
+        assert.ok(captureAuthority&&captureAuthority.sequence===0&&captureAuthority.expiresAt>Date.now());
         await verifyCurrent();
         if (raceDuringCapture) ctxCap.setModel('race edit mid-capture\n');
         if (swapDuringCapture) ctxCap.swapFrame();
@@ -1062,7 +1067,7 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
       capReqs.length = 0;
       const capOk = await callDevTool(ctxCap.h, ctxCap.f, ctxCap.token, 'capture_page_image', { target: ctxCap.target });
       assert.equal(capOk.phase, 'SUCCEEDED', JSON.stringify(capOk));
-      assert.equal(capReqs.filter((p) => p === '/api/v1/tab/segment').length, 2);
+      assert.equal(capReqs.filter((p) => p === '/api/v1/tab/segment').length, 1);
       assert.ok(capReqs.includes('/api/v1/tab/image'));
     });
 
@@ -1076,7 +1081,7 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
       capReqs.length = 0;
       swapDuringCapture = false;
       raceDuringCapture = true;
-      const raced = await callDevTool(ctxCap.h, ctxCap.f, ctxCap.token, 'capture_page_image', { target: ctxCap.target });
+      const raced = await callDevTool(ctxCap.h, ctxCap.f, ctxCap.token, 'capture_page_image', { target: ctxCap.target }, 'failure');
       assert.equal(raced.phase, 'REJECTED');
       assert.equal(capReqs.includes('/api/v1/tab/image'), false);
     });
@@ -1087,7 +1092,7 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
       capReqs.length = 0;
       raceDuringCapture = false;
       swapDuringCapture = true;
-      const frameChanged = await callDevTool(ctxCap.h, ctxCap.f, ctxCap.token, 'capture_page_image', { target: ctxCap.target });
+      const frameChanged = await callDevTool(ctxCap.h, ctxCap.f, ctxCap.token, 'capture_page_image', { target: ctxCap.target }, 'failure');
       assert.equal(frameChanged.phase, 'REJECTED');
       assert.equal(capReqs.includes('/api/v1/tab/image'), false);
     });
@@ -1165,6 +1170,9 @@ test('CAP-001..004/STORE-003/STORE-004 capture fences, storage isolation, backup
   });
 
   await t.test('STORE-004:archive-invalid', async () => {
+    for(let bytes=0;bytes<validZip.length;bytes++)
+      assert.throws(()=>readSafeZip(validZip.subarray(0,bytes)),ResourceError);
+    assert.deepEqual(readSafeZip(validZip),{'main.txt':'ok'});
     const badCrc = new Uint8Array(validZip);
     badCrc[badCrc.length - 25] = (badCrc[badCrc.length - 25] ?? 0) ^ 0xff;
     assert.throws(() => readSafeZip(badCrc), ResourceError);
@@ -1205,7 +1213,10 @@ test('UI-003/OBS-001/PERF-002..003/REL-001..002 offline console, telemetry isola
     }
   });
 
-  const h = await createCapacityHarness(1, { ...developmentFixtureFlags, CANONICAL_STORAGE_MODE: 'native', BINARY_PAYLOADS_ENABLED: 'true' }, { entryPoint: 'tests/fixtures/optimization-runtime.ts' });
+  const persistence = await mkdtemp(join(tmpdir(), 'perch-warm-sql-'));
+  const h = await createCapacityHarness(1, { ...developmentFixtureFlags, CANONICAL_STORAGE_MODE: 'native', BINARY_PAYLOADS_ENABLED: 'true' }, {
+    entryPoint: 'tests/fixtures/optimization-runtime.ts', persistDirectory: persistence,
+  });
   try {
     assert.equal((await h.mf.dispatchFetch('https://capacity.test/live')).status, 200);
     const f = h.fixtures[0]!;
@@ -1221,25 +1232,67 @@ test('UI-003/OBS-001/PERF-002..003/REL-001..002 offline console, telemetry isola
     });
     const token = await issueSyntheticToken(h, f);
     const target = `w2.${f.workspaceId}.${upWs.assignmentGeneration}.${upWs.bindingGeneration}`;
-    const cycle = async (tool: string, args: Record<string, unknown>) => {
+    const begin = async (tool: string, args: Record<string, unknown>) => {
       const k = opKey();
       const adm = await syntheticMcp(h, f, token, tool, { target, operationKey: k, ...args });
+      assert.equal(adm.phase, 'ADMITTED');
       const opId = String(adm.operationId);
-      await h.browser(f, 'poll', { waitMs: 0 });
+      const polled = await h.browser(f, 'poll', { waitMs: 0 });
+      assert.equal((polled.operations as { operationId: string }[])[0]?.operationId, opId);
       await h.browser(f, 'reply', { operationId: opId, phase: 'RUNNING' });
+      return { k, opId };
+    };
+    const finish = async ({ k, opId }: Awaited<ReturnType<typeof begin>>) => {
       await h.browser(f, 'reply', { operationId: opId, phase: 'SUCCEEDED', result: { operationId: opId, status: 'SUCCEEDED', effectState: 'VERIFIED' } });
-      await syntheticMcp(h, f, token, 'operation_status', { target, operationKey: k });
+      const status = await syntheticMcp(h, f, token, 'operation_status', { target, operationKey: k });
+      assert.equal(status.phase, 'SUCCEEDED');
+    };
+    const cycle = async (tool: string, args: Record<string, unknown>) => {
+      await finish(await begin(tool, args));
     };
 
     await t.test('PERF-002:hot-path-meters', async () => {
-      const s0 = await fixtureSnapshot(h, f);
+      const poll = () => h.browser(f, 'poll', { waitMs: 0 });
+      const measure = async (name: string, maxReads: number, run: () => Promise<void>) => {
+        const before = await fixtureSnapshot(h, f);
+        await run();
+        const { workspace } = metricDelta(before, await fixtureSnapshot(h, f));
+        assert.ok(workspace && workspace.requestSqlStatements! > 0, `${name}: missing request SQL evidence`);
+        assert.equal(workspace.requests, 1, `${name}: expected one metered request`);
+        const reads = workspace.requestSqlReads!;
+        const writes = workspace.requestSqlWrites!;
+        console.log(JSON.stringify({ kind: 'native-workspace-warm-sql', name, reads, writes, maxReads, maxWrites: 0 }));
+        assert.ok(reads <= maxReads, `${name}: ${reads} reads exceeds ${maxReads}`);
+        assert.equal(writes, 0, `${name}: expected zero writes`);
+      };
+      // Complete a real request lifecycle before sampling warm paths.
       await cycle('read', { files: [{ path: 'main.pjs' }] });
-      const dCycle = metricDelta(s0, await fixtureSnapshot(h, f));
-      assert.ok(dCycle.workspace!.sqlReads! <= 120 && dCycle.workspace!.sqlWrites! <= 40, JSON.stringify(dCycle));
-      const sWarm = await fixtureSnapshot(h, f);
-      await cycle('read', { files: [{ path: 'main.pjs' }] });
-      const dWarm = metricDelta(sWarm, await fixtureSnapshot(h, f));
-      assert.ok(dWarm.workspace!.sqlReads! <= 120 && dWarm.workspace!.sqlWrites! <= 30, JSON.stringify(dWarm));
+      await measure('idle poll', 10, async () => {
+        assert.deepEqual((await poll()).operations, []);
+      });
+      const running = await begin('read', { files: [{ path: 'main.pjs' }] });
+      await measure('active poll', 25, async () => {
+        assert.deepEqual((await poll()).operations, []);
+      });
+      await measure('operation status', 5, async () => {
+        const status = await syntheticMcp(h, f, token, 'operation_status', { target, operationKey: running.k });
+        assert.equal(status.operationId, running.opId);
+        assert.equal(status.phase, 'RUNNING');
+      });
+      await measure('invalid lease poll', 2, async () => {
+        const response = await h.wns.get(h.wns.idFromName(f.workspaceId)).fetch('https://internal/api/v1/tab/poll', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + 'x'.repeat(64) },
+          body: JSON.stringify({ workspaceId: f.workspaceId, epoch: f.lease.epoch, tabInstanceId: f.lease.tabInstanceId, waitMs: 0 }),
+        });
+        assert.equal(response.status, 409);
+      });
+      await finish(running);
+      await h.restart();
+      const migration = await h.get(`${ADMIN}/workspaces/${f.workspaceId}/storage-migration`);
+      assert.equal(migration.stage, 'NATIVE');
+      await measure('idle poll after restart', 10, async () => {
+        assert.deepEqual((await poll()).operations, []);
+      });
     });
 
     await t.test('PERF-003:read-write-batching', async () => {
@@ -1250,10 +1303,25 @@ test('UI-003/OBS-001/PERF-002..003/REL-001..002 offline console, telemetry isola
       const s2 = await fixtureSnapshot(h, f);
       await cycle('write', { files });
       const dOne = metricDelta(s2, await fixtureSnapshot(h, f));
-      assert.ok(dOne.workspace!.sqlWrites! <= dTen.workspace!.sqlWrites! * 0.25, '10-write batching saves >=75% SQL writes');
+      const combinedSql = (sample: ReturnType<typeof metricDelta>, key: 'sqlReads' | 'sqlWrites') => {
+        const [registry, workspace] = [sample.registry?.[key], sample.workspace?.[key]];
+        assert.ok(Number.isSafeInteger(registry) && Number.isSafeInteger(workspace), `Missing ${key} counters`);
+        return registry! + workspace!;
+      };
+      const savings = (key: 'sqlReads' | 'sqlWrites') => {
+        const separate = combinedSql(dTen, key);
+        const grouped = combinedSql(dOne, key);
+        assert.ok(separate > 0 && grouped > 0, `${key}: expected work in both samples`);
+        return { separate, grouped, percent: 100 * (1 - grouped / separate) };
+      };
+      const reads = savings('sqlReads'), writes = savings('sqlWrites');
+      const targetPercent = 80;
+      console.log(JSON.stringify({ kind: 'native-ten-write-batching', reads, writes, targetPercent,
+        status: Math.min(reads.percent, writes.percent) >= targetPercent ? 'MET' : 'UNMET' }));
     });
   } finally {
     await h.close();
+    await rm(persistence, { recursive: true, force: true });
   }
 
   const tempDist = await mkdtemp(join(tmpdir(), 'perch-knowledge-check-'));

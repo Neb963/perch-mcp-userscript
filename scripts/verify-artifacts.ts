@@ -6,6 +6,8 @@ import { execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { unzipSync } from "fflate";
 import { Miniflare } from "miniflare";
+import { verifyArchivePaths, verifyFirefoxPackage } from "./firefox-package-contract.js";
+import quickJSManifest from "../vendor/quickjs-emscripten/manifest.json";
 const sha256 = (bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
 const decode = (bytes:Uint8Array)=>new TextDecoder().decode(bytes);
 const packageNames = ["perch-agent-knowledge.zip","perch-mcp-cloudflare.zip","perch-mcp-firefox.xpi"];
@@ -20,6 +22,7 @@ assert.equal(release.specSha256,sha256(await readFile("SPEC.md")));
 assert.equal(release.wireFixtureSha256,sha256(await readFile("tests/fixtures/mcp-wire-v2.json")));
 if(process.env.PERCH_REQUIRE_CLEAN_ARTIFACT==="1")assert.equal(release.sourceDirty,false);
 assert.deepEqual(release.firefoxExtension,{id:"perch-mcp@neb963.local",operatorAccepted:false});
+assert.deepEqual(release.firefoxComputeEngine,quickJSManifest);
 assert.deepEqual(release.artifacts.map((a:{path:string})=>a.path).sort(),packageNames);
 for(const a of release.artifacts){const bytes=await readFile("dist/"+a.path);assert.equal(a.bytes,bytes.length);assert.equal(a.sha256,sha256(bytes));}
 async function collect(path:string,prefix=""):Promise<string[]>{
@@ -40,41 +43,23 @@ for(const line of (await readFile("dist/SHA256SUMS.txt","utf8")).trim().split("\
   assert.equal(sha256(await readFile("dist/"+name)),match[1]);
 }
 assert.deepEqual([...checked].sort(),(await collect("dist")).filter(x=>x!=="SHA256SUMS.txt").sort());
-function archivePaths(files:Record<string,Uint8Array>,required:string[],licenses=false){
-  for(const name of Object.keys(files)){
-    assert.ok(!name.startsWith("/")&&!name.split("/").includes("..")&&!name.includes("\\"));
-    assert.ok(required.includes(name)||(licenses&&/^licenses\/[A-Za-z0-9_.-]+\/(?:licen[cs]e|copying|notice)(?:\.[^/]+)?$/i.test(name)),"Unexpected archive entry: "+name);
-  }
-  for(const name of required)assert.ok(files[name],"Missing archive entry: "+name);
-}
-const extensionFiles=unzipSync(await readFile("dist/perch-mcp-firefox.xpi"));
-archivePaths(extensionFiles,["background.js","compute-worker.js","content.js","manager.html","manager.js","manifest.json","THIRD_PARTY_NOTICES.md"],true);
-const extensionManifest=JSON.parse(decode(extensionFiles["manifest.json"]!));
-assert.equal(extensionManifest.manifest_version,2);
-assert.equal(extensionManifest.version,release.version);
-assert.equal(extensionManifest.browser_specific_settings.gecko.id,"perch-mcp@neb963.local");
-assert.deepEqual(extensionManifest.background,{scripts:["background.js"],persistent:false});
-assert.ok(extensionManifest.permissions.includes("<all_urls>"));
-assert.deepEqual(extensionManifest.content_scripts[0].matches,["https://perchance.org/*"]);
-assert.equal(extensionManifest.content_scripts[0].all_frames,false);
-assert.equal(extensionManifest.options_ui.page,"manager.html");
+const extensionFiles=verifyFirefoxPackage(await readFile("dist/perch-mcp-firefox.xpi"),release.version);
+for (const name of ["LICENSE.quickjs", "LICENSE.quickjs-emscripten", "LICENSE.emscripten", "LICENSE.musl"])
+  assert.deepEqual(extensionFiles[`licenses/perch-quickjs/${name}`],new Uint8Array(await readFile(`vendor/quickjs-emscripten/${name}`)));
 assert.match(decode(extensionFiles["manager.html"]!),/<h2 id="activation-heading">Activate the extension<\/h2>/i);
 assert.match(decode(extensionFiles["background.js"]!),/installPrivilegedExtensionServices/);
 assert.ok(decode(extensionFiles["content.js"]!).includes(release.sourceCommit));
 assert.ok(decode(extensionFiles["manager.js"]!).includes(release.sourceCommit));
-assert.ok(extensionManifest.web_accessible_resources.includes("compute-worker.js"));
-assert.match(extensionManifest.content_security_policy,/wasm-unsafe-eval/);
-assert.doesNotMatch(extensionManifest.content_security_policy,/blob:|unsafe-eval(?!')/);
 assert.match(decode(extensionFiles["content.js"]!),/PERCH_EXTENSION_BOOTSTRAP_V1/);
 const cloud=unzipSync(await readFile("dist/perch-mcp-cloudflare.zip"));
-archivePaths(cloud,["worker.mjs","wrangler.json","package.json","README.md",".dev.vars.example","THIRD_PARTY_NOTICES.md"],true);
+verifyArchivePaths(cloud,["worker.mjs","wrangler.json","package.json","README.md",".dev.vars.example","THIRD_PARTY_NOTICES.md"],true);
 const knowledge=unzipSync(await readFile("dist/perch-agent-knowledge.zip"));
 const knowledgeManifest=JSON.parse(decode(knowledge["manifest.json"]!));
 assert.equal(knowledgeManifest.contractVersion,2);
 assert.equal(knowledgeManifest.sourceTree,release.sourceTree);
 assert.equal(knowledgeManifest.packageVersion,release.version);
 const expectedKnowledge=["START-HERE.md","AGENT-INSTRUCTIONS.md","TOOL-REFERENCE.md","tool-schemas.json","manifest.json","references/public-source-review.md","references/engineering.md","workflows/generator-development.md",...(await readdir("knowledge/skills")).map(name=>"skills/"+name+"/SKILL.md")];
-archivePaths(knowledge,expectedKnowledge);
+verifyArchivePaths(knowledge,expectedKnowledge);
 assert.equal(expectedKnowledge.filter(x=>x.startsWith("skills/")).length,11);
 assert.equal(knowledgeManifest.entries.length,Object.keys(knowledge).length-1);
 const knowledgeEntries=new Set<string>();
@@ -139,6 +124,23 @@ try {
   assert.ok(health.protocolVersions.includes("2026-07-28"));
   assert.deepEqual(health.protocolVersions, release.protocolVersions,
     "Release protocol manifest must exactly match packaged Worker health");
+  const jsonLimit=512*1024;
+  const sizedObject=(size:number)=>'{"fixture":"'+'x'.repeat(size-14)+'"}';
+  const malformedBodies:(string|Uint8Array)[]=["{","[]","null","42",new Uint8Array([0x7b,0xff,0x7d]),
+    sizedObject(jsonLimit-1),sizedObject(jsonLimit),sizedObject(jsonLimit+1)];
+  for(const body of malformedBodies){
+    const bytes=typeof body==='string'?Buffer.byteLength(body):body.byteLength;
+    const rejected=await mf.dispatchFetch("https://artifact.test/api/v1/admin/pair",{
+      method:"POST",headers:{"Content-Type":"application/json"},body,
+    });
+    const status=bytes>jsonLimit?413:400;
+    assert.equal(rejected.status,status);
+    assert.equal((await rejected.json() as {code:string}).code,status===413?'LIMIT_EXCEEDED':'INVALID_INPUT');
+  }
+  const afterProbe=await mf.dispatchFetch("https://artifact.test/health");
+  assert.equal(afterProbe.status,200);
+  assert.equal((await afterProbe.json() as {paired:boolean}).paired,false);
+  console.log(JSON.stringify({fixture:'packaged-worker-json-bounds',checkedBodies:malformedBodies.length,jsonLimit}));
 } finally {
   await mf.dispose();
   await rm(extracted, { recursive: true, force: true });

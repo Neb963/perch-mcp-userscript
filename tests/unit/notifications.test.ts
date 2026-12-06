@@ -16,11 +16,11 @@ class FakeSocket implements NotificationSocket {
   lost(): void { this.readyState = 3; this.onclose?.({} as CloseEvent); }
 }
 function fixture() {
-  let now = 1_800_000_000_000, next = 1, requests = 0, quotaDelay = 0;
+  let now = 0, wall = 1_800_000_000_000, next = 1, requests = 0, quotaDelay = 0;
   const timers = new Map<number, { due: number; fn(): void }>();
   const sockets: FakeSocket[] = [], protocols: string[][] = [], urls: string[] = [];
   const time = {
-    now: () => now, random: () => 0,
+    now: () => now, wallNow: () => wall, random: () => 0,
     setTimeout: (fn: () => void, ms: number) => {
       const id = next++; timers.set(id, { due: now + ms, fn });
       return id as unknown as ReturnType<typeof setTimeout>;
@@ -31,7 +31,7 @@ function fixture() {
     url: "wss://fixture.workers.dev/api/v1/tab/socket?workspaceId=workspace",
     requestTicket: async () => {
       requests++;
-      return { version: 1, protocol: "perch-notify-v1", ticket: "t".repeat(43), expiresAt: now + 30_000 };
+      return { version: 1, protocol: "perch-notify-v1", ticket: "t".repeat(43), expiresAt: wall + 30_000 };
     },
     socket: (url, offered) => {
       urls.push(url); protocols.push(offered); const socket = new FakeSocket(); sockets.push(socket); return socket;
@@ -44,9 +44,11 @@ function fixture() {
   }
   const advance = (ms: number) => {
     now += ms;
+    wall += ms;
     for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
   };
   return { channel, connected, sockets, urls, protocols, advance, requests: () => requests,
+    jumpWall: (ms:number) => { wall+=ms; },
     timers: () => timers.size, quota: (ms: number) => { quotaDelay = ms; } };
 }
 test("notification tickets stay out of URLs; healthy idle creates no periodic fetch or timer", async () => {
@@ -83,6 +85,25 @@ test("disconnect requests immediate HTTP fallback before a bounded reconnect", a
   // The old generation cannot wake or close the replacement socket.
   f.sockets[0]!.message("available"); f.sockets[0]!.lost();
   assert.equal(f.channel.healthy, true);
+  f.channel.stop();
+});
+
+test('REM-R22 notification retry follows elapsed time while tickets keep absolute expiry',async()=>{
+  const f=fixture();
+  await f.connected();
+  f.sockets[0]!.lost();
+  f.channel.fetched();
+  f.jumpWall(60_000);
+  assert.equal(f.channel.diagnostics().retryInMs,800);
+  await f.channel.connectIfDue();
+  assert.equal(f.requests(),1);
+  f.advance(799);
+  f.jumpWall(-120_000);
+  assert.equal(f.channel.diagnostics().retryInMs,1);
+  f.advance(1);
+  await f.connected();
+  assert.equal(f.requests(),2);
+  assert.equal(f.channel.healthy,true);
   f.channel.stop();
 });
 test("handshake timeout cancels exactly one attempt and preserves quota backoff", async () => {

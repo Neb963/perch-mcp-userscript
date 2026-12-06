@@ -1,5 +1,7 @@
-import type { BrowserToolV2 } from '../../../packages/contracts/src/development-v2.js';
-import { capturePermitPayload, type BrowserEnvelopeV2 } from '../../../packages/contracts/src/operations-v2.js';
+import { browserToolSchemas, type BrowserToolV2 } from '../../../packages/contracts/src/development-v2.js';
+import { previewEffectIntentPayload } from '../../../packages/contracts/src/effect-plan.js';
+import { capturePermitPayload, previewEffectExecutionPayload, type BrowserEnvelopeV2, type CaptureScope } from '../../../packages/contracts/src/operations-v2.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { ExecutionError } from './compute.js';
 import { publishViaRestrictedChannel, type DevelopmentContext } from './development-v2.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
@@ -26,6 +28,7 @@ export interface PreviewCapturePort {
     maxWidth?: number;
     maxHeight?: number;
     signal: AbortSignal;
+    captureAuthority?:{sequence?:number;expiresAt:number};
     verifyCurrent: () => Promise<void>;
   }): Promise<EncodedCapture & {capturedAt:number;region:PreviewPixelRegion}>;
 }
@@ -119,45 +122,47 @@ export class DevelopmentPreview {
       if (!this.capturePort) throw new BrowserError('UNSUPPORTED_INTERFACE',CAPTURE_UNAVAILABLE);
       if (!context.envelope.permissions.includes('CAPTURE_PREVIEW') || !context.envelope.permissions.includes('PREVIEW_CONTROL'))
         throw new BrowserError('REVOKED','Preview screenshot Grant is unavailable.');
-      const format=(args.format??'png') as CaptureFormat;
-      const quality=args.quality as number|undefined;
-      if (!['png','jpeg','webp'].includes(format)||quality!==undefined&&
-          (format==='png'||!Number.isFinite(quality)||quality<0.1||quality>1))
+      const capture=browserToolSchemas.capture_page_image.safeParse(args);
+      if(!capture.success)
         throw new BrowserError('INVALID_INPUT','Capture format or quality is invalid.');
+      const {format='png',maxWidth,maxHeight,expectedPreviewRevision}=capture.data;
+      const quality='quality' in capture.data?capture.data.quality:undefined;
       const before = await this.preview.freshness();
       const sourceRevision = (await context.vfs.adapter.snapshot()).revision;
       if (sourceRevision !== before.sourceRevision)
         throw new BrowserError('STALE_REVISION','Native source changed before screenshot admission.');
-      const previewRevision = requireExactPreviewForCapture(before,args.expectedPreviewRevision);
+      const previewRevision = requireExactPreviewForCapture(before,expectedPreviewRevision);
       const previewEpoch = this.preview.currentEpoch();
       if (previewEpoch !== initialEpoch)
         throw new BrowserError('STALE_EPOCH','Preview iframe changed before screenshot admission.');
       const frame = this.document.querySelector<HTMLIFrameElement>('#outputIframeEl');
       if (!frame) throw new BrowserError('CAPTURE_DENIED','Current output iframe is missing.');
       const identity = await context.vfs.adapter.identity();
-      const maxWidth = args.maxWidth as number | undefined;
-      const maxHeight = args.maxHeight as number | undefined;
       const maxDimension: 1024 | 2048 =
         Math.max(maxWidth??1024,maxHeight??1024)>1024 ? 2048 : 1024;
       const e=context.envelope;
-      const proofDigest=await digest(capturePermitPayload({
+      const scope:CaptureScope={
         target:e.target,workspaceId:e.workspaceId,connectorId:e.connectorId,grantId:e.grantId,
         assignmentGeneration:e.assignmentGeneration,bindingGeneration:e.bindingGeneration,bindingRevision:e.bindingRevision,
         permissionRevision:e.permissionRevision,policyRevision:e.policyRevision,epoch:e.epoch,
         tabInstanceId:e.tabInstanceId,operationId:e.operationId,generatorId:identity.generatorId,draftId:identity.draftId,
-        sourceRevision,previewRevision,previewEpoch,
-      },maxDimension));
-      await context.permit('capture',proofDigest);
+        sourceRevision,previewRevision,previewEpoch,deadlineMs:e.deadlineMs,
+      };
+      const proofDigest=await digest(capturePermitPayload(scope,maxDimension));
+      const permit=await context.permit('capture',proofDigest,{capture:{scope,maxDimension}});
       await context.assertCurrent();
       if (context.signal.aborted) throw new BrowserError('CANCELLED','Screenshot request was cancelled.');
+      const captureAuthority=permit?{sequence:permit.captureSequence,expiresAt:permit.expiresAt}:undefined;
+      permit?.consume('capture');
       const pixels=await this.capturePort.capture({
         envelope:context.envelope,identity,frame,document:this.document,
         sourceRevision,previewRevision,previewEpoch,
-        maxDimension,maxWidth,maxHeight,format,quality,signal:context.signal,
+        maxDimension,maxWidth,maxHeight,format,quality,signal:context.signal,captureAuthority,
         verifyCurrent: async () => {
           await context.assertCurrent();
           if (context.signal.aborted)
             throw new BrowserError('CANCELLED','Screenshot Grant revalidation was cancelled.');
+          permit?.assertCurrent('capture');
           const latest=await this.preview.freshness();
           const native=await context.vfs.adapter.identity();
           if (this.preview.currentEpoch()!==previewEpoch ||
@@ -168,12 +173,14 @@ export class DevelopmentPreview {
             requireExactPreviewForCapture(latest)!==previewRevision)
             throw new BrowserError('STALE_REVISION',
               'Native SourceRevision or PreviewRevision changed during screenshot.');
+          permit?.assertCurrent('capture');
         },
       });
       // Retain no pixels if any external authorization, native identity,
       // original frame or source/preview generation changed during capture.
       await context.assertCurrent();
       if (context.signal.aborted) throw new BrowserError('CANCELLED','Screenshot was cancelled.');
+      permit?.assertCurrent('capture');
       const after=await this.preview.freshness();
       if (this.preview.currentEpoch()!==previewEpoch ||
           this.document.querySelector('#outputIframeEl')!==frame ||
@@ -183,13 +190,10 @@ export class DevelopmentPreview {
           requireExactPreviewForCapture(after)!==previewRevision)
         throw new BrowserError('STALE_EPOCH',
           'Preview or native generator changed during screenshot; pixels discarded.');
-      // The first capture segment authorizes admission; it is not evidence
-      // that the same Grant still exists after asynchronous Firefox pixel
-      // acquisition. Obtain a NEW scoped segment against the Registry before
-      // any image is returned for upload, and recheck native state after that
-      // external await. A revoked or rebound operation discards the pixels.
-      await context.permit('capture',proofDigest);
+      // The background verifies the same acquisition before and after the pixels.
+      permit?.assertCurrent('capture');
       await context.assertCurrent();
+      permit?.assertCurrent('capture');
       const publication=await this.preview.freshness();
       if (this.preview.currentEpoch()!==previewEpoch ||
           this.document.querySelector('#outputIframeEl')!==frame ||
@@ -201,6 +205,7 @@ export class DevelopmentPreview {
           'Source or preview changed during post-capture Grant validation; pixels discarded.');
       if (context.signal.aborted)
         throw new BrowserError('CANCELLED','Screenshot was cancelled during Grant validation.');
+      permit?.assertCurrent('capture');
       if (!pixels || pixels.content?.length!==1 ||
           pixels.content[0]?.type!=='image' ||
           pixels.content[0].mimeType!==('image/'+format) ||
@@ -304,7 +309,13 @@ export class DevelopmentPreview {
       ? await digest(expected.files[resultPath]!)
       : local?.files.find(file => file.path === resultPath)?.sha256;
     const inputDigest = await digest(JSON.stringify([name,callArgs,expected.revision,initialEpoch]));
-    await context.permit('preview-effect',inputDigest);
+    const preview=context.envelope.previewIntentVersion===1?{
+      intentDigest:await digest(previewEffectIntentPayload({target:context.envelope.target,stepIndex},name,args)),
+      invocationDigest:inputDigest,sourceRevision:expected.revision,previewEpoch:initialEpoch,
+    }:undefined;
+    const permit=preview?await context.permit('preview-effect',
+      await digest(previewEffectExecutionPayload(context.envelope,stepIndex??0,preview)),{preview}):
+      await context.permit('preview-effect',inputDigest);
     let privateToken: string | null = null;
     let publicationStarted = false;
     if (writePrivate && privateKey) {
@@ -312,11 +323,12 @@ export class DevelopmentPreview {
         action: 'preflight', tool: 'page_eval', args: context.envelope.args,
         ...(stepIndex === undefined ? {} : { stepIndex }),
       }) as { token?: unknown } | null;
-      if (typeof preflight?.token !== 'string' || !/^[a-f0-9-]{36}$/.test(preflight.token))
+      if (!isCanonicalUuid(preflight?.token,4))
         throw new BrowserError('STORAGE_CORRUPT', 'Restricted preview token is invalid.');
       privateToken = preflight.token;
     }
-    let dispatched = false;
+    const dispatched=new Set<'reload'|'evaluate'|'viewport'>();
+    let dispatchEpoch=initialEpoch,refreshVerified=false;
     let result: Record<string,unknown>;
     try {
       try {
@@ -324,21 +336,42 @@ export class DevelopmentPreview {
           signal,
           assertCurrent: async () => {
             await assertActive();
+            permit?.assertCurrent('preview-effect');
             if ((await context.vfs.adapter.snapshot()).revision !== expected.revision)
               throw new BrowserError('STALE_REVISION','Native draft changed before preview dispatch.');
             await assertActive();
-            if (name!=='page_refresh' && initialEpoch!==this.observeEpoch())
+            permit?.assertCurrent('preview-effect');
+            if (dispatchEpoch!==this.observeEpoch())
               throw new BrowserError('STALE_EPOCH','Preview document changed before dispatch.');
           },
-          onDispatch: () => { dispatched = true; },
+          onDispatch: effect => {
+            if(dispatchEpoch!==this.observeEpoch())
+              throw new BrowserError('STALE_EPOCH','Preview document changed before invocation.');
+            const allowed=effect==='reload'?name==='page_refresh':
+              effect==='evaluate'?name==='page_eval':
+              name==='set_viewport_size'||refreshVerified;
+            if(!allowed||dispatched.has(effect))
+              throw new BrowserError('SCOPE_DENIED','The preview effect is outside the original invocation.');
+            if(dispatched.size)permit?.assertCurrent('preview-effect');
+            else permit?.consume('preview-effect');
+            dispatched.add(effect);
+          },
+          onRefreshVerified: epoch => {
+            if(!dispatched.has('reload')||refreshVerified||epoch!==this.observeEpoch())
+              throw new BrowserError('STALE_EPOCH','The verified reload does not identify the current preview document.');
+            dispatchEpoch=epoch;
+            refreshVerified=true;
+          },
         }) as Record<string,unknown>;
       } catch (error) {
-        if (!dispatched) {
+        if (!dispatched.size) {
           if (error instanceof ExecutionError && error.effectState !== 'NONE')
             throw new ExecutionError(error.code,error.message);
           throw error;
         }
         if (error instanceof ExecutionError && error.effectState!=='NONE') throw error;
+        if (refreshVerified&&!dispatched.has('viewport'))
+          throw new ExecutionError('PARTIAL_EFFECT','The preview reload verified before viewport restoration could run.','PARTIAL');
         throw new ExecutionError('EFFECT_UNKNOWN','Preview call requires read-only reconciliation.','UNKNOWN');
       }
       this.record(result);
@@ -350,7 +383,7 @@ export class DevelopmentPreview {
           const encoded = payload[1] ? payload[2]! : bytesToBase64(utf8.encode(decodeURIComponent(payload[2]!)));
           const assertResultCurrent = async () => {
             await assertActive();
-            if (initialEpoch !== this.observeEpoch())
+            if (dispatchEpoch !== this.observeEpoch())
               throw new BrowserError('STALE_EPOCH', 'Preview document changed before result publication.');
           };
           await assertResultCurrent();
@@ -358,6 +391,7 @@ export class DevelopmentPreview {
             await publishViaRestrictedChannel({
               channel: writePrivate, key: privateKey, token: privateToken, context, versionOrTool: 'page_eval',
               writes: [{ path: resultPath, bytes: base64ToBytes(encoded) }], beforeNative: null,
+              prestageLocalWrite:context.supportsRestrictedLocalPrestage,
               assertCurrent: assertResultCurrent, onStartPublication: () => { publicationStarted = true; },
             });
             result = {...result, savedTo: resultPath};

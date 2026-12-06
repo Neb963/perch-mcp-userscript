@@ -119,6 +119,20 @@ test("pinned workerd ticket expiry, failed persistence, origin denial and lease 
   } finally { await h.close(); }
 });
 
+test("REM-R24 credential recovery invalidates an issued notification ticket before socket allocation", async () => {
+  const secret="synthetic-notification-recovery-".padEnd(64,"r");
+  const h=await createCapacityHarness(1,{PUSH_NOTIFICATIONS_ENABLED:"true",RECOVERY_SECRET:secret},
+    {entryPoint:"tests/fixtures/push-runtime.ts"});
+  try{
+    const f=h.fixtures[0]!,ticket=await h.browser(f,"ticket");
+    await h.request("/api/v1/admin/recover",{recoverySecret:secret,browserInstallationId:"synthetic-recovered-notifications"},"");
+    const response=await socket(h,f,String(ticket.ticket));
+    assert.equal(response.status,403);
+    assert.equal((await response.json() as {code:string}).code,"REVOKED");
+    assert.equal((await control(h,f)).socketUpgrades,0);
+  }finally{await h.close();}
+});
+
 test("notifications coexist with verified native operation, Activity and Resource authority", { timeout: 30_000 }, async () => {
   const h = await createCapacityHarness(1, { PUSH_NOTIFICATIONS_ENABLED: "true", CANONICAL_STORAGE_MODE: "native" }, { entryPoint: "tests/fixtures/push-runtime.ts" });
   let client: Socket | undefined;

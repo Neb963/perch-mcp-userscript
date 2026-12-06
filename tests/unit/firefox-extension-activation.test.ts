@@ -69,3 +69,21 @@ test("concurrent options pages serialize activation revision without lost update
   assert.equal(results.filter(r=>r.status==="rejected").length,1);
   assert.equal((await activation.status()).revision,1);
 });
+
+test('REM-R67 a retained malformed installation enters authenticated recovery without replacing its identity or credentials',async()=>{
+  const store=new MemoryStore(),activation=new ExtensionActivation(store);
+  await activation.transition('activate',0,id,ack);
+  const retained='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  const originalActivation={...await store.get<Record<string,unknown>>(ACTIVATION_KEY),installationId:retained};
+  const originalPairing={browserInstallationId:retained,adminCredential:'retained synthetic credential'};
+  await store.set(ACTIVATION_KEY,originalActivation);
+  await store.set(INSTALLATION_KEY,retained);
+  await store.set('perch:pairing',originalPairing);
+  const restarted=new ExtensionActivation(store);
+  assert.deepEqual(await restarted.status(),{revision:1,enabled:false,hasInstallationId:true,mode:'MIGRATION_REQUIRED'});
+  await assert.rejects(restarted.assertActive(),{code:'IDENTITY_MIGRATION_REQUIRED'});
+  await assert.rejects(restarted.transition('activate',1,crypto.randomUUID(),ack),{code:'IDENTITY_MIGRATION_REQUIRED'});
+  assert.equal(await restarted.runWhileInactive(1,()=>store.get(INSTALLATION_KEY)),retained);
+  assert.deepEqual(await store.get(ACTIVATION_KEY),originalActivation);
+  assert.deepEqual(await store.get('perch:pairing'),originalPairing);
+});

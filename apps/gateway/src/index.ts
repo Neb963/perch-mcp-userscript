@@ -1,11 +1,14 @@
-import { persistentAccessTokenTTL } from './oauth-lifetime.js';
+import { LEGACY_ACCESS_TOKEN_TTL_SECONDS, LEGACY_CONSENT_TTL_SECONDS, persistentAccessTokenTTL } from './oauth-lifetime.js';
 import { inspectDevelopmentCall } from './mcp-scope.js';
 import { discoveryInputSchema,branchGuidance } from './tool-catalog-compat.js';
 import { inspectWireBody,wireNeedsBody,oauthSdkReason } from './wire-diagnostics.js';
 import { developmentToolDefinitions, hasEffectV2, parseDevelopmentCall, requiredPermissionsV2,
   type developmentToolArgs } from '../../../packages/contracts/src/development-v2.js';
 import { parseTarget } from '../../../packages/contracts/src/target.js';
+import {completionReceiptPath,completionReceiptRequestSchema} from '../../../packages/contracts/src/operations-v2.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { pollWaitMs, paceIdlePoll } from "./poll-pacing.js";
+import { versionedReceiptDigest } from './operation-store.js';
 import { validatePushUpgrade } from './push-notifications.js';
 import {validateIngress,IngressAdmission,OAuthAuditAdmission} from './ingress.js';
 import { projectMcpImages, type McpImageBlock } from "./mcp-media.js";
@@ -16,7 +19,9 @@ import {
   AuthorizationError,
   OAuthError,
   authorizationErrorRedirect,
+  perchOAuthLifecyclePatchVersion,
   type AuthRequest,
+  type PerchOAuthGrantEvent,
 } from "@cloudflare/workers-oauth-provider";
 import {
   Server,
@@ -34,6 +39,7 @@ import {
   VERSION,
   gatewayBuildIdentity,
   errorResponse,
+  id,
   json,
   omitDevelopmentResult,
   origin,
@@ -51,7 +57,16 @@ interface Configuration {
   issuer: string | null;
   paired: boolean;
   resources: string[];
-  assignmentContractVersion?: 2;
+  assignmentContractVersion: 1|2;
+}
+function firefoxExtensionOrigin(value:string):boolean{
+  return value.startsWith('moz-extension://')&&isCanonicalUuid(value.slice('moz-extension://'.length));
+}
+function firefoxBackgroundIngress(request:Request,url:URL):boolean{
+  if(request.method==='OPTIONS'||request.headers.get('X-Perch-Firefox-Control')!=='1'||
+      !firefoxExtensionOrigin(request.headers.get('origin')??''))return false;
+  if(request.method==='GET'&&(url.pathname==='/live'||url.pathname==='/health'))return true;
+  return url.pathname.startsWith('/api/v1/admin/')||url.pathname.startsWith('/api/v1/tab/');
 }
 /**
  * Privileged installation routes remain Perchance-origin-only.
@@ -69,36 +84,34 @@ export function allowedOrigin(
   issuer?: string | null,
 ): boolean {
   const o = request.headers.get("origin");
+  const url=new URL(request.url), pathname=url.pathname;
+  if(pathname==='/authorize/complete'){
+    if(o===url.origin)return true;
+    return (!o||o==='null')&&request.headers.get('sec-fetch-site')!=='cross-site';
+  }
   if (!o) return true;
+  // The packaged background has Firefox host access. Gateway credentials,
+  // native lease proofs and bootstrap/recovery secrets still authorize each action.
+  if(firefoxBackgroundIngress(request,url))return true;
   if (
     o === "https://perchance.org" ||
     o === issuer ||
-    o === new URL(request.url).origin ||
+    o === url.origin ||
     (env.ALLOWED_ORIGINS ?? "")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean)
       .includes(o)
   ) return true;
-  const pathname = new URL(request.url).pathname;
   // A privileged Firefox background request can carry an opaque or
   // installation-specific Origin. These endpoints are non-renewing and
   // independently authenticate the exact XPI lease; Origin is not proof.
   // Do not extend this exception to admin, claim, heartbeat or native effects.
   if ((pathname === "/api/v1/tab/storage-scope" || pathname === "/api/v1/tab/release") &&
       request.method === "POST" &&
-      (o === "null" || /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o))) {
+      (o === "null" || firefoxExtensionOrigin(o))) {
     return /^Bearer [^\s]+$/i.test(request.headers.get("authorization") ?? "");
   }
-  // Firefox and Chromium may send Origin:null for ordinary HTML form POSTs
-  // under a no-referrer policy. An OAuth completion is authorized by its
-  // one-use 256-bit handle and exact server-side approval, not by Origin.
-  // Still reject an explicitly cross-site Fetch Metadata request.
-  if (
-    pathname === "/authorize/complete" &&
-    request.method === "POST" &&
-    o === "null"
-  ) return request.headers.get("sec-fetch-site") !== "cross-site";
   const publicProtocolPath =
     pathname === "/authorize" ||
     pathname === "/register" ||
@@ -119,7 +132,10 @@ function cors(
   if(response.status===101)return response;
   const o = request.headers.get("origin");
   const headers = new Headers(response.headers);
-  if (o && o !== "null" && allowedOrigin(request, env, issuer)) {
+  const url=new URL(request.url);
+  if(url.pathname==='/authorize/complete'||firefoxBackgroundIngress(request,url)){
+    for(const name of [...headers.keys()])if(name.startsWith('access-control-'))headers.delete(name);
+  }else if (o && o !== "null" && allowedOrigin(request, env, issuer)) {
     headers.set("Access-Control-Allow-Origin", o);
     headers.set("Vary", "Origin");
     headers.set(
@@ -132,7 +148,7 @@ function cors(
     );
     headers.set(
       "Access-Control-Expose-Headers",
-      "WWW-Authenticate, MCP-Session-Id",
+      headers.has('Retry-After')?'WWW-Authenticate, MCP-Session-Id, Retry-After':'WWW-Authenticate, MCP-Session-Id',
     );
   }
   return new Response(response.body, {
@@ -210,14 +226,30 @@ function callbackAlreadySubmitted(exchangeStarted:boolean): Response {
   return new Response(page.body,{status:page.status,headers});
 }
 function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string}) {
-  const persistent = config.assignmentContractVersion === 2 || env.DEVELOPMENT_CONTRACT_V2_ENABLED === 'true';
-  const accessTokenTTL = persistent ? persistentAccessTokenTTL(env.OAUTH_ACCESS_TOKEN_TTL_SECONDS) : 900;
+  if(perchOAuthLifecyclePatchVersion!==2)
+    throw new ApiError('INCOMPATIBLE_VERSION','The pinned OAuth lifecycle adapter is unavailable.',503);
+  if(config.assignmentContractVersion!==1&&config.assignmentContractVersion!==2)
+    throw new ApiError('INCOMPATIBLE_VERSION','Persisted OAuth contract is unavailable.',503);
+  const persistent = config.assignmentContractVersion === 2;
+  const accessTokenTTL = persistent ? persistentAccessTokenTTL(env.OAUTH_ACCESS_TOKEN_TTL_SECONDS) : LEGACY_ACCESS_TOKEN_TTL_SECONDS;
   if (!config.issuer)
     throw new ApiError(
       "SETUP_REQUIRED",
       "Pair the gateway before connector configuration.",
       503,
     );
+  const lifecycleFields=(event:PerchOAuthGrantEvent<Env>)=>({
+    userId:event.userId,sdkGrantId:event.sdkGrantId,registryGrantId:event.registryGrantId,clientId:event.clientId,
+  });
+  const lifecycle=async(path:string,event:PerchOAuthGrantEvent<Env>,extra:Record<string,unknown>={})=>{
+    try { await rpc(registry(event.env),path,{...lifecycleFields(event),...extra}); }
+    catch(error){
+      if(path==='/internal/oauth/exchange-seal'&&error instanceof ApiError&&error.code==='REVOKED')
+        throw new OAuthError('invalid_grant',{description:'The original Grant was invalidated.'});
+      throw new OAuthError('temporarily_unavailable',{statusCode:503,
+        description:'The original Grant could not record the OAuth lifecycle transition.'});
+    }
+  };
   return new OAuthAuthorizationServer<Env>({
     issuer: config.issuer,
     resources: config.resources.length
@@ -228,32 +260,44 @@ function oauthServer(config: Configuration, env: Env, audit:{oauthReason?:string
     clientRegistrationEndpoint: "/register",
     scopesSupported: ["mcp", "offline_access"],
     accessTokenTTL,
-    refreshTokenTTL: persistent ? undefined : 30 * 86400,
+    refreshTokenTTL: persistent ? undefined : LEGACY_CONSENT_TTL_SECONDS,
     ...(persistent ? { clientRegistrationTTL: undefined } : {}),
     clientIdMetadataDocumentEnabled: true,
     clientIdMetadataDocumentFallback: false,
+    perchTokenPersisted:event=>lifecycle('/internal/oauth/exchange-seal',event,{
+      generation:event.generation,grantType:event.grantType,
+    }),
+    perchBeforeGrantRevocation:event=>lifecycle('/internal/oauth/revoke-before',event,{cause:event.cause}),
+    perchAfterGrantRevocation:event=>lifecycle('/internal/oauth/revoke-after',event),
     tokenExchangeCallback: async (options) => {
       try {
-        await rpc(registry(options.env), "/internal/oauth/token-authorize", {
+        const authority=await rpc<{contractVersion:1|2;consentExpiresAt:number|null}>(registry(options.env), "/internal/oauth/token-authorize", {
           props: options.props,
           agentId: options.props.agentId,
-          ...(options.props.contractVersion === 2 ? { authenticatedClientId: options.clientId } : {}),
+          authenticatedClientId:options.clientId,sdkGrantId:options.grantId,sdkUserId:options.userId,
           permissions: [],
           authorizationCodeExchange:options.grantType==='authorization_code',
         });
+        if(authority.contractVersion===2&&authority.consentExpiresAt===null){
+          if(!persistent)throw new ApiError('INCOMPATIBLE_VERSION','The persisted OAuth contract cannot read this Grant.',503);
+          return;
+        }
+        if(authority.contractVersion!==1||typeof authority.consentExpiresAt!=='number'||!Number.isSafeInteger(authority.consentExpiresAt))
+          throw new ApiError('INCOMPATIBLE_VERSION','The original Grant lifetime could not be verified.',503);
+        const remaining=Math.floor((authority.consentExpiresAt-Date.now())/1000);
+        if(remaining<60)throw new ApiError('REVOKED','The legacy consent cannot cover another token lifetime.',403);
+        // The SDK applies refreshTokenTTL on initial exchange only. It retains
+        // the original absolute expiry when rotating a legacy refresh token.
+        return {accessTokenTTL:Math.min(LEGACY_ACCESS_TOKEN_TTL_SECONDS,remaining),refreshTokenTTL:LEGACY_CONSENT_TTL_SECONDS};
       } catch (error) {
         if(error instanceof ApiError&&['OAUTH_CODE_EXPIRED','OAUTH_CODE_REPLAYED'].includes(error.code))
           audit.oauthReason=error.code;
-        throw new OAuthError(
-          error instanceof ApiError &&
-            ["REVOKED", "AUTH_REQUIRED", "NOT_FOUND","OAUTH_CODE_EXPIRED","OAUTH_CODE_REPLAYED"].includes(error.code)
-            ? "invalid_grant"
-            : "temporarily_unavailable",
-          {
-            description:
-              "Grant is unavailable under current assignment or policy.",
-          },
-        );
+        const invalid=error instanceof ApiError&&
+          ['REVOKED','AUTH_REQUIRED','NOT_FOUND','OAUTH_CODE_EXPIRED','OAUTH_CODE_REPLAYED'].includes(error.code);
+        throw new OAuthError(invalid?'invalid_grant':'temporarily_unavailable',{
+          description:'Grant is unavailable under current assignment or policy.',
+          ...(invalid?{}:{statusCode:503}),
+        });
       }
     },
     onError: (info) => { audit.oauthReason=oauthSdkReason(info.internal)??audit.oauthReason; return undefined; },
@@ -338,11 +382,13 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
       let operationKey: string | undefined;
       let operationId: string | undefined;
       let submitted = false;
-      let resultOp = false;
+      const resultOp = incoming.params.name === 'operation_status' || incoming.params.name === 'cancel_operation';
+      const discoveryOnly=incoming.params.name==='workspace_status'&&incoming.params.arguments?.verifySource!==true;
+      let cancelSent = false;
+      let admitted: Record<string,unknown> | undefined;
       try {
         const call = parseDevelopmentCall(incoming.params.name,incoming.params.arguments ?? {});
         target = call.delivery?.target ?? (typeof call.args.target === 'string' ? call.args.target : undefined);
-        resultOp = call.name === 'operation_status' || call.name === 'cancel_operation';
         operationKey = call.delivery?.operationKey ??
           (resultOp && typeof call.args.operationKey === 'string' ? call.args.operationKey : undefined);
         if (resultOp && typeof call.args.operationId === 'string') operationId = call.args.operationId;
@@ -360,6 +406,7 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
             // Connector/Grant/Target against Registry before any cancellation
             // or release of results. An earlier generic Registry call here
             // duplicated reads and did not authorize that original scope.
+            cancelSent=call.name==='cancel_operation';
             data = await rpc(stub, call.name === 'operation_status' ? '/internal/status' : '/internal/cancel', {
               ...inputScope,workspaceId:requested.workspaceId,
               operationId:call.args.operationId,operationKey:call.args.operationKey,
@@ -374,10 +421,12 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
             data = await rpc(stub,'/internal/admit',{
               ...inputScope,workspace:auth.workspace,policyRevision:auth.policyRevision,
               tool:verifiedStatus?'workspace_status_verified':call.name,args:verifiedStatus?{}:call.args,
+              effectPlanVersion:2,
               operationKey,mutating:!verifiedStatus&&hasEffectV2(name,call.args),
               requiredPermissions:needed,permissions:auth.grant.permissions.filter(permission=>auth.workspace.permissions.includes(permission)),
             });
             operationId=typeof data.operationId==='string'?data.operationId:undefined;
+            admitted=data;
             const waitMs=call.delivery?.waitMs??5000;
             // A terminal replay uses the same scoped status projection as
             // ordinary completion (including committed image hydration).
@@ -405,21 +454,25 @@ function mcpDevelopment(request: Request, env: Env, props: AuthProps, agentId: s
             }
           }
         }
+        if(admitted)data={...data,admissionOutcome:'ADMITTED'};
+        isError=(!resultOp&&['REJECTED','PARTIAL','UNKNOWN','CANCELLED'].includes(String(data.phase)))||
+          typeof data.resultAvailability==='string';
       } catch(error) {
         isError = true;
         const known = error instanceof ApiError || error instanceof ToolError;
-        // These Workspace rejections occur before admission of the requested intent.
-        // Quota and transport errors without such a receipt remain ambiguous.
-        const rejectedAdmission = error instanceof ApiError && (
-          (error.status === 409 && ['OPERATION_KEY_EXPIRED', 'IDEMPOTENCY_CONFLICT', 'STALE_EPOCH', 'TRANSITION_BLOCKED'].includes(error.code)) ||
-          (error.status === 429 && ['QUOTA_EXCEEDED', 'QUEUE_FULL'].includes(error.code)) ||
-          (error.status === 503 && error.code === 'TAB_OFFLINE')
-        );
-        const uncertain = resultOp || operationId !== undefined || (submitted && !rejectedAdmission);
-        data = {contractVersion:2,target:target ?? null,operationId:operationId ?? null,
+        const rejectedBeforeEffect=error instanceof ApiError&&error.operationRejectedBeforeEffect;
+        const deniedProjection=error instanceof ApiError&&[401,403,404].includes(error.status);
+        const uncertain = (submitted||cancelSent) && !rejectedBeforeEffect && !admitted;
+        if(admitted&&!deniedProjection){
+          data={...omitDevelopmentResult(admitted,'UNAVAILABLE'),admissionOutcome:'ADMITTED'};
+        }else data = {contractVersion:2,target:target ?? null,
+          operationId:uncertain&&cancelSent ? operationId??null : null,
           operationKey:operationKey ?? null,serverTimeMs:Date.now(),traceId:crypto.randomUUID(),
-          phase:uncertain ? 'UNKNOWN' : 'REJECTED',effectState:uncertain ? 'UNKNOWN' : 'NONE',result:null,
-          ...(uncertain ? {resultAvailability:'UNAVAILABLE'} : {}),
+          phase:admitted?.phase ?? (uncertain ? 'UNKNOWN' : 'REJECTED'),
+          effectState:admitted?.effectState ?? (uncertain ? 'UNKNOWN' : 'NONE'),result:null,
+          ...(admitted||!resultOp&&!discoveryOnly?{admissionOutcome:admitted?'ADMITTED':uncertain?'UNKNOWN':'REJECTED'}:{}),
+          ...(admitted ? {resultAvailability:'UNAVAILABLE',resultUnavailableReason:'ACCESS_DENIED'} :
+            uncertain ? {resultAvailability:'UNAVAILABLE'} : {}),
           error:{code:known ? error.code : 'INTERNAL_ERROR',
             message:known ? error.message : 'Request failed before a receipt was available.',
             retryable:false,
@@ -444,7 +497,7 @@ async function route(
   if (path === "/live")
     return json({ ok: true, version: VERSION, role: "worker-liveness",
       automaticRetirementSupported:true,
-      xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1,
+      xpiWriterExclusionVersion:1,xpiStorageScopeVersion:1,xpiBackgroundGatewayVersion:1,
       xpiStorageDiagnosticsVersion:2,...gatewayBuildIdentity(env) });
   if (path === "/health") {
     const probe = await probeRegistryHealth(() => registry(env).fetch(
@@ -475,10 +528,17 @@ async function route(
     if(!authenticated.ok)return authenticated;
     const current=await authenticated.json() as {revision:number};
     let body:Record<string,unknown>={action:'status'};
-    if(request.method==='POST') {
+    if(request.method==='GET'&&(u.searchParams.has('review')||u.searchParams.has('after'))) {
+      const {searchParams}=u;
+      if(searchParams.getAll('review').length!==1||searchParams.get('review')!=='historical-holds'||
+        searchParams.getAll('after').length>1||[...searchParams.keys()].some(key=>key!=='after'&&key!=='review'))
+        throw new ApiError('INVALID_INPUT','An exact historical Hold review and optional after cursor are required.');
+      const after=searchParams.get('after');
+      body={action:'review-historical-holds',...(after===null?{}:{after:id(after,'after')})};
+    }else if(request.method==='POST') {
       body=await parseBody(request,1024);
       if(Object.keys(body).some(key=>!['action','expectedRevision'].includes(key))||
-          !['step','resume'].includes(String(body.action))||body.expectedRevision!==current.revision)
+          !['step','resume','backfill-late-evidence'].includes(String(body.action))||body.expectedRevision!==current.revision)
         throw new ApiError('STALE_REVISION','Exact action and current Workspace revision required.',409);
       const key=request.headers.get('Idempotency-Key');
       if(!key||!/^[A-Za-z0-9_-]{1,128}$/.test(key))
@@ -490,6 +550,28 @@ async function route(
     }));
   }
   const recoveryMatch = /^\/api\/v1\/admin\/workspaces\/([a-zA-Z0-9_-]+)\/recovery$/.exec(path);
+  const terminalReconciliation = /^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/terminal-reconciliation$/.exec(path);
+  if(terminalReconciliation){
+    if(request.method!=='GET')throw new ApiError('INVALID_INPUT','Terminal reconciliation is read-only.',405);
+    // The original Workspace may already be retired. Authenticate against
+    // the installation owner before opening its retained journal identity.
+    const authenticated=await registry(env).fetch(new Request(new URL(path,request.url),
+      {method:'GET',headers:request.headers}) as never) as unknown as Response;
+    if(!authenticated.ok)return authenticated;
+    try { await authenticated.body?.cancel(); } catch { /* The authority was already checked. */ }
+    const workspaceId=terminalReconciliation[1]!;
+    return json(await rpc(workspace(env,workspaceId),'/internal/terminal-reconciliation',{workspaceId}));
+  }
+  const operationTrace = /^\/api\/v1\/admin\/workspaces\/([A-Za-z0-9_-]{1,128})\/operation-diagnostics$/.exec(path);
+  if(operationTrace){
+    if(request.method!=='GET')throw new ApiError('INVALID_INPUT','Operation diagnostics are read-only.',405);
+    const workspaceId=operationTrace[1]!;
+    const authenticated=await registry(env).fetch(new Request(new URL('/api/v1/admin/workspaces/'+workspaceId,request.url),
+      {method:'GET',headers:request.headers}) as never) as unknown as Response;
+    if(!authenticated.ok)return authenticated;
+    try { await authenticated.body?.cancel(); } catch { /* The authority was already checked. */ }
+    return json(await rpc(workspace(env,workspaceId),'/internal/operation-diagnostics',{workspaceId}));
+  }
   if (recoveryMatch) {
     if (request.method !== "GET")
       throw new ApiError("INVALID_INPUT", "Recovery status is read-only.", 405);
@@ -500,24 +582,30 @@ async function route(
         {method:"GET",headers:request.headers}) as never,
     )) as unknown as Response;
     if (!authenticated.ok) return authenticated;
+    const query=new URL(request.url).searchParams;
+    const operationId=query.get('operationId'),receiptDigest=query.get('receiptDigest');
+    if((operationId!==null||receiptDigest!==null)&&
+      (!operationId||!receiptDigest||query.getAll('operationId').length!==1||query.getAll('receiptDigest').length!==1))
+      throw new ApiError('INVALID_INPUT','Select one Operation and one exact late receipt digest.');
     return json(await rpc(workspace(env,recoveryMatch[1]!),
-      "/internal/recovery",{workspaceId:recoveryMatch[1]}));
+      "/internal/recovery",{workspaceId:recoveryMatch[1],...(operationId?{operationId,receiptDigest}:{})}));
   }
   if (path.startsWith("/api/v1/admin/")) {
-    if (/^\/api\/v1\/admin\/workspaces\/[^/]+\/resolve$/.test(path)) {
-      const check = new Request(new URL("/api/v1/admin/state", request.url), {
+    const resolveMatch=request.method==='POST'?/^\/api\/v1\/admin\/workspaces\/([^/]+)\/resolve$/.exec(path):null;
+    let resolutionScope:{workspaceId:string;operationId:string}|undefined;
+    if (resolveMatch) {
+      const workspaceId=id(resolveMatch[1],'workspaceId');
+      const check = new Request(new URL("/api/v1/admin/workspaces/"+workspaceId, request.url), {
         headers: request.headers,
       });
       const authenticated = (await registry(env).fetch(
         check as never,
       )) as unknown as Response;
       if (!authenticated.ok) return authenticated;
+      try { await authenticated.body?.cancel(); } catch { /* The authority was already checked. */ }
       const b = await parseBody(request.clone());
-      const workspaceId = path.split("/")[5]!;
-      const op = await rpc(workspace(env, workspaceId), "/internal/status", {
-        workspaceId,
-        operationId: b.operationId,
-      });
+      resolutionScope={workspaceId,operationId:id(b.operationId,'operationId')};
+      const op = await rpc(workspace(env, workspaceId), "/internal/status", resolutionScope);
       if (
         op.epoch !== b.epoch ||
         op.bindingRevision !== b.bindingRevision ||
@@ -532,16 +620,24 @@ async function route(
     const response = (await registry(env).fetch(
       request as never,
     )) as unknown as Response;
-    if (
-      response.ok &&
-      /^\/api\/v1\/admin\/workspaces\/[^/]+\/resolve$/.test(path)
-    ) {
+    if (response.ok && resolutionScope) {
       const resolution = (await response.json()) as Record<string, unknown>;
+      if(resolution.workspaceId!==resolutionScope.workspaceId||resolution.operationId!==resolutionScope.operationId)
+        throw new ApiError('GATEWAY_DEGRADED','The Registry resolution identity could not be verified.',503);
       const outcome = await rpc(
-        workspace(env, String(resolution.workspaceId)),
+        workspace(env, resolutionScope.workspaceId),
         "/internal/resolve",
         resolution,
       );
+      if(outcome.operationId!==resolutionScope.operationId||outcome.resolution===undefined||
+        versionedReceiptDigest(outcome.resolution)!==versionedReceiptDigest(resolution.resolution))
+        throw new ApiError('GATEWAY_DEGRADED','The Workspace resolution acknowledgement could not be verified.',503);
+      const applied=await rpc(registry(env),'/internal/resolution-applied',{
+        ...resolutionScope,epoch:resolution.epoch,bindingRevision:resolution.bindingRevision,
+        resolutionDigest:versionedReceiptDigest(outcome.resolution),
+      });
+      if(applied.ok!==true)
+        throw new ApiError('GATEWAY_DEGRADED','The Registry did not confirm the original Workspace resolution.',503);
       return json(outcome);
     }
     return response;
@@ -549,6 +645,7 @@ async function route(
   if (path === '/api/v1/tab/rebind-proof')
     return await registry(env).fetch(request as never) as unknown as Response;
   if (path.startsWith("/api/v1/tab/")) {
+    type TabRegistryStatus={active:boolean;recoveryMinimumLeaseEpoch?:number};
     if(path==='/api/v1/tab/socket') {
       if(env.PUSH_NOTIFICATIONS_ENABLED!=='true')
         throw new ApiError('NOT_FOUND','Notifications are disabled.',404);
@@ -557,11 +654,15 @@ async function route(
       if(values.length!==1||[...u.searchParams.keys()].some(key=>key!=='workspaceId')||
           !/^[A-Za-z0-9_-]{1,128}$/.test(values[0]!))
         throw new ApiError('INVALID_INPUT','Exact Workspace ID required.');
-      const active=await rpc<{active:boolean}>(registry(env),"/internal/tab-active",
+      const active=await rpc<TabRegistryStatus>(registry(env),"/internal/tab-active",
         {workspaceId:values[0]});
       if(active.active!==true)throw new ApiError("REVOKED",
         "Workspace configuration was removed.",403);
-      return await workspace(env,values[0]!).fetch(request as never) as unknown as Response;
+      const headers=new Headers(request.headers);
+      headers.delete('X-Perch-Registry-Recovery-Epoch');
+      if(active.recoveryMinimumLeaseEpoch!==undefined)
+        headers.set('X-Perch-Registry-Recovery-Epoch',String(active.recoveryMinimumLeaseEpoch));
+      return await workspace(env,values[0]!).fetch(new Request(request,{headers}) as never) as unknown as Response;
     }
     const clone = request.clone(),
       body = await parseBody(clone);
@@ -570,14 +671,20 @@ async function route(
       !/^[A-Za-z0-9_-]{1,128}$/.test(body.workspaceId)
     )
       throw new ApiError("INVALID_INPUT", "Workspace ID required.");
+    if(path===completionReceiptPath&&!completionReceiptRequestSchema.safeParse(body).success)
+      throw new ApiError('INVALID_INPUT','An exact completion receipt is required.');
     // A cached Workspace-DO lease is not authoritative after Registry
     // retirement. Fence every tab request, including poll, heartbeat and
     // reply, before reaching the old DO. Never rely on an untrusted version
     // field in the content request to skip this check.
-    const active=await rpc<{active:boolean}>(registry(env),"/internal/tab-active",
+    const active=await rpc<TabRegistryStatus>(registry(env),"/internal/tab-active",
       {workspaceId:body.workspaceId});
     if(active.active!==true)throw new ApiError("REVOKED",
       "Workspace configuration was removed.",403);
+    const retainedReceipt=path===completionReceiptPath||path==='/api/v1/tab/reply'&&body.phase!=='RUNNING';
+    if(active.recoveryMinimumLeaseEpoch!==undefined&&path!=='/api/v1/tab/claim'&&path!=='/api/v1/tab/release'&&
+        !retainedReceipt&&(typeof body.epoch!=='number'||body.epoch<active.recoveryMinimumLeaseEpoch))
+      throw new ApiError('REVOKED','Browser lease was superseded by credential recovery.',403);
     const waitMs = path === "/api/v1/tab/poll" ? pollWaitMs(body.waitMs) : 0;
     const response = await workspace(env, body.workspaceId).fetch(
       request as never,
@@ -630,7 +737,9 @@ async function route(
       clientId: string;
       redirectUri: string;
       scope: string[];
-    }>(registry(env), "/internal/oauth/pending", { request: auth });
+    }>(registry(env), "/internal/oauth/pending", {
+      request:auth,originClass:originClass(request),origin:request.headers.get('origin')??'',
+    });
     const connectorConsent = pending.contractVersion === 2;
     return html(
       "<h1>Approve in Perch MCP</h1><p>Open Perch MCP → " + (connectorConsent ? "Connectors" : "Agents") +

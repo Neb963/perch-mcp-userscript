@@ -21,7 +21,7 @@ test("current exact Connector/Workspace/Binding/Epoch can read and mutate its ow
     assert.equal(classifyScopedKey(key(),op,scope),"current");
   assert.equal(classifyScopedKey(key(own,"workspaceA",3,5,hash,7,"root:checkpoint:abc"),
     "get",scope),"current");
-  assert.equal(classifyScopedKey("perch:autoconnect-stop:workspaceA","set",scope),"current");
+  assert.equal(classifyScopedKey("perch:autoconnect-stop:workspaceA","set",scope),"deny");
 });
 
 test("foreign installations, Workspaces, Assignments, Bindings and identity digests deny all operations",()=>{
@@ -84,7 +84,7 @@ test("metadata enumeration reveals only own current and historical scope, never 
     "perch:autoconnect-stop:workspaceB", "perch:fetch-approved-hosts"];
   assert.deepEqual(filterScopedKeys(list,scope),[
     key(),key(own,"workspaceA",3,5,hash,6),
-    "perch:autoconnect-stop:workspaceA","perch:fetch-approved-hosts",
+    "perch:fetch-approved-hosts",
   ]);
   assert.deepEqual(filterScopedKeys(list,null),["perch:fetch-approved-hosts"]);
 });
@@ -98,9 +98,26 @@ test("Workspace-only legacy bytes and names remain quarantined even after reassi
   }
 });
 
+test('REM-R40 retired and unrecognized compatibility aliases have no generic storage authority',()=>{
+  for(const suffix of ['compat:workspace:workspaceA:old','compat:artifact:old','compat:manager-draft:v2:old']){
+    const retired=key(own,'workspaceA',3,5,hash,6,suffix);
+    const current=key(own,'workspaceA',3,5,hash,7,suffix);
+    for(const action of ['get','list','set','delete'] as const){
+      assert.equal(classifyScopedKey(retired,action,scope),'deny');
+      assert.equal(classifyScopedKey(current,action,scope),'current');
+    }
+    assert.deepEqual(filterScopedKeys([retired,current],scope),[current]);
+  }
+  for(const suffix of ['compat:extension:pairing','compat:unrecognized:persistent','compat:backup-signing-key:'+own]){
+    const hidden=key(own,'workspaceA',3,5,hash,7,suffix);
+    for(const action of ['get','list','set','delete'] as const)assert.equal(classifyScopedKey(hidden,action,scope),'deny');
+  }
+  assert.equal(classifyScopedKey(key(own,'workspaceA',3,5,hash,1,'compat:lifecycle:hold'),'get',scope),'current');
+});
+
 test("operator install signing key is neither foreign-accessible nor a wildcard for metadata",()=>{
   const signer=key(own,"workspaceA",3,5,hash,1,"compat:backup-signing-key:"+own);
-  assert.equal(classifyScopedKey(signer,"get",scope),"current");
+  for(const op of ["get","set","delete","list"] as const)assert.equal(classifyScopedKey(signer,op,scope),"deny");
   assert.deepEqual(filterScopedKeys([signer],scope),[]);
   assert.equal(classifyScopedKey("perch:backup-signing-key:"+own,"get",scope),"deny");
   assert.equal(classifyScopedKey("perch:backup-signing-key:other","get",scope),"deny");

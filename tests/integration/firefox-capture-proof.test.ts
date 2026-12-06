@@ -23,7 +23,8 @@ test('XPI capture proof requires original running SDK operation, exact consumed 
     const bound=await h.request('/api/v1/admin/workspaces/'+w.id+'/rebind',{
       expectedRevision:w.revision,expectedConnectorRevision:connector.revision,binding,bindingProof:rebind.proof});
     const lease=await h.executionRequest('/api/v1/tab/claim',{workspaceId:w.id,binding,
-      tabInstanceId,adapterVersion:'2',clientKind:'firefox-xpi'});
+      tabInstanceId,adapterVersion:'2',clientKind:'firefox-xpi',segmentActionVersion:2,captureFlightVersion:1});
+    assert.equal(lease.captureFlightVersion,1);
     const f:CapacityFixture={workspaceId:String(w.id),agentId:String(connector.id),binding,lease,props:{},permissions};
     const token=await issueSyntheticToken(h,f);
     const target=encodeTarget({workspaceId:f.workspaceId,assignmentGeneration:Number(bound.assignmentGeneration),
@@ -39,15 +40,33 @@ test('XPI capture proof requires original running SDK operation, exact consumed 
       permissionRevision:e.permissionRevision,policyRevision:e.policyRevision,epoch:e.epoch,tabInstanceId:e.tabInstanceId,
       operationId:e.operationId,generatorId:binding.generatorId,draftId:binding.draftId,
       sourceRevision:revision,previewRevision:revision,previewEpoch:1,deadlineMs:Math.min(e.deadlineMs,Date.now()+20000)};
-    const proof=(s=scope,maxDimension:1024|2048=1024)=>h.browser(f,'storage-scope',{capture:{scope:s,maxDimension}});
+    const flightId=crypto.randomUUID();
+    const proof=(s=scope,maxDimension:1024|2048=1024,phase:'claim'|'verify'='verify',id=flightId,sequence=0)=>
+      h.browser(f,'storage-scope',{capture:{scope:s,maxDimension,flight:{id,sequence,phase}}});
     await assert.rejects(proof(),/SCOPE_DENIED/);
     await h.browser(f,'reply',{operationId:e.operationId,phase:'RUNNING'});
     await assert.rejects(proof(),/SCOPE_DENIED/);
     const digest=createHash('sha256').update(capturePermitPayload(scope,1024)).digest('hex');
-    await h.browser(f,'segment',{operationId:e.operationId,segment:{sequence:0,kind:'capture',digest}});
+    const action={index:0,capture:{scope:{...scope,deadlineMs:e.deadlineMs},maxDimension:1024}};
+    const segment={sequence:0,kind:'capture',digest};
+    const issue=()=>h.browser(f,'segment',{operationId:e.operationId,action,segment});
+    await assert.rejects(h.browser(f,'segment',{operationId:e.operationId,action:{...action,capture:{...action.capture,maxDimension:2048}},segment}),/SCOPE_DENIED/);
+    const issued=await issue();
+    assert.equal(issued.captureFlightVersion,1);
+    await assert.rejects(proof(),/SCOPE_DENIED/);
+    await assert.rejects(proof(scope,1024,'claim',flightId,1),/SCOPE_DENIED/);
+    const claimed=await proof(scope,1024,'claim');
     const accepted=await proof();
     assert.equal(accepted.operationId,e.operationId);assert.equal(accepted.digest,digest);
     assert.ok(Number(accepted.expiresAt)>Date.now()&&Number(accepted.expiresAt)<=scope.deadlineMs);
+    assert.equal(accepted.issuedAt,issued.issuedAt);
+    assert.equal(accepted.expiresAt,issued.expiresAt);
+    assert.deepEqual(claimed,accepted);
+    assert.deepEqual(await proof(),accepted);
+    await assert.rejects(proof(scope,1024,'claim'),/CONFLICT/);
+    await assert.rejects(proof(scope,1024,'claim',crypto.randomUUID()),/CONFLICT/);
+    await assert.rejects(proof(scope,1024,'verify',crypto.randomUUID()),/SCOPE_DENIED/);
+    await assert.rejects(h.browser(f,'segment',{operationId:e.operationId,action,segment:{...segment,sequence:1}}),/SCOPE_DENIED/);
     await assert.rejects(proof({...scope,grantId:'other-grant'}),/SCOPE_DENIED/);
     await assert.rejects(proof({...scope,draftId:'other-draft'}),/SCOPE_DENIED/);
     await assert.rejects(proof({...scope,previewEpoch:2}),/SCOPE_DENIED/);

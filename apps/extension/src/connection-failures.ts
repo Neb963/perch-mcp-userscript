@@ -7,3 +7,12 @@ const TEMPORARY = new Set([
 export function isRetryableGatewayFailure(code: string | null | undefined, connectivityRetryable?: boolean): boolean {
   return connectivityRetryable !== false && typeof code === 'string' && TEMPORARY.has(code);
 }
+
+export function waitForConnectionRetry(delay:number,signal?:AbortSignal):Promise<void>{
+  if(signal?.aborted)return Promise.resolve();
+  return new Promise(resolve=>{
+    const finish=()=>{clearTimeout(timer);signal?.removeEventListener('abort',finish);resolve();};
+    const timer=setTimeout(finish,delay);
+    signal?.addEventListener('abort',finish,{once:true});
+  });
+}

@@ -2,29 +2,52 @@ import { browserToolSchemas, developmentToolArgs, type BatchArgumentsV2, type Br
   type BrowserToolV2, batchEvidenceReserve, batchResultBudget, hasEffectV2, parseDevelopmentCall, preflightDevelopmentBatch, requiredPermissionsV2 } from '../../../packages/contracts/src/development-v2.js';
 import { ToolError } from '../../../packages/contracts/src/errors.js';
 import { assertNoFilePathConflicts, pathMatchesRules } from '../../../packages/contracts/src/paths.js';
-import type { BrowserEnvelopeV2, SegmentRequest } from '../../../packages/contracts/src/operations-v2.js';
+import { readViewPermitPayload, type BrowserEnvelopeV2, type ResultPublication, type SegmentAction, type SegmentRequest, type StagedPublication } from '../../../packages/contracts/src/operations-v2.js';
 import { filesystemV2Schemas, type FilesystemToolV2 } from '../../../packages/contracts/src/filesystem-v2.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
+import {compactImportPublication} from '../../../packages/contracts/src/import-publication.js';
 import { NativeEffectNotInvoked } from './adapter.js';
 import { ExecutionError, type ComputeWorkerClient, type ComputeWrite, type ComputeResult } from './compute.js';
 import { FilesystemV2, type FilesystemCallScope } from './filesystem-v2.js';
-import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes, type NativeIdentity, type NativeSnapshot } from './native-types.js';
+import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, digest, equalBytes,
+  type NativeIdentity, type NativeSnapshot, type PublicationProgress } from './native-types.js';
 import type { VirtualFileSystem } from './vfs.js';
 import { fetchPublic, validatePublicFetchUrl } from './public-fetch.js';
 import { readPublicGenerator } from './public-generator.js';
+import { captureElapsedBudget } from '../../../packages/contracts/src/canonical-operation.js';
+import type { ActiveSegmentPermit } from './segment-invocation.js';
+import type { BatchPublicationReceipt } from './operation-journal-access.js';
 
 export interface DevelopmentContext {
   envelope: BrowserEnvelopeV2;
   vfs: VirtualFileSystem;
   signal: AbortSignal;
+  supportsRestrictedLocalPrestage?:true;
   assertCurrent: () => Promise<void>;
-  permit(kind: SegmentRequest['kind'], digest: string): Promise<void>;
+  assertLocalCurrent?: () => void;
+  permit(kind: SegmentRequest['kind'], digest: string, action?:Partial<SegmentAction>): Promise<ActiveSegmentPermit|void>;
   recordStep(step: Omit<BatchStep, 'result'>): Promise<void>;
+  observePublication?(progress:PublicationProgress):void;
+  recordPostResponse?(status:number):Promise<void>;
+  recordBatchPublication?(receipt:Omit<BatchPublicationReceipt,'sequence'>):Promise<void>;
   transferCapture?(result:unknown,index:number):Promise<unknown>;
-  additional(name: BrowserToolV2, args: Record<string, unknown>, scope: FilesystemCallScope, stepIndex?: number): Promise<unknown>;
+  additional(name: BrowserToolV2, args: Record<string, unknown>, scope: FilesystemCallScope,
+    stepIndex: number|undefined, actionContext: DevelopmentContext): Promise<unknown>;
 }
 const utf8 = new TextEncoder();
 const native = (path: string) => !path.startsWith('scratch/') && !path.startsWith('imports/');
 const effectError = (code: string, message: string, effect: 'NONE' | 'PARTIAL' | 'UNKNOWN') => new ExecutionError(code,message,effect);
+
+function resultPublicationProof(writes:StagedPublication['writes'],generators?:BrowserToolArgs<'fetch_generator'>['generators']):ResultPublication {
+  const results=writes.map(([path,hash]):ResultPublication['writes'][number]=>{
+    if(hash===null)throw new BrowserError('SCOPE_DENIED','A result file publication cannot delete a staged path.');
+    return [path,hash];
+  });
+  if(!generators)return {writes:results};
+  const compact=compactImportPublication(generators,results);
+  if(!compact)throw new BrowserError('SCOPE_DENIED','The staged import differs from the requested source and revision copy.');
+  return compact;
+}
 
 export async function publishViaRestrictedChannel(opts: {
   channel: (key: string, value: unknown) => Promise<unknown>;
@@ -38,19 +61,29 @@ export async function publishViaRestrictedChannel(opts: {
   onStartPublication: () => void;
   allowUncertainReadback?: boolean;
   wrapPermitError?: boolean;
+  sealStagedCompute?: true;
+  prestageCompute?: true;
+  prestageLocalWrite?: true;
+  importGenerators?:BrowserToolArgs<'fetch_generator'>['generators'];
 }): Promise<{ revision: string; nativeRevision?: string; committed: string[] }> {
   const { channel, key, token, context, versionOrTool, writes, beforeNative, assertCurrent, onStartPublication } = opts;
-  const writeSet = await Promise.all(writes.map(async entry =>
+  const writeSet = await Promise.all(writes.map(async (entry):Promise<StagedPublication['writes'][number]> =>
     [entry.path, entry.bytes === null ? null : await digest(entry.bytes)]));
   const beforeNativeRevision = beforeNative?.revision ?? null;
   const publication = await digest(JSON.stringify([versionOrTool, beforeNativeRevision, token, writeSet]));
-  try {
-    await context.permit('source-publication', publication);
-  } catch (error) {
-    if (!opts.wrapPermitError) throw error;
-    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'REVOKED';
-    throw new ExecutionError(code, 'Staged write publication was denied or unavailable.');
-  }
+  const resultPublication=opts.prestageLocalWrite&&context.envelope.resultPublicationVersion===1
+    ?resultPublicationProof(writeSet,opts.importGenerators):undefined;
+  const acquire=async()=>{
+    try{return await context.permit('source-publication',publication,resultPublication?{resultPublication}:
+      opts.sealStagedCompute?{publication:{writes:writeSet}}:undefined);}
+    catch(error){
+      if(!opts.wrapPermitError)throw error;
+      const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
+      throw new ExecutionError(code,'Staged write publication was denied or unavailable.');
+    }
+  };
+  const prestageLocalWrite=opts.prestageLocalWrite===true&&!beforeNative;
+  let permit=opts.prestageCompute||prestageLocalWrite?undefined:await acquire();
   await assertCurrent();
   const uploadChunks = async (phase: 'write' | 'native_before' | 'native_after', entries: readonly { bytes: Uint8Array | null }[]) => {
     for (const [index, entry] of entries.entries()) {
@@ -80,11 +113,28 @@ export async function publishViaRestrictedChannel(opts: {
     const stage = await channel(key, { action: 'begin', token, files: fileHeaders }) as { staged?: unknown } | null;
     if (stage?.staged !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted staging acknowledgement is invalid.');
     await uploadChunks('write', writes);
+    if(prestageLocalWrite){
+      await assertCurrent();
+      const prepared=await channel(key,{action:'validate_local_stage',token}) as {validated?:unknown}|null;
+      if(prepared?.validated!==true)throw new BrowserError('STORAGE_CORRUPT','Restricted stage validation was not acknowledged.');
+      await assertCurrent();
+    }
+    if(opts.prestageCompute||prestageLocalWrite)permit=await acquire();
+    if(prestageLocalWrite&&!permit)throw new BrowserError('SCOPE_DENIED','The original publication window is unavailable.');
     await assertCurrent();
+    permit?.consume('source-publication');
     onStartPublication();
-    const result = await channel(key, { action: 'publish', token }) as { revision?: unknown } | null;
+    context.observePublication?.({state:'INVOKED_UNSETTLED',committed:[],uncertain:paths});
+    let result:{revision?:unknown}|null;
+    try {result=await channel(key,{action:'publish',token}) as {revision?:unknown}|null;}
+    catch(error){
+      if(error instanceof BrowserError&&error.code==='STALE_REVISION')
+        throw new ExecutionError('STALE_REVISION','Restricted publication lost its original session. Reconcile the retained evidence.','UNKNOWN');
+      throw error;
+    }
     if (typeof result?.revision !== 'string' || !/^\d+:[a-f0-9]{64}$/.test(result.revision))
       throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication acknowledgement is invalid.', 'UNKNOWN');
+    context.observePublication?.({state:'COMMITTED_VERIFIED',committed:paths,uncertain:[],revision:result.revision});
     try { await assertCurrent(); } catch { throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication lost delivery authority.', 'UNKNOWN'); }
     return { revision: result.revision, committed: paths };
   }
@@ -96,17 +146,30 @@ export async function publishViaRestrictedChannel(opts: {
   await assertCurrent();
   const prepared = await channel(key, { action: 'prepare_native', token }) as { prepared?: unknown } | null;
   if (prepared?.prepared !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted native checkpoint acknowledgement is invalid.');
+  if(opts.prestageCompute)permit=await acquire();
   const nativeWrites = writes.filter(w => native(w.path));
   let nativeResult: Awaited<ReturnType<typeof context.vfs.adapter.applyFiles>>;
   let dispatched = false;
+  let dispatchConfirmed = false;
   try {
     nativeResult = await context.vfs.adapter.applyFiles(nativeWrites, beforeNative.revision, async () => {
       await assertCurrent();
       dispatched = true;
       const ack = await channel(key, { action: 'dispatch_native', token }) as { dispatched?: unknown } | null;
       if (ack?.dispatched !== true) throw new BrowserError('STORAGE_CORRUPT', 'Restricted dispatch record was not acknowledged.');
-    }, assertCurrent);
+      dispatchConfirmed = true;
+    },assertCurrent,alreadyInvoked=>{
+      if(alreadyInvoked)permit?.assertCurrent('source-publication');
+      else {
+        permit?.consume('source-publication');
+        context.observePublication?.({state:'INVOKED_UNSETTLED',committed:[],uncertain:nativeWrites.map(write=>write.path)});
+      }
+    });
   } catch (error) {
+    if (dispatched && !dispatchConfirmed) {
+      onStartPublication();
+      throw new ExecutionError('EFFECT_UNKNOWN', 'Native dispatch journal requires readback before reconciliation.', 'UNKNOWN');
+    }
     const noEffect = error instanceof NativeEffectNotInvoked || !dispatched;
     if (noEffect) {
       await channel(key, { action: 'fail_native', token, noNativeEffect: true }).catch(() => {
@@ -120,6 +183,11 @@ export async function publishViaRestrictedChannel(opts: {
     await channel(key, { action: 'fail_native', token, noNativeEffect: false, status: 'UNKNOWN',
       uncertainPaths: nativeWrites.map(w => w.path) }).catch(() => undefined);
     throw new ExecutionError('EFFECT_UNKNOWN', 'Native effect was dispatched; inspect current bytes before retrying.', 'UNKNOWN');
+  }
+  if(nativeResult.committed.length){
+    const complete=nativeResult.status==='SUCCEEDED'&&nativeWrites.length===writes.length;
+    context.observePublication?.({state:complete?'COMMITTED_VERIFIED':'PARTIAL_PREFIX',committed:nativeResult.committed,
+      uncertain:nativeResult.uncertainPaths??[],revision:nativeResult.revision});
   }
   onStartPublication();
   const settleAfterNative = async (allowUncertain?: 'PARTIAL' | 'UNKNOWN', committed?: string[], uncertainPaths?: string[]) => {
@@ -140,6 +208,7 @@ export async function publishViaRestrictedChannel(opts: {
     if (opts.allowUncertainReadback && nativeWrites.length === writes.length) {
       const settled = await settleAfterNative(nativeResult.status, nativeResult.committed, nativeResult.uncertainPaths).catch(() => null);
       if (settled?.status === 'SUCCEEDED' && typeof settled.revision === 'string' && /^\d+:[a-f0-9]{64}$/.test(settled.revision)) {
+        context.observePublication?.({state:'COMMITTED_VERIFIED',committed:paths,uncertain:[],revision:settled.revision});
         try { await assertCurrent(); } catch { throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication lost delivery authority.', 'UNKNOWN'); }
         return { revision: settled.revision, nativeRevision: settled.nativeRevision, committed: paths };
       }
@@ -161,12 +230,14 @@ export async function publishViaRestrictedChannel(opts: {
     const status = published?.status === 'UNKNOWN' ? 'UNKNOWN' : 'PARTIAL';
     throw new ExecutionError('PARTIAL_EFFECT', 'Native bytes or durable scratch/journal record could not be verified.', status);
   }
+  context.observePublication?.({state:'COMMITTED_VERIFIED',committed:paths,uncertain:[],revision:published.revision});
   try { await assertCurrent(); } catch { throw new ExecutionError('EFFECT_UNKNOWN', 'Restricted publication lost delivery authority.', 'UNKNOWN'); }
   return { revision: published.revision, nativeRevision: published.nativeRevision, committed: paths };
 }
 
 async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: DevelopmentContext,
   engine: ComputeWorkerClient, stepIndex?:number) {
+  const operationRemaining = captureElapsedBudget(context.envelope.deadlineMs);
   const readRules = args.access.read ?? [];
   const writeRules = args.access.write ?? [];
   const pins = args.modules ?? [];
@@ -175,14 +246,13 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   const maxBytes = args.access.maxBytes ?? 16 * 1024 * 1024;
   const maxReads = args.access.maxReads ?? 256;
   const maxWrites = args.access.maxWrites ?? 64;
-  const readView:unknown[]=[context.envelope.target,args.access,pins];
-  if(context.envelope.tool==='batch'){
-    if(stepIndex===undefined)throw new BrowserError('SCOPE_DENIED','Exact batch step required.');
-    readView.push(stepIndex);
-  }
-  if (viewRules.length)
-    await context.permit('read-view', await digest(JSON.stringify(readView)));
+  if(context.envelope.tool==='batch'&&stepIndex===undefined)
+    throw new BrowserError('SCOPE_DENIED','Exact batch step required.');
+  const viewPermit=viewRules.length
+    ?await context.permit('read-view',await digest(readViewPermitPayload(context.envelope.target,args.access,pins,stepIndex)))
+    :undefined;
   await context.assertCurrent();
+  viewPermit?.consume('read-view');
   // Pure computation and native read-only access do not authorize a private manifest read.
   // Publication needs the local revision, including for native writes.
   const needsLocalView = writeRules.length > 0 || viewRules.some(rule=>!native(rule));
@@ -209,7 +279,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     if(!privateKey)throw new BrowserError('SCOPE_DENIED','Exact Binding required for private computation.');
     const prepared=await privateCompute!(privateKey,{action:'prepare',args:context.envelope.args,
       ...(stepIndex===undefined?{}:{stepIndex}),...(nativePaths.length?{nativePaths}:{})}) as {token?:unknown}|null;
-    if(typeof prepared?.token!=='string'||!/^[a-f0-9-]{36}$/.test(prepared.token))
+    if(!isCanonicalUuid(prepared?.token,4))
       throw new BrowserError('STORAGE_CORRUPT','Restricted preparation token is invalid.');
     privateToken=prepared.token;
   }
@@ -233,6 +303,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   if (selectedReads.length > maxReads || nativePaths.length + selectedLocal.length > 256)
     throw new ExecutionError('LIMIT_EXCEEDED', 'Selected source view exceeds its selected file limit.');
   const nativePathSet = new Set(nativePaths);
+  const exactNativeReads = new Set(readOrModuleRules.filter(path=>nativePathSet.has(path)));
   const nativeView = new Map<string, Uint8Array | null>();
   const readablePaths = nativePaths.filter(path => pathMatchesRules(path, readRules))
     .concat((localView?.files ?? []).map(file => file.path)).filter(path => pathMatchesRules(path, readRules)).sort();
@@ -240,8 +311,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   let loadedBytes = 0;
   let readCount = 0;
   const localFiles = new Map((localView?.files ?? []).map(row => [row.path, row]));
-  const checkRead = async () => {
-    await context.assertCurrent();
+  const countRead = () => {
     if (++readCount > maxReads) throw new ExecutionError('LIMIT_EXCEEDED', 'Guest read count exceeded.');
   };
   const assertNativeUnchanged = (current: Map<string, Uint8Array | null>) => {
@@ -261,29 +331,38 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
       throw new ExecutionError('STALE_REVISION', 'Native source paths changed during guest computation.');
   };
   const read = async (path: string) => {
-    await checkRead();
+    countRead();
     if (native(path)) {
       if (!nativePathSet.has(path)) throw new ExecutionError('FILE_NOT_FOUND', 'Guest file does not exist.');
       const cached = nativeView.get(path);
       if (cached) return cached.slice();
-      // Re-read earlier selected files inside the same bracketed native view.
-      // A new read cannot silently combine bytes from two known revisions.
-      const current = await context.vfs.adapter.readSourceView(
-        [...nativeView.keys(), path], [], nativeView.size + 1, nativeByteBudget);
+      await context.assertCurrent();
+      // Exact declarations share one bracketed byte view. Directory access
+      // still lists metadata and hydrates only files the guest selects.
+      const requested=exactNativeReads.has(path)?[...exactNativeReads]:[path];
+      const viewPaths=[...new Set([...nativeView.keys(),...requested])];
+      const current=await context.vfs.adapter.readSourceView(viewPaths,[],viewPaths.length,nativeByteBudget);
       for (const [prior, expected] of nativeView) {
         const observed = current.get(prior);
         if (!expected || !observed || !equalBytes(expected, observed))
           throw new ExecutionError('STALE_REVISION', 'Selected native source changed during guest computation.');
       }
-      const bytes = current.get(path);
-      if (!bytes) throw new ExecutionError('STALE_REVISION', 'Native source disappeared during guest computation.');
-      if (loadedBytes + bytes.length > maxBytes)
-        throw new ExecutionError('LIMIT_EXCEEDED', 'Guest read-view byte budget exceeded.');
+      const added=new Map<string,Uint8Array>();
+      let addedBytes=0;
+      for(const name of requested){
+        if(nativeView.has(name))continue;
+        const bytes=current.get(name);
+        if(!bytes)throw new ExecutionError('STALE_REVISION','Native source disappeared during guest computation.');
+        added.set(name,bytes);
+        addedBytes+=bytes.length;
+      }
       await assertNativeManifestUnchanged();
       await context.assertCurrent();
-      loadedBytes += bytes.length;
-      nativeView.set(path, bytes.slice());
-      return bytes.slice();
+      if(loadedBytes+addedBytes>maxBytes)
+        throw new ExecutionError('LIMIT_EXCEEDED','Guest read-view byte budget exceeded.');
+      loadedBytes+=addedBytes;
+      for(const [name,bytes] of added)nativeView.set(name,bytes.slice());
+      return nativeView.get(path)!.slice();
     }
     const existing = localCache.get(path);
     if (existing) return existing.slice();
@@ -291,6 +370,7 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     if (!info || !localView) throw new ExecutionError('FILE_NOT_FOUND', 'Guest file does not exist.');
     if (loadedBytes + info.bytes > maxBytes)
       throw new ExecutionError('LIMIT_EXCEEDED', 'Guest read-view byte budget exceeded.');
+    await context.assertCurrent();
     const bytes = await localView.read(path);
     await context.assertCurrent();
     loadedBytes += bytes.length;
@@ -351,38 +431,47 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
     try { modules[pin.specifier] = new TextDecoder('utf-8', {fatal:true}).decode(bytes); }
     catch { throw new ExecutionError('INVALID_INPUT', 'Pinned module is not valid UTF-8.'); }
   }
-  const remaining = Math.max(0, context.envelope.deadlineMs - Date.now());
+  const remaining = operationRemaining();
   const replyMargin = remaining > 1000 ? Math.min(1000, Math.max(400, Math.floor(remaining * 0.2)))
     : remaining > 500 ? Math.min(400, Math.floor(remaining * 0.25)) : 0;
-  const deadline=Math.min(context.envelope.deadlineMs - replyMargin, Date.now()+(args.timeoutMs??30_000));
+  const guestRemaining = captureElapsedBudget(Date.now()+Math.min(remaining-replyMargin,args.timeoutMs??30_000));
+  const assertGuestDeadline=()=>{
+    if(context.signal.aborted)throw new ExecutionError('CANCELLED','Guest computation cancelled.');
+    if(!operationRemaining()||!guestRemaining())throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
+  };
   const assertComputeCurrent=async()=>{
-    if(context.signal.aborted)throw new ExecutionError('CANCELLED','Guest computation cancelled.');
-    if(Date.now()>=deadline)throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
+    assertGuestDeadline();
     await context.assertCurrent();
-    if(context.signal.aborted)throw new ExecutionError('CANCELLED','Guest computation cancelled.');
-    if(Date.now()>=deadline)throw new ExecutionError('TIMEOUT','Guest computation deadline expired.');
+    assertGuestDeadline();
+  };
+  const assertGuestReadCurrent=async()=>{
+    if(!context.assertLocalCurrent)return assertComputeCurrent();
+    // Cached bytes have already crossed the fresh authority gate. The guest
+    // remains isolated, and result delivery and publication recheck authority.
+    assertGuestDeadline();
+    context.assertLocalCurrent();
   };
   await assertComputeCurrent();
   const staged:{writes?:ComputeWrite[];closed:boolean}={closed:false};
   let outcome:ComputeResult;
   try{
     outcome=await engine.execute({
-      js:args.js,modules,signal:context.signal,maxStagedBytes:maxBytes,
-      timeoutMs:Math.max(1,deadline-Date.now()),
+      js:args.js,modules,signal:context.signal,maxReadBytes:maxBytes,maxStagedBytes:maxBytes,
+      timeoutMs:Math.max(1,Math.min(operationRemaining(),guestRemaining())),
       fileAccess:{read:readRules,write:writeRules,maxReads:maxReads-pins.length,maxWrites},
       files:{
         revision:async()=>version,
         read:async path=>{
           if(staged.closed)throw new ExecutionError('CANCELLED','Guest broker is closed.');
-          await assertComputeCurrent();
+          await assertGuestReadCurrent();
           if(!pathMatchesRules(canonicalPath(path),readRules))
             throw new ExecutionError('SCOPE_DENIED','Guest read is outside declared access.');
           return read(path);
         },
         list:async()=>{
           if(staged.closed)throw new ExecutionError('CANCELLED','Guest broker is closed.');
-          await assertComputeCurrent();
-          await checkRead();
+          await assertGuestReadCurrent();
+          countRead();
           return readablePaths.slice();
         },
         // A Worker request is only a staged write set, never native authority.
@@ -404,6 +493,8 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
             if(canonicalPath(entry.path)!==entry.path||entry.path.startsWith('imports/')||
               !pathMatchesRules(entry.path,writeRules))
               throw new ExecutionError('SCOPE_DENIED','Guest write is outside declared access.');
+            if(entry.bytes===null&&(entry.path==='main.pjs'||entry.path==='index.html'))
+              throw new ExecutionError('PATH_DENIED','Guest computation cannot delete native panels.');
             if(entry.bytes!==null&&!(entry.bytes instanceof Uint8Array))
               throw new ExecutionError('INVALID_INPUT','Guest staged bytes are malformed.');
             total+=entry.bytes?.byteLength??0;
@@ -417,8 +508,10 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
   }catch(error){
     // Only immutable local staging was possible. A Worker-reported effect
     // describes its staging acknowledgement, not a committed Workspace effect.
-    if(error instanceof ExecutionError)
-      throw new ExecutionError(error.code,error.message);
+    if((error instanceof ExecutionError||error instanceof BrowserError)&&
+      ['EFFECT_UNKNOWN','PARTIAL_EFFECT','STORAGE_EFFECT_UNKNOWN'].includes(error.code))
+      throw new ExecutionError('COMPUTE_GUEST_ERROR','Compute ended before the host published any staged writes.');
+    if(error instanceof ExecutionError)throw new ExecutionError(error.code,error.message);
     throw error;
   }finally{staged.closed=true;}
   await assertComputeCurrent();
@@ -467,26 +560,30 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
       beforeNative:before?{identity:before.identity,revision:beforeNativeRevision!,files:before.files}:null,
       assertCurrent:assertComputeCurrent,
       onStartPublication:()=>{publicationStarted=true;},
-      allowUncertainReadback:true,wrapPermitError:true,
+      allowUncertainReadback:true,wrapPermitError:true,sealStagedCompute:true,prestageCompute:viewPermit?.prestageCompute,
     });
     revision=published.revision;
   }else{
-    const writeSet=await Promise.all(writes.map(async entry=>
+    const writeSet=await Promise.all(writes.map(async (entry):Promise<StagedPublication['writes'][number]>=>
       [entry.path,entry.bytes===null?null:await digest(entry.bytes)]));
     const publication=await digest(JSON.stringify([version,beforeNativeRevision,publicationView,writeSet]));
-    try{await context.permit('source-publication',publication);}
-    catch(error){
-      const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
-      throw new ExecutionError(code,'Staged write publication was denied or unavailable.');
-    }
+    const authorizePublication=async()=>{
+      try{return await context.permit('source-publication',publication,{publication:{writes:writeSet}});}
+      catch(error){
+        const code=error&&typeof error==='object'&&'code' in error?String(error.code):'REVOKED';
+        throw new ExecutionError(code,'Staged write publication was denied or unavailable.');
+      }
+    };
     await assertComputeCurrent();
     if(before){
-      const result=await context.vfs.writeBatch(writes,before.revision,context.envelope.operationId,assertComputeCurrent);
+      const result=await context.vfs.writeBatch(writes,before.revision,context.envelope.operationId,assertComputeCurrent,
+        authorizePublication,context.observePublication);
       if(result.status!=='SUCCEEDED')
         throw new ExecutionError(result.error?.code??'EFFECT_UNKNOWN','Guest publication requires reconciliation.',result.status);
       revision=result.revision;
     }else{
-      const result=await context.vfs.writeLocalBatch(writes,publicationView,context.envelope.operationId,assertComputeCurrent);
+      const result=await context.vfs.writeLocalBatch(writes,publicationView,context.envelope.operationId,assertComputeCurrent,
+        authorizePublication,context.observePublication);
       revision=result.value;
     }
   }
@@ -501,16 +598,19 @@ async function scopedCompute(args: BrowserToolArgs<'execute_js'>, context: Devel
 }
 async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: DevelopmentContext, fs: FilesystemV2,
   scope: FilesystemCallScope, fetchImpl?: typeof fetch, stepIndex?: number) {
+  const operationRemaining = captureElapsedBudget(context.envelope.deadlineMs);
   await context.assertCurrent();
-  const writePrivate = !context.envelope.permissions.includes('READ_SOURCE')
-    ? context.vfs.store.writePrivate?.bind(context.vfs.store) : undefined;
+  const destinations=args.requests.map(request=>request.path);
+  const nativeDestinations=destinations.filter(path=>path.startsWith('src/'));
+  const canReadSource=context.envelope.permissions.includes('READ_SOURCE');
+  if(nativeDestinations.length&&!canReadSource)
+    throw new BrowserError('SCOPE_DENIED','Retrieval into src requires READ_SOURCE.');
+  const writePrivate=canReadSource?undefined:context.vfs.store.writePrivate?.bind(context.vfs.store);
   const privateKey = writePrivate && context.vfs.scope
     ? context.vfs.scope.epochPrefix + ':operation:' + context.envelope.operationId : null;
-  if (writePrivate && !privateKey) throw new BrowserError('SCOPE_DENIED', 'Exact Binding required for restricted retrieval.');
+  if(!canReadSource&&(!writePrivate||!privateKey))throw new BrowserError('SCOPE_DENIED','Exact private Binding writer required for retrieval.');
   const local = writePrivate ? null : await context.vfs.localView();
   const hosts = await context.vfs.store.get<string[]>('perch:fetch-approved-hosts') ?? [];
-  const destinations = args.requests.map(request=>request.path);
-  const nativeDestinations = destinations.filter(path=>path.startsWith('src/'));
   const post = args.requests[0]?.method === 'POST';
   // Validate the entire destination plan before acquiring a network effect
   // permit. Neither a directory collision nor a known blocked native writer
@@ -529,15 +629,13 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
       throw new BrowserError('LIMIT_EXCEEDED','Fetch body exceeds 256 KiB.');
   }
   let beforeSnapshot: Awaited<ReturnType<VirtualFileSystem['snapshot']>>|null = null;
-  let beforeNative: NativeSnapshot|null = null;
   if(nativeDestinations.length) {
     const probe=await context.vfs.adapter.probe();
     if(!probe.ready||!probe.sourceRead||!probe.sourceWrite||probe.sourceWriteBlocked.length)
       throw new BrowserError('NATIVE_CONFLICT','Native source is not currently writable.');
-    if(writePrivate) beforeNative = await context.vfs.adapter.snapshot();
-    else beforeSnapshot = await context.vfs.snapshot();
+    beforeSnapshot=await context.vfs.snapshot();
   }
-  const beforeFiles = beforeSnapshot?.files ?? beforeNative?.files ?? {};
+  const beforeFiles=beforeSnapshot?.files??{};
   const existing = new Set([...Object.keys(beforeFiles),...(local?.files.map(file=>file.path)??[])]);
   checkPaths([...new Set([...existing,...destinations])]);
   for (const request of args.requests) {
@@ -556,7 +654,7 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
       action: 'preflight', tool: 'fetch_url', args: context.envelope.args,
       ...(stepIndex === undefined ? {} : { stepIndex }),
     }) as { token?: unknown } | null;
-    if (typeof preflight?.token !== 'string' || !/^[a-f0-9-]{36}$/.test(preflight.token))
+    if (!isCanonicalUuid(preflight?.token,4))
       throw new BrowserError('STORAGE_CORRUPT', 'Restricted retrieval token is invalid.');
     privateToken = preflight.token;
   } else {
@@ -569,19 +667,31 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
   }
   let transferred = 0;
   const writes = [], rawWrites: {path: string; bytes: Uint8Array}[] = [], receipts = [];
+  let postAccepted=false;
   try {
     await context.assertCurrent();
     const effect = await digest(JSON.stringify(args.requests));
-    await context.permit(post ? 'public-post' : 'public-get', effect);
+    const kind=post?'public-post':'public-get';
+    const permit=await context.permit(kind,effect);
+    let invoked=false;
     for (const request of args.requests) {
       await context.assertCurrent();
-      const time = Math.min(args.timeoutMs ?? 30_000, context.envelope.deadlineMs - Date.now());
+      const time = Math.min(args.timeoutMs ?? 30_000, operationRemaining());
       if (time < 1 || transferred >= 16 * 1024 * 1024)
         throw new BrowserError('LIMIT_EXCEEDED','Retrieval budget exhausted.');
       const response = await fetchPublic(request.url, {
         approvedHosts: hosts, allowPost: post, method: request.method, fetchImpl,
         ...(request.method === 'POST' ? {body:request.body} : {}), timeoutMs:time,
         maxBytes:16 * 1024 * 1024 - transferred, signal:context.signal,
+        ...(post?{recordPostResponse:(status:number)=>{
+          postAccepted=true;
+          return context.recordPostResponse?.(status);
+        }}:{}),
+        beforeInvoke:()=>{
+          if(invoked)permit?.assertCurrent(kind);
+          else permit?.consume(kind);
+          invoked=true;
+        },
       });
       transferred += response.bytes.length;
       rawWrites.push({path:request.path, bytes:response.bytes});
@@ -594,12 +704,11 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
     if (writePrivate && privateKey && privateToken) {
       const published = await publishViaRestrictedChannel({
         channel: writePrivate, key: privateKey, token: privateToken, context, versionOrTool: 'fetch_url',
-        writes: rawWrites, beforeNative: beforeNative ? { identity: beforeNative.identity, revision: beforeNative.revision, files: beforeNative.files } : null,
+        writes: rawWrites, beforeNative:null, prestageLocalWrite:context.supportsRestrictedLocalPrestage,
         assertCurrent: context.assertCurrent, onStartPublication: () => { publicationStarted = true; },
       });
       const publication = {
         status: 'SUCCEEDED' as const, committed: published.committed,
-        ...(published.nativeRevision ? { nativeRevision: published.nativeRevision, sourceRevision: { value: published.nativeRevision, verified: true } } : {}),
         localRevision: { value: published.revision, verified: true },
       };
       return { status: 'SUCCEEDED' as const, publication, receipts };
@@ -612,7 +721,7 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
     const status=post&&result.status!=='SUCCEEDED'?'PARTIAL':result.status;
     return {status,publication:result,receipts};
   } catch (error) {
-    if (post && receipts.length)
+    if (postAccepted)
       throw effectError('PARTIAL_EFFECT','Public POST completed but destination publication did not verify.','PARTIAL');
     throw error;
   } finally {
@@ -621,6 +730,7 @@ async function retrieve(args: BrowserToolArgs<'fetch_url'>, context: Development
   }
 }
 async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: DevelopmentContext, fetchImpl?: typeof fetch, stepIndex?: number) {
+  const operationRemaining = captureElapsedBudget(context.envelope.deadlineMs);
   const names = args.generators.map(row=>row.slug);
   if (new Set(names).size !== names.length) throw new BrowserError('INVALID_INPUT','Duplicate public generator.');
   const revisions = [], imports: Record<string,Uint8Array> = Object.create(null);
@@ -638,15 +748,22 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
       action: 'preflight', tool: 'fetch_generator', args: context.envelope.args,
       ...(stepIndex === undefined ? {} : { stepIndex }),
     }) as { token?: unknown } | null;
-    if (typeof preflight?.token !== 'string' || !/^[a-f0-9-]{36}$/.test(preflight.token))
+    if (!isCanonicalUuid(preflight?.token,4))
       throw new BrowserError('STORAGE_CORRUPT', 'Restricted import token is invalid.');
     privateToken = preflight.token;
   }
   try {
-  await context.permit('public-get', await digest(JSON.stringify(args.generators)));
+  const permit=await context.permit('public-get', await digest(JSON.stringify(args.generators)));
+  let invoked=false;
+  const fetchAuthorized:typeof fetch=(...request)=>{
+    if(invoked)permit?.assertCurrent('public-get');
+    else permit?.consume('public-get');
+    invoked=true;
+    return (fetchImpl??fetch)(...request);
+  };
   for (const generator of args.generators) {
     await context.assertCurrent();
-    const remaining = Math.min(args.timeoutMs ?? 30_000, context.envelope.deadlineMs-Date.now());
+    const remaining = Math.min(args.timeoutMs ?? 30_000, operationRemaining());
     if (remaining < 1) throw new BrowserError('TIMEOUT','Public source verification exceeded its deadline.');
     const controller=new AbortController();
     const abort=()=>controller.abort();
@@ -656,9 +773,9 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
     let first: Awaited<ReturnType<typeof readPublicGenerator>>;
     let second: Awaited<ReturnType<typeof readPublicGenerator>>;
     try {
-      first=await readPublicGenerator(generator.slug,fetchImpl,controller.signal);
+      first=await readPublicGenerator(generator.slug,fetchAuthorized,controller.signal);
       await context.assertCurrent();
-      second=await readPublicGenerator(generator.slug,fetchImpl,controller.signal);
+      second=await readPublicGenerator(generator.slug,fetchAuthorized,controller.signal);
     } catch(error) {
       if(controller.signal.aborted && !context.signal.aborted)
         throw new BrowserError('TIMEOUT','Public source verification exceeded its deadline.');
@@ -705,19 +822,24 @@ async function importPublic(args: BrowserToolArgs<'fetch_generator'>, context: D
     for(const path of paths) imports[versionPrefix + 'files/' + path]=first.files[path]!.slice();
     revisions.push({...receipt,paths});
   }
+  const entries = Object.entries(imports).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   if (writePrivate && privateKey && privateToken) {
-    const entries = Object.entries(imports).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([path, bytes]) => ({ path, bytes }));
     const published = await publishViaRestrictedChannel({
       channel: writePrivate, key: privateKey, token: privateToken, context, versionOrTool: 'fetch_generator',
-      writes: entries, beforeNative: null, assertCurrent: context.assertCurrent,
+      writes: entries.map(([path,bytes])=>({path,bytes})), beforeNative: null, assertCurrent: context.assertCurrent,
+      prestageLocalWrite:context.supportsRestrictedLocalPrestage,
+      importGenerators:args.generators,
       onStartPublication: () => { publicationStarted = true; },
     });
     return { imports: revisions, localRevision: { value: published.revision, verified: true } };
   }
-  await context.permit('source-publication', await digest(JSON.stringify(revisions)));
+  const publicationDigest=await digest(JSON.stringify(revisions));
+  const resultPublication=context.envelope.resultPublicationVersion===1?resultPublicationProof(await Promise.all(
+    entries.map(async([path,bytes]):Promise<[string,string]>=>[path,await digest(bytes)])),
+    args.generators):undefined;
   const revision = await context.vfs.publishImportedFiles(names, imports, local!.revision.value,
-    context.envelope.operationId, context.assertCurrent);
+    context.envelope.operationId,context.assertCurrent,
+    ()=>context.permit('source-publication',publicationDigest,resultPublication?{resultPublication}:undefined),context.observePublication);
   return {imports:revisions,localRevision:revision};
   } finally {
     if (writePrivate && privateKey && privateToken && !publicationStarted)
@@ -732,10 +854,11 @@ export function successfulDevelopmentEffect(tool:string,args:Record<string,unkno
   if(!Object.hasOwn(developmentToolArgs,tool))return 'KNOWN';
   if(!hasEffectV2(tool as keyof typeof developmentToolArgs,args))return 'NONE';
   if(result&&typeof result==='object'){
-    const receipt=result as {effectState?:unknown;filesWritten?:unknown;effects?:unknown};
+    const receipt=result as {effectState?:unknown;filesWritten?:unknown;effects?:unknown;committed?:unknown};
     if(tool==='batch'&&receipt.effectState==='NONE')return 'NONE';
     if(tool==='execute_js'&&Array.isArray(receipt.filesWritten)&&receipt.filesWritten.length===0&&
       Array.isArray(receipt.effects)&&receipt.effects.length===0)return 'NONE';
+    if(tool==='save_generator'&&Array.isArray(receipt.committed)&&receipt.committed.length===0)return 'NONE';
   }
   return 'KNOWN';
 }
@@ -750,7 +873,7 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
       {target:operation.target,grantId:operation.grantId,operationId:operation.operationId,
         assertCurrent:context.assertCurrent,authorizePublication:async()=>{
           throw new BrowserError('SCOPE_DENIED','Verified Workspace status cannot publish.');
-        }});
+        }},undefined,context);
   }
   if (!Object.hasOwn(developmentToolArgs,operation.tool)) throw new BrowserError('INVALID_INPUT','Unknown v2 execution tool.');
   const tool = operation.tool as keyof typeof developmentToolArgs;
@@ -784,15 +907,24 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     }
   }
   const fs = new FilesystemV2(context.vfs);
-  const scope: FilesystemCallScope = {
+  const actionContext=(index?:number):DevelopmentContext=>index===undefined?context:{...context,
+    permit:(kind,digest,details)=>context.permit(kind,digest,{...details,index})};
+  const scopeFor=(action:DevelopmentContext,publication?:'file'|'result'):FilesystemCallScope=>({
     target:operation.target,grantId:operation.grantId,operationId:operation.operationId,
     operationKey:operation.operationKey,
     transferRecoveryOnly: operation.transferRecoveryOnly,
     assertCurrent:context.assertCurrent,
-    authorizePublication: input=>context.permit('source-publication',input.digest),
-  };
+    observePublication:action.observePublication,
+    ...(publication==='file'&&operation.filePublicationVersion===1||
+      publication==='result'&&operation.resultPublicationVersion===1?{filePublication:true}:{}),
+    authorizePublication: input=>action.permit('source-publication',input.digest,
+      input.publication?(publication==='result'?{resultPublication:resultPublicationProof(input.publication.writes)}:
+        {filePublication:input.publication}):undefined),
+  });
   const run = async (name: BrowserToolV2, args: Record<string,unknown>, stepIndex?:number) => {
     await context.assertCurrent();
+    const active=actionContext(stepIndex),scope=scopeFor(active,name==='write'||name==='delete'||name==='rename'?'file':
+      name==='fetch_url'||name==='page_eval'?'result':undefined);
     if (name==='write'&&['start','chunk','abort'].includes(String(args.mode))&&context.vfs.store.stageTransfer){
       if(!context.vfs.scope)throw new BrowserError('INCOMPATIBLE_VERSION','Private staging requires an exact Binding.');
       const result=await context.vfs.store.stageTransfer(context.vfs.scope.epochPrefix+':operation:'+operation.operationId,operation.args);
@@ -803,14 +935,14 @@ export async function executeDevelopment(context: DevelopmentContext, engine?: C
     if (Object.hasOwn(filesystemV2Schemas,name)) return fs.run(name as FilesystemToolV2,args,scope);
     if (name === 'execute_js') {
       if (!engine) throw new BrowserError('UNSUPPORTED_INTERFACE','Isolated compute worker unavailable.');
-      return scopedCompute(browserToolSchemas.execute_js.parse(args),context,engine,stepIndex);
+      return scopedCompute(browserToolSchemas.execute_js.parse(args),active,engine,stepIndex);
     }
-    if (name === 'fetch_url') return retrieve(browserToolSchemas.fetch_url.parse(args),context,fs,scope,fetchImpl,stepIndex);
-    if (name === 'fetch_generator') return importPublic(browserToolSchemas.fetch_generator.parse(args),context,fetchImpl,stepIndex);
-    return context.additional(name,args,scope,stepIndex);
+    if (name === 'fetch_url') return retrieve(browserToolSchemas.fetch_url.parse(args),active,fs,scope,fetchImpl,stepIndex);
+    if (name === 'fetch_generator') return importPublic(browserToolSchemas.fetch_generator.parse(args),active,fetchImpl,stepIndex);
+    return active.additional(name,args,scope,stepIndex,active);
   };
   if (tool !== 'batch') return run(tool,args);
-  return executeBatch(args as unknown as BatchArgumentsV2, context, fs, scope, run);
+  return executeBatch(args as unknown as BatchArgumentsV2, context, fs, index=>scopeFor(actionContext(index),'file'), run);
 }
 
 type BatchAction = BatchArgumentsV2['actions'][number];
@@ -840,7 +972,8 @@ function stepFailure(error: unknown, effectCapable = false): Pick<BatchStep, 'st
   const typed = error instanceof BrowserError || error instanceof ExecutionError;
   const rawCode = typed ? error.code : 'PROVIDER_REJECTED';
   const code = rawCode === 'STORAGE_EFFECT_UNKNOWN' ? 'EFFECT_UNKNOWN' : rawCode;
-  if (error instanceof ExecutionError && error.effectState === 'PARTIAL') {
+  if (error instanceof ExecutionError && error.effectState === 'PARTIAL' ||
+      error instanceof BrowserError && code==='PARTIAL_EFFECT') {
     return {status: 'PARTIAL', effectState: 'PARTIAL', code};
   }
   if (error instanceof ExecutionError && error.effectState === 'UNKNOWN' ||
@@ -861,7 +994,8 @@ function compactRead(result: Awaited<ReturnType<FilesystemV2['read']>>) {
 }
 
 async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext, fs: FilesystemV2,
-    scope: FilesystemCallScope, run: (tool: BrowserToolV2, args: Record<string, unknown>, stepIndex?:number) => Promise<unknown>) {
+    scopeFor: (index:number)=>FilesystemCallScope,
+    run: (tool: BrowserToolV2, args: Record<string, unknown>, stepIndex?:number) => Promise<unknown>) {
   const actions = batch.actions;
   const steps: BatchStep[] = [];
   let known = false;
@@ -924,7 +1058,7 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
       }
       // The same staged publication path gives even one mutation exact
       // per-path evidence while preserving batch stop-on-error semantics.
-      const publication = await fs.publishCoherent(group, scope, async (offset, paths) => {
+      const publication = await fs.publishCoherent(group, scopeFor(begin), async (offset, paths) => {
         await context.recordStep({...base(begin + offset, 'STAGED', 'NONE'),
           paths: paths.map(path => ({path, outcome: 'STAGED'}))});
       });
@@ -944,17 +1078,35 @@ async function executeBatch(batch: BatchArgumentsV2, context: DevelopmentContext
       }
       const final = new Set(publication.finalPaths);
       const result = publication.kind === 'published' ? publication.result : undefined;
-      const fault = publication.kind === 'publication-failed' ? stepFailure(publication.error, true) : undefined;
-      const committed = new Set(result?.committed ?? []);
-      const uncertain = new Set(result && 'uncertainPaths' in result && result.uncertainPaths
-        ? result.uncertainPaths : fault?.effectState === 'UNKNOWN' ? publication.finalPaths : []);
+      const progress=publication.progress;
+      const committed = new Set([...progress.committed,...(result?.committed??[])]);
+      const failure = publication.kind === 'publication-failed'
+        ? stepFailure(publication.error,progress.state!=='NOT_INVOKED') : undefined;
+      const fault = failure&&committed.size?{status:'PARTIAL' as const,effectState:'PARTIAL' as const,code:failure.code}:failure;
+      const reportedUncertainty=result&&'uncertainPaths' in result?result.uncertainPaths:undefined;
+      const unresolved = new Set([...progress.uncertain,...(reportedUncertainty??[])]);
+      if(!unresolved.size&&fault?.effectState==='UNKNOWN')for(const path of final)unresolved.add(path);
+      for(const path of committed)unresolved.delete(path);
+      known ||= committed.size>0;
+      uncertain ||= unresolved.size>0;
       const resultCode: string | undefined = result && 'error' in result ? result.error?.code : fault?.code;
-      const revision = result && 'revision' in result ? result.revision : undefined;
+      const revision = progress.revision??(result && 'revision' in result ? result.revision : undefined);
+      if(progress.state!=='NOT_INVOKED'&&(committed.size||unresolved.size)){
+        const indexes=new Map([...owners.keys()].map((path,index)=>[path,index]));
+        const order=(paths:Set<string>)=>[...paths].map(path=>indexes.get(path)!).sort((a,b)=>a-b);
+        const state=progress.state==='COMMITTED_VERIFIED'?'COMMITTED_VERIFIED':committed.size?'PARTIAL_PREFIX':'INVOKED_UNSETTLED';
+        try{
+          await context.recordBatchPublication?.({firstStep:begin,stepCount:group.length,state,revision,
+            committed:order(committed),uncertain:order(unresolved)});
+        }catch{
+          throw effectError('EFFECT_UNKNOWN','Batch publication receipt could not be persisted.',committed.size?'PARTIAL':'UNKNOWN');
+        }
+      }
       for (const [offset, paths] of publication.stagedPaths.entries()) {
         const outcomes: NonNullable<BatchStep['paths']> = paths.map(path => ({
           path,
           outcome: !final.has(path) || owners.get(path) !== offset ? 'DISCARDED'
-            : committed.has(path) ? 'COMMITTED' : uncertain.has(path) ? 'UNCERTAIN' : 'SKIPPED',
+            : committed.has(path) ? 'COMMITTED' : unresolved.has(path) ? 'UNCERTAIN' : 'SKIPPED',
         }));
         const hasCommit = outcomes.some(path => path.outcome === 'COMMITTED');
         const hasUncertainty = outcomes.some(path => path.outcome === 'UNCERTAIN');

@@ -1,11 +1,11 @@
 import { BrowserError, type KeyValueStore } from "./native-types.js";
+import {isCanonicalUuid,isRetainedUuidText} from '../../../packages/contracts/src/uuid.js';
 
 /** Extension-owned operator gate. Only the privileged background/manager may
  * mutate this record. Never expose these keys through the content store RPC.
  */
 export const ACTIVATION_KEY = "perch:extension:activation";
 export const INSTALLATION_KEY = "perch:installation-id";
-const ID = /^[a-f0-9-]{36}$/;
 interface ActivationRecord {
   kind:"perch-extension-activation-v1";
   revision:number;
@@ -19,7 +19,7 @@ export interface ActivationView {
   revision:number;
   enabled:boolean;
   hasInstallationId:boolean;
-  mode:"UNINITIALIZED"|"INACTIVE"|"ACTIVE";
+  mode:"UNINITIALIZED"|"INACTIVE"|"ACTIVE"|"MIGRATION_REQUIRED";
 }
 export interface ActivationAcknowledgment {
   legacyUserscriptStopped:true;
@@ -39,8 +39,7 @@ function readRecord(raw:unknown):ActivationRecord|undefined {
      r.kind!=="perch-extension-activation-v1" ||
      !Number.isSafeInteger(r.revision) || (r.revision as number)<1 ||
      typeof r.enabled!=="boolean" ||
-     typeof r.installationId!=="string" || !ID.test(r.installationId) ||
-     typeof r.intentId!=="string"||!ID.test(r.intentId) ||
+     !isRetainedUuidText(r.installationId) || !isRetainedUuidText(r.intentId) ||
      r.ownerAcknowledged!==true||
      !Number.isSafeInteger(r.updatedAt) || (r.updatedAt as number)<1)
     invalid("Operator activation record is corrupt; no identity reset was performed.","STORAGE_CORRUPT");
@@ -56,15 +55,19 @@ function ackValid(value:unknown):value is ActivationAcknowledgment {
 }
 export class ExtensionActivation {
   private queue:Promise<unknown>=Promise.resolve();
-  constructor(private readonly store:KeyValueStore) {}
+  private transitioning=false;
+  constructor(private readonly store:KeyValueStore,
+    private readonly invalidateStorage:()=>void=()=>undefined) {}
   async status():Promise<ActivationView>{
     const state=readRecord(await this.store.get(ACTIVATION_KEY));
     const identity=await this.store.get<unknown>(INSTALLATION_KEY);
-    if(identity!==undefined && (typeof identity!=="string"||!ID.test(identity)))
+    if(identity!==undefined&&!isRetainedUuidText(identity))
       invalid("Extension installation identity is corrupt.","STORAGE_CORRUPT");
     if(state && identity!==state.installationId)
       invalid("Extension installation identity changed or was lost; no replacement was generated.",
         "ACTIVATION_IDENTITY_MISMATCH");
+    if((identity!==undefined&&!isCanonicalUuid(identity,4))||(state&&!isCanonicalUuid(state.intentId,4)))
+      return {revision:state?.revision??0,enabled:false,hasInstallationId:typeof identity==='string',mode:'MIGRATION_REQUIRED'};
     return {
       revision:state?.revision??0,
       enabled:state?.enabled??false,
@@ -73,11 +76,15 @@ export class ExtensionActivation {
     };
   }
   async assertActive():Promise<string>{
+    if(this.transitioning)invalid("Firefox extension activation change is settling.");
     const status=await this.status();
+    if(status.mode==='MIGRATION_REQUIRED')
+      invalid('The retained installation identity requires authenticated migration.','IDENTITY_MIGRATION_REQUIRED');
     if(!status.enabled)
       invalid("Firefox extension controller is not owner-activated.");
     const identity=await this.store.get<string>(INSTALLATION_KEY);
-    if(!identity||!ID.test(identity))
+    if(this.transitioning)invalid("Firefox extension activation change is settling.");
+    if(!isCanonicalUuid(identity,4))
       invalid("Owner-activated extension identity is absent.","ACTIVATION_IDENTITY_MISMATCH");
     return identity;
   }
@@ -105,7 +112,7 @@ export class ExtensionActivation {
   private async commit(intent:"activate"|"deactivate",
     expectedRevision:number,intentId:string,ack?:unknown):Promise<ActivationView>{
     if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0||
-       expectedRevision>1_000_000||!ID.test(intentId))
+       expectedRevision>1_000_000||!isCanonicalUuid(intentId,4))
       invalid("Invalid activation revision or idempotency key.","INVALID_INPUT");
     const before=readRecord(await this.store.get(ACTIVATION_KEY));
     if(before?.intentId===intentId) {
@@ -118,6 +125,9 @@ export class ExtensionActivation {
     if(intent==="activate"&&!ackValid(ack))
       invalid("Fresh-pairing and old-writer acknowledgements were not all accepted.");
     let installationId=await this.store.get<unknown>(INSTALLATION_KEY);
+    if((installationId!==undefined&&!isCanonicalUuid(installationId,4))||
+        (before&&!isCanonicalUuid(before.intentId,4)))
+      invalid('The retained installation identity requires authenticated migration.','IDENTITY_MIGRATION_REQUIRED');
     if(before) {
       if(installationId!==before.installationId)
         invalid("Previous installation identity changed or disappeared.",
@@ -128,7 +138,7 @@ export class ExtensionActivation {
     }
     if(intent==="deactivate"&&!before)
       return this.status();
-    if(typeof installationId!=="string"||!ID.test(installationId))
+    if(!isCanonicalUuid(installationId,4))
       invalid("Installation identity is unavailable or malformed.",
         "ACTIVATION_IDENTITY_MISMATCH");
     const next:ActivationRecord={
@@ -138,7 +148,11 @@ export class ExtensionActivation {
       installationId,intentId,ownerAcknowledged:true,
       updatedAt:Date.now(),
     };
-    await this.publishVerified(ACTIVATION_KEY,next);
+    this.transitioning=true;
+    try {
+      this.invalidateStorage();
+      await this.publishVerified(ACTIVATION_KEY,next);
+    } finally { this.transitioning=false; }
     return this.status();
   }
   private async publishVerified<T>(key:string,value:T):Promise<void>{

@@ -3,9 +3,13 @@ import test from 'node:test';
 import { executeDevelopment, type DevelopmentContext } from '../../apps/extension/src/development-v2.js';
 import { NativeAdapter } from '../../apps/extension/src/adapter.js';
 import { FilesystemV2, type FilesystemCallScope } from '../../apps/extension/src/filesystem-v2.js';
-import { BrowserError, bytesToBase64, digest } from '../../apps/extension/src/native-types.js';
+import { BrowserError, bytesToBase64, digest, type KeyValueStore } from '../../apps/extension/src/native-types.js';
 import { MemoryStore } from '../../apps/extension/src/storage.js';
+import { BoundObjectStore } from '../../apps/extension/src/binding-storage.js';
+import { chunkBytes } from '../../apps/extension/src/transfer-state.js';
 import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
+import { retainSegmentPermit } from '../../apps/extension/src/segment-invocation.js';
+import type {ResultPublication} from '../../packages/contracts/src/operations-v2.js';
 
 async function fixture(n = 4, store = new MemoryStore()) {
   let pjs = 'output\n  line\n';
@@ -62,6 +66,73 @@ test('panel reads and metadata list use zero unrelated native content reads', as
   await assert.rejects(f.filesystem.list({directories: ['src'], limit: 10, cursor: metadata.nextCursor!}, f.scope), expectCode('STALE_REVISION'));
 });
 
+test('REM-R31 listing pins the verified snapshot cursor and preserves an existing legacy cursor',async()=>{
+  const f=await fixture(1);
+  await f.filesystem.run('write',{files:[{path:'scratch/a.txt',encoding:'utf8',content:'A',ifAbsent:true},
+    {path:'scratch/b.txt',encoding:'utf8',content:'B',ifAbsent:true}]},f.scope);
+  const query={directories:['scratch'],limit:1};
+  const old=await f.filesystem.list(query,f.scope);
+  assert.match(old.nextCursor??'',/^[a-f0-9]{64}\|scratch\/a\.txt$/);
+  const local=await f.vfs.localView();
+  assert.ok(local.manifestDigest);
+  let manifestDigest=local.manifestDigest,calls=0;
+  const scope={...f.scope,operationId:crypto.randomUUID()};
+  (f.store as KeyValueStore).snapshotBindingManifest=async(prefix,request)=>{
+    assert.equal(prefix,f.vfs.scope?.epochPrefix);
+    assert.equal(request.operationId,scope.operationId);
+    assert.deepEqual(request.query,query);
+    calls++;
+    return {manifestDigest,revision:local.revision,afterExists:request.after===''||request.after==='scratch/a.txt',
+      files:local.files.filter(file=>file.path>request.after)};
+  };
+  const legacy=await f.filesystem.list({...query,cursor:old.nextCursor!},scope);
+  assert.deepEqual(legacy.files,[local.files.find(file=>file.path==='scratch/b.txt')!]);
+  assert.equal(calls,0);
+  const current=await f.filesystem.list(query,scope);
+  assert.match(current.nextCursor??'',/^v1:[a-f0-9]{64}\|scratch\/a\.txt$/);
+  assert.deepEqual(current.files,old.files);
+  assert.deepEqual(await f.filesystem.list({...query,cursor:current.nextCursor!},scope),legacy);
+  assert.equal(calls,2);
+  manifestDigest='v1:'+'0'.repeat(64);
+  await assert.rejects(f.filesystem.list({...query,cursor:current.nextCursor!},scope),{code:'STALE_REVISION'});
+});
+
+test('REM-R31 a private Base64 read pins one manifest without loading it into the editor',async t=>{
+  const f=await fixture(0);
+  const path='scratch/target';
+  await f.filesystem.run('write',{files:[{path,encoding:'base64',content:'AQID',ifAbsent:true}]},f.scope);
+  const local=await f.vfs.localView();
+  const {manifestDigest,revision}=local;
+  assert.ok(manifestDigest);
+  t.mock.method(f.vfs,'localView',async()=>{throw new Error('Editor loaded a complete manifest.');});
+  const scope={...f.scope,operationId:crypto.randomUUID()};
+  let observed:string[]=[];
+  let replace=false;
+  (f.store as KeyValueStore).readCurrentBindingRange=async(prefix,request)=>{
+    assert.equal(prefix,f.vfs.scope?.epochPrefix);
+    assert.equal(request.operationId,scope.operationId);
+    assert.equal(request.expectedLocalRevision,revision.value);
+    observed.push(request.path);
+    if(request.path==='scratch/missing'){
+      assert.equal(request.manifestDigest,undefined);
+      return {manifestDigest,revision,file:{error:{code:'FILE_NOT_FOUND',message:'Binding-local file does not exist.'}}};
+    }
+    assert.equal(request.manifestDigest,manifestDigest);
+    const file=await local.readRange(path,request.offset,request.length);
+    return {manifestDigest:replace?'v1:'+'0'.repeat(64):manifestDigest,revision,file};
+  };
+  const args={expectedLocalRevision:revision.value,files:[{path:'scratch/missing',encoding:'base64' as const},
+    {path,encoding:'base64' as const,range:{unit:'bytes' as const,offset:1,length:2}}]};
+  const actual=await f.filesystem.read(args,scope);
+  assert.deepEqual(actual.files,[{path:'scratch/missing',error:{code:'FILE_NOT_FOUND',message:'Binding-local file does not exist.'}},
+    {path,encoding:'base64',content:'AgM=',totalBytes:3,returnedBytes:2,offset:1,sha256:await digest(Uint8Array.of(1,2,3)),next:null}]);
+  assert.deepEqual(actual.localRevision,revision);
+  assert.deepEqual(observed,['scratch/missing',path]);
+  replace=true;observed=[];
+  await assert.rejects(f.filesystem.read(args,scope),{code:'STALE_REVISION'});
+  assert.deepEqual(observed,['scratch/missing',path]);
+});
+
 test('long minified lines continue with digest and same-size edits invalidate the requested range', async () => {
   const f = await fixture();
   f.edit('λ'.repeat(90_000));
@@ -72,6 +143,50 @@ test('long minified lines continue with digest and same-size edits invalidate th
   const stale = await f.filesystem.read({files: [{path: 'main.pjs', range: page.next, ifSha256: page.sha256}]}, f.scope);
   assert.ok(stale.files[0] && 'error' in stale.files[0]);
   assert.equal(stale.files[0].error?.code, 'STALE_REVISION');
+});
+
+test('REM-R31 Base64 byte ranges verify only intersecting chunks and keep the original manifest reader',async()=>{
+  class ObservedStore extends MemoryStore {
+    chunkReads:string[]=[];
+    override async get<T>(key:string):Promise<T|undefined>{
+      if(key.includes(':chunk:'))this.chunkReads.push(key);
+      return super.get<T>(key);
+    }
+  }
+  const store=new ObservedStore();
+  const f=await fixture(0,store);
+  const objects=new BoundObjectStore(store,f.vfs.scope!,f.vfs.maxBytes);
+  const file=new Uint8Array(16*1024*1024);
+  for(let offset=0;offset<file.length;offset+=chunkBytes)file.fill(offset/chunkBytes,offset,offset+chunkBytes);
+  const path='scratch/target';
+  const contents=Object.fromEntries(Array.from({length:998},(_,index)=>['scratch/file-'+index,'']));
+  contents[path]=bytesToBase64(file);
+  contents['scratch/unrelated']=bytesToBase64(new Uint8Array(256*1024).fill(231));
+  await objects.put('local',new TextEncoder().encode(JSON.stringify({version:1,files:contents,lastHash:'',generation:1})));
+  const sha256=await digest(file),offset=chunkBytes-2;
+  const args={files:[{path,encoding:'base64',range:{unit:'bytes',offset,length:5},ifSha256:sha256}]} as const;
+  store.chunkReads=[];
+  const first=await f.filesystem.run('read',args,f.scope) as {files:Record<string,unknown>[]};
+  assert.deepEqual(first.files[0],{path,encoding:'base64',sha256,totalBytes:file.length,returnedBytes:5,offset,
+    content:bytesToBase64(file.subarray(offset,offset+5)),next:{unit:'bytes',offset:offset+5,length:chunkBytes,ifSha256:sha256}});
+  const addresses=await Promise.all([0,chunkBytes].map(start=>digest(file.subarray(start,start+chunkBytes))));
+  assert.deepEqual(store.chunkReads,addresses.map(address=>`${f.vfs.prefix}:chunk:${address}:${chunkBytes}`));
+
+  const rootKey=f.vfs.prefix+':root:local';
+  const retained=await store.get<{manifestDigest:string;fields:{generation:number}}>(rootKey);
+  assert.match(retained?.manifestDigest??'',/^v1:[a-f0-9]{64}$/);
+  store.chunkReads=[];
+  await store.set(rootKey,{...retained,fields:{...retained!.fields,generation:2}});
+  const corrupt=await f.filesystem.run('read',args,f.scope) as {files:{error:{code:string}}[]};
+  assert.equal(corrupt.files[0]?.error.code,'STORAGE_CORRUPT');
+  assert.deepEqual(store.chunkReads,[]);
+
+  const {manifestDigest:_,...legacy}=retained!;
+  await store.set(rootKey,legacy);
+  const compatible=await f.filesystem.run('read',args,f.scope) as {files:Record<string,unknown>[]};
+  assert.deepEqual(compatible.files,first.files);
+  assert.equal(store.chunkReads.length,Math.ceil(file.length/chunkBytes));
+  assert.deepEqual(await store.get(rootKey),legacy);
 });
 
 test('exact multi-file preflight, zero-byte scratch and protected native rename', async () => {
@@ -91,6 +206,62 @@ test('exact multi-file preflight, zero-byte scratch and protected native rename'
   assert.equal(f.files.has('f0.bin'), false);
   assert.deepEqual(f.files.get('replacement.bin'), source);
   assert.equal(f.permits(), 2);
+});
+
+test('REM-R08 native publication rechecks the segment immediately after the durable dispatch await',async t=>{
+  let monotonic=0,delay=0;
+  const wall=Date.now();
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>monotonic);
+  class DelayedDispatchStore extends MemoryStore {
+    override async set<T>(key:string,value:T):Promise<void>{
+      await super.set(key,value);
+      if(key.includes(':journal:')&&value&&typeof value==='object'&&'state' in value&&value.state==='DISPATCHED')
+        monotonic+=delay;
+    }
+  }
+  for(delay of [4_999,5_000,5_001]){
+    const f=await fixture(1,new DelayedDispatchStore());
+    let permits=0;
+    const scope={...f.scope,authorizePublication:async()=>{
+      permits++;
+      const now=Date.now();
+      return retainSegmentPermit({issuedAt:now,expiresAt:now+5_000},()=>{},()=>false);
+    }};
+    const result=f.filesystem.run('write',{files:[{path:'src/segment.bin',encoding:'utf8',content:'fixture',ifAbsent:true}]},scope);
+    if(delay<5_000)await result;
+    else await assert.rejects(result,expectCode('TIMEOUT'));
+    assert.equal(permits,1);
+    assert.equal(f.files.has('segment.bin'),delay<5_000);
+    const journals=(await f.store.list()).filter(key=>key.includes(':journal:'));
+    assert.equal(journals.length,1);
+    assert.equal((await f.store.get<{state:string}>(journals[0]!))?.state,delay<5_000?'SUCCEEDED':'REJECTED');
+  }
+});
+
+test('REM-R08 expired scratch publication leaves staged bytes and the original pointer',async t=>{
+  let monotonic=0,armed=false;
+  t.mock.method(performance,'now',()=>monotonic);
+  class DelayedPointerStore extends MemoryStore {
+    override async get<T>(key:string):Promise<T|undefined>{
+      const value=await super.get<T>(key);
+      if(armed&&key.endsWith(':root:local')){armed=false;monotonic+=5000;}
+      return value;
+    }
+  }
+  const f=await fixture(1,new DelayedPointerStore({atomicBindingRoots:true}));
+  const previous=(await f.vfs.localView()).revision.value;
+  const scope={...f.scope,authorizePublication:async()=>{
+    assert.ok((await f.store.list()).some(key=>key.includes(':stage:')));
+    const now=Date.now();
+    armed=true;
+    return retainSegmentPermit({issuedAt:now,expiresAt:now+5000},()=>{},()=>false);
+  }};
+  await assert.rejects(f.filesystem.run('write',{files:[{path:'scratch/segment.txt',encoding:'utf8',content:'fixture',ifAbsent:true}]},scope),
+    expectCode('TIMEOUT'));
+  assert.equal((await f.vfs.localView()).revision.value,previous);
+  assert.equal((await f.vfs.localView()).files.length,0);
+  assert.ok((await f.store.list()).some(key=>key.includes(':stage:')));
 });
 
 test('binary transfer retry is scoped, exact and cannot commit twice', async () => {
@@ -147,6 +318,63 @@ const operation = (base: FilesystemCallScope, operationId: string): FilesystemCa
   operationId, operationKey: `k2.${Date.now()}.${crypto.randomUUID()}`});
 const emptyStart = async (path: string) => ({mode: 'start', path, totalBytes: 0,
   sha256: await digest(new Uint8Array()), encoding: 'base64', ifAbsent: true});
+
+test('REM-R30 the original transfer expires after chunk quota reads despite a backward wall jump',async t=>{
+  let wall=Date.now(),elapsed=0;
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>elapsed);
+  const f=await fixture(0);
+  const bytes=Uint8Array.of(42);
+  const {transferId,expiresAt}=await f.filesystem.run('write',{mode:'start',path:'scratch/expiring.bin',
+    totalBytes:bytes.length,sha256:await digest(bytes),encoding:'base64',ifAbsent:true},operation(f.scope,'start')) as
+    {transferId:string;expiresAt:number};
+  const stem=`${f.vfs.prefix}:transfer:${transferId}`;
+  const initial=await f.store.get(stem+':meta');
+  t.mock.method(f.vfs,'assertLocalRoom',async()=>{
+    elapsed+=600_000;
+    wall-=300_000;
+  });
+  const chunk={mode:'chunk',transferId,offset:0,data:bytesToBase64(bytes)};
+  await assert.rejects(f.filesystem.run('write',chunk,operation(f.scope,'late-chunk')),expectCode('RESULT_EXPIRED'));
+  assert.equal(await f.store.get(stem+':chunk:0'),undefined);
+  assert.deepEqual(await f.store.get(stem+':meta'),initial);
+  wall=expiresAt;
+  assert.deepEqual(await f.filesystem.run('write',{mode:'abort',transferId},operation(f.scope,'abort')),{aborted:true});
+  assert.equal((await f.store.get<{state:string;expiresAt:number}>(stem+':meta'))?.expiresAt,expiresAt);
+});
+
+test('REM-R30 expiry after durable native dispatch leaves an exact rejection with no native setter',async t=>{
+  let wall=Date.now(),elapsed=0,permitIssued=false,invocations=0;
+  t.mock.method(Date,'now',()=>wall);
+  t.mock.method(performance,'now',()=>elapsed);
+  class DelayedDispatchStore extends MemoryStore {
+    override async set<T>(key:string,value:T):Promise<void>{
+      await super.set(key,value);
+      if(key.includes(':journal:')&&value&&typeof value==='object'&&'state' in value&&value.state==='DISPATCHED'){
+        assert.ok(permitIssued);
+        elapsed+=10;
+        wall-=300_000;
+      }
+    }
+  }
+  const f=await fixture(0,new DelayedDispatchStore());
+  const {transferId,expiresAt}=await f.filesystem.run('write',await emptyStart('src/expiring.bin'),operation(f.scope,'start')) as
+    {transferId:string;expiresAt:number};
+  wall=expiresAt-10;
+  const first={...operation(f.scope,'first-commit'),authorizePublication:async()=>{
+    permitIssued=true;
+    return retainSegmentPermit({issuedAt:wall,expiresAt:wall+5_000},()=>{},()=>false,{onConsume:()=>invocations++});
+  }};
+  const commit={mode:'commit',transferId};
+  await assert.rejects(f.filesystem.run('write',commit,first),expectCode('RESULT_EXPIRED'));
+  const meta=await f.store.get<{state:string;expiresAt:number;commit:{operationId:string}}>(`${f.vfs.prefix}:transfer:${transferId}:meta`);
+  assert.equal(meta?.state,'REJECTED');
+  assert.equal(meta?.expiresAt,expiresAt);
+  assert.equal(meta?.commit.operationId,first.operationId);
+  assert.equal(invocations,0);
+  assert.equal(f.files.has('expiring.bin'),false);
+  await assert.rejects(f.filesystem.run('write',commit,operation(f.scope,'later-commit')),expectCode('RESULT_EXPIRED'));
+});
 
 test('F02 start metadata acknowledgement loss returns the exact stable transfer handle', async () => {
   const store = new TransferFaultStore();
@@ -340,17 +568,42 @@ test('F02 chunk retry adopts exact durable bytes after lost metadata and rejects
 });
 
 
+test('REM-R12 grouped native commit remains verified after its terminal journal write fails',async()=>{
+  const store=new TransferFaultStore(),f=await fixture(1,store);
+  const path='src/f0.bin',before=await f.vfs.snapshot(),after=Uint8Array.of(7,8,9);
+  let terminalFailures=0;
+  store.fault=(key,value)=>{
+    if(key.includes(':journal:')&&(value as {state?:unknown}).state==='SUCCEEDED'){
+      terminalFailures++;
+      return 'before';
+    }
+  };
+  const group=await f.filesystem.publishCoherent([{tool:'write',args:{
+    expectedSourceRevision:before.nativeRevision,
+    files:[{path,encoding:'base64',content:bytesToBase64(after),ifSha256:await digest(before.files[path]!)}],
+  }}],f.scope,async()=>undefined);
+  assert.equal(terminalFailures,1);
+  assert.equal(f.permits(),1);
+  assert.deepEqual(f.files.get('f0.bin'),after);
+  assert.equal(group.kind,'published');
+  if(group.kind!=='published')throw Error('The publication must retain its observed effects.');
+  assert.equal(group.result.status,'PARTIAL');
+  assert.deepEqual(group.progress,{state:'COMMITTED_VERIFIED',committed:[path],uncertain:[],revision:(await f.vfs.snapshot()).revision});
+});
+
 test('FETCH-002 native and scratch retrieval preflight and one guarded publication', async()=>{
   const f=await fixture(1);
   await f.store.set('perch:fetch-approved-hosts',['example.com']);
   const calls:string[]=[],permits:string[]=[];
+  let publicationProof:ResultPublication|undefined;
   const context:DevelopmentContext={
     envelope:{version:2,operationId:'fetch-native',operationKey:'k2.'+Date.now()+'.'+crypto.randomUUID(),
       target:'w2.fixture.1.1',workspaceId:'fixture',bindingRevision:1,tabInstanceId:'tab',assignmentGeneration:1,bindingGeneration:1,epoch:1,
       grantId:'grant',connectorId:'connector',policyRevision:1,permissionRevision:1,deadlineMs:Date.now()+30000,
-      tool:'fetch_url',args:{requests:[]},permissions:['FETCH_PUBLIC','WRITE_SOURCE'],traceId:'trace'},
+      tool:'fetch_url',args:{requests:[]},permissions:['FETCH_PUBLIC','READ_SOURCE','WRITE_SOURCE'],traceId:'trace',resultPublicationVersion:1},
     vfs:f.vfs,signal:new AbortController().signal,assertCurrent:async()=>undefined,
-    permit:async kind=>{permits.push(kind);},recordStep:async()=>undefined,
+    permit:async (kind,_digest,action)=>{permits.push(kind);if(kind==='source-publication')publicationProof=action?.resultPublication;},
+    recordStep:async()=>undefined,
     additional:async()=>{throw Error('unexpected');},
   };
   const request=(path:string)=>({url:'https://example.com/data',path,ifAbsent:true});
@@ -375,6 +628,8 @@ test('FETCH-002 native and scratch retrieval preflight and one guarded publicati
   assert.deepEqual(f.files.get('fetched.bin'),Uint8Array.of(0,255,1));
   assert.deepEqual(await (await f.vfs.localView()).read('scratch/fetched.bin'),Uint8Array.of(0,255,1));
   assert.deepEqual(permits,['public-get','public-get','source-publication']);
+  const hash=await digest(Uint8Array.of(0,255,1));
+  assert.deepEqual(publicationProof,{writes:[['src/fetched.bin',hash],['scratch/fetched.bin',hash]]});
 });
 
 

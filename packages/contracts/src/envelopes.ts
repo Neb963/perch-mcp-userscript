@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from 'zod/v4';
 import { errorCodes } from './errors.js';
 import { permissions } from './legacy-tools.js';
 
@@ -46,7 +46,7 @@ export const requestEnvelopeSchema = z.object({
   tabInstanceId: opaqueId,
   deadlineMs: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   tool: z.string().min(1).max(128),
-  args: z.record(z.unknown()),
+  args: z.record(z.string(),z.unknown()),
   // Server-authorized ceiling for parent and all child calls, never a model argument.
   permissions: z.array(z.enum(permissions)).max(permissions.length),
   expectedRevision: sourceRevision.optional(),

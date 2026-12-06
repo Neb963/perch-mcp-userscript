@@ -1,6 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 
 const scope=(...paths:string[])=>execFileSync(process.execPath,['scripts/verification-scope.mjs'],{
   input:paths.length?paths.join('\0')+'\0':'',encoding:'utf8'
@@ -24,4 +27,30 @@ test('CI scopes only verified documentation and knowledge package paths',()=>{
     assert.equal(scope('todo.md',path),'full',path);
   }
   assert.equal(scope(),'full');
+});
+
+test('REM-R73 targeted, failed, cancelled and changed-tree checkpoints cannot qualify a release', () => {
+  const directory=mkdtempSync(join(tmpdir(),'perch-qualification-marker-'));
+  const path=join(directory,'full-qualification.json');
+  const base={schemaVersion:1,scope:'full',result:'PASS',repository:'fixture/perch',runId:'19',
+    sourceCommit:'a'.repeat(40),sourceTree:'b'.repeat(40)};
+  const check=()=>spawnSync(process.execPath,['scripts/qualification-marker.mjs','check',path,
+    base.repository,base.runId,base.sourceCommit,base.sourceTree],{encoding:'utf8'}).status;
+  try {
+    writeFileSync(path,JSON.stringify(base));
+    assert.equal(check(),0);
+    for(const invalid of [{scope:'docs'},{scope:'knowledge'},{scope:'artifact'},{result:'FAIL'},
+      {result:'CANCELLED'},{runId:'18'},{sourceCommit:'c'.repeat(40)},{sourceTree:'c'.repeat(40)}]){
+      writeFileSync(path,JSON.stringify({...base,...invalid}));
+      assert.notEqual(check(),0);
+    }
+    const workflow=readFileSync('.github/workflows/verify-userscript.yml','utf8');
+    assert.match(workflow,/\n  merge_group:\n  push:\n    branches: \[main\]/);
+    assert.match(workflow,/name: Full release qualification\n    needs: verify\n    if: \$\{\{ !cancelled\(\) \}\}/);
+    assert.match(workflow,/Provision pinned Firefox Developer Edition\n        if: .*artifacts\.outcome == 'success'.*inputs\.qualification == true/);
+    assert.match(workflow,/Packaged Firefox browser conformance.*\n        if: .*firefox\.outcome == 'success'.*inputs\.qualification == true/);
+    assert.match(workflow,/Publish conformance evidence\n        if: \$\{\{ !cancelled\(\)/);
+  } finally {
+    rmSync(directory,{recursive:true,force:true});
+  }
 });

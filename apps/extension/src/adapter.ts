@@ -1,4 +1,8 @@
-import { BrowserError, canonicalPath, copyArrayBuffer, equalBytes, equalIdentity, snapshotRevision, utf8, type CapabilityReport, type FileWrite, type MutationResult, type NativeIdentity, type NativeSnapshot } from './native-types.js';
+import { BrowserError, canonicalPath, copyArrayBuffer, encodeSourceText, equalBytes, equalIdentity, snapshotRevision, type CapabilityReport, type FileWrite, type MutationResult, type NativeIdentity, type NativeSnapshot } from './native-types.js';
+import { ToolError } from '../../../packages/contracts/src/errors.js';
+import { assertNoFilePathConflicts, assertNoPathCollisions } from '../../../packages/contracts/src/paths.js';
+import { normalizeSourceManifest } from '../../../packages/contracts/src/source-manifest.js';
+import { nativeManifestJson } from './native-manifest-evidence.js';
 interface TextEditor { state?: {readOnly?:unknown}; getValue(): unknown; setValue(value: string): unknown; isClean?(): unknown }
 interface SrcState { ready(): unknown; idle?(): unknown; list(): unknown; readFile(path: string): unknown; writeFile(path: string, bytes: unknown): unknown; deleteFile(path: string): unknown; getDraftId(): unknown; isDirty?(): unknown; hasPending?(): unknown }
 interface NativePage { Uint8Array?: Uint8ArrayConstructor; userOwnsThisGenerator?:unknown; userCanSaveThisGenerator?:unknown; generatorPublicId?:unknown; app?: { data?: { generator?: { id?: unknown; name?: unknown; publicId?: unknown } }; saveGenerator?: () => unknown; userOwnsThisGenerator?: unknown; userCanSaveThisGenerator?: unknown }; modelTextEditor?: TextEditor; outputTemplateEditor?: TextEditor; srcState?: SrcState; currentInterfaceMode?: unknown; __editorReady?: unknown; __draftChoiceSettled?: unknown; perchanceSaveState?: unknown; __generatorIdentityTransition?: unknown; __draftHandoffClosed?:unknown; editorCollabInitialSyncIsPending?:unknown; __collabRoomFailed?:unknown; yjsProvider?:unknown; aiAgentActivityState?:()=>unknown; __aiGeneratorGuard?:{blocked?:()=>unknown}; editor?: { handleReloadButtonClick?: () => unknown }; editorUndoManagers?: Record<string, { undo?: () => unknown; redo?: () => unknown }> }
@@ -12,6 +16,7 @@ export interface SaveContext {
   readSavedSnapshot(): Promise<NativeSnapshot>;
   /** Durable dispatch fence, persisted before invoking native Save. */
   onDispatch?(): Promise<void>;
+  beforeInvoke?(): void;
   receipt?: { status: string };
 }
 /** The live adapter observed a stop after the journal fence but before calling native code. */
@@ -98,7 +103,7 @@ export async function nativeBytes(
       }
     } catch { /* Keep the verified fail-closed result below. */ }
   }
-  if (typeof value === 'string') return verify(utf8.encode(value));
+  if (typeof value === 'string') return verify(encodeSourceText(value));
   if (value && typeof value === 'object' && 'arrayBuffer' in value && typeof value.arrayBuffer === 'function') {
     const buffer: unknown = await value.arrayBuffer();
     if (buffer !== value && depth === 0) return nativeBytes(buffer, pageUint8Array, manifestLength, depth + 1);
@@ -264,72 +269,73 @@ export class NativeAdapter {
     await src.ready();
     if (src.idle) await src.idle();
     const files: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>;
-    files['main.pjs'] = utf8.encode(boundedString(this.page.modelTextEditor!.getValue())); files['index.html'] = utf8.encode(boundedString(this.page.outputTemplateEditor!.getValue()));
-    const listing = await src.list(); let paths: string[];
-    const listArray = Array.isArray(listing);
-    if (listArray) {
-      const len = listing.length;
-      if (len > 1000) throw new BrowserError('LIMIT_EXCEEDED', 'Native source manifest exceeds 1000 files.');
-      paths = [];
-      for (let i = 0; i < len; i++) {
-        const row = (listing as unknown[])[i] as { path?: unknown } | unknown;
-        if (typeof row === 'string') paths.push(row);
-        else if (row && typeof row === 'object' && typeof (row as { path?: unknown }).path === 'string')
-          paths.push((row as { path: string }).path);
-        else throw new BrowserError('UNSUPPORTED_INTERFACE', 'Unrecognized native src manifest row.');
-      }
+    files['main.pjs']=encodeSourceText(boundedString(this.page.modelTextEditor!.getValue()));
+    files['index.html']=encodeSourceText(boundedString(this.page.outputTemplateEditor!.getValue()));
+    const listing=await this.nativeManifest();
+    let total=files['main.pjs'].length+files['index.html'].length;
+    for(const entry of listing){
+      const bytes=await nativeBytes(await src.readFile(entry.path.slice(4)),this.page.Uint8Array,entry.bytes??undefined);
+      total+=bytes.length;
+      if(total>(this.options.maxSnapshotBytes??64*1024*1024))
+        throw new BrowserError('QUOTA_EXCEEDED','Native source exceeds configured local snapshot budget.');
+      files[entry.path]=bytes;
     }
-    else if (listing && typeof listing === 'object') paths = Object.keys(listing); else throw new BrowserError('UNSUPPORTED_INTERFACE', 'Unrecognized native src manifest.');
-    if (paths.length > 1000) throw new BrowserError('LIMIT_EXCEEDED', 'Native source manifest exceeds 1000 files.'); let total = files['main.pjs'].length + files['index.html'].length;
-    const seen = new Set<string>();
-    for (const relativePath of paths.sort()) { const path = canonicalPath(`src/${relativePath}`); if (seen.has(path.toLowerCase())) throw new BrowserError('PATH_DENIED', 'Native source paths collide by case.'); seen.add(path.toLowerCase()); const entry = !listArray && listing && typeof listing === 'object' ? (listing as Record<string,unknown>)[relativePath] : undefined;
-      const declared = entry && typeof entry === 'object' && !Array.isArray(entry)
-        ? (entry as {size?:unknown}).size : undefined;
-      const expectedLength = typeof declared === 'number' && Number.isSafeInteger(declared) && declared >= 0 ? declared : undefined;
-      const bytes = await nativeBytes(await src.readFile(relativePath), this.page.Uint8Array, expectedLength); total += bytes.length; if (total > (this.options.maxSnapshotBytes ?? 64 * 1024 * 1024)) throw new BrowserError('QUOTA_EXCEEDED', 'Native source exceeds configured local snapshot budget.'); files[path] = bytes; }
-    const afterListing = await src.list();
-    if (JSON.stringify(listing) !== JSON.stringify(afterListing)) throw new BrowserError('STALE_REVISION', 'Native src manifest changed during snapshot.');
-    for (const relativePath of paths) if (!equalBytes(files[`src/${relativePath}`]!, await nativeBytes(await src.readFile(relativePath), this.page.Uint8Array, files[`src/${relativePath}`]!.length))) throw new BrowserError('STALE_REVISION', 'Native src bytes changed during snapshot.');
+    if(JSON.stringify(listing)!==JSON.stringify(await this.nativeManifest()))
+      throw new BrowserError('STALE_REVISION','Native src manifest changed during snapshot.');
+    for(const {path} of listing){
+      const expected=files[path]!;
+      if(!equalBytes(expected,await nativeBytes(await src.readFile(path.slice(4)),this.page.Uint8Array,expected.length)))
+        throw new BrowserError('STALE_REVISION','Native src bytes changed during snapshot.');
+    }
     const afterIdentity = await this.assertIdentity(); if (!equalIdentity(identity, afterIdentity)) throw new BrowserError('BINDING_MISMATCH', 'Identity changed while reading source.');
     // Re-read panels after asynchronous src reads; never return a knowingly mixed panel revision.
-    if (!equalBytes(files['main.pjs'], utf8.encode(boundedString(this.page.modelTextEditor!.getValue()))) || !equalBytes(files['index.html'], utf8.encode(boundedString(this.page.outputTemplateEditor!.getValue())))) throw new BrowserError('STALE_REVISION', 'Editor changed during source snapshot.');
+    if (!equalBytes(files['main.pjs'], encodeSourceText(boundedString(this.page.modelTextEditor!.getValue()))) || !equalBytes(files['index.html'], encodeSourceText(boundedString(this.page.outputTemplateEditor!.getValue())))) throw new BrowserError('STALE_REVISION', 'Editor changed during source snapshot.');
     return { identity, files, revision: await snapshotRevision(identity, files), dirty: this.dirty(), saveState: typeof this.page.perchanceSaveState === 'string' ? this.page.perchanceSaveState : 'unknown' };
   }
   private async nativeManifest() {
-    const src = this.page.srcState!;
-    const raw = await src.list();
-    let listing: unknown[] = [];
-    if (Array.isArray(raw)) {
-      if (raw.length > 1000) throw new BrowserError('LIMIT_EXCEEDED', 'Native source manifest exceeds 1000 files.');
-      for (let i = 0; i < raw.length; i++) listing.push((raw as unknown[])[i]);
-    } else if (raw && typeof raw === 'object') {
-      listing = Object.entries(raw).map(([path, value]) => ({
-        path, size: value && typeof value === 'object' ? (value as {size?: unknown}).size : undefined,
-      }));
-    } else {
-      throw new BrowserError('UNSUPPORTED_INTERFACE', 'Unrecognized native src manifest.');
-    }
-    if (listing.length > 1000) throw new BrowserError('LIMIT_EXCEEDED', 'Native source manifest exceeds 1000 files.');
-    const seen = new Set<string>();
-    const rows = listing.map((item) => {
-      const row = typeof item === 'string' ? {path: item, size: undefined} : item as {path?: unknown; size?: unknown};
-      if (!row || typeof row.path !== 'string')
-        throw new BrowserError('UNSUPPORTED_INTERFACE', 'Unrecognized native src manifest row.');
-      const path = canonicalPath('src/' + row.path);
-      const lower = path.toLowerCase();
-      if (seen.has(lower)) throw new BrowserError('PATH_DENIED', 'Native source paths collide by case.');
-      seen.add(lower);
-      const bytes = typeof row.size === 'number' && Number.isSafeInteger(row.size) && row.size >= 0 ? row.size : null;
-      return {path, bytes, sha256: null};
-    }).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-    for (const path of seen) {
-      const parts = path.split('/');
-      for (let i = 2; i < parts.length; i++) {
-        if (seen.has(parts.slice(0, i).join('/')))
-          throw new BrowserError('PATH_DENIED', 'Native manifest has a file/directory collision.');
+    const raw=await this.page.srcState!.list();
+    try {return normalizeSourceManifest(raw);}
+    catch(error){if(error instanceof ToolError)throw new BrowserError(error.code,error.message,error.recovery);throw error;}
+  }
+  /** Operator-only raw listing evidence. This does not read files or produce
+   * a verified revision, and these bytes never enter the write protocol. */
+  async inspectMalformedManifest():Promise<{schemaVersion:1;identity:NativeIdentity;code:string;manifestJson:string}>{
+    const timeout=AbortSignal.timeout(10_000);
+    let cancel:(()=>void)|undefined;
+    const expired=new Promise<never>((_,reject)=>{
+      cancel=()=>reject(new BrowserError('NATIVE_READ_TIMEOUT','The native manifest did not settle within the inspection window.'));
+      timeout.addEventListener('abort',cancel,{once:true});
+    });
+    const observe=async()=>{
+      const report=await this.probe();
+      if(!report.ready||!report.identity||await this.ownership()!==true)
+        throw new BrowserError('SCOPE_DENIED','Open the owned native editor before inspecting its manifest.');
+      const identity=await this.assertIdentity(),src=this.page.srcState!;
+      timeout.throwIfAborted();
+      await src.ready();
+      timeout.throwIfAborted();
+      if(src.idle)await src.idle();
+      timeout.throwIfAborted();
+      if(this.page.srcState!==src||!equalIdentity(report.identity,identity)||!equalIdentity(identity,await this.assertIdentity()))
+        throw new BrowserError('BINDING_MISMATCH','Native identity changed before manifest inspection.');
+      timeout.throwIfAborted();
+      const observed=nativeManifestJson(await src.list());
+      timeout.throwIfAborted();
+      if(this.page.srcState!==src||!equalIdentity(identity,await this.assertIdentity())||await this.ownership()!==true)
+        throw new BrowserError('BINDING_MISMATCH','Native identity or ownership changed during manifest inspection.');
+      try{normalizeSourceManifest(JSON.parse(observed));}
+      catch(error){
+        if(error instanceof ToolError)return {schemaVersion:1 as const,identity,code:error.code,manifestJson:observed};
+        throw error;
       }
+      throw new BrowserError('INVALID_INPUT','The current native manifest passes validation.');
+    };
+    try{return await Promise.race([observe(),expired]);}
+    catch(error){
+      if(error instanceof BrowserError)throw error;
+      throw new BrowserError('UNSUPPORTED_INTERFACE','The native manifest could not be inspected as original evidence.');
     }
-    return rows;
+    finally{if(cancel)timeout.removeEventListener('abort',cancel);}
   }
   /** Metadata has no implied content proof. In particular, same-size edits
    * can leave this observation unchanged. */
@@ -344,7 +350,8 @@ export class NativeAdapter {
     if (!equalIdentity(before, await this.assertIdentity()) ||
         JSON.stringify(files) !== JSON.stringify(await this.nativeManifest()))
       throw new BrowserError('STALE_REVISION', 'Native manifest changed during the listing.');
-    return [{path: 'main.pjs', bytes: null, sha256: null}, {path: 'index.html', bytes: null, sha256: null}, ...files];
+    return [{path: 'main.pjs', bytes: null, sha256: null}, {path: 'index.html', bytes: null, sha256: null},
+      ...files.map(({path,bytes})=>({path,bytes,sha256:null}))];
   }
   async readSelectedSource(paths: readonly string[]): Promise<Map<string, Uint8Array | null>> {
     if (paths.length < 1 || paths.length > 64)
@@ -377,8 +384,8 @@ export class NativeAdapter {
     if (selectedPaths.size > maxFiles)
       throw new BrowserError('LIMIT_EXCEEDED', 'Native source view exceeds its selected file limit.');
     const read = async (path: string): Promise<Uint8Array | null> => {
-      if (path === 'main.pjs') return utf8.encode(boundedString(this.page.modelTextEditor!.getValue()));
-      if (path === 'index.html') return utf8.encode(boundedString(this.page.outputTemplateEditor!.getValue()));
+      if (path === 'main.pjs') return encodeSourceText(boundedString(this.page.modelTextEditor!.getValue()));
+      if (path === 'index.html') return encodeSourceText(boundedString(this.page.outputTemplateEditor!.getValue()));
       if (!listed.has(path)) return null;
       const listedBytes = listed.get(path);
       if (listedBytes != null && listedBytes > maxBytes)
@@ -406,10 +413,22 @@ export class NativeAdapter {
     return selected;
   }
   getSnapshot(): Promise<NativeSnapshot> { return this.snapshot(); }
-  async applyFiles(writes: FileWrite[], expectedRevision: string, onDispatch?: () => Promise<void>, assertCurrent?: () => Promise<void>): Promise<MutationResult> {
+  async applyFiles(writes: FileWrite[], expectedRevision: string, onDispatch?: () => Promise<void>, assertCurrent?: () => Promise<void>,
+      beforeInvoke?:(alreadyInvoked:boolean)=>void): Promise<MutationResult> {
     const report = await this.probe(); if (!report.ready) throw new BrowserError('TAB_BUSY', 'Native source write interfaces not ready.'); this.assertMutationReady(); if (!report.sourceWrite) throw new BrowserError('UNSUPPORTED_INTERFACE', 'Native source setter interfaces unavailable.');
     let expected = await this.snapshot(); if (expected.revision !== expectedRevision) throw new BrowserError('STALE_REVISION', 'Source changed before native mutation.');
-    const names = new Set<string>(); for (const write of writes) { canonicalPath(write.path); if (write.path.startsWith('scratch/') || write.path.startsWith('imports/')) throw new BrowserError('PATH_DENIED', 'Not a native source path.'); if (names.has(write.path.toLowerCase())) throw new BrowserError('PATH_DENIED', 'Duplicate/colliding write path.'); names.add(write.path.toLowerCase()); if ((write.path === 'main.pjs' || write.path === 'index.html') && write.bytes === null) throw new BrowserError('PATH_DENIED', 'Native panels cannot be deleted.'); }
+    const published=new Set(Object.keys(expected.files));
+    try{
+      assertNoPathCollisions(writes.map(write=>write.path));
+      for(const write of writes){
+        if(write.path.startsWith('scratch/')||write.path.startsWith('imports/'))throw new BrowserError('PATH_DENIED','Not a native source path.');
+        if(write.bytes===null){
+          if(write.path==='main.pjs'||write.path==='index.html')throw new BrowserError('PATH_DENIED','Native panels cannot be deleted.');
+          published.delete(write.path);
+        }else published.add(write.path);
+        assertNoFilePathConflicts([...published]);
+      }
+    }catch(error){if(error instanceof ToolError)throw new BrowserError(error.code,error.message,error.recovery);throw error;}
     const committed: string[] = [];
     let dispatchRecorded = false;
     let invoked = false;
@@ -439,6 +458,7 @@ export class NativeAdapter {
         await assertCurrent();
         this.assertMutationReady();
       }
+      beforeInvoke?.(invoked);
       try {
         invoked = true;
         unverifiedPath = write.path;
@@ -501,6 +521,7 @@ export class NativeAdapter {
         if (typeof this.page.app?.saveGenerator !== 'function')
           throw new BrowserError('UNSUPPORTED_INTERFACE', 'Native Save method became unavailable.');
       }
+      context.beforeInvoke?.();
     } catch (error) {
       if (context.onDispatch) throw new NativeEffectNotInvoked(error);
       throw error;
@@ -515,10 +536,10 @@ export class NativeAdapter {
     // Never claim success from status='saved' alone.
     // CDN/public stored-source readback may lag a successful native Save.
     // Retry only idempotent reads for a bounded interval; NEVER replay Save.
-    const settleDeadline = Date.now() + 7000;
+    const settleDeadline = performance.now() + 7000;
     for (let attempt=0; attempt<3; attempt++) {
       if (attempt) {
-        if (Date.now() >= settleDeadline) break;
+        if (performance.now() >= settleDeadline) break;
         await new Promise<void>(resolve => setTimeout(resolve, 200*attempt));
       }
       try {

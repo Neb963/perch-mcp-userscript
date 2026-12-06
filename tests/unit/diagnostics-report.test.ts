@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildDiagnosticReport, type ManagerClient } from "../../apps/extension/src/editor-manager.js";
+import {diagnosticReasonCode} from '../../packages/contracts/src/operation-diagnostics.js';
+import {errorCodes} from '../../packages/contracts/src/errors.js';
 
 function fixture(request: ManagerClient["request"]): ManagerClient {
   return {
@@ -117,4 +119,34 @@ test("privileged storage diagnostics and Worker deployment evidence are bounded 
   const failures=(report.storage as {failures:Record<string,unknown>[]}).failures;
   assert.deepEqual(failures,[{at:1,operation:"bind",category:"LEASE_SCOPE",code:"SCOPE_ORIGIN_DENIED",status:403,elapsedMs:60,traceId}]);
   assert.doesNotMatch(JSON.stringify(report),/PRIVATE_/);
+});
+
+test('REM-R66 operation diagnostics carry structured causes and drop private fields and oversized history',async()=>{
+  const client=fixture(async()=>({events:[]}));
+  const id='11111111-1111-4111-8111-111111111111';
+  client.diagnostics=()=>({browser:{
+    reasonCode:'LOCAL_STOPPED',
+    operationTrace:{schemaVersion:1,observedAt:1795700000000,events:Array.from({length:140},(_,i)=>({
+      at:1795700000000+i,stage:'SESSION_LOST',operationId:id,traceId:id,causeCode:i===139?'LOCAL_STOPPED':'PRIVATE_SOURCE',
+      durationMs:i,source:'LEAK-ME-source',credentials:'LEAK-ME-token',screenshot:'LEAK-ME-pixels',
+    }))},
+  }});
+  const report=await buildDiagnosticReport(client,'0.3.0',{connection:'paused',reason:'Stopped'},true);
+  assert.equal((report.manager as {reasonCode:string}).reasonCode,'LOCAL_STOPPED');
+  const traces=report.operationTrace as {local:{events:{causeCode:string|null;operationId:string}[]};gateway:{missing:string}};
+  assert.equal(traces.local.events.length,100);
+  assert.equal(traces.local.events[0]?.causeCode,null);
+  assert.equal(traces.local.events.at(-1)?.causeCode,'LOCAL_STOPPED');
+  assert.equal(traces.local.events.at(-1)?.operationId,id);
+  assert.equal(traces.gateway.missing,'TRACE_UNAVAILABLE');
+  assert.doesNotMatch(JSON.stringify(report),/LEAK-ME|PRIVATE_SOURCE/);
+});
+
+test('REM-R66 structured causes preserve fixed execution, storage and transport codes',()=>{
+  for(const code of [...errorCodes,'LOCAL_STOPPED','DOCUMENT_UNLOADED','SESSION_REPLACED','HEARTBEAT_FAILED',
+    'SOURCE_READBACK_UNAVAILABLE','IDENTITY_MIGRATION_REQUIRED','INVALID_RESPONSE','NATIVE_EFFECT_UNSETTLED',
+    'STORAGE_RELEASE_UNCONFIRMED','STORAGE_UNSUPPORTED','POLL_FAILED','SCOPE_HTTP_503'])
+    assert.equal(diagnosticReasonCode(code),code);
+  for(const value of ['PRIVATE_SOURCE','wrapper (REVOKED)','SCOPE_HTTP_200','SCOPE_HTTP_503 actual provider body'])
+    assert.equal(diagnosticReasonCode(value),null);
 });

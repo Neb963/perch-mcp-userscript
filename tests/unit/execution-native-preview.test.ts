@@ -11,6 +11,7 @@ import {BrowserError,utf8} from '../../apps/extension/src/native-types.js';
 import {MemoryStore} from '../../apps/extension/src/storage.js';
 import {VirtualFileSystem} from '../../apps/extension/src/vfs.js';
 import {requiredPermissionsV2} from '../../packages/contracts/src/development-v2.js';
+import {retainSegmentPermit} from '../../apps/extension/src/segment-invocation.js';
 
 const publicId='b95e4473dace29730b4433ad33b4c64c';
 async function hash(value:unknown){return Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))).toString('hex')}
@@ -25,7 +26,9 @@ async function fixture(){
  page.hardReloadOutputIframe=async()=>{const preamble=String(page.__aiAgentPreambleJs);generation=/generation:"([^"]+)"/.exec(preamble)?.[1]??null;preambleRan=true;stamp.epoch++;};
  const emit=(request:Record<string,unknown>,result:unknown,override:Record<string,unknown>={})=>dom.window.dispatchEvent(new dom.window.MessageEvent('message',{source:frame.contentWindow as unknown as Window,origin:`https://${publicId}.perchance.org`,data:{type:'evaluateJsResponse',callerId:request.callerId,result,error:null},...override}));
  frame.contentWindow!.postMessage=((request:Record<string,unknown>,origin:string)=>{requests.push(request);assert.equal(origin,`https://${publicId}.perchance.org`);const diagnostic=String(request.js).startsWith('return (() => { const p=document.__perchanceInternal');
-   queueMicrotask(()=>{if(request.js===droppedCommand)return;if(!diagnostic)onUser?.();const result=diagnostic?{receipt:{...stamp},generation,...diagnosticData,preambleRan}:request.js==='return 6 * 7;'?42:userResult;
+   const measuresViewport=String(request.js).includes('width:window.innerWidth');
+   queueMicrotask(()=>{if(request.js===droppedCommand)return;if(!diagnostic)onUser?.();const result=diagnostic?{receipt:{...stamp},generation,...diagnosticData,preambleRan}:request.js==='return 6 * 7;'?42:
+    measuresViewport&&userResult&&typeof userResult==='object'?{...userResult,generation:generation?`${generation}:${stamp.epoch}`:null}:userResult;
     emit(request,'forged',{origin:'https://evil.invalid'});emit(request,'forged',{source:null});emit({...request,callerId:'wrong'},'forged');emit(request,result);
    });}) as Window['postMessage'];
  const options={host:dom.window as unknown as Window,frame:()=>frame,revision:async()=>revision};
@@ -211,10 +214,12 @@ test('native syntax unknown object cannot claim a clean or captured result',asyn
 });
 
 
-test('preview capability probes are cached for the same loaded frame and invalidated on reload',async()=>{
+test('preview capability probes are cached for the same loaded frame and invalidated on reload',async t=>{
  const f=await fixture();
  const attest=f.bridge.attest!.bind(f.bridge);
- let probes=0;
+ let probes=0,wall=Date.now(),elapsed=0;
+ t.mock.method(Date,'now',()=>wall);
+ t.mock.method(performance,'now',()=>elapsed);
  const bridge={...f.bridge,attest:async(kind:'evaluate'|'refresh'|'preamble')=>{probes++;return attest(kind);}};
  // spread loses prototype methods: supply the required native bridge explicitly.
  const adapter=new PreviewAdapter({frame:()=>f.frame,revision:async()=> 'r1',
@@ -225,9 +230,15 @@ test('preview capability probes are cached for the same loaded frame and invalid
  await adapter.call('page_eval',{js:'return 6 * 7;',timeoutMs:2000});
  await adapter.call('page_eval',{js:'return 6 * 7;',timeoutMs:2000});
  assert.equal(probes,2,'a successful frame-bound handshake is not repeated on each call');
+ wall-=60_000;
+ elapsed+=15_000;
+ assert.equal(adapter.availability().page_eval?.state,'not-yet-attested');
+ await adapter.call('page_eval',{js:'return 6 * 7;',timeoutMs:2000});
+ assert.equal(probes,3,'elapsed expiry requires a fresh native attestation');
  f.frame.dispatchEvent(new f.dom.window.Event('load'));
  await adapter.call('page_eval',{js:'return 6 * 7;',timeoutMs:2000});
- assert.equal(probes,3,'iframe load invalidates native trust');
+ assert.equal(probes,4,'iframe load invalidates native trust');
+ f.dom.window.close();
 });
 
 test('temporary viewport sizing self-restores after inactivity and on failed verification',async()=>{
@@ -289,6 +300,73 @@ async function developmentFixture() {
   authorizePublication:async()=>{permits.push('source-publication');}};
  return {...native,assets,adapter,context,preview,scope,permits};
 }
+
+test('REM-R08 the native preview command uses the original window through its final scope proof',async t=>{
+ let elapsed=0;
+ const wall=Date.now();
+ t.mock.method(Date,'now',()=>wall);
+ t.mock.method(performance,'now',()=>elapsed);
+ for(const delay of [4_999,5_000,5_001]){
+  const f=await developmentFixture();
+  try{
+   await f.preview.run('page_refresh',{},f.context,f.scope);
+   f.permits.length=0;
+   let proofs=0,invocations=0;
+   f.context.permit=async kind=>{
+    f.permits.push(kind);
+    return retainSegmentPermit({issuedAt:wall,expiresAt:wall+5_000},()=>{},()=>false,{onConsume:()=>invocations++});
+   };
+   f.context.assertCurrent=async()=>{if(f.permits.length&&++proofs===2)elapsed+=delay;};
+   const command='return 42;';
+   const result=f.preview.run('page_eval',{js:command},f.context,f.scope);
+   if(delay<5_000)assert.equal((await result as Record<string,unknown>).result,42);
+   else await assert.rejects(result,{code:'TIMEOUT'});
+   assert.deepEqual(f.permits,['preview-effect']);
+   assert.equal(invocations,delay<5_000?1:0);
+   assert.equal(f.requests.filter(request=>request.js===command).length,delay<5_000?1:0);
+  }finally{f.preview.dispose();f.dom.window.close();}
+ }
+});
+
+test('REM-R08 a verified refresh restores its viewport only within the original segment window',async t=>{
+ let elapsed=0;
+ const wall=Date.now();
+ t.mock.method(Date,'now',()=>wall);
+ t.mock.method(performance,'now',()=>elapsed);
+ for(const delay of [4_999,5_000,5_001]){
+  const f=await developmentFixture();
+  try{
+   await f.preview.run('page_refresh',{},f.context,f.scope);
+   const dimensions={width:390,height:844,devicePixelRatio:1,visualViewportScale:1};
+   f.returnUser(dimensions);
+   await f.preview.run('set_viewport_size',{width:390,height:844},f.context,f.scope);
+   f.permits.length=0;
+   const previousEpoch=f.preview.preview.currentEpoch();
+   let reloads=0,invocations=0,delayed=false;
+   const reload=f.page.hardReloadOutputIframe as ()=>Promise<void>;
+   f.page.hardReloadOutputIframe=async()=>{
+    await reload();
+    reloads++;
+    f.frame.dispatchEvent(new f.dom.window.Event('load'));
+    f.frame.style.width='360px';
+   };
+   f.context.permit=async kind=>{
+    f.permits.push(kind);
+    return retainSegmentPermit({issuedAt:wall,expiresAt:wall+5_000},()=>{},()=>false,{onConsume:()=>invocations++});
+   };
+   f.context.assertCurrent=async()=>{if(reloads&&!delayed){delayed=true;elapsed+=delay;}};
+   const requested=f.preview.run('page_refresh',{},f.context,f.scope);
+   if(delay<5_000)await requested;
+   else await assert.rejects(requested,{code:'PARTIAL_EFFECT',effectState:'PARTIAL'});
+   assert.ok(f.preview.preview.currentEpoch()>previousEpoch);
+   assert.deepEqual(f.permits,['preview-effect']);
+   assert.equal(invocations,1);
+   assert.equal(reloads,1);
+   assert.equal(f.frame.style.width,delay<5_000?'390px':'360px');
+   assert.equal(Object.hasOwn(f.page,'__aiAgentPreambleJs'),false);
+  }finally{f.preview.dispose();f.dom.window.close();}
+ }
+});
 
 test('F11 stale opt-in accepts a proven stale preview and rejects an unknown or replaced document',async()=>{
  const f=await developmentFixture();

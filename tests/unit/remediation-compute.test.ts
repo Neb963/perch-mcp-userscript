@@ -41,6 +41,73 @@ async function fixture(args: Record<string, unknown>) {
   return {context,permits,readAssets,native,setPanel:(value:string)=>{panel=value;}};
 }
 
+test('REM-R48 scoped QuickJS exposes only declared file actions and removes dynamic constructor access',async()=>{
+  let hostReads=0,published=0;
+  const files={revision:async()=> 'original',read:async()=>{hostReads++;return utf8.encode('private fixture');},
+    list:async()=>{hostReads++;return ['scratch/existing'];},
+    writeBatch:async()=>{published++;return {revision:'verified'};}};
+  const fileAccess={read:[],write:['scratch/existing','main.pjs'],maxReads:1,maxWrites:2};
+  const guest=await executeCompute({files,fileAccess,js:`
+    const staged=await fs.writeTextFile('scratch/existing','new text');
+    return {actions:Object.keys(fs).sort(),visible:await fs.list(),staged,
+      functionTypes:[typeof eval,typeof (0,globalThis.eval),typeof Function,typeof (()=>{}).constructor,
+        typeof (async()=>{}).constructor,typeof (function*(){}).constructor,typeof (async function*(){}).constructor,typeof tools],
+      compiled:(()=>42)()};`});
+  assert.deepEqual(guest.result,{actions:['deleteFile','list','readFile','readTextFile','writeFile','writeTextFile'],
+    visible:[],staged:{path:'scratch/existing',staged:true},functionTypes:Array(8).fill('undefined'),compiled:42});
+  assert.equal(hostReads,0);
+  assert.equal(published,1);
+  await assert.rejects(executeCompute({files,fileAccess,js:`await fs.deleteFile('main.pjs');`}),{code:'PATH_DENIED',effectState:'NONE'});
+  await assert.rejects(executeCompute({files,fileAccess,js:`
+    await fs.writeTextFile('scratch/existing','unpublished');
+    throw Object.assign(new Error('fixture'),{code:'EFFECT_UNKNOWN',effectState:'UNKNOWN'});`}),
+    {code:'COMPUTE_GUEST_ERROR',effectState:'NONE'});
+  await assert.rejects(executeCompute({files,fileAccess,js:`
+    try {await fs.readTextFile('scratch/existing');}
+    catch(error) {error.code='EFFECT_UNKNOWN';throw error;}`}),{code:'SCOPE_DENIED',effectState:'NONE'});
+  assert.equal(hostReads,0);
+  assert.equal(published,1);
+});
+
+test('REM-R48 scoped compute enforces both source code-unit and UTF-8 limits before the broker opens',async()=>{
+  let opened=0;
+  const files={revision:async()=>{opened++;return 'original';},read:async()=>new Uint8Array(),list:async()=>[],
+    writeBatch:async()=>assert.fail('Pure guest must not publish.')};
+  const fileAccess={read:[],write:[],maxReads:0,maxWrites:0};
+  const valid='return 7; //'.padEnd(131_072,'a');
+  assert.equal(parseDevelopmentCall('execute_js',{target:'w2.fixture.1.1',js:valid,access:{read:[],write:[]}}).args.js,valid);
+  assert.equal((await executeCompute({files,fileAccess,js:valid})).result,7);
+  for(const js of [valid+'a','return 7; //'+ '€'.repeat(88_000)]){
+    assert.throws(()=>parseDevelopmentCall('execute_js',{target:'w2.fixture.1.1',js,access:{read:[],write:[]}}));
+    await assert.rejects(executeCompute({files,fileAccess,js}),{code:'INVALID_INPUT',effectState:'NONE'});
+  }
+  assert.equal(opened,1);
+});
+
+test('REM-R43 guest text and file paths reject malformed input before any publication',async()=>{
+  const valid='scratch/'+ 'a'.repeat(504),long=valid+'b';
+  assert.equal(valid.length,512);
+  let published=0;
+  const files={revision:async()=> 'original',read:async()=>new Uint8Array(),list:async()=>[],
+    writeBatch:async()=>{published++;return {revision:'verified'};}};
+  for (const [js,code] of [
+    ['await fs.writeTextFile("scratch/output",String.fromCharCode(0xd800))','INVALID_INPUT'],
+    ['await fs.writeTextFile("scratch/output",String.fromCharCode(0xdc00))','INVALID_INPUT'],
+    [`await fs.writeTextFile(${JSON.stringify(long)},"valid")`,'PATH_DENIED'],
+    ['await fs.writeTextFile("scratch/a","x"); await fs.writeTextFile("scratch/a/b","y")','PATH_DENIED'],
+    ['await fs.writeTextFile("scratch/A","x"); await fs.writeTextFile("scratch/a","y")','PATH_DENIED'],
+  ] as const)await assert.rejects(executeCompute({files,js}),{code,effectState:'NONE'});
+  assert.equal(published,0);
+  const decoded=await executeCompute({files:{...files,writeBatch:async(writes)=>{
+    published++;
+    assert.equal(writes[0]?.path,valid);
+    assert.deepEqual(writes[0]?.bytes,new TextEncoder().encode('😀'));
+    return {revision:'verified'};
+  }},js:`await fs.writeTextFile(${JSON.stringify(valid)},String.fromCodePoint(0x1f600));return 'ok';`});
+  assert.equal(decoded.result,'ok');
+  assert.equal(published,1);
+});
+
 test('F09 100 repeated reads of one PJS use no unrelated native content or per-file permits', async () => {
   const f = await fixture({js:`let n=0;
     for(let i=0;i<100;i++) if(await fs.readTextFile("main.pjs")==="native source") n++;
@@ -49,6 +116,33 @@ test('F09 100 repeated reads of one PJS use no unrelated native content or per-f
   assert.equal(response.result,100);
   assert.deepEqual(f.readAssets,[]);
   assert.deepEqual(f.permits,['read-view']);
+});
+
+test('REM-R31 cached compute reads use the local lease and still require fresh authority for output',async()=>{
+  const run=async(repetitions:number,revokeBeforeOutput=false)=>{
+    const f=await fixture({js:`let n=0;
+      for(let i=0;i<${repetitions};i++)if(await fs.readTextFile('main.pjs')==='native source')n++;
+      return n;`,access:{read:['main.pjs'],maxReads:repetitions}});
+    let checks=0,local=0,revoked=false;
+    Object.assign(f.context,{assertLocalCurrent:()=>{local++;}});
+    f.context.assertCurrent=async()=>{
+      checks++;
+      if(revoked)throw new ExecutionError('SCOPE_DENIED','The original scope was revoked.');
+    };
+    const execute=()=>executeDevelopment(f.context,{execute:async options=>{
+      const outcome=await executeCompute(options);
+      revoked=revokeBeforeOutput;
+      return outcome;
+    }});
+    if(revokeBeforeOutput)await assert.rejects(execute(),{code:'SCOPE_DENIED'});
+    else assert.equal((await execute() as {result:unknown}).result,repetitions);
+    assert.deepEqual(f.permits,['read-view']);
+    return {checks,local};
+  };
+  const single=await run(1),repeated=await run(100);
+  assert.equal(repeated.checks,single.checks);
+  assert.equal(repeated.local,100);
+  await run(100,true);
 });
 
 test('F09 exact scoped pinned module loads through immutable view without granting guest file access', async () => {

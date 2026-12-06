@@ -47,21 +47,22 @@ function parser(): Parser {
   return { stage: 'root', token: '', escaped: false, afterComma: false, rootKeys: [], resourceIds: [], resourceRevisions: 0,
     previousRevision: 0, nextContent: 1, resources: 0, revisions: 0, rowBytes: 0, keyBytes: 0, assignments: 0, assignmentBytes: 0 };
 }
-// Cache only committed schema presence, never authority, marker data, or absence.
-// A cached table which is later dropped still fails on the mandatory marker SELECT.
-const installedSchemas = new WeakSet<SqlRecords>();
+// Scheduling may reuse committed absence in this DO generation. Resource
+// reads and migration still discover the actual schema before using it.
+const installedSchemas = new WeakMap<SqlRecords,boolean>();
 const RESOURCE_TABLES = [
   'resource_storage_v2', 'resource_legacy_generation_v2', 'resource_header_v2',
   'resource_current_v2', 'resource_revision_v2', 'resource_content_v2',
   'resource_assignment_v2', 'resource_source_digest_v2', 'resource_content_gc_v2',
 ] as const;
-function installed(db: SqlRecords): boolean {
-  if (installedSchemas.has(db)) return true;
+function installed(db: SqlRecords, forScheduling = false): boolean {
+  const cached=installedSchemas.get(db);
+  if(cached===true||cached===false&&forScheduling&&!db.inTransaction)return cached;
   const rows = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN (" + RESOURCE_TABLES.map(() => '?').join(',') + ')',...RESOURCE_TABLES);
-  if (!rows.length) return false;
-  if (rows.length !== RESOURCE_TABLES.length) return corrupt();
-  if (!db.inTransaction) installedSchemas.add(db);
-  return true;
+  if(rows.length&&rows.length!==RESOURCE_TABLES.length)return corrupt();
+  const present=rows.length!==0;
+  if(!db.inTransaction)installedSchemas.set(db,present);
+  return present;
 }
 function install(db: SqlRecords): void {
   if (installed(db)) return;
@@ -81,6 +82,7 @@ function install(db: SqlRecords): void {
       db.query(`CREATE TRIGGER resource_legacy_${event.toLowerCase()}_v2 AFTER ${event} ON records WHEN ${row}.key='library'${event === 'UPDATE' ? " OR OLD.key='library'" : ''} BEGIN UPDATE resource_legacy_generation_v2 SET generation=generation+1 WHERE id=1; END`);
       db.query(`CREATE TRIGGER resource_native_guard_${event.toLowerCase()}_v2 BEFORE ${event} ON records WHEN (${row}.key='library'${event === 'UPDATE' ? " OR OLD.key='library'" : ''}) AND (SELECT json_extract(value,'$.phase') FROM resource_storage_v2 WHERE id=1)='NATIVE' BEGIN SELECT RAISE(ABORT,'RESOURCE_NATIVE_REQUIRES_COMPATIBLE_BINARY'); END`);
     }
+    db.afterCommit(()=>installedSchemas.set(db,true));
   });
 }
 function legacyGeneration(db: SqlRecords): number {
@@ -312,7 +314,7 @@ function cleanupNativeContent(db: SqlRecords, generation: number): void {
 }
 /** The Registry schedules this only after authenticated writes, startup adoption or an existing migration alarm. */
 export function resourceStorageNeedsMaintenance(db: SqlRecords, mode: ResourceStorageMode): boolean {
-  if (!installed(db)) return mode !== 'legacy' && db.query("SELECT part FROM records WHERE key='library' LIMIT 1").length !== 0;
+  if (!installed(db,true)) return mode !== 'legacy' && db.query("SELECT part FROM records WHERE key='library' LIMIT 1").length !== 0;
   const s = state(db);
   if (!s) return mode !== 'legacy' && db.query("SELECT part FROM records WHERE key='library' LIMIT 1").length !== 0;
   if (s.phase === 'NATIVE') {

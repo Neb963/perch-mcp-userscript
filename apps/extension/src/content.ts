@@ -1,4 +1,4 @@
-import { startPerchMcpExtension, pausePerchMcpExtension,
+import { captureExtensionActivation,startPerchMcpExtension, pausePerchMcpExtension,
   openPerchMcpExtensionManager,
   type BrowserPlatform } from "./main.js";
 import { BrowserError } from "./native-types.js";
@@ -7,6 +7,8 @@ import { inspectNativeRecovery,nativeRecoveryPaths } from "./native-recovery-pro
 import { resolveNativePageRealm } from "./page-context.js";
 import { BackgroundStateClient,type ExtensionRuntime,
   type ExtensionSender } from "./state-broker.js";
+import { BackgroundGatewayClient } from './gateway-control.js';
+import {isCanonicalUuid} from '../../../packages/contracts/src/uuid.js';
 import { BOOT_CHANNEL } from "./activation-handler.js";
 import { INSTALLATION_KEY } from "./activation.js";
 import { APP_VERSION } from "../../../packages/contracts/src/index.js";
@@ -22,9 +24,7 @@ interface Runtime extends ExtensionRuntime {
 declare const browser:{runtime:Runtime};
 declare const cloneInto:
   | ((value:unknown,target:unknown)=>unknown) | undefined;
-const validIdentity=/^[a-f0-9-]{36}$/;
 let started=false;
-let activationStarted=false;
 function trustedBackground(sender:ExtensionSender):boolean {
   return sender.id===browser.runtime.id &&
     (sender.url===undefined ||
@@ -35,15 +35,14 @@ browser.runtime.onMessage.addListener((message,sender)=>{
      !trustedBackground(sender))return undefined;
   const value=message as Record<string,unknown>;
   if(value.type===DOCUMENT_PING_MESSAGE) {
-    if(typeof value.requestId!=="string" ||
-       !/^[a-f0-9-]{36}$/.test(value.requestId))
+    if(!isCanonicalUuid(value.requestId,4))
       return undefined;
     return Promise.resolve({ok:true,requestId:value.requestId,
       origin:location.origin});
   }
   if(value.type===NATIVE_RECOVERY_PROOF_MESSAGE){
     if(Object.keys(value).sort().join(",")!=="identityDigest,paths,requestId,type"||
-       typeof value.requestId!=="string"||!validIdentity.test(value.requestId)||
+       !isCanonicalUuid(value.requestId,4)||
        typeof value.identityDigest!=="string"||!(/^[a-f0-9]{64}$/).test(value.identityDigest)||
        !nativeRecoveryPaths(value.paths)||window.top!==window||location.origin!=="https://perchance.org")
       return undefined;
@@ -55,16 +54,13 @@ browser.runtime.onMessage.addListener((message,sender)=>{
       .catch(error=>({ok:false,requestId,code:error instanceof BrowserError?error.code:"SOURCE_READBACK_UNAVAILABLE"}));
   }
   if(value.type===OPEN_MANAGER_MESSAGE) {
-    if(Object.keys(value).length!==2 || typeof value.requestId!=="string" ||
-       !validIdentity.test(value.requestId))return undefined;
+    if(Object.keys(value).length!==2||!isCanonicalUuid(value.requestId,4))return undefined;
     const opened=openPerchMcpExtensionManager();
     return Promise.resolve({ok:opened,requestId:value.requestId,
       ...(opened?{}:{code:"OPERATOR_NOT_READY"})});
   }
   if(value.type===PAUSE_MESSAGE) {
-    if(Object.keys(value).length!==2||typeof value.requestId!=="string"||
-       !/^[a-f0-9-]{36}$/.test(value.requestId))return undefined;
-    activationStarted=false;
+    if(Object.keys(value).length!==2||!isCanonicalUuid(value.requestId,4))return undefined;
     const requestId=value.requestId;
     return pausePerchMcpExtension().then(()=>({
       ok:true,requestId,paused:true,
@@ -73,11 +69,13 @@ browser.runtime.onMessage.addListener((message,sender)=>{
   return undefined;
 });
 async function bootstrap():Promise<void>{
-  if(started||activationStarted)return;
+  const activationCurrent=captureExtensionActivation();
+  if(started||!activationCurrent())return;
   if(window.top!==window||location.origin!=="https://perchance.org"||
     /^\/(?:ai-agent|upload|login|signup)(?:\/|$)/.test(location.pathname))return;
   const requestId=crypto.randomUUID();
   const raw=await browser.runtime.sendMessage({type:BOOT_CHANNEL,requestId});
+  if(!activationCurrent())return;
   if(!raw||typeof raw!=="object"||Array.isArray(raw))return;
   const state=raw as Record<string,unknown>;
   if(state.ok!==true||state.requestId!==requestId||state.active!==true)return;
@@ -85,9 +83,10 @@ async function bootstrap():Promise<void>{
   if(!page||typeof cloneInto!=="function")
     throw new BrowserError("UNSUPPORTED_INTERFACE",
       "Firefox isolated page-realm adapter is unavailable; extension remains inactive.");
-  const store=new BackgroundStateClient(browser.runtime);
+  const store=new BackgroundStateClient(browser.runtime,true);
   const identity=await store.get<string>(INSTALLATION_KEY);
-  if(typeof identity!=="string"||!validIdentity.test(identity))
+  if(!activationCurrent())return;
+  if(!isCanonicalUuid(identity,4))
     throw new BrowserError("ACTIVATION_IDENTITY_MISMATCH",
       "Operator-approved Firefox identity is absent; no new identity was generated.");
   // This extension has no access to retired standalone local storage. Pairing is
@@ -106,7 +105,10 @@ async function bootstrap():Promise<void>{
   }
   const platform:BrowserPlatform={
     store,page,
+    gateway:new BackgroundGatewayClient(browser.runtime),
     storageLease:store,
+    operatorStop:(scope,workspace,action)=>store.operatorStop(scope,workspace,action),
+    operatorTransition:(scope,command)=>store.operatorTransition(scope,command),
     storageDiagnostics:()=>store.diagnostics(),
     localPairingStatus:async()=> (await pairingSetup("status")).approved===true,
     openPairingSetup:async()=>{await pairingSetup("open");},
@@ -118,9 +120,8 @@ async function bootstrap():Promise<void>{
     capture:createFirefoxPreviewCapturePort(browser.runtime),
     createComputeWorker:()=>createExtensionComputeWorker(name=>browser.runtime.connect({name})),
   };
-  activationStarted=true;
   started=true;
-  startPerchMcpExtension(platform);
+  startPerchMcpExtension(platform,activationCurrent);
 }
 void bootstrap().catch(error=>{
   // No raw keys, pairing tokens, source or page content in diagnostics.

@@ -1,3 +1,4 @@
+import {diagnosticReasonCode,redactOperationTrace} from '../../../packages/contracts/src/operation-diagnostics.js';
 declare const __PERCH_RELEASE_COMMIT__:string;
 import { mountOperatorConsole } from "./operator-console.js";
 /** The visible Connector view watches briefly for user-initiated consent,
@@ -88,6 +89,7 @@ export interface ManagerClient {
   listPrivateFiles?(): Promise<PrivateFileSummary[]>;
   previewPrivateFileImport?(id: string): Promise<{expectedLocalRevision: string; path: string; bytes: number; sha256: string}>;
   importPrivateFile?(id: string, expectedLocalRevision: string): Promise<{localRevision: string}>;
+  reconcilePrivateFileImport?(id: string): Promise<{localRevision: string}>;
   previewSourceRestore?(archive: unknown, mode: RestoreIntent["mode"]): Promise<RestoreIntent & {fileCount:number}>;
   resolveLocalHold?(workspaceId:string,journalId:string,expectedRevision:string,evidence:string):Promise<void>;
   localArtifacts?(): Promise<
@@ -120,6 +122,7 @@ export interface ManagerClient {
   download(name: string, data: string | Uint8Array, mime: string): void;
   /** Source backup belongs to the browser VFS; never mixed with Library/settings export. */
   sourceBackup?(): Promise<unknown>;
+  exportNativeManifestEvidence?():Promise<unknown>;
   /** Separate unpublished Resource drafts from every retained document; controller excludes credentials. */
   localDrafts?(): Promise<unknown>;
   restoreSourceBackup?(backup: unknown, intent?: RestoreIntent): Promise<void>;
@@ -201,10 +204,13 @@ export async function buildDiagnosticReport(
     }
   };
   const omitted = {ok:false,code:"LOCAL_ONLY",status:0,traceId:undefined};
-  const [health, stateResult, remote] = localOnly ? [omitted,omitted,omitted] : await Promise.all([
+  const selected=current?.workspace;
+  const [health, stateResult, remote, remoteOperations] = localOnly ? [omitted,omitted,omitted,omitted] : await Promise.all([
     get(() => client.health()),
     get(() => client.request("GET", `${ADMIN}/state`)),
     get(() => client.request("GET", `${ADMIN}/diagnostics`)),
+    selected&&/^[A-Za-z0-9_-]{1,128}$/.test(selected)
+      ?get(()=>client.request('GET',`${ADMIN}/workspaces/${selected}/operation-diagnostics`)):omitted,
   ]);
   const safeHealth = record("value" in health ? health.value : undefined),
     safeState = record("value" in stateResult ? stateResult.value : undefined);
@@ -234,6 +240,7 @@ export async function buildDiagnosticReport(
     event.route === "authorize_complete" && event.at >= lastRedirect.at &&
     event.code === "CALLBACK_RECOVERY_AVAILABLE");
   const local = record(client.diagnostics?.());
+  const browser = record(local.browser);
   const localApproval=client.localPairingStatus&&config.paired
     ?await get(()=>client.localPairingStatus!()):undefined;
   const localEvents = Array.isArray(local.events) ? local.events.slice(-100).filter(isRecord)
@@ -266,8 +273,10 @@ export async function buildDiagnosticReport(
       workspaceSelected: !!current?.workspace,
       // Exact errors are projected to stable codes, not raw native/provider text.
       reasonCode: (()=>{
+        const structured=diagnosticReasonCode(browser.reasonCode);
+        if(structured)return structured;
         const match=/\(([A-Z][A-Z0-9_]{2,47})\)/.exec(current?.reason??'');
-        return match?match[1]:null;
+        return diagnosticReasonCode(match?.[1]);
       })(),
     },
     health: {
@@ -375,7 +384,7 @@ export async function buildDiagnosticReport(
         stopped: b.stopped === true,
         consecutivePollFailures: num(b.consecutivePollFailures),
         lastPollSuccessAt: typeof b.lastPollSuccessAt === "number" ? b.lastPollSuccessAt : null,
-        reasonCode: /^[A-Z][A-Z0-9_]{0,47}$/.test(str(b.reasonCode)) ? b.reasonCode : null,
+        reasonCode: diagnosticReasonCode(b.reasonCode),
         attachFailureCode: /^[A-Z][A-Z0-9_]{0,47}$/.test(str(b.attachFailureCode)) ? b.attachFailureCode : null,
         failureStage: /^[A-Z][A-Z0-9_]{0,47}$/.test(str(b.failureStage)) ? b.failureStage : null,
         manualAttachPhase:/^[A-Z][A-Z0-9_]{0,47}$/.test(str(b.manualAttachPhase))?b.manualAttachPhase:null,
@@ -387,6 +396,10 @@ export async function buildDiagnosticReport(
         reconnectAttempt: Math.max(0,Math.min(1000,num(b.reconnectAttempt))),
       };
     })(),
+    operationTrace:{
+      local:redactOperationTrace(browser.operationTrace),
+      gateway:redactOperationTrace('value' in remoteOperations?remoteOperations.value:undefined),
+    },
     note: "OAuth events do not appear in MCP operation Activity; inspect oauthAudit and transport.",
   };
 }

@@ -1,16 +1,19 @@
 import { SqlRecords } from "./sql.js";
-import { blocksNewLease, blocksNewMutation, isTerminalViewportEffect } from "../../../packages/contracts/src/effect-policy.js";
+import { MAX_LIVE_WORKSPACE_OPERATIONS, MAX_PENDING_WORKSPACE_TERMINALS, MAX_WORKSPACE_HOLDS } from './operation-limits.js';
+import { blocksNewLease, blocksNewMutation } from "../../../packages/contracts/src/effect-policy.js";
+import {operationResultMs,operationRetentionStart,operationSummaryMs} from './operation-retention.js';
 
 /** Canonical operation JSON is unchanged. This index is a rebuildable projection, never authorization. */
 interface IndexedOperation {
   phase: string; tool: string; sequence: number; createdAt: number; deadlineMs: number;
   terminalAt?: number; terminalNotified?: boolean; resolution?: unknown; result?: unknown;
   terminalErrorCode?: string; dispatchAttempt?:{id:string;reconcileAt:number}; args?: unknown;
+  lateEvidenceTracked?:true;
+  lateObservation?:unknown;
 }
 type Key = { key: string };
+export type RetentionKey = Key&{retention:number};
 type ProjectionStats = { eligible: number; resultSize: number };
-const RETENTION_MS = 7 * 86400000;
-const RESULT_MS = 600000;
 export class OperationIndex<T extends IndexedOperation> {
   constructor(private db: SqlRecords) {
     // Cold starts after successful migration must not execute the DDL repeatedly.
@@ -58,9 +61,8 @@ export class OperationIndex<T extends IndexedOperation> {
           const terminal = o.terminalAt || 0;
           const active = terminal ? 0 : 1;
           const pending = terminal && !o.terminalNotified ? 1 : 0;
-          const retention = terminal && o.terminalNotified &&
-            (!["UNKNOWN","PARTIAL"].includes(o.phase) || o.resolution || isTerminalViewportEffect(o))
-            ? o.createdAt + RETENTION_MS : null;
+          const retentionStart=operationRetentionStart(o);
+          const retention=retentionStart===null?null:retentionStart+operationSummaryMs;
           const error = (o.result as { error?: { code?: unknown } } | undefined)?.error?.code;
           const normalize = terminal && !o.terminalErrorCode && typeof error === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(error);
           const deadlines: number[] = [];
@@ -69,7 +71,7 @@ export class OperationIndex<T extends IndexedOperation> {
             if(typeof o.dispatchAttempt.id!=='string'||!Number.isSafeInteger(o.dispatchAttempt.reconcileAt))throw new Error('SQLITE_RECORD_CORRUPT');
             deadlines.push(o.dispatchAttempt.reconcileAt);
           }
-          if (terminal && o.result !== undefined) deadlines.push(terminal + RESULT_MS);
+          if (retentionStart!==null && o.result !== undefined) deadlines.push(retentionStart+operationResultMs);
           if (normalize) deadlines.push(0);
           if (retention !== null) deadlines.push(retention);
           this.db.query("INSERT INTO operation_index_v1 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET sequence=excluded.sequence, created=excluded.created, terminal=excluded.terminal, phase=excluded.phase, active=excluded.active, pending=excluded.pending, hold=excluded.hold, leaseBlock=excluded.leaseBlock, retention=excluded.retention, due=excluded.due, argSize=excluded.argSize, resultSize=excluded.resultSize",
@@ -80,34 +82,48 @@ export class OperationIndex<T extends IndexedOperation> {
       }
     });
   }
-  private select(sql: string, ...args: number[]): Key[] { this.sync(); return this.db.query<Key>(sql,...args); }
+  private select(sql: string, ...args: (number|string)[]): Key[] { this.sync(); return this.db.query<Key>(sql,...args); }
   private load(rows: Key[]): T[] { return rows.map(({key}) => { const o=this.db.get<T>(key); if(!o)throw new Error("SQLITE_RECORD_CORRUPT"); return o; }); }
   obligationKeys():Key[] {
     this.sync();
-    const active=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT 9");
-    const pending=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 129");
-    const held=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT 129");
-    if(active.length>8||pending.length>128||held.length>128)throw new Error("SQLITE_RECORD_CORRUPT");
+    const active=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT ?",MAX_LIVE_WORKSPACE_OPERATIONS+1);
+    const pending=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT ?",MAX_PENDING_WORKSPACE_TERMINALS+1);
+    const held=this.db.query<Key>("SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT ?",MAX_WORKSPACE_HOLDS+1);
+    if(active.length>MAX_LIVE_WORKSPACE_OPERATIONS||pending.length>MAX_PENDING_WORKSPACE_TERMINALS||held.length>MAX_WORKSPACE_HOLDS)
+      throw new Error("SQLITE_RECORD_CORRUPT");
     return [...new Map([...active,...pending,...held].map(row=>[row.key,row])).values()];
   }
-  activeStats(): {argSize:number}[] {this.sync();return this.db.query<{argSize:number}>("SELECT argSize FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT 9");}
+  activeStats(): {argSize:number}[] {this.sync();return this.db.query<{argSize:number}>("SELECT argSize FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT ?",MAX_LIVE_WORKSPACE_OPERATIONS+1);}
+  activeOperations(): T[] {return this.load(this.select('SELECT key FROM operation_index_v1 WHERE active=1 ORDER BY sequence LIMIT ?',MAX_LIVE_WORKSPACE_OPERATIONS+1));}
   running():boolean {return this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase IN ('DISPATCHED','RUNNING') ORDER BY sequence LIMIT 1").length>0;}
   admittedExists():boolean {return this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1").length>0;}
   nextAdmitted():T|undefined {return this.load(this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND phase='ADMITTED' ORDER BY sequence LIMIT 1"))[0];}
-  pendingKeys():Key[] {return this.select("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 32");}
+  pendingKeys(excluded:readonly string[]=[]):Key[] {
+    const filter=excluded.length?` AND key NOT IN (${excluded.map(()=>'?').join(',')})`:'';
+    return this.select(`SELECT key FROM operation_index_v1 WHERE pending=1${filter} ORDER BY created LIMIT 32`,...excluded);
+  }
   pendingExists(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 1").length>0; }
-  pendingFull(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 1 OFFSET 127").length>0; }
+  pendingFull(reserved=0): boolean {
+    const remaining=MAX_PENDING_WORKSPACE_TERMINALS-reserved;
+    return remaining<=0||this.select('SELECT key FROM operation_index_v1 WHERE pending=1 ORDER BY created LIMIT 1 OFFSET ?',remaining-1).length>0;
+  }
   holds(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT 1").length>0; }
-  holdsFull(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT 1 OFFSET 127").length>0; }
+  holdsFull(reserved=0): boolean {
+    const remaining=MAX_WORKSPACE_HOLDS-reserved;
+    return remaining<=0||this.select('SELECT key FROM operation_index_v1 WHERE hold=1 ORDER BY created LIMIT 1 OFFSET ?',remaining-1).length>0;
+  }
   leaseBlocked(): boolean { return this.select("SELECT key FROM operation_index_v1 WHERE leaseBlock=1 ORDER BY created LIMIT 1").length>0; }
   leaseBlockers(): T[] { return this.load(this.select("SELECT key FROM operation_index_v1 WHERE leaseBlock=1 ORDER BY created LIMIT 128")); }
   due(now: number): T[] {
     // Never let a historical retention backlog delay expiration of an active operation.
-    return this.load(this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND due<=? ORDER BY sequence LIMIT 9",now))
+    return this.load(this.select("SELECT key FROM operation_index_v1 WHERE active=1 AND due<=? ORDER BY sequence LIMIT ?",now,MAX_LIVE_WORKSPACE_OPERATIONS+1))
       .concat(this.load(this.select("SELECT key FROM operation_index_v1 WHERE active=0 AND due IS NOT NULL AND due<=? ORDER BY due LIMIT 128",now)));
   }
   nextDue(): number | undefined { this.sync(); return this.db.query<{due:number}>("SELECT due FROM operation_index_v1 WHERE due IS NOT NULL ORDER BY due LIMIT 1")[0]?.due; }
   lastActivityAt(): number { this.sync(); return this.db.query<{terminal:number}>("SELECT terminal FROM operation_index_v1 ORDER BY terminal DESC LIMIT 1")[0]?.terminal ?? 0; }
   stats(): ProjectionStats { this.sync(); return this.db.query<ProjectionStats>("SELECT eligible,resultSize FROM operation_index_state_v1 WHERE id=1")[0]!; }
-  excessRetention(): Key[] { const excess=Math.max(0,this.stats().eligible-1000); return excess ? this.select("SELECT key FROM operation_index_v1 WHERE retention IS NOT NULL ORDER BY retention LIMIT ?",Math.min(excess,128)) : []; }
+  excessRetention():RetentionKey[] {
+    const excess=Math.max(0,this.stats().eligible-1000);
+    return excess?this.db.query<RetentionKey>('SELECT key,retention FROM operation_index_v1 WHERE retention IS NOT NULL ORDER BY retention,key LIMIT ?',Math.min(excess,128)):[];
+  }
 }

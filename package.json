@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "node scripts/patch-oauth-sdk.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test --test-concurrency=2 tests/unit/*.test.ts tests/integration/*.test.ts",
     "test:browser": "node --import tsx --test --test-concurrency=1 tests/browser/*.test.ts",
-    "build": "node --import tsx scripts/build.ts",
+    "build": "node scripts/patch-oauth-sdk.mjs --check && node --import tsx scripts/build.ts",
     "check": "npm run typecheck && npm test && npm run build && npm run verify:artifacts",
     "verify:artifacts": "node --import tsx scripts/verify-artifacts.ts",
     "conformance:report": "node scripts/audit-conformance.mjs",
@@ -22,10 +23,10 @@
     "@cloudflare/workers-oauth-provider": "1.4.0",
     "@jitl/quickjs-singlefile-browser-release-sync": "0.32.0",
     "@modelcontextprotocol/server": "2.4.0",
-    "fflate": "0.8.2",
+    "fflate": "0.8.3",
     "quickjs-emscripten-core": "0.32.0",
     "re2js": "2.10.0",
-    "zod": "3.25.76"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261125.1",
@@ -34,8 +35,18 @@
     "esbuild": "0.28.2",
     "jsdom": "26.1.0",
     "miniflare": "4.20260730.0",
-    "tsx": "4.21.0",
+    "tsx": "4.22.0",
     "typescript": "5.9.3",
     "wrangler": "4.168.0"
+  },
+  "overrides": {
+    "miniflare@4.20260730.0": {
+      "sharp": "0.35.5",
+      "undici": "7.30.2",
+      "ws": "8.23.0"
+    },
+    "miniflare@5.20261123.1-beta": {
+      "ws": "8.23.0"
+    }
   }
 }

@@ -5,7 +5,8 @@ export interface PreviewReceipt extends PreviewDiagnostics { appliedRevision?: s
 export interface PreviewEffectScope {
   signal: AbortSignal;
   assertCurrent(): Promise<void>;
-  onDispatch(): void;
+  onDispatch(effect: 'reload' | 'evaluate' | 'viewport'): void;
+  onRefreshVerified?(epoch: number): void;
 }
 export interface PreviewBridge {
   /** Live, zero-source-mutation native protocol probe before first use. */
@@ -153,7 +154,7 @@ export class PreviewAdapter {
     // reported an otherwise working interface as unsupported. Bound cache
     // is invalidated on iframe load and expires after 15 seconds.
     if (this.attested.has(capability) &&
-        Date.now() - (this.verifiedAt.get(capability) ?? 0) < 15000) return;
+        performance.now() - (this.verifiedAt.get(capability) ?? 0) < 15000) return;
     try {
       if (!this.options.bridge?.attest || !(await this.options.bridge.attest(capability)))
         throw new ExecutionError('UNSUPPORTED_INTERFACE',
@@ -162,7 +163,7 @@ export class PreviewAdapter {
       if (this.attestedFrame !== frame)
         throw new ExecutionError('STALE_EPOCH', 'Preview iframe changed during capability attestation.');
       this.attested.add(capability);
-      this.verifiedAt.set(capability,Date.now());
+      this.verifiedAt.set(capability,performance.now());
       this.failedAttestation.delete(capability);
     } catch (error) {
       this.attested.delete(capability);
@@ -178,7 +179,7 @@ export class PreviewAdapter {
       : { available:false, state:'unavailable' as const, reason };
     const capability = (key: 'evaluate'|'refresh', reason: string) => {
       if (this.options.bridge && (this.options.verified?.[key] || (this.attested.has(key) &&
-        Date.now()-(this.verifiedAt.get(key)??0)<15000)))
+        performance.now()-(this.verifiedAt.get(key)??0)<15000)))
         return available(true, reason);
       if (!this.options.bridge?.attest || !this.options.frame()) return available(false, reason);
       return {available:false,
@@ -283,6 +284,7 @@ export class PreviewAdapter {
     this.syncAttestationFrame();
     this.appliedRevision = expected; this.generation = receipt.previewGeneration;
     this.attested.add('refresh');
+    effect?.onRefreshVerified?.(receiptEpoch);
     if (this.viewport) await this.setViewport(this.viewport.width, this.viewport.height, false, effect);
     return { ...receipt, ...await this.freshness() };
   }
@@ -416,7 +418,7 @@ export class PreviewAdapter {
     if (reset) {
       if (effect) await effect.assertCurrent();
       if (this.options.frame() !== frame) throw new ExecutionError('STALE_EPOCH', 'Native iframe changed before viewport reset.');
-      effect?.onDispatch();
+      effect?.onDispatch('viewport');
       if (this.viewportResetTimer) clearTimeout(this.viewportResetTimer);
       this.viewportResetTimer=undefined;
       const before = this.original?.frame === frame ? this.nativeBaseline : undefined;
@@ -446,7 +448,7 @@ export class PreviewAdapter {
     if (effect) await effect.assertCurrent();
     if (this.options.frame() !== frame)
       throw new ExecutionError('NATIVE_CONFLICT', 'Native iframe changed before viewport mutation.');
-    effect?.onDispatch();
+    effect?.onDispatch('viewport');
     const priorStyle = frame.getAttribute('style');
     const priorViewport = this.original?.frame === frame ? this.viewport : undefined;
     if (!this.original || this.original.frame !== frame) {
@@ -624,7 +626,7 @@ export class NativeProtocolPreviewBridge implements PreviewBridge {
     const {frame,view,origin}=this.target(),callerId=`perch-${crypto.randomUUID()}`;
     return new Promise((resolve,reject)=>{
       let settled=false;
-      const finish=(error?:ExecutionError,result?:unknown)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',aborted);this.options.host.removeEventListener('message',message as EventListener);frame.removeEventListener('load',loaded);error?reject(error):resolve(result)};
+      const finish=(error?:unknown,result?:unknown)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',aborted);this.options.host.removeEventListener('message',message as EventListener);frame.removeEventListener('load',loaded);error?reject(error):resolve(result)};
       const aborted=()=>finish(new ExecutionError((signal?.reason?.code==='TIMEOUT'||signal?.reason?.name==='TimeoutError')?'TIMEOUT':'CANCELLED',
         'Preview reply observation was cancelled after dispatch. Reconcile before retrying.', 'UNKNOWN'));
       const loaded=()=>finish(new ExecutionError('STALE_EPOCH','Native preview document reloaded during evaluation.','UNKNOWN'));
@@ -648,7 +650,7 @@ export class NativeProtocolPreviewBridge implements PreviewBridge {
         return;
       }
       signal?.addEventListener('abort',aborted,{once:true});
-      effect?.onDispatch();
+      try {effect?.onDispatch('evaluate');} catch(error){finish(error);return;}
       try{view.postMessage({command:'evaluateJs',callerId,js},origin)}catch{finish(new ExecutionError('UNSUPPORTED_INTERFACE','Browser refused the fixed native preview command.'))}
     });
   }
@@ -757,7 +759,7 @@ export class NativeProtocolPreviewBridge implements PreviewBridge {
     if(previous&&('value' in previous?previous.writable===false:!previous.set))throw new ExecutionError('UNSUPPORTED_INTERFACE','Native preamble hook is not writable.');
     this.busy=true;
     try{
-      effect?.onDispatch();
+      effect?.onDispatch('reload');
       this.page.__aiAgentPreambleJs=diagnosticPreamble(generation)+(preambleJs===undefined?'':`\n${preambleJs}\n`);
       await deadline(Promise.resolve((this.page.hardReloadOutputIframe as ()=>unknown).call(this.page)),30000,effect?.signal);
       let d:NativeDiagnosticSnapshot|undefined;

@@ -5,6 +5,8 @@
  * page/preview data, gateway URLs or Workspace/Connector identities.
  * The existing in-editor diagnostic export handles MCP/network detail.
  */
+import {redactOperationTrace} from '../../../packages/contracts/src/operation-diagnostics.js';
+
 type RecordLike = Record<string, unknown>;
 const record = (value: unknown): RecordLike =>
   value !== null && typeof value === "object" && !Array.isArray(value)
@@ -27,7 +29,7 @@ const knownCodes = new Set([
 const safeCode = (value: unknown): string =>
   typeof value === "string" && knownCodes.has(value) ? value : "UNKNOWN";
 const stageNames = new Set(["activation", "pairing", "recovery", "clipboard"]);
-const modeNames = new Set(["UNINITIALIZED", "INACTIVE", "ACTIVE"]);
+const modeNames = new Set(["UNINITIALIZED", "INACTIVE", "ACTIVE", "MIGRATION_REQUIRED"]);
 const safeVersion = (value: unknown): string =>
   typeof value === "string" && /^\d{1,5}\.\d{1,5}\.\d{1,5}(?:\.\d{1,5})?$/.test(value)
     ? value : "unknown";
@@ -42,6 +44,7 @@ export interface ExtensionDebugInput {
   pairingApproved?: unknown;
   recovery?: unknown;
   lastFailure?: unknown;
+  completionTrace?: unknown;
 }
 
 /** Exact output schema. Never spread caller-provided objects or raw error messages. */
@@ -84,7 +87,8 @@ export function buildExtensionDebugReport(input: ExtensionDebugInput): Record<st
       checkpoints: safeCount(recovery.checkpoints),
     },
     lastFailure: stage ? {stage, code: safeCode(failure.code)} : null,
-    evidenceScope: "Extension options state only. For OAuth, gateway, MCP and preview details, use the in-editor Copy diagnostics action.",
+    completionTrace: redactOperationTrace(input.completionTrace),
+    evidenceScope: "Extension options state and the last background completion trace observed by Setup. For OAuth, gateway, MCP and preview details, use the in-editor Copy diagnostics action.",
     redaction: "No tokens, passwords, generator source, raw messages, URLs, Workspace IDs, installation IDs or screenshot pixels.",
   };
 }

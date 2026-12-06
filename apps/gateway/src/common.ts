@@ -1,4 +1,6 @@
+import { legacyOperationJson } from '../../../packages/contracts/src/canonical-operation.js';
 import { ToolError } from "../../../packages/contracts/src/errors.js";
+import { LIMITS } from "../../../packages/contracts/src/envelopes.js";
 import type {
   DurableObjectNamespace,
   DurableObjectStub,
@@ -66,6 +68,8 @@ export class ApiError extends Error {
     public status = 400,
     public recovery = "Review the request and retry only after correcting it.",
     public connectivityRetryAfterSeconds?: number,
+    public operationRejectedBeforeEffect = false,
+    public admissionRetryAfterSeconds?:number,
   ) {
     super(message);
   }
@@ -101,7 +105,7 @@ export function errorResponse(error: unknown, traceId = crypto.randomUUID()): Re
             500,
             "Inspect redacted Activity and the operation handle.",
           );
-  return json(
+  const response=json(
     {
       code: e.code,
       message: e.message,
@@ -113,6 +117,9 @@ export function errorResponse(error: unknown, traceId = crypto.randomUUID()): Re
     },
     e.status,
   );
+  if(e.status===429&&e.admissionRetryAfterSeconds!==undefined)
+    response.headers.set('Retry-After',String(e.admissionRetryAfterSeconds));
+  return response;
 }
 
 /** Result delivery can fail independently of the operation's durable outcome. */
@@ -122,10 +129,16 @@ export function omitDevelopmentResult(
 ): Record<string, unknown> {
   const {data: _data, result: _result, resolution: _resolution,
     lateObservation: _observation, ...metadata} = receipt;
+  const priorError=receipt.error as {code?:unknown}|undefined;
+  const executionError=receipt.executionError??(_data as {error?:unknown}|undefined)?.error??
+    (typeof priorError?.code==='string'&&!priorError.code.startsWith('RESULT_')?priorError:undefined);
   return {
     ...metadata,
     result: null,
     resultAvailability: availability,
+    resultUnavailableReason: receipt.resultUnavailableReason ??
+      (availability==='TOO_LARGE'?'DELIVERY_LIMIT':availability==='EXPIRED'?'EXPIRED':'DELIVERY_UNAVAILABLE'),
+    ...(executionError?{executionError}:{}),
     error: {
       code: "RESULT_" + availability,
       message: "The requested result bytes cannot be delivered.",
@@ -235,19 +248,7 @@ export async function digest(value: string): Promise<string> {
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
 }
-export function canonical(value: unknown): string {
-  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
-  if (value && typeof value === "object")
-    return (
-      "{" +
-      Object.entries(value)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => JSON.stringify(k) + ":" + canonical(v))
-        .join(",") +
-      "}"
-    );
-  return JSON.stringify(value) ?? "null";
-}
+export const canonical=legacyOperationJson;
 export function origin(value: string): string {
   const u = new URL(value);
   if (
@@ -340,6 +341,7 @@ export interface Env {
   REGISTRY_WORKSPACE_BUDGET?: string;
   DEVELOPMENT_CONTRACT_V2_ENABLED?: string;
   DEVELOPMENT_CONTRACT_V2_EXECUTION_ENABLED?: string;
+  TERMINAL_DELIVERY_V2_ENABLED?: string;
   REGISTRY_GRANT_BUDGET?: string;
   /** Explicit bounded v2 access-token TTL override; consent itself never expires. */
   OAUTH_ACCESS_TOKEN_TTL_SECONDS?: string;
@@ -364,14 +366,21 @@ export async function rpc<T = Record<string, unknown>>(
     }) as never,
   );
   const data = (await r.json()) as Record<string, unknown>;
-  if (!r.ok)
+  if (!r.ok){
+    const retryAfter=Number(r.headers.get('Retry-After'));
+    const allocationDelay=path==='/internal/oauth/pending'&&r.status===429&&
+      (data.code==='QUOTA_EXCEEDED'||data.code==='QUEUE_FULL')&&Number.isSafeInteger(retryAfter)&&retryAfter>=1&&retryAfter<=300
+      ?retryAfter:undefined;
     throw new ApiError(
       String(data.code ?? "INTERNAL_ERROR"),
       String(data.message ?? "Internal request failed."),
       r.status,
-      "Review the request and retry only after correcting it.",
+      allocationDelay===undefined?"Review the request and retry only after correcting it.":'Wait for Retry-After before starting a new authorization.',
       data.code==="GATEWAY_DEGRADED" && data.connectivityRetryAfterSeconds===300 ? 300 : undefined,
+      (path==='/internal/admit'||path==='/internal/cancel')&&r.headers.get('X-Perch-Operation-Outcome')==='PRE_EFFECT_REJECTED',
+      allocationDelay,
     );
+  }
   return data as T;
 }
 export function registry(env: Env): DurableObjectStub {
@@ -402,6 +411,10 @@ export function configuredBudget(
 }
 
 /** Operation-handle lifetime preserves tool execution defaults instead of imposing an HTTP deadline. */
+export function maximumOperationTimeoutMs(tool: string): number {
+  return tool === "page_eval" ? 500000 : LIMITS.maximumDeadlineMs;
+}
+
 export function operationTimeoutMs(
   tool: string,
   args: Record<string, unknown>,
@@ -420,7 +433,7 @@ export function operationTimeoutMs(
         : 30000;
   if (args.timeoutMs === undefined) return fallback;
   const value = args.timeoutMs,
-    maximum = tool === "page_eval" ? 500000 : 3600000;
+    maximum = maximumOperationTimeoutMs(tool);
   if (
     typeof value !== "number" ||
     !Number.isSafeInteger(value) ||

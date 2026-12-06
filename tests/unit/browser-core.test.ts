@@ -6,6 +6,7 @@ import { VirtualFileSystem } from '../../apps/extension/src/vfs.js';
 import { FilesystemV2, type FilesystemCallScope } from '../../apps/extension/src/filesystem-v2.js';
 import { developmentInfo, saveDevelopment } from '../../apps/extension/src/development-save.js';
 import type { DevelopmentContext } from '../../apps/extension/src/development-v2.js';
+import { retainSegmentPermit } from '../../apps/extension/src/segment-invocation.js';
 import { ChunkStore, MemoryStore } from '../../apps/extension/src/storage.js';
 import { BrowserError, base64ToBytes, bytesToBase64, canonicalPath, copyArrayBuffer, decodeText, digest, equalBytes, isUint8Array, utf8, type NativeSnapshot } from '../../apps/extension/src/native-types.js';
 function fixture(opts:{externalWritesVerified?:boolean}={}){let pjs='animal\n  otter\n';let html='<h1>Fixture</h1>\n';let draft='';const files=new Map<string,Uint8Array>([['empty.bin',new Uint8Array()],['bytes.bin',new Uint8Array([0,255,1,128,10])]]);const page={userOwnsThisGenerator:true,userCanSaveThisGenerator:()=>true,app:{data:{generator:{id:123,name:'fixture',publicId:'public-fixture'}},userOwnsThisGenerator:true,saveGenerator:async()=>({status:'saved'})},modelTextEditor:{state:{readOnly:false},getValue:()=>pjs,setValue:(v:string)=>{pjs=v;},isClean:()=>false},outputTemplateEditor:{state:{readOnly:false},getValue:()=>html,setValue:(v:string)=>{html=v;},isClean:()=>false},srcState:{ready:async()=>{},idle:async()=>{},getDraftId:()=>draft,list:()=>Object.fromEntries([...files.entries()].map(([path,bytes])=>[path,{size:bytes.length}])),readFile:(path:string)=>files.get(path)!,writeFile:(path:string,bytes:Uint8Array)=>{files.set(path,bytes.slice());},deleteFile:(path:string)=>{files.delete(path);},isDirty:()=>true,hasPending:()=>false},aiAgentActivityState:()=>({active:false,unknown:false,reason:'',queueHeldOnly:false}),__aiGeneratorGuard:{blocked:()=>false},__editorReady:true,__draftChoiceSettled:true,currentInterfaceMode:'edit',perchanceSaveState:'unsaved'};const adapter=new NativeAdapter(page,opts);const store=new MemoryStore();const vfs=new VirtualFileSystem(adapter,store,'fixture');const filesystem=new FilesystemV2(vfs);const scope:FilesystemCallScope={target:'w2.fixture.1.1',grantId:'grant',operationId:crypto.randomUUID(),assertCurrent:async()=>{},authorizePublication:async()=>{}};const boundFs=async()=>{const boundVfs=await VirtualFileSystem.openBound(adapter,store,{workspaceId:'fixture',installationId:'inst',assignmentGeneration:1,bindingGeneration:1,epoch:1,generatorId:'123',draftId:''},{assertCurrent:()=>undefined});return{boundVfs,fs:new FilesystemV2(boundVfs)};};const devContext=(tool:'generator_info'|'save_generator',args:Record<string,unknown>={},permissions=('READ_SOURCE,WRITE_SOURCE,SAVE'.split(',') as ('READ_SOURCE'|'WRITE_SOURCE'|'SAVE')[])):DevelopmentContext=>({envelope:{version:2,operationId:crypto.randomUUID(),operationKey:'k2.1795000000000.11111111-1111-4111-8111-111111111111',workspaceId:'fixture',connectorId:'conn',target:'w2.fixture.1.1',grantId:'grant',assignmentGeneration:1,bindingGeneration:1,epoch:1,bindingRevision:1,policyRevision:1,permissionRevision:1,tabInstanceId:'tab',deadlineMs:Date.now()+60000,tool,args,permissions,traceId:'trace'},vfs,signal:new AbortController().signal,assertCurrent:async()=>{},permit:async()=>{},recordStep:async()=>{},additional:async()=>{}});return{page,files,adapter,vfs,store,filesystem,scope,boundFs,devContext,manualPjs:(v:string)=>{pjs=v;},switchDraft:(v:string)=>{draft=v;}};}
@@ -16,6 +17,54 @@ test('unsafe paths, Unicode aliases and casing collisions rejected before effect
 test('source/scratch replacement preserves binary, empty, unrelated files and reload state',async()=>{const f=fixture();const before=await f.vfs.snapshot();const result=await f.vfs.writeBatch([{path:'main.pjs',bytes:utf8.encode('output = new\n')},{path:'scratch/b.bin',bytes:new Uint8Array([0,255])},{path:'src/new.bin',bytes:new Uint8Array()}],before.revision);assert.equal(result.status,'SUCCEEDED');assert.deepEqual([...f.files.get('bytes.bin')!],[0,255,1,128,10]);const reloaded=new VirtualFileSystem(f.adapter,f.store,'fixture');assert.deepEqual([...await reloaded.read('scratch/b.bin')],[0,255]);assert.equal((await reloaded.snapshot()).revision,result.revision);assert.equal(f.files.get('new.bin')!.length,0);});
 test('manual source edit invalidates prior revision without overwriting it',async()=>{const f=fixture();const before=await f.vfs.snapshot();f.manualPjs('human edit');await assert.rejects(f.vfs.writeBatch([{path:'index.html',bytes:utf8.encode('agent')}],before.revision),rejectsCode('STALE_REVISION'));assert.equal(decodeText(await f.vfs.read('main.pjs')),'human edit');assert.match(decodeText(await f.vfs.read('index.html')),/Fixture/);});
 test('native partial effect is durable and blocks automatic replay after reload',async()=>{const f=fixture();const write=f.page.srcState.writeFile;f.page.srcState.writeFile=(path,bytes)=>{write(path,bytes);throw new Error('lost receipt');};const before=await f.vfs.snapshot();const result=await f.vfs.writeBatch([{path:'src/new.txt',bytes:utf8.encode('landed')}],before.revision);assert.equal(result.status,'SUCCEEDED','exact full-source readback resolves lost native acknowledgement');assert.equal(decodeText(f.files.get('new.txt')!),'landed');const reloaded=new VirtualFileSystem(f.adapter,f.store,'fixture');assert.equal((await reloaded.unresolved()).length,0);const next=await reloaded.writeBatch([{path:'scratch/x',bytes:utf8.encode('x')}]);assert.equal(next.status,'SUCCEEDED');assert.equal((await reloaded.unresolved()).length,0,'no effect replay after verified bytes');});
+test('REM-R12 native readback keeps the verified receipt through a second lost acknowledgement',async t=>{
+  for(const committedReceipt of [false,true])await t.test(committedReceipt?'receipt committed before its lost acknowledgement':'receipt storage failed',async()=>{
+    const f=fixture(),path='src/recovered.txt',source=utf8.encode('verified original provider write');
+    const write=f.page.srcState.writeFile;
+    let invocations=0;
+    f.page.srcState.writeFile=(name,bytes)=>{
+      invocations++;
+      write(name,bytes);
+      throw new Error('Synthetic loss of the original provider acknowledgement.');
+    };
+    const attempts:string[]=[];
+    const set=f.store.set.bind(f.store);
+    f.store.set=async(key,value)=>{
+      if(key.startsWith(f.vfs.prefix+':journal:')&&value&&typeof value==='object'&&'state' in value){
+        attempts.push(String(value.state));
+        if(value.state==='SUCCEEDED'){
+          if(committedReceipt)await set(key,value);
+          throw new Error('Synthetic loss of the independently verified receipt write acknowledgement.');
+        }
+      }
+      await set(key,value);
+    };
+    const before=await f.vfs.snapshot();
+    const result=await f.vfs.writeBatch([{path,bytes:source}],before.revision);
+    const current=await f.vfs.snapshot();
+    assert.equal(invocations,1);
+    assert.deepEqual(f.files.get('recovered.txt'),source);
+    assert.equal(result.status,committedReceipt?'SUCCEEDED':'PARTIAL');
+    assert.equal(result.revision,current.revision);
+    assert.deepEqual(result.committed,[path]);
+    assert.equal(attempts.at(-1),'SUCCEEDED');
+    const [journalKey]=await f.store.list().then(keys=>keys.filter(key=>key.startsWith(f.vfs.prefix+':journal:')));
+    assert.ok(journalKey);
+    const journal=await f.store.get<{state:string;checkpointId:string;plannedPaths:Record<string,string>;inspectedRevision?:string}>(journalKey);
+    assert.ok(journal?.checkpointId);
+    assert.equal(journal.plannedPaths[path],await digest(source));
+    if(committedReceipt){
+      assert.equal(journal.state,'SUCCEEDED');
+      assert.equal(journal.inspectedRevision,current.revision);
+    }else{
+      assert.notEqual(journal.state,'SUCCEEDED');
+      f.store.set=set;
+      const restarted=new VirtualFileSystem(f.adapter,f.store,'fixture');
+      assert.equal((await restarted.reconcileRetained())[0]?.mode,'VERIFIED_INTENDED_BYTES');
+      assert.equal(invocations,1);
+    }
+  });
+});
 test('multi-file readback mismatch preserves manual edits and enumerates committed subset',async()=>{const f=fixture();const write=f.page.srcState.writeFile;f.page.srcState.writeFile=(path,bytes)=>{write(path,bytes);f.manualPjs('human concurrent');};const result=await f.vfs.writeBatch([{path:'index.html',bytes:utf8.encode('first')},{path:'src/new.txt',bytes:utf8.encode('second')}],(await f.vfs.snapshot()).revision);assert.equal(result.status,'PARTIAL');assert.deepEqual(result.committed,['index.html']);assert.equal(decodeText(await f.vfs.read('main.pjs')),'human concurrent');assert.equal((await f.vfs.unresolved()).length,1);});
 test('checkpoint restores complete source without Save and preserves new current snapshot',async()=>{const f=fixture();const cp=await f.vfs.checkpoint('baseline',true);await f.vfs.writeBatch([{path:'main.pjs',bytes:utf8.encode('changed')},{path:'scratch/new.txt',bytes:utf8.encode('new')}],(await f.vfs.snapshot()).revision);const result=await f.vfs.restore(cp.id,(await f.vfs.snapshot()).revision);assert.equal(result.status,'SUCCEEDED');assert.equal(decodeText(await f.vfs.read('main.pjs')),'animal\n  otter\n');await assert.rejects(f.vfs.read('scratch/new.txt'),rejectsCode('FILE_NOT_FOUND'));assert.ok((await f.vfs.checkpointList()).length>=3);});
 test('checkpoints reject another Draft identity',async()=>{const f=fixture();const cp=await f.vfs.checkpoint();f.switchDraft('other');await assert.rejects(f.vfs.restore(cp.id,(await f.vfs.snapshot()).revision),rejectsCode('BINDING_MISMATCH'));});
@@ -258,6 +307,38 @@ test('durable native Save dispatch survives loss and blocks automatic replay',as
  assert.equal(independent.status,'SUCCEEDED');
  assert.equal(calls,1);
 });
+test('REM-R08 Save rechecks the original window after the final scope proof',async t=>{
+ let elapsed=0;
+ const wall=Date.now();
+ t.mock.method(Date,'now',()=>wall);
+ t.mock.method(performance,'now',()=>elapsed);
+ for(const delay of [4_999,5_000,5_001]){
+  const f=fixture({externalWritesVerified:true});
+  const base=await f.adapter.snapshot();
+  f.manualPjs('intended Save fixture');
+  const intended=await f.adapter.snapshot();
+  const context=f.devContext('save_generator',{});
+  const journal=f.vfs.prefix+':journal:'+context.envelope.operationId;
+  let saved=base,calls=0,permits=0,delayed=false;
+  context.permit=async kind=>{
+   assert.equal(kind,'save');
+   permits++;
+   return retainSegmentPermit({issuedAt:wall,expiresAt:wall+5_000},()=>{},()=>false);
+  };
+  context.assertCurrent=async()=>{
+   const state=(await f.store.get<{state:string}>(journal))?.state;
+   if(state==='DISPATCHED'&&!delayed){delayed=true;elapsed+=delay;}
+  };
+  f.page.app.saveGenerator=async()=>{calls++;saved=intended;return {status:'saved'};};
+  const result=saveDevelopment({intendedSourceRevision:intended.revision,expectedSavedRevision:base.revision},context,async()=>saved);
+  if(delay<5_000)assert.equal((await result).status,'SUCCEEDED');
+  else await assert.rejects(result,{code:'TIMEOUT'});
+  assert.equal(permits,1);
+  assert.equal(calls,delay<5_000?1:0);
+  assert.equal(saved.revision,delay<5_000?intended.revision:base.revision);
+  assert.equal((await f.store.get<{state:string}>(journal))?.state,delay<5_000?'SUCCEEDED':'REJECTED');
+ }
+});
 test('verified native Save and concurrent manual edits preserve two revisions',async()=>{
  const f=fixture({externalWritesVerified:true});const before=await f.adapter.snapshot();
  f.manualPjs('intended provider Save');const intended=await f.adapter.snapshot();
@@ -274,6 +355,61 @@ test('verified native Save and concurrent manual edits preserve two revisions',a
  assert.equal(sawDispatch,true);assert.equal(value.status,'SUCCEEDED');
  assert.equal(value.savedRevision.value,intended.revision);
  assert.notEqual((await f.adapter.snapshot()).revision,value.savedRevision.value);
+});
+test('REM-R12 verified Save retains its exact saved revision across terminal receipt faults',async t=>{
+  for(const committedReceipt of [false,true])await t.test(committedReceipt?'lost acknowledgement':'failed receipt write',async()=>{
+    const f=fixture({externalWritesVerified:true}),base=await f.adapter.snapshot();
+    f.manualPjs('independently verified saved source');
+    const intended=await f.adapter.snapshot(),context=f.devContext('save_generator',{});
+    const key=f.vfs.prefix+':journal:'+context.envelope.operationId;
+    let saved=base,invocations=0;
+    f.page.app.saveGenerator=async()=>{invocations++;saved=intended;return {status:'saved'};};
+    const set=f.store.set.bind(f.store),attempted:string[]=[];
+    f.store.set=async(address,value)=>{
+      if(address===key&&value&&typeof value==='object'&&'state' in value){
+        attempted.push(String(value.state));
+        if(value.state==='SUCCEEDED'){
+          if(committedReceipt)await set(address,value);
+          throw new Error('Synthetic loss of the verified Save journal acknowledgement.');
+        }
+      }
+      await set(address,value);
+    };
+    const progress:{state:string;revision?:string}[]=[];
+    context.observePublication=value=>progress.push(value);
+    const outcome=saveDevelopment({intendedSourceRevision:intended.revision,expectedSavedRevision:base.revision},context,async()=>saved);
+    if(committedReceipt)assert.equal((await outcome).status,'SUCCEEDED');
+    else await assert.rejects(outcome,{code:'PARTIAL_EFFECT'});
+    assert.equal(invocations,1);
+    assert.deepEqual(saved.files,intended.files);
+    assert.deepEqual(attempted,['INTENT','DISPATCHED','SUCCEEDED']);
+    assert.equal(progress.at(-1)?.state,'COMMITTED_VERIFIED');
+    assert.equal(progress.at(-1)?.revision,intended.revision);
+    const journal=await f.store.get<{state:string;verifiedNativeRevision?:string;checkpointId:string}>(key);
+    assert.ok(journal?.checkpointId);
+    assert.equal(journal.state,committedReceipt?'SUCCEEDED':'DISPATCHED');
+    assert.equal(journal.verifiedNativeRevision,committedReceipt?intended.revision:undefined);
+  });
+});
+test('REM-R13 a native Save challenge or conflict retains its cause and never replays',async t=>{
+  for(const [status,causeCode] of [['captcha-needed','CHALLENGE_REQUIRED'],['stale','NATIVE_CONFLICT']] as const)
+    await t.test(status,async()=>{
+      const f=fixture({externalWritesVerified:true}),saved=await f.adapter.snapshot();
+      f.manualPjs('original staged Save fixture');
+      const intended=await f.adapter.snapshot(),context=f.devContext('save_generator',{});
+      let invocations=0;
+      f.page.app.saveGenerator=async()=>{invocations++;return {status};};
+      const save=()=>saveDevelopment({intendedSourceRevision:intended.revision,expectedSavedRevision:saved.revision},
+        context,async()=>saved);
+      await assert.rejects(save(),{code:'EFFECT_UNKNOWN',causeCode});
+      const journal=await f.store.get<{state:string;causeCode:string;checkpointId:string}>(f.vfs.prefix+':journal:'+context.envelope.operationId);
+      assert.equal(journal?.state,'UNKNOWN');
+      assert.equal(journal?.causeCode,causeCode);
+      assert.ok(journal?.checkpointId);
+      await assert.rejects(save(),{code:'EFFECT_UNKNOWN'});
+      assert.equal(invocations,1);
+      assert.equal((await f.adapter.snapshot()).revision,intended.revision);
+    });
 });
 
 test('HAR native owner and Save-access predicates are page globals; no fork on nonowner',async()=>{

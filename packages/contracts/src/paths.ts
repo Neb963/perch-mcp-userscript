@@ -5,7 +5,7 @@ const roots = new Set(['src', 'scratch', 'imports']);
 
 /** Canonical virtual path; deliberately does not normalize ambiguous input. */
 export function canonicalPath(path: string, options: { write?: boolean; directory?: boolean } = {}): string {
-  if (typeof path !== 'string' || path.length > 1024 || path.includes('\\') || path !== path.normalize('NFC')) {
+  if (typeof path !== 'string' || path.length > 512 || path.includes('\\') || path !== path.normalize('NFC')) {
     throw new ToolError('PATH_DENIED', 'Path must be an unambiguous canonical virtual path.');
   }
   if (options.directory && path === '') return path;

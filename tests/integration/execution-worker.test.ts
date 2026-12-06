@@ -21,18 +21,50 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
       workerSha256:createHash('sha256').update(entry).digest('hex'),runtime:process.version}));
   }else{
     const built=await build({entryPoints:['apps/extension/src/compute-worker.ts'],bundle:true,format:'iife',
-      platform:'browser',target:'firefox153',write:false,legalComments:'none',logLevel:'silent'});
+      platform:'browser',target:'firefox153',write:false,legalComments:'none',logLevel:'silent',define:{'import.meta.url':'""'}});
     source=built.outputFiles[0]!.text;
   }
   const broker: ComputeFileBroker = { revision:async()=>'r1',read:async()=>new Uint8Array([0,255]),list:async()=>['scratch/binary'],writeBatch:async()=>({revision:'r2'}) };
+  const readFrames:number[]=[];
+  const startupFrames:number[]=[];
+  let adjustMessage:((message:Record<string,unknown>)=>unknown)|undefined;
   const client = createComputeWorkerClient(source, code => {
     const thread=new Worker(`const {parentPort}=require('node:worker_threads'); globalThis.fetch=()=>{throw new Error('Runtime network is forbidden')};globalThis.self={postMessage:m=>parentPort.postMessage(m),onmessage:null};parentPort.on('message',data=>self.onmessage?.({data}));\n${code}`,{eval:true});
-    const adapter={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,postMessage:(message:unknown)=>thread.postMessage(message),terminate:()=>{void thread.terminate();}};
+    const adapter={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,postMessage:(message:unknown)=>{
+      const frame=message as {type?:string;bytes?:Uint8Array};
+      if(frame.type==='read-frame')readFrames.push(frame.bytes!.byteLength);
+      if(frame.type==='startup-frame')startupFrames.push(frame.bytes!.byteLength);
+      thread.postMessage(adjustMessage?adjustMessage(message as Record<string,unknown>):message);
+    },terminate:()=>{void thread.terminate();}};
     thread.on('message',data=>adapter.onmessage?.({data} as MessageEvent));thread.on('error',()=>adapter.onerror?.({} as ErrorEvent));
     return adapter;
   });
   assert.deepEqual((await client.execute({js:'return Array.from(await fs.readFile("scratch/binary"));',files:broker,
     fileAccess:{read:['scratch/binary'],write:[],maxReads:1,maxWrites:0}})).result,[0,255]);
+  const longRead=new Uint8Array(512*1024);
+  for(let offset=0;offset<longRead.length;offset++)longRead[offset]=offset%251;
+  let longReads=0;
+  const readOnce={js:'const b=await fs.readFile("scratch/binary");return [b.length,b[196607],b[196608],b.at(-1)];',
+    files:{...broker,read:async()=>{longReads++;return longRead;}},
+    fileAccess:{read:['scratch/binary'],write:[],maxReads:1,maxWrites:0}};
+  readFrames.length=0;
+  await assert.rejects(client.execute({...readOnce,maxReadBytes:longRead.length-1}),{code:'LIMIT_EXCEEDED',effectState:'NONE'});
+  assert.deepEqual(readFrames,[]);
+  const observed=await client.execute({...readOnce,maxReadBytes:longRead.length});
+  assert.deepEqual(observed.result,[longRead.length,longRead[196607],longRead[196608],longRead.at(-1)]);
+  assert.deepEqual(readFrames,[192*1024,192*1024,128*1024]);
+  assert.equal(longReads,2,'each logical guest request reads the host file once');
+  let longPublications=0;
+  const writeOnce={js:'const b=await fs.readFile("scratch/binary");await fs.writeFile("scratch/large-out",b);return b.length;',
+    files:{...readOnce.files,writeBatch:async(writes:Parameters<ComputeFileBroker['writeBatch']>[0],revision:string)=>{
+      longPublications++;assert.equal(revision,'r1');
+      assert.deepEqual(writes,[{path:'scratch/large-out',bytes:longRead}]);return {revision:'r2'};
+    }},
+    fileAccess:{...readOnce.fileAccess,write:['scratch/large-out'],maxWrites:1},maxReadBytes:longRead.length};
+  await assert.rejects(client.execute({...writeOnce,maxStagedBytes:longRead.length-1}),{code:'LIMIT_EXCEEDED',effectState:'NONE'});
+  assert.equal(longPublications,0);
+  assert.equal((await client.execute({...writeOnce,maxStagedBytes:longRead.length})).result,longRead.length);
+  assert.equal(longPublications,1,'file frames must produce one exact host publication');
   const access={read:[],write:[],maxReads:0,maxWrites:0};
   assert.equal((await client.execute({js:'return 6*7;',files:{...broker,
     read:async()=>assert.fail('Pure guest read source'),list:async()=>assert.fail('Pure guest listed source'),
@@ -40,6 +72,15 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
   const pinned=await client.execute({js:'const m=await import("fixture@1.0.0");return m.value;',files:broker,
     modules:{'fixture@1.0.0':'export const value=23;'},fileAccess:access});
   assert.equal(pinned.result,23);
+  startupFrames.length=0;
+  const expanded=await client.execute({js:'/*'+'€'.repeat(80_000)+
+    '*/return (await import("first@1.0.0")).value+(await import("second@1.0.0")).value;',files:broker,fileAccess:access,
+    modules:{'first@1.0.0':'/*'+'x'.repeat(215_000)+'*/export const value=19;',
+      'second@1.0.0':'/*'+'x'.repeat(215_000)+'*/export const value=23;'}});
+  assert.equal(expanded.result,42);
+  assert.equal(startupFrames.length,6);
+  assert.ok(startupFrames.every(size=>size>0&&size<=192*1024));
+  assert.ok(startupFrames.reduce((total,size)=>total+size,0)>512*1024);
   await assert.rejects(client.execute({js:'return (await import("missing@1.0.0")).value;',files:broker,
     modules:{'fixture@1.0.0':'export const value=23;'},fileAccess:access}));
   let staged=0;
@@ -62,8 +103,33 @@ test('real dedicated Worker runs the bundled engine and timeout cannot freeze th
   await assert.rejects(client.execute({
     js:'await fs.writeTextFile("scratch/staged","value"); await tools.page_eval({js:"return 1"});',
     files:limited,fileAccess:{read:[],write:['scratch/staged'],maxReads:0,maxWrites:1},
-  }), (error:ExecutionError) => error.code==='SCOPE_DENIED' && error.effectState==='NONE');
+  }), (error:ExecutionError) => error.code==='COMPUTE_GUEST_ERROR' && error.effectState==='NONE');
   assert.equal(publications,0,'denied v2 child call must occur before flushing staged writes');
+  for(const [kind,patch] of [
+    ['startup-frame',{offset:1}], ['startup-frame',{bytes:new Uint8Array()}],
+    ['read-frame',{offset:1}], ['read-frame',{bytes:new Uint8Array()}],
+  ] as const){
+    adjustMessage=message=>message.type===kind?{...message,...patch}:message;
+    await assert.rejects(client.execute({
+      js:'await fs.readFile("scratch/binary"); await fs.writeTextFile("scratch/staged","value");',
+      files:limited,timeoutMs:2000,fileAccess:{read:['scratch/binary'],write:['scratch/staged'],maxReads:1,maxWrites:1},
+    }),{code:'INVALID_INPUT',effectState:'NONE'});
+    assert.equal(publications,0);
+  }
+  adjustMessage=undefined;
+  const aggregate = {
+    js: `await fs.writeTextFile('scratch/staged', 'value');
+         const kept = [];
+         try { for (let n = 0; n < 8; n++) kept.push(new Array(50000).fill(n)); }
+         catch { return 'caught'; }
+         return kept.length;`,
+    files: limited, fileAccess: { read: [], write: ['scratch/staged'], maxReads: 0, maxWrites: 1 },
+  };
+  await assert.rejects(client.execute({...aggregate,memoryLimitBytes:1_048_576}),
+    (error:ExecutionError) => error.code==='LIMIT_EXCEEDED' && error.effectState==='NONE');
+  assert.equal(publications,0,'an aggregate heap rejection must discard guest staging');
+  assert.equal((await client.execute({...aggregate,memoryLimitBytes:8*1_048_576})).result,8);
+  assert.equal(publications,1);
   let controllerTicks=0;
   const timer=setInterval(()=>controllerTicks++,5);
   try{

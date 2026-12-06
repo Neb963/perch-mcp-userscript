@@ -491,12 +491,14 @@ test("idle Workspace maintenance neither recreates backoff nor rewrites schema",
     db.put("schema", 1);
     db.put("outbox-backoff", 1000);
     const workspace = new Workspace(f.state, {} as Env);
+    const activeSchema=db.get("schema");
+    assert.equal(activeSchema,3);
     await workspace.alarm();
     assert.equal(db.get("outbox-backoff"), undefined);
     assert.equal(db.get("outbox-retry-at"), undefined);
     await workspace.alarm();
     assert.equal(db.get("outbox-backoff"), undefined);
-    assert.equal(db.get("schema"), 1);
+    assert.equal(db.get("schema"), activeSchema);
     assert.equal(await f.storage.getAlarm(), null);
   } finally { f.db.close(); }
 });

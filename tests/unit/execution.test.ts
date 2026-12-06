@@ -1,3 +1,4 @@
+import {acceptFixtureComputeStartup} from '../fixtures/compute-startup.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -35,11 +36,36 @@ test('isolated async filesystem keeps immediate staged visibility and exact bina
   assert.equal(result.effects[0]?.kind, 'files');
 });
 
+test('REM-R49 the QuickJS bridge copies only the exact byte view and enforces the declared stage boundary',async()=>{
+  const f=fixture();
+  const ceiling=512*1024;
+  const input=new Uint8Array(ceiling);
+  for(let offset=0;offset<input.length;offset++)input[offset]=offset%251;
+  f.files.set('scratch/large',input);
+  const access={read:['scratch/large'],write:['scratch/copied'],maxReads:1,maxWrites:1};
+  const result=await executeCompute({js:`const input=await fs.readFile('scratch/large');
+    const view=input.subarray(11,input.length-9);
+    Object.defineProperty(view,'byteOffset',{value:0});
+    await fs.writeFile('scratch/copied',view);
+    input.fill(0);
+    return view.length;`,files:f.broker,fileAccess:access,maxStagedBytes:ceiling});
+  assert.equal(result.result,ceiling-20);
+  assert.deepEqual(f.files.get('scratch/copied'),input.slice(11,input.length-9));
+  const exact=await executeCompute({js:`await fs.writeFile('scratch/copied',new Uint8Array(${ceiling}).fill(129)); return 1;`,
+    files:f.broker,fileAccess:access,maxStagedBytes:ceiling});
+  assert.equal(exact.result,1);
+  const previous=f.files.get('scratch/copied')!;
+  assert.equal(previous.length,ceiling);
+  await assert.rejects(executeCompute({js:`await fs.writeFile('scratch/copied',new Uint8Array(${ceiling+1}));`,
+    files:f.broker,fileAccess:access,maxStagedBytes:ceiling}),{code:'LIMIT_EXCEEDED',effectState:'NONE'});
+  assert.deepEqual(f.files.get('scratch/copied'),previous);
+});
+
 test('failed compute discards staged writes and rejects traversal/import writes', async () => {
   const f = fixture();
   await assert.rejects(executeCompute({ js: 'await fs.writeTextFile("scratch/uncommitted","x");throw new Error("intentional");', files: f.broker }), (e: ExecutionError) => e.effectState === 'NONE');
   assert.equal(f.files.has('scratch/uncommitted'), false);
-  for (const p of ['scratch/../main.pjs', '/main.pjs','imports/readonly']) await assert.rejects(executeCompute({ js: `await fs.writeTextFile(${JSON.stringify(p)},"no");`, files: f.broker }), /canonical|read-only/);
+  for (const p of ['scratch/../main.pjs', '/main.pjs','imports/readonly']) await assert.rejects(executeCompute({ js: `await fs.writeTextFile(${JSON.stringify(p)},"no");`, files: f.broker }), {code:'PATH_DENIED',effectState:'NONE'});
 });
 
 test('child tool sees flushed files; subsequent error enumerates committed partial effects', async () => {
@@ -58,8 +84,60 @@ test('manual revision change rejects staged commit without overwriting', async (
 test('infinite loops and allocation are bounded; the next runtime remains usable', async () => {
   const f = fixture();
   await assert.rejects(executeCompute({ js: 'while(true){}', timeoutMs: 30, files: f.broker }), (e: ExecutionError) => e.code === 'TIMEOUT');
-  await assert.rejects(executeCompute({ js: 'const a=[];while(true)a.push(new Uint8Array(65536));', timeoutMs: 5000, memoryLimitBytes: 1_048_576, files: f.broker }), /out of memory/);
+  await assert.rejects(executeCompute({ js: 'const a=[];while(true)a.push(new Uint8Array(65536));', timeoutMs: 5000, memoryLimitBytes: 1_048_576, files: f.broker }),
+    (error: unknown) => error instanceof ExecutionError && error.code === 'LIMIT_EXCEEDED' && error.effectState === 'NONE');
   assert.equal((await executeCompute({ js: 'return 2+2;', files: f.broker })).result,4);
+});
+
+test('broker response heap exhaustion settles the guest and discards staging', async () => {
+  let reads = 0;
+  let writes = 0;
+  const options = {
+    js: `const held = new Uint8Array(800000);
+         await fs.writeTextFile('scratch/output', 'staged only');
+         try { return (await fs.readTextFile('scratch/input')).length + held.length; }
+         catch { return 'caught'; }`,
+    files: {
+      revision: async () => 'r1', list: async () => [],
+      read: async () => { reads++; return new Uint8Array(230000).fill(65); },
+      writeBatch: async () => { writes++; return { revision: 'r2' }; },
+    },
+    fileAccess: { read: ['scratch/input'], write: ['scratch/output'], maxReads: 1, maxWrites: 1 },
+    timeoutMs: 2000,
+  };
+  await assert.rejects(executeCompute({...options,memoryLimitBytes:1_048_576}),
+    (error: unknown) => error instanceof ExecutionError && error.code === 'LIMIT_EXCEEDED' && error.effectState === 'NONE');
+  assert.equal(reads, 1);
+  assert.equal(writes, 0);
+  assert.equal((await executeCompute({...options,memoryLimitBytes:8*1_048_576})).result, 1030000);
+  assert.equal(reads, 2);
+  assert.equal(writes, 1);
+});
+
+test('REM-R49 deadline and cancellation cover broker startup and an invoked direct publication',async()=>{
+  const f=fixture();
+  let opened=0;
+  await assert.rejects(executeCompute({js:'return 1;',timeoutMs:75,files:{...f.broker,
+    revision:async()=>{opened++;return new Promise<string>(()=>{});},
+  }}),{code:'TIMEOUT',effectState:'NONE'});
+  assert.equal(opened,1);
+  const abort=new AbortController();
+  let invoked=0;
+  await assert.rejects(executeCompute({js:'await fs.writeTextFile("scratch/pending", "value");',
+    signal:abort.signal,files:{...f.broker,writeBatch:async()=>{
+      invoked++;
+      queueMicrotask(()=>abort.abort());
+      return new Promise<{revision:string}>(()=>{});
+    }},
+  }),error=>{
+    assert.ok(error instanceof ExecutionError);
+    assert.equal(error.code,'CANCELLED');
+    assert.equal(error.effectState,'UNKNOWN');
+    assert.deepEqual(error.effects,[{kind:'files',paths:['scratch/pending'],outcome:'unknown'}]);
+    return true;
+  });
+  assert.equal(invoked,1);
+  assert.equal((await executeCompute({js:'return 42;',files:f.broker})).result,42);
 });
 
 test('only explicitly pinned modules load without network access', async () => {
@@ -249,6 +327,50 @@ test('COMPUTE-001 failed Worker startup message terminates immediately and repor
 });
 
 
+function fixtureWrite(runId:string,send:(message:Record<string,unknown>)=>void):void {
+  send({type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',size:1}],'1']});
+  send({type:'write-frame',runId,id:1,index:0,offset:0,bytes:Uint8Array.of(42)});
+  send({type:'write-end',runId,id:1});
+}
+
+test('REM-R49 incomplete startup does not create a guest or ask for file authority',()=>{
+  const sent:Array<Record<string,unknown>>=[];
+  const endpoint={onmessage:null as ((event:MessageEvent)=>void)|null,postMessage(data:unknown){
+    sent.push(data as Record<string,unknown>);
+  }};
+  const runId=crypto.randomUUID();
+  runComputeWorker(endpoint);
+  endpoint.onmessage?.({data:{type:'start',runId,resources:[{name:null,size:2}]}} as MessageEvent);
+  assert.equal(sent.length,1);
+  assert.deepEqual(sent[0],{type:'ready',runId});
+  endpoint.onmessage?.({data:{type:'start-end',runId}} as MessageEvent);
+  assert.equal(sent.length,2);
+  assert.equal(sent[1]?.type,'error');
+  assert.equal(sent[1]?.code,'INVALID_INPUT');
+  assert.equal(endpoint.onmessage,null);
+});
+
+test('REM-R49 incomplete and mismatched write frames never invoke their host publication',async()=>{
+  for(const mode of ['partial','wrong-offset','wrong-run','terminal-before-end'] as const){
+    const f=fixture();
+    f.broker.writeBatch=async()=>assert.fail('Unverified staged bytes reached the broker.');
+    const client=createComputeWorkerClient('fixed',()=>{
+      const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null,terminate(){},postMessage(raw:unknown){
+        if(acceptFixtureComputeStartup(raw,worker.onmessage))return;
+        const {runId}=raw as {runId:string};
+        const send=(data:Record<string,unknown>)=>worker.onmessage?.({data} as MessageEvent);
+        send({type:'broker',runId,id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',size:1}],'1']});
+        if(mode==='terminal-before-end')send({type:'result',runId,result:0,consoleOutput:[]});
+        if(mode==='wrong-offset'||mode==='wrong-run')send({type:'write-frame',
+          runId:mode==='wrong-run'?crypto.randomUUID():runId,id:1,index:0,offset:mode==='wrong-offset'?1:0,bytes:Uint8Array.of(42)});
+        send({type:'write-end',runId,id:1});
+      }};
+      return worker;
+    });
+    await assert.rejects(client.execute({js:'return 1;',files:f.broker}),{code:'INVALID_INPUT',effectState:'NONE'});
+  }
+});
+
 test('COMPUTE-001 cancellation before queued broker dispatch prevents invocation and reports no effect',async()=>{
   const f=fixture(),abort=new AbortController();
   let invoked=0,terminated=0;
@@ -256,8 +378,10 @@ test('COMPUTE-001 cancellation before queued broker dispatch prevents invocation
   const client=createComputeWorkerClient('fixed',()=>{
     const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
       postMessage(message:unknown){
-        if((message as {type:string}).type==='start'){
-          worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+        if(acceptFixtureComputeStartup(message,worker.onmessage))return;
+        const {type,runId}=message as {type:string;runId:string};
+        if(type==='start-end'){
+          fixtureWrite(runId,message=>worker.onmessage?.({data:message} as MessageEvent));
           abort.abort();
         }
       },terminate(){terminated++;}};
@@ -277,8 +401,10 @@ test('COMPUTE-001 failed broker reply terminates once without retry or unhandled
     const client=createComputeWorkerClient('fixed',()=>{
       const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
         postMessage(message:unknown){
-          if((message as {type:string}).type==='start')
-            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
+          if(acceptFixtureComputeStartup(message,worker.onmessage))return;
+          const {type,runId}=message as {type:string;runId:string};
+          if(type==='start-end')
+            worker.onmessage?.({data:{type:'broker',runId,id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
           else {replies++;throw new Error('synthetic reply failure');}
         },terminate(){terminated++;}};
       return worker;
@@ -298,8 +424,10 @@ test('COMPUTE-001 deadline before queued broker dispatch prevents invocation and
     const client=createComputeWorkerClient('fixed',()=>{
       const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
         postMessage(message:unknown){
-          if((message as {type:string}).type==='start'){
-            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+          if(acceptFixtureComputeStartup(message,worker.onmessage))return;
+          const {type,runId}=message as {type:string;runId:string};
+          if(type==='start-end'){
+            fixtureWrite(runId,message=>worker.onmessage?.({data:message} as MessageEvent));
             clock+=1000;
           }
         },terminate(){terminated++;}};
@@ -325,10 +453,12 @@ test('COMPUTE-001 terminal success cannot bypass deadline or unsettled broker wo
       const client=createComputeWorkerClient('fixed',()=>{
         const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
           postMessage(message:unknown){
-            if((message as {type:string}).type!=='start'){replies++;return;}
-            const success=()=>worker.onmessage?.({data:{type:'result',result:{result:1,consoleOutput:[],filesWritten:[],effects:[]}}} as MessageEvent);
+            if(acceptFixtureComputeStartup(message,worker.onmessage))return;
+            const {type,runId}=message as {type:string;runId:string};
+            if(type!=='start-end'){replies++;return;}
+            const success=()=>worker.onmessage?.({data:{type:'result',runId,result:1,consoleOutput:[]}} as MessageEvent);
             if(mode==='deadline'){clock+=1000;success();return;}
-            worker.onmessage?.({data:{type:'broker',id:1,kind:'fs',name:'writeBatch',args:[[{path:'scratch/a',bytes:[42]}],'1']}} as MessageEvent);
+            fixtureWrite(runId,message=>worker.onmessage?.({data:message} as MessageEvent));
             if(mode==='queued')success();
             if(mode==='active')queueMicrotask(success);
           },terminate(){terminated++;}};
@@ -340,6 +470,101 @@ test('COMPUTE-001 terminal success cannot bypass deadline or unsettled broker wo
       assert.equal(invoked,mode==='active'||mode==='reply'?1:0);
       assert.equal(terminated,1);assert.equal(replies,0);
     }finally{release?.({revision:'2'});Date.now=now;}
+  }
+});
+
+test('REM-R49 stale Worker messages and a duplicate terminal cannot replace the original result',async()=>{
+  const f=fixture();
+  const stale=crypto.randomUUID();
+  let invoked=0;
+  let terminated=0;
+  f.broker.revision=async()=>{invoked++;return 'r1';};
+  const client=createComputeWorkerClient('fixed',()=>{
+    const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+      postMessage(message:unknown){
+        if(acceptFixtureComputeStartup(message,worker.onmessage))return;
+        const {type,runId}=message as {type:string;runId:string};
+        const deliver=worker.onmessage!;
+        if(type==='start-end'){
+          deliver({data:{type:'result',runId:stale,result:'stale',consoleOutput:[]}} as MessageEvent);
+          deliver({data:{type:'broker',runId:stale,id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
+          deliver({data:{type:'broker',runId,id:1,kind:'fs',name:'revision',args:[]}} as MessageEvent);
+          return;
+        }
+        deliver({data:{type:'result',runId,result:'original',consoleOutput:[]}} as MessageEvent);
+        deliver({data:{type:'error',runId,code:'TIMEOUT',message:'Duplicate terminal.'}} as MessageEvent);
+      },terminate(){terminated++;throw new Error('Synthetic termination failure.');}};
+    return worker;
+  });
+  assert.deepEqual(await client.execute({js:'return 1;',files:f.broker}),
+    {result:'original',consoleOutput:[],filesWritten:[],effects:[]});
+  assert.equal(invoked,1);
+  assert.equal(terminated,1);
+});
+
+test('REM-R49 the host independently checks the Worker result and console byte ceilings',async()=>{
+  const f=fixture();
+  const access={read:[],write:[],maxReads:0,maxWrites:0};
+  const budget=192*1024-JSON.stringify({result:'',consoleOutput:[]}).length;
+  for(const [result,consoleOutput,expected] of [
+    ['é'.repeat(Math.floor(budget/2))+(budget%2?'x':''),[],'accepted'],
+    ['é'.repeat(Math.floor(budget/2))+(budget%2?'xx':'x'),[],'LIMIT_EXCEEDED'],
+    [1,['x'.repeat(65_537)],'LIMIT_EXCEEDED'],
+  ] as const){
+    const client=createComputeWorkerClient('fixed',()=>{
+      const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+        postMessage(message:unknown){
+          if(acceptFixtureComputeStartup(message,worker.onmessage))return;
+          const {type,runId}=message as {type:string;runId:string};
+          if(type==='start-end')worker.onmessage?.({data:{type:'result',runId,result,consoleOutput}} as MessageEvent);
+        },terminate(){}};
+      return worker;
+    });
+    const outcome=client.execute({js:'return 1;',files:f.broker,fileAccess:access});
+    if(expected==='accepted')assert.equal((await outcome).result,result);
+    else await assert.rejects(outcome,{code:expected,effectState:'NONE'});
+  }
+});
+
+test('REM-R49 a Worker error cannot erase queued, invoked or committed host publication evidence',async()=>{
+  for(const progress of ['queued','invoked','committed','untyped-rejection'] as const){
+    const f=fixture();
+    let invoked=0;
+    let terminated=0;
+    let release:((receipt:{revision:string})=>void)|undefined;
+    f.broker.writeBatch=async()=>{
+      invoked++;
+      if(progress==='invoked')return new Promise(resolve=>{release=resolve;});
+      if(progress==='untyped-rejection')throw {code:'STALE_REVISION',effectState:'NONE'};
+      return {revision:'verified-revision'};
+    };
+    const client=createComputeWorkerClient('fixed',()=>{
+      const worker={onmessage:null as ((event:MessageEvent)=>void)|null,onerror:null as ((event:ErrorEvent)=>void)|null,
+        postMessage(message:unknown){
+          if(acceptFixtureComputeStartup(message,worker.onmessage))return;
+          const {type,runId}=message as {type:string;runId:string};
+          const failure=()=>worker.onmessage?.({data:{type:'error',runId,code:'LIMIT_EXCEEDED',message:'Synthetic terminal.',
+            effectState:'NONE',effects:[]}} as MessageEvent);
+          if(type==='reply'){failure();return;}
+          fixtureWrite(runId,message=>worker.onmessage?.({data:message} as MessageEvent));
+          if(progress==='queued')failure();
+          if(progress==='invoked')queueMicrotask(failure);
+        },terminate(){terminated++;throw new Error('Synthetic termination failure.');}};
+      return worker;
+    });
+    try {
+      await assert.rejects(client.execute({js:'return 1;',files:f.broker,timeoutMs:1000}),error=>{
+        assert.ok(error instanceof ExecutionError);
+        assert.equal(error.code,progress==='queued'||progress==='invoked'?'INVALID_INPUT':'LIMIT_EXCEEDED');
+        assert.equal(error.effectState,progress==='queued'?'NONE':progress==='committed'?'PARTIAL':'UNKNOWN');
+        assert.deepEqual(error.effects,progress==='queued'?[]:progress==='committed'
+          ?[{kind:'files',paths:['scratch/a'],outcome:'verified',revision:'verified-revision'}]
+          :[{kind:'files',paths:['scratch/a'],outcome:'unknown'}]);
+        return true;
+      });
+    } finally {release?.({revision:'verified-revision'});}
+    assert.equal(invoked,progress==='queued'?0:1);
+    assert.equal(terminated,1);
   }
 });
 
@@ -356,7 +581,7 @@ test('COMPUTE-001 scoped guest denies child tools locally and cannot list undecl
     assert.deepEqual((await execute({js:source,files:f.broker,fileAccess})).result,expected);
     for(const name of ['page_eval','save','execute_js','arbitrary_host_rpc']){
       await assert.rejects(execute({js:'return await tools['+JSON.stringify(name)+']({});',files:f.broker,fileAccess}),
-        (error:ExecutionError)=>error.code==='SCOPE_DENIED'&&error.effectState==='NONE');
+        (error:ExecutionError)=>error.code==='COMPUTE_GUEST_ERROR'&&error.effectState==='NONE');
     }
     await assert.rejects(execute({js:'return await import("unapproved@1.0.0")',files:f.broker,fileAccess}),/approved pinned/);
     await assert.rejects(execute({js:'return 1;',files:f.broker,fileAccess,tools:{call:async()=>assert.fail('Child tool invoked')}}),{code:'SCOPE_DENIED'});

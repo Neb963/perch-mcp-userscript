@@ -1,3 +1,4 @@
+import {acceptFixtureComputeStartup} from '../fixtures/compute-startup.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,7 +18,7 @@ import { validateIngress, OAuthAuditAdmission } from '../../apps/gateway/src/ing
 import { resolveTarget, requireAssignment } from '../../apps/gateway/src/assignments.js';
 import { OperationKeys, keyScope } from '../../apps/gateway/src/operation-keys.js';
 import {
-  AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantIsActive,
+  AUTHORIZATION_CODE_TTL_MS, DEFAULT_ACCESS_TOKEN_TTL_SECONDS, grantLifecycleState,
   MAX_ACCESS_TOKEN_TTL_SECONDS, MAX_SINGLE_TIMER_MS, persistentAccessTokenTTL,
 } from '../../apps/gateway/src/oauth-lifetime.js';
 import { validateRegistryCore } from '../../apps/gateway/src/registry-core.js';
@@ -154,12 +155,12 @@ test('AUTH-006 OAuth timing, timer overflow, origin checks and expiry ticks fail
     assert.throws(() => persistentAccessTokenTTL(bad));
   }
   const exp = 1795000000000;
-  const grant = { contractVersion: 2, state: 'active', expiresAt: exp, authorizationCodeExpiresAt: exp + 60_000 };
-  assert.equal(grantIsActive(grant, exp - 1), true);
-  assert.equal(grantIsActive(grant, exp), false);
+  const grant = { state: 'active', expiresAt: exp, authorizationCodeExpiresAt: exp + 60_000 };
+  assert.equal(grantLifecycleState(grant, exp - 1), 'provisional');
+  assert.equal(grantLifecycleState(grant, exp), undefined);
   const y2038 = 2_147_483_648_000;
-  assert.equal(grantIsActive({ contractVersion: 2, state: 'active', expiresAt: y2038 }, y2038 - 1), true);
-  assert.equal(grantIsActive({ contractVersion: 2, state: 'active', expiresAt: y2038 }, y2038), false);
+  assert.equal(grantLifecycleState({ state: 'active', expiresAt: y2038 }, y2038 - 1), 'active');
+  assert.equal(grantLifecycleState({ state: 'active', expiresAt: y2038 }, y2038), undefined);
   assert.equal(origin('https://gateway.example/'), 'https://gateway.example');
   assert.equal(origin('http://127.0.0.1:8787/'), 'http://127.0.0.1:8787');
   assert.throws(() => origin('http://gateway.example/'));
@@ -252,9 +253,11 @@ test('COMPUTE-004:malformed-guest rejects duplicate modules, prototype pollution
       onmessage: null as ((event: MessageEvent) => void) | null,
       onerror: null as ((event: ErrorEvent) => void) | null,
       postMessage(message: unknown) {
-        if ((message as { type: string }).type === 'start') {
-          worker.onmessage?.({ data: { type: 'broker', id: 1, kind: 'fs', name: 'list', args: [] } } as MessageEvent);
-          worker.onmessage?.({ data: { type: 'broker', id: 1, kind: 'fs', name: 'list', args: [] } } as MessageEvent);
+        if(acceptFixtureComputeStartup(message,worker.onmessage))return;
+        const {type,runId}=message as {type:string;runId:string};
+        if (type === 'start-end') {
+          worker.onmessage?.({ data: { type: 'broker', runId, id: 1, kind: 'fs', name: 'list', args: [] } } as MessageEvent);
+          worker.onmessage?.({ data: { type: 'broker', runId, id: 1, kind: 'fs', name: 'list', args: [] } } as MessageEvent);
         }
       },
       terminate() { terminated++; },
@@ -283,18 +286,35 @@ test('COMPUTE-001:interrupt-lifecycle terminates on timeout, cancellation, memor
     list: async () => { abort.abort(); return ['scratch/a.txt']; },
   };
   await assert.rejects(
-    executeCompute({ js: 'await fs.list(); while (true) {}', timeoutMs: 5000, signal: abort.signal, files: abortingFiles, fileAccess: { read: [], write: [], maxReads: 1, maxWrites: 0 } }),
+    executeCompute({ js: 'await fs.list(); while (true) {}', timeoutMs: 5000, signal: abort.signal, files: abortingFiles, fileAccess: { read: ['scratch/a.txt'], write: [], maxReads: 1, maxWrites: 0 } }),
     (e: unknown) => e instanceof ExecutionError && e.code === 'CANCELLED' && e.effectState === 'NONE',
   );
+  assert.equal(abort.signal.aborted,true);
+  const boundedAllocation={
+    js:'return new Uint8Array(2097152).length;',
+    timeoutMs:5000,files,fileAccess:{read:[],write:[],maxReads:0,maxWrites:0},
+  };
   await assert.rejects(
-    executeCompute({
-      js: 'const a = []; while (true) a.push(new Uint8Array(262144));',
-      memoryLimitBytes: 1_048_576,
-      files,
-      fileAccess: { read: [], write: [], maxReads: 0, maxWrites: 0 },
-    }),
-    (e: unknown) => e instanceof ExecutionError && e.effectState === 'NONE' && /memory/i.test(e.message),
+    executeCompute({...boundedAllocation,memoryLimitBytes:1_048_576}),
+    (e: unknown) => e instanceof ExecutionError && e.effectState === 'NONE' && e.code==='LIMIT_EXCEEDED',
   );
+  assert.equal((await executeCompute({...boundedAllocation,memoryLimitBytes:8*1_048_576})).result,2_097_152);
+  let published = 0;
+  const aggregateAllocation = {
+    ...boundedAllocation,
+    files: { ...files, writeBatch: async () => { published++; return { revision: 'r2' }; } },
+    fileAccess: { read: [], write: ['scratch/test.txt'], maxReads: 0, maxWrites: 1 },
+    js: `await fs.writeTextFile('scratch/test.txt', 'staged');
+         const kept = [];
+         try { for (let n = 0; n < 8; n++) kept.push(new Array(50000).fill(n)); }
+         catch { return 'caught'; }
+         return kept.length;`,
+  };
+  await assert.rejects(executeCompute({...aggregateAllocation,memoryLimitBytes:1_048_576}),
+    (e: unknown) => e instanceof ExecutionError && e.effectState === 'NONE' && e.code === 'LIMIT_EXCEEDED');
+  assert.equal(published, 0, 'A guest catch cannot publish staging after an engine budget breach.');
+  assert.equal((await executeCompute({...aggregateAllocation,memoryLimitBytes:8*1_048_576})).result, 8);
+  assert.equal(published, 1);
   let term = 0;
   const badWasm = createComputeWorkerClient('fixed', () => ({
     onmessage: null,
@@ -340,4 +360,23 @@ test('COMPUTE-002:declaration-matrix enforces 64 declarations, 16 pinned modules
       target: validTarget, operationKey: k(), js: 'return 1;', ...bad,
     }), (e: unknown) => e instanceof ToolError && e.code === 'INVALID_INPUT');
   }
+});
+
+test('REM-R22 legacy Operation keys retain their original digest through additive canonical migration',()=>{
+  const {raw,db}=memorySqlDb();
+  try{
+    raw.exec('CREATE TABLE operation_key_v2(scope TEXT NOT NULL,key TEXT NOT NULL,digest TEXT NOT NULL,operationId TEXT NOT NULL,retainUntil INTEGER NOT NULL,PRIMARY KEY(scope,key)) WITHOUT ROWID');
+    const issued=1795000000000;
+    const prior='k2.'+issued+'.11111111-1111-4111-8111-111111111111';
+    const next='k2.'+issued+'.22222222-2222-4222-8222-222222222222';
+    const oldDigest='a'.repeat(64),newDigest='b'.repeat(64),canonical='v2:'+'c'.repeat(64);
+    raw.prepare('INSERT INTO operation_key_v2 VALUES(?,?,?,?,?)').run('fixture',prior,oldDigest,'old',issued+10000);
+    const keys=new OperationKeys(db);
+    assert.equal(keys.get('fixture',prior)?.digest,oldDigest);
+    assert.equal(keys.get('fixture',prior)?.canonicalDigest,null);
+    db.transaction(()=>keys.add('fixture',next,newDigest,'next',issued,canonical));
+    assert.equal(raw.prepare('SELECT digest FROM operation_key_v2 WHERE key=?').get(next)?.digest,newDigest);
+    assert.equal(new OperationKeys(db).get('fixture',next)?.canonicalDigest,canonical);
+    assert.equal(raw.prepare('SELECT digest FROM operation_key_v2 WHERE key=?').get(prior)?.digest,oldDigest);
+  }finally{raw.close();}
 });

@@ -111,7 +111,7 @@ test("bundled extension controller restores unique existing Workspace lease on p
       capture:{capture:async()=>{throw Error("Unexpected capture");}},
       createComputeWorker:()=>{throw Error("Unexpected compute");},
     },
-    crypto, fetch: mockedFetch, Response, Headers, Request,
+    crypto, performance: dom.window.performance, fetch: mockedFetch, Response, Headers, Request,
     TextEncoder, TextDecoder, Blob, URL, AbortSignal, AbortController, console: {
       ...console, warn: (message: unknown) => { errors.push(String(message)); },
     },

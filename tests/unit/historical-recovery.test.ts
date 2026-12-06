@@ -12,6 +12,7 @@ const tuple = {workspaceId:'workspace-recovery', installationId:'install-recover
   assignmentGeneration:1, bindingGeneration:1, epoch:1, generatorId:'generator-recovery', draftId:''};
 const identity = {generatorId:tuple.generatorId, draftId:tuple.draftId, slug:'recovery'};
 const workspace = {id:tuple.workspaceId, contractVersion:2, assignmentGeneration:1, bindingGeneration:1,
+  connectorId:'connector-recovery',
   binding:{...identity, browserInstallationId:tuple.installationId}};
 
 class RecoveryStore extends MemoryStore {
@@ -59,7 +60,7 @@ async function fixture() {
       if (offline) throw new Error('All transport is unavailable.');
       if (path === '/api/v1/tab/release') return {};
       assert.equal(path, '/api/v1/tab/claim');
-      return {contractVersion:2, ...tuple, epoch:2, expiresAt:Date.now()+120000,
+      return {contractVersion:2, ...tuple, epoch:2, bindingRevision:1,connectorId:workspace.connectorId,expiresAt:Date.now()+120000,
         tabInstanceId:body.tabInstanceId, leaseCredential:'fixture-secret-not-evidence', permissions:['READ_SOURCE','WRITE_SOURCE']};
     },
   } as unknown as GatewayTransport);
