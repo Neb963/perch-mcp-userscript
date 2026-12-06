@@ -577,7 +577,7 @@ export class BrowserController {
     return reply;
   }
   private scheduleCapabilityRefresh(lease: Lease): void {
-    if (this.stopped || this.lease !== lease || !this.heartbeat || !this.vfs || !this.tools?.developmentCapabilities) return;
+    if (this.stopped || this.lease !== lease || !this.matchesLeasePairing(lease) || !this.heartbeat || !this.vfs || !this.tools?.developmentCapabilities) return;
     const nextKey = JSON.stringify([this.sourceReadback.state, this.tools.developmentCapabilities(this.vfs)]);
     if (nextKey === this.lastCapabilityKey) return;
     if (this.renewingLease===lease) this.capabilityRefreshPending = true;
@@ -683,19 +683,26 @@ export class BrowserController {
   }
 
   private async assertOperatorWriter(lease: Lease, vfs: VirtualFileSystem): Promise<void> {
-    if (this.operatorVfs().vfs !== vfs || this.lease !== lease)
-      throw new BrowserError('STALE_EPOCH', 'The confirmed operator action lost its exact lease.');
+    const generation=this.connectionGeneration;
+    const assertOwned=()=>{
+      if(this.connectionGeneration!==generation||this.stopped||this.lease!==lease||this.vfs!==vfs||
+        lease.expiresAt<=Date.now()||!this.matchesLeasePairing(lease))
+        throw new BrowserError('STALE_EPOCH','The confirmed operator action lost its exact lease.');
+    };
+    assertOwned();
     const native = await this.adapter.assertIdentity();
+    assertOwned();
     if (vfs.scope && (native.generatorId !== vfs.scope.generatorId || native.draftId !== vfs.scope.draftId))
       throw new BrowserError('BINDING_MISMATCH', 'The current editor no longer matches the exact Binding.');
     const heartbeat = await this.leaseRequest(lease,'/api/v1/tab/heartbeat',this.ids(lease)) as
       {expiresAt?: unknown; permissions?: unknown};
-    if (this.operatorVfs().vfs !== vfs || this.lease !== lease ||
-        typeof heartbeat.expiresAt !== 'number' || !Number.isSafeInteger(heartbeat.expiresAt) ||
+    assertOwned();
+    if (typeof heartbeat.expiresAt !== 'number' || !Number.isSafeInteger(heartbeat.expiresAt) ||
         heartbeat.expiresAt <= Date.now() || !Array.isArray(heartbeat.permissions) ||
         !heartbeat.permissions.includes('WRITE_SOURCE'))
       throw new BrowserError('SCOPE_DENIED', 'Fresh confirmed Workspace write authority is required.');
     await this.adapter.assertIdentity();
+    assertOwned();
   }
 
   private async exclusiveOperatorWork<T>(action: () => Promise<T>): Promise<T> {
@@ -1269,9 +1276,9 @@ export class BrowserController {
     return this.artifacts.list();
   }
   private async poll(): Promise<void> {
-    const lease=this.lease,push=this.push,abort=this.pollAbort;
+    const lease=this.lease,push=this.push,abort=this.pollAbort,generation=this.connectionGeneration;
     if(!lease)return;
-    const current=()=>!this.stopped&&this.lease===lease&&this.push===push&&this.pollAbort===abort&&!abort?.signal.aborted;
+    const current=()=>!this.stopped&&this.connectionGeneration===generation&&this.lease===lease&&this.push===push&&this.pollAbort===abort&&!abort?.signal.aborted;
     let waitForNotification = false, observedRevision = 0;
     while (current()) {
       if (push) {
@@ -1321,6 +1328,7 @@ export class BrowserController {
         continue;
       }
       if(!current())return;
+      this.requireLeasePairing(lease);
       if (!reply || !Array.isArray(reply.operations) || reply.operations.length>8)
         throw new Error("Invalid poll response.");
       this.consecutivePollFailures = 0;
@@ -1395,12 +1403,14 @@ export class BrowserController {
         envelope.previewIntentVersion===1&&lease.previewIntentVersion!==1 || envelope.filePublicationVersion===1&&lease.filePublicationVersion!==1 ||
         envelope.resultPublicationVersion===1&&lease.resultPublicationVersion!==1)
       throw new BrowserError('STALE_EPOCH','Operation does not match this exact scoped lease.');
+    const generation = this.connectionGeneration;
+    const ownsExecution = () => !this.stopped && this.connectionGeneration === generation && this.lease === lease && this.vfs === vfs;
     const abort = new AbortController();
     const signal = abort.signal;
     const elapsedDeadline = captureElapsedDeadline(envelope.deadlineMs);
     const assertTimeAndLease = () => {
       if (signal.aborted && signal.reason instanceof BrowserError) throw signal.reason;
-      if (signal.aborted || this.stopped || this.lease !== lease)
+      if (signal.aborted || !ownsExecution())
         throw new BrowserError('CANCELLED','Operation is cancelled or its lease is no longer active.');
       this.requireLeasePairing(lease);
       const now = Date.now();
@@ -1430,11 +1440,13 @@ export class BrowserController {
       heartbeatTimer: setInterval(() => { if (!signal.aborted) void this.renew(lease, true); }, ACTIVE_OPERATION_HEARTBEAT_MS),
     };
     await assertCurrent();
-    const key = this.operationPrefix(envelope.workspaceId) + operationId;
+    assertTimeAndLease();
+    const key = this.operationPrefix(envelope.workspaceId,vfs) + operationId;
     const dedicatedJournal=!!(this.store.getOperationJournal&&this.store.setOperationJournal);
     const writeJournal=(row:LocalOperation)=>dedicatedJournal?
       this.store.setOperationJournal!(key,row):this.store.set(key,row);
     const seal=await digest(JSON.stringify(envelope));
+    assertTimeAndLease();
     const completionKey=lease.completionReceiptVersion===1?`${vfs.scope.epochPrefix}:operation:${operationId}`:undefined;
     const reply = (phase: string, result?: Record<string,unknown>,completion?:CompletionRegistration) => this.leaseRequest(lease,
       '/api/v1/tab/reply', {...this.ids(lease),operationId,phase,...(result ? {result} : {}),...(completion?{completion}:{})});
@@ -1458,6 +1470,7 @@ export class BrowserController {
         error=>trace('FAILURE',error instanceof BrowserError?error.code:'STORAGE_EFFECT_UNKNOWN'));
     };
     const existing = dedicatedJournal?await this.store.getOperationJournal!<LocalOperation>(key):await this.store.get<LocalOperation>(key);
+    assertTimeAndLease();
     if (existing) {
       trace('RECOVERY_DECISION');
       if (existing.digest !== seal) throw new BrowserError('NATIVE_CONFLICT','Operation envelope changed on replay.');
@@ -1485,17 +1498,23 @@ export class BrowserController {
       // while reserving space for a new intent.
       if(!dedicatedJournal)await this.store.pruneBindingOperations?.(vfs.scope.bindingPrefix,vfs.scope.epoch);
       await assertCurrent();
+      assertTimeAndLease();
       await writeJournal(intent);
       trace('INTENT_PERSISTED',undefined,operationId);
       await assertCurrent();
-      const completion=completionKey?
-        await this.storageLease!.reserveCompletion!(completionKey,'v2:'+await digest(canonicalOperationJson(envelope)),seal):undefined;
+      assertTimeAndLease();
+      const intentDigest=completionKey?'v2:'+await digest(canonicalOperationJson(envelope)):undefined;
+      assertTimeAndLease();
+      const completion=completionKey&&intentDigest?
+        await this.storageLease!.reserveCompletion!(completionKey,intentDigest,seal):undefined;
       if(completion)await assertCurrent();
+      assertTimeAndLease();
       const ack=await reply('RUNNING',undefined,completion) as {ok?:unknown;operationId?:unknown;phase?:unknown;
         intentDigest?:unknown;cancelRequested?:unknown;deadlineMs?:unknown}|undefined;
       if(ack?.ok!==true||ack.operationId!==undefined&&ack.operationId!==operationId||ack.phase!==undefined&&ack.phase!=='RUNNING')
         throw new BrowserError('PROVIDER_REJECTED','The Gateway did not acknowledge the original operation start.');
       await assertCurrent();
+      assertTimeAndLease();
       if(ack.cancelRequested!==undefined||ack.deadlineMs!==undefined){
         if(typeof ack.cancelRequested!=='boolean'||ack.deadlineMs!==envelope.deadlineMs)
           throw new BrowserError('STALE_EPOCH','The Gateway acknowledgement changed the exact operation deadline.');
@@ -1547,7 +1566,7 @@ export class BrowserController {
       operation:{operationId,workspaceId:lease.workspaceId,epoch:lease.epoch,
         bindingRevision:lease.bindingRevision,tabInstanceId:this.tabInstanceId},
       signal,
-      send:body=>this.leaseRequest(lease,'/api/v1/tab/image',body,{signal}),
+      send:body=>{assertTimeAndLease();return this.leaseRequest(lease,'/api/v1/tab/image',body,{signal});},
     },index);
     const context: DevelopmentContext = {
       envelope,vfs,signal,assertCurrent,assertLocalCurrent:assertTimeAndLease,transferCapture,
@@ -1556,6 +1575,7 @@ export class BrowserController {
       ...(lease.filePublicationVersion===1?{supportsRestrictedLocalPrestage:true as const}:{}),
       permit: async (kind, inputDigest, details) => {
         await assertCurrent();
+        assertTimeAndLease();
         const segment = {sequence:intent.segments.length,kind,digest:inputDigest};
         const action=lease.segmentActionVersion===2?{index:details?.index??0,
           ...(details?.publication?{publication:details.publication}:{}),
@@ -1565,6 +1585,9 @@ export class BrowserController {
           ...(details?.resultPublication&&envelope.resultPublicationVersion===1?{resultPublication:details.resultPublication}:{})}:undefined;
         intent.segments.push(segment);
         await writeJournal(intent);
+        // A successful original journal append does not authorize a new segment
+        // after Pause, expiry, or replacement during that asynchronous write.
+        assertTimeAndLease();
         const requestExpired=captureElapsedDeadline(Math.min(lease.expiresAt,envelope.deadlineMs,Date.now()+MAX_SEGMENT_LIFETIME_MS));
         const permit = await this.leaseRequest(lease,'/api/v1/tab/segment', {
           ...this.ids(lease),operationId,segment,...(action?{action}:{}),
@@ -1648,9 +1671,11 @@ export class BrowserController {
       },
     };
     try {
+      assertTimeAndLease();
       trace('EXECUTION_STARTED');
       let data = await (this.tools?.callDevelopment ? this.tools.callDevelopment(context) : executeDevelopment(context));
-      if(envelope.tool==='workspace_status_verified'||envelope.tool==='generator_info'&&envelope.args.verifySource===true){
+      if(ownsExecution()&&this.matchesLeasePairing(lease)&&
+          (envelope.tool==='workspace_status_verified'||envelope.tool==='generator_info'&&envelope.args.verifySource===true)){
         this.sourceReadback={state:'verified',observedAt:Date.now()};
         this.sourceReadbackElapsed=performance.now();
       }

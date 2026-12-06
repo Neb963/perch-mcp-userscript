@@ -477,6 +477,61 @@ test("controller pause aborts active scoped signal without asserting false cance
   assert.notEqual(h.replies.at(-1)?.phase, "CANCELLED");
 });
 
+test('REM-R01 Pause during original segment journal persistence cannot issue a new Gateway permit',async()=>{
+  const entered=deferred<void>(),settle=deferred<void>();
+  class DelayedJournal extends MemoryStore {
+    override async set<T>(key:string,value:T):Promise<void>{
+      if(key.includes(':operation:')&&value&&typeof value==='object'&&'status' in value&&value.status==='RUNNING'&&
+        'segments' in value&&Array.isArray(value.segments)&&value.segments.length===1){
+        await super.set(key,value);
+        entered.resolve();
+        await settle.promise;
+        return;
+      }
+      await super.set(key,value);
+    }
+  }
+  const store=new DelayedJournal();
+  let invoked=false;
+  const h=harness({store,callDevelopment:async context=>{
+    const permit=await context.permit('save','a'.repeat(64));
+    permit?.consume();
+    invoked=true;
+    return {status:'SUCCEEDED'};
+  }});
+  const envelope=h.envelope(),key=h.internal.vfs.prefix+':operation:'+envelope.operationId;
+  const running=h.internal.execute(envelope,h.lease);
+  await entered.promise;
+  await h.controller.pause();
+  settle.resolve();
+  await running;
+  assert.equal(invoked,false);
+  assert.equal(h.tabCalls.filter(call=>call.path==='/api/v1/tab/segment').length,0);
+  assert.equal(h.controller.diagnostics().connection,'paused');
+  const row=await store.get<{status:string;result:{effectState:string}}>(key);
+  assert.equal(row?.status,'CANCELLED');
+  assert.equal(row?.result.effectState,'NONE');
+});
+
+test('REM-R01 late verified readback settles original receipt without changing stopped session diagnostics',async()=>{
+  const entered=deferred<void>(),settle=deferred<void>();
+  const h=harness({callDevelopment:async()=>{
+    entered.resolve();
+    await settle.promise;
+    return {revision:'synthetic-verified'};
+  }});
+  const originalReadback=h.controller.diagnostics().sourceReadback;
+  const running=h.internal.execute(h.envelope({tool:'generator_info',args:{verifySource:true},permissions:['READ_SOURCE']}),h.lease);
+  await entered.promise;
+  await h.controller.pause();
+  settle.resolve();
+  await running;
+  assert.deepEqual(h.controller.diagnostics().sourceReadback,originalReadback);
+  assert.equal(h.controller.diagnostics().connection,'paused');
+  assert.equal(h.replies.at(-1)?.phase,'SUCCEEDED');
+  assert.equal(h.effects(),1);
+});
+
 test("REM-R66 controller correlates issuance and native invocation without recording the action digest", async () => {
   const operationId = "11111111-1111-4111-8111-111111111111";
   const inputDigest = "b".repeat(64);

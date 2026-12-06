@@ -24,7 +24,7 @@ Latest full passing historical checkout: `2874209648c18027e5c9be8cf4a88b2d47d2bc
 
 - [x] R14.03: real Firefox and transactional repeated-refill regression passed. Protected v3 downgrade and upgrade passed; full mixed-direction qualification remains separate.
 - [x] R15 atomic requirements verified at the prior full pass, including original-document Save, capacity refusal, exact replay, retained digest and mixed package directions. Activation remains gated by all preservation/release gates.
-- [ ] R01: same-document real background rebind/Port retirement now passes, and only R01.01-.04 remain. Complete immutable session identity and exhaustive callback/await ownership fences; retain negative release diagnostics and receipt-only evidence.
+- [ ] R01: same-document real background rebind/Port retirement now passes, and only R01.01-.04 remain. Added scoped journal/permit/readback and Operator ownership fences; exact tests pending. Complete immutable session identity and exhaustive callback/await ownership fences; retain negative release diagnostics and receipt-only evidence.
 - [ ] R09: complete original browser journal proof and append-only migration; preserve Holds when proof is absent or contradictory.
 - [ ] R66 causal matrix across Pause/restart and R31 bounded publication/compute view. Tracked stage and cached-proof controls passed; full measurement/fault matrix remains open.
 - [ ] R56 prepared Activity reserve beyond 60 bound Workspaces; R59 native metadata bounds; R76 performance matrix and unmet native cost targets.

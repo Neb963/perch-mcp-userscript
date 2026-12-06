@@ -9,6 +9,8 @@ on:
       - 'tests/unit/firefox-completion-outbox.test.ts'
       - 'apps/extension/src/state-broker.ts'
       - 'apps/extension/src/gateway-control.ts'
+      - 'apps/extension/src/controller.ts'
+      - 'tests/unit/controller.test.ts'
       - 'tests/unit/firefox-gateway-control.test.ts'
       - 'tests/unit/connection-claim.test.ts'
       - 'apps/extension/src/binding-physical-usage.ts'
@@ -58,7 +60,7 @@ jobs:
       - name: Focused transactional and lifecycle regressions
         run: |
           set -o pipefail
-          node --import tsx --test tests/unit/firefox-indexeddb-transactions.test.ts tests/unit/firefox-completion-outbox.test.ts tests/unit/firefox-extension-broker.test.ts tests/unit/firefox-privileged-runtime.test.ts tests/unit/canonical-operation.test.ts tests/unit/firefox-gateway-control.test.ts tests/unit/connection-claim.test.ts tests/unit/controller-push.test.ts | tee "$RUNNER_TEMP/remediation-offline.tap"
+          node --import tsx --test tests/unit/firefox-indexeddb-transactions.test.ts tests/unit/firefox-completion-outbox.test.ts tests/unit/firefox-extension-broker.test.ts tests/unit/firefox-privileged-runtime.test.ts tests/unit/canonical-operation.test.ts tests/unit/firefox-gateway-control.test.ts tests/unit/connection-claim.test.ts tests/unit/controller-push.test.ts tests/unit/controller.test.ts | tee "$RUNNER_TEMP/remediation-offline.tap"
       - name: Build and verify exact packages
         run: |
           npm run build
