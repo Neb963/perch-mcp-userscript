@@ -90,6 +90,11 @@ jobs:
           set -euo pipefail
           timeout --signal=TERM --kill-after=10s 600s node --import tsx --test --test-concurrency=1 tests/browser/firefox-transaction-fence.test.ts | tee "$RUNNER_TEMP/remediation-firefox.tap"
           sha256sum --check "$RUNNER_TEMP/remediation-packages.sha256"
+      - name: Focused actual background lifecycle
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=10s 170s node --import tsx --test --test-name-pattern='rebinds the same document after real background termination' tests/browser/firefox-completion-outbox.test.ts | tee "$RUNNER_TEMP/remediation-lifecycle.tap"
+          sha256sum --check "$RUNNER_TEMP/remediation-packages.sha256"
       - name: Focused packaged retained-profile rollback
         run: |
           set -euo pipefail
@@ -119,5 +124,6 @@ jobs:
             ${{ runner.temp }}/firefox-runtime.txt
             ${{ runner.temp }}/remediation-predecessor.log
             ${{ runner.temp }}/remediation-rollback.tap
+            ${{ runner.temp }}/remediation-lifecycle.tap
           if-no-files-found: warn
           retention-days: 30

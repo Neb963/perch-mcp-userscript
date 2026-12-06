@@ -234,6 +234,105 @@ test('REM-R01 packaged Firefox releases a committed claim after the original doc
     }
   });
 
+
+test('REM-R01 packaged Firefox rebinds the same document after real background termination and retires only its exact Port lease',
+  {timeout:140_000},async()=>{
+    type Claim={workspaceId:string;epoch:number;tabInstanceId:string};
+    const claims:Claim[]=[],releases:(Claim&{gatewayControl:boolean})[]=[];
+    const receipts:Record<string,unknown>[]=[];
+    let blockRelease=false,portOnly=false;
+    const h=await createBrowserFixture({packagedWorker:true,
+      afterCommittedClaim(claim){claims.push(claim);},
+      failLeaseRelease(release){
+        releases.push(release);
+        return blockRelease||(portOnly&&release.gatewayControl);
+      },
+      failCompletion(receipt){receipts.push(receipt as Record<string,unknown>);return false;}
+    });
+    try{
+      await h.activateInManager();
+      await h.openEditor();
+      await h.clickLauncherAndPair();
+      await h.approvePairingInManager();
+      const assignment=await h.setupDevelopmentAssignment();
+      await h.openEditor();
+      const connected=await h.waitForConnected(15_000,assignment.workspaceId);
+      const lease=claims.find(claim=>claim.workspaceId===assignment.workspaceId&&claim.epoch===connected.epoch);
+      assert.ok(lease,'Missing committed original claim');
+      const claimCount=claims.length;
+      const active=async()=>(await h.adminRequest('GET',
+        '/api/v1/admin/workspaces/'+assignment.workspaceId+'/recovery')).activeLease as {epoch:number;tabInstanceId:string}|null;
+      assert.equal((await active())?.epoch,lease.epoch);
+      const marker=randomUUID();
+      await h.evalPage('window.__perchBackgroundRestartWitness='+JSON.stringify(marker));
+      // Terminate only Firefox's nonpersistent background. Preserve the actual
+      // editor document and its controller, and make any unload release
+      // response a synthetic transport failure without committing it.
+      blockRelease=true;
+      await h.setContext('chrome');
+      try{
+        const termination=await h.evalPage<{before:string;after:string}>(`
+          const extension=WebExtensionPolicy.getByID("perch-mcp@neb963.local").extension;
+          const before=extension.backgroundState;
+          return extension.terminateBackground({ignoreDevToolsAttached:true,disableResetIdleForTest:true})
+            .then(()=>({before,after:extension.backgroundState}));`);
+        assert.equal(termination.before,'running');
+        assert.equal(termination.after,'stopped','The actual background must terminate');
+      }finally{await h.setContext('content');}
+      assert.equal(await h.evalPage('return window.__perchBackgroundRestartWitness'),marker);
+      assert.equal((await active())?.epoch,lease.epoch);
+      // A new scoped operation must wake and bind the actual background to
+      // the original lease. A new claim or refreshed document is not a pass.
+      const admission=await h.mcpCall(assignment.connectorId,assignment.accessToken,'batch',{
+        target:assignment.target,operationKey:`k2.${Date.now()}.${randomUUID()}`,waitMs:0,timeoutMs:60_000,
+        actions:[{id:'one-write',tool:'write',args:{files:[
+          {path:'scratch/background-restart.txt',encoding:'utf8',content:'original-document-rebind',ifAbsent:true},
+        ]}}],
+      });
+      const operationId=admission.structuredContent.operationId;
+      assert.ok(typeof operationId==='string'&&operationId.length>0,JSON.stringify(admission));
+      const workspaces=await h.mf.getDurableObjectNamespace('WORKSPACES');
+      const workspace=workspaces.get(workspaces.idFromName(assignment.workspaceId));
+      let status:{phase?:string;data?:unknown}|undefined;
+      await waitUntil(async()=>{
+        const response=await workspace.fetch('https://internal/internal/status',{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({workspaceId:assignment.workspaceId,operationId}),
+        });
+        assert.equal(response.status,200);
+        status=await response.json() as typeof status;
+        return status?.phase==='SUCCEEDED';
+      },'The original editor did not complete its operation after background restart',60_000);
+      const receipt=receipts.find(item=>item.operationId===operationId);
+      assert.ok(receipt,'Missing actual completion from the rebound background');
+      assert.equal(receipt.epoch,lease.epoch);
+      assert.equal(receipt.tabInstanceId,lease.tabInstanceId);
+      assert.equal(receipt.phase,'SUCCEEDED');
+      assert.equal((receipt.result as {effectState:string}).effectState,'VERIFIED');
+      assert.equal(claims.length,claimCount,'Background recovery must not claim a new lease');
+      assert.equal(await h.evalPage('return window.__perchBackgroundRestartWitness'),marker);
+      assert.equal((await active())?.epoch,lease.epoch);
+      // Block the ordinary content teardown; the newly registered real Port
+      // must independently release exactly this original lease.
+      const releaseCount=releases.length;
+      portOnly=true;blockRelease=false;
+      await h.marionette('WebDriver:Navigate',{url:'about:blank'});
+      await waitUntil(async()=>releases.slice(releaseCount).some(r=>
+        !r.gatewayControl&&r.workspaceId===lease.workspaceId&&r.epoch===lease.epoch&&r.tabInstanceId===lease.tabInstanceId)
+        &&await active()===null,'The rebound Port did not retire the exact original lease');
+      const beforeReplacement=releases.length;
+      await h.openEditor();
+      const replacement=await h.waitForConnected(15_000,assignment.workspaceId,lease.epoch+1);
+      const successor=claims.find(claim=>claim.workspaceId===assignment.workspaceId&&claim.epoch===replacement.epoch);
+      assert.ok(successor);
+      assert.notEqual(successor.tabInstanceId,lease.tabInstanceId);
+      assert.equal((await active())?.epoch,successor.epoch);
+      await delay(500);
+      assert.equal((await active())?.epoch,successor.epoch);
+      assert.equal(releases.slice(beforeReplacement).some(r=>r.epoch===successor.epoch),false);
+    }finally{await h.close();}
+  });
+
 for(const scenario of ['normal','revoked','capacity'] as const)test(scenario==='capacity'
   ?'REM-R15 packaged Firefox retains the capacity-rejected original Save observation after revocation and restart'
   :scenario==='revoked'
