@@ -14,6 +14,10 @@ import {diagnosticReasonCode,OperationTrace,type OperationTraceInput} from '../.
 
 const signingKey='perch:extension:completion-signing-v1';
 const reserveBytes=terminalJournalByteLimit+2048;
+// The two body reservations already include 2 KiB of overhead. Convert
+// part of that padding into a separate metadata reserve before releasing
+// either body reserve; unrelated ordinary writes must not take ACK capacity.
+const metadataReserveBytes=1024;
 const summaryLifetime=7*24*60*60*1000;
 const entryKey=/^(perch:binding-v2:[A-Za-z0-9_-]{1,128}:([A-Za-z0-9_-]{1,128}):\d{1,16}:\d{1,16}:[a-f0-9]{64}:epoch:([1-9]\d{0,15})):compat:completion:([a-f0-9-]{36})$/;
 const finiteTime=z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -29,7 +33,7 @@ const originalSchema=completionRegistrationSchema.omit({credentialDigest:true}).
   pairingInstanceId:z.string().refine(value=>isCanonicalUuid(value,4)),
   origin:z.string().max(512),deadlineMs:finiteTime,tool:z.string().min(1).max(64),legacyIntentDigest:hash,
 });
-const rowSchema=z.strictObject({version:z.union([z.literal(1),z.literal(2)]),original:originalSchema,credentialDigest:hash,
+const rowSchema=z.strictObject({version:z.union([z.literal(1),z.literal(2),z.literal(3)]),original:originalSchema,credentialDigest:hash,
   attempts:z.number().int().min(0).max(16),dueAt:finiteTime,
   startedAt:finiteTime.optional(),
   reserve:z.string().max(reserveBytes).optional(),
@@ -37,6 +41,7 @@ const rowSchema=z.strictObject({version:z.union([z.literal(1),z.literal(2)]),ori
   terminalDigest:hash.optional(),
   acceptance:acceptanceSchema.optional(),
   lateReserve:z.string().length(reserveBytes).optional(),
+  metadataReserve:z.string().max(metadataReserveBytes).regex(/^0*$/).optional(),
   recovered:z.literal(true).optional(),
   projected:z.literal(true).optional(),
   late:z.strictObject({terminal:z.record(z.string(),z.unknown()),terminalDigest:hash,acceptance:acceptanceSchema.optional()}).optional(),
@@ -77,6 +82,7 @@ function rowFrom(key:string,raw:unknown):Row {
     stored.data.terminalDigest!==undefined&&stored.data.terminal===undefined&&stored.data.acceptance===undefined||
     stored.data.terminal===undefined&&stored.data.acceptance!==undefined&&
       (!stored.data.acceptance.terminalAccepted||!ordinaryPhases.includes(stored.data.acceptance.phase))||
+    (stored.data.version===3)!==(stored.data.metadataReserve!==undefined)||
     stored.data.version===1&&(stored.data.lateReserve!==undefined||stored.data.recovered||stored.data.projected||stored.data.late)||
     stored.data.recovered&&(!stored.data.terminal||!stored.data.terminalDigest||stored.data.startedAt===undefined||
       !['UNKNOWN','PARTIAL'].includes(String(stored.data.terminal.status)))||
@@ -86,6 +92,40 @@ function rowFrom(key:string,raw:unknown):Row {
     throw new BrowserError('STORAGE_CORRUPT','The retained completion record requires exact recovery.');
   return raw as Row;
 }
+
+// Every post-admission metadata mutation must fit within the exact retained
+// allocation. JSON padding contains ASCII zeroes, so slicing one character
+// releases exactly one UTF-8 byte without touching receipt bytes or digests.
+// Legacy rows migrate only when existing body padding pays for the new field.
+function fitCompletionMetadata(previous:Row,next:Row,convert=false,release=false):Row {
+  const size=(row:Row)=>utf8.encode(JSON.stringify(row)).byteLength;
+  const before=size(previous),padding=previous.metadataReserve;
+  if(padding!==undefined){
+    if(release){
+      const {metadataReserve:_,...rest}=next;
+      const settled:Row={...rest,version:next.recovered||next.late||next.lateReserve!==undefined?2:1};
+      if(size(settled)<=before)return settled;
+    }
+    const candidate:Row={...next,version:3,metadataReserve:padding};
+    const growth=size(candidate)-before;
+    if(growth<=0)return candidate;
+    if(growth>padding.length)throw new BrowserError('STORAGE_QUOTA','Retained completion metadata reserve is insufficient.');
+    return {...candidate,metadataReserve:padding.slice(growth)};
+  }
+  if(convert){
+    const candidate:Row={...next,version:3,metadataReserve:'0'.repeat(metadataReserveBytes)};
+    if(size(candidate)<=before)return candidate;
+  }
+  // An admitted v1/v2 receipt still has its original body padding. The
+  // bounded retry counters and clock digits can consume that padding until
+  // the primary ACK or late body converts the independent metadata reserve.
+  if(previous.reserve!==undefined&&next.reserve!==undefined){
+    const growth=size(next)-before;
+    if(growth>0&&growth<=next.reserve.length)return {...next,reserve:next.reserve.slice(growth)};
+  }
+  return next;
+}
+
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const documentDigest=(sender:SenderIdentity)=>digest(JSON.stringify([sender.tabId,sender.documentId]));
 const matchesReceipt=(result:unknown,receiptDigest:string)=>versionedOperationDigest.test(receiptDigest)
@@ -187,7 +227,7 @@ export class CompletionOutbox {
       row.original.pairingInstanceId!==proof.scope.pairingInstanceId||row.terminal||row.acceptance||row.reserve===undefined)return denied();
     fence.check();
     if(row.startedAt===undefined){
-      if(!await this.store.compareAndSet(key,row,{...row,startedAt:this.now(),reserve:row.reserve.slice(128)},fence))return denied();
+      if(!await this.store.compareAndSet(key,row,fitCompletionMetadata(row,{...row,startedAt:this.now(),reserve:row.reserve.slice(128)}),fence))return denied();
       this.observe(row.original,'EXECUTION_STARTED');
     }
     fence.check();
@@ -228,7 +268,7 @@ export class CompletionOutbox {
     const {lateReserve,...retained}=row;
     const pending:Row={...retained,reserve,terminal:value,terminalDigest,dueAt:this.now(),
       ...(recovered&&row.startedAt!==undefined&&lateReserve!==undefined?{recovered:true,lateReserve}:{version:1})};
-    if(!await this.store.compareAndSet(key,row,pending)){
+    if(!await this.store.compareAndSet(key,row,fitCompletionMetadata(row,pending))){
       const current=rowFrom(key,await this.store.get(key));
       if(current.terminal?same(current.terminal,value):current.acceptance&&current.terminalDigest===terminalDigest)return;
       if(!recovered&&current.recovered)return this.appendObservation(key,current,value,terminalDigest);
@@ -249,7 +289,7 @@ export class CompletionOutbox {
     await validateJournalWrite({...intent,status:'RUNNING'},terminal,authority(row.original));
     const {lateReserve:___,...current}=row;
     const late={terminal,terminalDigest};
-    if(!await this.store.compareAndSet(key,row,{...current,late,attempts:0,dueAt:this.now()})){
+    if(!await this.store.compareAndSet(key,row,fitCompletionMetadata(row,{...current,late,attempts:0,dueAt:this.now()},true))){
       const observed=rowFrom(key,await this.store.get(key));
       if(observed.late?.terminalDigest!==terminalDigest||!same(observed.late.terminal,terminal))
         throw new BrowserError('SCOPE_UNAVAILABLE','The completion record changed during exact observation retention.');
@@ -343,7 +383,7 @@ export class CompletionOutbox {
       if(row.terminalDigest!==undefined&&await digest(JSON.stringify(terminal))!==row.terminalDigest)return this.holdForOwner(key,row);
       const acceptance=await this.submit(key,row,terminal);
       const {reserve:_,...pending}=row;
-      const accepted={...pending,dueAt:this.now(),acceptance};
+      const accepted=fitCompletionMetadata(row,{...pending,dueAt:this.now(),acceptance},true);
       if(!await this.store.compareAndSet(key,row,accepted))return this.now();
       this.observe(row.original,'ACK_PERSISTED',{receiptId:acceptance.receiptDigest});
       return this.project(key,accepted);
@@ -421,15 +461,15 @@ export class CompletionOutbox {
       if(row.recovered){
         const dueAt=row.late?this.now():row.lateReserve!==undefined
           ?row.original.deadlineMs+completionLifetimeMs:Number.MAX_SAFE_INTEGER;
-        if(!await this.store.compareAndSet(key,row,{...row,projected:true,attempts:0,dueAt}))return this.now();
+        if(!await this.store.compareAndSet(key,row,fitCompletionMetadata(row,{...row,projected:true,attempts:0,dueAt})))return this.now();
         return dueAt===Number.MAX_SAFE_INTEGER?Infinity:dueAt;
       }
       if(ordinary&&this.store.compareAndDelete){
         const {terminal:_,...summary}=row;
         const dueAt=this.now()+summaryLifetime;
-        if(!await this.store.compareAndSet(key,row,{...summary,dueAt}))return this.now();
+        if(!await this.store.compareAndSet(key,row,fitCompletionMetadata(row,{...summary,dueAt})))return this.now();
         return dueAt;
-      }else if(!await this.store.compareAndSet(key,row,{...row,dueAt:Number.MAX_SAFE_INTEGER}))
+      }else if(!await this.store.compareAndSet(key,row,fitCompletionMetadata(row,{...row,dueAt:Number.MAX_SAFE_INTEGER},false,true)))
         return this.now();
       return Infinity;
     }catch(error){
@@ -470,7 +510,7 @@ export class CompletionOutbox {
     // its retention or protection policy.
     if(await this.store.get(originalJournalKey(key))!==undefined){
       const dueAt=this.now()+summaryLifetime;
-      return await this.store.compareAndSet(key,row,{...row,dueAt})?dueAt:this.now();
+      return await this.store.compareAndSet(key,row,fitCompletionMetadata(row,{...row,dueAt}))?dueAt:this.now();
     }
     return await this.store.compareAndDelete(key,row)?Infinity:this.now();
   }
@@ -478,12 +518,14 @@ export class CompletionOutbox {
   private async holdForOwner(key:string,row:Row,retained:Row=row):Promise<number> {
     // Keep the entire receipt and its provenance. A permanently ambiguous
     // due row cannot take a delivery slot from independent receipts at every wake.
-    return await this.store.compareAndSet?.(key,row,{...retained,dueAt:Number.MAX_SAFE_INTEGER})?Infinity:this.now();
+    const release=retained.late?.acceptance!==undefined||!retained.recovered&&retained.acceptance!==undefined;
+    return await this.store.compareAndSet?.(key,row,fitCompletionMetadata(row,
+      {...retained,dueAt:Number.MAX_SAFE_INTEGER},false,release))?Infinity:this.now();
   }
 
   private async defer(key:string,row:Row):Promise<number> {
     const attempts=Math.min(row.attempts+1,16);
     const dueAt=this.now()+Math.min(60_000,1000*2**Math.min(6,attempts-1));
-    return await this.store.compareAndSet?.(key,row,{...row,attempts,dueAt})?dueAt:this.now();
+    return await this.store.compareAndSet?.(key,row,fitCompletionMetadata(row,{...row,attempts,dueAt}))?dueAt:this.now();
   }
 }

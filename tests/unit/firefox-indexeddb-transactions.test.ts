@@ -5,6 +5,10 @@ import {acknowledgeHistoricalStage} from "../../apps/extension/src/historical-re
 import {FirefoxIndexedDbStore,encodedEntryBytes} from "../../apps/extension/src/indexeddb-store.js";
 import {LocalAuthorityGeneration} from "../../apps/extension/src/local-authority.js";
 import {bytesToBase64,digest,utf8} from "../../apps/extension/src/native-types.js";
+import {CompletionOutbox} from '../../apps/extension/src/completion-outbox.js';
+import {journalKey} from '../../apps/extension/src/operation-journal-access.js';
+import type {VerifiedOperationJournal} from '../../apps/extension/src/storage-scope.js';
+import {createHash} from 'node:crypto';
 
 /** Deterministic transactional IDB event fixture. The production adapter's
  * actual oncomplete/onabort and entries+ledger code run; this is NOT a
@@ -708,4 +712,91 @@ test('REM-R19 strict journal acknowledgement compares the exact local root in it
  assert.equal(await store.compareAndSet(key,original,acknowledged,undefined,{key:rootKey,expected:root}),true);
  assert.deepEqual(await store.get(key),acknowledged);
  assert.deepEqual(await store.get(rootKey),root);
+});
+
+
+test('REM-R14 original primary projection and late ACK convert reserved metadata under repeated ordinary exhaustion',async()=>{
+ const h=transactionalFactory(),store=new FirefoxIndexedDbStore(h.factory),generation=new LocalAuthorityGeneration();
+ const installationId=crypto.randomUUID(),proof:VerifiedOperationJournal={
+   operationId:crypto.randomUUID(),grantId:'original-grant',deadlineMs:60_000,tool:'write',
+   phase:'DISPATCHED',mayProgress:true,terminalDigest:null,
+   scope:{installationId,pairingInstanceId:crypto.randomUUID(),workspaceId:'receipt',connectorId:'connector',
+     assignmentGeneration:2,bindingGeneration:3,bindingRevision:4,epoch:5,nativeIdentityDigest:'c'.repeat(64),
+     permissions:['READ_SOURCE','WRITE_SOURCE'],tabId:8,documentId:'original-document',expiresAt:Number.MAX_SAFE_INTEGER},
+ };
+ const journal=journalKey(proof),key=journal.replace(':operation:',':compat:completion:');
+ const other='perch:binding-v2:'+installationId+':other:1:1:'+'a'.repeat(64),ordinary=other+':epoch:1:fixture:fill';
+ const legacy='b'.repeat(64),intent='v2:'+'a'.repeat(64);
+ const original={operationId:proof.operationId,tool:proof.tool,epoch:proof.scope.epoch,deadlineMs:proof.deadlineMs,
+   digest:legacy,createdAt:100,status:'RUNNING',segments:[],steps:[]};
+ const hash=(value:string)=>createHash('sha256').update(value,'utf8').digest('hex');
+ const canonical=(value:unknown):string=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':
+   value!==null&&typeof value==='object'?'{'+Object.keys(value).sort()
+     .map(k=>JSON.stringify(k)+':'+canonical((value as Record<string,unknown>)[k])).join(',')+'}':JSON.stringify(value);
+ const receipt=(value:unknown)=>'v2:'+hash(canonical(value));
+ let now=1000,loseLate=true;
+ const sent:{phase:string;wireDigest:string;receipt:string}[]=[];
+ const send=async(_:string,init:RequestInit)=>{
+   const wire=String(init.body),body=JSON.parse(wire) as {phase:string;operationId:string;result:unknown};
+   sent.push({phase:body.phase,wireDigest:hash(wire),receipt:receipt(body.result)});
+   if(body.phase==='SUCCEEDED'&&loseLate)throw Error('Synthetic loss of the late ACK');
+   return Response.json({ok:true,phase:body.phase,operationId:body.operationId,receiptDigest:receipt(body.result),
+     terminalAccepted:body.phase==='UNKNOWN',observationAccepted:body.phase==='SUCCEEDED'});
+ };
+ await store.set(journal,original);
+ await store.set(ordinary,'');
+ const outbox=new CompletionOutbox(store,send,()=>now);
+ await outbox.reserve(proof,'tab-instance','https://gateway.test',intent,legacy,generation.fence());
+ await outbox.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+ // The deterministic IDB event fixture simulates pre-existing ordinary
+ // allocation in the global ledger, then performs real adapter writes for
+ // every released byte. It is not a Firefox disk/physical-size measurement.
+ const ledger=h.meta.get('usage') as {bytes:number;reservedBytes:number};
+ h.meta.set('usage',{...ledger,bytes:48*1024*1024-256*1024-ledger.reservedBytes});
+ const refill=async()=>{
+   const room=(await store.bindingPhysicalCapacity(other)).installationRemaining.bytes;
+   if(room)await store.set(ordinary,(await store.get<string>(ordinary))!+'x'.repeat(room));
+   assert.equal((await store.bindingPhysicalCapacity(other)).installationRemaining.bytes,0);
+ };
+ const cas=store.compareAndSet.bind(store);
+ store.compareAndSet=async <T>(target:string,expected:unknown,value:T,fence?:Parameters<typeof cas>[3],
+     localRoot?:Parameters<typeof cas>[4])=>{
+   const committed=await cas(target,expected,value,fence,localRoot);
+   const next=value as {acceptance?:unknown;status?:string},prior=expected as {acceptance?:unknown};
+   if(committed&&(target===key&&next.acceptance&&!prior.acceptance||target===journal&&next.status==='UNKNOWN'))
+     await refill();
+   return committed;
+ };
+ generation.invalidate();now=proof.deadlineMs;
+ assert.equal(await outbox.drain(),now);
+ await refill(); // even a small recovery transition can free ordinary bytes
+ assert.equal(await outbox.drain(),now+24*60*60*1000);
+ const primary=await store.get<{terminal:unknown;terminalDigest:string;projected:boolean;acceptance:{receiptDigest:string};metadataReserve?:string}>(key);
+ assert.ok(primary?.projected);
+ assert.ok(primary.metadataReserve&&primary.metadataReserve.length>512);
+ const primaryJournal=await store.get(journal);
+ assert.deepEqual(primary.terminal,primaryJournal);
+ assert.equal(primary.terminalDigest,hash(JSON.stringify(primaryJournal)));
+ const lateResult={operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:{fixture:'\u{1f600}'.repeat(45_000)}};
+ const late={...original,status:'SUCCEEDED',result:lateResult,resultExpiresAt:700_000};
+ assert.equal(await outbox.record(journal,proof.scope,late),key);
+ await refill();
+ assert.equal(await outbox.deliverRecorded(key),now+1000);
+ now+=1000;loseLate=false;
+ const restartedStore=new FirefoxIndexedDbStore(h.factory),restarted=new CompletionOutbox(restartedStore,send,()=>now);
+ assert.equal(await restarted.drain(),null);
+ const retained=await restartedStore.get<{terminal:unknown;terminalDigest:string;metadataReserve?:string;
+   late:{terminal:unknown;terminalDigest:string;acceptance:{receiptDigest:string;terminalAccepted:boolean}}}>(key);
+ assert.ok(retained);
+ assert.deepEqual(retained.terminal,primaryJournal);
+ assert.deepEqual(await restartedStore.get(journal),primaryJournal);
+ assert.equal(retained.terminalDigest,primary.terminalDigest);
+ assert.deepEqual(retained.late.terminal,late);
+ assert.equal(retained.late.terminalDigest,hash(JSON.stringify(late)));
+ assert.equal(retained.late.acceptance.receiptDigest,receipt(lateResult));
+ assert.equal(retained.late.acceptance.terminalAccepted,false);
+ assert.equal(retained.metadataReserve,undefined,'Unused metadata padding is released only after the final ACK is durable');
+ assert.deepEqual(sent.map(row=>row.phase),['UNKNOWN','SUCCEEDED','SUCCEEDED']);
+ assert.deepEqual(sent[2],sent[1]);
+ assert.equal(await restarted.drain(),null);
 });

@@ -147,6 +147,7 @@ test('REM-R14 reserved completion and late observation survive physical capacity
       assert.equal(result.relayDue,60_000+24*60*60*1000);
       assert.equal(result.primaryAcknowledged,true);
       assert.equal(result.lateRoom,0);
+      assert.equal(result.ackRoom,0);
       assert.equal(result.lateKey,result.key);
       assert.equal(result.retryDue,61_000);
       assert.equal(result.retained.projected,true);

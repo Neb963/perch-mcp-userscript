@@ -325,6 +325,10 @@ export async function runCompletionCapacity(databaseName:string) {
     data:{fixture:'\u{1f600}'.repeat(45_000)}};
   const terminal={...original,status:'SUCCEEDED',result:lateResult,resultExpiresAt:700_000};
   const lateKey=await outbox.record(journal,proof.scope,terminal);
+  // Another Binding consumes the space freed by the late body before its
+  // first delivery and ACK. Restart must still commit the exact ACK at zero room.
+  await fillOrdinaryCapacity(store,scopeA,'late-ack');
+  const ackRoom=(await store.bindingPhysicalCapacity(scopeA)).installationRemaining.bytes;
   const retryDue=await outbox.deliverRecorded(lateKey);
   const retained=await receiptSnapshot(store,key,journal);
   return {key,journal,operationId:proof.operationId,
@@ -332,7 +336,7 @@ export async function runCompletionCapacity(databaseName:string) {
     started:[started.startedAt,started.reserve?.length,started.lateReserve?.length],
     full,denied,startDenied,freshDenied,refusedUnchanged,refusedAbsent,freshAbsent,
     recoveredDue,relayDue,primaryResult:primaryTerminal.result,primaryBefore:primary.terminalDigest,
-    primaryAcknowledged:primaryAcceptance.terminalAccepted,lateRoom,lateKey,retryDue,retained,requests};
+    primaryAcknowledged:primaryAcceptance.terminalAccepted,lateRoom,ackRoom,lateKey,retryDue,retained,requests};
 }
 
 export async function resumeCompletionCapacity(databaseName:string,key:string,journal:string,now:number) {
