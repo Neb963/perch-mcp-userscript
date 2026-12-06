@@ -8,6 +8,8 @@ Branch `codex/perch-remediation`; [draft PR #47](https://github.com/Neb963/perch
 
 ## Current acceptance checkpoint
 
+[Focused run 47588422708](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47588422708) at `d9f38cf0b527abfa9eb638e5d89491247137a8e8` passed 107/107 offline, 5/5 real Firefox storage, 1/1 actual background restart/Port retirement, 1/1 retained-v3 rollback and exact typecheck/build/verifier. Both positive and negative lifecycle archives independently verified. R01.12/.13/.14/.18/.19 implemented; .01-.04 remain open. Full exact qualification 47588422721 separate and not yet verified.
+
 [Focused run 47587524483](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47587524483) at `13720b1cd29875658de0a0c471c1105b8a13472b` passed 72/72 offline, 5/5 real Firefox storage cases and 1/1 protected v3 retained-profile rollback/upgrade, typecheck and exact build/package checks. Independently downloaded and audited both recent focused evidence archives. Predecessor preserves pending v3 bytes without relay; upgraded XPI settles exact late receipt with one effect. R14.03 implemented. Full exact qualification 47587524486 remains open; no activation or release gate promoted.
 
 ## Prior R14 checkpoint
@@ -22,7 +24,7 @@ Latest full passing historical checkout: `2874209648c18027e5c9be8cf4a88b2d47d2bc
 
 - [x] R14.03: real Firefox and transactional repeated-refill regression passed. Protected v3 downgrade and upgrade passed; full mixed-direction qualification remains separate.
 - [x] R15 atomic requirements verified at the prior full pass, including original-document Save, capacity refusal, exact replay, retained digest and mixed package directions. Activation remains gated by all preservation/release gates.
-- [ ] R01: actual background termination test reproduced original Operation stall after stopped background with retained lease. Correct exact poll/heartbeat interruption classification, preserve uncertain effects and verify real rebind/Port retirement. Run 47588057271 failed only this new case; R14 storage passed.
+- [ ] R01: same-document real background rebind/Port retirement now passes, and only R01.01-.04 remain. Complete immutable session identity and exhaustive callback/await ownership fences; retain negative release diagnostics and receipt-only evidence.
 - [ ] R09: complete original browser journal proof and append-only migration; preserve Holds when proof is absent or contradictory.
 - [ ] R66 causal matrix across Pause/restart and R31 bounded publication/compute view. Tracked stage and cached-proof controls passed; full measurement/fault matrix remains open.
 - [ ] R56 prepared Activity reserve beyond 60 bound Workspaces; R59 native metadata bounds; R76 performance matrix and unmet native cost targets.
