@@ -8,7 +8,7 @@ Branch `codex/perch-remediation`; [draft PR #47](https://github.com/Neb963/perch
 
 ## Current acceptance checkpoint
 
-[Focused run 47587039788](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47587039788) passed 72/72 offline, 5/5 real Firefox, typecheck and exact package build/verification at `242de04260d010efab85f629e9a3ab33b3a29fff`. R14.03 is implemented: original intent/primary/late evidence survived repeated ordinary-capacity refill, restart and exact late ACK. Fixed a separate metadata-capacity race and real cross-realm canonical receipt replay defect. Failed controls retained in HANDOVER. Full run 47587039819 and intermediate v3 rollback qualification remain unverified. No activation or release gate promoted.
+[Focused run 47587524483](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47587524483) at `13720b1cd29875658de0a0c471c1105b8a13472b` passed 72/72 offline, 5/5 real Firefox storage cases and 1/1 protected v3 retained-profile rollback/upgrade, typecheck and exact build/package checks. Independently downloaded and audited both recent focused evidence archives. Predecessor preserves pending v3 bytes without relay; upgraded XPI settles exact late receipt with one effect. R14.03 implemented. Full exact qualification 47587524486 remains open; no activation or release gate promoted.
 
 ## Prior R14 checkpoint
 
@@ -20,8 +20,8 @@ Latest full passing historical checkout: `2874209648c18027e5c9be8cf4a88b2d47d2bc
 
 ## Active work
 
-- [x] R14.03: real Firefox and transactional repeated-refill regression passed. Pending full and mixed/rollback qualification is separate; preserve intermediate v3 evidence.
-- [x] R15 atomic requirements verified at the prior full pass, including original-document Save, capacity refusal, exact replay, retained digest and mixed package directions. Activation remains gated by R14 and all preservation/release gates.
+- [x] R14.03: real Firefox and transactional repeated-refill regression passed. Protected v3 downgrade and upgrade passed; full mixed-direction qualification remains separate.
+- [x] R15 atomic requirements verified at the prior full pass, including original-document Save, capacity refusal, exact replay, retained digest and mixed package directions. Activation remains gated by all preservation/release gates.
 - [ ] R01: unpublished-token offline regressions passed; complete packaged stale preflight, real navigation, Port replacement and receipt-only teardown across restart. Prior packaged navigation, Workerd release retry, suppression ACK failure and pairing fences passed.
 - [ ] R09: complete original browser journal proof and append-only migration; preserve Holds when proof is absent or contradictory.
 - [ ] R66 causal matrix across Pause/restart and R31 bounded publication/compute view. Tracked stage and cached-proof controls passed; full measurement/fault matrix remains open.
