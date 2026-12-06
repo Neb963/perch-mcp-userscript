@@ -198,8 +198,8 @@ jobs:
             npm run build
             npm run verify:artifacts
           ) > "$RUNNER_TEMP/mixed-completion-predecessor.log" 2>&1
-          PERCH_COMPLETION_PREDECESSOR_DIR="$previous/dist" timeout --signal=TERM --kill-after=10s 460s \
-            node --import tsx --test tests/fixtures/firefox-retained-completion.test.ts \
+          PERCH_COMPLETION_PREDECESSOR_DIR="$previous/dist" timeout --signal=TERM --kill-after=10s 710s \
+            node --import tsx --test --test-concurrency=1 tests/fixtures/firefox-retained-completion.test.ts \
             | tee "$RUNNER_TEMP/mixed-completion-firefox.tap"
       - name: Publish conformance evidence
         if: ${{ !cancelled() && steps.scope.outputs.scope == 'full' }}

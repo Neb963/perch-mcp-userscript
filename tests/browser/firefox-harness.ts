@@ -33,7 +33,7 @@ export interface BrowserFixture {
   getExtensionMeta(): Promise<{ id: string; version: string; permissions: string[]; active: boolean }>;
   openManager(): Promise<void>;
   restartBrowser(afterStop?:()=>void|Promise<void>): Promise<void>;
-  replacePackages(paths:BrowserPackagePaths):Promise<void>;
+  replacePackages(paths:BrowserPackagePaths, afterStop?:()=>void|Promise<void>):Promise<void>;
   activateInManager(): Promise<{ initialState: string; activeState: string; debugText: string; recoveryText: string }>;
   approvePairingInManager(): Promise<string>;
   openEditor(url?: string): Promise<void>;
@@ -721,7 +721,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
       await marionette('Marionette:SetContext', { value: 'content' });
       await marionette('WebDriver:SwitchToWindow', { handle: managerHandle });
     },
-    async replacePackages(paths) {
+    async replacePackages(paths,afterStop) {
       if(!options.packagePaths)throw new Error('Package replacement requires the retained-profile fixture.');
       const nextXpi=resolve(paths.xpi);
       const nextBytes=await readFile(nextXpi);
@@ -731,6 +731,7 @@ export async function createBrowserFixture(options: { devPixelsPerPx?: string; p
         await mf.ready;
         xpiPath=nextXpi;
         logFixture(nextBytes,next.evidence);
+        await afterStop?.();
       });
     },
     async restartBrowser(afterStop) {

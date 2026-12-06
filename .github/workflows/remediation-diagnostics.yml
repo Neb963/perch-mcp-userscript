@@ -10,6 +10,9 @@ on:
       - 'apps/extension/src/state-broker.ts'
       - 'apps/extension/src/binding-physical-usage.ts'
       - 'tests/fixtures/firefox-transaction-fence.ts'
+      - 'tests/fixtures/firefox-retained-completion.test.ts'
+      - 'tests/browser/firefox-harness.ts'
+      - 'tests/browser/firefox-completion-outbox.test.ts'
       - 'tests/browser/firefox-transaction-fence.test.ts'
       - 'tests/unit/firefox-indexeddb-transactions.test.ts'
       - '.github/workflows/remediation-diagnostics.yml'
@@ -87,6 +90,23 @@ jobs:
           set -euo pipefail
           timeout --signal=TERM --kill-after=10s 600s node --import tsx --test --test-concurrency=1 tests/browser/firefox-transaction-fence.test.ts | tee "$RUNNER_TEMP/remediation-firefox.tap"
           sha256sum --check "$RUNNER_TEMP/remediation-packages.sha256"
+      - name: Focused packaged retained-profile rollback
+        run: |
+          set -euo pipefail
+          predecessor=5f916c38d19e34a5fc739ded650c9690f37e50ab
+          previous="$RUNNER_TEMP/perch-retained-completion-predecessor"
+          git worktree add --detach "$previous" "$predecessor"
+          (
+            cd "$previous"
+            export PERCH_EXPECTED_COMMIT="$predecessor" TZ=UTC
+            npm ci --no-fund
+            npm run build
+            npm run verify:artifacts
+          ) > "$RUNNER_TEMP/remediation-predecessor.log" 2>&1
+          PERCH_COMPLETION_PREDECESSOR_DIR="$previous/dist" timeout --signal=TERM --kill-after=10s 270s \
+            node --import tsx --test --test-name-pattern='retained version-three' tests/fixtures/firefox-retained-completion.test.ts \
+            | tee "$RUNNER_TEMP/remediation-rollback.tap"
+          sha256sum --check "$RUNNER_TEMP/remediation-packages.sha256"
       - name: Publish focused diagnostic evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -97,5 +117,7 @@ jobs:
             ${{ runner.temp }}/remediation-firefox.tap
             ${{ runner.temp }}/remediation-packages.sha256
             ${{ runner.temp }}/firefox-runtime.txt
+            ${{ runner.temp }}/remediation-predecessor.log
+            ${{ runner.temp }}/remediation-rollback.tap
           if-no-files-found: warn
           retention-days: 30
