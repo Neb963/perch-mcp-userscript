@@ -8,11 +8,7 @@ Branch `codex/perch-remediation`; [draft PR #47](https://github.com/Neb963/perch
 
 ## Current acceptance checkpoint
 
-Latest hosted [run 47567580328](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47567580328) passed typecheck and 1425/1425 offline (including new R01 retirement), but 39/40 Firefox: combined R14 primary ACK absent. Strict release failed. Source checkpoint `2d627810904f73aecd117911d5fb6660a3be145d` corrects native Response fixture diagnostics and an independently reproduced metadata reserve race after primary/late body padding was released. Reduced production adapter event probe failed before and passed after the repair; actual Firefox and compatibility pending. See HANDOVER for exact evidence.
-
-Independent actual archive audit of run 47560675085 passed all artifact/manifest/hash/inventory checks. Reduced actual-code Node witnesses passed R14 quota/replay (1/1) and R01 (8/8, including 38 fan-in schedules); first R14 harness failure retained. These are not new packaged qualification. See ledger/HANDOVER for exact digests. Main branch protection remains inaccessible.
-
-Source commit `e87017e52a4988e8a0ca9a57eb75099eb470f637` (tree `2dfc4e74f74a11fc3b223d6583a7c71a3fdf67dc`) adds exact unpublished Port-token retirement and five privileged-runtime failure schedules, with 2/16/20 concurrent rebind checks. Exact tests pending. [Run 47566366630](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47566366630) on the preceding corrected handoff passed engineering documents and typecheck; offline/Firefox results not yet observed.
+[Focused run 47587039788](https://github.com/Neb963/perch-mcp-userscript/actions/runs/47587039788) passed 72/72 offline, 5/5 real Firefox, typecheck and exact package build/verification at `242de04260d010efab85f629e9a3ab33b3a29fff`. R14.03 is implemented: original intent/primary/late evidence survived repeated ordinary-capacity refill, restart and exact late ACK. Fixed a separate metadata-capacity race and real cross-realm canonical receipt replay defect. Failed controls retained in HANDOVER. Full run 47587039819 and intermediate v3 rollback qualification remain unverified. No activation or release gate promoted.
 
 ## Prior R14 checkpoint
 
@@ -24,9 +20,9 @@ Latest full passing historical checkout: `2874209648c18027e5c9be8cf4a88b2d47d2bc
 
 ## Active work
 
-- [ ] R14.03: execute the repaired real-IDB and transactional repeated-refill regression; verify metadata reserve, final ACK and mixed/rollback safety. Do not close from reduced evidence.
+- [x] R14.03: real Firefox and transactional repeated-refill regression passed. Pending full and mixed/rollback qualification is separate; preserve intermediate v3 evidence.
 - [x] R15 atomic requirements verified at the prior full pass, including original-document Save, capacity refusal, exact replay, retained digest and mixed package directions. Activation remains gated by R14 and all preservation/release gates.
-- [ ] R01: execute newly added unpublished-token regression, then complete packaged stale preflight, real navigation, Port replacement and receipt-only teardown across restart. Prior packaged navigation, Workerd release retry, suppression ACK failure and pairing fences passed.
+- [ ] R01: unpublished-token offline regressions passed; complete packaged stale preflight, real navigation, Port replacement and receipt-only teardown across restart. Prior packaged navigation, Workerd release retry, suppression ACK failure and pairing fences passed.
 - [ ] R09: complete original browser journal proof and append-only migration; preserve Holds when proof is absent or contradictory.
 - [ ] R66 causal matrix across Pause/restart and R31 bounded publication/compute view. Tracked stage and cached-proof controls passed; full measurement/fault matrix remains open.
 - [ ] R56 prepared Activity reserve beyond 60 bound Workspaces; R59 native metadata bounds; R76 performance matrix and unmet native cost targets.
