@@ -148,3 +148,48 @@ test('REM-R40 background Gateway commands preserve paired credentials without re
   assert.deepEqual(await restarted.request('GET','/api/v1/admin/state'),{exact:true});
   assert.equal(observed.at(-1)?.authorization,'Bearer '+next.adminCredential);
 });
+
+test('REM-R01 interrupted background connectivity can recover the same lease without retrying uncertain effects',async()=>{
+  const installation=crypto.randomUUID(),pairingInstanceId=crypto.randomUUID();
+  const configuration={origin,paired:true,browserInstallationId:installation,pairingInstanceId};
+  let mode:'lost'|'missing'|'invalid'|'denied'|'ok'='ok';
+  const sent:Array<{path?:string;lease?:string;body?:unknown}>=[];
+  const runtime:ExtensionRuntime={id:editor.id!,onMessage:{addListener:()=>{}},async sendMessage(raw){
+    const message=raw as {requestId:string;cancel?:boolean;command:{action:string;path?:string;lease?:string;body?:unknown}};
+    if(message.cancel)return {ok:true,requestId:message.requestId};
+    if(message.command.action==='initialize')return {ok:true,requestId:message.requestId,configuration};
+    sent.push(message.command);
+    if(mode==='lost')throw new Error('Background terminated before acknowledgement');
+    if(mode==='missing')return undefined;
+    if(mode==='invalid')return {ok:true,requestId:crypto.randomUUID(),configuration};
+    if(mode==='denied')return {ok:false,requestId:message.requestId,error:{code:'SENDER_DENIED',status:403}};
+    return {ok:true,requestId:message.requestId,configuration,value:{operations:[]}};
+  }};
+  const client=new BackgroundGatewayClient(runtime);
+  await client.initialize();
+  const lease='l'.repeat(43),body={workspaceId:'workspace',epoch:7,tabInstanceId:'tab'};
+  for(const failure of ['lost','missing'] as const){
+    mode=failure;
+    for(const path of ['/api/v1/tab/poll','/api/v1/tab/heartbeat']){
+      const count=sent.length;
+      await assert.rejects(client.tab(path,body,lease),{code:'GATEWAY_UNAVAILABLE',connectivityRetryable:true});
+      assert.equal(sent.length,count+1);
+      assert.equal(sent.at(-1)?.lease,lease);
+      assert.deepEqual(sent.at(-1)?.body,body);
+    }
+    for(const path of ['/api/v1/tab/claim','/api/v1/tab/segment','/api/v1/tab/reply','/api/v1/tab/release']){
+      const count=sent.length;
+      await assert.rejects(client.tab(path,body,path.endsWith('/claim')?undefined:lease),{code:'STORAGE_EFFECT_UNKNOWN'});
+      assert.equal(sent.length,count+1,'An unknown acknowledgement must never replay its effect');
+    }
+    await assert.rejects(client.tab('/api/v1/tab/poll',body),{code:'STORAGE_EFFECT_UNKNOWN'});
+  }
+  mode='invalid';
+  await assert.rejects(client.tab('/api/v1/tab/poll',body,lease),{code:'STORAGE_EFFECT_UNKNOWN'});
+  mode='denied';
+  await assert.rejects(client.tab('/api/v1/tab/poll',body,lease),{code:'SENDER_DENIED'});
+  mode='ok';
+  assert.deepEqual(await client.tab('/api/v1/tab/poll',body,lease),{operations:[]});
+  assert.equal(client.configuration().pairingInstanceId,pairingInstanceId);
+  assert.equal(sent.at(-1)?.lease,lease);
+});

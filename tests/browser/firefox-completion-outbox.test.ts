@@ -294,6 +294,7 @@ test('REM-R01 packaged Firefox rebinds the same document after real background t
       const workspaces=await h.mf.getDurableObjectNamespace('WORKSPACES');
       const workspace=workspaces.get(workspaces.idFromName(assignment.workspaceId));
       let status:{phase?:string;data?:unknown}|undefined;
+      const terminal=new Set(['SUCCEEDED','REJECTED','CANCELLED','UNKNOWN','PARTIAL']);
       await waitUntil(async()=>{
         const response=await workspace.fetch('https://internal/internal/status',{
           method:'POST',headers:{'Content-Type':'application/json'},
@@ -301,8 +302,9 @@ test('REM-R01 packaged Firefox rebinds the same document after real background t
         });
         assert.equal(response.status,200);
         status=await response.json() as typeof status;
-        return status?.phase==='SUCCEEDED';
+        return terminal.has(status?.phase??'');
       },'The original editor did not complete its operation after background restart',60_000);
+      assert.equal(status?.phase,'SUCCEEDED',JSON.stringify({status,claims,releases,active:await active()}));
       const receipt=receipts.find(item=>item.operationId===operationId);
       assert.ok(receipt,'Missing actual completion from the rebound background');
       assert.equal(receipt.epoch,lease.epoch);

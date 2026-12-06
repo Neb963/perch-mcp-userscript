@@ -167,14 +167,28 @@ export class BackgroundGatewayClient implements GatewaySessionTransport {
     const requestId=crypto.randomUUID();
     const expectedInstance=this.config.pairingInstanceId;
     const cancel=()=>{void this.runtime.sendMessage({type:CHANNEL,requestId,cancel:true}).catch(()=>undefined);};
-    const pending=this.runtime.sendMessage({type:CHANNEL,requestId,expectedInstance,command:action});
+    // A nonpersistent background may disappear while an established session
+    // awaits its poll or heartbeat. Resume only those exact lease-scoped
+    // connectivity requests; the Gateway owns dispatch identity, and a lost
+    // poll response never authorizes replay of an admitted effect.
+    const interrupted=()=>{
+      if(signal?.aborted)return new TransportError('CANCELLED','The Gateway action was cancelled.');
+      const connectivity=action.action==='tab'&&typeof action.lease==='string'&&
+        (action.path==='/api/v1/tab/poll'||action.path==='/api/v1/tab/heartbeat')&&
+        this.config.paired&&expectedInstance!==undefined&&this.config.pairingInstanceId===expectedInstance;
+      return connectivity
+        ?new TransportError('GATEWAY_UNAVAILABLE','The original lease connectivity acknowledgement was interrupted.',0,undefined,undefined,true)
+        :new TransportError('STORAGE_EFFECT_UNKNOWN','Gateway action acknowledgement was interrupted.');
+    };
     signal?.addEventListener('abort',cancel,{once:true});
-    if(signal?.aborted)cancel();
     try{
+      const pending=this.runtime.sendMessage({type:CHANNEL,requestId,expectedInstance,command:action});
+      if(signal?.aborted)cancel();
       const result=await pending as {ok?:unknown;requestId?:unknown;value?:unknown;configuration?:Configuration;
         error?:ReturnType<typeof safeFailure>;retryDelay?:number;preservedFailures?:Diagnostics['preservedFailures']}|undefined;
-      if(!result||result.requestId!==requestId||typeof result.ok!=='boolean')
-        throw new TransportError('STORAGE_EFFECT_UNKNOWN','Gateway acknowledgement is missing.');
+      if(result===undefined||result===null)throw interrupted();
+      if(result.requestId!==requestId||typeof result.ok!=='boolean')
+        throw new TransportError('STORAGE_EFFECT_UNKNOWN','Gateway acknowledgement is invalid.');
       if(Number.isFinite(result.retryDelay))this.retryUntil=performance.now()+result.retryDelay!;
       if(!result.ok)throw new TransportError(result.error?.code??'GATEWAY_UNAVAILABLE',
         result.error?.message??'Gateway action was denied or unconfirmed.',result.error?.status,result.error?.traceId,
@@ -186,7 +200,7 @@ export class BackgroundGatewayClient implements GatewaySessionTransport {
       return result.value;
     }catch(error){
       const failure=error instanceof TransportError?error:
-        new TransportError('STORAGE_EFFECT_UNKNOWN','Gateway action acknowledgement was interrupted.');
+        interrupted();
       this.observe(action,started,elapsedStart,failure);
       throw failure;
     }finally{signal?.removeEventListener('abort',cancel);}
