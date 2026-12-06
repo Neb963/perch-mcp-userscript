@@ -518,7 +518,11 @@ export class CompletionOutbox {
   private async holdForOwner(key:string,row:Row,retained:Row=row):Promise<number> {
     // Keep the entire receipt and its provenance. A permanently ambiguous
     // due row cannot take a delivery slot from independent receipts at every wake.
-    const release=retained.late?.acceptance!==undefined||!retained.recovered&&retained.acceptance!==undefined;
+    // Only an explicit settled observation or expired late window may
+    // release its metadata allocation. A held damaged receipt remains exact
+    // recovery evidence; its unused padding cannot be reassigned to writes.
+    const release=retained!==row&&(retained.late?.acceptance!==undefined||
+      !retained.recovered&&retained.acceptance!==undefined);
     return await this.store.compareAndSet?.(key,row,fitCompletionMetadata(row,
       {...retained,dueAt:Number.MAX_SAFE_INTEGER},false,release))?Infinity:this.now();
   }

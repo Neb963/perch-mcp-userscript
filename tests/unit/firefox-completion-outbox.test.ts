@@ -106,7 +106,7 @@ test('REM-R14 restart does not project an acknowledged body that changed while r
     result:{operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',data:'original-result'}};
   const key=await outbox.record(journal,proof.scope,terminal);
   assert.equal(await outbox.deliverRecorded(key),2000);
-  const accepted=(await store.get<{terminal:typeof terminal;acceptance:{receiptDigest:string};dueAt:number}>(key))!;
+  const accepted=(await store.get<{terminal:typeof terminal;acceptance:{receiptDigest:string};dueAt:number;metadataReserve:string}>(key))!;
   assert.deepEqual(accepted.terminal,terminal);
   const altered={...accepted,terminal:{...terminal,result:{...terminal.result,data:'altered-result!'}}};
   await store.set(key,altered);
@@ -115,7 +115,13 @@ test('REM-R14 restart does not project an acknowledged body that changed while r
   assert.equal(await restarted.drain(),null);
   assert.equal(requests,1);
   assert.deepEqual(await store.get(journal),original);
-  assert.deepEqual(await store.get(key),{...altered,dueAt:Number.MAX_SAFE_INTEGER});
+  assert.ok(accepted.metadataReserve.length>=512);
+  const dueAt=Number.MAX_SAFE_INTEGER;
+  const metadataGrowth=String(dueAt).length-String(altered.dueAt).length;
+  const held={...altered,dueAt,metadataReserve:altered.metadataReserve.slice(metadataGrowth)};
+  assert.deepEqual(await store.get(key),held);
+  assert.equal(Buffer.byteLength(JSON.stringify(held)),Buffer.byteLength(JSON.stringify(altered)));
+  assert.ok(held.metadataReserve.length>=512);
   assert.ok(restarted.diagnostics().events.some(event=>event.causeCode==='STORAGE_CORRUPT'&&
     event.receiptId===accepted.acceptance.receiptDigest));
 });
