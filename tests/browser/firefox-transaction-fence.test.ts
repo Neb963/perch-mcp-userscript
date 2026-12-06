@@ -127,8 +127,11 @@ test('REM-R14 reserved completion and late observation survive physical capacity
     try{
       const db=JSON.stringify('perch-completion-capacity-'+crypto.randomUUID());
       await harness.openManager();
+      // The fixture bundle runs inside a Marionette sandbox. Resolve the
+      // native browser AbortSignal from its extension Window, not a polyfill.
+      const source='const AbortSignal=window.AbortSignal;\n'+bundle.outputFiles[0]!.text;
       const result=await harness.evalPage<Awaited<ReturnType<typeof import('../fixtures/firefox-transaction-fence.js').runCompletionCapacity>>>(
-        bundle.outputFiles[0]!.text+'\nreturn perchFenceFixture.runCompletionCapacity('+db+');');
+        source+'\nreturn perchFenceFixture.runCompletionCapacity('+db+');');
       const reserve=384*1024+2048;
       assert.deepEqual(result.reserved,[reserve,reserve]);
       assert.deepEqual(result.started,[1000,reserve-128,reserve]);
@@ -141,6 +144,7 @@ test('REM-R14 reserved completion and late observation survive physical capacity
       assert.equal(result.refusedAbsent,true);
       assert.equal(result.freshAbsent,true);
       assert.equal(result.recoveredDue,60_000);
+      assert.equal(result.relayDue,60_000+24*60*60*1000);
       assert.equal(result.primaryAcknowledged,true);
       assert.equal(result.lateRoom,0);
       assert.equal(result.lateKey,result.key);
@@ -166,7 +170,7 @@ test('REM-R14 reserved completion and late observation survive physical capacity
       await harness.restartBrowser();
       await harness.openManager();
       const restarted=await harness.evalPage<Awaited<ReturnType<typeof import('../fixtures/firefox-transaction-fence.js').resumeCompletionCapacity>>>(
-        bundle.outputFiles[0]!.text+'\nreturn perchFenceFixture.resumeCompletionCapacity('+db+','+
+        source+'\nreturn perchFenceFixture.resumeCompletionCapacity('+db+','+
         JSON.stringify(result.key)+','+JSON.stringify(result.journal)+','+result.retryDue+');');
       assert.deepEqual(restarted.before,result.retained);
       assert.deepEqual(restarted.requests,[result.requests[1]]);

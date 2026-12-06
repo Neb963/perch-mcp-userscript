@@ -6,6 +6,7 @@ import type { RootPublicationClaim } from '../../packages/contracts/src/operatio
 import { canonicalOperationJson, legacyOperationJson } from '../../packages/contracts/src/canonical-operation.js';
 import type { Transfer } from '../../apps/extension/src/transfer-state.js';
 import { CompletionOutbox } from '../../apps/extension/src/completion-outbox.js';
+import { boundedProofBody } from '../../apps/extension/src/storage-lease-authority.js';
 import { journalKey } from '../../apps/extension/src/operation-journal-access.js';
 import type { VerifiedOperationJournal } from '../../apps/extension/src/storage-scope.js';
 
@@ -212,20 +213,21 @@ export async function runLegacyLedger(databaseName:string) {
 type CapacityTerminal = Record<string,unknown> & {status:string;result:unknown};
 type CapacityAcceptance = {receiptDigest:string;terminalAccepted:boolean};
 type CapacityRow = {
-  reserve?:string;lateReserve?:string;startedAt?:number;dueAt:number;projected?:boolean;
+  reserve?:string;lateReserve?:string;startedAt?:number;dueAt:number;attempts:number;projected?:boolean;
   terminal?:CapacityTerminal;terminalDigest?:string;acceptance?:CapacityAcceptance;
   late?:{terminal:CapacityTerminal;terminalDigest:string;acceptance?:CapacityAcceptance};
 };
-function required<T>(value:T|undefined):T {
-  if(value===undefined)throw Error('Expected retained completion evidence');
+function required<T>(value:T|undefined,label:string):T {
+  if(value===undefined)throw Error('Expected retained completion evidence: '+label);
   return value;
 }
 function completionStore(databaseName:string) {
   return new FirefoxIndexedDbStore({open:(_name:string,version:number)=>indexedDB.open(databaseName,version)} as IDBFactory);
 }
 async function receiptSnapshot(store:FirefoxIndexedDbStore,key:string,journal:string) {
-  const row=required(await store.get<CapacityRow>(key));
-  const terminal=required(row.terminal),late=required(row.late),acceptance=required(row.acceptance);
+  const row=required(await store.get<CapacityRow>(key),'snapshot row');
+  const terminal=required(row.terminal,'snapshot primary'),late=required(row.late,'snapshot late'),
+    acceptance=required(row.acceptance,'snapshot primary ACK');
   return {
     primary:await digest(JSON.stringify(terminal)),primaryStored:row.terminalDigest,
     primaryReceipt:acceptance.receiptDigest,primaryAccepted:acceptance.terminalAccepted,
@@ -245,12 +247,24 @@ function completionSender(requests:{phase:string;digest:string;receipt:string}[]
     const receipt='v2:'+await digest(canonicalOperationJson(body.result));
     requests.push({phase:body.phase,digest:await digest(wire),receipt});
     if(body.phase==='SUCCEEDED'&&loseLate)throw Error('Synthetic loss of the late receipt response');
-    return Response.json({ok:true,operationId:body.operationId,phase:body.phase,receiptDigest:receipt,
-      terminalAccepted:body.phase==='UNKNOWN',observationAccepted:body.phase==='SUCCEEDED'});
+    // Construct the native Response in the extension document's Window
+    // rather than depending on a WebDriver sandbox's static Response.json.
+    return new window.Response(JSON.stringify({ok:true,operationId:body.operationId,phase:body.phase,
+      receiptDigest:receipt,terminalAccepted:body.phase==='UNKNOWN',observationAccepted:body.phase==='SUCCEEDED'}),
+      {headers:{'Content-Type':'application/json'}});
+
   };
 }
 
 export async function runCompletionCapacity(databaseName:string) {
+  // Do not mistake a missing DOM API in the Marionette evaluation sandbox
+  // for a durable storage failure. Use the same native response-body reader
+  // as the actual completion relay, including stream and UTF-8 validation.
+  const capabilities={staticResponseJson:typeof globalThis.Response?.json,
+    windowResponse:typeof window.Response,abortTimeout:typeof AbortSignal.timeout};
+  const check=await boundedProofBody(new window.Response('{"fixture":"ready"}'));
+  if(JSON.stringify(check)!=='{"fixture":"ready"}'||!AbortSignal.timeout(10_000))
+    throw Error('Completion transport fixture preflight failed: '+JSON.stringify(capabilities));
   const store=completionStore(databaseName),generation=new LocalAuthorityGeneration();
   const installationId=crypto.randomUUID(),pairingInstanceId=crypto.randomUUID();
   const scopeA='perch:binding-v2:'+installationId+':alpha:1:1:'+'a'.repeat(64);
@@ -274,9 +288,9 @@ export async function runCompletionCapacity(databaseName:string) {
   await store.set(journal,original);
   await store.set(refusedJournal,initial(refused));
   await outbox.reserve(proof,'tab-instance','https://gateway.test',intent,legacy,generation.fence());
-  const reserved=required(await store.get<CapacityRow>(key));
+  const reserved=required(await store.get<CapacityRow>(key),'pre-effect reservation');
   await outbox.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
-  const started=required(await store.get<CapacityRow>(key));
+  const started=required(await store.get<CapacityRow>(key),'confirmed RUNNING');
   await fillOrdinaryCapacity(store,scopeA,'completion');
   const full=await store.bindingPhysicalCapacity(scopeA);
   const denied=await outbox.reserve(refused,'tab-instance','https://gateway.test',intent,legacy,generation.fence())
@@ -291,10 +305,20 @@ export async function runCompletionCapacity(databaseName:string) {
   generation.invalidate();
   now=proof.deadlineMs;
   const recoveredDue=await outbox.drain();
-  await outbox.drain();
-  const primary=required(await store.get<CapacityRow>(key));
-  const primaryTerminal=required(primary.terminal);
-  const primaryAcceptance=required(primary.acceptance);
+  const recovered=required(await store.get<CapacityRow>(key),'recovered row');
+  const relayDue=await outbox.drain();
+  const primary=required(await store.get<CapacityRow>(key),'primary row');
+  // No raw journal bodies, reserve strings, credentials or provider data in
+  // failure output. The sanitized trace discriminates recovery, relay and ACK.
+  if(!primary.terminal||!primary.acceptance||!primary.projected)
+    throw Error('Completion recovery/relay not settled: '+JSON.stringify({
+      capabilities,recoveredDue,relayDue,recoveredStatus:recovered.terminal?.status??null,
+      primaryStatus:primary.terminal?.status??null,accepted:!!primary.acceptance,projected:!!primary.projected,
+      attempts:primary.attempts,dueAt:primary.dueAt,requests:requests.map(r=>r.phase),
+      trace:outbox.diagnostics().events.map(e=>({stage:e.stage,causeCode:e.causeCode})),
+    }));
+  const primaryTerminal=primary.terminal;
+  const primaryAcceptance=primary.acceptance;
   await fillOrdinaryCapacity(store,scopeA,'late');
   const lateRoom=(await store.bindingPhysicalCapacity(scopeA)).installationRemaining.bytes;
   const lateResult={operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',
@@ -307,7 +331,7 @@ export async function runCompletionCapacity(databaseName:string) {
     reserved:[reserved.reserve?.length,reserved.lateReserve?.length],
     started:[started.startedAt,started.reserve?.length,started.lateReserve?.length],
     full,denied,startDenied,freshDenied,refusedUnchanged,refusedAbsent,freshAbsent,
-    recoveredDue,primaryResult:primaryTerminal.result,primaryBefore:primary.terminalDigest,
+    recoveredDue,relayDue,primaryResult:primaryTerminal.result,primaryBefore:primary.terminalDigest,
     primaryAcknowledged:primaryAcceptance.terminalAccepted,lateRoom,lateKey,retryDue,retained,requests};
 }
 
