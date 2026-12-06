@@ -396,8 +396,15 @@ export class CompletionOutbox {
   private async submit(key:string,row:Row,terminal:Terminal):Promise<z.infer<typeof acceptanceSchema>> {
     const {original}=row;
     const started=performance.now();
-    const credential=await this.credential(key,original);
-    if(await digest(credential)!==row.credentialDigest)return denied();
+    let credential:string;
+    try{
+      credential=await this.credential(key,original);
+      if(await digest(credential)!==row.credentialDigest)return denied();
+    }catch(error){
+      this.observe(original,'FAILURE',{started,causeCode:diagnosticReasonCode(
+        error instanceof BrowserError?error.code:undefined)??'STORAGE_UNAVAILABLE'});
+      throw error;
+    }
     const {workspaceId,epoch,tabInstanceId,operationId,documentDigest,intentDigest}=original;
     const parsedPhase=terminalPhase.safeParse(terminal.status);
     if(!parsedPhase.success)return denied();

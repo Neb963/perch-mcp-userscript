@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {installPrivilegedExtensionServices,type PrivilegedBrowser} from '../../apps/extension/src/background-runtime.js';
 import {CompletionOutbox} from '../../apps/extension/src/completion-outbox.js';
@@ -124,6 +125,46 @@ test('REM-R14 restart does not project an acknowledged body that changed while r
   assert.ok(held.metadataReserve.length>=512);
   assert.ok(restarted.diagnostics().events.some(event=>event.causeCode==='STORAGE_CORRUPT'&&
     event.receiptId===accepted.acceptance.receiptDigest));
+});
+
+test('REM-R14 restart replays exact retained receipts read from an independent JSON realm',async t=>{
+  const store=new TestStore(),proof=verified(),generation=new LocalAuthorityGeneration();
+  const journal=journalKey(proof),original=initial(proof);
+  let now=1000;
+  const submitted:{body:unknown;credential:string|null}[]=[];
+  const send=async(_:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body)) as {operationId:string;phase:string;result:unknown};
+    submitted.push({body,credential:new Headers(init.headers).get('authorization')});
+    return Response.json({ok:true,operationId:body.operationId,phase:body.phase,terminalAccepted:true,
+      receiptDigest:'v2:'+await digest(canonicalOperationJson(body.result))});
+  };
+  await store.set(journal,original);
+  const first=new CompletionOutbox(store,send,()=>now);
+  const registration=await first.reserve(proof,'tab-instance',origin,intent,legacy,generation.fence());
+  await first.confirmStart({...proof,phase:'RUNNING'},intent,generation.fence());
+  const result={operationId:proof.operationId,status:'SUCCEEDED',effectState:'VERIFIED',
+    data:{nested:[{a:'é',z:[1,2]}]}};
+  const terminal={...original,status:'SUCCEEDED',result,resultExpiresAt:700_000};
+  const key=await first.record(journal,proof.scope,terminal);
+  const originalGet=store.get.bind(store);
+  t.mock.method(store,'get',async(key:string)=>{
+    const value=await originalGet(key);
+    if(value===undefined||typeof value!=='object'||value===null)return value;
+    return runInNewContext('JSON.parse('+JSON.stringify(JSON.stringify(value))+')');
+  });
+  const retained=await store.get<{original:unknown}>(key);
+  assert.notEqual(Object.getPrototypeOf(retained!.original),Object.prototype);
+  now=2000;
+  const restarted=new CompletionOutbox(store,send,()=>now);
+  assert.equal(await restarted.drain(),now+week);
+  assert.equal(submitted.length,1);
+  assert.deepEqual((submitted[0]!.body as {result:unknown}).result,result);
+  assert.ok(submitted[0]!.credential?.startsWith('Bearer '));
+  assert.equal(await digest(submitted[0]!.credential!.slice(7)),registration.credentialDigest);
+  const stored=await originalGet<{gatewayAcceptedAt:number;result:unknown}>(journal);
+  assert.equal(stored?.gatewayAcceptedAt,now);
+  assert.deepEqual(JSON.parse(JSON.stringify(stored?.result)),result);
+  assert.ok(restarted.diagnostics().events.some(event=>event.stage==='ACK_PERSISTED'));
 });
 
 test('REM-R14 restart retains a compacted receipt whose acknowledgement is malformed',async()=>{

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {runInNewContext} from 'node:vm';
 import {
   canonicalOperationJson, captureElapsedBudget, captureElapsedDeadline, digestVersion, legacyOperationJson,
 } from '../../packages/contracts/src/canonical-operation.js';
@@ -25,6 +26,26 @@ test('REM-R22 binary argument and receipt digests match independent UTF-8 fixtur
   assert.equal(await operationDigestMatches(value,legacy,'v2:'+'0'.repeat(64)),false);
   for(const invalid of [NaN,Infinity,-Infinity,'\ud800',{'\udc00':true},[undefined],{n:undefined}])
     assert.throws(()=>canonicalOperationJson(invalid),TypeError);
+});
+
+test('REM-R22 cross-realm retained JSON has the same canonical bytes without admitting custom prototypes',async()=>{
+  const text='{"z":[null,{"k":1,"K":2}],"A":-0,"é":"e\\u0301","🐦":true}';
+  const foreign=runInNewContext('JSON.parse('+JSON.stringify(text)+')');
+  assert.notEqual(Object.getPrototypeOf(foreign),Object.prototype);
+  const local=JSON.parse(text);
+  const expected=canonicalOperationJson(local);
+  assert.equal(canonicalOperationJson(foreign),expected);
+  assert.equal(await operationDigestMatches(foreign,null,versionedReceiptDigest(local)),true);
+  const foreignNull=runInNewContext('Object.assign(Object.create(null),{b:2,a:1})');
+  assert.equal(canonicalOperationJson(foreignNull),'{"a":1,"b":2}');
+  const invalid=runInNewContext(`[
+    new (class Custom { constructor(){this.a=1;} })(),
+    new Date(0),new Map([['a',1]]),new Uint8Array([1,2]),
+    Object.create({a:1}),
+    Object.create(Object.assign(Object.create(null),{constructor:Object})),
+    {a:NaN}, {a:undefined}
+  ]`) as unknown[];
+  for(const value of invalid)assert.throws(()=>canonicalOperationJson(value),TypeError);
 });
 
 test('REM-R22 elapsed budgets expire even when wall time rolls back before the first recheck',t=>{

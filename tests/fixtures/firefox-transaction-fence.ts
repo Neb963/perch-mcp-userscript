@@ -213,6 +213,7 @@ export async function runLegacyLedger(databaseName:string) {
 type CapacityTerminal = Record<string,unknown> & {status:string;result:unknown};
 type CapacityAcceptance = {receiptDigest:string;terminalAccepted:boolean};
 type CapacityRow = {
+  original?:unknown;
   reserve?:string;lateReserve?:string;startedAt?:number;dueAt:number;attempts:number;projected?:boolean;
   terminal?:CapacityTerminal;terminalDigest?:string;acceptance?:CapacityAcceptance;
   late?:{terminal:CapacityTerminal;terminalDigest:string;acceptance?:CapacityAcceptance};
@@ -315,6 +316,8 @@ export async function runCompletionCapacity(databaseName:string) {
       capabilities,recoveredDue,relayDue,recoveredStatus:recovered.terminal?.status??null,
       primaryStatus:primary.terminal?.status??null,accepted:!!primary.acceptance,projected:!!primary.projected,
       attempts:primary.attempts,dueAt:primary.dueAt,requests:requests.map(r=>r.phase),
+      retainedOriginalLocalPrototype:Object.getPrototypeOf(primary.original)===Object.prototype,
+      retainedResultLocalPrototype:!!primary.terminal&&Object.getPrototypeOf(primary.terminal.result)===Object.prototype,
       trace:outbox.diagnostics().events.map(e=>({stage:e.stage,causeCode:e.causeCode})),
     }));
   const primaryTerminal=primary.terminal;

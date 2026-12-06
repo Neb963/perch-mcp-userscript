@@ -29,6 +29,21 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
   return a.length-b.length;
 }
 
+/** Ordinary JSON objects may cross an IndexedDB or isolated-script realm.
+ * A realm's intrinsic Object.prototype is itself a null-prototype object
+ * with the native Object constructor pointing back to that exact prototype.
+ * Do not accept custom class instances or arbitrary prototype chains. */
+const nativeObjectSource=Function.prototype.toString.call(Object);
+function isPlainJsonObject(input:object):boolean {
+  const prototype=Object.getPrototypeOf(input);
+  if(prototype===null||prototype===Object.prototype)return true;
+  if(Object.getPrototypeOf(prototype)!==null)return false;
+  const constructor=Object.getOwnPropertyDescriptor(prototype,'constructor')?.value;
+  return typeof constructor==='function'&&
+    Object.getOwnPropertyDescriptor(constructor,'prototype')?.value===prototype&&
+    Function.prototype.toString.call(constructor)===nativeObjectSource;
+}
+
 /** Version 2 canonical operation JSON. Object keys sort by unsigned UTF-8
  * bytes. JSON quoting and ECMAScript finite-number serialization apply;
  * negative zero serializes to zero. Unicode normalization is intentionally
@@ -47,7 +62,7 @@ export function canonicalOperationJson(value: unknown): string {
     active.add(input);
     try {
       if(Array.isArray(input))return '['+Array.from(input,encode).join(',')+']';
-      if(Object.getPrototypeOf(input)!==Object.prototype&&Object.getPrototypeOf(input)!==null)
+      if(!isPlainJsonObject(input))
         throw new TypeError('Unsupported operation JSON object');
       const pairs=Object.entries(input).map(([key,item])=>({key,item,bytes:utf8.encode(wellFormed(key))}));
       pairs.sort((a,b)=>compareBytes(a.bytes,b.bytes));

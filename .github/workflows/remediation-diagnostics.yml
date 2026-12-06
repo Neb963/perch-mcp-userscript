@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'apps/extension/src/completion-outbox.ts'
+      - 'packages/contracts/src/canonical-operation.ts'
+      - 'tests/unit/canonical-operation.test.ts'
+      - 'tests/unit/firefox-completion-outbox.test.ts'
       - 'apps/extension/src/state-broker.ts'
       - 'apps/extension/src/binding-physical-usage.ts'
       - 'tests/fixtures/firefox-transaction-fence.ts'
@@ -49,7 +52,7 @@ jobs:
       - name: Focused transactional and lifecycle regressions
         run: |
           set -o pipefail
-          node --import tsx --test tests/unit/firefox-indexeddb-transactions.test.ts tests/unit/firefox-completion-outbox.test.ts tests/unit/firefox-extension-broker.test.ts tests/unit/firefox-privileged-runtime.test.ts | tee "$RUNNER_TEMP/remediation-offline.tap"
+          node --import tsx --test tests/unit/firefox-indexeddb-transactions.test.ts tests/unit/firefox-completion-outbox.test.ts tests/unit/firefox-extension-broker.test.ts tests/unit/firefox-privileged-runtime.test.ts tests/unit/canonical-operation.test.ts | tee "$RUNNER_TEMP/remediation-offline.tap"
       - name: Build and verify exact packages
         run: |
           npm run build
