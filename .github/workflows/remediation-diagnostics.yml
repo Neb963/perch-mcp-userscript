@@ -1,0 +1,98 @@
+name: Remediation focused diagnostics (not qualification)
+
+on:
+  pull_request:
+    paths:
+      - 'apps/extension/src/completion-outbox.ts'
+      - 'apps/extension/src/state-broker.ts'
+      - 'apps/extension/src/binding-physical-usage.ts'
+      - 'tests/fixtures/firefox-transaction-fence.ts'
+      - 'tests/browser/firefox-transaction-fence.test.ts'
+      - 'tests/unit/firefox-indexeddb-transactions.test.ts'
+      - '.github/workflows/remediation-diagnostics.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perch-remediation-diagnostics-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  focused:
+    if: github.event.pull_request.head.ref == 'codex/perch-remediation' && github.event.pull_request.head.repo.full_name == github.repository
+    name: Focused Firefox storage diagnostics (not qualification)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_CF_FETCH_ENABLED: "false"
+      WRANGLER_SEND_METRICS: "false"
+      PERCH_REQUIRE_CLEAN_ARTIFACT: "1"
+      PERCH_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Validate continuity
+        run: |
+          node scripts/check-handoff.mjs
+          node scripts/validate-remediation-ledger.mjs
+      - name: Install locked dependencies and typecheck
+        run: |
+          npm ci --no-fund
+          npm run typecheck
+      - name: Focused transactional and lifecycle regressions
+        run: |
+          set -o pipefail
+          node --import tsx --test tests/unit/firefox-indexeddb-transactions.test.ts tests/unit/firefox-completion-outbox.test.ts tests/unit/firefox-extension-broker.test.ts tests/unit/firefox-privileged-runtime.test.ts | tee "$RUNNER_TEMP/remediation-offline.tap"
+      - name: Build and verify exact packages
+        run: |
+          npm run build
+          npm run verify:artifacts
+          sha256sum dist/perch-mcp-firefox.xpi dist/perch-mcp-cloudflare.zip dist/perch-agent-knowledge.zip > "$RUNNER_TEMP/remediation-packages.sha256"
+      - name: Provision pinned Firefox Developer Edition
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=153.0b13
+          root="https://archive.mozilla.org/pub/devedition/releases/$version"
+          archive="linux-x86_64/en-US/firefox-$version.tar.xz"
+          install="$RUNNER_TEMP/perch-firefox"
+          mkdir -p "$install/$(dirname "$archive")" "$install/bin"
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 "$root/SHA512SUMS" -o "$install/SHA512SUMS"
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 "$root/$archive" -o "$install/$archive"
+          (
+            cd "$install"
+            awk -v path="$archive" '$2 == path { print }' SHA512SUMS > firefox.sha512
+            test "$(wc -l < firefox.sha512)" -eq 1
+            sha512sum --check firefox.sha512
+            tar -xJf "$archive"
+          )
+          printf '#!/bin/sh\nexec "%s/firefox/firefox" "$@"\n' "$install" > "$install/bin/firefox-devedition"
+          chmod +x "$install/bin/firefox-devedition"
+          "$install/bin/firefox-devedition" --version | tee "$RUNNER_TEMP/firefox-runtime.txt"
+          printf 'Archive release: %s\n' "$version" >> "$RUNNER_TEMP/firefox-runtime.txt"
+          cat "$install/firefox.sha512" >> "$RUNNER_TEMP/firefox-runtime.txt"
+          echo "$install/bin" >> "$GITHUB_PATH"
+      - name: Focused packaged Firefox storage diagnostics
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=10s 600s node --import tsx --test --test-concurrency=1 tests/browser/firefox-transaction-fence.test.ts | tee "$RUNNER_TEMP/remediation-firefox.tap"
+          sha256sum --check "$RUNNER_TEMP/remediation-packages.sha256"
+      - name: Publish focused diagnostic evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: perch-remediation-focused-diagnostics
+          path: |
+            ${{ runner.temp }}/remediation-offline.tap
+            ${{ runner.temp }}/remediation-firefox.tap
+            ${{ runner.temp }}/remediation-packages.sha256
+            ${{ runner.temp }}/firefox-runtime.txt
+          if-no-files-found: warn
+          retention-days: 30
